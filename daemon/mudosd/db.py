@@ -91,9 +91,9 @@ class Database:
                 record = {
                     "title": entry["title"],
                     "sort_title": sort_key(entry["title"]),
-                    "platform": entry.get("platform", ""),
+                    "platform": entry.get("platform") or "",
                     "installed": int(bool(entry.get("installed"))),
-                    "install_path": entry.get("install_path", ""),
+                    "install_path": entry.get("install_path") or "",
                     "install_size": int(entry.get("install_size") or 0),
                     "download_size": int(entry.get("download_size") or 0),
                     "art": entry.get("art") or {},

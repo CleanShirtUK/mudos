@@ -36,11 +36,40 @@ def main() -> int:
             print(f"mudos-game-wrapper: could not join {unit}: {result.stderr.strip()}", file=sys.stderr)
     env = dict(os.environ)
     env.update({str(k): str(v) for k, v in (game.get("env") or {}).items()})
+    # Launchers may pass their own Proton *name* (e.g. "experimental"); umu
+    # needs a directory, and otherwise manages UMU-Proton itself.
+    if env.get("PROTONPATH") and not os.path.isdir(env["PROTONPATH"]):
+        del env["PROTONPATH"]
+    command = in_runtime(command, env)
     try:
         os.execvpe(command[0], command, env)
     except OSError as err:
         print(f"mudos-game-wrapper: cannot run {command[0]}: {err}", file=sys.stderr)
     return 126
+
+
+def in_runtime(command: list[str], env: dict) -> list[str]:
+    """Proton is built to run inside the Steam Linux Runtime container; a
+    launcher that calls `proton run game.exe` directly runs it on the host,
+    where its libraries do not match. Re-enter umu's runtime (as umu itself
+    does), keeping the launcher's environment intact."""
+    if os.path.basename(command[0]) != "proton" or len(command) < 3 \
+            or command[1] not in ("run", "waitforexitandrun"):
+        return command
+    home = env.get("HOME") or os.path.expanduser("~")
+    for name in ("steamrt4", "steamrt3"):
+        entry = os.path.join(home, ".local/share/umu", name, "_v2-entry-point")
+        if os.access(entry, os.X_OK):
+            env.setdefault("STEAM_COMPAT_TOOL_PATHS",
+                           f"{os.path.dirname(command[0])}:{os.path.dirname(entry)}")
+            env.setdefault("STEAM_COMPAT_INSTALL_PATH", os.getcwd())
+            # UMU-Proton's protonfixes reads UMU_ID first and crashes on a bare
+            # Steam app id, so give it the umu form ("umu-<steam appid>").
+            appid = env.get("SteamAppId") or env.get("STEAM_COMPAT_APP_ID") or ""
+            env.setdefault("UMU_ID", f"umu-{appid}" if appid.isdigit() else "umu-default")
+            return [entry, "--verb=waitforexitandrun", "--",
+                    command[0], "waitforexitandrun", *command[2:]]
+    return command
 
 
 if __name__ == "__main__":

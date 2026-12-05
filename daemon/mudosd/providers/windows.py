@@ -9,6 +9,7 @@ first time it is needed.
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import logging
 import re
@@ -25,6 +26,31 @@ _umu_ids: dict[tuple[str, str], str] = {}
 
 def umu_run() -> str:
     return shutil.which("umu-run") or ""
+
+
+def proton_dir(home: Path) -> Path | None:
+    """The newest UMU-Proton umu has downloaded (shared by every store)."""
+    tools = home / ".local/share/Steam/compatibilitytools.d"
+    found = sorted(tools.glob("UMU-Proton-*"), key=lambda p: p.stat().st_mtime) if tools.is_dir() else []
+    return found[-1] if found else None
+
+
+async def ensure_proton(home: Path, games_root: Path) -> Path | None:
+    """Make umu fetch UMU-Proton and its runtime if it never has (first boot)."""
+    if (found := proton_dir(home)) or not umu_run():
+        return found
+    log.info("bootstrapping UMU-Proton")
+    prefix = prefix_for(games_root, "umu", "bootstrap")
+    proc = await asyncio.create_subprocess_exec(
+        umu_run(), "wineboot", "-u",
+        env={**os.environ, "WINEPREFIX": str(prefix), "GAMEID": "umu-default",
+             "PROTON_VERB": "run"},
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), 1800)
+    except asyncio.TimeoutError:
+        proc.kill()
+    return proton_dir(home)
 
 
 def prefix_for(games_root: Path, provider: str, key: str) -> Path:

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil
+from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 
 if TYPE_CHECKING:
@@ -77,16 +78,23 @@ class SteamProvider(Provider):
         except (OSError, ValueError, procutil.CommandError) as err:
             log.warning("cannot read Aurelia's config (%s); leaving it alone", err)
             config = None
+        # Our library location.
+        wanted: dict[str, Any] = {"steam_library_path": str(self.library), "umu_enabled": False}
+        # Windows games use the same UMU-Proton build as Epic and GOG, run
+        # through Aurelia's own Proton pipeline (which provides the Steam API
+        # emulation DRM checks need).
+        if proton := await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games):
+            wanted["proton_version"] = proton.name
         changed = False
-        if isinstance(config, dict) and config.get("steam_library_path") != str(self.library):
-            config["steam_library_path"] = str(self.library)
+        if isinstance(config, dict) and any(config.get(k) != v for k, v in wanted.items()):
+            config.update(wanted)
             config_dir.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(config, indent=2) + "\n")
             tmp.chmod(0o600)
             tmp.replace(path)
             changed = True
-            log.info("Aurelia library set to %s", self.library)
+            log.info("Aurelia configured: %s", wanted)
         verb = "restart" if changed else "start"
         try:
             await procutil.run(["systemctl", "--user", verb, DAEMON_UNIT], timeout=30)
@@ -287,16 +295,58 @@ class SteamProvider(Provider):
             raise ProviderError(_aurelia_error(out.decode(errors="replace") + "\n" + "\n".join(tail))
                                 or f"Steam download failed ({code})")
 
+    async def _fix_case(self, game: dict) -> None:
+        """Windows ignores filename case; Steam's launch entries often don't match
+        the files on disk (Braid.exe vs braid.exe). Add correctly cased links."""
+        root = game.get("install_path")
+        if not root or not Path(root).is_dir():
+            return
+        try:
+            info = await self._json("launch-options", game["extra"]["appId"], timeout=60)
+        except ProviderError as err:
+            log.info("launch options for %s: %s", game["id"], err)
+            return
+        for option in (info or {}).get("launch_options", []):
+            exe = str(option.get("executable") or "").replace("\\", "/").strip("/")
+            if exe and "windows" in str(option.get("oslist") or "windows"):
+                await asyncio.to_thread(_link_case_insensitive, Path(root), exe)
+
     async def uninstall(self, game: dict) -> None:
         await self._json("uninstall", game["extra"]["appId"], "--delete-prefix", timeout=600)
 
     async def launch(self, game: dict) -> LaunchSpec:
         await self._ensure_ready()
+        env = self._env()
+        if game.get("platform") == "windows":
+            await self._fix_case(game)
+            # Aurelia owns the prefix here: its master prefix carries the Steam
+            # API emulation that DRM checks need, so leave WINEPREFIX/GAMEID alone.
         app_id = game["extra"]["appId"]
         return LaunchSpec(
             argv=[self.exe, "play", app_id, "--no-update",
                   "--script", str(self.ctx.paths.game_wrapper)],
-            env=self._env())
+            env=env)
+
+
+def _link_case_insensitive(root: Path, relative: str) -> None:
+    target = root / relative
+    if target.exists():
+        return
+    current = root
+    for part in Path(relative).parts:
+        exact = current / part
+        if exact.exists():
+            current = exact
+            continue
+        matches = [c for c in current.iterdir() if c.name.lower() == part.lower()] \
+            if current.is_dir() else []
+        if not matches:
+            return
+        if part == Path(relative).name:
+            exact.symlink_to(matches[0].name)
+            log.info("linked %s -> %s", exact, matches[0].name)
+            return
+        current = matches[0]
 
 
 def _parse(line: bytes) -> dict:
