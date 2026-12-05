@@ -1,0 +1,8 @@
+id = "gamecube"
+title = "GameCube"
+libretro = "Nintendo - GameCube"   # libretro database/thumbnail set
+extensions = ["gcm", "gcz", "rvz"]
+aliases = ["gc", "ngc"]
+
+[emulator]
+core = "dolphin"

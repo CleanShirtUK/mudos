@@ -1,0 +1,14 @@
+id = "pcengine"
+title = "PC Engine / TurboGrafx-16"
+libretro = "NEC - PC Engine - TurboGrafx 16"   # libretro database/thumbnail set
+extensions = ["pce"]
+aliases = ["tg16", "turbografx"]
+
+[emulator]
+core = "mednafen_pce_fast"
+
+[[bios]]
+name = "PC Engine CD System Card 3"
+dest = "syscard3.pce"
+md5 = ["38179df8f4ac870017db21ebcbf53114"]
+optional = true

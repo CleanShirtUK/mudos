@@ -37,6 +37,10 @@ QtObject {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ports: "Ports & Free Games",
                   emulation: "Retro Systems" })[id] || id
     }
+    // Where a game comes from, as the player thinks of it.
+    function sourceName(game) {
+        return (game && game.source) || providerName((game && game.provider) || "")
+    }
     function providerColor(id) {
         return ({ steam: "#1b2838", epic: "#2a2a2a", gog: "#5c2a86", ports: "#1f4f3a",
                   emulation: "#5a2f1f" })[id] || surfaceHigh

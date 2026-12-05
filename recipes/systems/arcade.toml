@@ -1,0 +1,8 @@
+id = "arcade"
+title = "Arcade"
+libretro = "FBNeo - Arcade Games"   # libretro database/thumbnail set
+extensions = []
+aliases = ["fbneo", "mame"]
+
+[emulator]
+core = "fbneo"

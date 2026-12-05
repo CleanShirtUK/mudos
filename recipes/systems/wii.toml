@@ -1,0 +1,7 @@
+id = "wii"
+title = "Wii"
+libretro = "Nintendo - Wii"   # libretro database/thumbnail set
+extensions = ["wbfs", "wad"]
+
+[emulator]
+core = "dolphin"

@@ -1,0 +1,26 @@
+id = "psx"
+title = "PlayStation"
+libretro = "Sony - PlayStation"   # libretro database/thumbnail set
+extensions = ["pbp"]
+aliases = ["ps1", "playstation"]
+
+[emulator]
+core = "mednafen_psx_hw"
+
+[[bios]]
+name = "PlayStation BIOS (USA, SCPH-5501)"
+dest = "scph5501.bin"
+md5 = ["490f666e1afb15b7362b406ed1cea246"]
+group = "region"
+
+[[bios]]
+name = "PlayStation BIOS (Europe, SCPH-5502)"
+dest = "scph5502.bin"
+md5 = ["32736f17079d0b2b7024407c39bd3050"]
+group = "region"
+
+[[bios]]
+name = "PlayStation BIOS (Japan, SCPH-5500)"
+dest = "scph5500.bin"
+md5 = ["8dd7d5296a650fac7319bce665a6a53c"]
+group = "region"

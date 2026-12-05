@@ -12,7 +12,6 @@ copied to where the port expects them, so ports never need a file picker.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -155,7 +154,8 @@ class PortsProvider(Provider):
             return []
         if job:
             job.update(stage="Looking for your game files", progress=-1, force=True)
-        hashes = await asyncio.to_thread(hash_inbox, self.ctx.paths.inbox)
+        # ROMs may already have been sorted out of the Inbox by emulation.
+        hashes = await asyncio.to_thread(hash_files, self.ctx.paths.inbox, self.ctx.paths.roms)
         still = []
         for req in missing:
             match = next((path for path, (sha1, md5) in hashes.items()
@@ -237,16 +237,15 @@ def _unpack(archive: Path, dest: Path) -> None:
         inner.rmdir()
 
 
-def hash_inbox(inbox: Path) -> dict[Path, tuple[str, str]]:
-    """sha1/md5 of every file in the Inbox (bounded to 1 GiB per file)."""
+def hash_files(*folders: Path) -> dict[Path, tuple[str, str]]:
+    """sha1/md5 of every file under the folders (bounded to 1 GiB per file;
+    cached by size and mtime, so unchanged files are read once)."""
+    from .emulation import _digests
     result = {}
-    for path in inbox.rglob("*"):
-        if not path.is_file() or path.stat().st_size > (1 << 30):
-            continue
-        sha1, md5 = hashlib.sha1(), hashlib.md5()
-        with open(path, "rb") as fh:
-            while chunk := fh.read(1 << 20):
-                sha1.update(chunk)
-                md5.update(chunk)
-        result[path] = (sha1.hexdigest(), md5.hexdigest())
+    for folder in folders:
+        for path in folder.rglob("*") if folder.is_dir() else []:
+            if not path.is_file() or path.stat().st_size > (1 << 30):
+                continue
+            md5, sha1 = _digests(path)
+            result[path] = (sha1, md5)
     return result

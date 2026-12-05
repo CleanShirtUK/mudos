@@ -32,6 +32,11 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 # system is never partially upgraded.
 DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine sdl3 qrencode
       python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms)
+# Emulation: RetroArch and the cores the system recipes name (recipes/systems).
+DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
+       libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
+       libretro-ppsspp libretro-flycast libretro-beetle-pce-fast libretro-dolphin
+       libretro-kronos)   # arcade (fbneo) is used when present; not in Arch proper
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do

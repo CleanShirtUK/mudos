@@ -1,0 +1,7 @@
+id = "gbc"
+title = "Game Boy Color"
+libretro = "Nintendo - Game Boy Color"   # libretro database/thumbnail set
+extensions = ["gbc"]
+
+[emulator]
+core = "gambatte"

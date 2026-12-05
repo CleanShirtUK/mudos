@@ -1,0 +1,8 @@
+id = "nds"
+title = "Nintendo DS"
+libretro = "Nintendo - Nintendo DS"   # libretro database/thumbnail set
+extensions = ["nds"]
+aliases = ["ds"]
+
+[emulator]
+core = "melonds"

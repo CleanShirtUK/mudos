@@ -108,6 +108,7 @@ Window {
         target: Backend
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
+            if (method === "game.failed") home.toast(params.error, "bad")
             if (method === "job.changed" && params.state === "done" && params.kind === "install")
                 home.toast(params.title + " is ready to play", "good")
             else if (method === "job.changed" && params.state === "failed")

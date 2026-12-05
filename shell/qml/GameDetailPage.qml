@@ -66,7 +66,7 @@ FocusScope {
         width: 860
         spacing: 22
         Text {
-            text: Theme.providerName(page.game.provider || "")
+            text: Theme.sourceName(page.game)
             color: Theme.accent
             font.family: Theme.font
             font.pixelSize: Theme.textSmall

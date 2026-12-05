@@ -1,0 +1,7 @@
+id = "psp"
+title = "PSP"
+libretro = "Sony - PlayStation Portable"   # libretro database/thumbnail set
+extensions = ["cso"]
+
+[emulator]
+core = "ppsspp"

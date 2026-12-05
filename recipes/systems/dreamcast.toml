@@ -1,0 +1,14 @@
+id = "dreamcast"
+title = "Dreamcast"
+libretro = "Sega - Dreamcast"   # libretro database/thumbnail set
+extensions = ["gdi", "cdi"]
+aliases = ["dc"]
+
+[emulator]
+core = "flycast"
+
+[[bios]]
+name = "Dreamcast BIOS"
+dest = "dc/dc_boot.bin"
+md5 = ["e10c53c2f8b90bab96ead2d368858623"]
+optional = true

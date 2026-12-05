@@ -1,0 +1,7 @@
+id = "n64"
+title = "Nintendo 64"
+libretro = "Nintendo - Nintendo 64"   # libretro database/thumbnail set
+extensions = ["z64", "n64", "v64"]
+
+[emulator]
+core = "mupen64plus_next"

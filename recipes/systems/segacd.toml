@@ -1,0 +1,26 @@
+id = "segacd"
+title = "Mega-CD / Sega CD"
+libretro = "Sega - Mega-CD - Sega CD"   # libretro database/thumbnail set
+extensions = []
+aliases = ["megacd"]
+
+[emulator]
+core = "genesis_plus_gx"
+
+[[bios]]
+name = "Sega CD BIOS (USA)"
+dest = "bios_CD_U.bin"
+md5 = ["2efd74e3232ff260e371b99f84024f7f"]
+group = "region"
+
+[[bios]]
+name = "Mega-CD BIOS (Europe)"
+dest = "bios_CD_E.bin"
+md5 = ["e66fa1dc5820d254611fdcdba0662372"]
+group = "region"
+
+[[bios]]
+name = "Mega-CD BIOS (Japan)"
+dest = "bios_CD_J.bin"
+md5 = ["278a9397d192149e84e820ac621a8edd"]
+group = "region"

@@ -1,0 +1,8 @@
+id = "snes"
+title = "Super Nintendo"
+libretro = "Nintendo - Super Nintendo Entertainment System"   # libretro database/thumbnail set
+extensions = ["sfc", "smc"]
+aliases = ["sfc", "superfamicom"]
+
+[emulator]
+core = "snes9x"

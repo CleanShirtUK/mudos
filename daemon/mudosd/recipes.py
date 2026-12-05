@@ -34,6 +34,8 @@ class Requirement:
     sha1: list[str] = field(default_factory=list)
     md5: list[str] = field(default_factory=list)
     size: int = 0
+    group: str = ""          # any one file of a group is enough (e.g. BIOS regions)
+    optional: bool = False   # placed when found, never required
 
 
 @dataclass

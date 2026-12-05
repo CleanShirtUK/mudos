@@ -1,0 +1,557 @@
+"""Emulated systems. Every ROM in ``~/Games/roms/<system>/`` is a game.
+
+Systems are recipes (``recipes/systems/*.toml``): file extensions, the libretro
+thumbnail set, the emulator (a RetroArch core from the system packages, or a
+Flathub emulator with a seeded configuration) and the BIOS files it needs.
+
+The player never picks files: anything put in the Inbox (from a phone, the
+companion page or a USB stick) is sorted here. Files in ``Inbox/<system>/`` go
+to that system; otherwise by extension, by looking inside zips, and by reading
+disc headers (PS1/PS2/PSP/GameCube/Wii/Sega). BIOS files are recognised by hash
+(or anything in ``Inbox/bios/``) and go to ``~/Games/bios``. What cannot be
+identified stays in the Inbox.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import configparser
+import hashlib
+import logging
+import os
+import re
+import shutil
+import tomllib
+import urllib.parse
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .. import procutil, recipes
+from ..recipes import Requirement
+from .base import LaunchSpec, Provider, ProviderError
+
+log = logging.getLogger("mudosd.emulation")
+
+CORES = Path(os.environ.get("MUDOS_LIBRETRO_CORES") or "/usr/lib/libretro")
+THUMBS = "https://thumbnails.libretro.com/{system}/{kind}/{name}.png"
+# Disc images whose system can only be told from their contents.
+DISC_EXTENSIONS = {"iso", "bin", "cue", "img", "chd", "gdi", "cdi", "m3u", "cso"}
+# Lists that reference other files (which then are not games of their own).
+PLAYLISTS = {"cue", "gdi", "m3u"}
+
+
+@dataclass
+class System:
+    id: str
+    title: str
+    libretro: str
+    extensions: list[str]
+    aliases: list[str]
+    emulator: dict
+    bios: list[Requirement] = field(default_factory=list)
+
+    @property
+    def core(self) -> str:
+        return self.emulator.get("core", "")
+
+    @property
+    def flatpak(self) -> str:
+        return self.emulator.get("flatpak", "")
+
+
+def load_systems() -> dict[str, System]:
+    systems: dict[str, System] = {}
+    for base in recipes.recipe_dirs():
+        for path in sorted((base / "systems").glob("*.toml")):
+            try:
+                data = tomllib.loads(path.read_text())
+                bios = [Requirement(**b) for b in data.get("bios", [])]
+                systems.setdefault(data["id"], System(
+                    id=data["id"], title=data["title"], libretro=data.get("libretro", ""),
+                    extensions=[e.lower() for e in data.get("extensions", [])],
+                    aliases=[a.lower() for a in data.get("aliases", [])],
+                    emulator=data.get("emulator", {}), bios=bios))
+            except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
+                log.error("ignoring bad system %s: %s", path, err)
+    return systems
+
+
+class EmulationProvider(Provider):
+    id = "emulation"
+    name = "Emulation"
+    kind = "system"
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self.systems: dict[str, System] = {}
+        self._runs: bool | None = None
+
+    # Always available: ROMs are listed (and the Inbox sorted) even while an
+    # emulator is missing; each game says whether it can run.
+    async def _retroarch_runs(self) -> bool:
+        if self._runs is None:
+            if not shutil.which("retroarch"):
+                return False  # not cached: it may be installed later
+            # A RetroArch newer than the rest of the system (partial upgrade)
+            # cannot even start; treat it as missing rather than fail launches.
+            try:
+                await procutil.run(["retroarch", "--version"], timeout=20)
+                self._runs = True
+            except procutil.CommandError as err:
+                log.warning("retroarch does not run: %s", err)
+                self._runs = False
+        return self._runs
+
+    # ---- catalogue ---------------------------------------------------------
+    async def catalogue(self) -> list[dict]:
+        self.systems = load_systems()
+        await asyncio.to_thread(self.sort_inbox)
+        flatpaks = await self._installed_flatpaks()
+        retroarch = await self._retroarch_runs()
+        entries = []
+        for system in self.systems.values():
+            folder = self.ctx.paths.roms / system.id
+            if not folder.is_dir():
+                continue
+            ready = self._emulator_ready(system, flatpaks, retroarch)
+            missing = self._missing_bios(system)
+            for rom in _games_in(folder):
+                rel = rom.relative_to(folder).as_posix()
+                entries.append({
+                    "key": f"{system.id}/{_short_hash(rel)}",
+                    "title": clean_title(rom.stem),
+                    "platform": system.id,
+                    "installed": ready,
+                    "install_path": str(rom),
+                    "install_size": _size_of(rom),
+                    "art": _thumbnails(system, rom.stem),
+                    "extra": {"system": system.id, "rom": rel, "missing": missing,
+                              "source": system.title},
+                })
+        return entries
+
+    def _emulator_ready(self, system: System, flatpaks: set[str], retroarch: bool) -> bool:
+        if system.flatpak:
+            return system.flatpak in flatpaks
+        return retroarch and (CORES / f"{system.core}_libretro.so").is_file()
+
+    async def _installed_flatpaks(self) -> set[str]:
+        if not any(s.flatpak for s in self.systems.values()) or not shutil.which("flatpak"):
+            return set()
+        try:
+            out = await procutil.run(["flatpak", "list", "--user", "--app", "--columns=application"])
+        except procutil.CommandError:
+            return set()
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    def _missing_bios(self, system: System) -> list[str]:
+        """Names of BIOS files the player still has to supply (one per group)."""
+        bios = self.ctx.paths.bios
+        missing, groups = [], {}
+        for req in system.bios:
+            if getattr(req, "optional", False):
+                continue
+            present = (bios / req.dest).is_file()
+            if req.group:
+                groups.setdefault(req.group, []).append((req, present))
+            elif not present:
+                missing.append(req.name)
+        for members in groups.values():
+            if not any(present for _, present in members):
+                missing.append(" or ".join(r.name for r, _ in members))
+        return missing
+
+    # ---- inbox -------------------------------------------------------------
+    def sort_inbox(self) -> None:
+        """Move ROMs and BIOS files out of the Inbox to where they belong."""
+        inbox = self.ctx.paths.inbox
+        if not inbox.is_dir():
+            return
+        known_bios = {}
+        for system in self.systems.values():
+            for req in system.bios:
+                for digest in req.md5 + req.sha1:
+                    known_bios[digest.lower()] = req.dest
+        files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith("."))
+        # Tracks referenced by a .cue/.gdi/.m3u travel with that file only.
+        moved: set[Path] = {ref for p in files for ref in _referenced(p)}
+        for path in files:
+            if path in moved or not path.exists():
+                continue
+            try:
+                group = self._route(path, inbox, known_bios)
+            except OSError as err:
+                log.info("cannot read %s: %s", path.name, err)
+                continue
+            if not group:
+                continue
+            dest_dir, members = group
+            for member in members:
+                target = dest_dir / member.name
+                if target.exists():
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(member, target)
+                moved.add(member)
+                log.info("inbox: %s -> %s", member.name, target.parent)
+
+    def _route(self, path: Path, inbox: Path, known_bios: dict) -> tuple[Path, list[Path]] | None:
+        rel = path.relative_to(inbox)
+        hint = rel.parts[0].lower() if len(rel.parts) > 1 else ""
+        ext = path.suffix.lower().lstrip(".")
+        bios_dir = self.ctx.paths.bios
+        if hint == "bios":
+            return bios_dir, [path]
+        if path.stat().st_size <= 64 << 20 and ext not in PLAYLISTS:
+            md5, sha1 = _digests(path)
+            if dest := known_bios.get(md5) or known_bios.get(sha1):
+                target = bios_dir / dest
+                return target.parent, [path] if path.name == target.name else _renamed(path, target)
+        system = self._system_for_hint(hint) or self._identify(path, ext)
+        if not system:
+            return None
+        members = [path] + [p for p in _referenced(path) if p.exists()]
+        return self.ctx.paths.roms / system.id, members
+
+    def _system_for_hint(self, hint: str) -> System | None:
+        if not hint:
+            return None
+        for system in self.systems.values():
+            if hint == system.id or hint in system.aliases:
+                return system
+        return None
+
+    def _identify(self, path: Path, ext: str) -> System | None:
+        if ext == "zip":
+            inner = _zip_extension(path)
+            return self._by_extension(inner) if inner else None
+        if ext == "cue":
+            first = next(iter(_referenced(path)), None)
+            return self._by_id(identify_disc(first)) if first and first.exists() else None
+        if ext in ("iso", "bin", "img", "cso", "gcm"):
+            if found := self._by_id(identify_disc(path)):
+                return found
+        if ext in DISC_EXTENSIONS - {"gdi", "cdi", "cso"}:
+            return None  # ambiguous and unreadable here (e.g. chd): needs Inbox/<system>/
+        return self._by_extension(ext)
+
+    def _by_extension(self, ext: str) -> System | None:
+        matches = [s for s in self.systems.values() if ext in s.extensions]
+        return matches[0] if len(matches) == 1 else None
+
+    def _by_id(self, system_id: str | None) -> System | None:
+        return self.systems.get(system_id or "")
+
+    # ---- lifecycle ---------------------------------------------------------
+    def _system(self, game: dict) -> System:
+        if not self.systems:
+            self.systems = load_systems()
+        try:
+            return self.systems[game["extra"]["system"]]
+        except KeyError:
+            raise ProviderError(f"{game['title']}: unknown system") from None
+
+    async def install(self, game: dict, job) -> None:
+        """Installing an emulated game means getting its emulator."""
+        system = self._system(game)
+        if not system.flatpak:
+            self._runs = None  # look again: the system may have been updated since
+            if await self._retroarch_runs() and (CORES / f"{system.core}_libretro.so").is_file():
+                return
+            raise ProviderError(f"The {system.title} emulator is missing or out of date; "
+                                "the console needs a system update.")
+        job.update(stage="Downloading emulator", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if (value := procutil.percent(line)) is not None:
+                job.update(progress=value)
+
+        await procutil.stream(["flatpak", "install", "--user", "--noninteractive", "-y",
+                               "flathub", system.flatpak], on_line)
+
+    async def uninstall(self, game: dict) -> None:
+        rom = self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"]
+        for path in [rom, *_referenced(rom)]:
+            path.unlink(missing_ok=True)
+
+    async def launch(self, game: dict) -> LaunchSpec:
+        system = self._system(game)
+        rom = self.ctx.paths.roms / system.id / game["extra"]["rom"]
+        if not rom.exists():
+            raise ProviderError(f"{game['title']} is no longer in the library")
+        if missing := self._missing_bios(system):
+            raise ProviderError("Needs " + ", ".join(missing)
+                                + ". Add it to the Inbox from your phone or a USB stick.")
+        if system.flatpak:
+            self._seed_flatpak_config(system)
+            args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
+            return LaunchSpec(["flatpak", "run", f"--filesystem={self.ctx.paths.games}",
+                               system.flatpak, *args])
+        core = CORES / f"{system.core}_libretro.so"
+        if not core.is_file():
+            raise ProviderError(f"The {system.title} emulator is missing; update the console.")
+        config = self._retroarch_config()
+        return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", str(config),
+                           "-L", str(core), str(rom)], cwd=str(rom.parent))
+
+    # ---- emulator configuration -------------------------------------------
+    def _retroarch_config(self) -> Path:
+        """Console defaults layered over RetroArch's own config: no menu, our
+        folders, SDL controllers (mapped by SDL's database, like the shell)."""
+        games = self.ctx.paths.games
+        settings = {
+            "system_directory": self.ctx.paths.bios,
+            "savefile_directory": games / "saves",
+            "savestate_directory": games / "states",
+            "screenshot_directory": games / "screenshots",
+            "sort_savefiles_by_content_enable": "true",
+            "sort_savestates_by_content_enable": "true",
+            "video_fullscreen": "true",
+            "input_joypad_driver": "sdl2",
+            "input_autodetect_enable": "true",
+            # The Guide button belongs to the console; RetroArch's menu and
+            # hotkeys stay out of the way.
+            "input_menu_toggle_gamepad_combo": "0",
+            "input_menu_toggle": "nul",
+            "input_exit_emulator": "nul",
+            "input_enable_hotkey": "nul",
+            "quit_press_twice": "false",
+            "pause_nonactive": "false",
+            "config_save_on_exit": "false",
+            "savestate_auto_save": "false",
+            "video_driver": "vulkan",
+            "notification_show_autoconfig": "false",
+            # Commands from the console (save/load state from the Guide).
+            "network_cmd_enable": "true",
+            "network_cmd_port": "55355",
+        }
+        path = self.ctx.paths.provider_config(self.id) / "retroarch.cfg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for key in ("savefile_directory", "savestate_directory", "screenshot_directory"):
+            Path(settings[key]).mkdir(parents=True, exist_ok=True)
+        text = "".join(f'{k} = "{v}"\n' for k, v in settings.items())
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+        return path
+
+    def _seed_flatpak_config(self, system: System) -> None:
+        """Write the recipe's ini keys into the emulator's own config, keeping
+        everything else the emulator stores there."""
+        relative, sections = system.emulator.get("config"), system.emulator.get("ini")
+        if not relative or not sections:
+            return
+        path = self.ctx.paths.home / ".var/app" / system.flatpak / relative
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str  # keys are case-sensitive
+        if path.exists():
+            parser.read(path, encoding="utf-8")
+        values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games)}
+        changed = False
+        for section, keys in sections.items():
+            if not parser.has_section(section):
+                parser.add_section(section)
+            for key, value in keys.items():
+                value = str(value)
+                for token, real in values.items():
+                    value = value.replace(token, real)
+                if parser.get(section, key, fallback=None) != value:
+                    parser.set(section, key, value)
+                    changed = True
+        if changed:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                parser.write(fh, space_around_delimiters=True)
+
+
+# ---- ROM folders ------------------------------------------------------------
+def _games_in(folder: Path) -> list[Path]:
+    """Playable entries: files not referenced by a .cue/.gdi/.m3u next to them."""
+    files = [p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    referenced = set()
+    for path in files:
+        if path.suffix.lower().lstrip(".") in PLAYLISTS:
+            referenced.update(_referenced(path))
+    games = []
+    for path in files:
+        ext = path.suffix.lower().lstrip(".")
+        if path in referenced or ext in ("sav", "srm", "state", "txt", "nfo", "jpg", "png"):
+            continue
+        games.append(path)
+    return sorted(games, key=lambda p: p.name.lower())
+
+
+def _referenced(path: Path) -> list[Path]:
+    """Files a .cue/.gdi/.m3u refers to (and, for .m3u, what those refer to)."""
+    ext = path.suffix.lower().lstrip(".")
+    if ext not in PLAYLISTS:
+        return []
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return []
+    names: list[str] = []
+    if ext == "cue":
+        names = re.findall(r'^\s*FILE\s+"?(.+?)"?\s+\w+\s*$', text, re.MULTILINE | re.IGNORECASE)
+    elif ext == "gdi":
+        for line in text.splitlines()[1:]:
+            parts = re.findall(r'"[^"]+"|\S+', line)
+            if len(parts) >= 5:
+                names.append(parts[4].strip('"'))
+    else:
+        names = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+    found = []
+    for name in names:
+        child = path.parent / name
+        found.append(child)
+        found += _referenced(child) if child.exists() else []
+    return found
+
+
+def _size_of(rom: Path) -> int:
+    return sum(p.stat().st_size for p in [rom, *_referenced(rom)] if p.exists())
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:12]
+
+
+_TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+
+
+def clean_title(stem: str) -> str:
+    """"Legend of Zelda, The - A Link to the Past (USA) [!]" -> "The Legend of Zelda - A Link to the Past"."""
+    title = _TAGS.sub("", stem).strip() or stem
+    title = re.sub(r"^(.*?), (The|A|An)( - |$)", r"\2 \1\3", title)
+    return title.replace("_", " ").strip()
+
+
+def _thumbnails(system: System, stem: str) -> dict:
+    """libretro-thumbnails, keyed by the No-Intro/Redump name (the file name)."""
+    if not system.libretro:
+        return {}
+    name = re.sub(r'[&*/:`<>?\\|"]', "_", stem)
+
+    def url(kind: str) -> str:
+        return THUMBS.format(system=urllib.parse.quote(system.libretro),
+                             kind=kind, name=urllib.parse.quote(name))
+
+    return {"cover": url("Named_Boxarts"), "hero": url("Named_Snaps"), "landscape": url("Named_Titles")}
+
+
+# ---- identification -----------------------------------------------------------
+_digest_cache: dict[tuple[str, int, float], tuple[str, str]] = {}
+
+
+def _digests(path: Path) -> tuple[str, str]:
+    """(md5, sha1) of a file, cached by path, size and mtime."""
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime)
+    if key not in _digest_cache:
+        md5, sha1 = hashlib.md5(), hashlib.sha1()
+        with open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                md5.update(chunk)
+                sha1.update(chunk)
+        _digest_cache[key] = (md5.hexdigest(), sha1.hexdigest())
+    return _digest_cache[key]
+
+
+def _renamed(path: Path, target: Path) -> list[Path]:
+    """BIOS files must have the name the core expects."""
+    renamed = path.with_name(target.name)
+    if not renamed.exists():
+        path.rename(renamed)
+    return [renamed]
+
+
+def _zip_extension(path: Path) -> str:
+    """The extension of the ROM inside a single-game zip."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            exts = {Path(n).suffix.lower().lstrip(".") for n in zf.namelist() if not n.endswith("/")}
+    except (zipfile.BadZipFile, OSError):
+        return ""
+    exts -= {"txt", "nfo", "diz", "jpg", "png"}
+    return exts.pop() if len(exts) == 1 else ""
+
+
+class _Disc:
+    """Reads 2048-byte logical sectors from .iso (2048) or raw .bin (2352) images."""
+
+    def __init__(self, path: Path) -> None:
+        self.fh = open(path, "rb")
+        head = self.fh.read(16)
+        self.raw = head[:12] == b"\x00" + b"\xff" * 10 + b"\x00"
+        self.offset = 0
+        if self.raw:
+            self.fh.seek(15)
+            self.offset = 24 if self.fh.read(1) == b"\x02" else 16  # mode 2 / mode 1
+
+    def close(self) -> None:
+        self.fh.close()
+
+    def sector(self, lba: int, count: int = 1) -> bytes:
+        if not self.raw:
+            self.fh.seek(lba * 2048)
+            return self.fh.read(2048 * count)
+        data = b""
+        for i in range(count):
+            self.fh.seek((lba + i) * 2352 + self.offset)
+            data += self.fh.read(2048)
+        return data
+
+    def root_entries(self) -> dict[str, tuple[int, int]]:
+        pvd = self.sector(16)
+        if pvd[1:6] != b"CD001":
+            return {}
+        record = pvd[156:190]
+        lba, size = int.from_bytes(record[2:6], "little"), int.from_bytes(record[10:14], "little")
+        data = self.sector(lba, max(1, min(8, (size + 2047) // 2048)))
+        entries, pos = {}, 0
+        while pos < len(data):
+            length = data[pos]
+            if length == 0:
+                pos = (pos // 2048 + 1) * 2048  # records never span sectors
+                continue
+            name_len = data[pos + 32]
+            name = data[pos + 33:pos + 33 + name_len].decode("latin-1").split(";")[0].upper()
+            entries[name] = (int.from_bytes(data[pos + 2:pos + 6], "little"),
+                             int.from_bytes(data[pos + 10:pos + 14], "little"))
+            pos += length
+        return entries
+
+
+def identify_disc(path: Path) -> str | None:
+    """System id of a disc image from its contents, or None."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(0x40)
+        if head[0x1C:0x20] == b"\xc2\x33\x9f\x3d":
+            return "gamecube"
+        if head[0x18:0x1C] == b"\x5d\x1c\x9e\xa3":
+            return "wii"
+        if head[:4] == b"CISO" and path.suffix.lower() == ".cso":
+            return "psp"
+        for start in (0x00, 0x10):
+            if head[start:start + 14] == b"SEGADISCSYSTEM":
+                return "segacd"
+            if head[start:start + 15] == b"SEGA SEGASATURN":
+                return "saturn"
+        disc = _Disc(path)
+        try:
+            entries = disc.root_entries()
+            if "PSP_GAME" in entries or "UMD_DATA.BIN" in entries:
+                return "psp"
+            if "SYSTEM.CNF" in entries:
+                lba, size = entries["SYSTEM.CNF"]
+                cnf = disc.sector(lba)[:size].upper()
+                if b"BOOT2" in cnf:
+                    return "ps2"
+                if b"BOOT" in cnf:
+                    return "psx"
+        finally:
+            disc.close()
+    except (OSError, IndexError, ValueError):
+        return None
+    return None

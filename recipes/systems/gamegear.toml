@@ -1,0 +1,8 @@
+id = "gamegear"
+title = "Game Gear"
+libretro = "Sega - Game Gear"   # libretro database/thumbnail set
+extensions = ["gg"]
+aliases = ["gg"]
+
+[emulator]
+core = "genesis_plus_gx"

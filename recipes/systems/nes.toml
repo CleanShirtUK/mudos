@@ -1,0 +1,14 @@
+id = "nes"
+title = "NES"
+libretro = "Nintendo - Nintendo Entertainment System"   # libretro database/thumbnail set
+extensions = ["nes", "fds", "unf", "unif"]
+aliases = ["famicom", "fc"]
+
+[emulator]
+core = "mesen"
+
+[[bios]]
+name = "Famicom Disk System BIOS"
+dest = "disksys.rom"
+md5 = ["ca30b50f880eb660a320674ed365ef7a"]
+optional = true

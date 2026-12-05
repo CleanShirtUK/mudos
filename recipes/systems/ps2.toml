@@ -1,0 +1,53 @@
+id = "ps2"
+title = "PlayStation 2"
+libretro = "Sony - PlayStation 2"
+extensions = []
+aliases = ["playstation2"]
+
+# PCSX2 is far ahead of the PS2 cores; it runs from Flathub with a seeded
+# configuration (no setup wizard, BIOS folder, SDL controller mapped).
+[emulator]
+flatpak = "net.pcsx2.PCSX2"
+args = ["-fullscreen", "-nogui", "-batch", "--", "{rom}"]
+config = "config/PCSX2/inis/PCSX2.ini"
+
+[emulator.ini.UI]
+SetupWizardIncomplete = "false"
+ConfirmShutdown = "false"
+StartFullscreen = "true"
+HideMouseCursor = "true"
+[emulator.ini.Folders]
+Bios = "{bios}"
+[emulator.ini.InputSources]
+SDL = "true"
+[emulator.ini.Pad1]
+Type = "DualShock2"
+Up = "SDL-0/DPadUp"
+Down = "SDL-0/DPadDown"
+Left = "SDL-0/DPadLeft"
+Right = "SDL-0/DPadRight"
+Triangle = "SDL-0/FaceNorth"
+Circle = "SDL-0/FaceEast"
+Cross = "SDL-0/FaceSouth"
+Square = "SDL-0/FaceWest"
+Select = "SDL-0/Back"
+Start = "SDL-0/Start"
+L1 = "SDL-0/LeftShoulder"
+R1 = "SDL-0/RightShoulder"
+L2 = "SDL-0/+LeftTrigger"
+R2 = "SDL-0/+RightTrigger"
+L3 = "SDL-0/LeftStick"
+R3 = "SDL-0/RightStick"
+LUp = "SDL-0/-LeftY"
+LDown = "SDL-0/+LeftY"
+LLeft = "SDL-0/-LeftX"
+LRight = "SDL-0/+LeftX"
+RUp = "SDL-0/-RightY"
+RDown = "SDL-0/+RightY"
+RLeft = "SDL-0/-RightX"
+RRight = "SDL-0/+RightX"
+LargeMotor = "SDL-0/LargeMotor"
+SmallMotor = "SDL-0/SmallMotor"
+
+# PS2 BIOS dumps differ per console model; any file the player puts in
+# Inbox/bios is copied to the BIOS folder and PCSX2 picks a valid one.

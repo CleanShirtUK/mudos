@@ -1,0 +1,8 @@
+id = "mastersystem"
+title = "Master System"
+libretro = "Sega - Master System - Mark III"   # libretro database/thumbnail set
+extensions = ["sms"]
+aliases = ["sms"]
+
+[emulator]
+core = "genesis_plus_gx"

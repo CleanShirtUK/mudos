@@ -1,0 +1,8 @@
+id = "genesis"
+title = "Mega Drive / Genesis"
+libretro = "Sega - Mega Drive - Genesis"   # libretro database/thumbnail set
+extensions = ["md", "gen", "smd"]
+aliases = ["megadrive", "md"]
+
+[emulator]
+core = "genesis_plus_gx"

@@ -25,6 +25,9 @@ def public_game(game: dict) -> dict:
         "addedAt": game["added_at"],
         "description": game["extra"].get("description", ""),
         "needs": game["extra"].get("missing", []),
+        # What to call where the game comes from, when not just the provider
+        # (emulation: the system, e.g. "Game Boy Color").
+        "source": game["extra"].get("source", ""),
     }
 
 

@@ -37,6 +37,9 @@ GAME_ENV = {
 }
 
 
+FAILED_START_SECONDS = 15
+
+
 def unit_name(game_id: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
     return f"mudos-game-{safe}"
@@ -88,7 +91,7 @@ class Launcher:
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
-                        "state": "running", "frozen": False}
+                        "state": "running", "frozen": False, "title": game["title"]}
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
@@ -128,7 +131,15 @@ class Launcher:
                 await _systemctl("stop", unit, check=False)
             ended = time.time()
             self._write_game_file(None, {})
-            self.ctx.db.record_play(game_id, current["started"], ended)
+            if code and ended - current["started"] < FAILED_START_SECONDS:
+                # Died straight away: tell the player rather than silently
+                # dropping back home, and do not count it as play.
+                self.ctx.rpc.notify("game.failed", {
+                    "gameId": game_id, "title": current.get("title", ""),
+                    "error": f"{current.get('title') or 'The game'} could not start "
+                             f"(exit code {code})."})
+            else:
+                self.ctx.db.record_play(game_id, current["started"], ended)
             self.current = None
             self._proc = None
             self._push()

@@ -1,0 +1,14 @@
+id = "saturn"
+title = "Saturn"
+libretro = "Sega - Saturn"   # libretro database/thumbnail set
+extensions = []
+aliases = ["ss"]
+
+[emulator]
+core = "kronos"
+
+[[bios]]
+name = "Saturn BIOS"
+dest = "saturn_bios.bin"
+md5 = ["af5828fdff51384f99b3c4926be27762"]
+optional = true

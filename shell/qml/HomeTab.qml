@@ -91,8 +91,8 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return "Paused · " + Theme.providerName(g.provider)
-                const parts = [Theme.providerName(g.provider)]
+                if (tab.currentRunning) return "Paused · " + Theme.sourceName(g)
+                const parts = [Theme.sourceName(g)]
                 if (g.lastPlayed) parts.push("Played " + Theme.ago(g.lastPlayed))
                 if (g.playtime >= 60) parts.push(Theme.duration(g.playtime))
                 return parts.join("  ·  ")
