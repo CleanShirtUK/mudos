@@ -145,6 +145,12 @@ class PortsProvider(Provider):
                     shutil.move(old, new)
             shutil.rmtree(target)
         staging.rename(target)
+        # Files the port needs to exist, e.g. portable.txt so a port keeps its
+        # config (and validated ROM) next to itself instead of in ~/.config.
+        for name in recipe.source.get("create", []):
+            marker = target / name
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
         (target / ".mudos-installed").write_text(json.dumps({"tag": release.get("tag_name")}))
 
     async def place_requirements(self, recipe: Recipe, job=None) -> list[str]:
@@ -177,6 +183,14 @@ class PortsProvider(Provider):
         else:
             await asyncio.to_thread(shutil.rmtree, self._dir(recipe), True)
 
+    def _binary(self, recipe: Recipe) -> Path | None:
+        """The launch binary; a glob (e.g. "*.appimage") because release
+        asset names change from version to version."""
+        pattern = recipe.launch["binary"]
+        if any(c in pattern for c in "*?["):
+            return next(iter(sorted(self._dir(recipe).glob(pattern))), None)
+        return self._dir(recipe) / pattern
+
     # ---- launch ------------------------------------------------------------
     async def launch(self, game: dict) -> LaunchSpec:
         recipe = self._recipe(game)
@@ -188,8 +202,8 @@ class PortsProvider(Provider):
         env = {k: str(v) for k, v in recipe.launch.get("env", {}).items()}
         if recipe.flatpak:
             return LaunchSpec(["flatpak", "run", recipe.flatpak, *args], env)
-        binary = self._dir(recipe) / recipe.launch["binary"]
-        if not binary.exists():
+        binary = self._binary(recipe)
+        if not binary or not binary.exists():
             raise ProviderError(f"{recipe.title} is damaged; reinstall it")
         binary.chmod(binary.stat().st_mode | 0o111)
         return LaunchSpec([str(binary), *args], {"APPIMAGE_EXTRACT_AND_RUN": "1", **env},
@@ -228,13 +242,16 @@ def _unpack(archive: Path, dest: Path) -> None:
         archive.chmod(0o755)  # AppImage or bare binary: keep as-is
         return
     archive.unlink()
-    # Flatten a single top-level directory, the common release layout.
     entries = [p for p in dest.iterdir()]
+    # Flatten a single top-level directory, the common release layout.
     if len(entries) == 1 and entries[0].is_dir():
         inner = entries[0]
         for child in inner.iterdir():
             child.rename(dest / child.name)
         inner.rmdir()
+    # A zip that only wraps a tarball (keeps Unix permissions): unpack that too.
+    elif len(entries) == 1 and re.search(r"\.tar(\.\w+)?$|\.tgz$", entries[0].name.lower()):
+        _unpack(entries[0], dest)
 
 
 def hash_files(*folders: Path) -> dict[Path, tuple[str, str]]:

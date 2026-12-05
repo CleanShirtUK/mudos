@@ -1,0 +1,19 @@
+id = "zelda64recomp"
+title = "Zelda 64: Recompiled"
+kind = "recomp"
+description = "Static recompilation of Majora's Mask: native PC version with high frame rates, widescreen and full controller support. Needs your own US N64 copy of the game."
+
+[source]
+github = "Zelda64Recomp/Zelda64Recomp"
+asset = "-Linux-X64\\.zip$"
+# With portable.txt in its folder the game keeps its config there, including
+# the validated ROM "mm.n64.us.1.0.z64", so its file picker never appears.
+create = ["portable.txt"]
+
+[launch]
+binary = "Zelda64Recompiled"
+
+[[requires]]
+name = "Majora's Mask (US N64 ROM, .z64)"
+dest = "mm.n64.us.1.0.z64"
+sha1 = ["d6133ace5afaa0882cf214cf88daba39e266c078"]
