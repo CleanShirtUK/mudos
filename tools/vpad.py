@@ -7,6 +7,7 @@ Run as root (it needs /dev/uinput); then write commands to the FIFO:
     echo "A" > /run/mudos-vpad              # tap A
     echo "Down Down A" > /run/mudos-vpad    # several taps
     echo "hold:Guide:1.2" > /run/mudos-vpad # hold for 1.2 s
+    echo "stick:L:20000:-8000:0.5" > /run/mudos-vpad  # push a stick for 0.5 s (+y is up)
 
 Names: A B X Y LB RB LT RT Start Back Guide L3 R3 Up Down Left Right
 The device mimics the kernel xpad driver, so SDL maps it like a real pad.
@@ -69,6 +70,13 @@ def main() -> None:
                     if token.startswith("hold:"):
                         _, name, seconds = token.split(":")
                         press(ui, name, float(seconds))
+                    elif token.startswith("stick:"):
+                        _, side, x, y, seconds = token.split(":")
+                        ax, ay = (e.ABS_X, e.ABS_Y) if side == "L" else (e.ABS_RX, e.ABS_RY)
+                        # evdev's Y axis points up on xpad; SDL inverts it.
+                        ui.write(e.EV_ABS, ax, int(x)); ui.write(e.EV_ABS, ay, -int(y)); ui.syn()
+                        time.sleep(float(seconds))
+                        ui.write(e.EV_ABS, ax, 0); ui.write(e.EV_ABS, ay, 0); ui.syn()
                     elif token.startswith("wait:"):
                         time.sleep(float(token.split(":")[1]))
                     else:

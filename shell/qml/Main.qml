@@ -87,6 +87,7 @@ Window {
             Gamepad.passthrough = true
         } else {
             closeGuide(true)
+            Gamepad.mouseMode = false
             Gamepad.passthrough = false
             }
     }

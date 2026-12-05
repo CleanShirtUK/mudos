@@ -30,6 +30,9 @@ class Gamepad : public QObject {
     Q_PROPERTY(QQuickItem *interceptor READ interceptor WRITE setInterceptor NOTIFY interceptorChanged)
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
     Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
+    // While a game is in front, turn the controller into a mouse and keyboard
+    // for the game's own launchers and dialogs (see pointer* signals).
+    Q_PROPERTY(bool mouseMode READ mouseMode WRITE setMouseMode NOTIFY mouseModeChanged)
 
 public:
     // Key codes QML sees. Face/shoulder buttons use F13+ so they never clash
@@ -56,6 +59,8 @@ public:
     void setInterceptor(QQuickItem *item);
     QString style() const { return m_style; }
     QVariantList controllers() const { return m_controllers; }
+    bool mouseMode() const { return m_mouseMode; }
+    void setMouseMode(bool v);
 
     Q_INVOKABLE void rumble(int durationMs = 120);
 
@@ -68,16 +73,24 @@ signals:
     void guidePressed();
     void guideHeld();       // ~0.8 s hold: quick power menu
     void anyInput();        // for idle/dim tracking
+    void mouseModeChanged();
+    // Mouse mode output (connected to Gamescope's XTest injection).
+    void pointerMotion(int dx, int dy);
+    void pointerButton(int button, bool down);
+    void pointerKey(quint32 keysym, bool down);
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);
     void onControllers(const QVariantList &list);
     void onRepeat();
+    void onPointerTick();
 
 private:
     void sendKey(int key, bool pressed, bool autoRepeat);
     void press(int key);
     void release(int key);
+    void mouseButton(int button, bool pressed);
+    void updatePointerTimer();
 
     QThread m_thread;
     QObject *m_worker = nullptr;
@@ -90,4 +103,8 @@ private:
     int m_repeatKey = 0;
     QTimer m_guideHold;
     bool m_guideHeldFired = false;
+    bool m_mouseMode = false;
+    QTimer m_pointer;
+    QElapsedTimer m_pointerClock;
+    double m_accX = 0, m_accY = 0, m_accScroll = 0;
 };

@@ -4,6 +4,8 @@
 #include <QQuickWindow>
 #include <QSocketNotifier>
 #include <cstdlib>
+#include <xcb/xcb_keysyms.h>
+#include <xcb/xtest.h>
 
 Q_LOGGING_CATEGORY(lcGs, "mudos.gamescope")
 
@@ -48,6 +50,7 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
 }
 
 Gamescope::~Gamescope() {
+    if (m_keysyms) xcb_key_symbols_free(m_keysyms);
     if (m_conn) xcb_disconnect(m_conn);
 }
 
@@ -149,4 +152,31 @@ void Gamescope::readEvents() {
         qCWarning(lcGs) << "X connection lost";
         m_notifier->setEnabled(false);
     }
+}
+
+void Gamescope::fakeMotion(int dx, int dy) {
+    if (!m_conn || (!dx && !dy)) return;
+    // detail 1: relative motion.
+    xcb_test_fake_input(m_conn, XCB_MOTION_NOTIFY, 1, XCB_CURRENT_TIME, XCB_NONE, int16_t(dx), int16_t(dy), 0);
+    xcb_flush(m_conn);
+}
+
+void Gamescope::fakeButton(int button, bool down) {
+    if (!m_conn) return;
+    xcb_test_fake_input(m_conn, down ? XCB_BUTTON_PRESS : XCB_BUTTON_RELEASE, uint8_t(button),
+                        XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+    xcb_flush(m_conn);
+}
+
+void Gamescope::fakeKey(quint32 keysym, bool down) {
+    if (!m_conn) return;
+    if (!m_keysyms) m_keysyms = xcb_key_symbols_alloc(m_conn);
+    xcb_keycode_t *codes = xcb_key_symbols_get_keycode(m_keysyms, keysym);
+    if (!codes) return;
+    const xcb_keycode_t code = codes[0];
+    free(codes);
+    if (code == XCB_NO_SYMBOL) return;
+    xcb_test_fake_input(m_conn, down ? XCB_KEY_PRESS : XCB_KEY_RELEASE, code, XCB_CURRENT_TIME,
+                        XCB_NONE, 0, 0, 0);
+    xcb_flush(m_conn);
 }

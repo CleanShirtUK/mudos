@@ -44,6 +44,9 @@ int main(int argc, char *argv[]) {
     Backend backend(nullptr);
     Gamepad gamepad(nullptr);
     Gamescope gamescope(nullptr);
+    QObject::connect(&gamepad, &Gamepad::pointerMotion, &gamescope, &Gamescope::fakeMotion);
+    QObject::connect(&gamepad, &Gamepad::pointerButton, &gamescope, &Gamescope::fakeButton);
+    QObject::connect(&gamepad, &Gamepad::pointerKey, &gamescope, &Gamescope::fakeKey);
 
     QQmlApplicationEngine engine;
     CachingNamFactory namFactory;

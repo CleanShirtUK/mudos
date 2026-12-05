@@ -9,6 +9,7 @@
 #include <QQuickWindow>
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <cmath>
 
 Q_LOGGING_CATEGORY(lcPad, "mudos.gamepad")
 
@@ -19,6 +20,11 @@ Gamepad *s_instance = nullptr;
 constexpr int kTriggerLeft = 1000;
 constexpr int kTriggerRight = 1001;
 constexpr int kGuide = SDL_GAMEPAD_BUTTON_GUIDE;
+// The left stick as a d-pad: own ids, so mouse mode can tell it from the real d-pad.
+constexpr int kStickUp = 1002, kStickDown = 1003, kStickLeft = 1004, kStickRight = 1005;
+
+// Latest stick positions of whichever controller moved last (mouse mode).
+std::atomic_int s_stick[4];  // left x, left y, right x, right y
 
 QString styleFor(SDL_Gamepad *pad) {
     switch (SDL_GetGamepadType(pad)) {
@@ -124,12 +130,20 @@ private:
         const auto engaged = [](int v, bool was) { return was ? std::abs(v) > 11500 : std::abs(v) > 19700; };
         switch (axis) {
         case SDL_GAMEPAD_AXIS_LEFTX:
-            set(SDL_GAMEPAD_BUTTON_DPAD_LEFT, value < 0 && engaged(value, held.value(SDL_GAMEPAD_BUTTON_DPAD_LEFT)));
-            set(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, value > 0 && engaged(value, held.value(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)));
+            s_stick[0] = value;
+            set(kStickLeft, value < 0 && engaged(value, held.value(kStickLeft)));
+            set(kStickRight, value > 0 && engaged(value, held.value(kStickRight)));
             break;
         case SDL_GAMEPAD_AXIS_LEFTY:
-            set(SDL_GAMEPAD_BUTTON_DPAD_UP, value < 0 && engaged(value, held.value(SDL_GAMEPAD_BUTTON_DPAD_UP)));
-            set(SDL_GAMEPAD_BUTTON_DPAD_DOWN, value > 0 && engaged(value, held.value(SDL_GAMEPAD_BUTTON_DPAD_DOWN)));
+            s_stick[1] = value;
+            set(kStickUp, value < 0 && engaged(value, held.value(kStickUp)));
+            set(kStickDown, value > 0 && engaged(value, held.value(kStickDown)));
+            break;
+        case SDL_GAMEPAD_AXIS_RIGHTX:
+            s_stick[2] = value;
+            break;
+        case SDL_GAMEPAD_AXIS_RIGHTY:
+            s_stick[3] = value;
             break;
         case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
             set(kTriggerLeft, engaged(value, held.value(kTriggerLeft)));
@@ -198,6 +212,10 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     m_repeat.setTimerType(Qt::PreciseTimer);
     connect(&m_repeat, &QTimer::timeout, this, &Gamepad::onRepeat);
 
+    m_pointer.setTimerType(Qt::PreciseTimer);
+    m_pointer.setInterval(8);  // ~120 Hz pointer updates, only while mouse mode is live
+    connect(&m_pointer, &QTimer::timeout, this, &Gamepad::onPointerTick);
+
     m_guideHold.setSingleShot(true);
     m_guideHold.setInterval(800);
     connect(&m_guideHold, &QTimer::timeout, this, [this] {
@@ -216,7 +234,85 @@ void Gamepad::setPassthrough(bool v) {
     if (v == m_passthrough) return;
     m_passthrough = v;
     if (v && m_repeatKey) release(m_repeatKey);
+    updatePointerTimer();
     emit passthroughChanged();
+}
+
+void Gamepad::setMouseMode(bool v) {
+    if (v == m_mouseMode) return;
+    m_mouseMode = v;
+    updatePointerTimer();
+    emit mouseModeChanged();
+}
+
+void Gamepad::updatePointerTimer() {
+    const bool live = m_mouseMode && m_passthrough;
+    if (live && !m_pointer.isActive()) {
+        m_accX = m_accY = m_accScroll = 0;
+        m_pointerClock.start();
+        m_pointer.start();
+    } else if (!live && m_pointer.isActive()) {
+        m_pointer.stop();
+        for (int b : {1, 3}) emit pointerButton(b, false);   // never leave a button held
+    }
+}
+
+namespace {
+// Stick deflection (-32768..32767) to -1..1 with a dead zone and a curve that
+// keeps small movements precise.
+double shaped(int raw) {
+    constexpr double dead = 7000, full = 32767;
+    const double mag = std::abs(double(raw));
+    if (mag <= dead) return 0;
+    const double t = std::min(1.0, (mag - dead) / (full - dead));
+    return std::copysign(t * t, double(raw));
+}
+}  // namespace
+
+void Gamepad::onPointerTick() {
+    const double dt = std::min(0.05, m_pointerClock.restart() / 1000.0);
+    constexpr double pointerSpeed = 1400;  // px/s at full deflection
+    constexpr double scrollSpeed = 14;     // wheel steps/s at full deflection
+    m_accX += shaped(s_stick[0]) * pointerSpeed * dt;
+    m_accY += shaped(s_stick[1]) * pointerSpeed * dt;
+    const int dx = int(m_accX), dy = int(m_accY);
+    m_accX -= dx;
+    m_accY -= dy;
+    if (dx || dy) {
+        emit pointerMotion(dx, dy);
+        emit anyInput();
+    }
+    m_accScroll += shaped(s_stick[3]) * scrollSpeed * dt;
+    while (std::abs(m_accScroll) >= 1) {
+        const int button = m_accScroll < 0 ? 4 : 5;   // up : down
+        emit pointerButton(button, true);
+        emit pointerButton(button, false);
+        m_accScroll -= std::copysign(1.0, m_accScroll);
+    }
+}
+
+// Mouse mode: A/RT left click, X/LT right click, B Escape, Y/Start Enter,
+// d-pad arrows, RB Tab, LB Shift+Tab, Select Backspace.
+void Gamepad::mouseButton(int button, bool pressed) {
+    auto key = [&](quint32 keysym) { emit pointerKey(keysym, pressed); };
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: case kTriggerRight: emit pointerButton(1, pressed); break;
+    case SDL_GAMEPAD_BUTTON_WEST: case kTriggerLeft: emit pointerButton(3, pressed); break;
+    case SDL_GAMEPAD_BUTTON_EAST: key(0xff1b); break;                       // Escape
+    case SDL_GAMEPAD_BUTTON_NORTH: case SDL_GAMEPAD_BUTTON_START: key(0xff0d); break;  // Return
+    case SDL_GAMEPAD_BUTTON_BACK: key(0xff08); break;                       // BackSpace
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: key(0xff52); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: key(0xff54); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: key(0xff51); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: key(0xff53); break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: key(0xff09); break;             // Tab
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:                                  // Shift+Tab
+        if (pressed) emit pointerKey(0xffe1, true);
+        key(0xff09);
+        if (!pressed) emit pointerKey(0xffe1, false);
+        break;
+    default: break;   // left stick moves the pointer, right stick scrolls
+    }
 }
 
 void Gamepad::setTarget(QQuickWindow *w) {
@@ -266,7 +362,10 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
         }
         return;
     }
-    if (m_passthrough) return;
+    if (m_passthrough) {
+        if (m_mouseMode) mouseButton(button, pressed);
+        return;
+    }
     if (pressed && style != m_style) {
         m_style = style;
         emit styleChanged();
@@ -284,10 +383,10 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     case kTriggerRight: key = KeyRT; break;
     case SDL_GAMEPAD_BUTTON_START: key = KeyStart; break;
     case SDL_GAMEPAD_BUTTON_BACK: key = KeySelect; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: key = Qt::Key_Up; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: key = Qt::Key_Down; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: key = Qt::Key_Left; break;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: key = Qt::Key_Right; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: case kStickUp: key = Qt::Key_Up; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: case kStickDown: key = Qt::Key_Down; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case kStickLeft: key = Qt::Key_Left; break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case kStickRight: key = Qt::Key_Right; break;
     default: return;
     }
     pressed ? press(key) : release(key);

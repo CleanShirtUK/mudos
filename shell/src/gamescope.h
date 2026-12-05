@@ -6,6 +6,8 @@
 #include <QSet>
 #include <xcb/xcb.h>
 
+struct _XCBKeySymbols;
+
 class QQuickWindow;
 class QSocketNotifier;
 
@@ -45,6 +47,13 @@ public:
     // overlay stays mapped and is shown/hidden through its opacity (as Steam does).
     Q_INVOKABLE void setOverlayShown(QQuickWindow *window, bool shown);
 
+public slots:
+    // Synthetic pointer and keyboard input for the game in front (controller
+    // "mouse mode"), injected through XTest on gamescope's X server.
+    void fakeMotion(int dx, int dy);
+    void fakeButton(int button, bool down);   // X buttons: 1 left, 3 right, 4-7 wheel
+    void fakeKey(quint32 keysym, bool down);
+
 signals:
     void gameChanged();
     void gameInFrontChanged();
@@ -61,6 +70,7 @@ private:
     xcb_connection_t *m_conn = nullptr;
     xcb_window_t m_root = 0;
     QSocketNotifier *m_notifier = nullptr;
+    _XCBKeySymbols *m_keysyms = nullptr;
     xcb_atom_t m_steamGame = 0, m_steamOverlay = 0, m_baseLayer = 0, m_opacity = 0;
     QSet<xcb_window_t> m_ours;
     QString m_game;

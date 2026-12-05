@@ -31,7 +31,7 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 # Runtime dependencies only. Installed together with a full upgrade so the
 # system is never partially upgraded.
 DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine sdl3 qrencode
-      python flatpak umu-launcher inter-font xorg-xwayland)
+      python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms)
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do

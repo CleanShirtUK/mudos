@@ -55,6 +55,11 @@ FocusScope {
                 focus: true
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
+                    Gamepad.mouseMode
+                        ? { text: "Controller as mouse: on", subtitle: "Back to normal controls",
+                            action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
+                        : { text: "Controller as mouse", subtitle: "For game menus: stick moves, A clicks",
+                            action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
                     { text: "Home", subtitle: "The game stays paused", action: () => root.shell.goHome() },
                     { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
                 ]
