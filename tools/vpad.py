@@ -82,6 +82,9 @@ def main() -> None:
                     else:
                         press(ui, token)
                     time.sleep(0.12)
+                # Tell the caller the whole line has been played.
+                with open(FIFO + ".done", "w") as done:
+                    done.write(line)
 
 
 if __name__ == "__main__":
