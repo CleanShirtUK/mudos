@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd import recipes  # noqa: E402
 from mudosd.paths import Paths  # noqa: E402
-from mudosd.providers.ports import PortsProvider, _unpack  # noqa: E402
+from mudosd.providers.ports import PortsProvider, _unpack, n64_hashes, n64_to_z64  # noqa: E402
 
 
 class Unpack(unittest.TestCase):
@@ -38,6 +38,28 @@ class Unpack(unittest.TestCase):
             zf.writestr("x-1.0/bin/x", b"x")
         _unpack(d / "x.zip", d)
         self.assertTrue((d / "bin" / "x").exists())
+
+
+class N64ByteOrder(unittest.TestCase):
+    Z64 = bytes.fromhex("80371240") + bytes(range(4, 64))
+
+    def test_v64_and_n64_become_z64(self):
+        z = self.Z64
+        v64 = b"".join(z[i:i + 2][::-1] for i in range(0, len(z), 2))
+        n64 = b"".join(z[i:i + 4][::-1] for i in range(0, len(z), 4))
+        self.assertEqual(n64_to_z64(v64), z)
+        self.assertEqual(n64_to_z64(n64), z)
+        self.assertEqual(n64_to_z64(z), z)
+
+    def test_swapped_rom_hashes_as_z64(self):
+        import hashlib
+        d = Path(tempfile.mkdtemp())
+        z = self.Z64
+        (d / "game.v64").write_bytes(b"".join(z[i:i + 2][::-1] for i in range(0, len(z), 2)))
+        (d / "game.z64").write_bytes(z)
+        found = n64_hashes({d / "game.v64": ("", ""), d / "game.z64": ("", "")})
+        self.assertEqual(list(found), [d / "game.v64"])
+        self.assertEqual(found[d / "game.v64"][0], hashlib.sha1(z).hexdigest())
 
 
 class Recipes(unittest.TestCase):

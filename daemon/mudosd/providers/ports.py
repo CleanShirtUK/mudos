@@ -166,12 +166,23 @@ class PortsProvider(Provider):
         for req in missing:
             match = next((path for path, (sha1, md5) in hashes.items()
                           if sha1 in req.sha1 or md5 in req.md5), None)
+            # N64 dumps also come byte-swapped (.v64) or little-endian (.n64);
+            # the recipes name the big-endian (.z64) hashes.
+            swapped = None
             if match is None:
+                swapped = next((path for path, (sha1, md5) in
+                                (await asyncio.to_thread(n64_hashes, hashes)).items()
+                                if sha1 in req.sha1 or md5 in req.md5), None)
+            if match is None and swapped is None:
                 still.append(req.name)
                 continue
             dest = self._data_dir(recipe) / req.dest
             dest.parent.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(shutil.copy2, match, dest)
+            if swapped is not None:
+                await asyncio.to_thread(dest.write_bytes, n64_to_z64(swapped.read_bytes()))
+                match = swapped
+            else:
+                await asyncio.to_thread(shutil.copy2, match, dest)
             log.info("%s: placed %s from %s", recipe.id, req.dest, match.name)
         return still
 
@@ -252,6 +263,44 @@ def _unpack(archive: Path, dest: Path) -> None:
     # A zip that only wraps a tarball (keeps Unix permissions): unpack that too.
     elif len(entries) == 1 and re.search(r"\.tar(\.\w+)?$|\.tgz$", entries[0].name.lower()):
         _unpack(entries[0], dest)
+
+
+_N64_MAGIC = {bytes.fromhex("37804012"): 2,   # .v64: 16-bit byte-swapped
+              bytes.fromhex("40123780"): 4}   # .n64: 32-bit little-endian
+_n64_cache: dict[tuple, tuple[str, str]] = {}
+
+
+def n64_to_z64(data: bytes) -> bytes:
+    """An N64 ROM in big-endian (.z64) order, whatever order it came in."""
+    width = _N64_MAGIC.get(data[:4])
+    if width is None:
+        return data
+    out = bytearray(data)
+    for i in range(width):
+        out[i::width] = data[width - 1 - i::width]
+    return bytes(out)
+
+
+def n64_hashes(hashes: dict[Path, tuple[str, str]]) -> dict[Path, tuple[str, str]]:
+    """sha1/md5 of the .z64 form of every byte-swapped N64 ROM among the files."""
+    import hashlib
+    result = {}
+    for path in hashes:
+        try:
+            st = path.stat()
+            if st.st_size > (64 << 20) or st.st_size % 4:
+                continue
+            with open(path, "rb") as fh:
+                if fh.read(4) not in _N64_MAGIC:
+                    continue
+            key = (str(path), st.st_size, st.st_mtime)
+            if key not in _n64_cache:
+                data = n64_to_z64(path.read_bytes())
+                _n64_cache[key] = (hashlib.sha1(data).hexdigest(), hashlib.md5(data).hexdigest())
+            result[path] = _n64_cache[key]
+        except OSError:
+            continue
+    return result
 
 
 def hash_files(*folders: Path) -> dict[Path, tuple[str, str]]:
