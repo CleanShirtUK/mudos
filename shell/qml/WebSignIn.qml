@@ -32,20 +32,20 @@ FocusScope {
         "html{scroll-behavior:smooth}"
 
     onActiveChanged: Gamepad.interceptor = active ? interceptor : null
-    onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.page : null
-    onPageChanged: if (pointerShown) Gamepad.pointerItem = root.page
+    onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.front : null
+    onFrontChanged: if (pointerShown) Gamepad.pointerItem = root.front
     Component.onDestruction: {
         if (Gamepad.interceptor === interceptor) Gamepad.interceptor = null
         if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
     }
 
     function typeText(text) {
-        root.page.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")")
+        root.front.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")")
     }
-    function deleteBack() { root.page.runJavaScript("document.execCommand('delete')") }
+    function deleteBack() { root.front.runJavaScript("document.execCommand('delete')") }
 
     // The page the controller works on: a popup the site opened, else the main page.
-    readonly property WebEngineView page: popup.visible ? popup : view
+    readonly property WebEngineView front: popup.visible ? popup : view
 
     function pageLoaded(v, info) {
         const url = info.url.toString()
@@ -117,7 +117,7 @@ FocusScope {
                 else if (event.key === Buttons.a && !event.isAutoRepeat) {
                     Gamepad.pointerClick()
                     // A click on a text field brings up the keyboard.
-                    root.page.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                    root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
                         "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
                         "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
                         function (isField) { if (isField) keyboard.open() })
@@ -129,13 +129,13 @@ FocusScope {
             if (event.key === Buttons.a && !event.isAutoRepeat) {
                 // On a text field A opens the keyboard; elsewhere let it click.
                 event.accepted = true
-                root.page.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
                     "if(e.isContentEditable)return true;if(e.tagName==='TEXTAREA')return true;" +
                     "if(e.tagName!=='INPUT')return false;" +
                     "return ['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
                     function (isField) {
                         if (isField) keyboard.open()
-                        else root.page.runJavaScript("document.activeElement && document.activeElement.click()")
+                        else root.front.runJavaScript("document.activeElement && document.activeElement.click()")
                     })
             }
         }
@@ -166,7 +166,7 @@ FocusScope {
         onBackspace: root.deleteBack()
         onEnter: {
             visible = false
-            root.page.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
+            root.front.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
                 "if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}})()")
         }
         onClosed: visible = false
