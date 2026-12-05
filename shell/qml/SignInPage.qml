@@ -14,7 +14,8 @@ SubPage {
     property string error: ""
     property bool finishing: false
     title: "Sign in to " + (provider.name || "")
-    hints: !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
+    hints: request && request.method === "form" ? [{ button: "a", text: "Select" }, { button: "b", text: "Cancel" }]
+           : !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
            : web.item && web.item.pointer
            ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
            : [{ button: "a", text: "Select" }, { button: "x", text: "Pointer" }, { button: "y", text: "Keyboard" },
@@ -66,7 +67,7 @@ SubPage {
     }
 
     Text {
-        visible: !!page.error
+        visible: !!page.error && !(page.request && page.request.method === "form")
         anchors.centerIn: parent
         width: parent.width * 0.7
         text: page.error
@@ -108,6 +109,17 @@ SubPage {
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
         }
+    }
+
+    // ---- form (server address, pairing code) ---------------------------------
+    FormSignIn {
+        anchors.fill: parent
+        visible: !page.finishing && !!page.request && page.request.method === "form"
+        focus: visible
+        fields: page.request && page.request.fields ? page.request.fields : []
+        message: page.error ? page.error : page.request ? page.request.message : ""
+        error: !!page.error
+        onSubmitted: (values) => { page.error = ""; page.complete(JSON.stringify(values)) }
     }
 
     // ---- web view (only created for web sign-in; Chromium is heavy) ------------

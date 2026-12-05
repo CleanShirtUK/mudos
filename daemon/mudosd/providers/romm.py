@@ -1,0 +1,332 @@
+"""RomM: a self-hosted ROM library (https://github.com/rommapp/romm) as a game source.
+
+Signing in pairs the console with the server once: the player enters the
+server's address and either the 8-digit pairing code RomM shows under
+Client API Tokens (exchanged here for the token) or a token itself. The
+token and address live in the provider's auth file, readable by the console
+user only.
+
+Every ROM on a platform the console emulates is listed. Installing downloads
+it (and the platform's firmware) to ~/Games/romm/<system>/<rom id>/, outside
+the folders the emulation provider scans, so a game is listed once; playing
+it uses the emulation provider's emulators and settings.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from .base import Provider, ProviderError, SignIn
+from .emulation import _games_in, _thumbnails
+
+log = logging.getLogger(__name__)
+
+USER_AGENT = "mudos"
+PAGE = 500
+COMPLETE = ".mudos-complete"
+
+
+class RommProvider(Provider):
+    id = "romm"
+    name = "RomM"
+    kind = "store"
+    needs_account = True
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self._me: tuple[str, str] | None = None   # (url, account name)
+
+    # ---- credentials -------------------------------------------------------
+    @property
+    def _auth_file(self) -> Path:
+        return self.ctx.paths.provider_config(self.id) / "auth.json"
+
+    def _auth(self) -> dict[str, str] | None:
+        try:
+            data = json.loads(self._auth_file.read_text())
+        except (OSError, ValueError):
+            return None
+        return data if data.get("url") and data.get("token") else None
+
+    def _save_auth(self, url: str, token: str) -> None:
+        path = self._auth_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps({"url": url, "token": token}))
+        tmp.replace(path)
+
+    # ---- http --------------------------------------------------------------
+    def _request(self, path: str, *, auth: dict | None = None, data: bytes | None = None,
+                 base: str | None = None, timeout: int = 30) -> urllib.request.Request:
+        auth = auth or self._auth()
+        if not auth and base is None:
+            raise ProviderError("Sign in to RomM first.")
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        if auth:
+            headers["Authorization"] = f"Bearer {auth['token']}"
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        return urllib.request.Request((base or auth["url"]) + path, data=data, headers=headers)
+
+    def _get_json(self, path: str, auth: dict | None = None) -> Any:
+        try:
+            with urllib.request.urlopen(self._request(path, auth=auth), timeout=30) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                raise ProviderError("RomM refused the console's token. Sign in to RomM again.") from err
+            raise ProviderError(f"RomM error {err.code}.") from err
+        except (urllib.error.URLError, TimeoutError, ValueError) as err:
+            raise ProviderError("Could not reach the RomM server.") from err
+
+    # ---- status ------------------------------------------------------------
+    async def account(self) -> dict[str, Any] | None:
+        auth = self._auth()
+        if not auth:
+            return None
+        if not self._me or self._me[0] != auth["url"]:
+            name = urllib.parse.urlparse(auth["url"]).hostname or auth["url"]
+            try:  # a friendlier name when the token may read the user (scope me.read)
+                me = await asyncio.to_thread(self._get_json, "/api/users/me", auth)
+                name = f"{me.get('username') or name} on {urllib.parse.urlparse(auth['url']).hostname}"
+            except ProviderError:
+                pass
+            self._me = (auth["url"], name)
+        return {"name": self._me[1]}
+
+    # ---- sign in -----------------------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        previous = self._auth()
+        return SignIn(
+            method="form", url="",
+            message="In RomM, open Administration › Client API Tokens, create a token for this "
+                    "console and choose Pair to get a code.",
+            fields=[
+                {"id": "url", "label": "Server address", "kind": "url",
+                 "value": previous["url"] if previous else "https://"},
+                {"id": "code", "label": "Pairing code (or the token itself)", "kind": "code", "value": ""},
+            ])
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        try:
+            values = captured if isinstance(captured, dict) else json.loads(captured)
+        except (TypeError, ValueError):
+            raise ProviderError("Enter the server address and pairing code.") from None
+        url = _normalise_url(values.get("url", ""))
+        code = "".join(str(values.get("code", "")).split())
+        if not url or not code:
+            raise ProviderError("Enter the server address and pairing code.")
+        token = code if code.startswith("rmm_") else await asyncio.to_thread(self._exchange, url, code)
+        auth = {"url": url, "token": token}
+        platforms = await asyncio.to_thread(self._get_json, "/api/platforms", auth)
+        if not isinstance(platforms, list):
+            raise ProviderError("That server did not answer like RomM.")
+        self._save_auth(url, token)
+        self._me = None
+
+    def _exchange(self, url: str, code: str) -> str:
+        body = json.dumps({"code": code}).encode()
+        request = self._request("/api/client-tokens/exchange", auth={}, base=url, data=body)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as resp:
+                data = json.load(resp)
+        except urllib.error.HTTPError as err:
+            raise ProviderError("RomM did not accept that code. Codes last 5 minutes; "
+                                "make a new one and try again.") from err
+        except (urllib.error.URLError, TimeoutError, ValueError) as err:
+            raise ProviderError("Could not reach the RomM server at that address.") from err
+        token = _find_token(data)
+        if not token:
+            raise ProviderError("RomM did not return a token.")
+        return token
+
+    async def sign_out(self) -> None:
+        self._auth_file.unlink(missing_ok=True)
+        self._me = None
+
+    # ---- catalogue ---------------------------------------------------------
+    @property
+    def _emulation(self):
+        return self.ctx.library.provider("emulation")
+
+    def _folder(self, system_id: str, rom_id: int | str) -> Path:
+        return self.ctx.paths.install_root(self.id) / system_id / str(rom_id)
+
+    async def catalogue(self) -> list[dict]:
+        if not self._auth():
+            return []
+        emulation = self._emulation
+        platforms = await asyncio.to_thread(self._get_json, "/api/platforms")
+        systems = {}
+        for p in platforms:
+            system = emulation.system_for(p.get("slug", ""), p.get("fs_slug", ""))
+            if system and p.get("rom_count"):
+                systems[p["id"]] = system
+        entries = []
+        offset = 0
+        while True:
+            query = urllib.parse.urlencode({"limit": PAGE, "offset": offset, "order_by": "name"})
+            page = await asyncio.to_thread(self._get_json, f"/api/roms?{query}")
+            items = page.get("items", []) if isinstance(page, dict) else []
+            for rom in items:
+                system = systems.get(rom.get("platform_id"))
+                if not system or rom.get("missing_from_fs"):
+                    continue
+                entries.append(self._entry(rom, system))
+            offset += len(items)
+            if not items or offset >= int(page.get("total") or 0):
+                break
+        return entries
+
+    def _entry(self, rom: dict, system) -> dict:
+        folder = self._folder(system.id, rom["id"])
+        installed = (folder / COMPLETE).is_file()
+        stem = rom.get("fs_name_no_ext") or Path(rom.get("fs_name", "")).stem
+        art = _thumbnails(system, stem)
+        if str(rom.get("url_cover") or "").startswith("https://"):
+            art = {**art, "cover": rom["url_cover"]}
+        return {
+            "key": str(rom["id"]),
+            "title": rom.get("name") or stem,
+            "platform": system.id,
+            "installed": installed,
+            "install_path": str(folder) if installed else "",
+            "install_size": int(rom.get("fs_size_bytes") or 0) if installed else 0,
+            "download_size": int(rom.get("fs_size_bytes") or 0),
+            "art": art,
+            "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
+                      "platform_id": rom.get("platform_id"), "multi": bool(rom.get("has_multiple_files")),
+                      "source": f"RomM · {system.title}"},
+        }
+
+    # ---- lifecycle ---------------------------------------------------------
+    def _system(self, game: dict):
+        system = self._emulation.system_for(game["extra"]["system"])
+        if not system:
+            raise ProviderError(f"{game['title']}: this console has no emulator for it")
+        return system
+
+    async def install(self, game: dict, job) -> None:
+        extra = game["extra"]
+        system = self._system(game)
+        # The emulator first (a Flatpak for some systems), so a download is playable.
+        await self._emulation.install({"title": game["title"], "extra": {"system": system.id}}, job)
+        await self._firmware(extra["platform_id"], job)
+
+        folder = self._folder(system.id, extra["rom_id"])
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        name = extra["fs_name"]
+        path = f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}"
+        dest = folder / (name + ".zip" if extra.get("multi") else name)
+        job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
+        try:
+            await asyncio.to_thread(self._download, path, dest, job)
+            if extra.get("multi"):   # folder games arrive as one zip
+                job.update(stage="Unpacking", progress=-1, force=True)
+                await asyncio.to_thread(_unzip, dest, folder)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        (folder / COMPLETE).touch()
+
+    def _download(self, path: str, dest: Path, job) -> None:
+        part = dest.with_name(dest.name + ".part")
+        try:
+            with urllib.request.urlopen(self._request(path), timeout=60) as resp, open(part, "wb") as out:
+                total = int(resp.headers.get("Content-Length") or 0) or job.total or 0
+                done = 0
+                while chunk := resp.read(1 << 20):
+                    out.write(chunk)
+                    done += len(chunk)
+                    job.update(downloaded=done, total=total, progress=done / total if total else -1)
+        except urllib.error.HTTPError as err:
+            part.unlink(missing_ok=True)
+            raise ProviderError(f"RomM could not send the game (error {err.code}).") from err
+        except (urllib.error.URLError, TimeoutError) as err:
+            part.unlink(missing_ok=True)
+            raise ProviderError("Lost the connection to the RomM server.") from err
+        part.replace(dest)
+
+    async def _firmware(self, platform_id: int, job) -> None:
+        """The platform's BIOS files from RomM, for any the console does not have yet."""
+        try:
+            files = await asyncio.to_thread(self._get_json, f"/api/firmware?platform_id={platform_id}")
+        except ProviderError as err:   # a token without firmware.read: the game may still run
+            log.info("romm firmware list: %s", err)
+            return
+        bios = self.ctx.paths.bios
+        bios.mkdir(parents=True, exist_ok=True)
+        for fw in files if isinstance(files, list) else []:
+            name = Path(fw.get("file_name") or "").name
+            if not name or (bios / name).exists():
+                continue
+            job.update(stage=f"Downloading {name}", progress=-1, force=True)
+            try:
+                await asyncio.to_thread(
+                    self._download, f"/api/firmware/{fw['id']}/content/{urllib.parse.quote(name)}",
+                    bios / name, job)
+            except ProviderError as err:
+                log.warning("romm firmware %s: %s", name, err)
+
+    async def uninstall(self, game: dict) -> None:
+        folder = self._folder(game["extra"]["system"], game["extra"]["rom_id"])
+        await asyncio.to_thread(shutil.rmtree, folder, True)
+
+    async def launch(self, game: dict):
+        system = self._system(game)
+        folder = self._folder(system.id, game["extra"]["rom_id"])
+        if not (folder / COMPLETE).is_file():
+            raise ProviderError(f"{game['title']} is not downloaded")
+        roms = _games_in(folder)
+        # A multi-disc game: its playlist, else the first disc.
+        rom = next((r for r in roms if r.suffix.lower() == ".m3u"), None) or (roms[0] if roms else None)
+        if rom is None:
+            raise ProviderError(f"{game['title']}: nothing playable was downloaded")
+        return self._emulation.launch_rom(system, rom)
+
+
+def _normalise_url(url: str) -> str:
+    url = url.strip()
+    if url and "://" not in url:
+        url = "https://" + url
+    url = url.rstrip("/")
+    if url.endswith("/api"):
+        url = url[:-4]
+    parsed = urllib.parse.urlparse(url)
+    return url if parsed.scheme in ("http", "https") and parsed.netloc else ""
+
+
+def _find_token(data: Any) -> str:
+    """The rmm_ token wherever the exchange response puts it."""
+    if isinstance(data, str):
+        return data if data.startswith("rmm_") else ""
+    if isinstance(data, dict):
+        for value in data.values():
+            if found := _find_token(value):
+                return found
+    if isinstance(data, list):
+        for value in data:
+            if found := _find_token(value):
+                return found
+    return ""
+
+
+def _unzip(archive: Path, folder: Path) -> None:
+    with zipfile.ZipFile(archive) as zf:
+        for member in zf.namelist():   # no paths outside the game folder
+            target = (folder / member).resolve()
+            if not target.is_relative_to(folder.resolve()):
+                raise ProviderError("RomM sent an unsafe archive.")
+        zf.extractall(folder)
+    archive.unlink()

@@ -18,6 +18,7 @@ from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.gog import GogProvider
 from .providers.ports import PortsProvider
+from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .rpc import RpcServer
 from .system import System
@@ -27,8 +28,8 @@ log = logging.getLogger("mudosd")
 
 def build_providers(ctx: Context) -> list:
     # Stores first, in no particular order of preference: every store is equal.
-    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), EmulationProvider(ctx),
-            PortsProvider(ctx)]
+    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), RommProvider(ctx),
+            EmulationProvider(ctx), PortsProvider(ctx)]
 
 
 class Session:

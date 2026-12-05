@@ -27,6 +27,8 @@ class SignIn:
       first URL matching ``capture`` (a regex) to ``sign_in_complete``.
     ``qr``: show ``url`` as a QR code with ``message``; the provider finishes on its
       own and reports through ``provider.state``.
+    ``form``: ask for ``fields`` ({id, label, kind, value}) with the on-screen
+      keyboard; ``sign_in_complete`` receives them as a JSON object.
     """
 
     method: str
@@ -34,10 +36,11 @@ class SignIn:
     capture: str = ""
     message: str = ""
     session: str = ""
+    fields: list[dict] = field(default_factory=list)
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self) -> dict[str, Any]:
         return {"method": self.method, "url": self.url, "capture": self.capture,
-                "message": self.message, "session": self.session}
+                "message": self.message, "session": self.session, "fields": self.fields}
 
 
 class ProviderError(Exception):

@@ -145,6 +145,9 @@ class EmulationProvider(Provider):
             return set()
         return {line.strip() for line in out.splitlines() if line.strip()}
 
+    def missing_bios(self, system: System) -> list[str]:
+        return self._missing_bios(system)
+
     def _missing_bios(self, system: System) -> list[str]:
         """Names of BIOS files the player still has to supply (one per group)."""
         bios = self.ctx.paths.bios
@@ -280,6 +283,21 @@ class EmulationProvider(Provider):
         rom = self.ctx.paths.roms / system.id / game["extra"]["rom"]
         if not rom.exists():
             raise ProviderError(f"{game['title']} is no longer in the library")
+        return self.launch_rom(system, rom)
+
+    def system_for(self, *names: str) -> System | None:
+        """The system a platform name (id or alias, e.g. RomM's slug) refers to."""
+        if not self.systems:
+            self.systems = load_systems()
+        for name in names:
+            name = (name or "").lower()
+            for system in self.systems.values():
+                if name == system.id or name in system.aliases:
+                    return system
+        return None
+
+    def launch_rom(self, system: System, rom: Path) -> LaunchSpec:
+        """Start any ROM file (ours or another provider's) in the system's emulator."""
         if missing := self._missing_bios(system):
             raise ProviderError("Needs " + ", ".join(missing)
                                 + ". Add it to the Inbox from your phone or a USB stick.")
