@@ -32,41 +32,71 @@ FocusScope {
         "html{scroll-behavior:smooth}"
 
     onActiveChanged: Gamepad.interceptor = active ? interceptor : null
-    onPointerShownChanged: Gamepad.pointerItem = pointerShown ? view : null
+    onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.page : null
+    onPageChanged: if (pointerShown) Gamepad.pointerItem = root.page
     Component.onDestruction: {
         if (Gamepad.interceptor === interceptor) Gamepad.interceptor = null
-        if (Gamepad.pointerItem === view) Gamepad.pointerItem = null
+        if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
     }
 
     function typeText(text) {
-        view.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")")
+        root.page.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")")
     }
-    function deleteBack() { view.runJavaScript("document.execCommand('delete')") }
+    function deleteBack() { root.page.runJavaScript("document.execCommand('delete')") }
+
+    // The page the controller works on: a popup the site opened, else the main page.
+    readonly property WebEngineView page: popup.visible ? popup : view
+
+    function pageLoaded(v, info) {
+        const url = info.url.toString()
+        if (info.status === WebEngineView.LoadSucceededStatus) {
+            v.runJavaScript("(function(){var s=document.createElement('style');s.textContent="
+                            + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
+            if (root.matches(url))
+                v.runJavaScript("document.body ? document.body.innerText : ''",
+                                (body) => root.finish(url + "\n" + (body || "")))
+        } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
+            root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
+        }
+    }
+    // Redirects carrying the code in the URL are enough on their own.
+    function urlSeen(u) {
+        u = u.toString()
+        if (root.matches(u) && /[?&]code=/.test(u)) root.finish(u + "\n")
+    }
+
+    WebEngineProfile { id: profile; offTheRecord: true }   // tokens live with the provider backend, not here
 
     WebEngineView {
         id: view
         anchors.fill: parent
-        focus: true
-        profile: WebEngineProfile { offTheRecord: true }   // tokens live with the provider backend, not here
+        focus: !popup.visible
+        profile: profile
         settings.focusOnNavigationEnabled: true
-        onLoadingChanged: (info) => {
-            const url = info.url.toString()
-            if (info.status === WebEngineView.LoadSucceededStatus) {
-                view.runJavaScript("(function(){var s=document.createElement('style');s.textContent="
-                                   + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
-                if (root.matches(url))
-                    view.runJavaScript("document.body ? document.body.innerText : ''",
-                                       (body) => root.finish(url + "\n" + (body || "")))
-            } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
-                root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
-            }
+        onLoadingChanged: (info) => root.pageLoaded(view, info)
+        onUrlChanged: root.urlSeen(url)
+        // Sites sign in through popups that report back to this page and then
+        // close themselves: give them a real window (stacked on top) so that works.
+        onNewWindowRequested: (request) => {
+            popup.visible = true
+            request.openIn(popup)
+            popup.forceActiveFocus()
         }
-        // Redirects carrying the code in the URL are enough on their own.
-        onUrlChanged: {
-            const u = url.toString()
-            if (root.matches(u) && /[?&]code=/.test(u)) root.finish(u + "\n")
+    }
+    WebEngineView {
+        id: popup
+        anchors.fill: parent
+        visible: false
+        focus: visible
+        profile: profile
+        settings.focusOnNavigationEnabled: true
+        onLoadingChanged: (info) => root.pageLoaded(popup, info)
+        onUrlChanged: root.urlSeen(url)
+        onNewWindowRequested: (request) => popup.url = request.requestedUrl
+        onWindowCloseRequested: {
+            popup.visible = false
+            view.forceActiveFocus()
         }
-        onNewWindowRequested: (request) => view.url = request.requestedUrl   // keep popups in place
     }
 
     // Sees controller presses before the page does.
@@ -87,7 +117,7 @@ FocusScope {
                 else if (event.key === Buttons.a && !event.isAutoRepeat) {
                     Gamepad.pointerClick()
                     // A click on a text field brings up the keyboard.
-                    view.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                    root.page.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
                         "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
                         "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
                         function (isField) { if (isField) keyboard.open() })
@@ -99,13 +129,13 @@ FocusScope {
             if (event.key === Buttons.a && !event.isAutoRepeat) {
                 // On a text field A opens the keyboard; elsewhere let it click.
                 event.accepted = true
-                view.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                root.page.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
                     "if(e.isContentEditable)return true;if(e.tagName==='TEXTAREA')return true;" +
                     "if(e.tagName!=='INPUT')return false;" +
                     "return ['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
                     function (isField) {
                         if (isField) keyboard.open()
-                        else view.runJavaScript("document.activeElement && document.activeElement.click()")
+                        else root.page.runJavaScript("document.activeElement && document.activeElement.click()")
                     })
             }
         }
@@ -136,7 +166,7 @@ FocusScope {
         onBackspace: root.deleteBack()
         onEnter: {
             visible = false
-            view.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
+            root.page.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
                 "if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}})()")
         }
         onClosed: visible = false
