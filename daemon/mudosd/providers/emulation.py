@@ -292,7 +292,10 @@ class EmulationProvider(Provider):
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
         config = self._retroarch_config()
-        return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", str(config),
+        # Optional local tweaks (e.g. player order), applied after ours.
+        override = config.with_name("override.cfg")
+        configs = f"{config}|{override}" if override.is_file() else str(config)
+        return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
                            "-L", str(core), str(rom)], cwd=str(rom.parent))
 
     # ---- emulator configuration -------------------------------------------
@@ -322,10 +325,14 @@ class EmulationProvider(Provider):
             "savestate_auto_save": "false",
             "video_driver": "vulkan",
             "notification_show_autoconfig": "false",
+            # No RetroArch pop-ups or banners over the game.
+            "menu_enable_widgets": "false",
+            "video_font_enable": "false",
             # Commands from the console (save/load state from the Guide).
             "network_cmd_enable": "true",
             "network_cmd_port": "55355",
         }
+        settings.update(_retropad_binds())
         path = self.ctx.paths.provider_config(self.id) / "retroarch.cfg"
         path.parent.mkdir(parents=True, exist_ok=True)
         for key in ("savefile_directory", "savestate_directory", "screenshot_directory"):
@@ -362,6 +369,25 @@ class EmulationProvider(Provider):
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "w", encoding="utf-8") as fh:
                 parser.write(fh, space_around_delimiters=True)
+
+
+def _retropad_binds(players: int = 4) -> dict[str, str]:
+    """Every controller seen through SDL's game-controller API has the same
+    layout, so one mapping fits all pads (RetroArch ships no profiles for its
+    sdl2 driver in Arch). SDL indices: A0 B1 X2 Y3 Back4 Guide5 Start6 L3 7
+    R3 8 LB9 RB10 Up11 Down12 Left13 Right14; axes LX0 LY1 RX2 RY3 LT4 RT5.
+    RetroPad naming is positional: b = bottom, a = right, y = left, x = top.
+    Guide stays unbound: it belongs to the console."""
+    buttons = {"b": 0, "a": 1, "y": 2, "x": 3, "select": 4, "start": 6, "l3": 7, "r3": 8,
+               "l": 9, "r": 10, "up": 11, "down": 12, "left": 13, "right": 14}
+    axes = {"l2": "+4", "r2": "+5", "l_x_minus": "-0", "l_x_plus": "+0", "l_y_minus": "-1",
+            "l_y_plus": "+1", "r_x_minus": "-2", "r_x_plus": "+2", "r_y_minus": "-3", "r_y_plus": "+3"}
+    binds = {}
+    for n in range(1, players + 1):
+        binds.update({f"input_player{n}_{k}_btn": str(v) for k, v in buttons.items()})
+        binds.update({f"input_player{n}_{k}_axis": v for k, v in axes.items()})
+        binds[f"input_player{n}_joypad_index"] = str(n - 1)
+    return binds
 
 
 # ---- ROM folders ------------------------------------------------------------
