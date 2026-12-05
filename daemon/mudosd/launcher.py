@@ -123,6 +123,11 @@ class Launcher:
         assert self._proc is not None
         code = await self._proc.wait()
         log.info("%s main process exited with %s", game_id, code)
+        # Store launchers (legendary, gogdl) start the game and exit: the game
+        # is over when nothing is left in its units, not when the launcher goes.
+        while (self.current and self.current["gameId"] == game_id
+               and self.current["state"] != "stopping" and await self._any_active()):
+            await asyncio.sleep(1)
         current = self.current
         if current and current["gameId"] == game_id:
             # The main process is gone; make sure stragglers (wineserver,
@@ -144,6 +149,15 @@ class Launcher:
             self._proc = None
             self._push()
             self.ctx.library.touch(game_id)
+
+    async def _any_active(self) -> bool:
+        for unit in self._units():
+            proc = await asyncio.create_subprocess_exec(
+                "systemctl", "--user", "is-active", "--quiet", unit,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            if await proc.wait() == 0:
+                return True
+        return False
 
     def _units(self) -> list[str]:
         """Every unit holding the game. Launchers such as `flatpak run` move the
