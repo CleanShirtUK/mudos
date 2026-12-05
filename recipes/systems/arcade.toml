@@ -4,5 +4,7 @@ libretro = "FBNeo - Arcade Games"   # libretro database/thumbnail set
 extensions = []
 aliases = ["fbneo", "mame"]
 
+# Current MAME runs current MAME romsets (what RomM and most collections hold);
+# FinalBurn Neo when the MAME core is not installed.
 [emulator]
-core = "fbneo"
+core = ["mame", "fbneo"]

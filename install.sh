@@ -36,7 +36,7 @@ DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine sdl3 qrencode
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
        libretro-ppsspp libretro-flycast libretro-beetle-pce-fast libretro-dolphin
-       libretro-kronos)   # arcade (fbneo) is used when present; not in Arch proper
+       libretro-kronos libretro-mame)   # fbneo (arcade fallback) is not in Arch proper
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do

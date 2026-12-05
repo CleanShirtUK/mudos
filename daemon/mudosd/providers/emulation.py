@@ -50,10 +50,27 @@ class System:
     aliases: list[str]
     emulator: dict
     bios: list[Requirement] = field(default_factory=list)
+    #: where in the BIOS folder this system's emulator looks for firmware
+    firmware_dir: str = ""
+
+    def firmware_path(self, bios_root: Path, file_name: str) -> Path:
+        """Where a firmware file for this system belongs: a known BIOS entry's
+        destination when the name matches, else the system's firmware folder."""
+        name = Path(file_name).name
+        for req in self.bios:
+            if Path(req.dest).name.lower() == name.lower():
+                return bios_root / req.dest
+        return bios_root / self.firmware_dir / name
 
     @property
     def core(self) -> str:
-        return self.emulator.get("core", "")
+        """The libretro core: the first installed of the recipe's choices."""
+        cores = self.emulator.get("core", "")
+        cores = [cores] if isinstance(cores, str) else list(cores)
+        for core in cores:
+            if (CORES / f"{core}_libretro.so").is_file():
+                return core
+        return cores[0] if cores else ""
 
     @property
     def flatpak(self) -> str:
@@ -71,7 +88,8 @@ def load_systems() -> dict[str, System]:
                     id=data["id"], title=data["title"], libretro=data.get("libretro", ""),
                     extensions=[e.lower() for e in data.get("extensions", [])],
                     aliases=[a.lower() for a in data.get("aliases", [])],
-                    emulator=data.get("emulator", {}), bios=bios))
+                    emulator=data.get("emulator", {}), bios=bios,
+                    firmware_dir=data.get("firmware_dir", "")))
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad system %s: %s", path, err)
     return systems
@@ -360,6 +378,22 @@ class EmulationProvider(Provider):
             path.write_text(text)
         return path
 
+    def _pick_bios(self, rule: dict) -> str:
+        """A BIOS file name for emulators that need one chosen (PCSX2): files in
+        the BIOS folder of the given size/extension, the preferred names first."""
+        if not rule:
+            return ""
+        exts = tuple("." + e.lower() for e in rule.get("extensions", []))
+        size = int(rule.get("size", 0))
+        found = sorted(p.name for p in self.ctx.paths.bios.glob("*")
+                       if p.is_file() and (not exts or p.suffix.lower() in exts)
+                       and (not size or p.stat().st_size == size))
+        for wanted in rule.get("prefer", []):
+            for name in found:
+                if wanted.lower() in name.lower():
+                    return name
+        return found[0] if found else ""
+
     def _seed_flatpak_config(self, system: System) -> None:
         """Write the recipe's ini keys into the emulator's own config, keeping
         everything else the emulator stores there."""
@@ -371,13 +405,16 @@ class EmulationProvider(Provider):
         parser.optionxform = str  # keys are case-sensitive
         if path.exists():
             parser.read(path, encoding="utf-8")
-        values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games)}
+        values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games),
+                  "{bios_file}": self._pick_bios(system.emulator.get("bios_file", {}))}
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):
                 parser.add_section(section)
             for key, value in keys.items():
                 value = str(value)
+                if "{bios_file}" in value and not values["{bios_file}"]:
+                    continue   # no BIOS yet: the emulator says so itself
                 for token, real in values.items():
                     value = value.replace(token, real)
                 if parser.get(section, key, fallback=None) != value:

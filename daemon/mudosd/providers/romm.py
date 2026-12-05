@@ -205,7 +205,9 @@ class RommProvider(Provider):
             "download_size": int(rom.get("fs_size_bytes") or 0),
             "art": art,
             "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
-                      "platform_id": rom.get("platform_id"), "multi": bool(rom.get("has_multiple_files")),
+                      "platform_id": rom.get("platform_id"),
+                      # A folder on the server: RomM sends its one file, or a zip of several.
+                      "folder": not rom.get("has_simple_single_file", True),
                       "source": f"RomM · {system.title}"},
         }
 
@@ -221,18 +223,18 @@ class RommProvider(Provider):
         system = self._system(game)
         # The emulator first (a Flatpak for some systems), so a download is playable.
         await self._emulation.install({"title": game["title"], "extra": {"system": system.id}}, job)
-        await self._firmware(extra["platform_id"], job)
+        await self._firmware(extra["platform_id"], system, job)
 
         folder = self._folder(system.id, extra["rom_id"])
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         name = extra["fs_name"]
         path = f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}"
-        dest = folder / (name + ".zip" if extra.get("multi") else name)
         job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
         try:
-            await asyncio.to_thread(self._download, path, dest, job)
-            if extra.get("multi"):   # folder games arrive as one zip
+            # Named as the server names it (a folder game arrives as its file or a zip).
+            dest = await asyncio.to_thread(self._download, path, folder / name, job)
+            if extra.get("folder", extra.get("multi")) and dest.suffix.lower() == ".zip":
                 job.update(stage="Unpacking", progress=-1, force=True)
                 await asyncio.to_thread(_unzip, dest, folder)
         except BaseException:
@@ -240,10 +242,13 @@ class RommProvider(Provider):
             raise
         (folder / COMPLETE).touch()
 
-    def _download(self, path: str, dest: Path, job) -> None:
+    def _download(self, path: str, dest: Path, job) -> Path:
+        """Download to ``dest``, renamed to the file name the server gives. Returns the file."""
         part = dest.with_name(dest.name + ".part")
         try:
             with urllib.request.urlopen(self._request(path), timeout=60) as resp, open(part, "wb") as out:
+                if served := _served_name(resp.headers.get("Content-Disposition", "")):
+                    dest = dest.with_name(served)
                 total = int(resp.headers.get("Content-Length") or 0) or job.total or 0
                 done = 0
                 while chunk := resp.read(1 << 20):
@@ -257,25 +262,28 @@ class RommProvider(Provider):
             part.unlink(missing_ok=True)
             raise ProviderError("Lost the connection to the RomM server.") from err
         part.replace(dest)
+        return dest
 
-    async def _firmware(self, platform_id: int, job) -> None:
+    async def _firmware(self, platform_id: int, system, job) -> None:
         """The platform's BIOS files from RomM, for any the console does not have yet."""
         try:
             files = await asyncio.to_thread(self._get_json, f"/api/firmware?platform_id={platform_id}")
         except ProviderError as err:   # a token without firmware.read: the game may still run
             log.info("romm firmware list: %s", err)
             return
-        bios = self.ctx.paths.bios
-        bios.mkdir(parents=True, exist_ok=True)
         for fw in files if isinstance(files, list) else []:
             name = Path(fw.get("file_name") or "").name
-            if not name or (bios / name).exists():
+            if not name or name.lower().endswith((".txt", ".md")):
                 continue
+            dest = system.firmware_path(self.ctx.paths.bios, name)
+            if dest.exists():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
             job.update(stage=f"Downloading {name}", progress=-1, force=True)
             try:
                 await asyncio.to_thread(
                     self._download, f"/api/firmware/{fw['id']}/content/{urllib.parse.quote(name)}",
-                    bios / name, job)
+                    dest, job)
             except ProviderError as err:
                 log.warning("romm firmware %s: %s", name, err)
 
@@ -320,6 +328,17 @@ def _find_token(data: Any) -> str:
             if found := _find_token(value):
                 return found
     return ""
+
+
+def _served_name(disposition: str) -> str:
+    """The file name from a Content-Disposition header (RFC 6266/5987), made safe."""
+    import email.message
+    msg = email.message.Message()
+    msg["Content-Disposition"] = disposition
+    name = msg.get_filename() or ""
+    name = urllib.parse.unquote(name)
+    name = Path(name.replace("\\", "/")).name
+    return "" if name in ("", ".", "..") or name.startswith(".") else name
 
 
 def _unzip(archive: Path, folder: Path) -> None:

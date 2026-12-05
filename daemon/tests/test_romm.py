@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd.providers.emulation import EmulationProvider  # noqa: E402
-from mudosd.providers.romm import _find_token, _normalise_url  # noqa: E402
+from mudosd.providers.romm import _find_token, _normalise_url, _served_name  # noqa: E402
 
 
 class SignInInput(unittest.TestCase):
@@ -16,6 +16,12 @@ class SignInInput(unittest.TestCase):
         self.assertEqual(_normalise_url(" http://10.0.0.5:8080/api "), "http://10.0.0.5:8080")
         self.assertEqual(_normalise_url("https://"), "")
         self.assertEqual(_normalise_url(""), "")
+
+    def test_served_name(self):
+        header = "attachment; filename=\"A%20B.chd\"; filename*=UTF-8''A%20B.chd"
+        self.assertEqual(_served_name(header), "A B.chd")
+        self.assertEqual(_served_name('attachment; filename="../../x.bin"'), "x.bin")
+        self.assertEqual(_served_name(""), "")
 
     def test_token_found_anywhere(self):
         self.assertEqual(_find_token({"token": {"raw": "rmm_abc"}}), "rmm_abc")

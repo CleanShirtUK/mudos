@@ -36,6 +36,7 @@ class Library:
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
         self._refreshing: dict[str, asyncio.Task] = {}
+        self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._provider_state: dict[str, dict] = {}
 
     # ---- providers ---------------------------------------------------------
@@ -64,7 +65,10 @@ class Library:
     def refresh(self, provider_id: str | None = None) -> None:
         """Re-read catalogues in the background; changes arrive as notifications."""
         for provider in ([self.provider(provider_id)] if provider_id else self.providers.values()):
-            if provider.id not in self._refreshing:
+            if provider.id in self._refreshing:
+                # The running pass may have read the disk before this change.
+                self._again.add(provider.id)
+            else:
                 self._refreshing[provider.id] = asyncio.create_task(self._refresh(provider))
 
     async def _refresh(self, provider: Provider) -> None:
@@ -94,6 +98,9 @@ class Library:
             self._provider_state[provider.id] = {"error": error}
             self._refreshing.pop(provider.id, None)
             await self.push_provider(provider)
+            if provider.id in self._again:
+                self._again.discard(provider.id)
+                self.refresh(provider.id)
 
     def touch(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)

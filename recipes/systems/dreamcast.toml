@@ -3,6 +3,7 @@ title = "Dreamcast"
 libretro = "Sega - Dreamcast"   # libretro database/thumbnail set
 extensions = ["gdi", "cdi"]
 aliases = ["dc"]
+firmware_dir = "dc"   # Flycast looks in system/dc (also NAOMI/Atomiswave BIOS zips)
 
 [emulator]
 core = "flycast"

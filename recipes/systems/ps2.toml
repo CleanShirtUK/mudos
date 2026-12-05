@@ -10,14 +10,20 @@ aliases = ["playstation2"]
 flatpak = "net.pcsx2.PCSX2"
 args = ["-fullscreen", "-nogui", "-batch", "--", "{rom}"]
 config = "config/PCSX2/inis/PCSX2.ini"
+# PCSX2 needs one BIOS chosen by name. PS2 BIOS images are 4 MiB (PS1 ones
+# are 512 KiB); prefer a USA BIOS, then any.
+bios_file = { size = 4194304, extensions = ["bin"], prefer = ["39001", "usa", "-u", "70012", "70004", "30004"] }
 
 [emulator.ini.UI]
+SettingsVersion = "1"
 SetupWizardIncomplete = "false"
 ConfirmShutdown = "false"
 StartFullscreen = "true"
 HideMouseCursor = "true"
 [emulator.ini.Folders]
 Bios = "{bios}"
+[emulator.ini.Filenames]
+BIOS = "{bios_file}"
 [emulator.ini.InputSources]
 SDL = "true"
 [emulator.ini.Pad1]
