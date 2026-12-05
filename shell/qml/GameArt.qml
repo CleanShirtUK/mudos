@@ -1,0 +1,66 @@
+import QtQuick
+import Mudos
+
+// Shows the best artwork available for `kind`, and a designed placeholder
+// (provider colour, icon, title) when there is none, so no card is ever blank.
+Item {
+    id: root
+    property var art: ({})
+    property string title: ""
+    property string provider: ""
+    property string kind: "cover"      // cover (portrait) | hero (wide)
+
+    readonly property string source: {
+        const a = art || {}
+        if (kind === "hero") return a.hero || a.landscape || a.cover || ""
+        return a.cover || ""
+    }
+    readonly property bool ready: image.status === Image.Ready
+
+    Rectangle {
+        anchors.fill: parent
+        visible: !root.ready
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.lighter(Theme.providerColor(root.provider), 1.35) }
+            GradientStop { position: 1; color: Theme.providerColor(root.provider) }
+        }
+        Image {
+            id: icon
+            readonly property bool hero: root.kind === "hero"
+            anchors.centerIn: parent
+            // Heroes sit behind text on the left, so keep the icon to the right.
+            anchors.horizontalCenterOffset: hero ? parent.width * 0.24 : 0
+            anchors.verticalCenterOffset: -parent.height * (hero ? 0.08 : 0.12)
+            width: Math.min(parent.width, parent.height) * (hero ? 0.32 : 0.38)
+            height: width
+            source: (root.art && root.art.icon) || ""
+            sourceSize: Qt.size(256, 256)
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            smooth: true
+        }
+        Text {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18 }
+            text: root.title
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: root.kind === "hero" ? Theme.textTitle : Theme.textBody
+            font.weight: Font.DemiBold
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            horizontalAlignment: icon.status === Image.Ready ? Text.AlignHCenter : Text.AlignLeft
+        }
+    }
+    Image {
+        id: image
+        anchors.fill: parent
+        source: root.source
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        sourceSize: Qt.size(root.width * 1.25, root.height * 1.25)
+        opacity: ready ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+    }
+}

@@ -1,0 +1,135 @@
+import QtQuick
+import Mudos
+
+// Installed games, most recently played first. The selected game fills the
+// background; A plays it, X opens its page.
+FocusScope {
+    id: tab
+    property var shell
+    readonly property var current: {
+        games.revision  // re-read when the games change
+        return row.currentIndex >= 0 && row.count ? games.get(row.currentIndex) : null
+    }
+    readonly property bool currentRunning: current && shell.runningId === current.id
+
+    GameFilter {
+        id: games
+        installedOnly: true
+        sort: "recent"
+        // The library arrives after the view exists; never leave it unselected.
+        onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
+    }
+
+    // Background art for the selected game, crossfading as selection moves.
+    GameArt {
+        id: backdrop
+        anchors.fill: parent
+        kind: "hero"
+        art: tab.current ? tab.current.art : ({})
+        title: ""
+        provider: tab.current ? tab.current.provider : ""
+        visible: !!tab.current
+    }
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#e60b0e14" }
+            GradientStop { position: 0.45; color: "#660b0e14" }
+            GradientStop { position: 1.0; color: "#f20b0e14" }
+        }
+    }
+
+    ListView {
+        id: row
+        focus: true
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 170 }
+        height: 400
+        orientation: ListView.Horizontal
+        leftMargin: Theme.margin
+        rightMargin: Theme.margin
+        spacing: Theme.gap
+        model: games
+        highlightRangeMode: ListView.ApplyRange
+        preferredHighlightBegin: Theme.margin
+        preferredHighlightEnd: width - Theme.margin - 264
+        highlightMoveDuration: Theme.normal
+        keyNavigationEnabled: true
+        cacheBuffer: 1200
+        delegate: GameCard {
+            required property var model
+            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+            game: model.game
+            selected: ListView.isCurrentItem && row.activeFocus
+        }
+        Keys.onPressed: (event) => {
+            if (!tab.current) return
+            if (Buttons.is(event, Buttons.a)) { tab.shell.launch(tab.current.id); event.accepted = true }
+            else if (event.key === Buttons.x) {
+                tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
+                event.accepted = true
+            } else if (event.key === Buttons.y && tab.currentRunning) {
+                tab.shell.quitGame(); event.accepted = true
+            }
+        }
+    }
+
+    // Selected game details.
+    Column {
+        visible: !!tab.current
+        anchors { left: parent.left; leftMargin: Theme.margin; top: row.bottom; topMargin: 48; right: parent.right }
+        spacing: 16
+        Text {
+            text: tab.current ? tab.current.title : ""
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textHero
+            font.weight: Font.Bold
+            width: parent.width - Theme.margin
+            elide: Text.ElideRight
+        }
+        Text {
+            text: {
+                const g = tab.current
+                if (!g) return ""
+                if (tab.currentRunning) return "Paused · " + Theme.providerName(g.provider)
+                const parts = [Theme.providerName(g.provider)]
+                if (g.lastPlayed) parts.push("Played " + Theme.ago(g.lastPlayed))
+                if (g.playtime >= 60) parts.push(Theme.duration(g.playtime))
+                return parts.join("  ·  ")
+            }
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+    }
+
+    // Empty console: point the player at the Store.
+    Column {
+        visible: games.count === 0
+        anchors.centerIn: parent
+        spacing: 24
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "No games installed yet"
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textTitle
+            font.weight: Font.DemiBold
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Sign in to your stores or pick a free game in the Store."
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+    }
+
+    HintBar {
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        hints: !tab.current ? [{ button: "rb", text: "Store" }]
+             : tab.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" },
+                                     { button: "x", text: "Details" }]
+             : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]
+    }
+}

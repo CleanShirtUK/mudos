@@ -1,0 +1,75 @@
+#pragma once
+
+#include <QHash>
+#include <QJSValue>
+#include <QJsonValue>
+#include <QLocalSocket>
+#include <QObject>
+#include <QQmlEngine>
+#include <QTimer>
+
+#include "gamemodel.h"
+
+// JSON-RPC client for mudosd. Requests are fire-and-callback; notifications
+// arrive as the `notification` signal and are also applied to the game model.
+class Backend : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    Q_PROPERTY(GameModel *games READ games CONSTANT)
+    Q_PROPERTY(QVariant running READ running NOTIFY runningChanged)
+    Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
+    Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+
+public:
+    // No default argument: a default-constructible singleton would be
+    // instantiated a second time by QML instead of going through create().
+    explicit Backend(QObject *parent);
+    static Backend *create(QQmlEngine *, QJSEngine *);
+    static Backend *instance();
+
+    bool connected() const { return m_socket.state() == QLocalSocket::ConnectedState && m_ready; }
+    GameModel *games() const { return m_games; }
+    QVariant running() const { return m_running; }
+    QVariantList jobs() const;
+    QVariantList providers() const;
+
+    // call("library.launch", {gameId: id}, function(result, error) {...})
+    Q_INVOKABLE void call(const QString &method, const QVariantMap &params = {},
+                          const QJSValue &callback = QJSValue());
+    void callNative(const QString &method, const QVariantMap &params,
+                    std::function<void(const QJsonValue &, const QString &)> done = {});
+
+signals:
+    void connectedChanged();
+    void runningChanged();
+    void jobsChanged();
+    void providersChanged();
+    void notification(const QString &method, const QVariant &params);
+    void error(const QString &message);
+
+private:
+    void connectToDaemon();
+    void onReadyRead();
+    void onConnected();
+    void handleNotification(const QString &method, const QJsonValue &params);
+    void reloadAll();
+
+    QLocalSocket m_socket;
+    QTimer m_reconnect;
+    QByteArray m_buffer;
+    int m_nextId = 1;
+    bool m_ready = false;
+    struct Pending {
+        QJSValue callback;
+        std::function<void(const QJsonValue &, const QString &)> native;
+    };
+    QHash<int, Pending> m_pending;
+    GameModel *m_games;
+    QVariant m_running;
+    QHash<int, QVariantMap> m_jobs;  // by job id, insertion order kept in m_jobOrder
+    QList<int> m_jobOrder;
+    QHash<QString, QVariantMap> m_providers;
+    QStringList m_providerOrder;
+};

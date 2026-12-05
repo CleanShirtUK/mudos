@@ -1,0 +1,15 @@
+// The console user may run the console: power, networking and Bluetooth.
+// Nothing else is granted; there is no general-purpose privilege here.
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "mudos") return polkit.Result.NOT_HANDLED;
+    if (/^org\.freedesktop\.login1\.(power-off|reboot|suspend|hibernate)(-multiple-sessions|-ignore-inhibit)?$/.test(action.id))
+        return polkit.Result.YES;
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0)
+        return polkit.Result.YES;
+    if (action.id.indexOf("org.bluez.") === 0)
+        return polkit.Result.YES;
+    if (action.id === "org.freedesktop.systemd1.manage-units" &&
+        ["mudos-update.service"].indexOf(action.lookup("unit")) >= 0)
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

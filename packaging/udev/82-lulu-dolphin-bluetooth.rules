@@ -1,3 +1,0 @@
-# Allow lulu to open the dedicated adapter. Keep uaccess for the active seat,
-# but don't depend on logind ACLs for the systemd session.
-SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="8771", GROUP="lulu", MODE="0660", TAG+="uaccess"

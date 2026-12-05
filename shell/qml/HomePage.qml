@@ -1,0 +1,70 @@
+import QtQuick
+import QtQuick.Layouts
+import Mudos
+
+// The four top-level spaces, switched with the shoulder buttons.
+FocusScope {
+    id: page
+    property var shell
+    property int tab: 0
+    readonly property var tabs: ["Home", "Library", "Store", "System"]
+
+    function showTab(i) {
+        tab = (i + tabs.length) % tabs.length
+        content.children[tab].forceActiveFocus()
+    }
+    Component.onCompleted: showTab(0)
+
+    Keys.onPressed: (event) => {
+        if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
+        else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
+        else if (event.key === Buttons.start) { showTab(3); event.accepted = true }
+    }
+
+    // ---- top bar ----------------------------------------------------------
+    Item {
+        id: bar
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: 132
+        z: 10
+        Row {
+            anchors { left: parent.left; leftMargin: Theme.margin; verticalCenter: parent.verticalCenter }
+            spacing: 44
+            ButtonHint { button: "lb"; anchors.verticalCenter: parent.verticalCenter }
+            Repeater {
+                model: page.tabs
+                Text {
+                    required property string modelData
+                    required property int index
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData
+                    color: index === page.tab ? Theme.text : Theme.textFaint
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                    font.weight: index === page.tab ? Font.Bold : Font.Medium
+                    Rectangle {
+                        anchors { top: parent.bottom; topMargin: 8; horizontalCenter: parent.horizontalCenter }
+                        width: parent.width; height: 4; radius: 2
+                        color: Theme.accent
+                        visible: index === page.tab
+                    }
+                }
+            }
+            ButtonHint { button: "rb"; anchors.verticalCenter: parent.verticalCenter }
+        }
+        StatusRow {
+            anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: parent.verticalCenter }
+        }
+    }
+
+    // ---- content ----------------------------------------------------------
+    StackLayout {
+        id: content
+        anchors.fill: parent
+        currentIndex: page.tab
+        HomeTab { shell: page.shell }
+        LibraryTab { shell: page.shell }
+        StoreTab { shell: page.shell }
+        SystemTab { shell: page.shell }
+    }
+}

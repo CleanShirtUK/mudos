@@ -1,0 +1,190 @@
+"""Runs one game at a time inside a transient systemd scope.
+
+The scope gives us three things for free: "Quit game" kills the whole process
+tree (launchers, Wine servers, helpers), the Guide can freeze the game through
+the cgroup freezer, and the shell can attribute windows to the game by cgroup.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import time
+from typing import TYPE_CHECKING
+
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+    from .providers.base import LaunchSpec
+
+log = logging.getLogger("mudosd.launcher")
+
+# Environment the shell hands us so games land on the console's compositor.
+SESSION_ENV_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY", "XAUTHORITY",
+                    "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS",
+                    "PULSE_SERVER", "PIPEWIRE_REMOTE")
+
+
+# Defaults for every game. The console has exactly one game at a time, so
+# controller input must reach it whatever SDL thinks about window focus.
+GAME_ENV = {
+    "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1",
+    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD": "1",
+}
+
+
+def unit_name(game_id: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
+    return f"mudos-game-{safe}"
+
+
+class Launcher:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self.session_env: dict[str, str] = {}
+        self.current: dict | None = None  # {"gameId", "unit", "started", "state", "frozen"}
+        self._proc: asyncio.subprocess.Process | None = None
+
+    def set_session_env(self, env: dict[str, str]) -> None:
+        self.session_env = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
+        log.info("session environment: %s", self.session_env)
+        # Services activated on demand (portals, PipeWire helpers) need the
+        # display too, so hand it to the user manager.
+        if self.session_env:
+            asyncio.create_task(_set_manager_env(self.session_env))
+
+    def state(self) -> dict | None:
+        if not self.current:
+            return None
+        return {k: self.current[k] for k in ("gameId", "unit", "state", "frozen", "started")}
+
+    def _push(self) -> None:
+        self.ctx.rpc.notify("game.state", self.state())
+
+    async def launch(self, game: dict, spec: "LaunchSpec") -> dict:
+        if self.current:
+            raise RpcError(f"{self.current['gameId']} is already running", code=409)
+        if not self.session_env.get("DISPLAY"):
+            raise RpcError("the console display is not ready")
+        unit = unit_name(game["id"])
+        env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
+        argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
+                "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
+                "--description", f"Mudos: {game['title']}"]
+        # Clear the daemon's own scope/unit identity; set what the game needs.
+        env_full = {**os.environ, **env}
+        for key in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID"):
+            env_full.pop(key, None)
+        argv += ["--", *spec.argv]
+        log.info("launch %s: %s (cwd=%s)", game["id"], spec.argv, spec.cwd)
+        # stdout/stderr go to the journal through the daemon's own streams,
+        # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
+        self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
+        self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
+                        "state": "running", "frozen": False}
+        self._push()
+        asyncio.create_task(self._wait(game["id"]))
+        asyncio.create_task(self._discover_units())
+        return self.state()  # type: ignore[return-value]
+
+    async def _discover_units(self) -> None:
+        # Launchers move themselves within the first seconds; note where to.
+        for _ in range(10):
+            await asyncio.sleep(1)
+            if not self.current:
+                return
+            self._units()
+
+    async def _wait(self, game_id: str) -> None:
+        assert self._proc is not None
+        code = await self._proc.wait()
+        log.info("%s main process exited with %s", game_id, code)
+        current = self.current
+        if current and current["gameId"] == game_id:
+            # The main process is gone; make sure stragglers (wineserver,
+            # launcher helpers) go with it before the player is back home.
+            for unit in {current["unit"] + ".scope", *current.get("extraUnits", [])}:
+                await _systemctl("stop", unit, check=False)
+            ended = time.time()
+            self.ctx.db.record_play(game_id, current["started"], ended)
+            self.current = None
+            self._proc = None
+            self._push()
+            self.ctx.library.touch(game_id)
+
+    def _units(self) -> list[str]:
+        """Every unit holding the game. Launchers such as `flatpak run` move the
+        game out of our scope into their own, so ask the kernel where the main
+        process lives now rather than assuming."""
+        if not self.current:
+            return []
+        extra = self.current.setdefault("extraUnits", [])
+        if self._proc and self._proc.returncode is None:
+            unit = _unit_of(self._proc.pid)
+            if unit and unit != self.current["unit"] + ".scope" and unit not in extra:
+                extra.append(unit)
+        return [self.current["unit"] + ".scope", *extra]
+
+    async def quit(self) -> None:
+        if not self.current:
+            return
+        self.current["state"] = "stopping"
+        self._push()
+        units = self._units()
+        if self.current["frozen"]:
+            for unit in units:
+                await _systemctl("thaw", unit, check=False)
+        for unit in units:
+            await _systemctl("stop", unit, check=False)
+
+    async def set_frozen(self, frozen: bool) -> None:
+        if not self.current or self.current["frozen"] == frozen:
+            return
+        results = [await _systemctl("freeze" if frozen else "thaw", unit, check=False)
+                   for unit in self._units()]
+        if any(results):
+            self.current["frozen"] = frozen
+            self._push()
+
+
+async def _set_manager_env(env: dict[str, str]) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        "systemctl", "--user", "set-environment", *(f"{k}={v}" for k, v in env.items()),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    _, err = await proc.communicate()
+    if proc.returncode:
+        log.warning("could not export the session environment: %s", err.decode().strip())
+
+
+def _unit_of(pid: int) -> str:
+    """The systemd unit (scope/service) a process belongs to, from its cgroup."""
+    try:
+        with open(f"/proc/{pid}/cgroup") as fh:
+            path = fh.read().strip().rpartition("::")[2]
+    except OSError:
+        return ""
+    for part in reversed(path.split("/")):
+        if part.endswith((".scope", ".service")):
+            return part
+    return ""
+
+
+async def _systemctl(verb: str, unit: str, *, check: bool = True) -> bool:
+    proc = await asyncio.create_subprocess_exec(
+        "systemctl", "--user", verb, unit,
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    _, err = await proc.communicate()
+    if proc.returncode != 0:
+        message = err.decode(errors="replace").strip()
+        if "not found" in message or "not loaded" in message:
+            # Normal: our scope empties once a launcher such as flatpak moves the game.
+            log.debug("systemctl %s %s: %s", verb, unit, message)
+            return False
+        log.warning("systemctl %s %s: %s", verb, unit, message)
+        if check:
+            raise RpcError(message or f"systemctl {verb} failed")
+        return False
+    return True

@@ -1,0 +1,90 @@
+"""mudosd: the console's single backend process."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import signal
+
+from .context import Context
+from .db import Database
+from .jobs import JobQueue
+from .launcher import Launcher
+from .library import Library
+from .paths import Paths
+from .providers.ports import PortsProvider
+from .rpc import RpcServer
+from .system import System
+
+log = logging.getLogger("mudosd")
+
+
+def build_providers(ctx: Context) -> list:
+    return [PortsProvider(ctx)]
+
+
+class Session:
+    def __init__(self, ctx: Context) -> None:
+        self.ctx = ctx
+
+    def rpc_hello(self, env: dict[str, str] | None = None, version: str = "") -> dict:
+        """Called by the shell on connect: hands over the compositor environment."""
+        if env:
+            self.ctx.launcher.set_session_env(env)
+        return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active()}
+
+
+async def main_async(args: argparse.Namespace) -> None:
+    paths = Paths.from_env()
+    paths.ensure()
+    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(args.socket or paths.socket))
+    ctx.jobs = JobQueue(ctx)
+    ctx.launcher = Launcher(ctx)
+    ctx.library = Library(ctx, build_providers(ctx))
+
+    ctx.rpc.register_object("session", Session(ctx))
+    ctx.rpc.register_object("library", ctx.library)
+    ctx.rpc.register_object("system", System(ctx))
+    ctx.rpc.register("jobs.list", ctx.jobs.active)
+    ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
+    ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
+
+    await ctx.rpc.start()
+    ctx.jobs.start()
+    ctx.library.refresh()
+    _notify_ready()
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    await stop.wait()
+    log.info("stopping")
+    await ctx.rpc.close()
+
+
+def _notify_ready() -> None:
+    import os
+    import socket
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(b"READY=1", address)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="mudosd")
+    parser.add_argument("--socket", help="override the RPC socket path")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(levelname)s %(name)s: %(message)s")
+    asyncio.run(main_async(args))
+
+
+if __name__ == "__main__":
+    main()

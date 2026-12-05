@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.24)
+project(mudos-shell VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Network Quick QuickControls2 Svg WebEngineQuick)
+find_package(SDL3 REQUIRED CONFIG)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
+pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
+
+qt_standard_project_setup(REQUIRES 6.8)
+
+qt_add_executable(mudos-shell
+    src/main.cpp
+    src/backend.cpp src/backend.h
+    src/gamemodel.cpp src/gamemodel.h
+    src/gamepad.cpp src/gamepad.h
+    src/gamescope.cpp src/gamescope.h
+    src/qrprovider.cpp src/qrprovider.h
+)
+
+target_include_directories(mudos-shell PRIVATE src)
+
+file(GLOB_RECURSE QML_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml qml/*.js)
+file(GLOB_RECURSE ASSET_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/*)
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Buttons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
+qt_add_qml_module(mudos-shell
+    URI Mudos
+    VERSION 1.0
+    QML_FILES ${QML_FILES}
+    RESOURCES ${ASSET_FILES}
+)
+
+target_link_libraries(mudos-shell PRIVATE
+    Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Network Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+    Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE)
+
+target_compile_definitions(mudos-shell PRIVATE MUDOS_VERSION="${PROJECT_VERSION}")
+
+install(TARGETS mudos-shell RUNTIME DESTINATION bin)

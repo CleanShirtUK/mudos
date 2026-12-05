@@ -1,0 +1,127 @@
+# Mudos architecture
+
+Mudos turns a Linux box (reference hardware: ASRock BC250, CachyOS) into a games
+console. The console is operated with a game controller only. Our launcher is the
+only UI the player ever sees; there is no desktop, no provider launcher, and no
+step that needs a keyboard or mouse.
+
+## Product rules
+
+1. **Controller only.** Every flow, including first run, Wi-Fi, account sign-in,
+   installing, updating and fixing problems, works with a gamepad. Text entry uses
+   the built-in on-screen keyboard. A phone may be offered as a *convenience*
+   (scan a QR code), never as a requirement, except where the provider itself
+   only offers that (Steam QR sign-in also has a password path).
+2. **Providers are equal.** Steam, Epic, GOG, emulated systems and ports are all
+   providers implementing the same interface. None gets its own UI; none is
+   launched through its own client. Steam Big Picture, the Steam client, the
+   Epic Games Launcher and GOG Galaxy are never used.
+3. **Credentials once.** A provider is signed in once. Tokens are stored by the
+   provider backend and refreshed silently. Failure to refresh surfaces as a
+   single "Sign in again" action on that provider.
+4. **Games launch from our UI**, directly, with Proton/Wine (via umu) where needed.
+5. **The console must not lose the player.** The Guide button always works,
+   a game can always be closed, and a broken component degrades instead of
+   blocking the session.
+
+## Processes
+
+```text
+systemd (system)
+└─ mudos-session.service  User=mudos  PAMName=mudos-session  TTY=tty1
+   └─ gamescope -e  ──────────────────────────────── one compositor, always
+      └─ mudos-shell (C++/Qt Quick)                   UI, input, window focus
+systemd --user (mudos)
+├─ mudosd.service (Python, asyncio)                   library, providers, jobs,
+│                                                     launch, system settings,
+│                                                     companion web
+└─ mudos-game-<id>.scope (transient, per launch)      the running game
+```
+
+* **mudos-shell** owns everything the player sees and touches: the UI, gamepad
+  input (SDL3, background events enabled so the Guide button works while a game
+  has focus), the on-screen keyboard, the Guide overlay (a second window
+  tagged `STEAM_OVERLAY`) and gamescope focus (`GAMESCOPECTRL_BASELAYER_APPID`).
+  It holds no business logic.
+* **mudosd** owns state and side effects. One process, one event loop, one
+  SQLite database. It never draws UI.
+* **Games** run in a transient systemd scope, so "Quit game" kills the whole
+  process tree reliably, and the Guide can freeze/thaw the game via the
+  cgroup freezer.
+
+There is no root daemon. Privileged actions go through existing system services
+(NetworkManager, BlueZ, logind) using polkit rules scoped to the `mudos` user,
+plus two narrowly allow-listed system units (system update, factory reset).
+
+## IPC
+
+The shell talks to mudosd over a Unix socket (`$XDG_RUNTIME_DIR/mudos.sock`) using
+newline-delimited JSON-RPC 2.0:
+
+* requests: `library.list`, `game.launch`, `job.install`, `provider.signIn`, ...
+* notifications (push, never polled): `library.changed`, `job.progress`,
+  `game.state`, `provider.state`, `system.state`, ...
+
+One protocol, testable with `socat`, no HTTP bridge and no polling timers.
+
+## Data layout (user `mudos`)
+
+```text
+~/Games/
+  Inbox/                      drop zone (companion web, USB import)
+  roms/<system>/              ROMs, organised by Mudos
+  bios/                       emulator firmware
+  ports/<recipe>/             installed ports and recompilations
+  epic/  gog/  steam/         provider install roots
+  prefixes/<provider>-<id>/   Wine prefixes
+~/.local/share/mudos/
+  library.db                  catalogue, play history, settings
+  artwork/                    cached artwork
+~/.config/mudos/providers/<id>/   provider backend config and tokens (0700)
+```
+
+## Providers
+
+Every provider implements one interface (`mudosd/providers/base.py`):
+
+| capability   | Steam      | Epic          | GOG            | Emulation          | Ports                 |
+|--------------|------------|---------------|----------------|--------------------|-----------------------|
+| sign in      | Aurelia QR or password | Legendary auth code | gogdl auth code | n/a       | n/a                   |
+| library      | `aurelia list` | `legendary list` | GOG API        | ROM scan + hash ID | recipe catalogue      |
+| install      | `aurelia install` | `legendary install` | `gogdl download` | file import | recipe (GitHub/Flathub) |
+| launch       | `aurelia play` | legendary + umu | goggame playTask + umu | emulator recipe | recipe |
+| artwork      | Steam CDN  | Epic keyImages | GOG API       | libretro thumbnails | recipe              |
+
+Sign-in for Epic and GOG happens in a controller-driven web view inside the
+shell (spatial navigation + on-screen keyboard); the shell intercepts the
+redirect carrying the authorisation code, so the player never copies anything.
+The same flow is offered on a phone via QR code for people who prefer it.
+
+Emulators and ports are described by **recipes** (`recipes/*.toml`): where the
+binary comes from (Flathub or a pinned GitHub release), which user files it
+needs (with hashes), where to put them, and how to launch it fullscreen with a
+controller. Adding a port is adding a recipe, not code.
+
+## Input
+
+* The shell reads gamepads with SDL3, so any controller SDL knows works with no
+  per-device profile. InputPlumber is not used.
+* Games receive the controller directly.
+* Guide button: the shell opens the overlay and (by default) freezes the game's
+  cgroup, so the game does not also act on overlay navigation; closing the
+  overlay thaws it.
+
+## Remote files
+
+mudosd serves a small companion web app on the LAN. Pairing is by a one-time
+code shown on the TV (also as a QR code). Once paired, the browser can upload to
+`~/Games/Inbox`, browse and download saves/screenshots. Files dropped in the
+Inbox are identified (ROM hashes, BIOS hashes, recipe assets) and filed
+automatically. A USB stick can be imported from the shell with the controller.
+
+## What was dropped from the proof of concept
+
+HTTP bridge between QML and Python, InputPlumber profile switching and drift
+correction, separate Guide process with X key grabs, hard-coded user/UID,
+web-based setup in a browser window, dufs/Samba/Transmission/NZBGet/Sunshine,
+runtime `pacman -S`, hostname-gated release builder, duplicated deploy payload.

@@ -1,0 +1,56 @@
+#include "backend.h"
+#include "gamepad.h"
+#include "gamescope.h"
+#include "qrprovider.h"
+
+#include <QDir>
+#include <QGuiApplication>
+#include <QNetworkDiskCache>
+#include <QNetworkAccessManager>
+#include <QQmlApplicationEngine>
+#include <QQmlNetworkAccessManagerFactory>
+#include <QQuickWindow>
+#include <QStandardPaths>
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+
+namespace {
+// Artwork is fetched once and kept on disk, so the library opens instantly offline.
+class CachingNamFactory : public QQmlNetworkAccessManagerFactory {
+public:
+    QNetworkAccessManager *create(QObject *parent) override {
+        auto *nam = new QNetworkAccessManager(parent);
+        auto *cache = new QNetworkDiskCache(nam);
+        cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/artwork");
+        cache->setMaximumCacheSize(512ll * 1024 * 1024);
+        nam->setCache(cache);
+        return nam;
+    }
+};
+}  // namespace
+
+int main(int argc, char *argv[]) {
+    QCoreApplication::setOrganizationName("mudos");
+    QCoreApplication::setApplicationName("mudos-shell");
+    QCoreApplication::setApplicationVersion(QStringLiteral(MUDOS_VERSION));
+    // Under gamescope the shell is an X11 client; elsewhere (development) use
+    // whatever the desktop offers.
+    if (qEnvironmentVariableIsSet("GAMESCOPE_WAYLAND_DISPLAY")) qputenv("QT_QPA_PLATFORM", "xcb");
+    // Sign-in pages are driven by the d-pad: arrows move between form fields.
+    qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--enable-spatial-navigation");
+    QtWebEngineQuick::initialize();
+    QGuiApplication app(argc, argv);
+
+    // One instance of each; QML gets these through their create() factories.
+    Backend backend(nullptr);
+    Gamepad gamepad(nullptr);
+    Gamescope gamescope(nullptr);
+
+    QQmlApplicationEngine engine;
+    CachingNamFactory namFactory;
+    engine.setNetworkAccessManagerFactory(&namFactory);
+    engine.addImageProvider("qr", new QrProvider);
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
+                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.loadFromModule("Mudos", "Main");
+    return app.exec();
+}

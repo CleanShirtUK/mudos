@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Install (or update) Mudos on an Arch-based system. Idempotent.
+#
+#   sudo ./install.sh                 build the shell and install everything
+#   sudo ./install.sh --no-build      install a shell already built in shell/build
+#   sudo ./install.sh --no-deps       skip package installation (report what is missing)
+#
+# Creates the console user, installs the shell, daemon, recipes and system
+# integration, and makes the console the boot target on tty1.
+set -euo pipefail
+
+CONSOLE_USER=${MUDOS_USER:-mudos}
+SRC=$(cd "$(dirname "$0")" && pwd)
+PREFIX=/usr
+BUILD=1
+DEPS_OK=1
+for arg in "$@"; do
+    case $arg in
+        --no-build) BUILD=0 ;;
+        --no-deps) DEPS_OK=0 ;;
+        *) echo "unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+
+# --- packages ---------------------------------------------------------------
+# Runtime dependencies only. Installed together with a full upgrade so the
+# system is never partially upgraded.
+DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine sdl3 qrencode
+      python flatpak umu-launcher inter-font xorg-xwayland)
+BUILD_DEPS=(cmake ninja gcc)
+missing=()
+for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
+    pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+done
+if ((${#missing[@]})) && [[ $DEPS_OK == 0 ]]; then
+    echo "warning: not installing missing packages: ${missing[*]}" >&2
+elif ((${#missing[@]})); then
+    log "installing ${missing[*]} (with a full system upgrade)"
+    pacman -Syu --needed --noconfirm "${missing[@]}"
+fi
+
+# --- shell ------------------------------------------------------------------
+if [[ $BUILD == 1 ]]; then
+    log "building the shell"
+    build_user=${SUDO_USER:-root}
+    sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+    sudo -u "$build_user" ninja -C "$SRC/shell/build"
+fi
+[[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
+install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+
+# --- daemon, recipes, session ------------------------------------------------
+log "installing the console service"
+rm -rf "$PREFIX/lib/mudos/daemon"
+install -d "$PREFIX/lib/mudos/daemon"
+cp -r "$SRC/daemon/mudosd" "$PREFIX/lib/mudos/daemon/"
+find "$PREFIX/lib/mudos/daemon" -name __pycache__ -prune -exec rm -rf {} +
+install -Dm755 "$SRC/daemon/mudosctl" "$PREFIX/bin/mudosctl"
+rm -rf "$PREFIX/share/mudos/recipes"
+install -d "$PREFIX/share/mudos"
+cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
+install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
+install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
+
+log "installing system integration"
+install -Dm644 -t /etc/systemd/system "$SRC"/system/systemd/system/*.service
+install -Dm644 -t "$PREFIX/lib/systemd/user" "$SRC"/system/systemd/user/*.service
+install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
+install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
+install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
+
+# --- console user ------------------------------------------------------------
+if ! id "$CONSOLE_USER" >/dev/null 2>&1; then
+    log "creating console user $CONSOLE_USER"
+    # A regular (not system) account: it gets a full seat session. No password,
+    # no login shell: it is only ever started by mudos-session.service.
+    useradd --create-home --user-group --shell /usr/bin/nologin --comment "Mudos console" "$CONSOLE_USER"
+fi
+home=$(getent passwd "$CONSOLE_USER" | cut -d: -f6)
+runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub \
+    https://dl.flathub.org/repo/flathub.flatpakrepo
+
+# --- boot into the console -----------------------------------------------------
+log "enabling the console session"
+systemctl daemon-reload
+udevadm control --reload
+udevadm trigger --subsystem-match=hidraw --action=change || true
+# InputPlumber would hide controllers behind virtual devices; the shell reads
+# them directly with SDL.
+if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
+    systemctl disable --now inputplumber.service 2>/dev/null || true
+fi
+systemctl set-default graphical.target >/dev/null
+systemctl enable mudos-session.service
+# Pick up new daemon code in a running console (the session itself is left alone).
+if systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/null; then
+    systemctl --user -M "$CONSOLE_USER@" daemon-reload
+    systemctl --user -M "$CONSOLE_USER@" restart mudosd.service
+    log "restarted the console service"
+fi
+log "done: console user $CONSOLE_USER, home $home"
+echo "Start it now with: systemctl restart mudos-session.service"

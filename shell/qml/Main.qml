@@ -1,0 +1,195 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Window
+import Mudos
+
+Window {
+    id: home
+    visible: true
+    visibility: Window.FullScreen
+    width: 1920
+    height: 1080
+    color: Theme.background
+    title: "Mudos"
+
+    // ---- console state ----------------------------------------------------
+    readonly property var running: Backend.running
+    readonly property string runningId: running && running.gameId ? running.gameId : ""
+    readonly property var runningGame: { Backend.games.revision; return runningId ? Backend.games.get(runningId) : ({}) }
+    property bool guideOpen: false
+
+    function jobFor(gameId) {
+        const jobs = Backend.jobs
+        for (let i = jobs.length - 1; i >= 0; i--)
+            if (jobs[i].gameId === gameId && (jobs[i].state === "queued" || jobs[i].state === "running"))
+                return jobs[i]
+        return null
+    }
+    function toast(text, kind) { toasts.show(text, kind || "info") }
+
+    function launch(gameId) {
+        if (runningId === gameId) { resumeGame(); return }
+        if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
+        Backend.call("library.launch", { gameId: gameId }, function (result, error) {
+            if (error) toast(error, "bad")
+        })
+    }
+    function install(gameId) {
+        Backend.call("library.install", { gameId: gameId }, function (result, error) {
+            if (error) toast(error, "bad")
+            else toast("Added to downloads")
+        })
+    }
+    function resumeGame() {
+        if (!runningId) return
+        closeGuide(false)
+        Backend.call("library.setFrozen", { frozen: false })
+        Gamescope.gameInFront = true
+        Gamepad.passthrough = true
+    }
+    function goHome() {
+        // Leave the game suspended and show the console.
+        Gamescope.gameInFront = false
+        closeGuide(true)
+    }
+    function quitGame() {
+        closeGuide(false)
+        Backend.call("library.quit", {})
+    }
+    function openGuide() {
+        if (Gamescope.gameInFront) {
+            Backend.call("library.setFrozen", { frozen: true })
+            guideOpen = true
+            Gamescope.setOverlayShown(overlay, true)
+            Gamepad.target = overlay
+            Gamepad.passthrough = false
+            guideMenu.forceActiveFocus()
+        } else if (runningId) {
+            resumeGame()          // Guide at home with a game suspended goes back to it
+        } else {
+            stack.pop(null)       // Guide at home: back to the top of Home
+            homePage.showTab(0)
+        }
+    }
+    function closeGuide(stayHome) {
+        if (!guideOpen) return
+        guideOpen = false
+        Gamescope.setOverlayShown(overlay, false)
+        Gamepad.target = home
+        Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
+        Gamepad.passthrough = !stayHome && Gamescope.gameInFront
+    }
+
+    onRunningIdChanged: {
+        Gamescope.game = runningId
+        if (runningId) {
+            Gamescope.gameInFront = true
+            Gamepad.passthrough = true
+        } else {
+            closeGuide(true)
+            Gamepad.passthrough = false
+            }
+    }
+
+    Component.onCompleted: {
+        Gamescope.registerHome(home)
+        Gamepad.target = home
+        Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
+        stack.forceActiveFocus()
+    }
+
+    Connections {
+        target: Gamepad
+        function onGuidePressed() { home.guideOpen ? home.resumeGame() : home.openGuide() }
+        function onGuideHeld() { home.guideOpen || powerMenu.open() }
+    }
+    Connections {
+        target: Backend
+        function onError(message) { home.toast(message, "bad") }
+        function onNotification(method, params) {
+            if (method === "job.changed" && params.state === "done" && params.kind === "install")
+                home.toast(params.title + " is ready to play", "good")
+            else if (method === "job.changed" && params.state === "failed")
+                home.toast(params.title + ": " + params.error, "bad")
+        }
+    }
+
+    // ---- the console UI, authored at 1920x1080 and scaled to the output ----
+    Item {
+        id: stage
+        width: 1920
+        height: 1080
+        anchors.centerIn: parent
+        scale: Math.min(home.width / width, home.height / height)
+
+        StackView {
+            id: stack
+            anchors.fill: parent
+            focus: true
+            initialItem: HomePage { id: homePage; shell: home }
+            pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal } }
+            pushExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal } }
+            popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal } }
+            popExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal } }
+        }
+
+        LaunchScreen {
+            anchors.fill: parent
+            game: home.runningGame
+            visible: home.runningId !== "" && Gamescope.gameInFront && !Gamescope.gameHasWindow
+        }
+
+        PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
+        Toasts { id: toasts; anchors.fill: parent }
+
+        Rectangle {   // daemon not reachable: say so instead of showing an empty library
+            anchors.fill: parent
+            visible: !Backend.connected
+            color: Theme.scrim
+            Column {
+                anchors.centerIn: parent
+                spacing: 24
+                BusyDots { anchors.horizontalCenter: parent.horizontalCenter }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Starting console services…"
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                }
+            }
+        }
+    }
+
+    function openPowerMenu() { powerMenu.open() }
+    function push(component, props) { return stack.push(component, props || {}) }
+    function pop() { if (stack.depth > 1) stack.pop() }
+
+    // ---- Guide overlay: gamescope draws this window above the game ----------
+    Window {
+        id: overlay
+        // Never activated by mapping; Gamepad gives it focus while the Guide is open.
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        color: "transparent"
+        width: home.width
+        height: home.height
+        // Mapped for the whole session; Gamescope shows it only while the Guide is open.
+        visible: Gamescope.available
+        visibility: Window.FullScreen
+        Component.onCompleted: Gamescope.registerOverlay(overlay)
+
+        Item {
+            visible: home.guideOpen   // nothing to render while hidden
+            width: 1920
+            height: 1080
+            anchors.centerIn: parent
+            scale: Math.min(overlay.width / width, overlay.height / height)
+            GuideMenu {
+                id: guideMenu
+                anchors.fill: parent
+                shell: home
+                game: home.runningGame
+            }
+        }
+    }
+}

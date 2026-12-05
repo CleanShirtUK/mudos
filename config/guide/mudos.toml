@@ -1,9 +1,0 @@
-[guide]
-
-[[guide.actions]]
-id = "open-downloads"
-label = "Open Downloads"
-role = "system"
-target = "mudos:downloads"
-contexts = ["shell", "game", "standalone", "store", "downloads", "install", "browser"]
-order = 10

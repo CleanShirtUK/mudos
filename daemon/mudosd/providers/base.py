@@ -1,0 +1,96 @@
+"""The single interface every provider implements: stores, emulation and ports alike."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..context import Context
+    from ..jobs import Job
+
+
+@dataclass
+class LaunchSpec:
+    """How to start a game. ``argv[0]`` is resolved on PATH by systemd-run."""
+
+    argv: list[str]
+    env: dict[str, str] = field(default_factory=dict)
+    cwd: str | None = None
+
+
+@dataclass
+class SignIn:
+    """How the shell should collect a sign-in.
+
+    ``webview``: open ``url`` in the controller-driven web view and hand back the
+      first URL matching ``capture`` (a regex) to ``sign_in_complete``.
+    ``qr``: show ``url`` as a QR code with ``message``; the provider finishes on its
+      own and reports through ``provider.state``.
+    """
+
+    method: str
+    url: str
+    capture: str = ""
+    message: str = ""
+    session: str = ""
+
+    def as_dict(self) -> dict[str, str]:
+        return {"method": self.method, "url": self.url, "capture": self.capture,
+                "message": self.message, "session": self.session}
+
+
+class ProviderError(Exception):
+    """A user-presentable failure from a provider."""
+
+
+class Provider:
+    #: stable id used in game ids, paths and settings
+    id: str = ""
+    #: name shown to the player
+    name: str = ""
+    #: "store" (accounts, downloads), "system" (emulated platform family) or "ports"
+    kind: str = "store"
+    #: whether this provider uses accounts
+    needs_account: bool = False
+
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+
+    # ---- status ------------------------------------------------------------
+    async def available(self) -> tuple[bool, str]:
+        """Whether the provider's backend is present. (ok, reason-if-not)."""
+        return True, ""
+
+    async def account(self) -> dict[str, Any] | None:
+        """The signed-in account ({"name": ...}) or None."""
+        return None
+
+    # ---- sign in -----------------------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        raise ProviderError(f"{self.name} does not use accounts")
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        raise ProviderError(f"{self.name} does not use accounts")
+
+    async def sign_out(self) -> None:
+        raise ProviderError(f"{self.name} does not use accounts")
+
+    # ---- catalogue ---------------------------------------------------------
+    async def catalogue(self) -> list[dict]:
+        """Every game this provider offers the player (owned or installed).
+
+        Entries: {"key", "title", "platform", "installed", "install_path",
+        "install_size", "download_size", "art", "extra"}.
+        """
+        return []
+
+    # ---- lifecycle ---------------------------------------------------------
+    async def install(self, game: dict, job: "Job") -> None:
+        raise ProviderError(f"{self.name} cannot install games")
+
+    async def uninstall(self, game: dict) -> None:
+        raise ProviderError(f"{self.name} cannot uninstall games")
+
+    async def launch(self, game: dict) -> LaunchSpec:
+        raise NotImplementedError

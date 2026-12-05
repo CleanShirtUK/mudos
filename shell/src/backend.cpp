@@ -1,0 +1,199 @@
+#include "backend.h"
+#include "gamemodel.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLoggingCategory>
+#include <QProcessEnvironment>
+#include <QQmlEngine>
+
+Q_LOGGING_CATEGORY(lcBackend, "mudos.backend")
+
+namespace {
+Backend *s_instance = nullptr;
+
+QString socketPath() {
+    const auto env = QProcessEnvironment::systemEnvironment();
+    if (env.contains("MUDOS_SOCKET"))
+        return env.value("MUDOS_SOCKET");
+    return env.value("XDG_RUNTIME_DIR") + "/mudos.sock";
+}
+}  // namespace
+
+Backend *Backend::create(QQmlEngine *, QJSEngine *) {
+    QQmlEngine::setObjectOwnership(s_instance, QQmlEngine::CppOwnership);
+    return s_instance;
+}
+
+Backend::Backend(QObject *parent) : QObject(parent), m_games(new GameModel(this)) {
+    s_instance = this;
+    m_reconnect.setInterval(1000);
+    m_reconnect.setSingleShot(true);
+    connect(&m_reconnect, &QTimer::timeout, this, &Backend::connectToDaemon);
+    connect(&m_socket, &QLocalSocket::connected, this, &Backend::onConnected);
+    connect(&m_socket, &QLocalSocket::readyRead, this, &Backend::onReadyRead);
+    connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
+        qCWarning(lcBackend) << "daemon connection lost";
+        m_ready = false;
+        // Fail outstanding calls so no UI waits forever.
+        const auto pending = std::exchange(m_pending, {});
+        for (const auto &p : pending) {
+            if (p.native) p.native({}, QStringLiteral("Lost connection to the console service"));
+            if (p.callback.isCallable())
+                p.callback.call({QJSValue(), QJSValue(QStringLiteral("Lost connection to the console service"))});
+        }
+        emit connectedChanged();
+        m_reconnect.start();
+    });
+    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError) {
+        if (m_socket.state() != QLocalSocket::ConnectedState) m_reconnect.start();
+    });
+    connectToDaemon();
+}
+
+Backend *Backend::instance() { return s_instance; }
+
+void Backend::connectToDaemon() {
+    if (m_socket.state() != QLocalSocket::UnconnectedState) m_socket.abort();
+    m_socket.connectToServer(socketPath());
+}
+
+void Backend::onConnected() {
+    qCInfo(lcBackend) << "connected to" << m_socket.serverName();
+    QVariantMap env;
+    const auto sys = QProcessEnvironment::systemEnvironment();
+    for (const auto &key : sys.keys()) env.insert(key, sys.value(key));
+    callNative("session.hello", {{"env", env}, {"version", QCoreApplication::applicationVersion()}},
+               [this](const QJsonValue &result, const QString &err) {
+                   if (!err.isEmpty()) return;
+                   m_ready = true;
+                   m_running = result.toObject().value("running").toVariant();
+                   m_jobs.clear();
+                   m_jobOrder.clear();
+                   for (const auto &job : result.toObject().value("jobs").toArray()) {
+                       const auto map = job.toObject().toVariantMap();
+                       m_jobs.insert(map.value("id").toInt(), map);
+                       m_jobOrder.append(map.value("id").toInt());
+                   }
+                   emit runningChanged();
+                   emit jobsChanged();
+                   emit connectedChanged();
+                   reloadAll();
+               });
+}
+
+void Backend::reloadAll() {
+    callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
+        if (err.isEmpty()) m_games->reset(result.toArray());
+    });
+    callNative("library.providers", {}, [this](const QJsonValue &result, const QString &err) {
+        if (!err.isEmpty()) return;
+        m_providers.clear();
+        m_providerOrder.clear();
+        for (const auto &p : result.toArray()) {
+            const auto map = p.toObject().toVariantMap();
+            m_providers.insert(map.value("id").toString(), map);
+            m_providerOrder.append(map.value("id").toString());
+        }
+        emit providersChanged();
+    });
+}
+
+QVariantList Backend::jobs() const {
+    QVariantList list;
+    for (int id : m_jobOrder) list.append(m_jobs.value(id));
+    return list;
+}
+
+QVariantList Backend::providers() const {
+    QVariantList list;
+    for (const auto &id : m_providerOrder) list.append(m_providers.value(id));
+    return list;
+}
+
+void Backend::call(const QString &method, const QVariantMap &params, const QJSValue &callback) {
+    const int id = m_nextId++;
+    m_pending.insert(id, {callback, {}});
+    const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},
+                              {"params", QJsonObject::fromVariantMap(params)}};
+    if (m_socket.state() != QLocalSocket::ConnectedState) {
+        m_pending.remove(id);
+        if (callback.isCallable())
+            callback.call({QJSValue(), QJSValue(QStringLiteral("The console service is not running"))});
+        return;
+    }
+    m_socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Backend::callNative(const QString &method, const QVariantMap &params,
+                         std::function<void(const QJsonValue &, const QString &)> done) {
+    const int id = m_nextId++;
+    m_pending.insert(id, {QJSValue(), std::move(done)});
+    const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},
+                              {"params", QJsonObject::fromVariantMap(params)}};
+    m_socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Backend::onReadyRead() {
+    m_buffer += m_socket.readAll();
+    qsizetype newline;
+    while ((newline = m_buffer.indexOf('\n')) >= 0) {
+        const QByteArray line = m_buffer.left(newline);
+        m_buffer.remove(0, newline + 1);
+        const auto doc = QJsonDocument::fromJson(line);
+        if (!doc.isObject()) continue;
+        const auto msg = doc.object();
+        if (msg.contains("method")) {
+            handleNotification(msg.value("method").toString(), msg.value("params"));
+            continue;
+        }
+        const auto pending = m_pending.take(msg.value("id").toInt());
+        const QString err = msg.value("error").toObject().value("message").toString();
+        const QJsonValue result = msg.value("result");
+        if (pending.native) pending.native(result, err);
+        if (pending.callback.isCallable()) {
+            QJSEngine *engine = qjsEngine(this);
+            QJSValue jsResult = engine ? engine->toScriptValue(result.toVariant()) : QJSValue();
+            QJSValue out = pending.callback.call({jsResult, err.isEmpty() ? QJSValue() : QJSValue(err)});
+            if (out.isError()) qCWarning(lcBackend) << "callback error:" << out.toString();
+        }
+        if (!err.isEmpty() && !pending.callback.isCallable() && !pending.native)
+            emit error(err);
+    }
+}
+
+void Backend::handleNotification(const QString &method, const QJsonValue &params) {
+    if (method == "library.changed") {
+        const auto obj = params.toObject();
+        m_games->apply(obj.value("games").toArray(), obj.value("removed").toArray());
+    } else if (method == "game.state") {
+        m_running = params.toVariant();
+        emit runningChanged();
+    } else if (method == "job.changed") {
+        const auto map = params.toObject().toVariantMap();
+        const int id = map.value("id").toInt();
+        if (!m_jobs.contains(id)) m_jobOrder.append(id);
+        m_jobs.insert(id, map);
+        emit jobsChanged();
+    } else if (method == "job.cleared") {
+        for (auto it = m_jobOrder.begin(); it != m_jobOrder.end();) {
+            const auto state = m_jobs.value(*it).value("state").toString();
+            if (state != "queued" && state != "running") {
+                m_jobs.remove(*it);
+                it = m_jobOrder.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        emit jobsChanged();
+    } else if (method == "provider.changed") {
+        const auto map = params.toObject().toVariantMap();
+        const auto id = map.value("id").toString();
+        if (!m_providers.contains(id)) m_providerOrder.append(id);
+        m_providers.insert(id, map);
+        emit providersChanged();
+    }
+    emit notification(method, params.toVariant());
+}

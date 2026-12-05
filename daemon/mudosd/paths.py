@@ -1,0 +1,70 @@
+"""Filesystem layout. Everything derives from the running user's home; nothing is hard-coded."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Paths:
+    home: Path
+    runtime: Path
+
+    @classmethod
+    def from_env(cls) -> "Paths":
+        home = Path(os.environ.get("MUDOS_HOME") or Path.home())
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        return cls(home=home, runtime=runtime)
+
+    @property
+    def games(self) -> Path:
+        return self.home / "Games"
+
+    @property
+    def inbox(self) -> Path:
+        return self.games / "Inbox"
+
+    @property
+    def roms(self) -> Path:
+        return self.games / "roms"
+
+    @property
+    def bios(self) -> Path:
+        return self.games / "bios"
+
+    @property
+    def ports(self) -> Path:
+        return self.games / "ports"
+
+    @property
+    def prefixes(self) -> Path:
+        return self.games / "prefixes"
+
+    def install_root(self, provider: str) -> Path:
+        return self.games / provider
+
+    @property
+    def data(self) -> Path:
+        return Path(os.environ.get("XDG_DATA_HOME") or self.home / ".local/share") / "mudos"
+
+    @property
+    def artwork(self) -> Path:
+        return self.data / "artwork"
+
+    @property
+    def database(self) -> Path:
+        return self.data / "library.db"
+
+    def provider_config(self, provider: str) -> Path:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or self.home / ".config")
+        return base / "mudos" / "providers" / provider
+
+    @property
+    def socket(self) -> Path:
+        return self.runtime / "mudos.sock"
+
+    def ensure(self) -> None:
+        for path in (self.inbox, self.roms, self.bios, self.ports, self.prefixes, self.artwork):
+            path.mkdir(parents=True, exist_ok=True)

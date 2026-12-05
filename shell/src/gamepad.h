@@ -1,0 +1,93 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QThread>
+#include <QTimer>
+
+// Reads every connected controller through SDL3 and turns it into UI input.
+//
+// Buttons become key events delivered along the Qt Quick focus chain of the
+// target window, so ordinary QML Keys handlers, KeyNavigation and the web view
+// work unchanged. Delivery does not depend on X input focus, which gamescope
+// gives to the game while one is running.
+//
+// While `passthrough` is set (a game is in front), only the Guide button is
+// acted on; everything else belongs to the game.
+class Gamepad : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool passthrough READ passthrough WRITE setPassthrough NOTIFY passthroughChanged)
+    Q_PROPERTY(QQuickWindow *target READ target WRITE setTarget NOTIFY targetChanged)
+    // When set and visible, sees every press before the focus chain (used by
+    // the sign-in web view and the on-screen keyboard to claim buttons).
+    Q_PROPERTY(QQuickItem *interceptor READ interceptor WRITE setInterceptor NOTIFY interceptorChanged)
+    Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
+    Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
+
+public:
+    // Key codes QML sees. Face/shoulder buttons use F13+ so they never clash
+    // with a real keyboard.
+    enum Key {
+        KeyA = Qt::Key_Return, KeyB = Qt::Key_Escape, KeyX = Qt::Key_F13, KeyY = Qt::Key_F14,
+        KeyLB = Qt::Key_F15, KeyRB = Qt::Key_F16, KeyLT = Qt::Key_F17, KeyRT = Qt::Key_F18,
+        KeyStart = Qt::Key_F19, KeySelect = Qt::Key_F20,
+    };
+    Q_ENUM(Key)
+
+    // No default argument: a default-constructible singleton would be
+    // instantiated a second time by QML instead of going through create().
+    explicit Gamepad(QObject *parent);
+    static Gamepad *create(QQmlEngine *, QJSEngine *);
+    ~Gamepad() override;
+
+    bool passthrough() const { return m_passthrough; }
+    void setPassthrough(bool v);
+    QQuickWindow *target() const { return m_target; }
+    void setTarget(QQuickWindow *w);
+    Q_INVOKABLE void focusTarget();
+    QQuickItem *interceptor() const { return m_interceptor; }
+    void setInterceptor(QQuickItem *item);
+    QString style() const { return m_style; }
+    QVariantList controllers() const { return m_controllers; }
+
+    Q_INVOKABLE void rumble(int durationMs = 120);
+
+signals:
+    void passthroughChanged();
+    void targetChanged();
+    void interceptorChanged();
+    void styleChanged();
+    void controllersChanged();
+    void guidePressed();
+    void guideHeld();       // ~0.8 s hold: quick power menu
+    void anyInput();        // for idle/dim tracking
+
+private slots:
+    void onButton(int button, bool pressed, const QString &style);
+    void onControllers(const QVariantList &list);
+    void onRepeat();
+
+private:
+    void sendKey(int key, bool pressed, bool autoRepeat);
+    void press(int key);
+    void release(int key);
+
+    QThread m_thread;
+    QObject *m_worker = nullptr;
+    bool m_passthrough = false;
+    QPointer<QQuickWindow> m_target;
+    QPointer<QQuickItem> m_interceptor;
+    QString m_style = QStringLiteral("xbox");
+    QVariantList m_controllers;
+    QTimer m_repeat;
+    int m_repeatKey = 0;
+    QTimer m_guideHold;
+    bool m_guideHeldFired = false;
+};

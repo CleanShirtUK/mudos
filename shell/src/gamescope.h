@@ -1,0 +1,70 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QQmlEngine>
+#include <QSet>
+#include <xcb/xcb.h>
+
+class QQuickWindow;
+class QSocketNotifier;
+
+// Talks to gamescope (run with -e) through X11 window properties:
+//   STEAM_GAME                     which "app" a window belongs to
+//   STEAM_OVERLAY                  marks our Guide window as the overlay layer
+//   GAMESCOPECTRL_BASELAYER_APPID  which app gamescope should put in front
+// Uses its own XCB connection so it never disturbs Qt's.
+class Gamescope : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(QString game READ game WRITE setGame NOTIFY gameChanged)        // running game id or ""
+    Q_PROPERTY(bool gameInFront READ gameInFront WRITE setGameInFront NOTIFY gameInFrontChanged)
+    Q_PROPERTY(bool gameHasWindow READ gameHasWindow NOTIFY gameHasWindowChanged)
+
+public:
+    static constexpr quint32 kHomeAppId = 769;
+
+    // No default argument: a default-constructible singleton would be
+    // instantiated a second time by QML instead of going through create().
+    explicit Gamescope(QObject *parent);
+    static Gamescope *create(QQmlEngine *, QJSEngine *);
+    ~Gamescope() override;
+
+    bool available() const { return m_conn != nullptr; }
+    QString game() const { return m_game; }
+    void setGame(const QString &id);
+    bool gameInFront() const { return m_gameInFront; }
+    void setGameInFront(bool v);
+    bool gameHasWindow() const { return m_gameHasWindow; }
+
+    Q_INVOKABLE void registerHome(QQuickWindow *window);
+    Q_INVOKABLE void registerOverlay(QQuickWindow *window);
+    // Gamescope keeps painting an overlay's last frame after it unmaps, so the
+    // overlay stays mapped and is shown/hidden through its opacity (as Steam does).
+    Q_INVOKABLE void setOverlayShown(QQuickWindow *window, bool shown);
+
+signals:
+    void gameChanged();
+    void gameInFrontChanged();
+    void gameHasWindowChanged();
+
+private:
+    void readEvents();
+    void tag(xcb_window_t window, quint32 appId);
+    void setCardinal(xcb_window_t window, xcb_atom_t atom, const QList<quint32> &values);
+    void updateBaseLayer();
+    xcb_atom_t atom(const char *name);
+    static quint32 appIdFor(const QString &gameId);
+
+    xcb_connection_t *m_conn = nullptr;
+    xcb_window_t m_root = 0;
+    QSocketNotifier *m_notifier = nullptr;
+    xcb_atom_t m_steamGame = 0, m_steamOverlay = 0, m_baseLayer = 0, m_opacity = 0;
+    QSet<xcb_window_t> m_ours;
+    QString m_game;
+    quint32 m_gameAppId = 0;
+    bool m_gameInFront = false;
+    bool m_gameHasWindow = false;
+};

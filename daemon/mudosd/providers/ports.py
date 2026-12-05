@@ -1,0 +1,252 @@
+"""Ports, recompilations and free games, described by recipes.
+
+Sources:
+  * Flathub: installed per-user with ``flatpak install --user``.
+  * GitHub releases: the newest asset matching a regex is downloaded into
+    ``~/Games/ports/<id>/`` and unpacked (zip, tar.*, or a bare AppImage).
+
+Player-supplied files (ROMs, game data) are matched by hash from the Inbox and
+copied to where the port expects them, so ports never need a file picker.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import tarfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from .. import procutil, recipes
+from ..recipes import Recipe, Requirement
+from .base import LaunchSpec, Provider, ProviderError
+
+log = logging.getLogger("mudosd.ports")
+
+FLATHUB_ICON = "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{}.png"
+USER_AGENT = "mudos"
+
+
+class PortsProvider(Provider):
+    id = "ports"
+    name = "Ports & Free Games"
+    kind = "ports"
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self.recipes: dict[str, Recipe] = {}
+
+    async def available(self) -> tuple[bool, str]:
+        if not shutil.which("flatpak"):
+            return False, "Flatpak is not installed"
+        return True, ""
+
+    # ---- catalogue ---------------------------------------------------------
+    async def catalogue(self) -> list[dict]:
+        self.recipes = recipes.load("ports")
+        installed_flatpaks = await self._installed_flatpaks()
+        entries = []
+        for recipe in self.recipes.values():
+            if recipe.flatpak:
+                installed = recipe.flatpak in installed_flatpaks
+            else:
+                installed = (self._dir(recipe) / ".mudos-installed").exists()
+            missing = [r.name for r in recipe.requires if not self._requirement_met(recipe, r)]
+            art = dict(recipe.art)
+            if recipe.flatpak:
+                art.setdefault("icon", FLATHUB_ICON.format(recipe.flatpak))
+            entries.append({
+                "key": recipe.id, "title": recipe.title, "platform": "linux",
+                "installed": installed, "install_path": str(self._dir(recipe)),
+                "art": art,
+                "extra": {"kind": recipe.kind, "description": recipe.description,
+                          "missing": missing, "flatpak": recipe.flatpak},
+            })
+        return entries
+
+    async def _installed_flatpaks(self) -> set[str]:
+        try:
+            out = await procutil.run(["flatpak", "list", "--user", "--app", "--columns=application"])
+        except procutil.CommandError as err:
+            log.warning("flatpak list failed: %s", err)
+            return set()
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    def _recipe(self, game: dict) -> Recipe:
+        if not self.recipes:
+            self.recipes = recipes.load("ports")
+        try:
+            return self.recipes[game["key"]]
+        except KeyError:
+            raise ProviderError(f"no recipe for {game['title']}") from None
+
+    def _dir(self, recipe: Recipe) -> Path:
+        return self.ctx.paths.ports / recipe.id
+
+    def _data_dir(self, recipe: Recipe) -> Path:
+        """Where player-supplied files go: the port's own data directory."""
+        if recipe.flatpak:
+            relative = recipe.source.get("data_dir", "")
+            return Path.home() / ".var/app" / recipe.flatpak / relative
+        return self._dir(recipe) / recipe.source.get("data_dir", "")
+
+    def _requirement_met(self, recipe: Recipe, req: Requirement) -> bool:
+        return (self._data_dir(recipe) / req.dest).is_file()
+
+    # ---- install -----------------------------------------------------------
+    async def install(self, game: dict, job) -> None:
+        recipe = self._recipe(game)
+        if recipe.flatpak:
+            await self._install_flatpak(recipe, job)
+        elif recipe.github:
+            await self._install_github(recipe, job)
+        else:
+            raise ProviderError(f"{recipe.title} has no install source")
+        await self.place_requirements(recipe, job)
+
+    async def _install_flatpak(self, recipe: Recipe, job) -> None:
+        job.update(stage="Downloading", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if (value := procutil.percent(line)) is not None:
+                job.update(progress=value)
+
+        await procutil.stream(["flatpak", "install", "--user", "--noninteractive", "-y",
+                               "flathub", recipe.flatpak], on_line)
+
+    async def _install_github(self, recipe: Recipe, job) -> None:
+        job.update(stage="Finding latest release", progress=-1, force=True)
+        release = await asyncio.to_thread(_github_latest, recipe.github)
+        pattern = re.compile(recipe.source.get("asset", r".*linux.*"), re.IGNORECASE)
+        asset = next((a for a in release.get("assets", []) if pattern.search(a["name"])), None)
+        if not asset:
+            raise ProviderError(f"no Linux download found in {recipe.github} {release.get('tag_name')}")
+        target = self._dir(recipe)
+        staging = target.with_name(target.name + ".partial")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        archive = staging / asset["name"]
+        job.update(stage="Downloading", total=asset.get("size", 0), force=True)
+        await asyncio.to_thread(_download, asset["browser_download_url"], archive, job)
+        job.update(stage="Unpacking", progress=-1, force=True)
+        await asyncio.to_thread(_unpack, archive, staging)
+        # Keep player-supplied files across reinstalls/updates.
+        if target.exists():
+            for req in recipe.requires:
+                old = target / recipe.source.get("data_dir", "") / req.dest
+                if old.is_file():
+                    new = staging / recipe.source.get("data_dir", "") / req.dest
+                    new.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(old, new)
+            shutil.rmtree(target)
+        staging.rename(target)
+        (target / ".mudos-installed").write_text(json.dumps({"tag": release.get("tag_name")}))
+
+    async def place_requirements(self, recipe: Recipe, job=None) -> list[str]:
+        """Copy matching Inbox files into place. Returns the names still missing."""
+        missing = [r for r in recipe.requires if not self._requirement_met(recipe, r)]
+        if not missing:
+            return []
+        if job:
+            job.update(stage="Looking for your game files", progress=-1, force=True)
+        hashes = await asyncio.to_thread(hash_inbox, self.ctx.paths.inbox)
+        still = []
+        for req in missing:
+            match = next((path for path, (sha1, md5) in hashes.items()
+                          if sha1 in req.sha1 or md5 in req.md5), None)
+            if match is None:
+                still.append(req.name)
+                continue
+            dest = self._data_dir(recipe) / req.dest
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(shutil.copy2, match, dest)
+            log.info("%s: placed %s from %s", recipe.id, req.dest, match.name)
+        return still
+
+    async def uninstall(self, game: dict) -> None:
+        recipe = self._recipe(game)
+        if recipe.flatpak:
+            await procutil.run(["flatpak", "uninstall", "--user", "--noninteractive", "-y",
+                                recipe.flatpak])
+        else:
+            await asyncio.to_thread(shutil.rmtree, self._dir(recipe), True)
+
+    # ---- launch ------------------------------------------------------------
+    async def launch(self, game: dict) -> LaunchSpec:
+        recipe = self._recipe(game)
+        missing = await self.place_requirements(recipe)
+        if missing:
+            raise ProviderError("Needs: " + ", ".join(missing)
+                                + ". Add the file to the Inbox from your phone or a USB stick.")
+        args = [str(a) for a in recipe.launch.get("args", [])]
+        env = {k: str(v) for k, v in recipe.launch.get("env", {}).items()}
+        if recipe.flatpak:
+            return LaunchSpec(["flatpak", "run", recipe.flatpak, *args], env)
+        binary = self._dir(recipe) / recipe.launch["binary"]
+        if not binary.exists():
+            raise ProviderError(f"{recipe.title} is damaged; reinstall it")
+        binary.chmod(binary.stat().st_mode | 0o111)
+        return LaunchSpec([str(binary), *args], {"APPIMAGE_EXTRACT_AND_RUN": "1", **env},
+                          cwd=str(binary.parent))
+
+
+# ---- helpers (run in threads) ---------------------------------------------
+def _github_latest(repo: str) -> dict:
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
+                                     headers={"User-Agent": USER_AGENT,
+                                              "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def _download(url: str, dest: Path, job) -> None:
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=60) as response, open(dest, "wb") as out:
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+        while chunk := response.read(1 << 20):
+            out.write(chunk)
+            done += len(chunk)
+            job.update(downloaded=done, total=total, progress=done / total if total else -1)
+
+
+def _unpack(archive: Path, dest: Path) -> None:
+    name = archive.name.lower()
+    if name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(dest)
+    elif re.search(r"\.tar(\.\w+)?$|\.tgz$", name):
+        with tarfile.open(archive) as tf:
+            tf.extractall(dest, filter="data")
+    else:
+        archive.chmod(0o755)  # AppImage or bare binary: keep as-is
+        return
+    archive.unlink()
+    # Flatten a single top-level directory, the common release layout.
+    entries = [p for p in dest.iterdir()]
+    if len(entries) == 1 and entries[0].is_dir():
+        inner = entries[0]
+        for child in inner.iterdir():
+            child.rename(dest / child.name)
+        inner.rmdir()
+
+
+def hash_inbox(inbox: Path) -> dict[Path, tuple[str, str]]:
+    """sha1/md5 of every file in the Inbox (bounded to 1 GiB per file)."""
+    result = {}
+    for path in inbox.rglob("*"):
+        if not path.is_file() or path.stat().st_size > (1 << 30):
+            continue
+        sha1, md5 = hashlib.sha1(), hashlib.md5()
+        with open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                sha1.update(chunk)
+                md5.update(chunk)
+        result[path] = (sha1.hexdigest(), md5.hexdigest())
+    return result

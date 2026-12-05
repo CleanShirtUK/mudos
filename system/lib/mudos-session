@@ -1,0 +1,9 @@
+#!/bin/sh
+# The console session: start the backend, then the compositor with the shell.
+# gamescope -e lets the shell decide what is in front (home, a game, the Guide).
+set -eu
+# A console has no keyboard or mouse; that is normal, not an error.
+export WLR_LIBINPUT_NO_DEVICES=1
+systemctl --user import-environment XDG_SESSION_ID XDG_SEAT XDG_VTNR
+systemctl --user start mudosd.service || echo "mudosd failed to start; the shell will retry" >&2
+exec gamescope -e --backend drm --xwayland-count 1 -- /usr/bin/mudos-shell

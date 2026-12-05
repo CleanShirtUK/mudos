@@ -1,0 +1,174 @@
+"""The catalogue across all providers, and the RPC surface for games and providers."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING, Any
+
+from .providers.base import Provider, ProviderError
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+
+log = logging.getLogger("mudosd.library")
+
+
+def public_game(game: dict) -> dict:
+    """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
+    return {
+        "id": game["id"], "provider": game["provider"], "title": game["title"],
+        "platform": game["platform"], "installed": game["installed"],
+        "installSize": game["install_size"], "downloadSize": game["download_size"],
+        "art": game["art"], "lastPlayed": game["last_played"], "playtime": game["playtime"],
+        "addedAt": game["added_at"],
+        "description": game["extra"].get("description", ""),
+        "needs": game["extra"].get("missing", []),
+    }
+
+
+class Library:
+    def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
+        self.ctx = ctx
+        self.providers = {p.id: p for p in providers}
+        self._refreshing: dict[str, asyncio.Task] = {}
+        self._provider_state: dict[str, dict] = {}
+
+    # ---- providers ---------------------------------------------------------
+    def provider(self, provider_id: str) -> Provider:
+        try:
+            return self.providers[provider_id]
+        except KeyError:
+            raise RpcError(f"unknown provider: {provider_id}", code=404) from None
+
+    async def provider_state(self, provider: Provider) -> dict:
+        ok, reason = await provider.available()
+        account = await provider.account() if ok and provider.needs_account else None
+        state = {"id": provider.id, "name": provider.name, "kind": provider.kind,
+                 "needsAccount": provider.needs_account, "available": ok, "reason": reason,
+                 "account": account,
+                 "refreshing": provider.id in self._refreshing,
+                 "games": sum(1 for g in self.ctx.db.games(provider.id)),
+                 "error": self._provider_state.get(provider.id, {}).get("error", "")}
+        return state
+
+    async def push_provider(self, provider: Provider) -> None:
+        self.ctx.rpc.notify("provider.changed", await self.provider_state(provider))
+
+    def refresh(self, provider_id: str | None = None) -> None:
+        """Re-read catalogues in the background; changes arrive as notifications."""
+        for provider in ([self.provider(provider_id)] if provider_id else self.providers.values()):
+            if provider.id not in self._refreshing:
+                self._refreshing[provider.id] = asyncio.create_task(self._refresh(provider))
+
+    async def _refresh(self, provider: Provider) -> None:
+        error = ""
+        try:
+            await self.push_provider(provider)
+            ok, _ = await provider.available()
+            if ok and (not provider.needs_account or await provider.account()):
+                entries = await provider.catalogue()
+            elif provider.needs_account:
+                entries = []  # signed out: the provider's games leave the library
+            else:
+                return
+            changed, removed = self.ctx.db.sync_provider(provider.id, entries)
+            if changed or removed:
+                log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
+                self.ctx.rpc.notify("library.changed", {
+                    "games": [public_game(g) for g in map(self.ctx.db.game, changed) if g],
+                    "removed": sorted(removed)})
+        except ProviderError as err:
+            error = str(err)
+            log.warning("%s refresh failed: %s", provider.id, err)
+        except Exception as err:  # noqa: BLE001
+            error = f"{type(err).__name__}: {err}"
+            log.exception("%s refresh failed", provider.id)
+        finally:
+            self._provider_state[provider.id] = {"error": error}
+            self._refreshing.pop(provider.id, None)
+            await self.push_provider(provider)
+
+    def touch(self, game_id: str) -> None:
+        game = self.ctx.db.game(game_id)
+        if game:
+            self.ctx.rpc.notify("library.changed", {"games": [public_game(game)], "removed": []})
+
+    def game(self, game_id: str) -> dict:
+        game = self.ctx.db.game(game_id)
+        if not game:
+            raise RpcError(f"unknown game: {game_id}", code=404)
+        return game
+
+    # ---- RPC: library ------------------------------------------------------
+    def rpc_list(self) -> list[dict]:
+        return [public_game(g) for g in self.ctx.db.games() if not g["hidden"]]
+
+    def rpc_refresh(self, provider: str | None = None) -> None:
+        self.refresh(provider)
+
+    # ---- RPC: providers ----------------------------------------------------
+    async def rpc_providers(self) -> list[dict]:
+        return [await self.provider_state(p) for p in self.providers.values()]
+
+    async def rpc_sign_in(self, provider: str) -> dict[str, Any]:
+        try:
+            return (await self.provider(provider).sign_in_start()).as_dict()
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+
+    async def rpc_complete_sign_in(self, provider: str, captured: str, session: str = "") -> None:
+        p = self.provider(provider)
+        try:
+            await p.sign_in_complete(captured, session)
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+        await self.push_provider(p)
+        self.refresh(provider)
+
+    async def rpc_sign_out(self, provider: str) -> None:
+        p = self.provider(provider)
+        await p.sign_out()
+        self.refresh(provider)
+
+    # ---- RPC: games --------------------------------------------------------
+    async def rpc_launch(self, game_id: str) -> dict:
+        game = self.game(game_id)
+        if not game["installed"]:
+            raise RpcError(f"{game['title']} is not installed", code=412)
+        try:
+            spec = await self.provider(game["provider"]).launch(game)
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+        return await self.ctx.launcher.launch(game, spec)
+
+    async def rpc_quit(self) -> None:
+        await self.ctx.launcher.quit()
+
+    async def rpc_set_frozen(self, frozen: bool) -> None:
+        await self.ctx.launcher.set_frozen(frozen)
+
+    def rpc_running(self) -> dict | None:
+        return self.ctx.launcher.state()
+
+    def rpc_install(self, game_id: str) -> dict:
+        game = self.game(game_id)
+        provider = self.provider(game["provider"])
+
+        async def work(job):
+            await provider.install(game, job)
+            self.refresh(provider.id)
+
+        return self.ctx.jobs.submit(game_id, game["title"], "install", work).public()
+
+    def rpc_uninstall(self, game_id: str) -> dict:
+        game = self.game(game_id)
+        provider = self.provider(game["provider"])
+
+        async def work(job):
+            job.update(stage="Removing", progress=-1, force=True)
+            await provider.uninstall(game)
+            self.refresh(provider.id)
+
+        return self.ctx.jobs.submit(game_id, game["title"], "uninstall", work).public()
