@@ -32,6 +32,7 @@ FocusScope {
             const signedIn = accounts.filter(p => p.account).length
             return [
                 { text: "Downloads", detail: running ? running + " active" : "", action: () => tab.open("DownloadsPage.qml") },
+                { text: "Add files from your phone", detail: "", action: () => tab.open("CompanionPage.qml") },
                 { text: "Accounts", detail: signedIn + " of " + accounts.length + " signed in", action: () => tab.open("AccountsPage.qml") },
                 { text: "Controllers", detail: Gamepad.controllers.length + " connected", action: () => tab.open("ControllersPage.qml") },
                 { text: "Storage", action: () => tab.open("StoragePage.qml") },

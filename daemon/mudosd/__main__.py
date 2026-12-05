@@ -13,6 +13,7 @@ from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
 from .paths import Paths
+from .companion import Companion
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.gog import GogProvider
@@ -52,11 +53,14 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
     ctx.rpc.register_object("system", System(ctx))
+    companion = Companion(ctx)
+    ctx.rpc.register_object("companion", companion)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
     ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
     ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
 
     await ctx.rpc.start()
+    await companion.start()
     ctx.jobs.start()
     ctx.library.refresh()
     _notify_ready()
@@ -67,6 +71,7 @@ async def main_async(args: argparse.Namespace) -> None:
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
     log.info("stopping")
+    await companion.close()
     await ctx.rpc.close()
 
 
