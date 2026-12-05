@@ -1,0 +1,11 @@
+[Unit]
+Description=Aurelia Steam session for Mudos
+ConditionPathExists=/usr/bin/aurelia
+PartOf=mudosd.service
+
+[Service]
+ExecStart=/usr/bin/aurelia daemon
+Restart=on-failure
+RestartSec=5
+# Games it starts are moved into their own scopes by mudos-game-wrapper.
+KillMode=mixed

@@ -8,6 +8,7 @@ the cgroup freezer, and the shell can attribute windows to the game by cgroup.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -73,6 +74,8 @@ class Launcher:
         env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
         argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
                 "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
+                # Lets mudos-game-wrapper move daemon-started games into this scope.
+                "--property=Delegate=yes",
                 "--description", f"Mudos: {game['title']}"]
         # Clear the daemon's own scope/unit identity; set what the game needs.
         env_full = {**os.environ, **env}
@@ -80,6 +83,7 @@ class Launcher:
             env_full.pop(key, None)
         argv += ["--", *spec.argv]
         log.info("launch %s: %s (cwd=%s)", game["id"], spec.argv, spec.cwd)
+        self._write_game_file(unit + ".scope", env)
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
@@ -89,6 +93,20 @@ class Launcher:
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
         return self.state()  # type: ignore[return-value]
+
+    def _write_game_file(self, unit: str | None, env: dict[str, str]) -> None:
+        path = self.ctx.paths.game_file
+        try:
+            if unit is None:
+                path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"unit": unit, "env": env}))
+            tmp.chmod(0o600)
+            tmp.replace(path)
+        except OSError as err:
+            log.warning("could not write %s: %s", path, err)
 
     async def _discover_units(self) -> None:
         # Launchers move themselves within the first seconds; note where to.
@@ -109,6 +127,7 @@ class Launcher:
             for unit in {current["unit"] + ".scope", *current.get("extraUnits", [])}:
                 await _systemctl("stop", unit, check=False)
             ended = time.time()
+            self._write_game_file(None, {})
             self.ctx.db.record_play(game_id, current["started"], ended)
             self.current = None
             self._proc = None

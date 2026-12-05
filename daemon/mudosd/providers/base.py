@@ -73,6 +73,10 @@ class Provider:
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
         raise ProviderError(f"{self.name} does not use accounts")
 
+    async def sign_in_cancel(self) -> None:
+        """The player left the sign-in screen; drop any pending attempt."""
+        return None
+
     async def sign_out(self) -> None:
         raise ProviderError(f"{self.name} does not use accounts")
 

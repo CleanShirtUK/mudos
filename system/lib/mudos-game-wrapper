@@ -1,0 +1,47 @@
+#!/usr/bin/python3 -I
+"""Start a game command handed over by a launcher (Aurelia's --script hook).
+
+Some launchers start games from their own long-running daemon, so the game would
+end up outside the console's game scope (no freeze, no clean quit) and without
+the console's display environment. mudosd writes the running game's scope and
+environment to $XDG_RUNTIME_DIR/mudos/game.json; this joins that scope, applies
+the environment and execs the real command.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+
+def main() -> int:
+    command = sys.argv[1:]
+    if not command:
+        print("mudos-game-wrapper: no command given", file=sys.stderr)
+        return 126
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    try:
+        with open(os.path.join(runtime, "mudos", "game.json"), encoding="utf-8") as fh:
+            game = json.load(fh)
+    except (OSError, ValueError):
+        game = {}
+    unit = game.get("unit")
+    if unit:
+        result = subprocess.run(
+            ["busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+             "org.freedesktop.systemd1.Manager", "AttachProcessesToUnit", "ssau",
+             unit, "", "1", str(os.getpid())],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False)
+        if result.returncode != 0:
+            print(f"mudos-game-wrapper: could not join {unit}: {result.stderr.strip()}", file=sys.stderr)
+    env = dict(os.environ)
+    env.update({str(k): str(v) for k, v in (game.get("env") or {}).items()})
+    try:
+        os.execvpe(command[0], command, env)
+    except OSError as err:
+        print(f"mudos-game-wrapper: cannot run {command[0]}: {err}", file=sys.stderr)
+    return 126
+
+
+if __name__ == "__main__":
+    sys.exit(main())

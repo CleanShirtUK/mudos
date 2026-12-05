@@ -62,6 +62,7 @@ rm -rf "$PREFIX/share/mudos/recipes"
 install -d "$PREFIX/share/mudos"
 cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
+install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
 install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
 
 log "installing system integration"

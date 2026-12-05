@@ -127,6 +127,9 @@ class Library:
         await self.push_provider(p)
         self.refresh(provider)
 
+    async def rpc_cancel_sign_in(self, provider: str) -> None:
+        await self.provider(provider).sign_in_cancel()
+
     async def rpc_sign_out(self, provider: str) -> None:
         p = self.provider(provider)
         await p.sign_out()

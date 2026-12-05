@@ -171,11 +171,13 @@ Window {
         // Never activated by mapping; Gamepad gives it focus while the Guide is open.
         flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
         color: "transparent"
+        // Same size as the screen without asking for fullscreen (which would
+        // also request activation). Mapped for the whole session; gamescope
+        // shows it only while the Guide is open.
+        x: 0; y: 0
         width: home.width
         height: home.height
-        // Mapped for the whole session; Gamescope shows it only while the Guide is open.
         visible: Gamescope.available
-        visibility: Window.FullScreen
         Component.onCompleted: Gamescope.registerOverlay(overlay)
 
         Item {

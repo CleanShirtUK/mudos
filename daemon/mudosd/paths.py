@@ -62,6 +62,19 @@ class Paths:
         return base / "mudos" / "providers" / provider
 
     @property
+    def libexec(self) -> Path:
+        return Path(os.environ.get("MUDOS_LIBEXEC") or "/usr/lib/mudos")
+
+    @property
+    def game_wrapper(self) -> Path:
+        return self.libexec / "mudos-game-wrapper"
+
+    @property
+    def game_file(self) -> Path:
+        """The running game's scope and environment, for mudos-game-wrapper."""
+        return self.runtime / "mudos" / "game.json"
+
+    @property
     def socket(self) -> Path:
         return self.runtime / "mudos.sock"
 

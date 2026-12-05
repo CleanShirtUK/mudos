@@ -1,6 +1,8 @@
 [Unit]
 Description=Mudos console service
 Documentation=file:///usr/share/doc/mudos/architecture.md
+# Store backends with their own session daemons (only started if installed).
+Wants=mudos-aurelia.service
 
 [Service]
 Type=notify

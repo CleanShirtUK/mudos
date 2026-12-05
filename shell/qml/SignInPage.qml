@@ -1,5 +1,5 @@
 import QtQuick
-import QtWebEngine
+import QtQuick.Controls
 import Mudos
 
 // Signs in to a provider without a keyboard or mouse.
@@ -32,18 +32,31 @@ SubPage {
                      { provider: provider.id, captured: captured, session: request.session || "" },
                      function (r, err) {
                          if (err) { page.error = err; page.finishing = false; return }
+                         page.finished = true
                          page.shell.toast("Signed in to " + page.provider.name, "good")
                          page.shell.pop()
                      })
     }
 
+    // Leaving before finishing abandons the attempt (stops a pending QR login).
+    property bool finished: false
+    StackView.onRemoved: if (!finished) Backend.call("library.cancelSignIn", { provider: provider.id })
+
     // The provider reports success itself for QR sign-in.
     Connections {
         target: Backend
+        function onNotification(method, params) {
+            if (!params || params.provider !== page.provider.id) return
+            if (method === "signin.update" && page.request)      // QR codes rotate
+                page.request = Object.assign({}, page.request, { url: params.url })
+            else if (method === "signin.failed")
+                page.error = params.message
+        }
         function onProvidersChanged() {
             if (!page.request || page.request.method !== "qr") return
             const p = Backend.providers.find(x => x.id === page.provider.id)
             if (p && p.account) {
+                page.finished = true
                 page.shell.toast("Signed in to " + p.name, "good")
                 page.shell.pop()
             }
@@ -95,16 +108,21 @@ SubPage {
         }
     }
 
-    // ---- web view ----------------------------------------------------------
-    WebSignIn {
+    // ---- web view (only created for web sign-in; Chromium is heavy) ------------
+    Loader {
         id: web
         anchors.fill: parent
-        visible: !page.error && !page.finishing && !!page.request && page.request.method === "webview"
-        active: visible
+        readonly property bool wanted: !!page.request && page.request.method === "webview"
+        active: wanted
+        visible: wanted && !page.error && !page.finishing
         focus: visible
-        url: page.request && page.request.method === "webview" ? page.request.url : ""
-        capture: page.request ? page.request.capture : ""
-        onCaptured: (value) => page.complete(value)
-        onCancelRequested: page.shell.pop()
+        sourceComponent: WebSignIn {
+            active: web.visible
+            focus: true
+            url: page.request.url
+            capture: page.request.capture
+            onCaptured: (value) => page.complete(value)
+            onCancelRequested: page.shell.pop()
+        }
     }
 }
