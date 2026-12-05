@@ -125,6 +125,17 @@ udevadm trigger --subsystem-match=hidraw --action=change || true
 if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl disable --now inputplumber.service 2>/dev/null || true
 fi
+# The companion page (files from a phone) listens on 8090: reachable from the
+# home network only, never the internet.
+COMPANION_PORT=8090
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+        ufw allow proto tcp from "$net" to any port "$COMPANION_PORT" comment "mudos companion" >/dev/null
+    done
+elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --zone=home --add-port="$COMPANION_PORT/tcp" >/dev/null
+    firewall-cmd --reload >/dev/null
+fi
 systemctl set-default graphical.target >/dev/null
 systemctl enable mudos-session.service
 # Pick up new daemon code in a running console (the session itself is left alone).

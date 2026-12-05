@@ -7,7 +7,8 @@ import Mudos
 SubPage {
     id: page
     title: "Add files from your phone"
-    hints: [{ button: "a", text: "Remove" }, { button: "b", text: "Back" }]
+    hints: (status.devices || []).length ? [{ button: "a", text: "Remove" }, { button: "b", text: "Back" }]
+                                         : [{ button: "b", text: "Back" }]
     property var status: ({})
     property int secondsLeft: 0
 
