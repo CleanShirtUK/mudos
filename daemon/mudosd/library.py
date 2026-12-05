@@ -48,11 +48,13 @@ class Library:
     async def provider_state(self, provider: Provider) -> dict:
         ok, reason = await provider.available()
         account = await provider.account() if ok and provider.needs_account else None
+        games = self.ctx.db.games(provider.id)
         state = {"id": provider.id, "name": provider.name, "kind": provider.kind,
                  "needsAccount": provider.needs_account, "available": ok, "reason": reason,
                  "account": account,
                  "refreshing": provider.id in self._refreshing,
-                 "games": sum(1 for g in self.ctx.db.games(provider.id)),
+                 "games": len(games),
+                 "platforms": _platforms(games),
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
         return state
 
@@ -178,3 +180,18 @@ class Library:
             self.refresh(provider.id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "uninstall", work).public()
+
+
+def _platforms(games: list[dict]) -> list[dict]:
+    """The emulated systems among a provider's games, for per-system shelves
+    and filters: [{id, name, games, installed}], in name order."""
+    from .providers.emulation import load_systems
+    systems = load_systems()
+    counts: dict[str, list[int]] = {}
+    for game in games:
+        if game.get("platform") in systems:
+            c = counts.setdefault(game["platform"], [0, 0])
+            c[0] += 1
+            c[1] += bool(game.get("installed"))
+    return sorted(({"id": sid, "name": systems[sid].title, "games": n, "installed": i}
+                   for sid, (n, i) in counts.items()), key=lambda p: p["name"].lower())

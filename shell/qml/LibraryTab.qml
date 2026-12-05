@@ -7,9 +7,20 @@ FocusScope {
     property var shell
     property int filter: 0
     property bool installedOnly: true
+    // All, each store, then one chip per emulated system (local ROMs and ROM
+    // libraries such as RomM together), then the rest (ports).
     readonly property var filters: {
-        const list = [{ id: "", name: "All" }]
-        for (const p of Backend.providers) list.push({ id: p.id, name: p.name })
+        const list = [{ id: "", platform: "", name: "All" }]
+        const systems = {}
+        for (const p of Backend.providers) {
+            if (p.kind === "store" && p.id !== "romm") list.push({ id: p.id, platform: "", name: p.name })
+            for (const pl of p.platforms || [])
+                systems[pl.id] = systems[pl.id] || pl.name
+        }
+        Object.keys(systems).sort((a, b) => systems[a].localeCompare(systems[b]))
+            .forEach(id => list.push({ id: "", platform: id, name: systems[id] }))
+        for (const p of Backend.providers)
+            if (p.kind !== "store" && p.kind !== "system") list.push({ id: p.id, platform: "", name: p.name })
         return list
     }
 
@@ -17,6 +28,7 @@ FocusScope {
         id: games
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
         provider: tab.filters[tab.filter] ? tab.filters[tab.filter].id : ""
+        platform: tab.filters[tab.filter] ? tab.filters[tab.filter].platform : ""
         installedOnly: tab.installedOnly
     }
 
@@ -26,14 +38,27 @@ FocusScope {
         else if (event.key === Buttons.y) { installedOnly = !installedOnly; event.accepted = true }
     }
 
-    Row {
+    Item {
         id: chips
-        anchors { left: parent.left; leftMargin: Theme.margin; top: parent.top; topMargin: 150 }
-        spacing: 16
-        ButtonHint { button: "lt"; anchors.verticalCenter: parent.verticalCenter }
-        Repeater {
+        anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32
+                  top: parent.top; topMargin: 150 }
+        height: 52
+        ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
+        ListView {
+            id: chipList
+            anchors { left: lt.right; leftMargin: 16; right: rt.left; rightMargin: 16
+                      top: parent.top; bottom: parent.bottom }
+            orientation: ListView.Horizontal
+            spacing: 16
+            clip: true
+            interactive: false
             model: tab.filters
-            Rectangle {
+            currentIndex: tab.filter
+            highlightRangeMode: ListView.ApplyRange
+            preferredHighlightBegin: 120
+            preferredHighlightEnd: width - 120
+            highlightMoveDuration: Theme.normal
+            delegate: Rectangle {
                 required property var modelData
                 required property int index
                 readonly property bool on: index === tab.filter
@@ -52,9 +77,16 @@ FocusScope {
                 }
             }
         }
-        ButtonHint { button: "rt"; anchors.verticalCenter: parent.verticalCenter }
+        ButtonHint {
+            id: rt
+            button: "rt"
+            anchors.verticalCenter: parent.verticalCenter
+            // Right after the last chip while they fit; pinned to the edge once they scroll.
+            x: Math.min(chipList.x + chipList.contentWidth + 16, parent.width - width)
+        }
     }
     Text {
+        id: countLabel
         anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: chips.verticalCenter }
         text: games.count + (tab.installedOnly ? " installed" : " games")
         color: Theme.textDim

@@ -48,6 +48,8 @@ class GameFilter : public QSortFilterProxyModel {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString provider READ provider WRITE setProvider NOTIFY changed)
+    // An emulated system (e.g. "psx"): games for it from every provider.
+    Q_PROPERTY(QString platform READ platform WRITE setPlatform NOTIFY changed)
     Q_PROPERTY(bool installedOnly MEMBER m_installedOnly WRITE setInstalledOnly NOTIFY changed)
     Q_PROPERTY(bool playedOnly MEMBER m_playedOnly WRITE setPlayedOnly NOTIFY changed)
     Q_PROPERTY(bool notInstalledOnly MEMBER m_notInstalledOnly WRITE setNotInstalledOnly NOTIFY changed)
@@ -61,6 +63,8 @@ public:
 
     QString provider() const { return m_provider; }
     void setProvider(const QString &p);
+    QString platform() const { return m_platform; }
+    void setPlatform(const QString &p);
     void setInstalledOnly(bool v);
     void setPlayedOnly(bool v);
     void setNotInstalledOnly(bool v);
@@ -80,6 +84,7 @@ protected:
 private:
     void refilter();
     QString m_provider;
+    QString m_platform;
     bool m_installedOnly = false;
     bool m_playedOnly = false;
     bool m_notInstalledOnly = false;

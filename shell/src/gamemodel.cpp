@@ -110,6 +110,7 @@ GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
 }
 
 void GameFilter::setProvider(const QString &p) { if (p != m_provider) { m_provider = p; refilter(); } }
+void GameFilter::setPlatform(const QString &p) { if (p != m_platform) { m_platform = p; refilter(); } }
 void GameFilter::setInstalledOnly(bool v) { if (v != m_installedOnly) { m_installedOnly = v; refilter(); } }
 void GameFilter::setPlayedOnly(bool v) { if (v != m_playedOnly) { m_playedOnly = v; refilter(); } }
 void GameFilter::setNotInstalledOnly(bool v) { if (v != m_notInstalledOnly) { m_notInstalledOnly = v; refilter(); } }
@@ -130,6 +131,7 @@ QVariantMap GameFilter::get(int row) const {
 bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
     const auto idx = sourceModel()->index(row, 0, parent);
     if (!m_provider.isEmpty() && idx.data(GameModel::ProviderRole).toString() != m_provider) return false;
+    if (!m_platform.isEmpty() && idx.data(GameModel::PlatformRole).toString() != m_platform) return false;
     const bool installed = idx.data(GameModel::InstalledRole).toBool();
     if (m_installedOnly && !installed) return false;
     if (m_notInstalledOnly && installed) return false;
