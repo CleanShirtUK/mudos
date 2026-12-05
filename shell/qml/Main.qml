@@ -101,7 +101,11 @@ Window {
 
     Connections {
         target: Gamepad
-        function onGuidePressed() { home.guideOpen ? home.resumeGame() : home.openGuide() }
+        function onGuidePressed() {
+            if (powerMenu.visible) powerMenu.close()
+            else if (home.guideOpen) home.resumeGame()
+            else home.openGuide()
+        }
         function onGuideHeld() { home.guideOpen || powerMenu.open() }
     }
     Connections {
@@ -164,6 +168,10 @@ Window {
     }
 
     function openPowerMenu() { powerMenu.open() }
+    function focusContent() {
+        if (stack.currentItem) stack.currentItem.forceActiveFocus()
+        else stack.forceActiveFocus()
+    }
     function push(component, props) { return stack.push(component, props || {}) }
     function pop() { if (stack.depth > 1) stack.pop() }
 

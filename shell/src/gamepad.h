@@ -33,6 +33,12 @@ class Gamepad : public QObject {
     // While a game is in front, turn the controller into a mouse and keyboard
     // for the game's own launchers and dialogs (see pointer* signals).
     Q_PROPERTY(bool mouseMode READ mouseMode WRITE setMouseMode NOTIFY mouseModeChanged)
+    // A pointer inside one of our own items (the sign-in web view): the left
+    // stick moves it, pointerClick() clicks, the right stick scrolls. Real
+    // mouse events, so pages see an ordinary mouse. Position is in item
+    // coordinates.
+    Q_PROPERTY(QQuickItem *pointerItem READ pointerItem WRITE setPointerItem NOTIFY pointerItemChanged)
+    Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
 
 public:
     // Key codes QML sees. Face/shoulder buttons use F13+ so they never clash
@@ -62,6 +68,11 @@ public:
     bool mouseMode() const { return m_mouseMode; }
     void setMouseMode(bool v);
 
+    QQuickItem *pointerItem() const { return m_pointerItem; }
+    void setPointerItem(QQuickItem *item);
+    QPointF pointerPos() const { return m_pointerPos; }
+    Q_INVOKABLE void pointerClick();
+
     Q_INVOKABLE void rumble(int durationMs = 120);
 
 signals:
@@ -74,6 +85,8 @@ signals:
     void guideHeld();       // ~0.8 s hold: quick power menu
     void anyInput();        // for idle/dim tracking
     void mouseModeChanged();
+    void pointerItemChanged();
+    void pointerPosChanged();
     // Mouse mode output (connected to Gamescope's XTest injection).
     void pointerMotion(int dx, int dy);
     void pointerButton(int button, bool down);
@@ -91,6 +104,8 @@ private:
     void release(int key);
     void mouseButton(int button, bool pressed);
     void updatePointerTimer();
+    bool itemPointer() const;
+    void sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button);
 
     QThread m_thread;
     QObject *m_worker = nullptr;
@@ -107,4 +122,6 @@ private:
     QTimer m_pointer;
     QElapsedTimer m_pointerClock;
     double m_accX = 0, m_accY = 0, m_accScroll = 0;
+    QPointer<QQuickItem> m_pointerItem;
+    QPointF m_pointerPos;
 };

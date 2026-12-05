@@ -16,8 +16,12 @@ FocusScope {
     }
     function close() {
         visible = false
-        if (returnFocus) returnFocus.forceActiveFocus()
+        if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
+        else shell.focusContent()      // what had focus has gone (e.g. a page closed)
     }
+    // Modal: while open, nothing behind it may take the controller (a page
+    // finishing its close transition would otherwise grab focus back).
+    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) menu.forceActiveFocus() })
     function power(method) {
         close()
         Backend.call(method, {}, function (r, error) { if (error) shell.toast(error, "bad") })

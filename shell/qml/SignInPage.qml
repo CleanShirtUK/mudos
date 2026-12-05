@@ -14,9 +14,11 @@ SubPage {
     property string error: ""
     property bool finishing: false
     title: "Sign in to " + (provider.name || "")
-    hints: request && request.method === "webview"
-           ? [{ button: "a", text: "Select" }, { button: "y", text: "Keyboard" }, { button: "b", text: "Cancel" }]
-           : [{ button: "b", text: "Cancel" }]
+    hints: !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
+           : web.item && web.item.pointer
+           ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
+           : [{ button: "a", text: "Select" }, { button: "x", text: "Pointer" }, { button: "y", text: "Keyboard" },
+              { button: "b", text: "Cancel" }]
 
     Component.onCompleted: {
         Backend.call("library.signIn", { provider: provider.id }, function (result, err) {

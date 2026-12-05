@@ -8,6 +8,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 
@@ -245,8 +246,37 @@ void Gamepad::setMouseMode(bool v) {
     emit mouseModeChanged();
 }
 
+bool Gamepad::itemPointer() const {
+    return m_pointerItem && !m_passthrough && m_pointerItem->window();
+}
+
+void Gamepad::setPointerItem(QQuickItem *item) {
+    if (item == m_pointerItem) return;
+    m_pointerItem = item;
+    if (item) {
+        m_pointerPos = QPointF(item->width() / 2, item->height() / 2);
+        emit pointerPosChanged();
+        sendMouse(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+    }
+    updatePointerTimer();
+    emit pointerItemChanged();
+}
+
+void Gamepad::sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button) {
+    if (!itemPointer()) return;
+    QQuickWindow *window = m_pointerItem->window();
+    const QPointF local = m_pointerItem->mapToScene(m_pointerPos);
+    QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
+        window, local, window->mapToGlobal(local), state, button, type);
+}
+
+void Gamepad::pointerClick() {
+    sendMouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(QEvent::MouseButtonRelease, Qt::NoButton, Qt::LeftButton);
+}
+
 void Gamepad::updatePointerTimer() {
-    const bool live = m_mouseMode && m_passthrough;
+    const bool live = (m_mouseMode && m_passthrough) || itemPointer();
     if (live && !m_pointer.isActive()) {
         m_accX = m_accY = m_accScroll = 0;
         m_pointerClock.start();
@@ -278,6 +308,30 @@ void Gamepad::onPointerTick() {
     const int dx = int(m_accX), dy = int(m_accY);
     m_accX -= dx;
     m_accY -= dy;
+    if (itemPointer()) {
+        // Our own pointer: scaled to the item (authored at 1920 wide).
+        const double scale = m_pointerItem->window()->width() / 1920.0;
+        if (dx || dy) {
+            const QPointF p(std::clamp(m_pointerPos.x() + dx / scale, 0.0, m_pointerItem->width() - 1),
+                            std::clamp(m_pointerPos.y() + dy / scale, 0.0, m_pointerItem->height() - 1));
+            if (p != m_pointerPos) {
+                m_pointerPos = p;
+                emit pointerPosChanged();
+                sendMouse(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+            }
+            emit anyInput();
+        }
+        m_accScroll += shaped(s_stick[3]) * scrollSpeed * dt;
+        while (std::abs(m_accScroll) >= 1) {
+            QQuickWindow *window = m_pointerItem->window();
+            const QPointF local = m_pointerItem->mapToScene(m_pointerPos);
+            const int step = m_accScroll < 0 ? 120 : -120;
+            QWindowSystemInterface::handleWheelEvent(window, local, window->mapToGlobal(local),
+                                                     QPoint(0, step), QPoint(0, step));
+            m_accScroll -= std::copysign(1.0, m_accScroll);
+        }
+        return;
+    }
     if (dx || dy) {
         emit pointerMotion(dx, dy);
         emit anyInput();
@@ -371,6 +425,7 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
         emit styleChanged();
     }
 
+    if (itemPointer() && button >= kStickUp && button <= kStickRight) return;
     int key = 0;
     switch (button) {
     case SDL_GAMEPAD_BUTTON_SOUTH: key = KeyA; break;
