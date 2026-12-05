@@ -13,6 +13,8 @@ from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
 from .paths import Paths
+from .providers.epic import EpicProvider
+from .providers.gog import GogProvider
 from .providers.ports import PortsProvider
 from .providers.steam import SteamProvider
 from .rpc import RpcServer
@@ -23,7 +25,7 @@ log = logging.getLogger("mudosd")
 
 def build_providers(ctx: Context) -> list:
     # Stores first, in no particular order of preference: every store is equal.
-    return [SteamProvider(ctx), PortsProvider(ctx)]
+    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), PortsProvider(ctx)]
 
 
 class Session:

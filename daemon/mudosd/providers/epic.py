@@ -1,0 +1,170 @@
+"""Epic Games Store, through legendary. Games run directly (no Epic launcher).
+
+Sign-in happens once in the controller web view: Epic's login page ends on an
+API redirect whose body holds an authorization code, which legendary exchanges
+for a refresh token kept in its own config directory.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import shutil
+import time
+from typing import TYPE_CHECKING, Any
+
+from .. import procutil
+from . import windows
+from .base import LaunchSpec, Provider, ProviderError, SignIn
+
+if TYPE_CHECKING:
+    from ..jobs import Job
+
+log = logging.getLogger("mudosd.epic")
+
+CLIENT_ID = "34a02cf8f4414e29b15921876da36f9a"  # legendary's (the launcher's) public client id
+LOGIN_URL = ("https://www.epicgames.com/id/login?redirectUrl="
+             "https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D"
+             + CLIENT_ID + "%26responseType%3Dcode")
+CAPTURE = r"epicgames\.com/id/api/redirect"
+CODE = re.compile(r'"authorizationCode"\s*:\s*"([^"]+)"')
+ACCOUNT_TTL = 60.0
+
+
+class EpicProvider(Provider):
+    id = "epic"
+    name = "Epic Games"
+    kind = "store"
+    needs_account = True
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        bundled = ctx.paths.libexec / "bin" / "legendary"
+        self.exe = str(bundled) if bundled.exists() else (shutil.which("legendary") or "")
+        self._account: tuple[float, dict | None] = (0.0, None)
+
+    def _env(self) -> dict[str, str]:
+        config = self.ctx.paths.provider_config(self.id)
+        config.mkdir(parents=True, exist_ok=True)
+        return {"LEGENDARY_CONFIG_PATH": str(config)}
+
+    async def _run(self, *args: str, timeout: float = 300) -> str:
+        try:
+            return await procutil.run([self.exe, *args], env=self._env(), timeout=timeout)
+        except procutil.CommandError as err:
+            raise ProviderError(_last_error(err.output) or str(err)) from err
+
+    async def _json(self, *args: str, timeout: float = 300) -> Any:
+        out = await self._run(*args, timeout=timeout)
+        try:
+            return json.loads(out)
+        except ValueError as err:
+            raise ProviderError(f"legendary returned something unexpected for {args[0]}") from err
+
+    # ---- status ------------------------------------------------------------
+    async def available(self) -> tuple[bool, str]:
+        if not self.exe:
+            return False, "legendary is not installed"
+        if not windows.umu_run():
+            return False, "umu-launcher is not installed"
+        return True, ""
+
+    async def account(self) -> dict | None:
+        stamp, cached = self._account
+        if time.monotonic() - stamp < ACCOUNT_TTL:
+            return cached
+        try:
+            status = await self._json("status", "--offline", "--json", timeout=60)
+        except ProviderError as err:
+            log.warning("status failed: %s", err)
+            return cached
+        name = status.get("account") if isinstance(status, dict) else None
+        account = {"name": name} if name and name != "<not logged in>" else None
+        self._account = (time.monotonic(), account)
+        return account
+
+    # ---- sign in -----------------------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        return SignIn(method="webview", url=LOGIN_URL, capture=CAPTURE)
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        match = CODE.search(captured)
+        if not match:
+            raise ProviderError("Epic did not return a sign-in code. Please try again.")
+        await self._run("auth", "--code", match.group(1), timeout=120)
+        self._account = (0.0, None)
+        if not await self.account():
+            raise ProviderError("Epic sign-in did not complete. Please try again.")
+
+    async def sign_out(self) -> None:
+        await self._run("auth", "--delete", timeout=60)
+        self._account = (0.0, None)
+
+    # ---- catalogue ---------------------------------------------------------
+    async def catalogue(self) -> list[dict]:
+        owned = await self._json("list", "--json", timeout=600)
+        installed = {g.get("app_name"): g for g in await self._json("list-installed", "--json")
+                     if isinstance(g, dict)}
+        entries = []
+        for game in owned if isinstance(owned, list) else []:
+            if not isinstance(game, dict) or not game.get("app_name"):
+                continue
+            meta = game.get("metadata") or {}
+            attrs = meta.get("customAttributes") or {}
+            if "ThirdPartyManagedApp" in attrs or "ThirdPartyManagedProvider" in attrs:
+                continue  # needs the EA app / Ubisoft Connect: not launchable directly
+            app = game["app_name"]
+            inst = installed.get(app)
+            images = {img.get("type"): img.get("url") for img in meta.get("keyImages") or []
+                      if isinstance(img, dict)}
+            entries.append({
+                "key": app,
+                "title": game.get("app_title") or meta.get("title") or app,
+                "platform": (inst or {}).get("platform", "Windows").lower(),
+                "installed": inst is not None,
+                "install_path": (inst or {}).get("install_path"),
+                "install_size": int((inst or {}).get("install_size") or 0),
+                "art": {k: v for k, v in {
+                    "cover": images.get("DieselGameBoxTall"),
+                    "hero": images.get("DieselGameBox"),
+                    "landscape": images.get("DieselGameBox"),
+                    "logo": images.get("DieselGameBoxLogo"),
+                }.items() if v},
+                "extra": {"appName": app, "description": meta.get("description", "")},
+            })
+        return entries
+
+    # ---- lifecycle ---------------------------------------------------------
+    async def install(self, game: dict, job: "Job") -> None:
+        app = game["extra"]["appName"]
+        base = self.ctx.paths.install_root(self.id)
+        base.mkdir(parents=True, exist_ok=True)
+        job.update(stage="Preparing", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if fields := windows.parse_progress(line):
+                job.update(**fields)
+
+        await procutil.stream([self.exe, "-y", "install", app, "--base-path", str(base),
+                               "--platform", "Windows", "--skip-sdl"], on_line, env=self._env())
+
+    async def uninstall(self, game: dict) -> None:
+        await self._run("-y", "uninstall", game["extra"]["appName"], timeout=900)
+        prefix = self.ctx.paths.prefixes / f"{self.id}-{game['extra']['appName']}"
+        if prefix.exists():
+            await procutil.run(["rm", "-rf", "--", str(prefix)], timeout=600)
+
+    async def launch(self, game: dict) -> LaunchSpec:
+        app = game["extra"]["appName"]
+        prefix = windows.prefix_for(self.ctx.paths.games, self.id, app)
+        env = {**self._env(), **await windows.umu_env("egs", app, prefix)}
+        return LaunchSpec(argv=[self.exe, "launch", app, "--wine", windows.umu_run(),
+                                "--wine-prefix", str(prefix)], env=env)
+
+
+def _last_error(output: str) -> str:
+    for line in reversed(output.strip().splitlines()):
+        if "ERROR" in line or "CRITICAL" in line:
+            return line.split(":", 2)[-1].strip()
+    return ""

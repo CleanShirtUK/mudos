@@ -4,6 +4,7 @@
 #   sudo ./install.sh                 build the shell and install everything
 #   sudo ./install.sh --no-build      install a shell already built in shell/build
 #   sudo ./install.sh --no-deps       skip package installation (report what is missing)
+#   sudo ./install.sh --no-tools      do not download the store tools (legendary, gogdl)
 #
 # Creates the console user, installs the shell, daemon, recipes and system
 # integration, and makes the console the boot target on tty1.
@@ -14,10 +15,12 @@ SRC=$(cd "$(dirname "$0")" && pwd)
 PREFIX=/usr
 BUILD=1
 DEPS_OK=1
+TOOLS=1
 for arg in "$@"; do
     case $arg in
         --no-build) BUILD=0 ;;
         --no-deps) DEPS_OK=0 ;;
+        --no-tools) TOOLS=0 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -50,6 +53,30 @@ if [[ $BUILD == 1 ]]; then
 fi
 [[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+
+# --- store tools --------------------------------------------------------------
+# Pinned upstream releases, verified against the SHA-256 GitHub publishes for
+# each asset. Re-downloaded only when the pin changes.
+TOOLS_DIR=$PREFIX/lib/mudos/bin
+fetch_tool() {  # name url sha256
+    local name=$1 url=$2 sum=$3 dest=$TOOLS_DIR/$1
+    if [[ -x $dest ]] && echo "$sum  $dest" | sha256sum -c --status; then return; fi
+    log "fetching $name"
+    local tmp; tmp=$(mktemp)
+    curl -fsSL --retry 3 -o "$tmp" "$url"
+    if ! echo "$sum  $tmp" | sha256sum -c --status; then
+        rm -f "$tmp"; echo "error: $name checksum mismatch; not installed" >&2; return 1
+    fi
+    install -Dm755 "$tmp" "$dest"; rm -f "$tmp"
+}
+if [[ $TOOLS == 1 ]]; then
+fetch_tool legendary \
+    https://github.com/derrod/legendary/releases/download/0.21.1/legendary_linux_x64 \
+    dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45
+fetch_tool gogdl \
+    https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_linux_x86_64 \
+    685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c
+fi
 
 # --- daemon, recipes, session ------------------------------------------------
 log "installing the console service"
