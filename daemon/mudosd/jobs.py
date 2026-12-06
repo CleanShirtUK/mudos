@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -58,12 +59,40 @@ class JobQueue:
         self.jobs: list[Job] = []
         self._wakeup = asyncio.Event()
         self._runner: asyncio.Task | None = None
+        self._saved: list[str] | None = None
 
     def start(self) -> None:
         self._runner = asyncio.create_task(self._run())
 
     def _push(self, job: Job) -> None:
         self.ctx.rpc.notify("job.changed", job.public())
+        self._save()
+
+    # Installs still to do outlive a restart of the daemon (an update, a
+    # crash, a power cut): they are written down and queued again on start.
+    @property
+    def _state_file(self):
+        return self.ctx.paths.data / "pending-installs.json"
+
+    def _save(self) -> None:
+        pending = [j.game_id for j in self.jobs
+                   if j.kind == "install" and j.state in ("queued", "running")]
+        if pending == self._saved:
+            return
+        self._saved = pending
+        try:
+            tmp = self._state_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(pending))
+            tmp.replace(self._state_file)
+        except OSError as err:
+            log.warning("could not save the install queue: %s", err)
+
+    def saved_installs(self) -> list[str]:
+        try:
+            data = json.loads(self._state_file.read_text())
+        except (OSError, ValueError):
+            return []
+        return [g for g in data if isinstance(g, str)] if isinstance(data, list) else []
 
     def submit(self, game_id: str, title: str, kind: str,
                work: Callable[[Job], Awaitable[None]]) -> Job:

@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -79,7 +80,9 @@ class SteamProvider(Provider):
             log.warning("cannot read Aurelia's config (%s); leaving it alone", err)
             config = None
         # Our library location.
-        wanted: dict[str, Any] = {"steam_library_path": str(self.library), "umu_enabled": False}
+        # Valve's native client, never the Windows one in Wine.
+        wanted: dict[str, Any] = {"steam_library_path": str(self.library), "umu_enabled": False,
+                                  "steam_wine_policy": "Disabled"}
         # Windows games use the same GE-Proton build as Epic and GOG, run
         # through Aurelia's own Proton pipeline (which provides the Steam API
         # emulation DRM checks need).
@@ -314,45 +317,53 @@ class SteamProvider(Provider):
     async def uninstall(self, game: dict) -> None:
         await self._json("uninstall", game["extra"]["appId"], "--delete-prefix", timeout=600)
 
-    # ---- the Steam client inside Wine (DRM) -----------------------------------
-    # Some games refuse to start without Valve's own client. Aurelia runs the
-    # Windows Steam client hidden in its own prefix for those; it keeps its own
-    # login, so this is the one provider that asks for a second sign-in.
-    async def _client_status(self) -> dict:
-        try:
-            status = json.loads(await procutil.run([self.exe, "--json", "steam-wine", "status"],
-                                                   env=self._env(), timeout=30))
-        except (procutil.CommandError, ValueError) as err:
-            log.info("steam-wine status: %s", err)
-            return {}
-        return status if isinstance(status, dict) else {}
+    # ---- Valve's Steam client (DRM, Steamworks) ---------------------------------
+    # Some games refuse to start without Valve's own client. The native Linux
+    # client runs out of sight for them: Aurelia starts it silently when such a
+    # game launches (Proton's steam bridge talks to it, as on a Steam Deck) and
+    # it keeps its own login, so this is the one provider that asks for a
+    # second sign-in. It never shows its library, store or Big Picture.
+    @property
+    def client_root(self) -> Path:
+        return self.ctx.paths.home / ".local/share/Steam"
 
-    async def _client_ready(self) -> bool:
-        """The client is installed (installing it on first use) with a runner."""
-        status = await self._client_status()
-        if not status.get("steam_wine_runner_configured"):
-            # Plain Wine: Steam's own client spins forever under Proton's bundled Wine.
-            runner = shutil.which("wine")
-            if not runner and (proton := await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games)):
-                runner = str(proton)
-            if runner:
-                await procutil.run([self.exe, "config", "steam-wine-runner", runner],
-                                   env=self._env(), timeout=30)
-                status = await self._client_status()
-        if status.get("steam_wine_runner_configured") and not status.get("steam_exe_present"):
-            await procutil.run([self.exe, "steam-wine", "install"], env=self._env(), timeout=1800)
-            await procutil.run([self.exe, "steam-wine", "stop"], env=self._env(), timeout=60)
-            status = await self._client_status()
-        return bool(status.get("steam_exe_present"))
+    def _client_signed_in(self) -> bool:
+        """A remembered login in the client's own files (its JWT lives in
+        local.vdf; loginusers.vdf says whose and whether it is kept)."""
+        try:
+            users = (self.client_root / "config/loginusers.vdf").read_text(errors="replace")
+        except OSError:
+            return False
+        return bool(re.search(r'"RememberPassword"\s+"1"', users))
 
     async def client(self) -> dict | None:
-        if not await self.account():
+        if not await self.account() or not shutil.which("steam"):
             return None
-        status = await self._client_status()
         return {"name": "Steam client",
                 "why": "Some Steam games only start with Valve's own Steam client running. "
                        "The console keeps one out of sight for them; it needs its own sign-in, once.",
-                "signedIn": bool(status.get("saved_login") or status.get("logged_in"))}
+                "signedIn": await asyncio.to_thread(self._client_signed_in)}
+
+    async def client_sign_in(self) -> LaunchSpec:
+        await self._ensure_ready()
+        if not shutil.which("steam"):
+            raise ProviderError("Valve's Steam client is not installed on this console.")
+        # Not signed in, -silent still shows Steam's sign-in window (with its
+        # QR code) and nothing else; the first run also fetches its runtime.
+        return LaunchSpec(argv=["steam", "-silent", "-nofriendsui", "-nochatui"], env={})
+
+    async def client_close(self) -> None:
+        """Ask Steam to exit cleanly (it saves its login and settings on the
+        way out), then keep it from taking over controllers or games."""
+        try:
+            await procutil.run(["steam", "-shutdown"], timeout=30)
+        except procutil.CommandError as err:
+            log.info("steam -shutdown: %s", err)
+        for _ in range(20):
+            if not await asyncio.to_thread(_steam_running):
+                break
+            await asyncio.sleep(1)
+        await asyncio.to_thread(_quiet_client, self.client_root)
 
     async def session_changed(self) -> None:
         """Aurelia's daemon starts the hidden Steam client, which needs the
@@ -368,11 +379,6 @@ class SteamProvider(Provider):
         except procutil.CommandError as err:
             log.warning("could not restart %s: %s", DAEMON_UNIT, err)
 
-    async def client_sign_in(self) -> LaunchSpec:
-        await self._ensure_ready()
-        if not await self._client_ready():
-            raise ProviderError("The Steam client could not be set up. Check the network and try again.")
-        return LaunchSpec(argv=[self.exe, "steam-wine", "login"], env=self._env())
 
     async def launch(self, game: dict) -> LaunchSpec:
         await self._ensure_ready()
@@ -383,11 +389,66 @@ class SteamProvider(Provider):
             # API emulation that DRM checks need, so leave WINEPREFIX/GAMEID alone.
         app_id = game["extra"]["appId"]
         argv = [self.exe, "play", app_id, "--no-update", "--script", str(self.ctx.paths.game_wrapper)]
-        # With the Steam client signed in, every Windows game gets it (DRM and
-        # Steamworks); Aurelia starts it hidden and stops it afterwards.
-        if game.get("platform") == "windows" and (await self.client() or {}).get("signedIn"):
+        # With Valve's client signed in, every game gets it (DRM and
+        # Steamworks, Windows or native); Aurelia starts it hidden.
+        if await asyncio.to_thread(self._client_signed_in):
             argv.append("--steam")
+            # Its per-user settings appear only after the first sign-in;
+            # keep them quiet each time it is about to start.
+            if not await asyncio.to_thread(_steam_running):
+                await asyncio.to_thread(_quiet_client, self.client_root)
         return LaunchSpec(argv=argv, env=env)
+
+
+def _steam_running() -> bool:
+    import subprocess
+    return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
+                          stdout=subprocess.DEVNULL).returncode == 0
+
+
+# Steam's settings that would fight the console: Steam Input taking over
+# controllers (and the Guide button), its overlay over games, and its own
+# windows when it starts. Set while it is not running (it rewrites on exit).
+_QUIET_CONFIG = {
+    "SteamController_XBoxSupport": "0", "SteamController_PSSupport": "0",
+    "SteamController_SwitchProSupport": "0", "SteamController_GenericGamepadSupport": "0",
+}
+_QUIET_USER = {"EnableGameOverlay": "0", "StartupMode": "0"}
+
+
+def _quiet_client(root: Path) -> None:
+    _vdf_set(root / "config/config.vdf", "Steam", _QUIET_CONFIG)
+    for local in (root / "userdata").glob("*/config/localconfig.vdf"):
+        _vdf_set(local, "system", _QUIET_USER)
+
+
+def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
+    """Set flat string keys inside the first block named `section` of a
+    Valve KeyValues text file, adding any that are missing."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return
+    head = re.search(r'"%s"\s*\{' % re.escape(section), text, re.I)
+    if not head:
+        return
+    # The block's end: the brace that closes it.
+    depth, i = 1, head.end()
+    while i < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    block = text[head.end():i - 1]
+    indent = re.search(r"\n(\s*)\"", block)
+    pad = indent.group(1) if indent else "\t"
+    for key, value in values.items():
+        line = re.compile(r'^(\s*"%s"\s*)"[^"]*"' % re.escape(key), re.M)
+        if line.search(block):
+            block = line.sub(lambda m: m.group(1) + '"%s"' % value, block, count=1)
+        else:
+            block = '\n%s"%s"\t\t"%s"' % (pad, key, value) + block
+    tmp = path.with_suffix(".mudos-tmp")
+    tmp.write_text(text[:head.end()] + block + text[i - 1:])
+    tmp.replace(path)
 
 
 def _link_case_insensitive(root: Path, relative: str) -> None:

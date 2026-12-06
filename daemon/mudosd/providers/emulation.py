@@ -233,6 +233,10 @@ class EmulationProvider(Provider):
             return target.parent, [path] if path.name == target.name else _renamed(path, target)
         if hint == "bios":
             return bios_dir, [path]
+        for system in self.systems.values():
+            keys = system.emulator.get("key_files") or {}
+            if keys.get("ext") and ext == keys["ext"].lower():
+                return bios_dir / keys["dir"], [path]
         if path.stat().st_size <= 64 << 20 and ext not in PLAYLISTS:
             md5, sha1 = _digests(path)
             if dest := known_bios.get(md5) or known_bios.get(sha1):
@@ -334,8 +338,10 @@ class EmulationProvider(Provider):
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
             run = ["flatpak", "run", f"--filesystem={self.ctx.paths.games}", system.flatpak]
             if first := self._firmware_install(system):
-                # Installed into the emulator once, in the game's own scope, then the game.
-                script = shlex.join([*run, *first]) + " && exec " + shlex.join([*run, *args])
+                # Installed into the emulator once, in the game's own scope, then
+                # the game. The installer's windows are answered by the launcher
+                # (launcher.SETUP_WINDOWS), which also ends it when it is done.
+                script = shlex.join([*run, *first]) + "; exec " + shlex.join([*run, *args])
                 return LaunchSpec(["sh", "-c", script])
             return LaunchSpec([*run, *args])
         core = CORES / f"{system.core}_libretro.so"

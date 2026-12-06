@@ -98,6 +98,10 @@ class Provider:
         """The client's own sign-in window, run like a game."""
         raise ProviderError(f"{self.name} has no separate client")
 
+    async def client_close(self) -> None:
+        """The client has signed in: close it the way it likes to be closed
+        (before its scope is stopped)."""
+
     # ---- the console's display ----------------------------------------------
     async def session_changed(self) -> None:
         """The shell's display environment is now known (or changed) and is in

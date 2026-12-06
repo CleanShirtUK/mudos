@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import re
 import time
 from pathlib import Path
@@ -22,7 +23,22 @@ if TYPE_CHECKING:
     from .context import Context
     from .providers.base import LaunchSpec
 
+from . import procutil
+
 log = logging.getLogger("mudosd.launcher")
+
+# Windows some games and emulators open before play, made for a mouse, and
+# how the console answers them for the player: (title pattern, keys, then end
+# the process matching this). Keys go to the window, once per window.
+SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
+    # Older Unity games: the largest resolution (last in the focused list), Play.
+    (r" Configuration$", ["End", "Return"], ""),
+    # RPCS3 installing the PS3 system software before the first game: Yes,
+    # then OK on its success box, then close the installer (it stays open).
+    (r"^RPCS3 Firmware Installer$", ["alt+y"], ""),
+    (r"^Unofficial Build Warning$", ["Return"], ""),
+    (r"^Success!$", ["Return"], "rpcs3 --installfw"),
+]
 
 # Environment the shell hands us so games land on the console's compositor.
 SESSION_ENV_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY", "XAUTHORITY",
@@ -110,6 +126,7 @@ class Launcher:
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
         asyncio.create_task(self._watch_links(game["id"]))
+        asyncio.create_task(self._pass_setup_dialogs(game["id"]))
         if spec.pointer and spec.pointer_until:
             asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
@@ -123,6 +140,36 @@ class Launcher:
                 self._push()
                 return
             await asyncio.sleep(2)
+
+    async def _pass_setup_dialogs(self, game_id: str) -> None:
+        """Answer SETUP_WINDOWS for the player, in a game's first minutes."""
+        if not shutil.which("xdotool"):
+            return
+        env = {**os.environ, "DISPLAY": self.session_env.get("DISPLAY", "")}
+        seen: set[str] = set()
+        deadline = time.monotonic() + 300
+        while self.current and self.current["gameId"] == game_id and time.monotonic() < deadline:
+            await asyncio.sleep(2)
+            for pattern, keys, end in SETUP_WINDOWS:
+                try:
+                    found = await procutil.run(["xdotool", "search", "--onlyvisible", "--name", pattern],
+                                               env=env, timeout=10)
+                except procutil.CommandError:
+                    continue          # xdotool fails when nothing matches
+                for window in found.split():
+                    if window in seen:
+                        continue
+                    seen.add(window)
+                    await asyncio.sleep(1)          # let it finish drawing
+                    try:
+                        await procutil.run(["xdotool", "windowfocus", "--sync", window,
+                                            "key", "--delay", "150", *keys], env=env, timeout=10)
+                        log.info("%s: answered %r", game_id, pattern)
+                    except procutil.CommandError as err:
+                        log.info("%s: %r: %s", game_id, pattern, err)
+                    if end:
+                        await asyncio.sleep(2)
+                        await asyncio.create_subprocess_exec("pkill", "-u", str(os.getuid()), "-f", end)
 
     async def _watch_links(self, game_id: str) -> None:
         """Pages the game opens (see providers.windows.prepare_prefix) go to the

@@ -67,6 +67,12 @@ async def main_async(args: argparse.Namespace) -> None:
     await companion.start()
     ctx.jobs.start()
     ctx.library.refresh()
+    for game_id in ctx.jobs.saved_installs():
+        try:
+            ctx.library.rpc_install(game_id)
+            log.info("resumed the install of %s", game_id)
+        except Exception as err:  # noqa: BLE001 - a game that went away is not fatal
+            log.info("could not resume the install of %s: %s", game_id, err)
     ctx.metadata.schedule()
     _notify_ready()
 

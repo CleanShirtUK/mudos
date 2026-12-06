@@ -13,6 +13,14 @@ args = ["--no-gui", "--fullscreen", "{rom}"]
 boot = ["PS3_GAME/USRDIR/EBOOT.BIN", "EBOOT.BIN"]
 # The system software is installed into RPCS3 once, before the first game.
 firmware_install = { file = "{bios}/ps3/PS3UPDAT.PUP", check = "config/rpcs3/dev_flash/vsh/module/vsh.self", args = ["--installfw", "{file}"] }
+# Retail discs dumped as .iso are encrypted: each needs its disc key, a
+# .dkey file named like the ISO (from the same dump; redump publishes them).
+# Keys go beside the ISO or into the BIOS folder's ps3/keys, filed there
+# from the Inbox.
+key_files = { ext = "dkey", dir = "ps3/keys" }
+
+[emulator.links]
+"config/rpcs3/data/redump" = "{bios}/ps3/keys"
 
 # Sony's PS3 system software, from playstation.com (free download).
 [[bios]]

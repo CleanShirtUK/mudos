@@ -237,6 +237,7 @@ class Library:
             if client and client.get("signedIn"):
                 log.info("%s client signed in", provider.id)
                 await asyncio.sleep(3)   # let it write its login before it stops
+                await provider.client_close()
                 await self.ctx.launcher.quit()
                 break
         await self.push_provider(provider)
