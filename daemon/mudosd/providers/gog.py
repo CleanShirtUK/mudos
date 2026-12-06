@@ -107,6 +107,9 @@ class GogProvider(Provider):
         self._account = (time.monotonic(), account)
         return account
 
+    def has_credentials(self) -> bool:
+        return self.auth_file.is_file()
+
     # ---- sign in -----------------------------------------------------------
     async def sign_in_start(self) -> SignIn:
         return SignIn(method="webview", url=LOGIN_URL, capture=CAPTURE)

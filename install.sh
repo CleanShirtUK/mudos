@@ -123,6 +123,21 @@ runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub 
     https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --- boot into the console -----------------------------------------------------
+# A console has no keyboard at the boot menu: Limine must count down to its
+# default entry. A default_entry that names nothing (e.g. "+CachyOS/...": the
+# "+" only marks an expanded menu folder) silently disables autoboot, and
+# "timeout: no" does too. Kernel entries themselves are left to Limine's tools.
+for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf; do
+    [[ -f "$conf" ]] || continue
+    log "making $conf boot its default entry on its own"
+    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:[[:space:]]*no[[:space:]]*$|timeout: 3|' "$conf"
+    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 3' "$conf"
+done
+# With config enrollment on, Limine refuses an edited config until re-enrolled.
+if grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine && command -v limine-enroll-config >/dev/null; then
+    limine-enroll-config
+fi
+
 log "enabling the console session"
 systemctl daemon-reload
 udevadm control --reload

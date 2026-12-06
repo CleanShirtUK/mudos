@@ -67,8 +67,7 @@ class SteamProvider(Provider):
         if self._configured:
             return
         self.library.mkdir(parents=True, exist_ok=True)
-        config_dir = Path(os.environ.get("AURELIA_CONFIG_DIR")
-                          or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Aurelia")
+        config_dir = _aurelia_config_dir()
         path = config_dir / "config.json"
         try:
             if path.exists():
@@ -141,6 +140,13 @@ class SteamProvider(Provider):
 
     def _forget_account(self) -> None:
         self._account = (0.0, None)
+
+    def has_credentials(self) -> bool:
+        # Aurelia's saved session ("logout" clears it, perhaps leaving the file).
+        try:
+            return bool(json.loads((_aurelia_config_dir() / "session.json").read_text()))
+        except (OSError, ValueError):
+            return False
 
     # ---- sign in (QR, approved in the Steam mobile app) --------------------
     async def sign_in_start(self) -> SignIn:
@@ -631,6 +637,10 @@ def _stage(phase: Any) -> str:
     phase = str(phase or "").replace("_", " ").strip()
     return phase[:1].upper() + phase[1:] if phase else "Downloading"
 
+
+def _aurelia_config_dir() -> Path:
+    return Path(os.environ.get("AURELIA_CONFIG_DIR")
+                or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Aurelia")
 
 def _aurelia_error(output: str) -> str:
     """Aurelia's --json errors are {"error": "...", "message": "..."}; find the last one."""

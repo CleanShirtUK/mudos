@@ -93,6 +93,9 @@ class RommProvider(Provider):
             raise ProviderError("Could not reach the RomM server.") from err
 
     # ---- status ------------------------------------------------------------
+    def has_credentials(self) -> bool:
+        return self._auth_file.is_file()
+
     async def account(self) -> dict[str, Any] | None:
         auth = self._auth()
         if not auth:

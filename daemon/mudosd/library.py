@@ -81,7 +81,7 @@ def public_game(game: dict) -> dict:
     }
 
 
-RETRY_DELAYS = (30, 120, 480)   # seconds before retrying a failed catalogue refresh
+RETRY_DELAYS = (15, 45, 120, 480)   # seconds before retrying a failed catalogue refresh
 
 class Library:
     def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
@@ -100,9 +100,26 @@ class Library:
         except KeyError:
             raise RpcError(f"unknown provider: {provider_id}", code=404) from None
 
+    async def signed_in(self, provider: Provider) -> tuple[dict | None, bool]:
+        """(account, verified). A sign-in saved on the console stays signed in
+        when it cannot be checked (no network yet at boot, a backend still
+        starting): the last account seen, unverified. Only a missing sign-in
+        is "signed out", so credentials are entered once and games never
+        leave the library because a check failed."""
+        account = await provider.account()
+        known = dict(self.ctx.db.setting("accounts", {}) or {})
+        if account:
+            if known.get(provider.id) != account:
+                known[provider.id] = account
+                self.ctx.db.set_setting("accounts", known)
+            return account, True
+        if provider.has_credentials():
+            return {**(known.get(provider.id) or {"name": provider.name}), "unverified": True}, False
+        return None, True
+
     async def provider_state(self, provider: Provider) -> dict:
         ok, reason = await provider.available()
-        account = await provider.account() if ok and provider.needs_account else None
+        account = (await self.signed_in(provider))[0] if ok and provider.needs_account else None
         games = self.ctx.db.games(provider.id)
         state = {"id": provider.id, "name": provider.name, "kind": provider.kind,
                  "needsAccount": provider.needs_account, "available": ok, "reason": reason,
@@ -131,13 +148,21 @@ class Library:
         try:
             await self.push_provider(provider)
             ok, _ = await provider.available()
-            if ok and (not provider.needs_account or await provider.account()):
+            if not ok:
+                return
+            if provider.needs_account:
+                account, verified = await self.signed_in(provider)
+                if account and not verified:
+                    # Keep its games; the retry asks the provider afresh.
+                    provider.recheck_account()
+                    raise ProviderError(f"Could not reach {provider.name} yet")
+            else:
+                account = None
+            if not provider.needs_account or account:
                 entries = await provider.catalogue()
                 anticheat.annotate(provider.id, entries, await self.anticheat.table())
-            elif provider.needs_account:
-                entries = []  # signed out: the provider's games leave the library
             else:
-                return
+                entries = []  # signed out (no sign-in saved): its games leave the library
             changed, removed = self.ctx.db.sync_provider(provider.id, entries)
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
@@ -161,7 +186,7 @@ class Library:
                 self.refresh(provider.id)
             elif error:
                 # Often passing (a backend restarting, the network coming up):
-                # try again after 30 s, 2 min, 8 min, then leave it to the player.
+                # try again after 15 s, 45 s, 2 min, 8 min, then leave it to the player.
                 tries = self._failures[provider.id] = self._failures.get(provider.id, 0) + 1
                 if tries <= len(RETRY_DELAYS):
                     asyncio.get_running_loop().call_later(RETRY_DELAYS[tries - 1], self.refresh, provider.id)
@@ -238,6 +263,9 @@ class Library:
     async def rpc_sign_out(self, provider: str) -> None:
         p = self.provider(provider)
         await p.sign_out()
+        known = dict(self.ctx.db.setting("accounts", {}) or {})
+        if known.pop(provider, None) is not None:
+            self.ctx.db.set_setting("accounts", known)
         self.refresh(provider)
 
     async def rpc_client_sign_in(self, provider: str) -> dict:

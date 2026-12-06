@@ -77,6 +77,17 @@ class Provider:
         """The signed-in account ({"name": ...}) or None."""
         return None
 
+    def has_credentials(self) -> bool:
+        """Whether a sign-in is saved on the console, checked without the
+        network. An account() of None with credentials saved means "could not
+        check" (offline, a backend still starting), never "signed out"."""
+        return False
+
+    def recheck_account(self) -> None:
+        """Forget a cached account answer, so the next account() asks again."""
+        if hasattr(self, "_account"):
+            self._account = (0.0, None)
+
     # ---- sign in -----------------------------------------------------------
     async def sign_in_start(self) -> SignIn:
         raise ProviderError(f"{self.name} does not use accounts")
