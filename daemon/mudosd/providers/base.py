@@ -25,6 +25,10 @@ class LaunchSpec:
     # This game's own mouse-only setup windows, answered like the launcher's
     # SETUP_WINDOWS: [(title pattern, steps, process to end afterwards)].
     answers: list = field(default_factory=list)
+    # A quick exit (RETRY_SECONDS) means a dependency was still starting, not
+    # that the game failed: start it once more (Steam games while Valve's
+    # client was cold-starting for them).
+    retry_quick_exit: bool = False
 
 
 @dataclass

@@ -14,6 +14,7 @@ import os
 import shutil
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -61,6 +62,7 @@ GAME_ENV = {
 
 
 FAILED_START_SECONDS = 15
+RETRY_SECONDS = 20         # a game flagged retry_quick_exit that ends sooner is started again
 
 
 def unit_name(game_id: str) -> str:
@@ -97,6 +99,7 @@ class Launcher:
         self.session_env: dict[str, str] = {}
         self.current: dict | None = None  # {"gameId", "unit", "started", "state", "frozen"}
         self._proc: asyncio.subprocess.Process | None = None
+        self._relaunch: tuple | None = None   # (game, spec) to start again after a quick exit
 
     def set_session_env(self, env: dict[str, str]) -> None:
         new = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
@@ -151,6 +154,7 @@ class Launcher:
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
+        self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer}
@@ -272,6 +276,14 @@ class Launcher:
                 await _systemctl("stop", unit, check=False)
             ended = time.time()
             self._write_game_file(None, {})
+            retry, self._relaunch = self._relaunch, None
+            if retry and ended - current["started"] < RETRY_SECONDS and current["state"] != "stopping":
+                game, spec = retry
+                log.info("%s ended after %.0f s while what it needs was starting: starting it again",
+                         game_id, ended - current["started"])
+                self.current, self._proc = None, None
+                await self.launch(game, replace(spec, retry_quick_exit=False))
+                return
             if code and ended - current["started"] < FAILED_START_SECONDS:
                 # Died straight away: tell the player rather than silently
                 # dropping back home, and do not count it as play.

@@ -36,6 +36,7 @@ log = logging.getLogger("mudosd.steam")
 
 CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
 DAEMON_UNIT = "mudos-aurelia.service"
+CLIENT_UNIT = "mudos-steam-client"   # Valve's client, started early at boot
 ACCOUNT_TTL = 30.0
 
 
@@ -445,13 +446,30 @@ class SteamProvider(Provider):
         argv = [self.exe, "play", app_id, "--no-update", "--script", str(self.ctx.paths.game_wrapper)]
         # With Valve's client signed in, every game gets it (DRM and
         # Steamworks, Windows or native); Aurelia starts it hidden.
+        cold = False
         if await asyncio.to_thread(self._client_signed_in):
             argv.append("--steam")
             # Its per-user settings appear only after the first sign-in;
             # keep them quiet each time it is about to start.
             if not await asyncio.to_thread(_steam_running):
                 await asyncio.to_thread(_quiet_client, self.client_root)
-        return LaunchSpec(argv=argv, env=env)
+                cold = True
+        # Started together with a cold client, a game can run before the
+        # client has signed in and end at once; then it is started again.
+        return LaunchSpec(argv=argv, env=env, retry_quick_exit=cold)
+
+    async def warm_client(self) -> None:
+        """Start Valve's client, out of sight, when the console starts, so it
+        has signed in before the first game that needs it."""
+        try:
+            if not await asyncio.to_thread(self._client_signed_in) or await asyncio.to_thread(_steam_running):
+                return
+            await asyncio.to_thread(_quiet_client, self.client_root)
+            await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
+                                "steam", "-silent"], timeout=30)
+            log.info("started Valve's Steam client in the background")
+        except Exception as err:  # noqa: BLE001 - a game will start it later anyway
+            log.warning("could not start the Steam client early: %s", err)
 
 
 async def _quiet_run(argv: list[str], env: dict, timeout: float, cwd: str | None = None) -> None:

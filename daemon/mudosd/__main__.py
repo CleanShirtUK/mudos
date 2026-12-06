@@ -71,6 +71,9 @@ async def main_async(args: argparse.Namespace) -> None:
     await companion.start()
     ctx.jobs.start()
     ctx.library.refresh()
+    steam = ctx.library.providers.get("steam")
+    if steam is not None and hasattr(steam, "warm_client"):
+        asyncio.get_running_loop().create_task(steam.warm_client())
     for game_id in ctx.jobs.saved_installs():
         try:
             ctx.library.rpc_install(game_id)
