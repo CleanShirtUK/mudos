@@ -13,7 +13,7 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
     }
 
-    Rectangle { anchors.fill: parent; color: Theme.background }
+    Backdrop { anchors.fill: parent }
     Text {
         id: heading
         x: Theme.margin

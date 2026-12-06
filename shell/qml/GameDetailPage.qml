@@ -81,9 +81,9 @@ FocusScope {
         anchors.fill: parent
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "#f50b0e14" }
-            GradientStop { position: 0.55; color: "#cc0b0e14" }
-            GradientStop { position: 1.0; color: "#330b0e14" }
+            GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.96) }
+            GradientStop { position: 0.55; color: Theme.fade(Theme.background, 0.8) }
+            GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.2) }
         }
     }
 

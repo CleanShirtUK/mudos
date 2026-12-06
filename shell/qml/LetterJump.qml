@@ -29,12 +29,8 @@ FocusScope {
         event.accepted = true
     }
 
-    Rectangle {
+    Glass {
         anchors.fill: parent
-        radius: Theme.radius
-        color: Theme.surface
-        border.color: Theme.accent
-        border.width: 2
         ListView {
             id: row
             anchors { fill: parent; margins: 16 }
@@ -54,11 +50,12 @@ FocusScope {
                 width: 72
                 height: row.height
                 radius: Theme.radius
-                color: on ? Theme.text : "transparent"
+                color: "transparent"
+                Gel { anchors.fill: parent; radius: Theme.radius; visible: parent.on }
                 Text {
                     anchors.centerIn: parent
                     text: modelData.letter
-                    color: parent.on ? Theme.background : Theme.textDim
+                    color: parent.on ? "white" : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
                     font.weight: Font.Bold

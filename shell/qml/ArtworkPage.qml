@@ -57,12 +57,16 @@ SubPage {
                 height: 52
                 width: kindText.implicitWidth + 44
                 radius: 26
-                color: on ? Theme.text : Theme.surface
+                color: on ? "transparent" : Theme.glass
+                border.width: on ? 0 : 1
+                border.color: Theme.glassRim
+                Gel { anchors.fill: parent; visible: parent.on }
                 Text {
                     id: kindText
                     anchors.centerIn: parent
                     text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? "  ·  yours" : "")
-                    color: parent.on ? Theme.background : Theme.textDim
+                    color: parent.on ? "white" : Theme.textDim
+                    z: 1
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
                     font.weight: Font.DemiBold

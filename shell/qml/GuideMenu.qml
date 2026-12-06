@@ -17,12 +17,10 @@ FocusScope {
         anchors.fill: parent
         color: "#99000000"
     }
-    Rectangle {
+    Glass {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
         width: 640
-        color: Theme.backgroundRaised
-        Rectangle { anchors { right: parent.right; top: parent.top; bottom: parent.bottom } width: 1; color: Theme.line }
 
         Column {
             anchors { fill: parent; margins: 56; topMargin: 72 }

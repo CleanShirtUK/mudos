@@ -8,20 +8,21 @@ Row {
     property string text: ""
     spacing: 12
 
-    Rectangle {
+    Gel {
         anchors.verticalCenter: parent.verticalCenter
         readonly property bool round: ["a", "b", "x", "y"].indexOf(hint.button) >= 0
         width: round ? 40 : Math.max(56, glyph.implicitWidth + 20)
         height: 40
-        radius: round ? 20 : 10
-        color: "transparent"
-        border.width: 2
-        border.color: Buttons.color(hint.button)
+        radius: round ? 20 : 12
+        // Face buttons in their colour; the rest smoked glass.
+        tint: round ? Qt.darker(Buttons.color(hint.button), 1.15) : "#3a4252"
         Text {
             id: glyph
             anchors.centerIn: parent
             text: Buttons.label(hint.button)
-            color: Buttons.color(hint.button)
+            color: "white"
+            style: Text.Raised
+            styleColor: "#55000000"
             font.family: Theme.font
             font.pixelSize: parent.round ? 22 : 18
             font.weight: Font.Bold

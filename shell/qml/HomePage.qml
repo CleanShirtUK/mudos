@@ -27,7 +27,12 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: 132
         z: 10
+        Glass {   // the tabs sit in a glass capsule
+            anchors { fill: tabRow; leftMargin: -14; rightMargin: -14; topMargin: -12; bottomMargin: -12 }
+            radius: height / 2
+        }
         Row {
+            id: tabRow
             anchors { left: parent.left; leftMargin: Theme.margin; verticalCenter: parent.verticalCenter }
             spacing: 44
             ButtonHint { button: "lb"; anchors.verticalCenter: parent.verticalCenter }
@@ -38,14 +43,15 @@ FocusScope {
                     required property int index
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData
-                    color: index === page.tab ? Theme.text : Theme.textFaint
+                    color: index === page.tab ? "white" : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
                     font.weight: index === page.tab ? Font.Bold : Font.Medium
-                    Rectangle {
-                        anchors { top: parent.bottom; topMargin: 8; horizontalCenter: parent.horizontalCenter }
-                        width: parent.width; height: 4; radius: 2
-                        color: Theme.accent
+                    style: index === page.tab ? Text.Raised : Text.Normal
+                    styleColor: "#40000000"
+                    Gel {
+                        z: -1
+                        anchors { fill: parent; leftMargin: -22; rightMargin: -22; topMargin: -8; bottomMargin: -8 }
                         visible: index === page.tab
                     }
                 }

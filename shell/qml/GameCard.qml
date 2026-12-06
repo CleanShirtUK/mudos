@@ -36,7 +36,7 @@ Item {
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 12 }
                 width: 44; height: 44; radius: 22
-                color: "#cc0b0e14"
+                color: Theme.fade(Theme.background, 0.8)
                 Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.pixelSize: 26; font.bold: true }
             }
         }
@@ -48,13 +48,8 @@ Item {
             ProgressStrip { anchors.fill: parent; value: card.progress }
         }
     }
-    Rectangle {
+    FocusRing {
         anchors.fill: parent
-        anchors.margins: -Theme.focusWidth - 2
-        radius: Theme.radius + Theme.focusWidth + 2
-        color: "transparent"
-        border.width: Theme.focusWidth
-        border.color: Theme.accent
         visible: card.selected
     }
 }

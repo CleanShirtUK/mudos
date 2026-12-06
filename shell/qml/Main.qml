@@ -169,15 +169,37 @@ Window {
         anchors.centerIn: parent
         scale: Math.min(home.width / width, home.height / height)
 
+        Backdrop { anchors.fill: parent }
         StackView {
             id: stack
             anchors.fill: parent
             focus: true
             initialItem: HomePage { id: homePage; shell: home }
-            pushEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal } }
-            pushExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal } }
-            popEnter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal } }
-            popExit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal } }
+            // Pages settle in like liquid: a fade with a slight swell.
+            pushEnter: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1.03; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                }
+            }
+            pushExit: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1; to: 0.98; duration: Theme.normal; easing.type: Easing.OutCubic }
+                }
+            }
+            popEnter: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                }
+            }
+            popExit: Transition {
+                ParallelAnimation {
+                    NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1; to: 1.03; duration: Theme.normal; easing.type: Easing.OutCubic }
+                }
+            }
         }
 
         LaunchScreen {

@@ -30,11 +30,11 @@ Item {
                 required property string kind
                 width: Math.min(720, label.implicitWidth + 64)
                 height: label.implicitHeight + 36
-                radius: Theme.radius
-                color: Theme.surfaceHigh
+                radius: height / 2
+                color: Theme.glass
                 border.width: 2
                 border.color: kind === "bad" ? Theme.bad : kind === "good" ? Theme.good
-                            : kind === "warn" ? Theme.warn : Theme.line
+                            : kind === "warn" ? Theme.warn : Theme.glassRim
                 Text {
                     id: label
                     anchors.centerIn: parent

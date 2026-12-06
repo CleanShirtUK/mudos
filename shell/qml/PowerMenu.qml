@@ -36,9 +36,8 @@ FocusScope {
         anchors.centerIn: parent
         width: 720
         height: column.implicitHeight + 96
-        radius: Theme.radius * 2
-        color: Theme.backgroundRaised
-        border.color: Theme.line
+        color: "transparent"
+        Glass { anchors.fill: parent }
         Column {
             id: column
             anchors { fill: parent; margins: 48 }

@@ -19,7 +19,7 @@ FocusScope {
     }
     onStepChanged: Qt.callLater(() => (step === 1 ? accounts : buttons).forceActiveFocus())
 
-    Rectangle { anchors.fill: parent; color: Theme.background }
+    Backdrop { anchors.fill: parent }
 
     Column {
         id: column

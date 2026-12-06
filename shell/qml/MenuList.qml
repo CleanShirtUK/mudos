@@ -7,7 +7,14 @@ ListView {
     id: list
     property var items: []
     property int rowHeight: 84
-    model: items
+    // Rows are rebuilt whenever what they show changes (a count, a status):
+    // keep the selection where it was rather than jumping back to the top.
+    onItemsChanged: {
+        const keep = currentIndex
+        model = items
+        currentIndex = Math.max(0, Math.min(keep, items.length - 1))
+    }
+    Component.onCompleted: model = items
     implicitHeight: contentHeight
     interactive: false
     spacing: 6
@@ -34,10 +41,14 @@ ListView {
         width: list.width
         height: list.rowHeight
         radius: Theme.radius
-        color: current ? Theme.surfaceHigh : "transparent"
-        border.width: current ? 3 : 0
-        border.color: Theme.accent
+        color: "transparent"
         opacity: modelData.enabled === false ? 0.45 : 1
+        Gel {
+            anchors.fill: parent
+            radius: Theme.radius
+            visible: row.current
+            tint: row.modelData.danger ? Theme.bad : Theme.accent
+        }
 
         Column {
             anchors { left: parent.left; leftMargin: 28; right: detailText.left; rightMargin: 20
@@ -45,7 +56,9 @@ ListView {
             Text {
                 width: parent.width
                 text: row.modelData.text
-                color: row.modelData.danger ? Theme.bad : Theme.text
+                color: row.modelData.danger && !row.current ? Theme.bad : Theme.text
+                style: row.current ? Text.Raised : Text.Normal
+                styleColor: "#40000000"
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 font.weight: row.current ? Font.DemiBold : Font.Normal
@@ -55,7 +68,7 @@ ListView {
                 width: parent.width
                 visible: !!row.modelData.subtitle
                 text: row.modelData.subtitle || ""
-                color: Theme.textDim
+                color: row.current ? Qt.rgba(1, 1, 1, 0.85) : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 elide: Text.ElideRight
@@ -65,7 +78,7 @@ ListView {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
             text: row.modelData.detail || ""
-            color: Theme.textDim
+            color: row.current ? Qt.rgba(1, 1, 1, 0.85) : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
         }

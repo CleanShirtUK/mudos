@@ -43,10 +43,9 @@ FocusScope {
     }
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
-    Rectangle {
-        anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+    Glass {
+        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; margins: 24 }
         width: 720
-        color: Theme.surface
         Text {
             id: heading
             x: 56; y: 96

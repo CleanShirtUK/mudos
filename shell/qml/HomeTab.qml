@@ -33,9 +33,9 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: "#e60b0e14" }
-            GradientStop { position: 0.45; color: "#660b0e14" }
-            GradientStop { position: 1.0; color: "#f20b0e14" }
+            GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.9) }
+            GradientStop { position: 0.45; color: Theme.fade(Theme.background, 0.4) }
+            GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.95) }
         }
     }
 

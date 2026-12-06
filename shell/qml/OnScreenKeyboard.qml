@@ -72,12 +72,7 @@ FocusScope {
     width: 1360
     height: 520
 
-    Rectangle {
-        anchors.fill: parent
-        radius: Theme.radius * 2
-        color: Theme.backgroundRaised
-        border.color: Theme.line
-    }
+    Glass { anchors.fill: parent }
     Column {
         anchors.centerIn: parent
         spacing: 12
@@ -99,11 +94,14 @@ FocusScope {
                         width: modelData === "space" ? 380 : wide ? 170 : 112
                         height: 84
                         radius: 12
-                        color: on ? Theme.accent : (modelData === "⇧" && kb.shift) ? Theme.surfaceHigh : Theme.surface
+                        color: (modelData === "⇧" && kb.shift) ? Theme.surfaceHigh : Theme.fade(Theme.surfaceHigh, 0.75)
+                        border.width: 1
+                        border.color: Theme.glassRim
+                        Gel { anchors.fill: parent; radius: parent.radius; visible: parent.on }
                         Text {
                             anchors.centerIn: parent
                             text: kb.label(parent.modelData)
-                            color: parent.on ? Theme.accentText : Theme.text
+                            color: Theme.text
                             font.family: Theme.font
                             font.pixelSize: parent.wide ? Theme.textSmall : Theme.textLarge
                             font.weight: Font.DemiBold

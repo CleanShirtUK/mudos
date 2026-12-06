@@ -35,6 +35,7 @@ FocusScope {
                 { text: "Manage files from your phone", detail: "", action: () => tab.open("CompanionPage.qml") },
                 { text: "Game info & artwork", action: () => tab.open("MetadataPage.qml") },
                 { text: "Accounts", detail: signedIn + " of " + accounts.length + " signed in", action: () => tab.open("AccountsPage.qml") },
+                { text: "Appearance", detail: Theme.flavours.find(f => f.id === Theme.flavour).name, action: () => tab.open("AppearancePage.qml") },
                 { text: "Controllers", detail: Gamepad.controllers.length + " connected", action: () => tab.open("ControllersPage.qml") },
                 { text: "Storage", action: () => tab.open("StoragePage.qml") },
                 { text: "Power", action: () => tab.shell.openPowerMenu() },

@@ -75,8 +75,8 @@ FocusScope {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 24 }
         width: keyboard.width
         height: 96
-        radius: Theme.radius
-        color: Theme.backgroundRaised
+        radius: height / 2
+        color: Theme.glass
         border.color: Theme.accent
         border.width: 2
         Text {
