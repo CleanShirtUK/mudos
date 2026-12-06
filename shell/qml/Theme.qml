@@ -49,6 +49,7 @@ QtObject {
     readonly property color scrim: c.scrim                  // behind dialogs
     readonly property color dim: c.dim                      // over art: "not installed"
     readonly property color neutralButton: c.neutralButton  // glyphs for non-face buttons
+    readonly property color glyph: c.glyph                  // letters on controller button glyphs
 
     // ---- materials ------------------------------------------------------------
     readonly property var surfaceStyle: t.surface
@@ -64,6 +65,10 @@ QtObject {
 
     // ---- type -------------------------------------------------------------------
     readonly property string font: t.type.font
+    // Headings, tabs and titles; body text stays in `font`.
+    readonly property string displayFont: t.type.display || t.type.font
+    readonly property int displayCaps: t.type.displayCaps ? Font.AllUppercase : Font.MixedCase
+    readonly property real displaySpacing: t.type.displaySpacing
     readonly property int textSmall: t.type.small
     readonly property int textBody: t.type.body
     readonly property int textLarge: t.type.large
@@ -75,6 +80,9 @@ QtObject {
     readonly property int gap: 24
     readonly property int radius: t.shape.radius
     readonly property int radiusLarge: t.shape.radiusLarge
+    readonly property var shape: t.shape
+    // Capsule-shaped things (chips, tabs, toasts): a pill, or the theme's corner.
+    function pill(h) { return shape.pill ? h / 2 : radius }
     readonly property int focusWidth: focus.width
 
     // ---- motion -----------------------------------------------------------------

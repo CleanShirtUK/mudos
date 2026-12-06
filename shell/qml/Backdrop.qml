@@ -21,6 +21,49 @@ Rectangle {
         asynchronous: true
         sourceSize: Qt.size(1920, 1080)
     }
+    // A perspective grid running to the horizon (backdrop.grid, alpha 0 = none)
+    // and thin streaks of light (backdrop.streaks: {x, y, length, angle, color,
+    // alpha}, in fractions of the screen and degrees).
+    Canvas {
+        id: lines
+        anchors.fill: parent
+        visible: root.style.grid.alpha > 0 || root.style.streaks.length > 0
+        readonly property var key: [root.style, Theme.accent, Theme.accent2, width, height]
+        onKeyChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d"), w = width, h = height, g = root.style.grid
+            ctx.reset()
+            if (g.alpha > 0) {
+                const col = Theme.named(g.color), y0 = h * g.horizon, n = g.lines
+                ctx.lineWidth = 1
+                for (let i = -n; i <= n; i++) {          // rays from the vanishing point
+                    const grad = ctx.createLinearGradient(0, y0, 0, h)
+                    grad.addColorStop(0, Theme.fade(col, 0))
+                    grad.addColorStop(1, Theme.fade(col, g.alpha))
+                    ctx.strokeStyle = grad
+                    ctx.beginPath(); ctx.moveTo(w / 2, y0); ctx.lineTo(w / 2 + i * w / n * 1.6, h); ctx.stroke()
+                }
+                for (let j = 1; j <= n; j++) {           // rungs, closer together towards the horizon
+                    const f = Math.pow(j / n, 2.2), y = y0 + (h - y0) * f
+                    ctx.strokeStyle = Theme.fade(col, g.alpha * f)
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke()
+                }
+            }
+            for (const st of root.style.streaks) {
+                const col = Theme.named(st.color), len = st.length * w
+                ctx.save()
+                ctx.translate(st.x * w, st.y * h)
+                ctx.rotate(st.angle * Math.PI / 180)
+                const grad = ctx.createLinearGradient(-len / 2, 0, len / 2, 0)
+                grad.addColorStop(0, Theme.fade(col, 0))
+                grad.addColorStop(0.5, Theme.fade(col, st.alpha))
+                grad.addColorStop(1, Theme.fade(col, 0))
+                ctx.fillStyle = grad
+                ctx.fillRect(-len / 2, -1, len, 2)
+                ctx.restore()
+            }
+        }
+    }
     Repeater {
         model: root.style.glows
         Shape {

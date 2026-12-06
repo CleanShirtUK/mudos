@@ -56,7 +56,7 @@ SubPage {
                 readonly property bool on: index === page.kindIndex
                 height: 52
                 width: kindText.implicitWidth + 44
-                radius: 26
+                radius: Theme.pill(height)
                 color: on ? "transparent" : Theme.glass
                 border.width: on ? 0 : 1
                 border.color: Theme.glassRim

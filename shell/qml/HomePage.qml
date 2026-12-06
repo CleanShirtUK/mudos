@@ -29,7 +29,7 @@ FocusScope {
         z: 10
         Glass {   // the tabs sit in a glass capsule
             anchors { fill: tabRow; leftMargin: -14; rightMargin: -14; topMargin: -12; bottomMargin: -12 }
-            radius: height / 2
+            radius: Theme.pill(height)
         }
         Row {
             id: tabRow
@@ -44,7 +44,9 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData
                     color: index === page.tab ? Theme.selectedText : Theme.textDim
-                    font.family: Theme.font
+                    font.family: Theme.displayFont
+                    font.capitalization: Theme.displayCaps
+                    font.letterSpacing: Theme.displaySpacing
                     font.pixelSize: Theme.textLarge
                     font.weight: index === page.tab ? Font.Bold : Font.Medium
                     style: index === page.tab ? Text.Raised : Text.Normal

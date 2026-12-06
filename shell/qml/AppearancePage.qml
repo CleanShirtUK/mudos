@@ -74,6 +74,8 @@ SubPage {
                     anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 12 }
                     width: 160; height: 160
                     tint: modelData.color
+                    material: "gel"      // a colour swatch, whatever the theme's material
+                    chamfer: false
                     FocusRing { anchors.fill: parent; radius: drop.radius; tint: modelData.color; visible: parent.parent.current }
                 }
                 Text {

@@ -101,7 +101,7 @@ FocusScope {
                         Text {
                             anchors.centerIn: parent
                             text: kb.label(parent.modelData)
-                            color: Theme.text
+                            color: parent.on ? Theme.selectedText : Theme.text
                             font.family: Theme.font
                             font.pixelSize: parent.wide ? Theme.textSmall : Theme.textLarge
                             font.weight: Font.DemiBold

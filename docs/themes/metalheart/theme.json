@@ -1,0 +1,69 @@
+{
+    "name": "Metalheart",
+    "author": "Mudos",
+    "description": "Turn-of-the-millennium chrome: gunmetal, clipped panels, HUD lines, electric accents.",
+
+    "flavours": [
+        { "id": "circuit", "name": "Circuit Blue", "color": "#0088ff" },
+        { "id": "terminal", "name": "Terminal Green", "color": "#00cc44" },
+        { "id": "alert", "name": "Alert Red", "color": "#e0103f" },
+        { "id": "signal", "name": "Signal Yellow", "color": "#ccaa00" }
+    ],
+    "defaultFlavour": "circuit",
+
+    "colors": {
+        "background": "#050508",
+        "backgroundRaised": "#0a0a0f",
+        "surface": "#141418",
+        "surfaceHigh": "#2a2a32",
+        "line": "#33333d",
+        "text": "#e0e0e8",
+        "textDim": "#a0a0a8",
+        "textFaint": "#606068",
+        "selectedText": "#050508",
+        "selectedTextDim": "#cc141418",
+        "emboss": "#66f0f0f5",
+        "scrim": "#e0050508",
+        "dim": "#80050508",
+        "neutralButton": "#33333d"
+    },
+    "tint": 0.03,
+
+    "surface": {
+        "fill": "#e40a0a0f",
+        "fillLight": "#0ca0a0a8",
+        "rim": "#66a0a0a8",
+        "rimWidth": 1,
+        "shine": "#33d0d0d8",
+        "shineDepth": 0.08,
+        "brackets": 18,
+        "accentLine": 2
+    },
+    "gel": {
+        "material": "chrome",
+        "chrome": ["#e0e0e8", "#a0a0a8", "#606068", "#c0c0c8"],
+        "accentEdge": 3
+    },
+    "focus": { "shape": "brackets", "width": 3, "gap": 8, "glowWidth": 4, "glowAlpha": 0.3,
+               "pulse": 1800, "pulseLow": 0.25, "shine": 0 },
+    "backdrop": {
+        "glows": [
+            { "x": 0.8, "y": 0.2, "radius": 0.45, "color": "accent", "alpha": 0.22 },
+            { "x": 0.1, "y": 0.95, "radius": 0.5, "color": "#a0a0a8", "alpha": 0.07 }
+        ],
+        "grid": { "alpha": 0.22, "color": "accent", "lines": 16, "horizon": 0.6 },
+        "streaks": [
+            { "x": 0.68, "y": 0.16, "length": 0.55, "angle": -11, "color": "#d0d0d8", "alpha": 0.45 },
+            { "x": 0.3, "y": 0.86, "length": 0.6, "angle": -11, "color": "accent", "alpha": 0.6 }
+        ]
+    },
+    "placeholder": { "lift": 1.0, "shade": 3.0, "shine": 0.16 },
+    "shape": { "radius": 3, "radiusLarge": 16, "corner": "chamfer", "pill": false },
+    "type": {
+        "display": "Chakra Petch",
+        "displayCaps": true,
+        "displaySpacing": 2,
+        "fonts": ["fonts/ChakraPetch-Medium.ttf", "fonts/ChakraPetch-SemiBold.ttf", "fonts/ChakraPetch-Bold.ttf"]
+    },
+    "motion": { "fast": 90, "normal": 160, "pageSwell": 0 }
+}

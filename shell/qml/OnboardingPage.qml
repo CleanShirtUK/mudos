@@ -30,7 +30,9 @@ FocusScope {
         Text {
             text: ["Welcome", "Your stores", "Ready to play"][page.step]
             color: Theme.text
-            font.family: Theme.font
+            font.family: Theme.displayFont
+            font.capitalization: Theme.displayCaps
+            font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
         }

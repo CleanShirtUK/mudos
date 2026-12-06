@@ -12,6 +12,7 @@ Item {
     anchors.margins: -style.gap
 
     Rectangle {   // glow
+        id: glow
         visible: ring.style.glowWidth > 0
         anchors.fill: parent
         anchors.margins: -ring.style.glowWidth * 0.75
@@ -26,7 +27,15 @@ Item {
             NumberAnimation { from: 1; to: ring.style.pulseLow; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }
         }
     }
+    Brackets {
+        visible: ring.style.shape === "brackets"
+        anchors.fill: parent
+        size: Math.min(36, Math.min(ring.width, ring.height) / 4)
+        thickness: ring.style.width
+        color: Qt.lighter(ring.tint, 1.15)
+    }
     Rectangle {   // ring
+        visible: ring.style.shape !== "brackets"
         anchors.fill: parent
         radius: ring.radius + ring.style.gap
         color: "transparent"
@@ -34,7 +43,7 @@ Item {
         border.color: Qt.lighter(ring.tint, 1.15)
     }
     Rectangle {   // shine along the top of the ring
-        visible: ring.style.shine > 0
+        visible: ring.style.shine > 0 && ring.style.shape !== "brackets"
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: ring.radius; rightMargin: ring.radius }
         height: 2
         color: Qt.rgba(1, 1, 1, ring.style.shine)

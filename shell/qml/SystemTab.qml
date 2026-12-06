@@ -15,7 +15,9 @@ FocusScope {
         y: 150
         text: "System"
         color: Theme.text
-        font.family: Theme.font
+        font.family: Theme.displayFont
+        font.capitalization: Theme.displayCaps
+        font.letterSpacing: Theme.displaySpacing
         font.pixelSize: Theme.textTitle
         font.weight: Font.DemiBold
     }

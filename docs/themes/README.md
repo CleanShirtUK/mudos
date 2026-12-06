@@ -25,21 +25,24 @@ wrong kind, or a colour that is not a colour, is ignored and the default is
 used. Appearance lists what was ignored. A broken theme can never leave the
 console unusable.
 
-`docs/themes/graphite/` is a short example: flat, with no gloss and no pulse.
+`docs/themes/metalheart/` is a fuller example after the Metalheart aesthetic
+(late-90s/early-2000s chrome): clipped corners, chrome selection, corner-bracket
+focus, a perspective grid, and its own display font (Chakra Petch, SIL OFL; the
+licence is in its `fonts/`).
 
 | Section | What it sets |
 | --- | --- |
 | `name`, `author`, `description` | shown in Appearance |
 | `flavours`, `defaultFlavour` | the accent colours the player chooses between (one hides the choice) |
-| `colors` | base colours; `selectedText` is text on the selection; `emboss` is its shadow |
+| `colors` | base colours; `selectedText` is text on the selection; `emboss` is its shadow; `glyph` is the letter on controller-button glyphs |
 | `tint` | how far the base colours lean towards the chosen flavour (0 = not at all) |
-| `surface` | the glass material: `fill`, `fillLight` (over the plain backdrop), `rim`, `rimWidth`, `shine`, `shineDepth` (0 = no shine) |
-| `gel` | the selection material: `lift` / `glow` (lighter top and bottom, 1 = none), `edge` (darker border, 1 = none), `shine` / `shineEnd` (white highlight, 0 = none) |
-| `focus` | the focus ring: `width`, `gap`, `glowWidth`, `glowAlpha`, `pulse` (ms per breath, 0 = still), `pulseLow`, `shine` |
-| `backdrop` | `image` (a file in the theme), `imageOpacity`, `glows`: pools of light `{x, y, radius, color, alpha}` in fractions of the screen; `color` may be `accent` or `accent2` |
+| `surface` | the panel material: `fill`, `fillLight` (over the plain backdrop), `rim`, `rimWidth`, `shine`, `shineDepth` (0 = no shine), `brackets` (corner-mark size, 0 = none), `accentLine` (accent line along the top, px) |
+| `gel` | the selection material: `material` (`gel` or `chrome`). Gel: `lift` / `glow` (lighter top and bottom, 1 = none), `edge` (darker border, 1 = none), `shine` / `shineEnd` (white highlight, 0 = none). Chrome: `chrome` (four colours, top to bottom, with a specular break in the middle), `accentEdge` (accent line under it, px) |
+| `focus` | the focus ring: `width`, `gap`, `glowWidth`, `glowAlpha`, `pulse` (ms per breath, 0 = still), `pulseLow`, `shine`, `shape` (`ring` or `brackets`) |
+| `backdrop` | `image` (a file in the theme), `imageOpacity`, `glows`: pools of light `{x, y, radius, color, alpha}` in fractions of the screen; `grid`: a perspective grid `{alpha (0 = none), color, lines, horizon}`; `streaks`: lines of light `{x, y, length, angle, color, alpha}`. Any `color` may be `accent` or `accent2` |
 | `placeholder` | tiles for games without art: `colors` per store (`other` for the rest), `lift`, `shade`, `shine` |
-| `shape` | `radius`, `radiusLarge` |
-| `type` | `font` (family), `fonts` (font files in the theme to load), sizes `small` `body` `large` `title` `hero` |
+| `shape` | `radius`, `radiusLarge`, `corner` (`round` or `chamfer`: two corners cut at 45°), `pill` (capsules for chips and tabs, or the theme's corners) |
+| `type` | `font` (body family), `display` (headings, titles and tabs; empty = `font`), `displayCaps`, `displaySpacing`, `fonts` (font files in the theme to load), sizes `small` `body` `large` `title` `hero` |
 | `motion` | `fast`, `normal` (ms), `pageSwell` (how much pages grow as they appear, 0 = none) |
 
 Colours are `#rrggbb` or `#aarrggbb`. Text sizes are pixels at 1920×1080.
@@ -51,7 +54,10 @@ keeps every screen readable from the sofa.
 
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
-  `GameArt` (placeholder tiles). No literal colours, sizes or durations.
+  `GameArt` (placeholder tiles), with `ChamferRect` and `Brackets` beneath them.
+  No literal colours, sizes or durations. Headings use `Theme.displayFont`.
+- Don't name a theme value `on…` with a capital after it (`onAccent`): QML reads
+  that as a signal handler and the value comes back empty.
 - A new themable value gets a default in `aqua-glass/theme.json`, a property in
   `Theme.qml`, and a row in the table above.
 - Words and numbers (store names, sizes, dates) belong in `Format.qml`, not `Theme`.

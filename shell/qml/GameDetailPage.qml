@@ -104,7 +104,9 @@ FocusScope {
             width: parent.width
             text: page.game.title || ""
             color: Theme.text
-            font.family: Theme.font
+            font.family: Theme.displayFont
+            font.capitalization: Theme.displayCaps
+            font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
             wrapMode: Text.WordWrap

@@ -117,7 +117,7 @@ FocusScope {
                 readonly property bool on: index === browser.chip
                 height: 52
                 width: chipText.implicitWidth + 44
-                radius: 26
+                radius: Theme.pill(height)
                 color: on ? "transparent" : Theme.glass
                 border.width: on ? 0 : 1
                 border.color: Theme.glassRim
@@ -266,7 +266,7 @@ FocusScope {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 20 }
         width: 900
         height: 84
-        radius: height / 2
+        radius: Theme.pill(height)
         color: Theme.glass
         border.color: Theme.accent
         border.width: 2

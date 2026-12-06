@@ -30,7 +30,7 @@ Item {
                 required property string kind
                 width: Math.min(720, label.implicitWidth + 64)
                 height: label.implicitHeight + 36
-                radius: height / 2
+                radius: Theme.pill(height)
                 color: Theme.glass
                 border.width: 2
                 border.color: kind === "bad" ? Theme.bad : kind === "good" ? Theme.good
