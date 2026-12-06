@@ -37,3 +37,9 @@ check_for_updates = "false"
 [[bios]]
 name = "Switch keys (prod.keys)"
 dest = "switch/keys/prod.keys"
+
+# Keys for titles bought on the eShop; dumped alongside prod.keys.
+[[bios]]
+name = "Switch title keys (title.keys)"
+dest = "switch/keys/title.keys"
+optional = true

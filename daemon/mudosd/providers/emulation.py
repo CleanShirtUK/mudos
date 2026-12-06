@@ -227,8 +227,10 @@ class EmulationProvider(Provider):
         hint = rel.parts[0].lower() if len(rel.parts) > 1 else ""
         ext = path.suffix.lower().lstrip(".")
         bios_dir = self.ctx.paths.bios
-        if dest := known_bios.get("name:" + path.name.lower()):
-            return (bios_dir / dest).parent, [path]
+        if dest := known_bios.get("name:" + path.name.lower()) or \
+                known_bios.get("name:" + _undup(path.name).lower()):
+            target = bios_dir / dest
+            return target.parent, [path] if path.name == target.name else _renamed(path, target)
         if hint == "bios":
             return bios_dir, [path]
         if path.stat().st_size <= 64 << 20 and ext not in PLAYLISTS:
@@ -581,6 +583,12 @@ def _digests(path: Path) -> tuple[str, str]:
                 sha1.update(chunk)
         _digest_cache[key] = (md5.hexdigest(), sha1.hexdigest())
     return _digest_cache[key]
+
+
+def _undup(name: str) -> str:
+    """A browser's copy name back to the file's own: 'PS3UPDAT(1).PUP' and
+    'prod (2).keys' are PS3UPDAT.PUP and prod.keys."""
+    return re.sub(r"\s*\(\d+\)(?=\.[^.]+$)", "", name)
 
 
 def _renamed(path: Path, target: Path) -> list[Path]:
