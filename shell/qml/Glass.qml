@@ -1,23 +1,26 @@
 import QtQuick
 import Mudos
 
-// A frosted glass surface: translucent, lit from above, with a bright rim.
-// Dense enough to read text on over any artwork; lighter over our own backdrop.
+// The surface material: translucent, lit from above, with a rim. Dense enough
+// to read text on over any artwork; `light` for over the plain backdrop.
+// Colours and depth come from the theme (Theme.surfaceStyle).
 Rectangle {
     id: glass
-    property bool light: false          // over the plain backdrop: show more of it
+    property bool light: false
+    readonly property var style: Theme.surfaceStyle
     radius: Theme.radiusLarge
-    color: light ? Theme.glassLight : Theme.glass
-    border.width: 1
-    border.color: Theme.glassRim
+    color: light ? style.fillLight : style.fill
+    border.width: style.rimWidth
+    border.color: style.rim
 
     Rectangle {   // light falling on the top edge
+        visible: glass.style.shineDepth > 0
         anchors.fill: parent
-        anchors.margins: 1
-        radius: glass.radius - 1
+        anchors.margins: glass.border.width
+        radius: Math.max(0, glass.radius - glass.border.width)
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.glassShine }
-            GradientStop { position: 0.35; color: "transparent" }
+            GradientStop { position: 0.0; color: glass.style.shine }
+            GradientStop { position: glass.style.shineDepth; color: "transparent" }
         }
     }
 }

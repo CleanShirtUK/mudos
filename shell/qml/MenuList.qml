@@ -56,9 +56,9 @@ ListView {
             Text {
                 width: parent.width
                 text: row.modelData.text
-                color: row.modelData.danger && !row.current ? Theme.bad : Theme.text
+                color: row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
                 style: row.current ? Text.Raised : Text.Normal
-                styleColor: "#40000000"
+                styleColor: Theme.emboss
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 font.weight: row.current ? Font.DemiBold : Font.Normal
@@ -68,7 +68,7 @@ ListView {
                 width: parent.width
                 visible: !!row.modelData.subtitle
                 text: row.modelData.subtitle || ""
-                color: row.current ? Qt.rgba(1, 1, 1, 0.85) : Theme.textDim
+                color: row.current ? Theme.selectedTextDim : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 elide: Text.ElideRight
@@ -78,7 +78,7 @@ ListView {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
             text: row.modelData.detail || ""
-            color: row.current ? Qt.rgba(1, 1, 1, 0.85) : Theme.textDim
+            color: row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
         }

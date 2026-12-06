@@ -43,12 +43,12 @@ FocusScope {
                     required property int index
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData
-                    color: index === page.tab ? "white" : Theme.textDim
+                    color: index === page.tab ? Theme.selectedText : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
                     font.weight: index === page.tab ? Font.Bold : Font.Medium
                     style: index === page.tab ? Text.Raised : Text.Normal
-                    styleColor: "#40000000"
+                    styleColor: Theme.emboss
                     Gel {
                         z: -1
                         anchors { fill: parent; leftMargin: -22; rightMargin: -22; topMargin: -8; bottomMargin: -8 }

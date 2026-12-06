@@ -77,6 +77,7 @@ One protocol, testable with `socat`, no HTTP bridge and no polling timers.
 ~/.local/share/mudos/
   library.db                  catalogue, play history, settings
   artwork/                    cached artwork
+  themes/<id>/                the player's own themes (see docs/themes/README.md)
 ~/.config/mudos/providers/<id>/   provider backend config and tokens (0700)
 ```
 
@@ -110,6 +111,13 @@ controller. Adding a port is adding a recipe, not code.
 * Guide button: the shell opens the overlay and (by default) freezes the game's
   cgroup, so the game does not also act on overlay navigation; closing the
   overlay thaws it.
+
+## Look
+
+The shell's look is data: themes (`docs/themes/README.md`). `Themes` (C++)
+finds them, lays the chosen one over the built-in default and checks every
+value; `Theme.qml` turns that into named properties. Screens draw materials
+only through `Glass`, `Gel`, `FocusRing`, `Backdrop` and `GameArt`.
 
 ## Remote files
 

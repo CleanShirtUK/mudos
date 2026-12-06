@@ -11,7 +11,7 @@ SubPage {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         spacing: 20
         Text {
-            text: page.usage.total ? Theme.bytes(page.usage.free) + " free of " + Theme.bytes(page.usage.total) : ""
+            text: page.usage.total ? Format.bytes(page.usage.free) + " free of " + Format.bytes(page.usage.total) : ""
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

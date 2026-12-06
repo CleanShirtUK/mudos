@@ -277,7 +277,8 @@ class Companion:
         return {"roms": ("ROMs", self.ctx.paths.roms), "romm": ("Downloaded from RomM", games / "romm"),
                 "bios": ("BIOS & firmware", self.ctx.paths.bios), "saves": ("Saves", games / "saves"),
                 "states": ("Save states", games / "states"), "screenshots": ("Screenshots", games / "screenshots"),
-                "ports": ("Ports", self.ctx.paths.ports), "inbox": ("Inbox", self.ctx.paths.inbox)}
+                "ports": ("Ports", self.ctx.paths.ports), "inbox": ("Inbox", self.ctx.paths.inbox),
+                "themes": ("Themes", self.ctx.paths.themes)}
 
     def _area_list(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)

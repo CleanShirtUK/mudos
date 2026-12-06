@@ -35,10 +35,10 @@ FocusScope {
         } else if (g.installed) {
             items.push({ text: "Play", action: () => shell.launch(g.id) })
         } else {
-            items.push({ text: "Install", detail: Theme.bytes(g.downloadSize), action: () => shell.install(g.id) })
+            items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
         if (g.installed && !running && !job)
-            items.push({ text: "Uninstall", detail: Theme.bytes(g.installSize), danger: true,
+            items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
@@ -92,7 +92,7 @@ FocusScope {
         width: 860
         spacing: 22
         Text {
-            text: Theme.sourceName(page.game)
+            text: Format.sourceName(page.game)
             color: Theme.accent
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -133,9 +133,9 @@ FocusScope {
             text: {
                 const g = page.game
                 const parts = []
-                if (g.installed && g.installSize) parts.push(Theme.bytes(g.installSize) + " installed")
-                if (g.playtime >= 60) parts.push(Theme.duration(g.playtime) + " played")
-                if (g.lastPlayed) parts.push("Last played " + Theme.ago(g.lastPlayed))
+                if (g.installed && g.installSize) parts.push(Format.bytes(g.installSize) + " installed")
+                if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")
+                if (g.lastPlayed) parts.push("Last played " + Format.ago(g.lastPlayed))
                 return parts.join("  ·  ")
             }
             color: Theme.textDim
@@ -159,7 +159,7 @@ FocusScope {
             width: parent.width
             height: unsupportedText.implicitHeight + 40
             radius: Theme.radius
-            color: page.game.unsupported ? "#33ff5c5c" : "#33ffbf47"
+            color: Theme.fade(page.game.unsupported ? Theme.bad : Theme.warn, 0.2)
             border.color: page.game.unsupported ? Theme.bad : Theme.warn
             Text {
                 id: unsupportedText
@@ -176,7 +176,7 @@ FocusScope {
             width: parent.width
             height: needsText.implicitHeight + 40
             radius: Theme.radius
-            color: "#33ffbf47"
+            color: Theme.fade(Theme.warn, 0.2)
             border.color: Theme.warn
             Text {
                 id: needsText
@@ -195,7 +195,7 @@ FocusScope {
             spacing: 10
             Text {
                 text: page.job ? page.job.stage + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
-                                 + (page.job.rate > 0 ? "  ·  " + Theme.bytes(page.job.rate) + "/s" : "") : ""
+                                 + (page.job.rate > 0 ? "  ·  " + Format.bytes(page.job.rate) + "/s" : "") : ""
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

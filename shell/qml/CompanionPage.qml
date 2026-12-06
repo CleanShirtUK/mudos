@@ -112,7 +112,7 @@ SubPage {
                 focus: true
                 items: (page.status.devices || []).map(d => ({
                     text: d.name,
-                    subtitle: "Paired " + Theme.ago(d.added) + (d.lastSeen ? " · last used " + Theme.ago(d.lastSeen) : ""),
+                    subtitle: "Paired " + Format.ago(d.added) + (d.lastSeen ? " · last used " + Format.ago(d.lastSeen) : ""),
                     detail: "Remove",
                     action: () => confirm.ask("Remove " + d.name + "?",
                                               "It will need to scan a new code to send files again.", "Remove",

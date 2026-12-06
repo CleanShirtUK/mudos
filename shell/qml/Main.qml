@@ -179,25 +179,25 @@ Window {
             pushEnter: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1.03; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1 + Theme.pageSwell; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
                 }
             }
             pushExit: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1; to: 0.98; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1; to: 1 - Theme.pageSwell * 0.66; duration: Theme.normal; easing.type: Easing.OutCubic }
                 }
             }
             popEnter: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1 - Theme.pageSwell * 0.66; to: 1; duration: Theme.normal; easing.type: Easing.OutCubic }
                 }
             }
             popExit: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.normal; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale"; from: 1; to: 1.03; duration: Theme.normal; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "scale"; from: 1; to: 1 + Theme.pageSwell; duration: Theme.normal; easing.type: Easing.OutCubic }
                 }
             }
         }

@@ -150,7 +150,7 @@ FocusScope {
         z: 10
         Rectangle {
             width: 28; height: 28; radius: 14
-            color: "#405aa9ff"
+            color: Theme.fade(Theme.accent, 0.25)
             border.color: "white"
             border.width: 3
         }

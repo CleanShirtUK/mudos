@@ -49,7 +49,7 @@ SubPage {
                         text: modelData.state === "failed" ? "Failed: " + modelData.error
                             : modelData.state === "queued" ? "Waiting"
                             : modelData.state === "running" ? modelData.stage + (modelData.progress >= 0 ? "  " + Math.round(modelData.progress * 100) + "%" : "")
-                                                              + (modelData.rate > 0 ? "  ·  " + Theme.bytes(modelData.rate) + "/s" : "")
+                                                              + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + "/s" : "")
                             : modelData.state === "done" ? (modelData.kind === "uninstall" ? "Removed" : "Installed")
                             : "Cancelled"
                         color: modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim

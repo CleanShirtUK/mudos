@@ -1,41 +1,42 @@
 import QtQuick
 import Mudos
 
-// The focus: a gel-coloured ring with a glow that gently breathes, so the
-// selected thing is findable from across the room. Put it in the item and
-// anchors.fill the item; it draws just outside.
+// The focus: a ring in the accent with a glow that gently breathes, so the
+// selected thing is findable from across the room. anchors.fill the item; it
+// draws just outside. Width, glow and pulse come from the theme (Theme.focus).
 Item {
     id: ring
     property real radius: Theme.radius
     property color tint: Theme.accent
-    property int gap: 6
-    anchors.margins: -gap
+    readonly property var style: Theme.focus
+    anchors.margins: -style.gap
 
     Rectangle {   // glow
-        id: glow
+        visible: ring.style.glowWidth > 0
         anchors.fill: parent
-        anchors.margins: -6
-        radius: ring.radius + ring.gap + 6
+        anchors.margins: -ring.style.glowWidth * 0.75
+        radius: ring.radius + ring.style.gap + ring.style.glowWidth * 0.75
         color: "transparent"
-        border.width: 8
-        border.color: Theme.fade(ring.tint, 0.35)
+        border.width: ring.style.glowWidth
+        border.color: Theme.fade(ring.tint, ring.style.glowAlpha)
         SequentialAnimation on opacity {
-            running: ring.visible
+            running: ring.visible && ring.style.pulse > 0
             loops: Animation.Infinite
-            NumberAnimation { from: 0.35; to: 1; duration: Theme.pulse / 2; easing.type: Easing.InOutSine }
-            NumberAnimation { from: 1; to: 0.35; duration: Theme.pulse / 2; easing.type: Easing.InOutSine }
+            NumberAnimation { from: ring.style.pulseLow; to: 1; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }
+            NumberAnimation { from: 1; to: ring.style.pulseLow; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }
         }
     }
     Rectangle {   // ring
         anchors.fill: parent
-        radius: ring.radius + ring.gap
+        radius: ring.radius + ring.style.gap
         color: "transparent"
-        border.width: Theme.focusWidth
+        border.width: ring.style.width
         border.color: Qt.lighter(ring.tint, 1.15)
     }
     Rectangle {   // shine along the top of the ring
+        visible: ring.style.shine > 0
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: ring.radius; rightMargin: ring.radius }
         height: 2
-        color: Qt.rgba(1, 1, 1, 0.7)
+        color: Qt.rgba(1, 1, 1, ring.style.shine)
     }
 }

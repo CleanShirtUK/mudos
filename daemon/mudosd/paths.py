@@ -50,6 +50,11 @@ class Paths:
         return Path(os.environ.get("XDG_DATA_HOME") or self.home / ".local/share") / "mudos"
 
     @property
+    def themes(self) -> Path:
+        """The player's own themes: the shell watches this folder (see shell/themes/README.md)."""
+        return self.data / "themes"
+
+    @property
     def artwork(self) -> Path:
         return self.data / "artwork"
 

@@ -65,7 +65,7 @@ SubPage {
                     id: kindText
                     anchors.centerIn: parent
                     text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? "  ·  yours" : "")
-                    color: parent.on ? "white" : Theme.textDim
+                    color: parent.on ? Theme.selectedText : Theme.textDim
                     z: 1
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -132,7 +132,7 @@ SubPage {
                     font.pixelSize: Theme.textSmall
                     font.weight: Font.DemiBold
                     style: Text.Outline
-                    styleColor: "#000"
+                    styleColor: Theme.emboss
                 }
             }
         }

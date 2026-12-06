@@ -21,15 +21,16 @@ Item {
         anchors.fill: parent
         visible: !root.ready
         gradient: Gradient {
-            GradientStop { position: 0; color: Qt.lighter(Theme.providerColor(root.provider), 1.1) }
-            GradientStop { position: 1; color: Qt.darker(Theme.providerColor(root.provider), 1.9) }
+            GradientStop { position: 0; color: Qt.lighter(Theme.providerColor(root.provider), Theme.placeholder.lift) }
+            GradientStop { position: 1; color: Qt.darker(Theme.providerColor(root.provider), Theme.placeholder.shade) }
         }
         Rectangle {   // gel shine across the top
+            visible: Theme.placeholder.shine > 0
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: parent.height * 0.42
             gradient: Gradient {
-                GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.28) }
-                GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.02) }
+                GradientStop { position: 0; color: Qt.rgba(1, 1, 1, Theme.placeholder.shine) }
+                GradientStop { position: 1; color: Qt.rgba(1, 1, 1, Theme.placeholder.shine / 14) }
             }
         }
         Image {

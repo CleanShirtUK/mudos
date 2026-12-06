@@ -32,19 +32,19 @@ Item {
         Rectangle {   // not installed: dim, with a download badge
             anchors.fill: parent
             visible: card.game.installed === false && card.progress < -1
-            color: "#66000000"
+            color: Theme.dim
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 12 }
                 width: 44; height: 44; radius: 22
                 color: Theme.fade(Theme.background, 0.8)
-                Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.pixelSize: 26; font.bold: true }
+                Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textBody; font.bold: true }
             }
         }
         Rectangle {   // install progress
             visible: card.progress > -2
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: 10
-            color: "#aa000000"
+            color: Theme.scrim
             ProgressStrip { anchors.fill: parent; value: card.progress }
         }
     }

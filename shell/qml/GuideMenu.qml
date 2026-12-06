@@ -15,7 +15,7 @@ FocusScope {
 
     Rectangle {   // scrim fades the game behind, panel itself is solid for legibility
         anchors.fill: parent
-        color: "#99000000"
+        color: Theme.scrim
     }
     Glass {
         id: panel

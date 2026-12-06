@@ -91,10 +91,10 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return "Paused · " + Theme.sourceName(g)
-                const parts = [Theme.sourceName(g)]
-                if (g.lastPlayed) parts.push("Played " + Theme.ago(g.lastPlayed))
-                if (g.playtime >= 60) parts.push(Theme.duration(g.playtime))
+                if (tab.currentRunning) return "Paused · " + Format.sourceName(g)
+                const parts = [Format.sourceName(g)]
+                if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
+                if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
                 return parts.join("  ·  ")
             }
             color: Theme.textDim

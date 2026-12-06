@@ -126,7 +126,7 @@ FocusScope {
                     id: chipText
                     anchors.centerIn: parent
                     text: modelData.name
-                    color: parent.on ? "white" : Theme.textDim
+                    color: parent.on ? Theme.selectedText : Theme.textDim
                     z: 1
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall

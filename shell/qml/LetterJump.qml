@@ -55,7 +55,7 @@ FocusScope {
                 Text {
                     anchors.centerIn: parent
                     text: modelData.letter
-                    color: parent.on ? "white" : Theme.textDim
+                    color: parent.on ? Theme.selectedText : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
                     font.weight: Font.Bold

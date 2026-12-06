@@ -15,14 +15,14 @@ Row {
         height: 40
         radius: round ? 20 : 12
         // Face buttons in their colour; the rest smoked glass.
-        tint: round ? Qt.darker(Buttons.color(hint.button), 1.15) : "#3a4252"
+        tint: round ? Qt.darker(Buttons.color(hint.button), 1.15) : Theme.neutralButton
         Text {
             id: glyph
             anchors.centerIn: parent
             text: Buttons.label(hint.button)
-            color: "white"
+            color: Theme.selectedText
             style: Text.Raised
-            styleColor: "#55000000"
+            styleColor: Theme.emboss
             font.family: Theme.font
             font.pixelSize: parent.round ? 22 : 18
             font.weight: Font.Bold

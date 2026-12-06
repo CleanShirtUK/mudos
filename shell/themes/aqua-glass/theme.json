@@ -1,0 +1,95 @@
+{
+    "name": "Aqua Glass",
+    "author": "Mudos",
+    "description": "Dark frosted glass with glossy fruit-coloured gel.",
+    "schema": 1,
+
+    "flavours": [
+        { "id": "bondi", "name": "Bondi Blue", "color": "#00a4c7" },
+        { "id": "blueberry", "name": "Blueberry", "color": "#2c6fe0" },
+        { "id": "grape", "name": "Grape", "color": "#8b4fd6" },
+        { "id": "strawberry", "name": "Strawberry", "color": "#ea4a7f" },
+        { "id": "tangerine", "name": "Tangerine", "color": "#ff8a24" },
+        { "id": "lime", "name": "Lime", "color": "#6cc63a" }
+    ],
+    "defaultFlavour": "bondi",
+
+    "colors": {
+        "background": "#07090f",
+        "backgroundRaised": "#10141d",
+        "surface": "#171d29",
+        "surfaceHigh": "#212a39",
+        "line": "#2b3647",
+        "text": "#f2f5fa",
+        "textDim": "#a3afc0",
+        "textFaint": "#6a7890",
+        "selectedText": "#ffffff",
+        "selectedTextDim": "#d9ffffff",
+        "emboss": "#40000000",
+        "good": "#5ad88f",
+        "warn": "#ffbf47",
+        "bad": "#ff6b7a",
+        "scrim": "#c005070b",
+        "dim": "#66000000",
+        "neutralButton": "#3a4252"
+    },
+    "tint": 0.08,
+
+    "surface": {
+        "fill": "#b81c212e",
+        "fillLight": "#0fffffff",
+        "rim": "#29ffffff",
+        "rimWidth": 1,
+        "shine": "#1affffff",
+        "shineDepth": 0.35
+    },
+    "gel": {
+        "lift": 1.25,
+        "glow": 1.45,
+        "edge": 1.35,
+        "shine": 0.55,
+        "shineEnd": 0.06
+    },
+    "focus": {
+        "width": 4,
+        "gap": 6,
+        "glowWidth": 8,
+        "glowAlpha": 0.35,
+        "pulse": 1400,
+        "pulseLow": 0.35,
+        "shine": 0.7
+    },
+    "backdrop": {
+        "image": "",
+        "imageOpacity": 1.0,
+        "glows": [
+            { "x": 0.12, "y": 1.05, "radius": 0.62, "color": "accent", "alpha": 0.34 },
+            { "x": 0.95, "y": -0.1, "radius": 0.5, "color": "accent2", "alpha": 0.22 }
+        ]
+    },
+    "placeholder": {
+        "colors": { "steam": "#2c6fe0", "epic": "#5b6577", "gog": "#8b4fd6", "ports": "#4f9e2b",
+                    "emulation": "#e8731c", "romm": "#ea4a7f", "other": "#00a4c7" },
+        "lift": 1.1,
+        "shade": 1.9,
+        "shine": 0.28
+    },
+    "shape": {
+        "radius": 16,
+        "radiusLarge": 28
+    },
+    "type": {
+        "font": "Inter",
+        "fonts": [],
+        "small": 22,
+        "body": 26,
+        "large": 34,
+        "title": 48,
+        "hero": 72
+    },
+    "motion": {
+        "fast": 120,
+        "normal": 200,
+        "pageSwell": 0.03
+    }
+}

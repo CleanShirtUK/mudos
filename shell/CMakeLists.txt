@@ -20,14 +20,16 @@ qt_add_executable(mudos-shell
     src/gamepad.cpp src/gamepad.h
     src/gamescope.cpp src/gamescope.h
     src/qrprovider.cpp src/qrprovider.h
+    src/themes.cpp src/themes.h
 )
 
 target_include_directories(mudos-shell PRIVATE src)
 
 file(GLOB_RECURSE QML_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml qml/*.js)
-file(GLOB_RECURSE ASSET_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/*)
+file(GLOB_RECURSE ASSET_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/* themes/*)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Buttons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Format.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(mudos-shell
     URI Mudos
