@@ -36,6 +36,13 @@ class System:
     async def rpc_sleep(self) -> None:
         await self._power("suspend")
 
+    # ---- first-run setup ----------------------------------------------------
+    def rpc_onboarding(self) -> dict:
+        return {"done": bool(self.ctx.db.setting("onboarding_done", False))}
+
+    def rpc_finish_onboarding(self) -> None:
+        self.ctx.db.set_setting("onboarding_done", True)
+
     def rpc_storage(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)
         return {"total": usage.total, "used": usage.used, "free": usage.free}

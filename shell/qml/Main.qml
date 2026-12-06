@@ -108,7 +108,22 @@ Window {
             }
     }
 
+    // First start: the onboarding page, once the console service answers.
+    property bool onboardingChecked: false
+    function checkOnboarding() {
+        if (onboardingChecked || !Backend.connected) return
+        onboardingChecked = true
+        Backend.call("system.onboarding", {}, (r, err) => {
+            if (!err && r && !r.done) push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
+        })
+    }
+    Connections {
+        target: Backend
+        function onConnectedChanged() { home.checkOnboarding() }
+    }
+
     Component.onCompleted: {
+        checkOnboarding()
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
