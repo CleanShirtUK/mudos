@@ -354,6 +354,20 @@ class SteamProvider(Provider):
                        "The console keeps one out of sight for them; it needs its own sign-in, once.",
                 "signedIn": bool(status.get("saved_login") or status.get("logged_in"))}
 
+    async def session_changed(self) -> None:
+        """Aurelia's daemon starts the hidden Steam client, which needs the
+        console's display: a daemon started before the shell said where that
+        is would start a Steam that quits at once. Restart it, unless a game
+        is running through it."""
+        current = self.ctx.launcher.current
+        if current and current["gameId"].startswith(self.id + ":"):
+            return
+        try:
+            await procutil.run(["systemctl", "--user", "try-restart", DAEMON_UNIT], timeout=30)
+            log.info("restarted %s for the console's display", DAEMON_UNIT)
+        except procutil.CommandError as err:
+            log.warning("could not restart %s: %s", DAEMON_UNIT, err)
+
     async def client_sign_in(self) -> LaunchSpec:
         await self._ensure_ready()
         if not await self._client_ready():

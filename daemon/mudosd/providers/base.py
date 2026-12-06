@@ -98,6 +98,12 @@ class Provider:
         """The client's own sign-in window, run like a game."""
         raise ProviderError(f"{self.name} has no separate client")
 
+    # ---- the console's display ----------------------------------------------
+    async def session_changed(self) -> None:
+        """The shell's display environment is now known (or changed) and is in
+        the user manager's environment: restart anything long-running that
+        must open windows on it."""
+
     # ---- links a running game opens -----------------------------------------
     async def web_url(self, url: str) -> str | None:
         """For a page this provider owns, a URL that opens it already signed in

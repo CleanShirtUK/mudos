@@ -54,12 +54,24 @@ class Launcher:
         self._proc: asyncio.subprocess.Process | None = None
 
     def set_session_env(self, env: dict[str, str]) -> None:
-        self.session_env = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
+        new = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
+        changed = new != self.session_env
+        self.session_env = new
         log.info("session environment: %s", self.session_env)
         # Services activated on demand (portals, PipeWire helpers) need the
-        # display too, so hand it to the user manager.
-        if self.session_env:
-            asyncio.create_task(_set_manager_env(self.session_env))
+        # display too, so hand it to the user manager; services already
+        # running (Aurelia's daemon, which starts the hidden Steam client)
+        # are restarted by their provider to pick it up.
+        if self.session_env and changed:
+            asyncio.create_task(self._publish_session_env())
+
+    async def _publish_session_env(self) -> None:
+        await _set_manager_env(self.session_env)
+        for provider in self.ctx.library.providers.values():
+            try:
+                await provider.session_changed()
+            except Exception:  # noqa: BLE001 - one provider must not stop the others
+                log.exception("%s: session change", provider.id)
 
     def state(self) -> dict | None:
         if not self.current:
