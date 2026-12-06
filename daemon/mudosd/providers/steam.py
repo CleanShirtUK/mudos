@@ -471,6 +471,26 @@ class SteamProvider(Provider):
         except Exception as err:  # noqa: BLE001 - a game will start it later anyway
             log.warning("could not start the Steam client early: %s", err)
 
+    async def fetch_branch(self, app: str, branch: str, folder: str) -> Path:
+        """Have Valve's client, out of sight, download a beta branch of an app
+        into its own library, and return where it goes. Aurelia cannot: the
+        manifest server refuses it a branch's manifests. The client takes an
+        install record asking for the branch (written while it is stopped)
+        and downloads it when it starts; a Windows app also needs Proton set
+        for it, or the client looks for Linux files that do not exist."""
+        await self._ensure_ready()
+        if not await asyncio.to_thread(self._client_signed_in):
+            raise ProviderError("This comes through Valve's Steam client. Sign in to it once in Accounts, "
+                                "then try again.")
+        if await asyncio.to_thread(_steam_running):
+            await self.client_close()
+        await asyncio.to_thread(_want_branch, self.client_root, app, branch, folder)
+        await asyncio.to_thread(_quiet_client, self.client_root)
+        await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
+                            "steam", "-silent"], timeout=30)
+        log.info("Steam client: fetching app %s, branch %s", app, branch)
+        return self.client_root / "steamapps/common" / folder
+
 
 async def _quiet_run(argv: list[str], env: dict, timeout: float, cwd: str | None = None) -> None:
     proc = await asyncio.create_subprocess_exec(*argv, env=env, cwd=cwd, stdin=asyncio.subprocess.DEVNULL,
@@ -587,6 +607,45 @@ def _quiet_client(root: Path) -> None:
     _vdf_set(root / "config/config.vdf", "Steam", _QUIET_CONFIG)
     for local in (root / "userdata").glob("*/config/localconfig.vdf"):
         _vdf_set(local, "system", _QUIET_USER)
+
+
+def _want_branch(root: Path, app: str, branch: str, folder: str) -> None:
+    """An install record (StateFlags 1026: update required) asking the
+    client for `branch` of `app`, and a Proton for it in the client's
+    settings. An existing record on that branch is left to the client."""
+    manifest = root / "steamapps" / f"appmanifest_{app}.acf"
+    try:
+        current = manifest.read_text(errors="replace")
+    except OSError:
+        current = ""
+    if not re.search(r'"BetaKey"\s+"%s"' % re.escape(branch), current):
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(
+            '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"Universe"\t\t"1"\n\t"StateFlags"\t\t"1026"\n'
+            '\t"installdir"\t\t"%s"\n\t"AutoUpdateBehavior"\t\t"0"\n'
+            '\t"UserConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n'
+            '\t"MountedConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n}\n' % (app, folder, branch, branch))
+    config = root / "config/config.vdf"
+    try:
+        text = config.read_text(errors="replace")
+    except OSError:
+        return
+    mapping = re.search(r'"CompatToolMapping"\s*\{', text, re.I)
+    if mapping and re.search(r'"%s"\s*\{' % app, text[mapping.end():mapping.end() + 4000]):
+        return   # already has one (a player's own choice stays)
+    tools = sorted((root / "compatibilitytools.d").glob("GE-Proton*"), reverse=True)
+    tool = tools[0].name if tools else "proton_experimental"
+    entry = '\n"%s"\n{\n"name"\t\t"%s"\n"config"\t\t""\n"priority"\t\t"250"\n}' % (app, tool)
+    if mapping:
+        text = text[:mapping.end()] + entry + text[mapping.end():]
+    else:
+        steam = re.search(r'"Steam"\s*\{', text, re.I)
+        if not steam:
+            return
+        text = text[:steam.end()] + '\n"CompatToolMapping"\n{' + entry + "\n}" + text[steam.end():]
+    tmp = config.with_suffix(".mudos-tmp")
+    tmp.write_text(text)
+    tmp.replace(config)
 
 
 def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:

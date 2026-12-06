@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .providers.base import ProviderError
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -27,6 +28,8 @@ LAYER_FILES = [Path("/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_gen
                Path("/etc/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json")]
 LOSSLESS_APP = "993090"
 LOSSLESS_ID = f"steam:{LOSSLESS_APP}"
+LOSSLESS_BRANCH = "lsfg-vk"   # the only build that ships lsfg-vk.dll
+BRANCH_FOLDER = "Lossless Scaling lsfg-vk"
 PROFILE = "mudos"
 MULTIPLIERS = [2, 3, 4]
 DEFAULTS = {"enabled": False, "multiplier": 2, "flowScale": 0.8, "performance": True}
@@ -45,24 +48,23 @@ class FrameGen:
     def layer_installed(self) -> bool:
         return any(p.is_file() for p in LAYER_FILES)
 
-    def lossless_dir(self) -> Path | None:
-        for root in (self.ctx.paths.install_root("steam"), self.ctx.paths.home / ".local/share/Steam"):
-            path = root / "steamapps/common/Lossless Scaling"
-            if path.is_dir():
-                return path
-        return None
+    def lossless_dirs(self) -> list[Path]:
+        """Where Lossless Scaling may be: the "lsfg-vk" branch in Valve's
+        client's library (how the console gets it), or a copy in either
+        library under its usual folder."""
+        roots = (self.ctx.paths.home / ".local/share/Steam", self.ctx.paths.install_root("steam"))
+        return [root / "steamapps/common" / name for name in (BRANCH_FOLDER, "Lossless Scaling")
+                for root in roots if (root / "steamapps/common" / name).is_dir()]
 
     def dll(self) -> Path | None:
         """lsfg-vk.dll, which only Lossless Scaling's "lsfg-vk" Steam branch
         ships. The public branch's Lossless.dll lacks lsfg-vk 2's shaders, and
         a game started with it fails to set up frame generation in a way that
         exhausts the console's memory, so it is never used."""
-        folder = self.lossless_dir()
-        if not folder:
-            return None
-        for path in (folder / "lsfg-vk.dll", *folder.glob("*/lsfg-vk.dll")):
-            if path.is_file():
-                return path
+        for folder in self.lossless_dirs():
+            for path in (folder / "lsfg-vk.dll", *folder.glob("*/lsfg-vk.dll")):
+                if path.is_file():
+                    return path
         return None
 
     def settings(self) -> dict:
@@ -82,9 +84,6 @@ class FrameGen:
         if not self.layer_installed():
             return "lsfg-vk is not installed on this console."
         if not self.dll():
-            if self.lossless_dir():
-                return ("Lossless Scaling is installed, but frame generation needs its \"lsfg-vk\" "
-                        "Steam branch, which this Steam account cannot download yet.")
             return "Install Lossless Scaling from your Steam library first."
         return ""
 
@@ -137,7 +136,7 @@ class FrameGen:
         return {
             "layer": self.layer_installed(),
             "dll": bool(self.dll()),
-            "losslessInstalled": bool(self.lossless_dir()),
+            "losslessInstalled": bool(self.dll()),
             "reason": self.ready(),
             # Lossless Scaling in the player's Steam library (owned), and whether it is on the console.
             "losslessOwned": bool(lossless),
@@ -185,12 +184,19 @@ class FrameGen:
         return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id),
                 "reason": self.ready()}   # why it cannot run at all, or ""
 
-    def rpc_install_lossless(self) -> dict:
-        """Lossless Scaling from the player's Steam library, for its DLL."""
+    async def rpc_install_lossless(self) -> dict:
+        """Lossless Scaling's "lsfg-vk" branch from the player's Steam
+        library, for lsfg-vk.dll. Valve's client downloads it out of sight
+        (about 10 MB); the status shows it ready once the DLL is there."""
         if not self.ctx.db.game(LOSSLESS_ID):
             raise RpcError("Lossless Scaling is not in your Steam library. Buy it on Steam, then try again.",
                            code=404)
-        return self.ctx.library.rpc_install(LOSSLESS_ID)
+        steam = self.ctx.library.provider("steam")
+        try:
+            folder = await steam.fetch_branch(LOSSLESS_APP, LOSSLESS_BRANCH, BRANCH_FOLDER)
+        except ProviderError as err:
+            raise RpcError(str(err), code=409) from err
+        return {"started": True, "folder": str(folder)}
 
 
 def _toml_str(value: str) -> str:

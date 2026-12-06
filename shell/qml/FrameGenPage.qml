@@ -10,6 +10,19 @@ SubPage {
     property var status: ({})
     readonly property var s: status.settings || {}
     readonly property var job: shell.jobFor(status.losslessId || "")
+    // Valve's client fetching the "lsfg-vk" build out of sight: no job, so
+    // the page checks until lsfg-vk.dll is there (a minute or so).
+    property bool fetching: false
+    Timer {
+        interval: 3000
+        repeat: true
+        running: page.fetching
+        onTriggered: page.load()
+    }
+    onStatusChanged: if (fetching && status.losslessInstalled) {
+        fetching = false
+        shell.toast("Frame generation is ready", "good")
+    }
     hints: [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
 
     function load() { Backend.call("framegen.status", {}, (r, err) => { if (!err) page.status = r }) }
@@ -59,7 +72,8 @@ SubPage {
             Text {
                 id: needText
                 anchors { fill: parent; margins: 20 }
-                text: page.job ? "Installing Lossless Scaling: " + page.job.stage
+                text: page.fetching ? "Downloading Lossless Scaling's frame generation build through Steam…"
+                    : page.job ? "Installing Lossless Scaling: " + page.job.stage
                                  + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
                     : !page.status.layer || page.status.losslessInstalled ? page.status.reason
                     : page.status.losslessOwned ? "Frame generation uses Lossless Scaling from your Steam library. Install it once (it is not shown as a game)."
@@ -80,10 +94,11 @@ SubPage {
                 const st = page.status, s = page.s
                 if (!st.settings) return []
                 const rows = []
-                if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job)
-                    rows.push({ text: "Install Lossless Scaling", detail: "From Steam",
+                if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching)
+                    rows.push({ text: "Install Lossless Scaling", detail: "From Steam, about 10 MB",
                                 action: () => Backend.call("framegen.installLossless", {}, (r, err) => {
-                                    page.shell.toast(err ? err : "Added to downloads", err ? "bad" : "info")
+                                    if (err) page.shell.toast(err, "bad")
+                                    else page.fetching = true
                                 }) })
                 const ready = !st.reason
                 rows.push({ text: "For every game", detail: s.enabled ? "On" : "Off", enabled: ready,

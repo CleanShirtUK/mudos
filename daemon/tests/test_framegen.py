@@ -88,7 +88,17 @@ class FrameGenTest(unittest.TestCase):
         (folder / "Lossless.dll").write_bytes(b"MZ")
         fg.rpc_set(enabled=True)
         self.assertEqual(fg.env_for({"id": "steam:1"}), {})
-        self.assertIn("lsfg-vk", fg.ready())
+        self.assertTrue(fg.ready())
+        self.assertFalse(fg.rpc_status()["losslessInstalled"])
+
+    def test_branch_in_clients_library_is_found(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make(tmp, with_dll=False)
+        folder = tmp / ".local/share/Steam/steamapps/common/Lossless Scaling lsfg-vk"
+        folder.mkdir(parents=True)
+        (folder / "lsfg-vk.dll").write_bytes(b"MZ")
+        self.assertEqual(fg.dll(), folder / "lsfg-vk.dll")
+        self.assertEqual(fg.ready(), "")
 
     def test_rejects_bad_values(self):
         fg = make(Path(tempfile.mkdtemp()))
@@ -112,3 +122,21 @@ class BlockedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WantBranchTest(unittest.TestCase):
+    def test_writes_record_and_proton(self):
+        from mudosd.providers.steam import _want_branch
+        root = Path(tempfile.mkdtemp())
+        (root / "config").mkdir()
+        (root / "compatibilitytools.d/GE-Proton11-16").mkdir(parents=True)
+        (root / "config/config.vdf").write_text(
+            '"InstallConfigStore"\n{\n"Software"\n{\n"Valve"\n{\n"Steam"\n{\n"a"\t\t"1"\n}\n}\n}\n}\n')
+        _want_branch(root, "993090", "lsfg-vk", "Lossless Scaling lsfg-vk")
+        _want_branch(root, "993090", "lsfg-vk", "Lossless Scaling lsfg-vk")   # idempotent
+        acf = (root / "steamapps/appmanifest_993090.acf").read_text()
+        self.assertIn('"BetaKey"\t\t"lsfg-vk"', acf)
+        self.assertIn('"StateFlags"\t\t"1026"', acf)
+        config = (root / "config/config.vdf").read_text()
+        self.assertEqual(config.count('"993090"'), 1)
+        self.assertIn("GE-Proton11-16", config)
