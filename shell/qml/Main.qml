@@ -17,6 +17,13 @@ Window {
     readonly property string runningId: running && running.gameId ? running.gameId : ""
     readonly property var runningGame: { Backend.games.revision; return runningId ? Backend.games.get(runningId) : ({}) }
     property bool guideOpen: false
+    // From "Play" until gamescope shows the game itself (its window, or a
+    // question for the player), the start screen covers everything else: the
+    // console behind, progress boxes, dialogs the console answers by itself.
+    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown
+    // Gamescope draws the overlay window above the game: the Guide, or the start screen.
+    readonly property bool overlayShown: guideOpen || launchCover
+    onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
 
     function jobFor(gameId) {
         const jobs = Backend.jobs
@@ -71,7 +78,6 @@ Window {
         if (Gamescope.gameInFront) {
             Backend.call("library.setFrozen", { frozen: true })
             guideOpen = true
-            Gamescope.setOverlayShown(overlay, true)
             Gamepad.target = overlay
             Gamepad.passthrough = false
             guideMenu.forceActiveFocus()
@@ -85,7 +91,6 @@ Window {
     function closeGuide(stayHome) {
         if (!guideOpen) return
         guideOpen = false
-        Gamescope.setOverlayShown(overlay, false)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront
@@ -94,9 +99,12 @@ Window {
     // Pointer the console turned on for a game's setup: off again when the
     // daemon says the setup is done (Guide can still turn it on by hand).
     property bool autoPointer: false
-    onRunningChanged: if (autoPointer && running && running.gameId && !running.pointer) {
-        autoPointer = false
-        Gamepad.mouseMode = false
+    onRunningChanged: {
+        Gamescope.quietWindows = running && running.quiet ? running.quiet : []
+        if (autoPointer && running && running.gameId && !running.pointer) {
+            autoPointer = false
+            Gamepad.mouseMode = false
+        }
     }
 
     onRunningIdChanged: {
@@ -207,7 +215,7 @@ Window {
         LaunchScreen {
             anchors.fill: parent
             game: home.runningGame
-            visible: home.runningId !== "" && Gamescope.gameInFront && !Gamescope.gameHasWindow
+            visible: home.launchCover   // the overlay's copy covers the rest; this one the console
         }
 
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
@@ -243,8 +251,11 @@ Window {
     // ---- Guide overlay: gamescope draws this window above the game ----------
     Window {
         id: overlay
-        // Never activated by mapping; Gamepad gives it focus while the Guide is open.
+        // Never activated by mapping; Gamepad gives it focus while the Guide is
+        // open. Transparent to the pointer: the console's own clicks on a
+        // game's setup window (under the start screen) must reach it.
         flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+               | Qt.WindowTransparentForInput
         color: "transparent"
         // Same size as the screen without asking for fullscreen (which would
         // also request activation). Mapped for the whole session; gamescope
@@ -255,6 +266,14 @@ Window {
         visible: Gamescope.available
         Component.onCompleted: Gamescope.registerOverlay(overlay)
 
+        LaunchScreen {
+            visible: home.launchCover && !home.guideOpen
+            width: 1920
+            height: 1080
+            anchors.centerIn: parent
+            scale: Math.min(overlay.width / width, overlay.height / height)
+            game: home.runningGame
+        }
         Item {
             visible: home.guideOpen   // nothing to render while hidden
             width: 1920

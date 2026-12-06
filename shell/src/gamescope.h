@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QRegularExpression>
+#include <QStringList>
 #include <QSet>
 #include <xcb/xcb.h>
 
@@ -23,7 +25,12 @@ class Gamescope : public QObject {
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(QString game READ game WRITE setGame NOTIFY gameChanged)        // running game id or ""
     Q_PROPERTY(bool gameInFront READ gameInFront WRITE setGameInFront NOTIFY gameInFrontChanged)
-    Q_PROPERTY(bool gameHasWindow READ gameHasWindow NOTIFY gameHasWindowChanged)
+    // Gamescope is showing the game itself (its window, or a question for the
+    // player): not the console, and not one of quietWindows.
+    Q_PROPERTY(bool gameShown READ gameShown NOTIFY gameShownChanged)
+    // Title patterns of the game's windows that need nothing from the player
+    // (answered by the console, progress boxes): they never count as shown.
+    Q_PROPERTY(QStringList quietWindows READ quietWindows WRITE setQuietWindows NOTIFY quietWindowsChanged)
 
 public:
     // Not 769: that is the id Valve's Steam client puts on its own windows,
@@ -42,7 +49,9 @@ public:
     void setGame(const QString &id);
     bool gameInFront() const { return m_gameInFront; }
     void setGameInFront(bool v);
-    bool gameHasWindow() const { return m_gameHasWindow; }
+    bool gameShown() const { return m_gameShown; }
+    QStringList quietWindows() const { return m_quietPatterns; }
+    void setQuietWindows(const QStringList &patterns);
 
     Q_INVOKABLE void registerHome(QQuickWindow *window);
     Q_INVOKABLE void registerOverlay(QQuickWindow *window);
@@ -60,13 +69,17 @@ public slots:
 signals:
     void gameChanged();
     void gameInFrontChanged();
-    void gameHasWindowChanged();
+    void gameShownChanged();
+    void quietWindowsChanged();
 
 private:
     void readEvents();
     void tag(xcb_window_t window, quint32 appId);
     void setCardinal(xcb_window_t window, xcb_atom_t atom, const QList<quint32> &values);
     void updateBaseLayer();
+    void updateShown();
+    QString windowName(xcb_window_t window);
+    quint32 rootCardinal(xcb_atom_t atom);
     xcb_atom_t atom(const char *name);
     static quint32 appIdFor(const QString &gameId);
 
@@ -75,11 +88,14 @@ private:
     QSocketNotifier *m_notifier = nullptr;
     _XCBKeySymbols *m_keysyms = nullptr;
     xcb_atom_t m_steamGame = 0, m_steamOverlay = 0, m_baseLayer = 0, m_opacity = 0;
+    xcb_atom_t m_focusedApp = 0, m_focusedWindow = 0, m_netWmName = 0, m_utf8 = 0;
     QSet<xcb_window_t> m_ours;
     QString m_game;
     quint32 m_gameAppId = 0;
     bool m_gameInFront = false;
-    bool m_gameHasWindow = false;
+    bool m_gameShown = false;
+    QStringList m_quietPatterns;
+    QList<QRegularExpression> m_quiet;
     // The game's top-level windows, newest last: the controller pointer stays
     // inside the newest (gamescope scales it to the screen, X does not).
     QList<xcb_window_t> m_gameWindows;

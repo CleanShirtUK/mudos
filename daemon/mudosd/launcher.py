@@ -47,6 +47,13 @@ SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
     (r"^Braid Launcher$", ["click:0.51,0.64"], ""),
 ]
 
+# Windows a game's start shows that need nothing from the player (progress
+# boxes), on top of SETUP_WINDOWS: the shell keeps its start screen over
+# them, so the player only ever sees the game or a question meant for them.
+QUIET_WINDOWS = [
+    r"^ProtonFixes",          # umu applying a game's Proton fixes (a progress bar)
+]
+
 # Environment the shell hands us so games land on the console's compositor.
 SESSION_ENV_KEYS = ("DISPLAY", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY", "XAUTHORITY",
                     "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS",
@@ -124,7 +131,8 @@ class Launcher:
     def state(self) -> dict | None:
         if not self.current:
             return None
-        return {k: self.current.get(k) for k in ("gameId", "unit", "state", "frozen", "started", "pointer")}
+        return {k: self.current.get(k)
+                for k in ("gameId", "unit", "state", "frozen", "started", "pointer", "quiet")}
 
     def _push(self) -> None:
         self.ctx.rpc.notify("game.state", self.state())
@@ -157,7 +165,10 @@ class Launcher:
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
-                        "pointer": spec.pointer}
+                        "pointer": spec.pointer,
+                        # Window titles the console answers or that only report
+                        # progress (see QUIET_WINDOWS): kept out of sight.
+                        "quiet": [p for p, _, _ in (*SETUP_WINDOWS, *map(tuple, spec.answers))] + QUIET_WINDOWS}
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())

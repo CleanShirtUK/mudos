@@ -4,6 +4,7 @@
 #include <QQuickWindow>
 #include <QSocketNotifier>
 #include <cstdlib>
+#include <utility>
 #include <xcb/xcb_keysyms.h>
 #include <xcb/xtest.h>
 
@@ -39,9 +40,14 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_steamOverlay = atom("STEAM_OVERLAY");
     m_baseLayer = atom("GAMESCOPECTRL_BASELAYER_APPID");
     m_opacity = atom("_NET_WM_WINDOW_OPACITY");
+    m_focusedApp = atom("GAMESCOPE_FOCUSED_APP");
+    m_focusedWindow = atom("GAMESCOPE_FOCUSED_WINDOW");
+    m_netWmName = atom("_NET_WM_NAME");
+    m_utf8 = atom("UTF8_STRING");
 
-    // Hear about every new top-level window so game windows can be tagged.
-    const uint32_t mask = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
+    // Hear about every new top-level window so game windows can be tagged,
+    // and about gamescope's focus (root properties) to know what it shows.
+    const uint32_t mask = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | XCB_EVENT_MASK_PROPERTY_CHANGE;
     xcb_change_window_attributes(m_conn, m_root, XCB_CW_EVENT_MASK, &mask);
     xcb_flush(m_conn);
     m_notifier = new QSocketNotifier(xcb_get_file_descriptor(m_conn), QSocketNotifier::Read, this);
@@ -102,12 +108,9 @@ void Gamescope::setGame(const QString &id) {
     m_game = id;
     m_gameAppId = id.isEmpty() ? 0 : appIdFor(id);
     m_gameWindows.clear();
-    if (m_gameHasWindow) {
-        m_gameHasWindow = false;
-        emit gameHasWindowChanged();
-    }
     if (id.isEmpty()) m_gameInFront = false;
     updateBaseLayer();
+    updateShown();
     emit gameChanged();
     emit gameInFrontChanged();
 }
@@ -125,6 +128,59 @@ void Gamescope::updateBaseLayer() {
         setCardinal(m_root, m_baseLayer, {m_gameAppId, kHomeAppId});
     else
         setCardinal(m_root, m_baseLayer, {kHomeAppId});
+}
+
+void Gamescope::setQuietWindows(const QStringList &patterns) {
+    if (patterns == m_quietPatterns) return;
+    m_quietPatterns = patterns;
+    m_quiet.clear();
+    for (const QString &p : patterns) {
+        QRegularExpression re(p);
+        if (re.isValid()) m_quiet.append(re);
+        else qCWarning(lcGs) << "bad quiet window pattern" << p;
+    }
+    emit quietWindowsChanged();
+    updateShown();
+}
+
+quint32 Gamescope::rootCardinal(xcb_atom_t a) {
+    auto *reply = xcb_get_property_reply(
+        m_conn, xcb_get_property(m_conn, 0, m_root, a, XCB_ATOM_CARDINAL, 0, 1), nullptr);
+    quint32 value = 0;
+    if (reply && xcb_get_property_value_length(reply) >= 4)
+        value = *static_cast<quint32 *>(xcb_get_property_value(reply));
+    free(reply);
+    return value;
+}
+
+QString Gamescope::windowName(xcb_window_t window) {
+    for (auto [prop, type] : {std::pair{m_netWmName, m_utf8}, std::pair{xcb_atom_t(XCB_ATOM_WM_NAME), xcb_atom_t(XCB_ATOM_STRING)}}) {
+        auto *reply = xcb_get_property_reply(
+            m_conn, xcb_get_property(m_conn, 0, window, prop, type, 0, 256), nullptr);
+        QString name;
+        if (reply && xcb_get_property_value_length(reply) > 0)
+            name = QString::fromUtf8(static_cast<const char *>(xcb_get_property_value(reply)),
+                                     xcb_get_property_value_length(reply));
+        free(reply);
+        if (!name.isEmpty()) return name;
+    }
+    return {};
+}
+
+void Gamescope::updateShown() {
+    bool shown = false;
+    if (m_conn && m_gameAppId && rootCardinal(m_focusedApp) == m_gameAppId) {
+        shown = true;
+        if (!m_quiet.isEmpty()) {
+            const QString name = windowName(rootCardinal(m_focusedWindow));
+            for (const auto &re : m_quiet)
+                if (re.match(name).hasMatch()) { shown = false; break; }
+        }
+    }
+    if (shown != m_gameShown) {
+        m_gameShown = shown;
+        emit gameShownChanged();
+    }
 }
 
 void Gamescope::tag(xcb_window_t window, quint32 appId) {
@@ -145,11 +201,12 @@ void Gamescope::readEvents() {
                     m_gameWindows.removeAll(map->window);
                     m_gameWindows.append(map->window);
                 }
-                if (!m_gameHasWindow && !map->override_redirect) {
-                    m_gameHasWindow = true;
-                    emit gameHasWindowChanged();
-                }
             }
+        }
+        if (type == XCB_PROPERTY_NOTIFY) {
+            const auto *prop = reinterpret_cast<xcb_property_notify_event_t *>(event);
+            if (prop->window == m_root && (prop->atom == m_focusedApp || prop->atom == m_focusedWindow))
+                updateShown();
         }
         if (type == XCB_UNMAP_NOTIFY)
             m_gameWindows.removeAll(reinterpret_cast<xcb_unmap_notify_event_t *>(event)->window);
