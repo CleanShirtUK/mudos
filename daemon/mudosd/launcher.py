@@ -29,7 +29,8 @@ log = logging.getLogger("mudosd.launcher")
 
 # Windows some games and emulators open before play, made for a mouse, and
 # how the console answers them for the player: (title pattern, keys, then end
-# the process matching this). Keys go to the window, once per window.
+# the process matching this). Keys go to the window, once per window; a
+# "click:X,Y" step clicks there, as fractions of the window's size.
 SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
     # Older Unity games: the largest resolution (last in the focused list), Play.
     (r" Configuration$", ["End", "Return"], ""),
@@ -38,6 +39,8 @@ SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
     (r"^RPCS3 Firmware Installer$", ["alt+y"], ""),
     (r"^Unofficial Build Warning$", ["Return"], ""),
     (r"^Success!$", ["Return"], "rpcs3 --installfw"),
+    # Braid's launcher takes no keys: its Launch button.
+    (r"^Braid Launcher$", ["click:0.51,0.64"], ""),
 ]
 
 # Environment the shell hands us so games land on the console's compositor.
@@ -60,6 +63,22 @@ FAILED_START_SECONDS = 15
 def unit_name(game_id: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
     return f"mudos-game-{safe}"
+
+
+async def _answer(window: str, steps: list[str], env: dict) -> None:
+    await procutil.run(["xdotool", "windowfocus", "--sync", window], env=env, timeout=10)
+    for step in steps:
+        if step.startswith("click:"):
+            geometry = await procutil.run(["xdotool", "getwindowgeometry", "--shell", window],
+                                          env=env, timeout=10)
+            size = dict(line.split("=", 1) for line in geometry.split() if "=" in line)
+            fx, fy = (float(v) for v in step[6:].split(","))
+            await procutil.run(["xdotool", "mousemove", "--window", window,
+                                str(int(int(size["WIDTH"]) * fx)), str(int(int(size["HEIGHT"]) * fy)),
+                                "click", "1"], env=env, timeout=10)
+        else:
+            await procutil.run(["xdotool", "key", step], env=env, timeout=10)
+        await asyncio.sleep(0.15)
 
 
 class Launcher:
@@ -162,8 +181,7 @@ class Launcher:
                     seen.add(window)
                     await asyncio.sleep(1)          # let it finish drawing
                     try:
-                        await procutil.run(["xdotool", "windowfocus", "--sync", window,
-                                            "key", "--delay", "150", *keys], env=env, timeout=10)
+                        await _answer(window, keys, env)
                         log.info("%s: answered %r", game_id, pattern)
                     except procutil.CommandError as err:
                         log.info("%s: %r: %s", game_id, pattern, err)

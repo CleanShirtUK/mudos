@@ -46,3 +46,35 @@ class VdfSetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+BRAID = '''"InstallScript"
+{
+\t"Run Process"
+\t{
+\t\t"directx"
+\t\t{
+\t\t\t"HasRunKey"\t\t"HKEY_LOCAL_MACHINE\\\\Software\\\\Valve\\\\Steam\\\\Apps\\\\26800"
+\t\t\t"process 1"\t\t"%INSTALLDIR%\\\\DirectX_Redist\\\\DXSETUP.exe"
+\t\t\t"command 1"\t\t"/silent"
+\t\t}
+\t\t"shared"
+\t\t{
+\t\t\t"process 1"\t\t"%STEAMPATH%\\\\common\\\\redist\\\\x.exe"
+\t\t}
+\t}
+}
+'''
+
+
+class InstallScriptTest(unittest.TestCase):
+    def test_reads_steps_inside_the_game_only(self):
+        from mudosd.providers.steam import _ci, _run_steps, _vdf_parse
+        root = Path(tempfile.mkdtemp())
+        (root / "DirectX_Redist").mkdir()
+        (root / "DirectX_Redist" / "dxsetup.exe").write_bytes(b"MZ")   # case differs
+        tree = _vdf_parse(BRAID)
+        steps = []
+        for step in _ci(_ci(tree, "installscript"), "run process").values():
+            steps += _run_steps(step, root)
+        self.assertEqual(steps, [(root / "DirectX_Redist" / "dxsetup.exe", ["/silent"])])

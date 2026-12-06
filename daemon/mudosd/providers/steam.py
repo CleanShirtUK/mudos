@@ -19,6 +19,8 @@ import logging
 import os
 import re
 import shutil
+import sys
+import shlex
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -380,11 +382,57 @@ class SteamProvider(Provider):
             log.warning("could not restart %s: %s", DAEMON_UNIT, err)
 
 
+    # ---- a game's own installers (DirectX, Visual C++) -------------------------
+    # Steam runs the "Run Process" steps of a game's installscript.vdf before
+    # its first start (Braid crashes without Microsoft's D3DX9 from them).
+    # The same here, once per game, in the game's own Proton prefix.
+    async def _first_run(self, game: dict) -> None:
+        root = Path(game.get("install_path") or "")
+        scripts = sorted(root.glob("*nstallscript*.vdf")) if root.is_dir() else []
+        if not scripts:
+            return
+        compat = self.library / "steamapps/compatdata" / str(game["extra"]["appId"])
+        marker = compat / "mudos-first-run"
+        if marker.exists() or not (proton := windows.proton_dir(self.ctx.paths.home)):
+            return
+        steps = []
+        for script in scripts:
+            try:
+                tree = _vdf_parse(script.read_text(errors="replace"))
+            except ValueError as err:
+                log.info("%s: %s", script, err)
+                continue
+            for step in _ci(_ci(tree, "InstallScript"), "Run Process").values():
+                if isinstance(step, dict):
+                    steps += _run_steps(step, root)
+        compat.mkdir(parents=True, exist_ok=True)
+        env = {**os.environ, "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml=",
+               "STEAM_COMPAT_DATA_PATH": str(compat),
+               "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.client_root), "SteamAppId": "0"}
+        if steps and not (compat / "pfx").is_dir():
+            # Proton makes its prefix the way the game will find it.
+            await _quiet_run([sys.executable, str(proton / "proton"), "run", "wineboot", "-u"], env, 300)
+        wine = str(proton / "files/bin/wine")
+        env["WINEPREFIX"] = str(compat / "pfx")
+        for exe, args in steps:
+            log.info("%s: running %s %s", game["id"], exe.name, " ".join(args))
+            await _quiet_run([wine, str(exe), *args], env, 600, cwd=str(exe.parent))
+        # Microsoft's DLLs those installers put in place are used over Wine's.
+        overrides = await asyncio.to_thread(_native_redist_dlls, compat / "pfx")
+        for dll in overrides:
+            await _quiet_run([wine, "reg", "add", r"HKCU\Software\Wine\DllOverrides", "/v", dll,
+                              "/d", "native,builtin", "/f"], env, 60)
+        await _quiet_run([str(proton / "files/bin/wineserver"), "-w"], env, 120)
+        marker.write_text("\n".join(overrides))
+        if steps:
+            log.info("%s: first-run installers done (%s)", game["id"], ", ".join(overrides) or "no DLLs")
+
     async def launch(self, game: dict) -> LaunchSpec:
         await self._ensure_ready()
         env = self._env()
         if game.get("platform") == "windows":
             await self._fix_case(game)
+            await self._first_run(game)
             # Aurelia owns the prefix here: its master prefix carries the Steam
             # API emulation that DRM checks need, so leave WINEPREFIX/GAMEID alone.
         app_id = game["extra"]["appId"]
@@ -398,6 +446,101 @@ class SteamProvider(Provider):
             if not await asyncio.to_thread(_steam_running):
                 await asyncio.to_thread(_quiet_client, self.client_root)
         return LaunchSpec(argv=argv, env=env)
+
+
+async def _quiet_run(argv: list[str], env: dict, timeout: float, cwd: str | None = None) -> None:
+    proc = await asyncio.create_subprocess_exec(*argv, env=env, cwd=cwd, stdin=asyncio.subprocess.DEVNULL,
+                                                stdout=asyncio.subprocess.DEVNULL,
+                                                stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        log.warning("%s took too long; stopped", Path(argv[1] if len(argv) > 1 else argv[0]).name)
+
+
+def _vdf_parse(text: str) -> dict:
+    """Valve KeyValues text: quoted (or bare) keys, string values and
+    {} blocks. Comments (//) are skipped."""
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|(//[^\n]*)|([{}])|([^\s{}"]+)', text)
+    stack: list[dict] = [{}]
+    key: str | None = None
+    for quoted, comment, brace, bare in tokens:
+        if comment:
+            continue
+        if brace == "{":
+            block: dict = {}
+            stack[-1][key or ""] = block
+            stack.append(block)
+            key = None
+        elif brace == "}":
+            if len(stack) == 1:
+                raise ValueError("unbalanced }")
+            stack.pop()
+        else:
+            word = quoted if quoted or not bare else bare
+            if key is None:
+                key = word
+            else:
+                stack[-1][key] = word
+                key = None
+    return stack[0]
+
+
+def _ci(tree: object, name: str) -> dict:
+    """A block by name, ignoring case (scripts spell keys freely)."""
+    if isinstance(tree, dict):
+        for key, value in tree.items():
+            if key.lower() == name.lower() and isinstance(value, dict):
+                return value
+    return {}
+
+
+def _run_steps(step: dict, root: Path) -> list[tuple[Path, list[str]]]:
+    """'process N' / 'command N' pairs that point inside the game's folder."""
+    out = []
+    lower = {k.lower(): v for k, v in step.items() if isinstance(v, str)}
+    for n in range(1, 10):
+        process = lower.get(f"process {n}")
+        if not process:
+            break
+        rel = re.sub(r"(?i)^%INSTALLDIR%[\\/]*", "", process).replace("\\", "/")
+        if rel == process.replace("\\", "/"):
+            continue          # outside the game (Steam's own redist folders)
+        exe = _case_path(root, rel)
+        if exe and exe.is_file():
+            out.append((exe, shlex.split(lower.get(f"command {n}", ""))))
+    return out
+
+
+def _case_path(root: Path, rel: str) -> Path | None:
+    path = root
+    for part in [p for p in rel.split("/") if p]:
+        match = next((c for c in path.iterdir() if c.name.lower() == part.lower()), None) \
+            if path.is_dir() else None
+        if match is None:
+            return None
+        path = match
+    return path
+
+
+# Redistributable DLLs Wine also provides, where Microsoft's are better.
+# Not XAudio/XInput: Wine's (FAudio, SDL) are the ones that work.
+_REDIST_DLL = re.compile(r"^(d3dx9_\d+|d3dx10(_\d+)?|d3dx11_\d+|d3dcompiler_(3\d|4[0-3]))\.dll$", re.I)
+
+
+def _native_redist_dlls(pfx: Path) -> list[str]:
+    names = set()
+    for folder in ("system32", "syswow64"):
+        base = pfx / "drive_c/windows" / folder
+        for dll in base.glob("*.dll") if base.is_dir() else []:
+            if not _REDIST_DLL.match(dll.name):
+                continue
+            with dll.open("rb") as fh:
+                head = fh.read(256)
+            if b"Wine builtin DLL" not in head and b"Wine placeholder DLL" not in head:
+                names.add(dll.stem.lower())
+    return sorted(names)
 
 
 def _steam_running() -> bool:
