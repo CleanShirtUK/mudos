@@ -131,7 +131,8 @@ class EpicProvider(Provider):
                     "landscape": images.get("DieselGameBox"),
                     "logo": images.get("DieselGameBoxLogo"),
                 }.items() if v},
-                "extra": {"appName": app, "description": meta.get("description", "")},
+                "extra": {"appName": app, "namespace": meta.get("namespace", ""),
+                          "description": meta.get("description", "")},
             })
         return entries
 

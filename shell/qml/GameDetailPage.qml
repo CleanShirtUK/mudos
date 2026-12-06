@@ -30,6 +30,8 @@ FocusScope {
         } else if (job) {
             items.push({ text: "Cancel " + (job.kind === "uninstall" ? "uninstall" : "download"),
                          subtitle: job.stage, action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
+        } else if (g.unsupported) {
+            // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
             items.push({ text: "Play", action: () => shell.launch(g.id) })
         } else {
@@ -109,6 +111,23 @@ FocusScope {
             maximumLineCount: 4
             elide: Text.ElideRight
             lineHeight: 1.15
+        }
+        Rectangle {   // anti-cheat: cannot run here, or online play blocked
+            visible: !!(page.game.unsupported || page.game.warning)
+            width: parent.width
+            height: unsupportedText.implicitHeight + 40
+            radius: Theme.radius
+            color: page.game.unsupported ? "#33ff5c5c" : "#33ffbf47"
+            border.color: page.game.unsupported ? Theme.bad : Theme.warn
+            Text {
+                id: unsupportedText
+                anchors { fill: parent; margins: 20 }
+                text: page.game.unsupported || page.game.warning || ""
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+            }
         }
         Rectangle {   // files the player still has to supply (ports)
             visible: (page.game.needs || []).length > 0

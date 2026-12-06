@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from . import anticheat
 from .providers.base import Provider, ProviderError
 from .rpc import RpcError
 
@@ -25,6 +26,9 @@ def public_game(game: dict) -> dict:
         "addedAt": game["added_at"],
         "description": game["extra"].get("description", ""),
         "needs": game["extra"].get("missing", []),
+        # Why it can never run here (anti-cheat), or "".
+        "unsupported": game["extra"].get("unsupported", ""),
+        "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
         "source": game["extra"].get("source", ""),
@@ -36,6 +40,7 @@ class Library:
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
         self._refreshing: dict[str, asyncio.Task] = {}
+        self.anticheat = anticheat.AntiCheat(ctx.paths.data / "anticheat.json")
         self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._provider_state: dict[str, dict] = {}
 
@@ -79,6 +84,7 @@ class Library:
             ok, _ = await provider.available()
             if ok and (not provider.needs_account or await provider.account()):
                 entries = await provider.catalogue()
+                anticheat.annotate(provider.id, entries, await self.anticheat.table())
             elif provider.needs_account:
                 entries = []  # signed out: the provider's games leave the library
             else:
@@ -175,6 +181,8 @@ class Library:
     # ---- RPC: games --------------------------------------------------------
     async def rpc_launch(self, game_id: str) -> dict:
         game = self.game(game_id)
+        if game["extra"].get("unsupported"):
+            raise RpcError(game["extra"]["unsupported"], code=412)
         if not game["installed"]:
             raise RpcError(f"{game['title']} is not installed", code=412)
         try:
@@ -194,6 +202,8 @@ class Library:
 
     def rpc_install(self, game_id: str) -> dict:
         game = self.game(game_id)
+        if game["extra"].get("unsupported"):
+            raise RpcError(game["extra"]["unsupported"], code=412)
         provider = self.provider(game["provider"])
 
         async def work(job):
