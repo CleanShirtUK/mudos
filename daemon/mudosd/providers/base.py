@@ -98,6 +98,12 @@ class Provider:
         """The client's own sign-in window, run like a game."""
         raise ProviderError(f"{self.name} has no separate client")
 
+    # ---- links a running game opens -----------------------------------------
+    async def web_url(self, url: str) -> str | None:
+        """For a page this provider owns, a URL that opens it already signed in
+        with the session the console holds (or None: not ours)."""
+        return None
+
     # ---- catalogue ---------------------------------------------------------
     async def catalogue(self) -> list[dict]:
         """Every game this provider offers the player (owned or installed).

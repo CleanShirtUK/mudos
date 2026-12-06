@@ -250,5 +250,6 @@ class GogProvider(Provider):
             raise ProviderError("umu-launcher is needed to run Windows games")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, gid)
         env = await windows.umu_env("gog", gid, prefix)
+        await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
         return LaunchSpec(argv=[*args, "--wine", windows.umu_run(), "--wine-prefix", str(prefix)],
                           env=env)

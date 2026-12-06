@@ -80,7 +80,7 @@ class SteamProvider(Provider):
             config = None
         # Our library location.
         wanted: dict[str, Any] = {"steam_library_path": str(self.library), "umu_enabled": False}
-        # Windows games use the same UMU-Proton build as Epic and GOG, run
+        # Windows games use the same GE-Proton build as Epic and GOG, run
         # through Aurelia's own Proton pipeline (which provides the Steam API
         # emulation DRM checks need).
         if proton := await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games):

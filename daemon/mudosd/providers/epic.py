@@ -7,11 +7,14 @@ for a refresh token kept in its own config directory.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import shutil
 import time
+import urllib.parse
+import urllib.request
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil
@@ -30,6 +33,8 @@ LOGIN_URL = ("https://www.epicgames.com/id/login?redirectUrl="
 CAPTURE = r"epicgames\.com/id/api/redirect"
 CODE = re.compile(r'"authorizationCode"\s*:\s*"([^"]+)"')
 ACCOUNT_TTL = 60.0
+EXCHANGE_API = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/exchange"
+WEB_EXCHANGE = "https://www.epicgames.com/id/exchange?exchangeCode={code}&redirectUrl={url}"
 
 
 class EpicProvider(Provider):
@@ -160,8 +165,47 @@ class EpicProvider(Provider):
         app = game["extra"]["appName"]
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, app)
         env = {**self._env(), **await windows.umu_env("egs", app, prefix)}
+        await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
         return LaunchSpec(argv=[self.exe, "launch", app, "--wine", windows.umu_run(),
                                 "--wine-prefix", str(prefix)], env=env)
+
+    # ---- links a running game opens -----------------------------------------
+    async def web_url(self, url: str) -> str | None:
+        """Epic pages open signed in: games using Epic's account portal (the
+        sign-in Epic's launcher answers on Windows) open epicgames.com/activate
+        with a code; signed in, approving it is one button."""
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if not (host == "epicgames.com" or host.endswith(".epicgames.com")):
+            return None
+        try:
+            code = await self._exchange_code()
+        except Exception as err:  # noqa: BLE001 - fall back to the plain page
+            log.warning("no Epic web session: %s", err)
+            return None
+        return WEB_EXCHANGE.format(code=urllib.parse.quote(code), url=urllib.parse.quote(url, safe=""))
+
+    async def _exchange_code(self) -> str:
+        user = self.ctx.paths.provider_config(self.id) / "user.json"
+        token = json.loads(user.read_text()) if user.exists() else {}
+        if time.time() > _epoch(token.get("expires_at", "")) - 120:
+            await self._run("status", timeout=120)     # legendary refreshes its session
+            token = json.loads(user.read_text())
+
+        def fetch() -> str:
+            req = urllib.request.Request(EXCHANGE_API, headers={
+                "Authorization": f"bearer {token['access_token']}", "User-Agent": "mudos"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.load(resp)["code"]
+        return await asyncio.to_thread(fetch)
+
+
+def _epoch(stamp: str) -> float:
+    """legendary's "2026-12-06T05:00:00.000Z" as a Unix time (0 if unreadable)."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def _last_error(output: str) -> str:

@@ -97,6 +97,7 @@ class Launcher:
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
+        asyncio.create_task(self._watch_links(game["id"]))
         if spec.pointer and spec.pointer_until:
             asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
@@ -110,6 +111,34 @@ class Launcher:
                 self._push()
                 return
             await asyncio.sleep(2)
+
+    async def _watch_links(self, game_id: str) -> None:
+        """Pages the game opens (see providers.windows.prepare_prefix) go to the
+        shell, signed in where a store owns them."""
+        from .providers import windows
+        spool = windows.url_spool(self.ctx.paths.home)
+        for old in spool.glob("*.url") if spool.is_dir() else []:
+            old.unlink(missing_ok=True)          # left over from an earlier game
+        while self.current and self.current["gameId"] == game_id:
+            await asyncio.sleep(1)
+            for item in sorted(spool.glob("*.url")) if spool.is_dir() else []:
+                try:
+                    url = item.read_text().strip()
+                finally:
+                    item.unlink(missing_ok=True)
+                if not re.match(r"https?://", url):
+                    continue
+                log.info("%s opened a page on %s", game_id, url.split("/")[2] if url.count("/") > 2 else url)
+                shown = url
+                for provider in self.ctx.library.providers.values():
+                    try:
+                        if signed := await provider.web_url(url):
+                            shown = signed
+                            break
+                    except Exception as err:  # noqa: BLE001 - show the plain page
+                        log.warning("%s: %s", provider.id, err)
+                self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
+                                                     "title": self.current.get("title", "") if self.current else ""})
 
     def _write_game_file(self, unit: str | None, env: dict[str, str]) -> None:
         path = self.ctx.paths.game_file

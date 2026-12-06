@@ -52,6 +52,15 @@ Window {
         Gamescope.gameInFront = false
         closeGuide(true)
     }
+    // The running game opened a web page: show it over the game (which keeps
+    // running, e.g. waiting for a sign-in to be approved); B goes back.
+    function showGameLink(params) {
+        closeGuide(true)
+        Gamescope.gameInFront = false
+        Gamepad.passthrough = false
+        if (autoPointer) { autoPointer = false; Gamepad.mouseMode = false }
+        push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url, gameTitle: params.title })
+    }
     function quitGame() {
         closeGuide(false)
         Backend.call("library.quit", {})
@@ -144,6 +153,7 @@ Window {
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
             if (method === "game.failed") home.toast(params.error, "bad")
+            if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install")
                 home.toast(params.title + " is ready to play", "good")
             else if (method === "job.changed" && params.state === "failed")

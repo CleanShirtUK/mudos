@@ -2,8 +2,13 @@
 
 One prefix per game under ``~/Games/prefixes/<provider>-<key>``. umu identifies
 the game through its database (store + store id → UMU id) so protonfixes apply;
-unknown games run with ``umu-default``. umu downloads UMU-Proton itself the
-first time it is needed.
+unknown games run with ``umu-default``.
+
+The Proton used is GE-Proton, not umu's default UMU-Proton: Valve's build
+replaces any video it cannot transcode (cutscenes, intros) with a test
+pattern, a step done by Steam's own servers that games from other stores
+never get. GE-Proton plays them with its own codecs and carries the same
+fixes otherwise. umu downloads it the first time it is needed.
 """
 
 from __future__ import annotations
@@ -28,23 +33,33 @@ def umu_run() -> str:
     return shutil.which("umu-run") or ""
 
 
+PROTON = "GE-Proton"   # umu's name for "the newest GE-Proton"
+
+
 def proton_dir(home: Path) -> Path | None:
-    """The newest UMU-Proton umu has downloaded (shared by every store)."""
+    """The newest GE-Proton umu has downloaded (shared by every store)."""
     tools = home / ".local/share/Steam/compatibilitytools.d"
-    found = sorted(tools.glob("UMU-Proton-*"), key=lambda p: p.stat().st_mtime) if tools.is_dir() else []
+    found = sorted(tools.glob("GE-Proton*"), key=lambda p: p.stat().st_mtime) if tools.is_dir() else []
     return found[-1] if found else None
 
 
+def proton_path(home: Path) -> str:
+    """PROTONPATH for umu: the installed GE-Proton, so a launch never waits on
+    a release check; umu's keyword (download it) only if there is none yet."""
+    found = proton_dir(home)
+    return str(found) if found else PROTON
+
+
 async def ensure_proton(home: Path, games_root: Path) -> Path | None:
-    """Make umu fetch UMU-Proton and its runtime if it never has (first boot)."""
+    """Make umu fetch GE-Proton and its runtime if it never has (first boot)."""
     if (found := proton_dir(home)) or not umu_run():
         return found
-    log.info("bootstrapping UMU-Proton")
+    log.info("bootstrapping GE-Proton")
     prefix = prefix_for(games_root, "umu", "bootstrap")
     proc = await asyncio.create_subprocess_exec(
         umu_run(), "wineboot", "-u",
         env={**os.environ, "WINEPREFIX": str(prefix), "GAMEID": "umu-default",
-             "PROTON_VERB": "run"},
+             "PROTONPATH": PROTON, "PROTON_VERB": "run"},
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
         await asyncio.wait_for(proc.wait(), 1800)
@@ -66,6 +81,7 @@ async def umu_env(store: str, codename: str, prefix: Path) -> dict[str, str]:
         "WINEPREFIX": str(prefix),
         "GAMEID": await umu_id(store, codename),
         "STORE": store,
+        "PROTONPATH": proton_path(Path.home()),
         # Keep Proton's own logs out of the journal unless asked for.
         "PROTON_LOG": "0",
     }
@@ -109,3 +125,54 @@ def parse_progress(line: str) -> dict:
     if m := _SPEED.search(line):
         return {"rate": float(m.group(1)) * 1024 * 1024}
     return {}
+
+
+# ---- links a game opens ------------------------------------------------------
+# A Windows game that opens a web page (Epic's account portal sign-in, a store
+# page, a "link your account" prompt) asks Wine's browser, and there is none
+# on the console. Every prefix gets a handler instead that drops the URL in a
+# spool directory; the launcher shows it on the console while the game runs,
+# signed in where a store we hold a session for owns the page.
+def url_spool(home: Path) -> Path:
+    return home / ".cache/mudos/open-url"
+
+
+def _url_handler(home: Path) -> Path:
+    path = home / ".local/share/mudos/open-url"
+    spool = url_spool(home)
+    script = ("#!/bin/sh\n"
+              "# A Windows game opened a link: hand it to the console (mudosd).\n"
+              f'd="{spool}"\n'
+              'mkdir -p "$d" && printf "%s\\n" "$1" > "$d/.$$" && mv "$d/.$$" "$d/$(date +%s%N).url"\n')
+    if not path.exists() or path.read_text() != script:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(script)
+        path.chmod(0o755)
+    return path
+
+
+async def prepare_prefix(home: Path, prefix: Path, env: dict[str, str]) -> None:
+    """Point the prefix's browser at the console's link handler, once.
+
+    Done through umu's own regedit before the first launch (that also creates
+    the prefix), since wineserver rewrites the registry files on exit."""
+    marker = prefix / ".mudos-links"
+    if marker.exists() or not umu_run():
+        return
+    handler = _url_handler(home)
+    reg = prefix / "mudos-links.reg"
+    reg.write_text("REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\Wine\\WineBrowser]\n"
+                   f'"Browsers"="{handler}"\n')
+    proc = await asyncio.create_subprocess_exec(
+        umu_run(), "regedit", "Z:" + str(reg).replace("/", "\\"),
+        env={**os.environ, **env, "WINEPREFIX": str(prefix), "PROTON_VERB": "run"},
+        cwd=str(prefix), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), 900)
+    except asyncio.TimeoutError:
+        proc.kill()
+    user_reg = prefix / "pfx/user.reg" if (prefix / "pfx").is_dir() else prefix / "user.reg"
+    if user_reg.exists() and str(handler) in user_reg.read_text(errors="replace"):
+        marker.touch()
+    else:
+        log.warning("could not set the link handler in %s", prefix)
