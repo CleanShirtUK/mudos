@@ -109,7 +109,7 @@ FocusScope {
         }
     }
 
-    // Empty console: point the player at the Collection.
+    // Empty console: point the player at Available.
     Column {
         visible: games.count === 0
         anchors.centerIn: parent
@@ -126,7 +126,7 @@ FocusScope {
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Sign in to your stores, then install what you own from the Collection."
+            text: "Sign in to your stores, then install what you own from Available."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -135,7 +135,7 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: !tab.current ? [{ button: "a", text: "Open the Collection" }]
+        hints: !tab.current ? [{ button: "a", text: "Open Available" }]
              : tab.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" },
                                      { button: "x", text: "Details" }]
              : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]

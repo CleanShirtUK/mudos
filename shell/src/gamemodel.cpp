@@ -120,6 +120,11 @@ void GameModel::reindex() {
 
 // ---------------------------------------------------------------------------
 
+// Groupings where a group of one says nothing: those games go to "other".
+static bool foldsSingles(const QString &by) {
+    return by == QLatin1String("series") || by == QLatin1String("developer");
+}
+
 GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
     setSourceModel(Backend::instance()->games());
     setDynamicSortFilter(true);
@@ -135,6 +140,10 @@ GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
     connect(this, &QAbstractItemModel::modelReset, this, bump);
     connect(this, &QAbstractItemModel::layoutChanged, this, bump);
     connect(this, &QAbstractItemModel::dataChanged, this, bump);
+    // "Other" depends on which series/developers have a single game.
+    connect(Backend::instance()->games(), &GameModel::revisionChanged, this, [this] {
+        if (m_groupKey == QLatin1String("other") && foldsSingles(m_groupBy)) refilter();
+    });
 }
 
 void GameFilter::setProvider(const QString &p) { if (p != m_provider) { m_provider = p; refilter(); } }
@@ -147,6 +156,83 @@ void GameFilter::setSort(const QString &v) { if (v != m_sort) { m_sort = v; inva
 void GameFilter::setFavouritesOnly(bool v) { if (v != m_favouritesOnly) { m_favouritesOnly = v; refilter(); } }
 void GameFilter::setHiddenOnly(bool v) { if (v != m_hiddenOnly) { m_hiddenOnly = v; refilter(); } }
 void GameFilter::setGenre(const QString &v) { if (v != m_genre) { m_genre = v; refilter(); } }
+void GameFilter::setGroupBy(const QString &v) { if (v != m_groupBy) { m_groupBy = v; refilter(); } }
+void GameFilter::setGroupKey(const QString &v) { if (v != m_groupKey) { m_groupKey = v; refilter(); } }
+
+
+QStringList GameFilter::groupKeys(const QVariantMap &g, const QString &by) {
+    if (by == QLatin1String("source")) {
+        const QString kind = g.value("kind").toString();   // ports: by kind
+        return {g.value("provider").toString() + (kind.isEmpty() ? QString() : QLatin1Char(':') + kind)};
+    }
+    if (by == QLatin1String("platform")) {
+        // Store games and ports are all simply "PC".
+        const QString p = g.value("platform").toString();
+        const bool pc = p.isEmpty() || p == QLatin1String("windows") || p == QLatin1String("linux")
+                        || p == QLatin1String("mac") || g.value("provider").toString() == QLatin1String("ports");
+        return {pc ? QStringLiteral("pc") : p};
+    }
+    if (by == QLatin1String("genre")) return g.value("genres").toStringList();
+    if (by == QLatin1String("players")) return g.value("modes").toStringList();
+    if (by == QLatin1String("decade")) {
+        const int year = g.value("year").toInt();
+        return year > 0 ? QStringList{QString::number(year / 10 * 10) + QLatin1Char('s')} : QStringList{};
+    }
+    const QString v = g.value(by).toString().trimmed();   // series, developer
+    return v.isEmpty() ? QStringList{} : QStringList{v};
+}
+
+void GameFilter::updateSmall() {
+    m_small.clear();
+    if (m_groupKey != QLatin1String("other") || !foldsSingles(m_groupBy)) return;
+    for (const auto &group : groups(m_groupBy)) {
+        const auto m = group.toMap();
+        if (m.value("small").toBool()) m_small.insert(m.value("key").toString());
+    }
+}
+
+QVariantList GameFilter::groups(const QString &by) const {
+    QHash<QString, int> counts;
+    int none = 0;
+    auto *src = sourceModel();
+    for (int r = 0; r < src->rowCount(); ++r) {
+        const auto g = src->index(r, 0).data(GameModel::GameRole).toMap();
+        if (!accepts(g, false, true)) continue;
+        const QStringList keys = groupKeys(g, by);
+        if (keys.isEmpty()) ++none;
+        for (const auto &k : keys) ++counts[k];
+    }
+    QStringList keys = counts.keys();
+    // Single-game series and developers make a row each only while there are
+    // few of them; in a big catalogue they go together under "other".
+    const bool fold = foldsSingles(by) && keys.size() > 15;
+    QVariantList out;
+    QStringList small;
+    if (fold) {
+        for (const auto &k : keys) if (counts[k] < 2) { small.append(k); none += 1; }
+        keys.removeIf([&](const QString &k) { return counts[k] < 2; });
+    }
+    if (by == QLatin1String("decade")) {
+        std::sort(keys.begin(), keys.end(), std::greater<QString>());   // newest first
+    } else if (by == QLatin1String("players")) {
+        static const QStringList order = {"Single player", "Multiplayer", "Co-op", "Split screen",
+                                          "Online (MMO)", "Battle royale"};
+        std::sort(keys.begin(), keys.end(), [&](const QString &a, const QString &b) {
+            const int ia = order.indexOf(a), ib = order.indexOf(b);
+            return (ia < 0 ? 99 : ia) != (ib < 0 ? 99 : ib) ? (ia < 0 ? 99 : ia) < (ib < 0 ? 99 : ib) : a < b;
+        });
+    } else if (fold) {
+        std::sort(keys.begin(), keys.end(), [](const QString &a, const QString &b) {
+            return QString::localeAwareCompare(a, b) < 0; });   // many groups: A to Z
+    } else {
+        std::sort(keys.begin(), keys.end(), [&](const QString &a, const QString &b) {
+            return counts[a] != counts[b] ? counts[a] > counts[b] : QString::localeAwareCompare(a, b) < 0; });
+    }
+    for (const auto &k : keys) out.append(QVariantMap{{"key", k}, {"count", counts[k]}});
+    for (const auto &k : small) out.append(QVariantMap{{"key", k}, {"count", counts[k]}, {"small", true}});
+    if (none) out.append(QVariantMap{{"key", QStringLiteral("other")}, {"count", none}});
+    return out;
+}
 
 // Case- and accent-free, so "pokemon" finds "Pokémon".
 static QString folded(const QString &text) {
@@ -170,6 +256,7 @@ QString GameFilter::letterOf(const QString &title) {
 }
 
 void GameFilter::refilter() {
+    updateSmall();
     beginFilterChange();
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
     emit changed();
@@ -186,7 +273,7 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
     return accepts(idx.data(GameModel::GameRole).toMap(), false);
 }
 
-bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre) const {
+bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre, bool ignoreGroup) const {
     if (!m_provider.isEmpty() && g.value("provider").toString() != m_provider) return false;
     if (!m_platform.isEmpty() && g.value("platform").toString() != m_platform) return false;
     if (!m_kind.isEmpty() && g.value("kind").toString() != m_kind) return false;
@@ -198,6 +285,14 @@ bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre) const {
     if (m_playedOnly && g.value("lastPlayed").toDouble() <= 0) return false;
     if (m_favouritesOnly && !g.value("favourite").toBool()) return false;
     if (!ignoreGenre && !m_genre.isEmpty() && !g.value("genres").toStringList().contains(m_genre)) return false;
+    if (!ignoreGroup && !m_groupBy.isEmpty() && !m_groupKey.isEmpty()) {
+        const QStringList keys = groupKeys(g, m_groupBy);
+        if (m_groupKey == QLatin1String("other")) {
+            if (!keys.isEmpty() && !(keys.size() == 1 && m_small.contains(keys.first()))) return false;
+        } else if (!keys.contains(m_groupKey)) {
+            return false;
+        }
+    }
     if (!m_words.isEmpty()) {
         const QString title = folded(g.value("title").toString());
         for (const auto &w : m_words)

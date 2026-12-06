@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QJsonArray>
 #include <QQmlEngine>
+#include <QSet>
 #include <QSortFilterProxyModel>
 
 // Every game across providers, kept in sync by daemon notifications.
@@ -65,6 +66,11 @@ class GameFilter : public QSortFilterProxyModel {
     // Hidden games are left out, unless this asks for only them.
     Q_PROPERTY(bool hiddenOnly MEMBER m_hiddenOnly WRITE setHiddenOnly NOTIFY changed)
     Q_PROPERTY(QString genre MEMBER m_genre WRITE setGenre NOTIFY changed)
+    // Grouped browsing: "source" | "platform" | "genre" | "series" | "players"
+    // | "developer" | "decade"; with groupKey, only that group's games
+    // ("other": those in none of the listed groups, see groups()).
+    Q_PROPERTY(QString groupBy MEMBER m_groupBy WRITE setGroupBy NOTIFY changed)
+    Q_PROPERTY(QString groupKey MEMBER m_groupKey WRITE setGroupKey NOTIFY changed)
     // Words that must all appear in the title (case and accents ignored).
     Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
@@ -87,7 +93,16 @@ public:
     void setHiddenOnly(bool v);
     void setGenre(const QString &v);
     void setSearch(const QString &v);
+    void setGroupBy(const QString &v);
+    void setGroupKey(const QString &v);
     Q_INVOKABLE QVariantMap get(int row) const;
+    // The groups this view's games fall into, ignoring groupKey:
+    // [{key, count}] in browsing order, then {key: "other", count} for games
+    // in none (with many groups, series and developers with a single game
+    // count as none: those are listed last with small: true).
+    Q_INVOKABLE QVariantList groups(const QString &by) const;
+    // A game's keys for a grouping (several for genres and players).
+    static QStringList groupKeys(const QVariantMap &game, const QString &by);
     // Genres of the games this view would show with any genre, most common first.
     Q_INVOKABLE QStringList genres() const;
     // Jumping through a long, title-sorted list: each first letter ("#" for
@@ -119,6 +134,10 @@ private:
     QString m_genre;
     QString m_search;
     QStringList m_words;
-    bool accepts(const QVariantMap &game, bool ignoreGenre) const;
+    QString m_groupBy;
+    QString m_groupKey;
+    QSet<QString> m_small;   // keys folded into "other" for the current groupBy
+    void updateSmall();
+    bool accepts(const QVariantMap &game, bool ignoreGenre, bool ignoreGroup = false) const;
     int m_revision = 0;
 };

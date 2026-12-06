@@ -35,6 +35,14 @@ class Titles(unittest.TestCase):
         self.assertEqual((d["year"], d["developer"], d["publisher"], d["rating"]), (2000, "Dev", "Pub", 82))
         self.assertIn("t_cover_big_2x/abc.jpg", d["art"]["cover"])
         self.assertIn("t_1080p/w1.jpg", d["art"]["hero"])
+        self.assertEqual((d["series"], d["modes"]), ("", []))
+
+    def test_series_and_modes(self):
+        row = {"id": 8, "franchises": [{"name": "Mario"}], "collections": [{"name": "Super Mario"}],
+               "game_modes": [{"name": "Single player"}, {"name": "Co-operative"}]}
+        d = metadata.igdb_data(row)
+        self.assertEqual((d["series"], d["modes"]), ("Mario", ["Single player", "Co-op"]))
+        self.assertEqual(metadata.igdb_data({"id": 9, "franchise": {"name": "Zelda"}})["series"], "Zelda")
 
 
 class Merge(unittest.TestCase):

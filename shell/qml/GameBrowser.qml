@@ -5,7 +5,7 @@ import Mudos
 
 // A grid of games that stays usable at thousands of entries: chips for the
 // source (LT/RT), Y to search, Menu for sort / show / genre, View to jump by
-// letter. The Library tab shows what is installed; each Collection shelf's
+// letter. The Library tab shows what is installed; each Available shelf's
 // "See all" shows what can be installed.
 FocusScope {
     id: browser
@@ -15,8 +15,24 @@ FocusScope {
     property string provider: ""          // fixed scope when there are no chips
     property string platform: ""
     property string kind: ""               // ports: recomp | port | game
-    property bool collectionMode: false    // games you can install, not installed ones
+    property bool availableMode: false    // games you can install, not installed ones
     property string settingsKey: "library"
+    // One row of a grouped view, shown in full (BrowsePage from "See all").
+    property string fixedGroupBy: ""
+    property string fixedGroupKey: ""
+    // Grid, or rows by a grouping (Format.groupings). Grouped, the chip bar
+    // lists the groupings instead of sources, and LT/RT moves between them.
+    property string view: "grid"
+    property string groupBy: "platform"
+    readonly property bool grouped: view === "groups" && !fixedGroupBy
+    readonly property var groupChips: Format.groupings.map(g => ({ name: g.text, groupBy: g.value }))
+    readonly property var shownChips: grouped ? groupChips : chips
+    readonly property int shownChip: grouped ? Math.max(0, Format.groupings.findIndex(g => g.value === groupBy)) : chip
+    function moveShown(step) {
+        if (grouped) groupBy = groupChips[(shownChip + step + groupChips.length) % groupChips.length].groupBy
+        else moveChip(step)
+    }
+    readonly property Item active: grouped ? shelves : grid
     property real topInset: 150
 
     // The chosen chip by key, so it survives chips coming and going.
@@ -34,6 +50,8 @@ FocusScope {
         property alias chipKey: browser.chipKey
         property alias show: browser.show
         property alias sort: browser.sort
+        property alias view: browser.view
+        property alias groupBy: browser.groupBy
     }
 
     readonly property var sorts: [
@@ -42,20 +60,26 @@ FocusScope {
         { value: "size", text: "Size" }, { value: "year", text: "Release year" },
         { value: "rating", text: "Rating" }]
     readonly property var shows: [
-        { value: "all", text: collectionMode ? "Everything you can install" : "Everything installed" },
+        { value: "all", text: availableMode ? "Everything you can install" : "Everything installed" },
         { value: "favourites", text: "Favourites" }, { value: "hidden", text: "Hidden games" }]
     // Settings saved by older versions may name a view that no longer exists.
-    Component.onCompleted: if (!shows.some(x => x.value === show)) show = "all"
+    Component.onCompleted: {
+        if (!shows.some(x => x.value === show)) show = "all"
+        if (!Format.groupings.some(x => x.value === groupBy)) groupBy = "platform"
+    }
+    readonly property var views: [{ value: "grid", text: "Grid" }, { value: "groups", text: "Grouped" }]
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
 
     GameFilter {
         id: games
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
-        provider: browser.chips.length ? (browser.chips[browser.chip] || {}).id || "" : browser.provider
-        platform: browser.chips.length ? (browser.chips[browser.chip] || {}).platform || "" : browser.platform
-        kind: browser.chips.length ? (browser.chips[browser.chip] || {}).kind || "" : browser.kind
-        installedOnly: !browser.collectionMode
-        notInstalledOnly: browser.collectionMode
+        provider: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).id || "" : browser.provider
+        platform: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).platform || "" : browser.platform
+        kind: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).kind || "" : browser.kind
+        groupBy: browser.fixedGroupBy
+        groupKey: browser.fixedGroupKey
+        installedOnly: !browser.availableMode
+        notInstalledOnly: browser.availableMode
         favouritesOnly: browser.show === "favourites"
         hiddenOnly: browser.show === "hidden"
         genre: browser.genre
@@ -64,11 +88,19 @@ FocusScope {
 
     function openOptions() {
         const genres = games.genres()
-        const rows = [
+        const rows = []
+        if (!fixedGroupBy) {
+            rows.push({ label: "View", value: label(views, view), current: view, choices: views,
+                        pick: (v) => browser.view = v })
+            rows.push({ label: "Group by", value: Format.groupingName(groupBy), current: groupBy,
+                        choices: Format.groupings.map(g => ({ value: g.value, text: g.text, detail: g.detail })),
+                        pick: (v) => { browser.groupBy = v; browser.view = "groups" } })
+        }
+        rows.push(
             { label: "Sort by", value: label(sorts, sort), current: sort, choices: sorts,
               pick: (v) => browser.sort = v },
             { label: "Show", value: label(shows, show), current: show, choices: shows,
-              pick: (v) => browser.show = v }]
+              pick: (v) => browser.show = v })
         if (genres.length || genre)
             rows.push({ label: "Genre", value: genre || "Any", current: genre,
                         choices: [{ value: "", text: "Any" }].concat(genres.map(g => ({ value: g, text: g }))),
@@ -89,17 +121,17 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt && chips.length > 1) { moveChip(-1); event.accepted = true }
-        else if (event.key === Buttons.rt && chips.length > 1) { moveChip(1); event.accepted = true }
+        if (event.key === Buttons.lt && shownChips.length > 1) { moveShown(-1); event.accepted = true }
+        else if (event.key === Buttons.rt && shownChips.length > 1) { moveShown(1); event.accepted = true }
         else if (event.key === Buttons.y) { openSearch(); event.accepted = true }
         else if (event.key === Buttons.start) { openOptions(); event.accepted = true }
-        else if (event.key === Buttons.select) { openLetters(); event.accepted = true }
+        else if (event.key === Buttons.select && !grouped) { openLetters(); event.accepted = true }
     }
 
     // ---- source chips -------------------------------------------------------
     Item {
         id: chipBar
-        visible: browser.chips.length > 0
+        visible: browser.shownChips.length > 0
         anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32
                   top: parent.top; topMargin: browser.topInset }
         height: 52
@@ -120,8 +152,8 @@ FocusScope {
                 maskSpreadAtMin: 1.0
             }
             interactive: false
-            model: browser.chips
-            currentIndex: browser.chip
+            model: browser.shownChips
+            currentIndex: browser.shownChip
             // The chosen chip stays clear of the faded ends (12% each side),
             // scrolled there explicitly: a range without a highlight item
             // left it under the fade.
@@ -142,7 +174,7 @@ FocusScope {
             delegate: Rectangle {
                 required property var modelData
                 required property int index
-                readonly property bool on: index === browser.chip
+                readonly property bool on: index === browser.shownChip
                 height: 52
                 width: chipText.implicitWidth + 44
                 radius: Theme.pill(height)
@@ -185,7 +217,8 @@ FocusScope {
     Text {
         id: countLabel
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: browser.topInset + 12 }
-        text: games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
+        text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
+              + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden" : games.count === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
@@ -215,9 +248,30 @@ FocusScope {
         elide: Text.ElideRight
     }
 
+    GroupedShelves {
+        id: shelves
+        visible: browser.grouped
+        focus: browser.grouped
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                  top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
+                  topMargin: 20 }
+        topInset: 0
+        shell: browser.shell
+        provider: browser.provider
+        platform: browser.platform
+        kind: browser.kind
+        availableMode: browser.availableMode
+        groupBy: browser.groupBy
+        show: browser.show
+        sort: browser.sort
+        search: browser.search
+        genre: browser.genre
+    }
+
     GridView {
         id: grid
-        focus: true
+        visible: !browser.grouped
+        focus: !browser.grouped
         anchors { left: parent.left; right: parent.right; top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
                   bottom: parent.bottom; topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
@@ -251,10 +305,10 @@ FocusScope {
             const g = games.get(currentIndex)
             if (!g.id) return
             if (Buttons.is(event, Buttons.a)) {
-                if (!browser.collectionMode) browser.shell.launch(g.id)
+                if (!browser.availableMode) browser.shell.launch(g.id)
                 else browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
                 event.accepted = true
-            } else if (event.key === Buttons.x && browser.collectionMode) {
+            } else if (event.key === Buttons.x && browser.availableMode) {
                 if (g.blocked) browser.shell.toast(g.blocked, "warn")
                 else if (!g.installed && !g.unsupported) browser.shell.install(g.id)
                 event.accepted = true
@@ -266,7 +320,7 @@ FocusScope {
     }
 
     Text {
-        visible: games.count === 0
+        visible: games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
         anchors.centerIn: parent
         width: parent.width - 2 * Theme.margin
         horizontalAlignment: Text.AlignHCenter
@@ -274,8 +328,8 @@ FocusScope {
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
             : browser.show === "favourites" ? "No favourites here yet. Add one from a game's page."
             : browser.show === "hidden" ? "No hidden games here."
-            : browser.collectionMode ? "Everything from here is installed."
-            : "Nothing installed yet. Install games you own from the Collection."
+            : browser.availableMode ? "Everything from here is installed."
+            : "Nothing installed yet. Install games you own from Available."
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textBody
@@ -293,21 +347,24 @@ FocusScope {
         visible: !keyboard.visible
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
         // X is a game's second action everywhere (Details here, Install in
-        // the Collection); only what applies to the focused game is shown.
-        hints: {
-            const n = games.count, jobs = Backend.jobs
-            const g = n && grid.currentIndex >= 0 ? games.get(grid.currentIndex) : null
-            const h = []
-            if (g && g.id) {
-                h.push({ button: "a", text: browser.collectionMode ? "Details" : "Play" })
-                if (!browser.collectionMode) h.push({ button: "x", text: "Details" })
-                else if (!g.blocked && !g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
-                    h.push({ button: "x", text: "Install" })
-            }
-            h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })
-            if (n > 1) h.push({ button: "select", text: "Jump to letter" })
-            return h
+        // Available); only what applies to the focused game is shown.
+        hints: browser.grouped
+            ? shelves.hints.concat([{ button: "start", text: "Options" }])
+            : browser.gridHints
+    }
+    readonly property var gridHints: {
+        const n = games.count, jobs = Backend.jobs
+        const g = n && grid.currentIndex >= 0 ? games.get(grid.currentIndex) : null
+        const h = []
+        if (g && g.id) {
+            h.push({ button: "a", text: browser.availableMode ? "Details" : "Play" })
+            if (!browser.availableMode) h.push({ button: "x", text: "Details" })
+            else if (!g.blocked && !g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
+                h.push({ button: "x", text: "Install" })
         }
+        h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })
+        if (n > 1) h.push({ button: "select", text: "Jump to letter" })
+        return h
     }
 
     LetterJump {
@@ -342,7 +399,7 @@ FocusScope {
         id: keyboard
         visible: false
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 }
-        function done() { visible = false; grid.currentIndex = 0; grid.forceActiveFocus() }
+        function done() { visible = false; grid.currentIndex = 0; browser.active.forceActiveFocus() }
         onTyped: (text) => browser.search = browser.search + text
         onBackspace: browser.search = browser.search.slice(0, -1)
         onEnter: done()
@@ -352,6 +409,6 @@ FocusScope {
     OptionsSheet {
         id: options
         anchors.fill: parent
-        returnFocus: grid
+        returnFocus: browser.active
     }
 }

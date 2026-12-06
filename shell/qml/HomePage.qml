@@ -7,7 +7,7 @@ FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Collection", "Tools", "System"]
+    readonly property var tabs: ["Home", "Library", "Available", "Tools", "System"]
 
     function showTab(i) {
         tab = (i + tabs.length) % tabs.length
@@ -72,7 +72,7 @@ FocusScope {
         currentIndex: page.tab
         HomeTab { shell: page.shell }
         LibraryTab { shell: page.shell }
-        CollectionTab { shell: page.shell }
+        AvailableTab { shell: page.shell }
         ToolsTab { shell: page.shell }
         SystemTab { shell: page.shell }
     }

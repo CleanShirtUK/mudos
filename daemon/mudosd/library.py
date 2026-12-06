@@ -20,8 +20,10 @@ def merged_info(game: dict) -> dict:
     """What is known about a game: the store's own facts first, then IGDB's."""
     own = game["extra"].get("info") or {}
     meta = game.get("meta") or {}
-    info = {k: own.get(k) or meta.get(k) for k in ("genres", "year", "developer", "publisher", "rating")}
+    info = {k: own.get(k) or meta.get(k)
+            for k in ("genres", "year", "developer", "publisher", "rating", "series", "modes")}
     info["genres"] = list(info["genres"] or [])
+    info["modes"] = list(info["modes"] or [])
     own_text = (game["extra"].get("description") or "").strip()
     # Some stores' "description" is only the title again: that says nothing.
     if len(own_text) < 40 or own_text.casefold() == game["title"].casefold():
@@ -59,6 +61,7 @@ def public_game(game: dict) -> dict:
         "genres": info["genres"], "year": info["year"] or 0,
         "developer": info["developer"] or "", "publisher": info["publisher"] or "",
         "rating": info["rating"] or 0,
+        "series": info["series"] or "", "modes": info["modes"],
         "favourite": bool(user.get("favourite")), "hidden": bool(user.get("hidden")),
         "customArt": sorted(k for k, v in (user.get("art") or {}).items() if v),
         "needs": game["extra"].get("missing", []),
@@ -76,7 +79,7 @@ def public_game(game: dict) -> dict:
         # (emulation: the system, e.g. "Game Boy Color").
         "source": game["extra"].get("source", ""),
         # Not a game: a tool the console uses (Lossless Scaling, for frame
-        # generation). Kept out of the Library and Collection.
+        # generation). Kept out of Library and Available.
         "tool": game["id"] in TOOLS,
     }
 

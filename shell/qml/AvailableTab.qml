@@ -23,6 +23,15 @@ FocusScope {
         return list
     }
 
+    // Start: everything to install at once, in rows by platform, genre, series...
+    Keys.onPressed: (event) => {
+        if (event.key === Buttons.start) {
+            tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
+                shell: tab.shell, title: "Everything available", settingsKey: "available-all", view: "groups" })
+            event.accepted = true
+        }
+    }
+
     ListView {
         id: shelves
         focus: true
@@ -163,7 +172,7 @@ FocusScope {
                         else tab.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
-                        tab.shell.push(Qt.resolvedUrl("CollectionBrowsePage.qml"), {
+                        tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                             shell: tab.shell,
                             title: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name,
                             provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "", kind: shelf.kind })
@@ -182,11 +191,12 @@ FocusScope {
             if (g && g.id) {
                 const list = [{ button: "a", text: "Open" }]
                 if (!g.blocked && !tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
-                list.push({ button: "y", text: "See all" })
+                list.push({ button: "y", text: "See all" }, { button: "start", text: "Browse by…" })
                 return list
             }
-            if (sh && sh.signedOut && sh.provider.available) return [{ button: "a", text: "Sign in" }]
-            return []
+            if (sh && sh.signedOut && sh.provider.available)
+                return [{ button: "a", text: "Sign in" }, { button: "start", text: "Browse by…" }]
+            return [{ button: "start", text: "Browse by…" }]
         }
     }
 }

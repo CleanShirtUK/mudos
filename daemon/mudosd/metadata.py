@@ -233,13 +233,19 @@ class Igdb:
         out: dict[int, dict] = {}
         fields = ("name,summary,first_release_date,genres.name,total_rating,cover.image_id,"
                   "artworks.image_id,screenshots.image_id,involved_companies.developer,"
-                  "involved_companies.publisher,involved_companies.company.name")
+                  "involved_companies.publisher,involved_companies.company.name,"
+                  "franchise.name,franchises.name,collections.name,game_modes.name")
         for i in range(0, len(ids), 400):
             chunk = ",".join(map(str, ids[i:i + 400]))
             for row in self.query("games", f"fields {fields}; where id = ({chunk}); limit 500;"):
                 out[int(row["id"])] = row
         return out
 
+
+# IGDB's game modes, as the console names them.
+MODES = {"Single player": "Single player", "Multiplayer": "Multiplayer", "Co-operative": "Co-op",
+         "Split screen": "Split screen", "Massively Multiplayer Online (MMO)": "Online (MMO)",
+         "Battle Royale": "Battle royale"}
 
 def igdb_data(row: dict) -> dict:
     companies = row.get("involved_companies") or []
@@ -252,8 +258,13 @@ def igdb_data(row: dict) -> dict:
     wide = (row.get("artworks") or []) + (row.get("screenshots") or [])
     if wide and wide[0].get("image_id"):
         art["hero"] = IGDB_IMAGE.format(size="t_1080p", id=wide[0]["image_id"])
+    names = lambda key: [x["name"] for x in row.get(key) or [] if isinstance(x, dict) and x.get("name")]  # noqa: E731
+    # Series: IGDB's main franchise, else its first franchise or collection.
+    main = row.get("franchise")
+    series = (main.get("name") if isinstance(main, dict) else "") or next(iter(names("franchises") + names("collections")), "")
     return {"igdbId": row["id"], "summary": row.get("summary", ""),
             "genres": [g["name"] for g in row.get("genres") or [] if isinstance(g, dict)][:6],
+            "series": series, "modes": [MODES.get(m, m) for m in names("game_modes")],
             "year": time.gmtime(released).tm_year if released else 0,
             "developer": pick("developer"), "publisher": pick("publisher"),
             "rating": round(row.get("total_rating") or 0), "art": art}
@@ -421,7 +432,10 @@ class Metadata:
     def _needs_igdb(game: dict) -> bool:
         fetched = game.get("meta_fetched") or 0
         meta = game.get("meta") or {}
-        return not fetched or (not meta.get("igdbId") and time.time() - fetched > RETRY_MISS)
+        if not fetched or (not meta.get("igdbId") and time.time() - fetched > RETRY_MISS):
+            return True
+        # Matched before series and player modes were asked for: fetch the facts again.
+        return bool(meta.get("igdbId")) and "modes" not in meta
 
     async def _run(self) -> None:
         try:
@@ -499,7 +513,7 @@ class Metadata:
             if not self._needs_igdb(game):
                 continue
             own = game["extra"].get("info") or {}
-            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or 0
+            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (game.get("meta") or {}).get("igdbId") or 0
             if not gid and igdb and game["provider"] != "ports":
                 gid = igdb.search(game["title"], IGDB_PLATFORMS.get(game["platform"], ()))
             if gid:
@@ -507,10 +521,20 @@ class Metadata:
         details = igdb.details(sorted(set(ids.values()))) if igdb and ids else {}
         out: dict[str, dict] = {}
         for game in batch:
+            old = game.get("meta") or {}
             if self._needs_igdb(game):
                 data: dict = {"art": {}}
                 if (gid := ids.get(game["id"])) and gid in details:
                     data = igdb_data(details[gid])
+                elif old.get("igdbId"):   # a top-up that failed: keep what was known
+                    data = {k: v for k, v in old.items()}
+                    data.setdefault("modes", [])
+                if "sgdbArt" in old:      # SteamGridDB already done: keep it
+                    data["sgdbArt"] = old["sgdbArt"]
+                    if old.get("sgdbId"):
+                        data["sgdbId"] = old["sgdbId"]
+                    out[game["id"]] = data
+                    continue
             else:   # IGDB already done: keep it, add SteamGridDB
                 data = {k: v for k, v in (game.get("meta") or {}).items() if k not in ("sgdbArt", "sgdbId")}
                 data.setdefault("art", {})

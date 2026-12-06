@@ -26,7 +26,7 @@ Window {
         return null
     }
     function toast(text, kind) { toasts.show(text, kind || "info") }
-    // One of the top-level tabs (0 Home, 1 Library, 2 Collection, 3 System).
+    // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
     function showTab(i) { stack.pop(null); homePage.showTab(i) }
 
     function launch(gameId) {
