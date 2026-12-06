@@ -66,6 +66,8 @@ def clean_title(title: str) -> str:
     """'Legend of Zelda, The (USA) [!]' -> 'The Legend of Zelda'."""
     t = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", title)
     t = re.sub(r"\s*[™®©]", "", t).strip(" -_.")
+    # A demo is listed under its game.
+    t = re.sub(r"[\s:-]+(demo|free demo|playable teaser)$", "", t, flags=re.I).strip(" -_.")
     if m := re.match(r"^(.*), (The|A|An)$", t, re.I):
         t = f"{m.group(2)} {m.group(1)}"
     return t.strip()
@@ -78,13 +80,27 @@ def norm(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", t)
 
 
+_EDITION = re.compile(r"\b(enhanced|definitive|remastered|complete|deluxe|ultimate|anniversary|"
+                      r"director'?s cut|game of the year|goty)\b(\s+edition)?|\bedition\b", re.I)
+
+
+def norm_loose(title: str) -> str:
+    """norm() without edition words: 'Among the Sleep - Enhanced Edition' ~ 'Among the Sleep'."""
+    return norm(_EDITION.sub(" ", clean_title(title)))
+
+
 def best_match(title: str, candidates: list[dict], key: str = "name") -> dict | None:
-    """The candidate that is this game: same normalised name, or very close."""
+    """The candidate that is this game: same normalised name, the same once
+    edition words are dropped, or very close."""
     want = norm(title)
     if not want:
         return None
     for c in candidates:
         if norm(c.get(key, "")) == want:
+            return c
+    loose = norm_loose(title)
+    for c in candidates:
+        if loose and norm_loose(c.get(key, "")) == loose:
             return c
     scored = [(difflib.SequenceMatcher(None, want, norm(c.get(key, ""))).ratio(), c) for c in candidates]
     scored.sort(key=lambda s: s[0], reverse=True)
@@ -254,7 +270,7 @@ class SteamGridDb:
     def check(self) -> None:
         self.get("/search/autocomplete/portal")
 
-    def game_id(self, title: str, steam_app: str = "", known: int = 0) -> int:
+    def game_id(self, title: str, steam_app: str = "", known: int = 0, loose: bool = False) -> int:
         if known:
             return known
         if steam_app and (found := self.get(f"/games/steam/{steam_app}")):
@@ -263,7 +279,7 @@ class SteamGridDb:
         if not name:
             return 0
         rows = self.get("/search/autocomplete/" + urllib.parse.quote(name, safe="")) or []
-        match = best_match(title, rows)
+        match = best_match(title, rows) or (rows[0] if loose and rows else None)
         return int(match["id"]) if match else 0
 
     def assets(self, game: int, kind: str) -> list[dict]:
@@ -346,8 +362,10 @@ class Metadata:
         def work() -> list[dict]:
             options: list[dict] = []
             if sgdb:
+                # The player picks by eye here, so SteamGridDB's best guess will do.
                 sid = meta.get("sgdbId") or sgdb.game_id(game["title"], _steam_app(game),
-                                                         (game["extra"].get("info") or {}).get("sgdbId") or 0)
+                                                         (game["extra"].get("info") or {}).get("sgdbId") or 0,
+                                                         loose=True)
                 if sid:
                     meta["sgdbId"] = sid
                     options += sgdb.assets(sid, kind)[:48]

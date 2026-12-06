@@ -11,12 +11,17 @@ class Titles(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(metadata.clean_title("Legend of Zelda, The (USA) [!]"), "The Legend of Zelda")
         self.assertEqual(metadata.clean_title("Portal™ 2"), "Portal 2")
+        self.assertEqual(metadata.clean_title("BLOK Demo"), "BLOK")
 
     def test_match_exact_and_close(self):
         rows = [{"id": 1, "name": "Super Mario 64 DS"}, {"id": 2, "name": "Super Mario 64"}]
         self.assertEqual(metadata.best_match("Super Mario 64 (USA)", rows)["id"], 2)
         self.assertEqual(metadata.best_match("The Witcher 3: Wild Hunt",
                                              [{"name": "Witcher 3 - Wild Hunt"}])["name"], "Witcher 3 - Wild Hunt")
+
+    def test_edition_match(self):
+        rows = [{"id": 1, "name": "Among the Sleep"}]
+        self.assertEqual(metadata.best_match("Among the Sleep - Enhanced Edition", rows)["id"], 1)
 
     def test_no_loose_match(self):
         self.assertIsNone(metadata.best_match("Halo", [{"name": "Halo Infinite"}, {"name": "Hello Neighbor"}]))
@@ -52,7 +57,13 @@ class Merge(unittest.TestCase):
         g = self.game(extra={"description": "store says", "info": {"genres": ["RPG"]}},
                       meta={"summary": "igdb says", "genres": ["Action"], "year": 1999})
         info = merged_info(g)
-        self.assertEqual((info["description"], info["genres"], info["year"]), ("store says", ["RPG"], 1999))
+        self.assertEqual((info["genres"], info["year"]), (["RPG"], 1999))
+        self.assertEqual(info["description"], "igdb says")      # too short to be a description
+        long = "A store's own description of this game, long enough to say something."
+        g["extra"]["description"] = long
+        self.assertEqual(merged_info(g)["description"], long)
+        g["extra"]["description"] = g["title"]
+        self.assertEqual(merged_info(g)["description"], "igdb says")
 
 
 class Tables(unittest.TestCase):

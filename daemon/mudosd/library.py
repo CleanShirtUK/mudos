@@ -22,7 +22,11 @@ def merged_info(game: dict) -> dict:
     meta = game.get("meta") or {}
     info = {k: own.get(k) or meta.get(k) for k in ("genres", "year", "developer", "publisher", "rating")}
     info["genres"] = list(info["genres"] or [])
-    info["description"] = game["extra"].get("description") or meta.get("summary", "")
+    own_text = (game["extra"].get("description") or "").strip()
+    # Some stores' "description" is only the title again: that says nothing.
+    if len(own_text) < 40 or own_text.casefold() == game["title"].casefold():
+        own_text = ""
+    info["description"] = own_text or meta.get("summary", "")
     return info
 
 
