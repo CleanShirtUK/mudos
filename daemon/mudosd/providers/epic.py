@@ -159,10 +159,9 @@ class EpicProvider(Provider):
                                "--platform", "Windows", "--skip-sdl"], on_line, env=self._env())
 
     async def uninstall(self, game: dict) -> None:
+        # The Wine prefix stays: most Windows games keep their saves in it,
+        # and a reinstall uses it again.
         await self._run("-y", "uninstall", game["extra"]["appName"], timeout=900)
-        prefix = self.ctx.paths.prefixes / f"{self.id}-{game['extra']['appName']}"
-        if prefix.exists():
-            await procutil.run(["rm", "-rf", "--", str(prefix)], timeout=600)
 
     async def launch(self, game: dict) -> LaunchSpec:
         app = game["extra"]["appName"]

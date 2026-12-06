@@ -9,16 +9,19 @@ FocusScope {
     property string body: ""
     property string confirmText: "OK"
     property var onConfirm: null
+    property bool danger: true       // red, with Cancel selected first
     visible: false
     z: 100
 
-    function ask(title, body, confirmText, onConfirm) {
+    // danger false: a plain question, its answer selected first.
+    function ask(title, body, confirmText, onConfirm, danger) {
         dialog.title = title
         dialog.body = body
         dialog.confirmText = confirmText
         dialog.onConfirm = onConfirm
+        dialog.danger = danger !== false
         visible = true
-        menu.currentIndex = 0
+        menu.currentIndex = dialog.danger ? 0 : 1
         menu.forceActiveFocus()
     }
     function close() {
@@ -63,7 +66,7 @@ FocusScope {
                 width: parent.width
                 items: [
                     { text: "Cancel", action: () => dialog.close() },
-                    { text: dialog.confirmText, danger: true,
+                    { text: dialog.confirmText, danger: dialog.danger,
                       action: () => { const f = dialog.onConfirm; dialog.close(); if (f) f() } },
                 ]
             }

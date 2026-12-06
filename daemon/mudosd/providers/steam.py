@@ -156,7 +156,9 @@ class SteamProvider(Provider):
         self._login = await asyncio.create_subprocess_exec(
             self.exe, "--json", "login", "--qr", env={**os.environ, **self._env()},
             # Aurelia writes its events to stderr; read everything as one stream.
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            # Its --json login gives up when stdin closes, so stdin stays an
+            # open pipe until the login ends or is cancelled.
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT)
         assert self._login.stdout is not None
         try:
@@ -205,6 +207,8 @@ class SteamProvider(Provider):
 
     async def _cancel_login(self) -> None:
         proc, self._login = self._login, None
+        if proc and proc.stdin:
+            proc.stdin.close()
         if proc and proc.returncode is None:
             proc.terminate()
             try:
@@ -227,6 +231,10 @@ class SteamProvider(Provider):
     # ---- catalogue ---------------------------------------------------------
     async def catalogue(self) -> list[dict]:
         rows = await self._json("list", timeout=300)
+        if not isinstance(rows, list):
+            # At start-up its session may be restarting under us: one more try.
+            await asyncio.sleep(5)
+            rows = await self._json("list", timeout=300)
         if not isinstance(rows, list):
             raise ProviderError("Aurelia returned an unreadable library")
         entries = []
@@ -324,7 +332,8 @@ class SteamProvider(Provider):
                 await asyncio.to_thread(_link_case_insensitive, Path(root), exe)
 
     async def uninstall(self, game: dict) -> None:
-        await self._json("uninstall", game["extra"]["appId"], "--delete-prefix", timeout=600)
+        # Without --delete-prefix: the game's saves are usually in its prefix.
+        await self._json("uninstall", game["extra"]["appId"], timeout=600)
 
     # ---- Valve's Steam client (DRM, Steamworks) ---------------------------------
     # Some games refuse to start without Valve's own client. The native Linux

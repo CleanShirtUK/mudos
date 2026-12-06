@@ -21,12 +21,39 @@ FocusScope {
 
     Backdrop { anchors.fill: parent }
 
+    readonly property var panels: [
+        { title: "What is here",
+          facts: [
+              { label: "Stores", value: "Steam, Epic Games, GOG" },
+              { label: "Your collection", value: "RomM, played in its emulators" },
+              { label: "Ports and recompilations", value: "Native PC versions of classics" },
+              { label: "Controls", value: "Only the controller, always" },
+          ],
+          note: "Every game starts from this screen. No store launcher ever opens." },
+        null,   // the selected store, from the accounts list
+        { title: "Good to know",
+          facts: [
+              { label: "Guide during a game", value: "Resume, home, quit" },
+              { label: "Hold Guide", value: "Sleep, restart, power off" },
+              { label: "Your own files", value: "Tools › Files from your phone" },
+              { label: "Accounts later", value: "System › Accounts" },
+          ],
+          note: "Saves stay with the console when a game is uninstalled." },
+    ]
+
     Column {
         id: column
         x: Theme.margin
         y: 120
-        width: 1100
+        width: Theme.hubListWidth
         spacing: 28
+        Text {
+            text: "Step " + (page.step + 1) + " of 3"
+            color: Theme.accent
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
+        }
         Text {
             text: ["Welcome", "Your stores", "Ready to play"][page.step]
             color: Theme.text
@@ -47,14 +74,11 @@ FocusScope {
                 "This console is run entirely with the controller. Your Steam, Epic Games and GOG "
                 + "libraries, your RomM collection and ports sit side by side in one library; "
                 + "games start straight from here, with no store launchers.",
-                "Sign in to each store you use. It is asked once: the console stays signed in. "
-                + "Steam asks twice, both once only: first for your library and downloads, then "
-                + "for Valve's own Steam client, which some games refuse to start without. The "
-                + "console keeps that client out of sight and starts it only for those games.",
-                "Press Guide during a game for its menu: resume, go home, quit, or use the "
-                + "controller as a mouse for a game's own menus. Add your own game files and "
-                + "BIOS from your phone (Tools › Files from your phone) or a USB stick. Accounts can "
-                + "be changed any time under System › Accounts."
+                "Sign in to each store you use, once: the console stays signed in. Steam asks "
+                + "twice, also once only: for your library and downloads, then for Valve's own "
+                + "Steam client, which some games need. The console keeps it out of sight.",
+                "Everything is set. Your library fills in as each store answers, and game "
+                + "artwork and details follow by themselves."
             ][page.step]
         }
     }
@@ -63,8 +87,8 @@ FocusScope {
         id: accounts
         visible: page.step === 1
         anchors { left: column.left; top: column.bottom; topMargin: 40 }
-        width: 1000
-        height: 520
+        width: Theme.hubListWidth
+        height: parent.height - y - 160
         shell: page.shell
         dialogParent: page
         focus: page.step === 1
@@ -76,7 +100,7 @@ FocusScope {
 
     MenuList {
         id: buttons
-        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: 140 }
+        anchors { left: column.left; top: column.bottom; topMargin: 48 }
         width: 520
         visible: page.step !== 1
         focus: page.step !== 1
@@ -85,10 +109,16 @@ FocusScope {
             : [{ text: "Start playing", action: () => page.finish() }]
     }
 
+    DetailPanel {
+        anchors { left: column.right; leftMargin: 48; right: parent.right; rightMargin: Theme.margin; top: column.top }
+        height: implicitHeight
+        detail: page.step === 1 ? (accounts.currentPanel || {}) : page.panels[page.step]
+    }
+
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
         hints: page.step === 1
-            ? [{ button: "a", text: "Sign in" }, { button: "start", text: "Continue" }, { button: "b", text: "Back" }]
+            ? [{ button: "a", text: "Select" }, { button: "start", text: "Continue" }, { button: "b", text: "Back" }]
             : page.step === 2 ? [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
                               : [{ button: "a", text: "Select" }]
     }

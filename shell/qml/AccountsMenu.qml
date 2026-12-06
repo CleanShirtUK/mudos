@@ -58,7 +58,7 @@ FocusScope {
                         + "Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.",
                         "Continue", () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
                             if (err) root.shell.toast(err, "bad")
-                        })),
+                        }), false),
                 })
             }
             return rows

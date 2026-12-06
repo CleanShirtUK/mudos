@@ -147,6 +147,10 @@ class PortsProvider(Provider):
         await procutil.stream(["flatpak", "install", "--user", "--noninteractive", "-y",
                                "flathub", recipe.flatpak], on_line)
 
+    def _kept_saves(self, recipe: Recipe) -> Path:
+        """Where a port's saves wait while it is uninstalled."""
+        return self.ctx.paths.games / "saves" / "ports" / recipe.id
+
     async def _install_github(self, recipe: Recipe, job) -> None:
         job.update(stage="Finding latest release", progress=-1, force=True)
         release = await asyncio.to_thread(_github_latest, recipe.github)
@@ -173,7 +177,13 @@ class PortsProvider(Provider):
                     new = staging / recipe.source.get("data_dir", "") / req.dest
                     new.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(old, new)
+            _move_saves(target / recipe.source.get("data_dir", ""), staging / recipe.source.get("data_dir", ""))
             shutil.rmtree(target)
+        # Saves set aside by an uninstall come back.
+        kept = self._kept_saves(recipe)
+        if kept.is_dir():
+            _move_saves(kept, staging / recipe.source.get("data_dir", ""))
+            shutil.rmtree(kept, ignore_errors=True)
         staging.rename(target)
         # Files the port needs to exist, e.g. portable.txt so a port keeps its
         # config (and validated ROM) next to itself instead of in ~/.config.
@@ -231,6 +241,8 @@ class PortsProvider(Provider):
             await procutil.run(["flatpak", "uninstall", "--user", "--noninteractive", "-y",
                                 recipe.flatpak])
         else:
+            # Saves live in the port's folder: set them aside for a reinstall.
+            await asyncio.to_thread(_move_saves, self._data_dir(recipe), self._kept_saves(recipe))
             await asyncio.to_thread(shutil.rmtree, self._dir(recipe), True)
 
     def _binary(self, recipe: Recipe) -> Path | None:
@@ -440,3 +452,24 @@ def hash_files(*folders: Path) -> dict[Path, tuple[str, str]]:
             md5, sha1 = _digests(path)
             result[path] = (sha1, md5)
     return result
+
+
+# What ports keep their progress in, next to themselves (portable mode):
+# a saves folder (recompilations, Ghostship) or *.sav files (Starship, SpaghettiKart).
+SAVE_NAMES = ("saves", "Saves")
+SAVE_SUFFIXES = (".sav",)
+
+
+def _move_saves(src: Path, dest: Path) -> None:
+    """Move a port's save files and folders from src to dest, replacing older copies."""
+    if not src.is_dir():
+        return
+    for entry in src.iterdir():
+        if entry.name in SAVE_NAMES or (entry.is_file() and entry.suffix.lower() in SAVE_SUFFIXES):
+            dest.mkdir(parents=True, exist_ok=True)
+            target = dest / entry.name
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
+            shutil.move(str(entry), str(target))

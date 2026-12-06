@@ -236,10 +236,10 @@ class GogProvider(Provider):
     async def uninstall(self, game: dict) -> None:
         gid = game["extra"]["gogId"]
         inst = self._installed().get(gid)
-        for path in filter(None, [inst and inst["path"],
-                                  str(self.ctx.paths.prefixes / f"{self.id}-{gid}")]):
-            if Path(path).exists():
-                await procutil.run(["rm", "-rf", "--", path], timeout=900)
+        # The Wine prefix stays: most Windows games keep their saves in it,
+        # and a reinstall uses it again.
+        if inst and inst["path"] and Path(inst["path"]).exists():
+            await procutil.run(["rm", "-rf", "--", inst["path"]], timeout=900)
 
     async def launch(self, game: dict) -> LaunchSpec:
         gid = game["extra"]["gogId"]
