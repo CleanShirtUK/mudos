@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .jobs import JobQueue
     from .launcher import Launcher
     from .library import Library
+    from .metadata import Metadata
     from .paths import Paths
     from .rpc import RpcServer
 
@@ -22,3 +23,4 @@ class Context:
     jobs: "JobQueue" = field(init=False)
     launcher: "Launcher" = field(init=False)
     library: "Library" = field(init=False)
+    metadata: "Metadata" = field(init=False)

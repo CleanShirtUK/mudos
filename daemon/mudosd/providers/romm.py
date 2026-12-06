@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import re
 import logging
 import shutil
@@ -209,7 +210,9 @@ class RommProvider(Provider):
                       "platform_id": rom.get("platform_id"),
                       # A folder on the server: RomM sends its one file, or a zip of several.
                       "folder": not rom.get("has_simple_single_file", True),
-                      "source": f"RomM · {system.title}"},
+                      "source": f"RomM · {system.title}",
+                      "description": rom.get("summary") or "",
+                      "info": _info(rom)},
         }
 
     # ---- lifecycle ---------------------------------------------------------
@@ -459,3 +462,26 @@ def _unzip(archive: Path, folder: Path) -> None:
 
 def _version_key(name: str) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", name)) or (0,)
+
+
+def _info(rom: dict) -> dict:
+    """The IGDB facts RomM already matched for a ROM (no key needed on our side)."""
+    meta = rom.get("metadatum") or {}
+    igdb = rom.get("igdb_metadata") or {}
+    released = meta.get("first_release_date") or igdb.get("first_release_date")
+    try:
+        # RomM gives seconds or milliseconds depending on the source.
+        stamp = float(released)
+        year = time.gmtime(stamp / 1000 if stamp > 1e11 else stamp).tm_year
+    except (TypeError, ValueError, OverflowError):
+        year = 0
+    try:
+        rating = round(float(igdb.get("total_rating") or meta.get("average_rating") or 0))
+    except (TypeError, ValueError):
+        rating = 0
+    return {"genres": list(meta.get("genres") or igdb.get("genres") or [])[:6],
+            "year": year,
+            "developer": ", ".join((meta.get("developers") or [])[:2]),
+            "publisher": ", ".join((meta.get("publishers") or [])[:2]),
+            "rating": rating,
+            "igdbId": rom.get("igdb_id") or 0, "sgdbId": rom.get("sgdb_id") or 0}

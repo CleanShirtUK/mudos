@@ -1,0 +1,145 @@
+import QtQuick
+import Mudos
+
+// Choose a game's cover, background or logo from SteamGridDB / IGDB.
+// LT/RT: kind; A: use it; Y: back to the default.
+SubPage {
+    id: page
+    property string gameId: ""
+    readonly property var game: { Backend.games.revision; return Backend.games.get(gameId) }
+    property int kindIndex: 0
+    readonly property var kinds: [{ id: "cover", name: "Cover" }, { id: "hero", name: "Background" },
+                                  { id: "logo", name: "Logo" }]
+    readonly property string kind: kinds[kindIndex].id
+    property var options: []
+    property bool loading: false
+    property string error: ""
+    title: "Artwork · " + (game.title || "")
+    hints: [{ button: "lt", text: "" }, { button: "rt", text: "Cover / background / logo" },
+            { button: "a", text: "Use" }, { button: "y", text: "Default" }, { button: "b", text: "Back" }]
+
+    function load() {
+        loading = true
+        error = ""
+        options = []
+        const wanted = kind
+        Backend.call("metadata.artOptions", { gameId: gameId, kind: wanted }, (r, err) => {
+            if (wanted !== page.kind) return
+            page.loading = false
+            if (err) page.error = err
+            else page.options = r || []
+            grid.currentIndex = 0
+        })
+    }
+    onKindChanged: load()
+    Component.onCompleted: load()
+
+    Keys.onPressed: (event) => {
+        if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; event.accepted = true }
+        else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; event.accepted = true }
+        else if (event.key === Buttons.y) {
+            Backend.call("library.setArt", { gameId: gameId, kind: kind, url: "" }, (r, err) => {
+                page.shell.toast(err ? err : "Back to the default " + kinds[kindIndex].name.toLowerCase(), err ? "bad" : "good")
+            })
+            event.accepted = true
+        }
+    }
+
+    Row {
+        id: tabs
+        spacing: 16
+        Repeater {
+            model: page.kinds
+            Rectangle {
+                required property var modelData
+                required property int index
+                readonly property bool on: index === page.kindIndex
+                height: 52
+                width: kindText.implicitWidth + 44
+                radius: 26
+                color: on ? Theme.text : Theme.surface
+                Text {
+                    id: kindText
+                    anchors.centerIn: parent
+                    text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? "  ·  yours" : "")
+                    color: parent.on ? Theme.background : Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    font.weight: Font.DemiBold
+                }
+            }
+        }
+    }
+
+    Text {
+        anchors.centerIn: parent
+        visible: page.loading || !!page.error || (!page.loading && page.options.length === 0)
+        width: 1100
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: page.loading ? "Looking for artwork…" : page.error ? page.error : "No " + page.kinds[page.kindIndex].name.toLowerCase() + " artwork found for this game."
+        color: page.error ? Theme.warn : Theme.textDim
+        font.family: Theme.font
+        font.pixelSize: Theme.textBody
+    }
+
+    GridView {
+        id: grid
+        focus: true
+        anchors { left: parent.left; right: parent.right; top: tabs.bottom; bottom: parent.bottom; topMargin: 32 }
+        readonly property bool tall: page.kind === "cover"
+        cellWidth: tall ? 236 : 440
+        cellHeight: tall ? 340 : (page.kind === "logo" ? 200 : 270)
+        model: page.options
+        clip: true
+        keyNavigationEnabled: true
+        highlightRangeMode: GridView.ApplyRange
+        preferredHighlightBegin: 20
+        preferredHighlightEnd: height - 60
+        highlightMoveDuration: Theme.fast
+        cacheBuffer: 600
+        delegate: Item {
+            required property var modelData
+            required property int index
+            width: grid.cellWidth
+            height: grid.cellHeight
+            readonly property bool current: GridView.isCurrentItem && grid.activeFocus
+            readonly property bool inUse: (page.game.art || {})[page.kind] === modelData.url
+            Rectangle {
+                anchors { fill: parent; margins: 10 }
+                radius: Theme.radius
+                color: page.kind === "logo" ? Theme.surfaceHigh : Theme.surface
+                border.width: parent.current ? Theme.focusWidth : (parent.inUse ? 2 : 0)
+                border.color: parent.current ? Theme.accent : Theme.good
+                clip: true
+                Image {
+                    anchors { fill: parent; margins: page.kind === "logo" ? 18 : 4 }
+                    source: modelData.thumb
+                    fillMode: page.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                    asynchronous: true
+                    sourceSize: Qt.size(width, height)
+                }
+                Text {
+                    visible: parent.parent.inUse
+                    anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
+                    text: "In use"
+                    color: Theme.good
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    font.weight: Font.DemiBold
+                    style: Text.Outline
+                    styleColor: "#000"
+                }
+            }
+        }
+        Keys.onPressed: (event) => {
+            if (!Buttons.is(event, Buttons.a)) return
+            const o = page.options[currentIndex]
+            if (!o) return
+            Backend.call("library.setArt", { gameId: page.gameId, kind: page.kind, url: o.url }, (r, err) => {
+                page.shell.toast(err ? err : "Artwork changed", err ? "bad" : "good")
+            })
+            event.accepted = true
+        }
+    }
+}

@@ -5,7 +5,9 @@ import Mudos
 // with the on-screen keyboard. A on a field edits it; "Sign in" submits.
 FocusScope {
     id: root
-    property var fields: []          // [{id, label, kind, value}]
+    property var fields: []          // [{id, label, kind ("secret" shows only its end), value}]
+    property string submitText: "Sign in"
+    property bool requireAll: true   // false: any one field is enough
     property string message: ""
     property bool error: false
     property var values: ({})
@@ -33,8 +35,8 @@ FocusScope {
         editing = -1
         list.forceActiveFocus()
     }
-    readonly property bool complete: fields.every(f => (values[f.id] || "").trim() !== ""
-                                                        && values[f.id] !== "https://")
+    function filled(f) { return (values[f.id] || "").trim() !== "" && values[f.id] !== "https://" }
+    readonly property bool complete: requireAll ? fields.every(f => filled(f)) : fields.some(f => filled(f))
 
     Column {
         id: column
@@ -56,10 +58,11 @@ FocusScope {
             focus: true
             items: root.fields.map((f, i) => ({
                 text: f.label,
-                detail: root.values[f.id] || "Not set",
+                detail: !root.values[f.id] ? "Not set"
+                        : f.kind === "secret" ? "•••• " + root.values[f.id].slice(-4) : root.values[f.id],
                 action: () => root.edit(i)
             })).concat([{
-                text: "Sign in",
+                text: root.submitText,
                 enabled: root.complete,
                 action: () => root.submitted(root.values)
             }])

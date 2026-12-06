@@ -12,6 +12,7 @@ from .db import Database
 from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
+from .metadata import Metadata
 from .paths import Paths
 from .companion import Companion
 from .providers.emulation import EmulationProvider
@@ -50,10 +51,12 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.jobs = JobQueue(ctx)
     ctx.launcher = Launcher(ctx)
     ctx.library = Library(ctx, build_providers(ctx))
+    ctx.metadata = Metadata(ctx)
 
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
     ctx.rpc.register_object("system", System(ctx))
+    ctx.rpc.register_object("metadata", ctx.metadata)
     companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
@@ -64,6 +67,7 @@ async def main_async(args: argparse.Namespace) -> None:
     await companion.start()
     ctx.jobs.start()
     ctx.library.refresh()
+    ctx.metadata.schedule()
     _notify_ready()
 
     stop = asyncio.Event()

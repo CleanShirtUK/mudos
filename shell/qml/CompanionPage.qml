@@ -6,7 +6,7 @@ import Mudos
 // page shows a one-time pairing code; leaving it closes pairing again.
 SubPage {
     id: page
-    title: "Add files from your phone"
+    title: "Manage files from your phone"
     hints: (status.devices || []).length ? [{ button: "a", text: "Remove" }, { button: "b", text: "Back" }]
                                          : [{ button: "b", text: "Back" }]
     property var status: ({})
@@ -83,8 +83,9 @@ SubPage {
             Text {
                 width: parent.width
                 text: "Scan the code with your phone's camera. It opens a page where you can send games, "
-                      + "ROMs and BIOS files straight to the console, which sorts them into your library. "
-                      + "Your phone stays paired, so next time just open:"
+                      + "ROMs and BIOS files to the console (it sorts them into your library), browse, download, "
+                      + "rename or delete what is already on it (ROMs, saves, screenshots), and enter the keys "
+                      + "for game info and artwork. Your phone stays paired, so next time just open:"
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

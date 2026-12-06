@@ -145,6 +145,11 @@ FocusScope {
                     } else if (event.key === Buttons.y) {
                         tab.shell.install(g.id)
                         event.accepted = true
+                    } else if (event.key === Buttons.x) {
+                        tab.shell.push(Qt.resolvedUrl("StoreBrowsePage.qml"), {
+                            shell: tab.shell, title: shelf.platform ? shelf.platform.name : shelf.provider.name,
+                            provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "" })
+                        event.accepted = true
                     }
                 }
             }
@@ -153,6 +158,6 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Open" }, { button: "y", text: "Install" }]
+        hints: [{ button: "a", text: "Open" }, { button: "y", text: "Install" }, { button: "x", text: "See all" }]
     }
 }

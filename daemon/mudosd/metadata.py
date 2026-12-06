@@ -1,0 +1,497 @@
+"""Game information and artwork from IGDB and SteamGridDB.
+
+Both need the player's own keys (IGDB: a Twitch client id + secret;
+SteamGridDB: an API key), entered once from a phone on the companion page or
+on the console, and kept in ``~/.config/mudos/metadata.json`` (mode 600).
+
+What a store already says about a game wins: lookups only fill gaps (see
+``library.merged_info`` / ``merged_art``). A background pass looks up every
+game not looked up yet, matching exactly where a store id allows (Steam app
+id, GOG id, RomM's own IGDB / SteamGridDB ids) and by title on the game's
+platform otherwise. Misses are remembered and retried after a while.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import json
+import logging
+import re
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+
+log = logging.getLogger("mudosd.metadata")
+
+TWITCH_TOKEN = "https://id.twitch.tv/oauth2/token"
+IGDB = "https://api.igdb.com/v4/"
+IGDB_IMAGE = "https://images.igdb.com/igdb/image/upload/{size}/{id}.jpg"
+SGDB = "https://www.steamgriddb.com/api/v2"
+USER_AGENT = "mudos/1 (games console)"
+RETRY_MISS = 14 * 86400          # a game nothing matched is looked up again after this
+BATCH_PUSH = 20                  # games per library.changed notification while running
+
+# IGDB platform ids for the console's systems (and PC for store games).
+IGDB_PLATFORMS: dict[str, tuple[int, ...]] = {
+    "windows": (6,), "linux": (6, 3),
+    "arcade": (52,), "atari2600": (59,), "dreamcast": (23,), "gamecube": (21,),
+    "gamegear": (35,), "gba": (24,), "gbc": (22,), "gb": (33,), "genesis": (29,),
+    "mastersystem": (64,), "n64": (4,), "nds": (20,), "nes": (18, 99), "pcengine": (86, 150),
+    "ps2": (8,), "ps3": (9,), "psp": (38,), "psx": (7,), "saturn": (32,), "segacd": (78,),
+    "snes": (19, 58), "switch": (130,), "wii": (5,),
+}
+# IGDB external_game_source ids for store ids that map one to one.
+EXTERNAL_SOURCES = {"steam": (1, "appId"), "gog": (5, "gogId")}
+ART_KINDS = ("cover", "hero", "logo")
+SGDB_PATHS = {"cover": "grids", "hero": "heroes", "logo": "logos", "icon": "icons"}
+SGDB_QUERY = {"cover": "dimensions=600x900,342x482,660x930&types=static",
+              "hero": "types=static", "logo": "types=static", "icon": "types=static"}
+
+
+class LookupError_(Exception):
+    """A key was refused or a service is unreachable (stops the pass)."""
+
+
+def clean_title(title: str) -> str:
+    """'Legend of Zelda, The (USA) [!]' -> 'The Legend of Zelda'."""
+    t = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", title)
+    t = re.sub(r"\s*[™®©]", "", t).strip(" -_.")
+    if m := re.match(r"^(.*), (The|A|An)$", t, re.I):
+        t = f"{m.group(2)} {m.group(1)}"
+    return t.strip()
+
+
+def norm(title: str) -> str:
+    t = unicodedata.normalize("NFKD", clean_title(title)).encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"\b(the|a|an)\b", " ", t)
+    t = t.replace("&", "and")
+    return re.sub(r"[^a-z0-9]+", "", t)
+
+
+def best_match(title: str, candidates: list[dict], key: str = "name") -> dict | None:
+    """The candidate that is this game: same normalised name, or very close."""
+    want = norm(title)
+    if not want:
+        return None
+    for c in candidates:
+        if norm(c.get(key, "")) == want:
+            return c
+    scored = [(difflib.SequenceMatcher(None, want, norm(c.get(key, ""))).ratio(), c) for c in candidates]
+    scored.sort(key=lambda s: s[0], reverse=True)
+    return scored[0][1] if scored and scored[0][0] >= 0.88 else None
+
+
+class Keys:
+    FIELDS = ("igdbClientId", "igdbClientSecret", "sgdbKey")
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> dict[str, str]:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return {k: str(data.get(k) or "") for k in self.FIELDS}
+
+    def save(self, values: dict[str, str]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: values.get(k, "") for k in self.FIELDS}))
+        tmp.chmod(0o600)
+        tmp.replace(self.path)
+
+
+class Http:
+    """Blocking JSON over HTTP with a minimum gap between calls (run in a thread)."""
+
+    def __init__(self, gap: float) -> None:
+        self.gap = gap
+        self._last = 0.0
+
+    def call(self, url: str, *, headers: dict, data: bytes | None = None, method: str | None = None) -> Any:
+        for attempt in range(4):
+            wait = self._last + self.gap - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            req = urllib.request.Request(url, data=data, method=method,
+                                         headers={"User-Agent": USER_AGENT, "Accept": "application/json", **headers})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    return json.load(resp)
+            except urllib.error.HTTPError as err:
+                if err.code == 429 and attempt < 3:
+                    time.sleep(2 ** attempt)
+                    continue
+                if err.code == 404:
+                    return None
+                raise
+        return None
+
+
+class Igdb:
+    def __init__(self, client_id: str, secret: str) -> None:
+        self.client_id, self.secret = client_id, secret
+        self._token = ""
+        self._expires = 0.0
+        self.http = Http(0.26)                  # IGDB allows 4 requests a second
+        self._source_field = "external_game_source"
+
+    def _auth(self) -> str:
+        if self._token and time.time() < self._expires - 60:
+            return self._token
+        query = urllib.parse.urlencode({"client_id": self.client_id, "client_secret": self.secret,
+                                        "grant_type": "client_credentials"})
+        try:
+            data = self.http.call(f"{TWITCH_TOKEN}?{query}", headers={}, data=b"", method="POST")
+        except urllib.error.HTTPError as err:
+            raise LookupError_("IGDB refused the client id or secret") from err
+        if not data or "access_token" not in data:
+            raise LookupError_("IGDB refused the client id or secret")
+        self._token, self._expires = data["access_token"], time.time() + float(data.get("expires_in", 3600))
+        return self._token
+
+    def query(self, endpoint: str, body: str) -> list[dict]:
+        headers = {"Client-ID": self.client_id, "Authorization": f"Bearer {self._auth()}"}
+        try:
+            return self.http.call(IGDB + endpoint, headers=headers, data=body.encode(), method="POST") or []
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                self._token = ""
+                raise LookupError_("IGDB refused the client id or secret") from err
+            raise
+
+    def check(self) -> None:
+        self.query("platforms", "fields id; limit 1;")
+
+    def by_external(self, source: int, uids: list[str]) -> dict[str, int]:
+        """Store id -> IGDB game id, for up to a few hundred ids at a time."""
+        found: dict[str, int] = {}
+        for i in range(0, len(uids), 200):
+            chunk = ",".join(json.dumps(u) for u in uids[i:i + 200])
+            body = f"fields game,uid; where {self._source_field} = {source} & uid = ({chunk}); limit 500;"
+            try:
+                rows = self.query("external_games", body)
+            except urllib.error.HTTPError as err:
+                if err.code != 400 or self._source_field == "category":
+                    raise
+                self._source_field = "category"   # older field name
+                return self.by_external(source, uids)
+            for row in rows:
+                if row.get("game") and row.get("uid"):
+                    found.setdefault(str(row["uid"]), int(row["game"]))
+        return found
+
+    def search(self, title: str, platforms: tuple[int, ...]) -> int:
+        name = clean_title(title).replace('"', "")
+        if not name:
+            return 0
+        where = f" where platforms = ({','.join(map(str, platforms))});" if platforms else ""
+        rows = self.query("games", f'search "{name}"; fields id,name,alternative_names.name;{where} limit 10;')
+        match = best_match(title, rows)
+        if not match:   # a regional or subtitle variant
+            for row in rows:
+                if best_match(title, row.get("alternative_names") or []):
+                    match = row
+                    break
+        return int(match["id"]) if match else 0
+
+    def details(self, ids: list[int]) -> dict[int, dict]:
+        out: dict[int, dict] = {}
+        fields = ("name,summary,first_release_date,genres.name,total_rating,cover.image_id,"
+                  "artworks.image_id,screenshots.image_id,involved_companies.developer,"
+                  "involved_companies.publisher,involved_companies.company.name")
+        for i in range(0, len(ids), 400):
+            chunk = ",".join(map(str, ids[i:i + 400]))
+            for row in self.query("games", f"fields {fields}; where id = ({chunk}); limit 500;"):
+                out[int(row["id"])] = row
+        return out
+
+
+def igdb_data(row: dict) -> dict:
+    companies = row.get("involved_companies") or []
+    pick = lambda role: next((c["company"]["name"] for c in companies  # noqa: E731
+                              if c.get(role) and isinstance(c.get("company"), dict)), "")
+    released = row.get("first_release_date")
+    art = {}
+    if (cover := row.get("cover")) and cover.get("image_id"):
+        art["cover"] = IGDB_IMAGE.format(size="t_cover_big_2x", id=cover["image_id"])
+    wide = (row.get("artworks") or []) + (row.get("screenshots") or [])
+    if wide and wide[0].get("image_id"):
+        art["hero"] = IGDB_IMAGE.format(size="t_1080p", id=wide[0]["image_id"])
+    return {"igdbId": row["id"], "summary": row.get("summary", ""),
+            "genres": [g["name"] for g in row.get("genres") or [] if isinstance(g, dict)][:6],
+            "year": time.gmtime(released).tm_year if released else 0,
+            "developer": pick("developer"), "publisher": pick("publisher"),
+            "rating": round(row.get("total_rating") or 0), "art": art}
+
+
+class SteamGridDb:
+    def __init__(self, key: str) -> None:
+        self.key = key
+        self.http = Http(0.25)
+
+    def get(self, path: str) -> Any:
+        try:
+            data = self.http.call(SGDB + path, headers={"Authorization": f"Bearer {self.key}"})
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                raise LookupError_("SteamGridDB refused the API key") from err
+            raise
+        return (data or {}).get("data") if isinstance(data, dict) else None
+
+    def check(self) -> None:
+        self.get("/search/autocomplete/portal")
+
+    def game_id(self, title: str, steam_app: str = "", known: int = 0) -> int:
+        if known:
+            return known
+        if steam_app and (found := self.get(f"/games/steam/{steam_app}")):
+            return int(found["id"])
+        name = clean_title(title)
+        if not name:
+            return 0
+        rows = self.get("/search/autocomplete/" + urllib.parse.quote(name, safe="")) or []
+        match = best_match(title, rows)
+        return int(match["id"]) if match else 0
+
+    def assets(self, game: int, kind: str) -> list[dict]:
+        rows = self.get(f"/{SGDB_PATHS[kind]}/game/{game}?{SGDB_QUERY[kind]}") or []
+        return [{"url": r["url"], "thumb": r.get("thumb") or r["url"],
+                 "width": r.get("width", 0), "height": r.get("height", 0)}
+                for r in rows if r.get("url") and not r.get("nsfw")]
+
+
+class Metadata:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self.keys = Keys(ctx.paths.config / "metadata.json")
+        self._task: asyncio.Task | None = None
+        self._again = False
+        self.progress = {"running": False, "done": 0, "total": 0, "matched": 0, "error": ""}
+
+    # ---- clients ---------------------------------------------------------------
+    def _clients(self) -> tuple[Igdb | None, SteamGridDb | None]:
+        k = self.keys.load()
+        igdb = Igdb(k["igdbClientId"], k["igdbClientSecret"]) if k.get("igdbClientId") and k.get("igdbClientSecret") else None
+        sgdb = SteamGridDb(k["sgdbKey"]) if k.get("sgdbKey") else None
+        return igdb, sgdb
+
+    # ---- RPC ---------------------------------------------------------------------
+    def rpc_status(self) -> dict:
+        k = self.keys.load()
+        return {"igdb": bool(k.get("igdbClientId") and k.get("igdbClientSecret")),
+                "sgdb": bool(k.get("sgdbKey")), **self.progress}
+
+    async def rpc_set_keys(self, igdb_client_id: str | None = None, igdb_client_secret: str | None = None,
+                           sgdb_key: str | None = None) -> dict:
+        """Check and keep the keys given (an empty string removes one)."""
+        current = self.keys.load()
+        new = dict(current)
+        for name, value in (("igdbClientId", igdb_client_id), ("igdbClientSecret", igdb_client_secret),
+                            ("sgdbKey", sgdb_key)):
+            if value is not None:
+                new[name] = value.strip()
+        try:
+            if new.get("igdbClientId") and new.get("igdbClientSecret") and (
+                    new["igdbClientId"], new["igdbClientSecret"]) != (current.get("igdbClientId"), current.get("igdbClientSecret")):
+                await asyncio.to_thread(Igdb(new["igdbClientId"], new["igdbClientSecret"]).check)
+            if new.get("sgdbKey") and new["sgdbKey"] != current.get("sgdbKey"):
+                await asyncio.to_thread(SteamGridDb(new["sgdbKey"]).check)
+        except LookupError_ as err:
+            raise RpcError(str(err)) from err
+        except (urllib.error.URLError, OSError) as err:
+            raise RpcError(f"Could not reach the service: {getattr(err, 'reason', err)}") from err
+        self.keys.save(new)
+        log.info("metadata keys updated (igdb=%s, sgdb=%s)", bool(new.get("igdbClientId")), bool(new.get("sgdbKey")))
+        # Games looked up without a service before get another go with it.
+        self.ctx.db.conn.execute("UPDATE metadata SET fetched = 0 WHERE json_extract(data, '$.igdbId') IS NULL"
+                                 " OR json_extract(data, '$.sgdbId') IS NULL")
+        self._push()
+        self.schedule()
+        return self.rpc_status()
+
+    def rpc_refresh(self, game_id: str | None = None) -> None:
+        """Look a game (or everything) up again."""
+        igdb, sgdb = self._clients()
+        if not igdb and not sgdb:
+            raise RpcError("Add an IGDB or SteamGridDB key first: System › Game info & artwork")
+        if game_id:
+            self.ctx.db.clear_metadata(game_id)
+        else:
+            self.ctx.db.conn.execute("UPDATE metadata SET fetched = 0")
+        self.schedule()
+
+    async def rpc_art_options(self, game_id: str, kind: str) -> list[dict]:
+        """Artwork to choose from for one game: SteamGridDB's, then IGDB's."""
+        if kind not in ART_KINDS:
+            raise RpcError(f"unknown art kind: {kind}")
+        game = self.ctx.library.game(game_id)
+        igdb, sgdb = self._clients()
+        if not igdb and not sgdb:
+            raise RpcError("Add a SteamGridDB or IGDB key first (System › Game info & artwork)")
+        meta = dict(game.get("meta") or {})
+
+        def work() -> list[dict]:
+            options: list[dict] = []
+            if sgdb:
+                sid = meta.get("sgdbId") or sgdb.game_id(game["title"], _steam_app(game),
+                                                         (game["extra"].get("info") or {}).get("sgdbId") or 0)
+                if sid:
+                    meta["sgdbId"] = sid
+                    options += sgdb.assets(sid, kind)[:48]
+            if igdb and kind != "logo":
+                gid = meta.get("igdbId") or (game["extra"].get("info") or {}).get("igdbId") or 0
+                if gid:
+                    rows = igdb.query("games", f"fields cover.image_id,artworks.image_id,screenshots.image_id; where id = {int(gid)};")
+                    row = rows[0] if rows else {}
+                    if kind == "cover" and (c := row.get("cover")):
+                        options.append({"url": IGDB_IMAGE.format(size="t_cover_big_2x", id=c["image_id"]),
+                                        "thumb": IGDB_IMAGE.format(size="t_cover_big", id=c["image_id"])})
+                    if kind == "hero":
+                        for a in (row.get("artworks") or []) + (row.get("screenshots") or []):
+                            options.append({"url": IGDB_IMAGE.format(size="t_1080p", id=a["image_id"]),
+                                            "thumb": IGDB_IMAGE.format(size="t_screenshot_med", id=a["image_id"])})
+            return options
+        try:
+            return await asyncio.to_thread(work)
+        except LookupError_ as err:
+            raise RpcError(str(err)) from err
+        except (urllib.error.URLError, OSError) as err:
+            raise RpcError(f"Could not reach the artwork service: {getattr(err, 'reason', err)}") from err
+
+    # ---- the background pass ------------------------------------------------------
+    def schedule(self) -> None:
+        igdb, sgdb = self._clients()
+        if not igdb and not sgdb:
+            return
+        if self._task and not self._task.done():
+            self._again = True
+            return
+        self._task = asyncio.create_task(self._run())
+
+    def _push(self) -> None:
+        self.ctx.rpc.notify("metadata.changed", self.rpc_status())
+
+    def _pending(self) -> list[dict]:
+        now = time.time()
+        out = []
+        for game in self.ctx.db.games():
+            fetched = game.get("meta_fetched") or 0
+            matched = (game.get("meta") or {}).get("igdbId") or (game.get("meta") or {}).get("sgdbId")
+            if not fetched or (not matched and now - fetched > RETRY_MISS):
+                out.append(game)
+        return out
+
+    async def _run(self) -> None:
+        try:
+            while True:
+                self._again = False
+                await self._pass()
+                if not self._again:
+                    break
+        except Exception as err:  # noqa: BLE001 - never take the daemon down
+            log.exception("metadata pass failed")
+            self.progress["error"] = str(err)
+        finally:
+            self.progress["running"] = False
+            self._push()
+
+    async def _pass(self) -> None:
+        igdb, sgdb = self._clients()
+        games = self._pending()
+        self.progress = {"running": bool(games), "done": 0, "total": len(games), "matched": 0, "error": ""}
+        self._push()
+        if not games:
+            return
+        log.info("looking up %d games", len(games))
+        # Exact matches through store ids, in bulk.
+        igdb_ids: dict[str, int] = {}
+        if igdb:
+            for provider, (source, field) in EXTERNAL_SOURCES.items():
+                wanted = {str(g["extra"].get(field)): g["id"] for g in games
+                          if g["provider"] == provider and g["extra"].get(field)}
+                if wanted:
+                    try:
+                        found = await asyncio.to_thread(igdb.by_external, source, sorted(wanted))
+                    except LookupError_ as err:
+                        self.progress["error"] = str(err)
+                        igdb = None
+                        break
+                    for uid, gid in found.items():
+                        igdb_ids[wanted[uid]] = gid
+        changed: list[str] = []
+        for i in range(0, len(games), BATCH_PUSH):
+            batch = games[i:i + BATCH_PUSH]
+            try:
+                results = await asyncio.to_thread(self._lookup_batch, batch, igdb, sgdb, igdb_ids)
+            except LookupError_ as err:
+                self.progress["error"] = str(err)
+                log.warning("metadata: %s", err)
+                break
+            except (urllib.error.URLError, OSError) as err:
+                self.progress["error"] = f"Could not reach the service: {getattr(err, 'reason', err)}"
+                log.warning("metadata: %s", self.progress["error"])
+                break
+            for game_id, data in results.items():
+                self.ctx.db.set_metadata(game_id, data)
+                changed.append(game_id)
+                if data.get("igdbId") or data.get("sgdbId"):
+                    self.progress["matched"] += 1
+            self.progress["done"] += len(batch)
+            self._push()
+            self._notify(changed)
+            changed = []
+        log.info("metadata: %d of %d matched", self.progress["matched"], self.progress["total"])
+
+    def _notify(self, ids: list[str]) -> None:
+        from .library import public_game
+        games = [public_game(g) for g in map(self.ctx.db.game, ids) if g]
+        if games:
+            self.ctx.rpc.notify("library.changed", {"games": games, "removed": []})
+
+    def _lookup_batch(self, batch: list[dict], igdb: Igdb | None, sgdb: SteamGridDb | None,
+                      igdb_ids: dict[str, int]) -> dict[str, dict]:
+        """Blocking: IGDB facts (one details call for the batch), then art gaps."""
+        ids: dict[str, int] = {}
+        for game in batch:
+            own = game["extra"].get("info") or {}
+            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or 0
+            if not gid and igdb and game["provider"] != "ports":
+                gid = igdb.search(game["title"], IGDB_PLATFORMS.get(game["platform"], ()))
+            if gid:
+                ids[game["id"]] = int(gid)
+        details = igdb.details(sorted(set(ids.values()))) if igdb and ids else {}
+        out: dict[str, dict] = {}
+        for game in batch:
+            data: dict = {"art": {}}
+            if (gid := ids.get(game["id"])) and gid in details:
+                data = igdb_data(details[gid])
+            if sgdb:
+                have = {**data["art"], **{k: v for k, v in (game["art"] or {}).items() if v}}
+                missing = [k for k in ART_KINDS if not have.get(k)]
+                own = game["extra"].get("info") or {}
+                # Only games missing some art cost a SteamGridDB lookup.
+                sid = sgdb.game_id(game["title"], _steam_app(game), own.get("sgdbId") or 0) if missing else 0
+                if sid:
+                    data["sgdbId"] = sid
+                    for kind in missing:
+                        if found := sgdb.assets(sid, kind):
+                            data["art"][kind] = found[0]["url"]
+            out[game["id"]] = data
+        return out
+
+
+def _steam_app(game: dict) -> str:
+    return str(game["extra"].get("appId") or "") if game["provider"] == "steam" else ""

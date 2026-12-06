@@ -1,6 +1,10 @@
-"""The companion page: add files to the console from a phone or computer.
+"""The companion page: the console's files and keys from a phone or computer.
 
-No keyboard on the console means files arrive from elsewhere. Any browser on
+No keyboard on the console means files (and long keys) arrive from elsewhere.
+The page (web/companion.html) sends files to the Inbox, browses, downloads,
+renames and deletes the player's own files (ROMs, BIOS, saves, screenshots:
+never store installs or Wine prefixes, which the console manages), and takes
+the IGDB / SteamGridDB keys. Any browser on
 the home network can open http://<console>:8090/, but only paired devices may
 use it: the console shows a QR code with a one-time pairing link (valid for a
 few minutes while the pairing screen is open); opening it gives the browser a
@@ -27,6 +31,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .rpc import RpcError
+
+WEB = Path(__file__).with_name("web")
 
 if TYPE_CHECKING:
     from .context import Context
@@ -130,6 +136,12 @@ class Companion:
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError,
                 ConnectionError):
             pass
+        except FileNotFoundError:
+            await _respond(writer, 404, "text/plain", b"That file is no longer there.")
+        except PermissionError:
+            await _respond(writer, 403, "text/plain", b"Not allowed.")
+        except FileExistsError:
+            await _respond(writer, 409, "text/plain", b"Something with that name is already there.")
         except ValueError as err:
             await _respond(writer, 400, "text/plain", str(err).encode())
         except Exception:  # noqa: BLE001 - never let one request take the daemon down
@@ -147,12 +159,40 @@ class Companion:
             await _respond(writer, 403, "text/html; charset=utf-8", PAGE_UNPAIRED.encode())
             return
         self._touch(device)
+        arg = lambda name: (query.get(name) or [""])[0]  # noqa: E731
         if method == "GET" and path == "/":
-            await _respond(writer, 200, "text/html; charset=utf-8", PAGE.encode())
+            await _respond(writer, 200, "text/html; charset=utf-8", _page())
         elif method == "GET" and path == "/api/inbox":
-            await _respond(writer, 200, "application/json", json.dumps(self._inbox()).encode())
+            await _json(writer, self._inbox())
         elif method == "PUT" and path.startswith("/api/upload/"):
             await self._upload(path[len("/api/upload/"):], query, headers, reader, writer)
+        elif method == "GET" and path == "/api/areas":
+            await _json(writer, self._area_list())
+        elif method == "GET" and path == "/api/files":
+            await _json(writer, self._list(arg("area"), arg("path")))
+        elif method == "GET" and path == "/api/download":
+            await self._download(arg("area"), arg("path"), writer)
+        elif method == "POST" and path == "/api/delete":
+            await self._delete(arg("area"), arg("path"))
+            await _json(writer, {"ok": True})
+        elif method == "POST" and path == "/api/rename":
+            await _json(writer, {"name": self._rename(arg("area"), arg("path"), arg("to"))})
+        elif method == "POST" and path == "/api/mkdir":
+            await _json(writer, {"name": self._mkdir(arg("area"), arg("path"), arg("name"))})
+        elif method == "GET" and path == "/api/keys":
+            status = self.ctx.metadata.rpc_status()
+            await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
+        elif method == "POST" and path == "/api/keys":
+            body = await _read_json(reader, headers)
+            try:
+                status = await self.ctx.metadata.rpc_set_keys(
+                    **{k: str(body[v]) for k, v in (("igdb_client_id", "igdbClientId"),
+                                                   ("igdb_client_secret", "igdbClientSecret"),
+                                                   ("sgdb_key", "sgdbKey")) if str(body.get(v) or "").strip()})
+            except RpcError as err:
+                await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
+                return
+            await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
         else:
             await _respond(writer, 404, "text/plain", b"Not found")
 
@@ -201,7 +241,13 @@ class Companion:
         if length > shutil.disk_usage(self.ctx.paths.games).free - (1 << 30):
             await _respond(writer, 507, "text/plain", b"Not enough space on the console")
             return
-        dest_dir = self.ctx.paths.inbox / folder if folder else self.ctx.paths.inbox
+        area = (query.get("area") or [""])[0]
+        if area:   # straight into a folder the player browsed to
+            dest_dir = self._resolve(area, (query.get("path") or [""])[0])
+            if not dest_dir.is_dir():
+                raise FileNotFoundError(dest_dir)
+        else:
+            dest_dir = self.ctx.paths.inbox / folder if folder else self.ctx.paths.inbox
         dest_dir.mkdir(parents=True, exist_ok=True)
         partial = dest_dir / f".{name}.{secrets.token_hex(3)}.partial"
         if headers.get("expect", "").lower() == "100-continue":
@@ -220,10 +266,109 @@ class Companion:
             partial.rename(target)
         finally:
             partial.unlink(missing_ok=True)
-        log.info("companion: received %s (%d bytes)", target.relative_to(self.ctx.paths.inbox), length)
+        log.info("companion: received %s (%d bytes)", target.name, length)
         self.ctx.rpc.notify("companion.received", {"name": target.name, "size": length})
         self._schedule_refresh()
         await _respond(writer, 201, "application/json", json.dumps({"name": target.name}).encode())
+
+    # ---- the player's files ------------------------------------------------------
+    def _areas(self) -> dict[str, tuple[str, Path]]:
+        games = self.ctx.paths.games
+        return {"roms": ("ROMs", self.ctx.paths.roms), "romm": ("Downloaded from RomM", games / "romm"),
+                "bios": ("BIOS & firmware", self.ctx.paths.bios), "saves": ("Saves", games / "saves"),
+                "states": ("Save states", games / "states"), "screenshots": ("Screenshots", games / "screenshots"),
+                "ports": ("Ports", self.ctx.paths.ports), "inbox": ("Inbox", self.ctx.paths.inbox)}
+
+    def _area_list(self) -> dict:
+        usage = shutil.disk_usage(self.ctx.paths.games)
+        return {"areas": [{"id": k, "name": name} for k, (name, _) in self._areas().items()],
+                "free": usage.free, "total": usage.total}
+
+    def _resolve(self, area: str, rel: str) -> Path:
+        """A path inside one of the areas, or PermissionError (no way out by
+        '..' or a link; links between areas, e.g. ROMs into RomM's, are fine)."""
+        areas = self._areas()
+        if area not in areas:
+            raise FileNotFoundError(area)
+        root = areas[area][1]
+        root.mkdir(parents=True, exist_ok=True)
+        parts = [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
+        if any(p == ".." for p in parts):
+            raise PermissionError(rel)
+        target = (root.joinpath(*parts)).resolve()
+        roots = [r.resolve() for _, r in areas.values() if r.exists()]
+        if not any(target == r or r in target.parents for r in roots):
+            raise PermissionError(rel)
+        return target
+
+    def _list(self, area: str, rel: str) -> dict:
+        folder = self._resolve(area, rel)
+        if not folder.is_dir():
+            raise FileNotFoundError(rel)
+        entries = []
+        for p in folder.iterdir():
+            if p.name.startswith("."):
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            entries.append({"name": p.name, "dir": p.is_dir(), "size": 0 if p.is_dir() else st.st_size,
+                            "mtime": st.st_mtime})
+        entries.sort(key=lambda e: (not e["dir"], e["name"].casefold()))
+        return {"area": area, "path": rel.strip("/"), "entries": entries}
+
+    async def _download(self, area: str, rel: str, writer) -> None:
+        path = self._resolve(area, rel)
+        if not path.is_file():
+            raise FileNotFoundError(rel)
+        size = path.stat().st_size
+        quoted = urllib.parse.quote(path.name)
+        head = ["HTTP/1.1 200 OK", "Content-Type: application/octet-stream", f"Content-Length: {size}",
+                f"Content-Disposition: attachment; filename*=UTF-8''{quoted}", "Connection: close",
+                "Cache-Control: no-store", "X-Content-Type-Options: nosniff"]
+        writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                writer.write(chunk)
+                await writer.drain()
+
+    async def _delete(self, area: str, rel: str) -> None:
+        path = self._resolve(area, rel)
+        if path in [r.resolve() for _, r in self._areas().values()]:
+            raise PermissionError(rel)          # never a whole area
+        if not path.exists():
+            raise FileNotFoundError(rel)
+        if path.is_dir() and not path.is_symlink():
+            await asyncio.to_thread(shutil.rmtree, path)
+        else:
+            path.unlink()
+        log.info("companion: deleted %s/%s", area, rel)
+        self._changed(area)
+
+    def _rename(self, area: str, rel: str, to: str) -> str:
+        path = self._resolve(area, rel)
+        name = safe_filename(to)
+        if not name or path in [r.resolve() for _, r in self._areas().values()]:
+            raise ValueError("That name cannot be used.")
+        target = path.with_name(name)
+        if target.exists():
+            raise FileExistsError(name)
+        path.rename(target)
+        self._changed(area)
+        return name
+
+    def _mkdir(self, area: str, rel: str, name: str) -> str:
+        folder = self._resolve(area, rel)
+        name = safe_filename(name)
+        if not name:
+            raise ValueError("That name cannot be used.")
+        (folder / name).mkdir()
+        return name
+
+    def _changed(self, area: str) -> None:
+        if area in ("roms", "romm", "bios", "ports", "inbox"):
+            self._schedule_refresh()      # the library follows the files
 
     def _schedule_refresh(self) -> None:
         """Sort the Inbox once a batch of uploads has settled."""
@@ -282,10 +427,37 @@ def _lan_address() -> str:
             return socket.gethostname()
 
 
+def _page() -> bytes:
+    try:
+        return (WEB / "companion.html").read_bytes()
+    except OSError:
+        return PAGE_MISSING.encode()
+
+
+async def _json(writer, value) -> None:
+    await _respond(writer, 200, "application/json", json.dumps(value).encode())
+
+
+async def _read_json(reader, headers) -> dict:
+    try:
+        length = int(headers.get("content-length", "0"))
+    except ValueError:
+        length = 0
+    if not 0 < length <= 16384:
+        raise ValueError("bad request body")
+    try:
+        value = json.loads(await asyncio.wait_for(reader.readexactly(length), 30))
+    except ValueError as err:
+        raise ValueError("bad request body") from err
+    if not isinstance(value, dict):
+        raise ValueError("bad request body")
+    return value
+
+
 async def _respond(writer, status: int, content_type: str, body: bytes,
                    extra: dict[str, str] | None = None) -> None:
     reasons = {200: "OK", 201: "Created", 303: "See Other", 400: "Bad Request", 403: "Forbidden",
-               404: "Not Found", 411: "Length Required", 500: "Internal Server Error",
+               404: "Not Found", 409: "Conflict", 411: "Length Required", 500: "Internal Server Error",
                507: "Insufficient Storage"}
     head = [f"HTTP/1.1 {status} {reasons.get(status, 'OK')}", f"Content-Type: {content_type}",
             f"Content-Length: {len(body)}", "Connection: close", "Cache-Control: no-store",
@@ -313,69 +485,11 @@ _STYLE = """
 
 PAGE_UNPAIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>Pair this device first</h1>
-<p>On the console, open <b>System &rsaquo; Add files from your phone</b> and scan the code shown there.</p>"""
+<p>On the console, open <b>System &rsaquo; Manage files from your phone</b> and scan the code shown there.</p>"""
 
 PAGE_EXPIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>That pairing code has expired</h1>
-<p>Open <b>System &rsaquo; Add files from your phone</b> on the console again for a fresh code.</p>"""
+<p>Open <b>System &rsaquo; Manage files from your phone</b> on the console again for a fresh code.</p>"""
 
-PAGE = f"""<!doctype html><title>Mudos &middot; Add files</title>{_STYLE}
-<h1>Add files to your console</h1>
-<p>Games, ROMs and BIOS files go to the console's Inbox, and the console sorts them
-for you. If it can't tell which system a disc image belongs to, pick one first.</p>
-<label>System <select id="folder">
- <option value="">Let the console decide</option>
- <option value="bios">BIOS / firmware</option>
- <option value="psx">PlayStation</option><option value="ps2">PlayStation 2</option>
- <option value="psp">PSP</option><option value="saturn">Saturn</option>
- <option value="segacd">Mega-CD / Sega CD</option><option value="dreamcast">Dreamcast</option>
- <option value="gamecube">GameCube</option><option value="wii">Wii</option>
- <option value="arcade">Arcade</option>
-</select></label>
-<div class="drop" id="drop">Tap to choose files, or drop them here
- <input type="file" id="pick" multiple hidden></div>
-<ul id="queue"></ul>
-<h1 style="font-size:17px;margin-top:28px">Waiting in the Inbox</h1>
-<p id="free"></p><ul id="inbox"></ul>
-<script>
-const $ = id => document.getElementById(id);
-const size = n => n > 1e9 ? (n/1e9).toFixed(1)+' GB' : n > 1e6 ? (n/1e6).toFixed(1)+' MB' : Math.ceil(n/1e3)+' KB';
-let queue = Promise.resolve();
-function add(files) {{
-  for (const f of files) {{
-    const li = document.createElement('li');
-    li.innerHTML = `<span>${{f.name.replace(/[<>&]/g,'_')}}</span><span class="st">waiting</span>`;
-    const bar = document.createElement('div'); bar.className = 'bar'; bar.innerHTML = '<i style="width:0"></i>';
-    li.firstChild.appendChild(bar); $('queue').appendChild(li);
-    queue = queue.then(() => send(f, li));
-  }}
-}}
-function send(f, li) {{
-  return new Promise(done => {{
-    const x = new XMLHttpRequest();
-    const folder = $('folder').value;
-    x.open('PUT', '/api/upload/' + encodeURIComponent(f.name) + (folder ? '?folder=' + folder : ''));
-    x.upload.onprogress = e => {{ li.querySelector('i').style.width = (100*e.loaded/e.total)+'%';
-      li.querySelector('.st').textContent = Math.floor(100*e.loaded/e.total)+'%'; }};
-    x.onload = () => {{ const ok = x.status === 201; li.querySelector('.st').textContent = ok ? 'sent' : x.responseText;
-      li.querySelector('.st').className = 'st ' + (ok ? 'ok' : 'err'); refresh(); done(); }};
-    x.onerror = () => {{ li.querySelector('.st').textContent = 'failed'; li.querySelector('.st').className='st err'; done(); }};
-    x.send(f);
-  }});
-}}
-async function refresh() {{
-  const r = await fetch('/api/inbox'); if (!r.ok) return;
-  const d = await r.json();
-  $('free').textContent = size(d.free) + ' free on the console';
-  $('inbox').innerHTML = d.files.length ? '' : '<li>Empty: everything has been sorted.</li>';
-  for (const f of d.files) {{ const li = document.createElement('li');
-    li.textContent = f.name; const s = document.createElement('span'); s.textContent = size(f.size);
-    li.appendChild(s); $('inbox').appendChild(li); }}
-}}
-$('drop').onclick = () => $('pick').click();
-$('pick').onchange = e => add(e.target.files);
-$('drop').ondragover = e => {{ e.preventDefault(); $('drop').classList.add('over'); }};
-$('drop').ondragleave = () => $('drop').classList.remove('over');
-$('drop').ondrop = e => {{ e.preventDefault(); $('drop').classList.remove('over'); add(e.dataTransfer.files); }};
-refresh(); setInterval(refresh, 5000);
-</script>"""
+PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
+<h1>The companion page is missing</h1><p>Reinstall the console software.</p>"""

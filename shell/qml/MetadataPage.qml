@@ -1,0 +1,96 @@
+import QtQuick
+import Mudos
+
+// Descriptions, genres and missing artwork from IGDB and SteamGridDB, with
+// the player's own keys (entered here or from a phone, once).
+SubPage {
+    id: page
+    title: "Game info & artwork"
+    property var status: ({})
+    property bool editing: false
+    property string error: ""
+    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+
+    function refresh() { Backend.call("metadata.status", {}, (r, err) => { if (!err) page.status = r }) }
+    Component.onCompleted: refresh()
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "metadata.changed") page.status = params }
+    }
+    Keys.onPressed: (event) => {
+        if (editing && Buttons.is(event, Buttons.b)) { editing = false; menu.forceActiveFocus(); event.accepted = true }
+    }
+
+    readonly property string progressText: {
+        const s = status
+        if (s.running) return "Looking up " + s.done + " of " + s.total + " games · " + s.matched + " found so far"
+        if (s.error) return s.error
+        if (s.total) return "Last look-up: " + s.matched + " of " + s.total + " games found"
+        return s.igdb || s.sgdb ? "Every game has been looked up." : ""
+    }
+
+    Column {
+        visible: !page.editing
+        width: 1100
+        spacing: 28
+        Text {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            lineHeight: 1.2
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+            text: "Descriptions, genres, release years and any missing covers, backgrounds and logos come from "
+                + "IGDB and SteamGridDB. Both are free but need your own key: SteamGridDB under Preferences › API "
+                + "on steamgriddb.com, IGDB as a client id and secret from an application registered at dev.twitch.tv. "
+                + "Typing them is easiest from your phone (System › Manage files from your phone › Keys). "
+                + "What a store already says about a game always wins."
+        }
+        Text {
+            visible: text !== ""
+            text: page.progressText
+            color: page.status.error && !page.status.running ? Theme.warn : Theme.accent
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+        MenuList {
+            id: menu
+            width: 900
+            rowHeight: 96
+            focus: !page.editing
+            items: [
+                { text: "SteamGridDB", detail: page.status.sgdb ? "Key set" : "Not set", action: () => page.editing = true },
+                { text: "IGDB", detail: page.status.igdb ? "Key set" : "Not set", action: () => page.editing = true },
+                { text: "Enter keys from your phone", action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
+                { text: "Look every game up again", enabled: !!(page.status.igdb || page.status.sgdb) && !page.status.running,
+                  action: () => Backend.call("metadata.refresh", {}, (r, err) => { if (err) page.shell.toast(err, "bad") }) },
+            ]
+        }
+    }
+
+    FormSignIn {
+        id: form
+        visible: page.editing
+        focus: page.editing
+        anchors.fill: parent
+        submitText: "Save keys"
+        requireAll: false
+        message: page.error || "Enter what you have; a field left empty keeps the key already set."
+        error: !!page.error
+        fields: [{ id: "sgdbKey", label: "SteamGridDB API key", kind: "secret" },
+                 { id: "igdbClientId", label: "IGDB client id" },
+                 { id: "igdbClientSecret", label: "IGDB client secret", kind: "secret" }]
+        onSubmitted: (values) => {
+            const params = {}
+            for (const k in values) if ((values[k] || "").trim()) params[k] = values[k].trim()
+            page.error = ""
+            Backend.call("metadata.setKeys", params, (r, err) => {
+                if (err) { page.error = err; return }
+                page.status = r
+                page.editing = false
+                menu.forceActiveFocus()
+                page.shell.toast("Keys saved. Looking your games up…", "good")
+            })
+        }
+    }
+}

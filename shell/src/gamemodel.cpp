@@ -2,6 +2,7 @@
 #include "backend.h"
 
 #include <QJsonObject>
+#include <QMap>
 
 int GameModel::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : int(m_games.size());
@@ -22,6 +23,7 @@ QVariant GameModel::data(const QModelIndex &index, int role) const {
     case LastPlayedRole: return g.value("lastPlayed");
     case PlaytimeRole: return g.value("playtime");
     case AddedAtRole: return g.value("addedAt");
+    case SortTitleRole: return g.value("sortTitle", g.value("title"));
     case GameRole: return g;
     }
     return {};
@@ -32,7 +34,7 @@ QHash<int, QByteArray> GameModel::roleNames() const {
             {PlatformRole, "platform"}, {InstalledRole, "installed"},
             {InstallSizeRole, "installSize"}, {DownloadSizeRole, "downloadSize"},
             {ArtRole, "art"}, {LastPlayedRole, "lastPlayed"}, {PlaytimeRole, "playtime"},
-            {AddedAtRole, "addedAt"}, {GameRole, "game"}};
+            {AddedAtRole, "addedAt"}, {SortTitleRole, "sortTitle"}, {GameRole, "game"}};
 }
 
 void GameModel::reset(const QJsonArray &games) {
@@ -115,6 +117,30 @@ void GameFilter::setInstalledOnly(bool v) { if (v != m_installedOnly) { m_instal
 void GameFilter::setPlayedOnly(bool v) { if (v != m_playedOnly) { m_playedOnly = v; refilter(); } }
 void GameFilter::setNotInstalledOnly(bool v) { if (v != m_notInstalledOnly) { m_notInstalledOnly = v; refilter(); } }
 void GameFilter::setSort(const QString &v) { if (v != m_sort) { m_sort = v; invalidate(); emit changed(); } }
+void GameFilter::setFavouritesOnly(bool v) { if (v != m_favouritesOnly) { m_favouritesOnly = v; refilter(); } }
+void GameFilter::setHiddenOnly(bool v) { if (v != m_hiddenOnly) { m_hiddenOnly = v; refilter(); } }
+void GameFilter::setGenre(const QString &v) { if (v != m_genre) { m_genre = v; refilter(); } }
+
+// Case- and accent-free, so "pokemon" finds "Pokémon".
+static QString folded(const QString &text) {
+    QString out;
+    for (const QChar c : text.normalized(QString::NormalizationForm_D))
+        if (c.category() != QChar::Mark_NonSpacing) out.append(c.toCaseFolded());
+    return out;
+}
+
+void GameFilter::setSearch(const QString &v) {
+    if (v == m_search) return;
+    m_search = v;
+    m_words = folded(v).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    refilter();
+}
+
+QString GameFilter::letterOf(const QString &title) {
+    QString t = folded(title.trimmed());
+    const QChar c = t.isEmpty() ? QChar() : t.at(0).toUpper();
+    return (c >= QLatin1Char('A') && c <= QLatin1Char('Z')) ? QString(c) : QStringLiteral("#");
+}
 
 void GameFilter::refilter() {
     beginFilterChange();
@@ -130,21 +156,72 @@ QVariantMap GameFilter::get(int row) const {
 
 bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
     const auto idx = sourceModel()->index(row, 0, parent);
-    if (!m_provider.isEmpty() && idx.data(GameModel::ProviderRole).toString() != m_provider) return false;
-    if (!m_platform.isEmpty() && idx.data(GameModel::PlatformRole).toString() != m_platform) return false;
-    const bool installed = idx.data(GameModel::InstalledRole).toBool();
+    return accepts(idx.data(GameModel::GameRole).toMap(), false);
+}
+
+bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre) const {
+    if (!m_provider.isEmpty() && g.value("provider").toString() != m_provider) return false;
+    if (!m_platform.isEmpty() && g.value("platform").toString() != m_platform) return false;
+    if (g.value("hidden").toBool() != m_hiddenOnly) return false;
+    const bool installed = g.value("installed").toBool();
     if (m_installedOnly && !installed) return false;
     if (m_notInstalledOnly && installed) return false;
-    if (m_playedOnly && idx.data(GameModel::LastPlayedRole).toDouble() <= 0) return false;
+    if (m_playedOnly && g.value("lastPlayed").toDouble() <= 0) return false;
+    if (m_favouritesOnly && !g.value("favourite").toBool()) return false;
+    if (!ignoreGenre && !m_genre.isEmpty() && !g.value("genres").toStringList().contains(m_genre)) return false;
+    if (!m_words.isEmpty()) {
+        const QString title = folded(g.value("title").toString());
+        for (const auto &w : m_words)
+            if (!title.contains(w)) return false;
+    }
     return true;
 }
 
+QStringList GameFilter::genres() const {
+    QMap<QString, int> counts;
+    auto *src = sourceModel();
+    for (int r = 0; r < src->rowCount(); ++r) {
+        const auto g = src->index(r, 0).data(GameModel::GameRole).toMap();
+        if (!accepts(g, true)) continue;
+        for (const auto &genre : g.value("genres").toStringList()) ++counts[genre];
+    }
+    QStringList out = counts.keys();
+    std::stable_sort(out.begin(), out.end(), [&](const QString &a, const QString &b) { return counts[a] > counts[b]; });
+    return out;
+}
+
+QVariantList GameFilter::letters() const {
+    QVariantList out;
+    QString last;
+    for (int r = 0; r < rowCount(); ++r) {
+        const QString l = letterOf(data(index(r, 0), GameModel::SortTitleRole).toString());
+        if (l != last) {
+            out.append(QVariantMap{{"letter", l}, {"row", r}});
+            last = l;
+        }
+    }
+    return out;
+}
+
 bool GameFilter::lessThan(const QModelIndex &l, const QModelIndex &r) const {
-    if (m_sort == QLatin1String("recent")) {
-        const double a = l.data(GameModel::LastPlayedRole).toDouble();
-        const double b = r.data(GameModel::LastPlayedRole).toDouble();
+    // Every order but title puts the biggest/newest first and falls back to title.
+    const auto number = [&](const QModelIndex &i) -> double {
+        if (m_sort == QLatin1String("recent")) return i.data(GameModel::LastPlayedRole).toDouble();
+        if (m_sort == QLatin1String("added")) return i.data(GameModel::AddedAtRole).toDouble();
+        if (m_sort == QLatin1String("playtime")) return i.data(GameModel::PlaytimeRole).toDouble();
+        if (m_sort == QLatin1String("size")) {
+            const double s = i.data(GameModel::InstallSizeRole).toDouble();
+            return s > 0 ? s : i.data(GameModel::DownloadSizeRole).toDouble();
+        }
+        const auto g = i.data(GameModel::GameRole).toMap();
+        if (m_sort == QLatin1String("year")) return g.value("year").toDouble();
+        if (m_sort == QLatin1String("rating")) return g.value("rating").toDouble();
+        return 0;
+    };
+    if (m_sort != QLatin1String("title")) {
+        const double a = number(l), b = number(r);
         if (a != b) return a > b;
     }
-    return QString::localeAwareCompare(l.data(GameModel::TitleRole).toString(),
-                                       r.data(GameModel::TitleRole).toString()) < 0;
+    return QString::localeAwareCompare(l.data(GameModel::SortTitleRole).toString(),
+                                       r.data(GameModel::SortTitleRole).toString()) < 0;
 }

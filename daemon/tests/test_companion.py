@@ -75,7 +75,7 @@ class Server(unittest.IsolatedAsyncioTestCase):
 
         status, _, page = await request(self.port, "GET", "/", headers={"Cookie": cookie})
         self.assertEqual(status, 200)
-        self.assertIn(b"Add files", page)
+        self.assertIn(b"Send files", page)
 
         status, _, _ = await request(self.port, "PUT", "/api/upload/..%2F..%2Fevil.sfc?folder=psx",
                                      body=b"rom-data", headers={"Cookie": cookie})
@@ -85,6 +85,38 @@ class Server(unittest.IsolatedAsyncioTestCase):
                                      headers={"Cookie": cookie})
         self.assertTrue((self.paths.inbox / "evil.sfc").exists())
         self.assertIn("companion.received", self.notes)
+
+        # ---- the player's files ----
+        roms = self.paths.roms / "snes"
+        roms.mkdir(parents=True)
+        (roms / "Mario.sfc").write_bytes(b"m")
+        get = lambda path: request(self.port, "GET", path, headers={"Cookie": cookie})  # noqa: E731
+        post = lambda path: request(self.port, "POST", path, headers={"Cookie": cookie})  # noqa: E731
+        status, _, body = await get("/api/files?area=roms&path=snes")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"Mario.sfc"', body)
+        status, hdrs, body = await get("/api/download?area=roms&path=snes/Mario.sfc")
+        self.assertEqual((status, body), (200, b"m"))
+        self.assertIn("attachment", hdrs["Content-Disposition"])
+        for bad in ("/api/files?area=roms&path=..", "/api/download?area=roms&path=../../lib.db",
+                    "/api/files?area=prefixes&path="):
+            status, _, _ = await get(bad)
+            self.assertIn(status, (403, 404), bad)
+        (roms / "escape").symlink_to(self.paths.home)        # a link out of the areas
+        status, _, _ = await get("/api/files?area=roms&path=snes/escape")
+        self.assertEqual(status, 403)
+        status, _, _ = await post("/api/rename?area=roms&path=snes/Mario.sfc&to=Super%20Mario.sfc")
+        self.assertEqual(status, 200)
+        self.assertTrue((roms / "Super Mario.sfc").exists())
+        status, _, _ = await post("/api/delete?area=roms&path=")
+        self.assertEqual(status, 403)                       # never a whole area
+        status, _, _ = await post("/api/delete?area=roms&path=snes/Super%20Mario.sfc")
+        self.assertEqual(status, 200)
+        self.assertFalse((roms / "Super Mario.sfc").exists())
+        status, _, _ = await request(self.port, "PUT", "/api/upload/Zelda.sfc?area=roms&path=snes",
+                                     body=b"z", headers={"Cookie": cookie})
+        self.assertEqual(status, 201)
+        self.assertTrue((roms / "Zelda.sfc").exists())
 
         device = self.c.rpc_status()["devices"][0]["id"]
         self.c.rpc_remove_device(device)

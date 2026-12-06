@@ -17,7 +17,7 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, ProviderRole, TitleRole, PlatformRole, InstalledRole,
         InstallSizeRole, DownloadSizeRole, ArtRole, LastPlayedRole, PlaytimeRole, AddedAtRole,
-        GameRole
+        GameRole, SortTitleRole
     };
     using QAbstractListModel::QAbstractListModel;
 
@@ -53,7 +53,14 @@ class GameFilter : public QSortFilterProxyModel {
     Q_PROPERTY(bool installedOnly MEMBER m_installedOnly WRITE setInstalledOnly NOTIFY changed)
     Q_PROPERTY(bool playedOnly MEMBER m_playedOnly WRITE setPlayedOnly NOTIFY changed)
     Q_PROPERTY(bool notInstalledOnly MEMBER m_notInstalledOnly WRITE setNotInstalledOnly NOTIFY changed)
-    Q_PROPERTY(QString sort MEMBER m_sort WRITE setSort NOTIFY changed)  // "title" | "recent"
+    // "title" | "recent" | "added" | "size" | "playtime" | "year" | "rating"
+    Q_PROPERTY(QString sort MEMBER m_sort WRITE setSort NOTIFY changed)
+    Q_PROPERTY(bool favouritesOnly MEMBER m_favouritesOnly WRITE setFavouritesOnly NOTIFY changed)
+    // Hidden games are left out, unless this asks for only them.
+    Q_PROPERTY(bool hiddenOnly MEMBER m_hiddenOnly WRITE setHiddenOnly NOTIFY changed)
+    Q_PROPERTY(QString genre MEMBER m_genre WRITE setGenre NOTIFY changed)
+    // Words that must all appear in the title (case and accents ignored).
+    Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     // Bumps on any change, so bindings that call get() re-evaluate.
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
@@ -69,7 +76,17 @@ public:
     void setPlayedOnly(bool v);
     void setNotInstalledOnly(bool v);
     void setSort(const QString &v);
+    void setFavouritesOnly(bool v);
+    void setHiddenOnly(bool v);
+    void setGenre(const QString &v);
+    void setSearch(const QString &v);
     Q_INVOKABLE QVariantMap get(int row) const;
+    // Genres of the games this view would show with any genre, most common first.
+    Q_INVOKABLE QStringList genres() const;
+    // Jumping through a long, title-sorted list: each first letter ("#" for
+    // digits and symbols) and the row it starts at.
+    Q_INVOKABLE QVariantList letters() const;
+    static QString letterOf(const QString &title);
     int revision() const { return m_revision; }
 
 signals:
@@ -89,5 +106,11 @@ private:
     bool m_playedOnly = false;
     bool m_notInstalledOnly = false;
     QString m_sort = QStringLiteral("title");
+    bool m_favouritesOnly = false;
+    bool m_hiddenOnly = false;
+    QString m_genre;
+    QString m_search;
+    QStringList m_words;
+    bool accepts(const QVariantMap &game, bool ignoreGenre) const;
     int m_revision = 0;
 };

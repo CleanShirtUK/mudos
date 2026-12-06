@@ -42,8 +42,32 @@ FocusScope {
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
+        items.push({ text: "More…", action: () => page.openMore() })
         items.push({ text: "Back", action: () => shell.pop() })
         return items
+    }
+
+    function openMore() {
+        const g = game
+        more.rows = [
+            { label: g.favourite ? "Remove from favourites" : "Add to favourites",
+              action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {
+                  if (err) shell.toast(err, "bad")
+                  else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good")
+              }) },
+            { label: "Change artwork",
+              action: () => shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id }) },
+            { label: "Look up game info again",
+              action: () => Backend.call("metadata.refresh", { gameId: g.id }, (r, err) => {
+                  shell.toast(err ? err : "Looking up " + g.title + "…", err ? "bad" : "info")
+              }) },
+            { label: g.hidden ? "Show in the library again" : "Hide from the library",
+              action: () => Backend.call("library.setHidden", { gameId: g.id, hidden: !g.hidden }, (r, err) => {
+                  if (err) shell.toast(err, "bad")
+                  else shell.toast(g.hidden ? g.title + " is back in the library"
+                                            : g.title + " is hidden. Menu › Show › Hidden games lists it.", "good")
+              }) }]
+        more.show()
     }
 
     GameArt {
@@ -85,6 +109,24 @@ FocusScope {
             font.weight: Font.Bold
             wrapMode: Text.WordWrap
             maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+        Text {   // what the game is: year, genres, maker, rating
+            visible: text !== ""
+            width: parent.width
+            text: {
+                const g = page.game
+                const parts = []
+                if (g.favourite) parts.push("★ Favourite")
+                if (g.year) parts.push(g.year)
+                if ((g.genres || []).length) parts.push(g.genres.slice(0, 3).join(", "))
+                if (g.developer) parts.push(g.developer)
+                if (g.rating) parts.push("Rated " + g.rating)
+                return parts.join("  ·  ")
+            }
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
             elide: Text.ElideRight
         }
         Text {
@@ -140,7 +182,7 @@ FocusScope {
                 id: needsText
                 anchors { fill: parent; margins: 20 }
                 text: "Needs your own copy of: " + (page.game.needs || []).join(", ")
-                      + ".\nAdd it from your phone (System › Transfer files) or a USB stick."
+                      + ".\nAdd it from your phone (System › Manage files from your phone) or a USB stick."
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -170,6 +212,7 @@ FocusScope {
     }
 
     ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: actions }
+    OptionsSheet { id: more; anchors.fill: parent; title: page.game.title || ""; returnFocus: actions }
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }

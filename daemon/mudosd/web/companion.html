@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mudos · Console files</title>
+<style>
+ :root{--bg:#12141a;--card:#1b1f29;--line:#2a3040;--text:#eef0f5;--dim:#9aa1b2;--accent:#5aa0ff;--bad:#ff7a7a;--good:#6fd08c}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:0 16px 48px;max-width:760px;margin:auto}
+ header{position:sticky;top:0;background:var(--bg);padding:16px 0 8px;z-index:2}
+ h1{font-size:20px;margin:0 0 12px} h2{font-size:17px;margin:24px 0 8px} p{color:var(--dim);line-height:1.5;margin:8px 0}
+ nav{display:flex;gap:8px} nav button{flex:1}
+ button,select,input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
+ button{cursor:pointer} button.on{background:var(--text);color:var(--bg);border-color:var(--text)} button.danger{color:var(--bad)}
+ input{width:100%}
+ .drop{border:2px dashed var(--line);border-radius:14px;padding:32px;text-align:center;margin:16px 0;cursor:pointer}
+ .drop.over{border-color:var(--accent);background:#1b2130}
+ ul{list-style:none;padding:0;margin:0} li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+ li .name{flex:1;min-width:0;overflow-wrap:anywhere} li .size{color:var(--dim);white-space:nowrap;font-size:14px}
+ li .acts{display:flex;gap:6px} li .acts button{padding:6px 10px;font-size:14px}
+ a.dir{color:var(--text);text-decoration:none;font-weight:600}
+ .crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:var(--dim);margin:12px 0}
+ .crumbs a{color:var(--accent);text-decoration:none}
+ .row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+ .bar{height:4px;background:var(--line);border-radius:2px;margin-top:6px}.bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+ .err{color:var(--bad)} .ok{color:var(--good)} .hidden{display:none}
+ label{display:block;margin:14px 0 6px;color:var(--dim)}
+ .badge{font-size:13px;padding:2px 8px;border-radius:8px;background:var(--line);color:var(--dim)}
+ .badge.ok{background:#1d3a28;color:var(--good)}
+</style>
+</head>
+<body>
+<header>
+ <h1>Your console</h1>
+ <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="keys">Keys</button></nav>
+</header>
+
+<section id="send">
+ <p>Games, ROMs and BIOS files go to the console's Inbox, and the console sorts them for you.
+ If it can't tell which system a disc image belongs to, pick one first.</p>
+ <label for="folder">System</label>
+ <select id="folder">
+  <option value="">Let the console decide</option>
+  <option value="bios">BIOS / firmware</option>
+  <option value="psx">PlayStation</option><option value="ps2">PlayStation 2</option>
+  <option value="ps3">PlayStation 3</option><option value="psp">PSP</option>
+  <option value="saturn">Saturn</option><option value="segacd">Mega-CD / Sega CD</option>
+  <option value="dreamcast">Dreamcast</option><option value="gamecube">GameCube</option>
+  <option value="wii">Wii</option><option value="switch">Switch</option><option value="arcade">Arcade</option>
+ </select>
+ <div class="drop" id="drop">Tap to choose files, or drop them here<input type="file" id="pick" multiple hidden></div>
+ <ul id="queue"></ul>
+ <h2>Waiting in the Inbox</h2>
+ <p id="free"></p><ul id="inbox"></ul>
+</section>
+
+<section id="files" class="hidden">
+ <p>Your own files on the console: ROMs, BIOS, saves, screenshots. Games installed from a store are managed on the console itself.</p>
+ <div class="crumbs" id="crumbs"></div>
+ <div class="row" id="folderActs">
+  <button id="upHere">Upload here</button><button id="newFolder">New folder</button>
+  <input type="file" id="pickHere" multiple hidden>
+ </div>
+ <ul id="queueHere"></ul>
+ <ul id="listing"></ul>
+</section>
+
+<section id="keys" class="hidden">
+ <p>Game descriptions, genres and missing artwork come from IGDB and SteamGridDB, with your own free keys.
+ Leave a field empty to keep the key already set. Keys never leave the console except to those services.</p>
+ <h2>SteamGridDB <span class="badge" id="sgdbState"></span></h2>
+ <p>steamgriddb.com › your profile › Preferences › API › Generate API key.</p>
+ <label for="sgdbKey">API key</label><input id="sgdbKey" autocomplete="off" spellcheck="false">
+ <h2>IGDB <span class="badge" id="igdbState"></span></h2>
+ <p>dev.twitch.tv › Your Console › Register Your Application (any name, OAuth redirect <code>http://localhost</code>,
+ category Application Integration), then Manage › New Secret.</p>
+ <label for="igdbClientId">Client ID</label><input id="igdbClientId" autocomplete="off" spellcheck="false">
+ <label for="igdbClientSecret">Client secret</label><input id="igdbClientSecret" autocomplete="off" spellcheck="false">
+ <div class="row"><button id="saveKeys">Check and save</button></div>
+ <p id="keysMsg"></p>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const size = n => n > 1e9 ? (n/1e9).toFixed(1)+' GB' : n > 1e6 ? (n/1e6).toFixed(1)+' MB' : Math.max(1, Math.ceil(n/1e3))+' KB';
+async function call(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r.json();
+}
+
+// ---- tabs --------------------------------------------------------------------
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => showTab(b.dataset.tab);
+function showTab(tab) {
+  for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const s of ['send', 'files', 'keys']) $(s).classList.toggle('hidden', s !== tab);
+  if (tab === 'files') browse(state.area, state.path);
+  if (tab === 'keys') loadKeys();
+  history.replaceState(null, '', '#' + tab);
+}
+
+// ---- uploads -------------------------------------------------------------------
+let queue = Promise.resolve();
+function add(files, list, target) {
+  for (const f of files) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="name">${esc(f.name)}<div class="bar"><i style="width:0"></i></div></span><span class="size st">waiting</span>`;
+    list.appendChild(li);
+    queue = queue.then(() => send(f, li, target()));
+  }
+}
+function send(f, li, query) {
+  return new Promise(done => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/upload/' + encodeURIComponent(f.name) + query);
+    const st = li.querySelector('.st');
+    x.upload.onprogress = e => { li.querySelector('i').style.width = (100*e.loaded/e.total)+'%'; st.textContent = Math.floor(100*e.loaded/e.total)+'%'; };
+    x.onload = () => { const ok = x.status === 201; st.textContent = ok ? 'sent' : x.responseText; st.className = 'size st ' + (ok ? 'ok' : 'err'); refreshInbox(); if ($('files').offsetParent) browse(state.area, state.path); done(); };
+    x.onerror = () => { st.textContent = 'failed'; st.className = 'size st err'; done(); };
+    x.send(f);
+  });
+}
+const inboxTarget = () => $('folder').value ? '?folder=' + encodeURIComponent($('folder').value) : '';
+$('drop').onclick = () => $('pick').click();
+$('pick').onchange = e => add(e.target.files, $('queue'), inboxTarget);
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); add(e.dataTransfer.files, $('queue'), inboxTarget); };
+async function refreshInbox() {
+  try {
+    const d = await call('GET', '/api/inbox');
+    $('free').textContent = size(d.free) + ' free on the console';
+    $('inbox').innerHTML = d.files.length ? '' : '<li>Empty: everything has been sorted.</li>';
+    for (const f of d.files) $('inbox').insertAdjacentHTML('beforeend', `<li><span class="name">${esc(f.name)}</span><span class="size">${size(f.size)}</span></li>`);
+  } catch (e) {}
+}
+
+// ---- files ---------------------------------------------------------------------
+const state = { area: '', path: '', areas: [] };
+async function browse(area, path) {
+  state.area = area || ''; state.path = path || '';
+  const crumbs = $('crumbs'), list = $('listing');
+  list.innerHTML = '';
+  if (!state.areas.length) state.areas = (await call('GET', '/api/areas')).areas;
+  $('folderActs').classList.toggle('hidden', !state.area);
+  if (!state.area) {
+    crumbs.textContent = 'Choose a folder';
+    for (const a of state.areas) list.insertAdjacentHTML('beforeend',
+      `<li><a class="dir name" href="#" data-area="${esc(a.id)}">📁 ${esc(a.name)}</a></li>`);
+    list.querySelectorAll('a[data-area]').forEach(el => el.onclick = e => { e.preventDefault(); browse(el.dataset.area, ''); });
+    return;
+  }
+  const areaName = (state.areas.find(a => a.id === state.area) || {}).name || state.area;
+  const parts = state.path ? state.path.split('/') : [];
+  crumbs.innerHTML = '<a href="#" data-p="-1">All</a> › <a href="#" data-p="0">' + esc(areaName) + '</a>' +
+    parts.map((p, i) => ` › <a href="#" data-p="${i + 1}">${esc(p)}</a>`).join('');
+  crumbs.querySelectorAll('a').forEach(el => el.onclick = e => {
+    e.preventDefault(); const n = +el.dataset.p;
+    n < 0 ? browse('', '') : browse(state.area, parts.slice(0, n).join('/'));
+  });
+  let d;
+  try { d = await call('GET', `/api/files?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}`); }
+  catch (e) { list.innerHTML = `<li class="err">${esc(e.message)}</li>`; return; }
+  if (!d.entries.length) list.innerHTML = '<li>Nothing here yet.</li>';
+  for (const f of d.entries) {
+    const rel = (state.path ? state.path + '/' : '') + f.name;
+    const li = document.createElement('li');
+    const q = `area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(rel)}`;
+    li.innerHTML = (f.dir ? `<a class="dir name" href="#">📁 ${esc(f.name)}</a>`
+                          : `<span class="name">${esc(f.name)}</span><span class="size">${size(f.size)}</span>`) +
+      `<span class="acts">${f.dir ? '' : `<a href="/api/download?${q}"><button>Download</button></a>`}` +
+      `<button data-act="rename">Rename</button><button data-act="delete" class="danger">Delete</button></span>`;
+    if (f.dir) li.querySelector('a.dir').onclick = e => { e.preventDefault(); browse(state.area, rel); };
+    li.querySelector('[data-act=rename]').onclick = async () => {
+      const to = prompt('New name', f.name); if (!to || to === f.name) return;
+      try { await call('POST', `/api/rename?${q}&to=${encodeURIComponent(to)}`); browse(state.area, state.path); }
+      catch (e) { alert(e.message); }
+    };
+    li.querySelector('[data-act=delete]').onclick = async () => {
+      if (!confirm(`Delete ${f.name}${f.dir ? ' and everything in it' : ''}? This cannot be undone.`)) return;
+      try { await call('POST', `/api/delete?${q}`); browse(state.area, state.path); }
+      catch (e) { alert(e.message); }
+    };
+    list.appendChild(li);
+  }
+}
+$('upHere').onclick = () => $('pickHere').click();
+$('pickHere').onchange = e => add(e.target.files, $('queueHere'),
+  () => `?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}`);
+$('newFolder').onclick = async () => {
+  const name = prompt('Folder name'); if (!name) return;
+  try { await call('POST', `/api/mkdir?area=${encodeURIComponent(state.area)}&path=${encodeURIComponent(state.path)}&name=${encodeURIComponent(name)}`); browse(state.area, state.path); }
+  catch (e) { alert(e.message); }
+};
+
+// ---- keys ----------------------------------------------------------------------
+function badges(s) {
+  for (const [id, on] of [['sgdbState', s.sgdb], ['igdbState', s.igdb]]) {
+    $(id).textContent = on ? 'set' : 'not set'; $(id).className = 'badge' + (on ? ' ok' : '');
+  }
+}
+async function loadKeys() { try { badges(await call('GET', '/api/keys')); } catch (e) {} }
+$('saveKeys').onclick = async () => {
+  const body = {};
+  for (const id of ['sgdbKey', 'igdbClientId', 'igdbClientSecret']) if ($(id).value.trim()) body[id] = $(id).value.trim();
+  if (!Object.keys(body).length) { $('keysMsg').textContent = 'Nothing to save.'; return; }
+  $('keysMsg').className = ''; $('keysMsg').textContent = 'Checking…';
+  try {
+    badges(await call('POST', '/api/keys', body));
+    for (const id of ['sgdbKey', 'igdbClientId', 'igdbClientSecret']) $(id).value = '';
+    $('keysMsg').className = 'ok'; $('keysMsg').textContent = 'Saved. The console is looking your games up now.';
+  } catch (e) { $('keysMsg').className = 'err'; $('keysMsg').textContent = e.message; }
+};
+
+refreshInbox(); setInterval(refreshInbox, 5000);
+showTab(['send', 'files', 'keys'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
+</script>
+</body>
+</html>

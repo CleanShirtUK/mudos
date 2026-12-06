@@ -57,9 +57,12 @@ class Paths:
     def database(self) -> Path:
         return self.data / "library.db"
 
+    @property
+    def config(self) -> Path:
+        return Path(os.environ.get("XDG_CONFIG_HOME") or self.home / ".config") / "mudos"
+
     def provider_config(self, provider: str) -> Path:
-        base = Path(os.environ.get("XDG_CONFIG_HOME") or self.home / ".config")
-        return base / "mudos" / "providers" / provider
+        return self.config / "providers" / provider
 
     @property
     def libexec(self) -> Path:

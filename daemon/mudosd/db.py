@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -31,6 +31,20 @@ CREATE TABLE IF NOT EXISTS games (
     UNIQUE (provider, key)
 );
 CREATE INDEX IF NOT EXISTS games_recent ON games (last_played DESC) WHERE last_played > 0;
+-- The player's own choices about a game. Kept apart from ``games``, which a
+-- store refresh rewrites (and a sign-out empties): these survive both.
+CREATE TABLE IF NOT EXISTS user_game (
+    id        TEXT PRIMARY KEY,               -- games.id
+    favourite INTEGER NOT NULL DEFAULT 0,
+    hidden    INTEGER NOT NULL DEFAULT 0,
+    art       TEXT NOT NULL DEFAULT '{}'      -- {"cover": url, ...} chosen by the player
+);
+-- What IGDB / SteamGridDB know about a game (see metadata.py).
+CREATE TABLE IF NOT EXISTS metadata (
+    id       TEXT PRIMARY KEY,                -- games.id
+    fetched  REAL NOT NULL DEFAULT 0,         -- last lookup (a miss is recorded too)
+    data     TEXT NOT NULL DEFAULT '{}'       -- {"summary", "genres", "year", "developer", "art": {...}, ...}
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -62,17 +76,44 @@ class Database:
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     # ---- games -------------------------------------------------------------
+    _SELECT = ("SELECT g.*, u.favourite AS u_favourite, u.hidden AS u_hidden, u.art AS u_art,"
+               " m.data AS m_data, m.fetched AS m_fetched FROM games g"
+               " LEFT JOIN user_game u ON u.id = g.id LEFT JOIN metadata m ON m.id = g.id")
+
     def game(self, game_id: str) -> dict | None:
-        row = self.conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+        row = self.conn.execute(self._SELECT + " WHERE g.id = ?", (game_id,)).fetchone()
         return _game(row) if row else None
 
     def games(self, provider: str | None = None) -> list[dict]:
         if provider:
-            rows = self.conn.execute("SELECT * FROM games WHERE provider = ? ORDER BY sort_title",
+            rows = self.conn.execute(self._SELECT + " WHERE g.provider = ? ORDER BY g.sort_title",
                                      (provider,))
         else:
-            rows = self.conn.execute("SELECT * FROM games ORDER BY sort_title")
+            rows = self.conn.execute(self._SELECT + " ORDER BY g.sort_title")
         return [_game(row) for row in rows]
+
+    # ---- the player's choices -------------------------------------------------
+    def set_user(self, game_id: str, **fields: Any) -> None:
+        """favourite / hidden (bool) or art ({kind: url})."""
+        unknown = set(fields) - {"favourite", "hidden", "art"}
+        if unknown:
+            raise ValueError(f"unknown user fields: {sorted(unknown)}")
+        self.conn.execute("INSERT OR IGNORE INTO user_game (id) VALUES (?)", (game_id,))
+        for key, value in fields.items():
+            self.conn.execute(f"UPDATE user_game SET {key} = ? WHERE id = ?",
+                              (json.dumps(value) if key == "art" else int(bool(value)), game_id))
+
+    # ---- metadata ----------------------------------------------------------------
+    def set_metadata(self, game_id: str, data: dict) -> None:
+        self.conn.execute("INSERT INTO metadata (id, fetched, data) VALUES (?, ?, ?)"
+                          " ON CONFLICT(id) DO UPDATE SET fetched = excluded.fetched, data = excluded.data",
+                          (game_id, time.time(), json.dumps(data)))
+
+    def clear_metadata(self, game_id: str | None = None) -> None:
+        if game_id:
+            self.conn.execute("DELETE FROM metadata WHERE id = ?", (game_id,))
+        else:
+            self.conn.execute("DELETE FROM metadata")
 
     def sync_provider(self, provider: str, entries: Iterable[dict]) -> tuple[set[str], set[str]]:
         """Make the stored catalogue for ``provider`` match ``entries``.
@@ -153,5 +194,9 @@ def _game(row: sqlite3.Row) -> dict:
     game["art"] = json.loads(game["art"])
     game["extra"] = json.loads(game["extra"])
     game["installed"] = bool(game["installed"])
-    game["hidden"] = bool(game["hidden"])
+    game["user"] = {"favourite": bool(game.pop("u_favourite", 0)), "hidden": bool(game.pop("u_hidden", 0)),
+                    "art": json.loads(game.pop("u_art", None) or "{}")}
+    game["hidden"] = game["user"]["hidden"]
+    game["meta"] = json.loads(game.pop("m_data", None) or "{}")
+    game["meta_fetched"] = game.pop("m_fetched", None) or 0.0
     return game

@@ -16,15 +16,42 @@ if TYPE_CHECKING:
 log = logging.getLogger("mudosd.library")
 
 
+def merged_info(game: dict) -> dict:
+    """What is known about a game: the store's own facts first, then IGDB's."""
+    own = game["extra"].get("info") or {}
+    meta = game.get("meta") or {}
+    info = {k: own.get(k) or meta.get(k) for k in ("genres", "year", "developer", "publisher", "rating")}
+    info["genres"] = list(info["genres"] or [])
+    info["description"] = game["extra"].get("description") or meta.get("summary", "")
+    return info
+
+
+def merged_art(game: dict) -> dict:
+    """Looked-up art fills gaps; the store's art beats it; the player's pick beats both."""
+    art: dict = {}
+    for layer in ((game.get("meta") or {}).get("art") or {}, game["art"] or {},
+                  (game.get("user") or {}).get("art") or {}):
+        art.update({k: v for k, v in layer.items() if v})
+    return art
+
+
 def public_game(game: dict) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
+    info = merged_info(game)
+    user = game.get("user") or {}
     return {
         "id": game["id"], "provider": game["provider"], "title": game["title"],
+        "sortTitle": game.get("sort_title") or game["title"].casefold(),
         "platform": game["platform"], "installed": game["installed"],
         "installSize": game["install_size"], "downloadSize": game["download_size"],
-        "art": game["art"], "lastPlayed": game["last_played"], "playtime": game["playtime"],
+        "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
         "addedAt": game["added_at"],
-        "description": game["extra"].get("description", ""),
+        "description": info["description"],
+        "genres": info["genres"], "year": info["year"] or 0,
+        "developer": info["developer"] or "", "publisher": info["publisher"] or "",
+        "rating": info["rating"] or 0,
+        "favourite": bool(user.get("favourite")), "hidden": bool(user.get("hidden")),
+        "customArt": sorted(k for k, v in (user.get("art") or {}).items() if v),
         "needs": game["extra"].get("missing", []),
         # Why it can never run here (anti-cheat), or "".
         "unsupported": game["extra"].get("unsupported", ""),
@@ -95,6 +122,8 @@ class Library:
                 self.ctx.rpc.notify("library.changed", {
                     "games": [public_game(g) for g in map(self.ctx.db.game, changed) if g],
                     "removed": sorted(removed)})
+                if changed:
+                    self.ctx.metadata.schedule()     # look the new games up
         except ProviderError as err:
             error = str(err)
             log.warning("%s refresh failed: %s", provider.id, err)
@@ -122,10 +151,37 @@ class Library:
 
     # ---- RPC: library ------------------------------------------------------
     def rpc_list(self) -> list[dict]:
-        return [public_game(g) for g in self.ctx.db.games() if not g["hidden"]]
+        # Hidden games too: the shell leaves them out unless asked to show them.
+        return [public_game(g) for g in self.ctx.db.games()]
 
     def rpc_refresh(self, provider: str | None = None) -> None:
         self.refresh(provider)
+
+    # ---- RPC: the player's choices -------------------------------------------
+    def rpc_set_favourite(self, game_id: str, favourite: bool) -> None:
+        self.game(game_id)
+        self.ctx.db.set_user(game_id, favourite=favourite)
+        self.touch(game_id)
+
+    def rpc_set_hidden(self, game_id: str, hidden: bool) -> None:
+        self.game(game_id)
+        self.ctx.db.set_user(game_id, hidden=hidden)
+        self.touch(game_id)
+
+    def rpc_set_art(self, game_id: str, kind: str, url: str = "") -> None:
+        """The player's pick for one kind of art ("" goes back to the default)."""
+        if kind not in ("cover", "hero", "logo"):
+            raise RpcError(f"unknown art kind: {kind}")
+        if url and not url.startswith("https://"):
+            raise RpcError("artwork must be an https address")
+        game = self.game(game_id)
+        art = dict(game["user"]["art"])
+        if url:
+            art[kind] = url
+        else:
+            art.pop(kind, None)
+        self.ctx.db.set_user(game_id, art=art)
+        self.touch(game_id)
 
     # ---- RPC: providers ----------------------------------------------------
     async def rpc_providers(self) -> list[dict]:

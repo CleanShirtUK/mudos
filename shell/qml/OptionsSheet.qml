@@ -1,0 +1,76 @@
+import QtQuick
+import Mudos
+
+// A panel from the right with a few settings, each opening its list of
+// choices in place. rows: [{label, value (shown), choices: [{text, value}],
+// current, pick: function(value)}] or [{label, action: function}].
+FocusScope {
+    id: sheet
+    property var rows: []
+    property string title: "Options"
+    property var returnFocus: null
+    property int open: -1          // row whose choices are shown, or -1
+    visible: false
+    z: 100                         // over the page's own hints, wherever it is declared
+
+    function show() { open = -1; visible = true; list.currentIndex = 0; list.forceActiveFocus() }
+    function hide() { visible = false; if (returnFocus) returnFocus.forceActiveFocus() }
+
+    readonly property var items: {
+        if (open < 0)
+            return rows.map((r, i) => ({
+                text: r.label, detail: r.value || "",
+                action: () => {
+                    if (r.action) { sheet.hide(); r.action(); return }
+                    sheet.open = i
+                    const at = r.choices.findIndex(c => c.value === r.current)
+                    list.currentIndex = Math.max(0, at)
+                }
+            }))
+        const row = rows[open]
+        return row.choices.map(c => ({
+            text: c.text, detail: c.value === row.current ? "✓" : (c.detail || ""),
+            action: () => { row.pick(c.value); sheet.hide() }
+        }))
+    }
+
+    Keys.onPressed: (event) => {
+        if (Buttons.is(event, Buttons.b) || event.key === Buttons.start) {
+            if (open >= 0) { const was = open; open = -1; list.currentIndex = was }
+            else hide()
+            event.accepted = true
+        }
+    }
+
+    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Rectangle {
+        anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+        width: 720
+        color: Theme.surface
+        Text {
+            id: heading
+            x: 56; y: 96
+            text: sheet.open >= 0 ? sheet.rows[sheet.open].label : sheet.title
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textTitle
+            font.weight: Font.DemiBold
+        }
+        MenuList {
+            id: list
+            anchors { left: parent.left; right: parent.right; top: heading.bottom; bottom: hints.top
+                      leftMargin: 40; rightMargin: 40; topMargin: 36; bottomMargin: 24 }
+            interactive: true
+            focus: true
+            items: sheet.items
+            highlightRangeMode: ListView.ApplyRange
+            preferredHighlightBegin: 80
+            preferredHighlightEnd: height - 160
+        }
+        HintBar {
+            id: hints
+            anchors { right: parent.right; bottom: parent.bottom; margins: 56 }
+            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+        }
+    }
+}
