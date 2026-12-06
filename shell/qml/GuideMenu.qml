@@ -34,11 +34,14 @@ FocusScope {
     }
     Glass {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
+        anchors { left: parent.left; top: parent.top; margins: 24 }
         width: 640
+        // As tall as its rows and hints: a short menu is a short panel.
+        height: Math.min(parent.height - 48, 72 + body.implicitHeight + 56 + guideHints.height + 56)
 
         Column {
-            anchors { fill: parent; margins: 56; topMargin: 72 }
+            id: body
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 56; topMargin: 72 }
             spacing: 40
             StatusRow { width: parent.width }
             Column {
@@ -85,6 +88,7 @@ FocusScope {
             }
         }
         HintBar {
+            id: guideHints
             anchors { left: parent.left; bottom: parent.bottom; margins: 56 }
             hints: [{ button: "a", text: "Select" }, { button: "b", text: "Resume" }]
         }

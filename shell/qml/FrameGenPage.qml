@@ -71,9 +71,9 @@ SubPage {
                 id: needText
                 anchors { fill: parent; margins: 20 }
                 text: page.fetching ? "Downloading Lossless Scaling's frame generation build through Steam…"
-                    : page.job ? "Installing Lossless Scaling: " + page.job.stage
+                    : page.job ? "Installing Lossless Scaling: " + (page.job.stage || "")
                                  + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
-                    : !page.status.layer || page.status.losslessInstalled ? page.status.reason
+                    : !page.status.layer || page.status.losslessInstalled ? (page.status.reason || "")
                     : page.status.losslessOwned ? "Frame generation uses Lossless Scaling from your Steam library. Install it once (it is not shown as a game)."
                     : "Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam, sign in to Steam here, and it appears."
                 color: Theme.text

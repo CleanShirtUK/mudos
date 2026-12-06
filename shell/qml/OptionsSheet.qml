@@ -57,8 +57,10 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     Glass {
-        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; margins: 24 }
+        anchors { top: parent.top; right: parent.right; margins: 24 }
         width: 720
+        // As tall as its rows and hints, up to the full screen (then the list scrolls).
+        height: Math.min(parent.height - 48, heading.y + heading.height + 36 + list.contentHeight + 24 + hints.height + 56)
         Text {
             id: heading
             x: 56; y: 96

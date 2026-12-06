@@ -330,8 +330,9 @@ class Library:
 
         async def work(job):
             await provider.install(game, job)
-            # Playable now; the refresh after fills in size and path.
-            self.ctx.db.update_game(game_id, installed=True)
+            # Playable now; the refresh after fills in the exact size and path.
+            self.ctx.db.update_game(game_id, installed=True,
+                                    install_size=game.get("install_size") or game.get("download_size") or 0)
             self.touch(game_id)
             self.refresh(provider.id)
 

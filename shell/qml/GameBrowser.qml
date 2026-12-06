@@ -138,7 +138,7 @@ FocusScope {
         ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
         ListView {
             id: chipList
-            anchors { left: lt.right; leftMargin: 16; right: rt.left; rightMargin: 16
+            anchors { left: lt.right; leftMargin: 16; right: parent.right; rightMargin: rt.width + 16
                       top: parent.top; bottom: parent.bottom }
             orientation: ListView.Horizontal
             spacing: 16
@@ -240,7 +240,6 @@ FocusScope {
             return p
         }
         visible: parts.length > 0
-        height: visible ? implicitHeight : 0
         text: parts.join("   ·   ")
         color: Theme.accent
         font.family: Theme.font
