@@ -18,6 +18,9 @@ firmware_install = { file = "{bios}/ps3/PS3UPDAT.PUP", check = "config/rpcs3/dev
 # Keys go beside the ISO or into the BIOS folder's ps3/keys, filed there
 # from the Inbox.
 key_files = { ext = "dkey", dir = "ps3/keys" }
+# A failed boot (a wrong disc key, a broken image) leaves an error dialog
+# only a mouse can close: its "Reason:" line ends the game instead.
+fatal_log = { process = "rpcs3", pattern = "^Reason: (.+)" }
 
 [emulator.links]
 "config/rpcs3/data/redump" = "{bios}/ps3/keys"

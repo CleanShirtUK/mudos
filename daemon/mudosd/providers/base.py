@@ -29,6 +29,10 @@ class LaunchSpec:
     # that the game failed: start it once more (Steam games while Valve's
     # client was cold-starting for them).
     retry_quick_exit: bool = False
+    # An emulator that reports a failed start in its log and then waits on a
+    # mouse-only error dialog: (process name, regex whose group 1 is the
+    # reason). Seen, the game is ended and the player told why.
+    fatal_log: tuple[str, str] | None = None
 
 
 @dataclass

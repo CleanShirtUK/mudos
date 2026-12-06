@@ -342,14 +342,16 @@ class EmulationProvider(Provider):
             self._seed_flatpak_config(system)
             self._link_flatpak_dirs(system)
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
+            fail = system.emulator.get("fatal_log")
+            fatal = (fail["process"], fail["pattern"]) if fail else None
             run = ["flatpak", "run", f"--filesystem={self.ctx.paths.games}", system.flatpak]
             if first := self._firmware_install(system):
                 # Installed into the emulator once, in the game's own scope, then
                 # the game. The installer's windows are answered by the launcher
                 # (launcher.SETUP_WINDOWS), which also ends it when it is done.
                 script = shlex.join([*run, *first]) + "; exec " + shlex.join([*run, *args])
-                return LaunchSpec(["sh", "-c", script])
-            return LaunchSpec([*run, *args])
+                return LaunchSpec(["sh", "-c", script], fatal_log=fatal)
+            return LaunchSpec([*run, *args], fatal_log=fatal)
         core = CORES / f"{system.core}_libretro.so"
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")

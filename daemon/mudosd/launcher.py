@@ -163,6 +163,8 @@ class Launcher:
         asyncio.create_task(self._discover_units())
         asyncio.create_task(self._watch_links(game["id"]))
         asyncio.create_task(self._pass_setup_dialogs(game["id"], [tuple(a) for a in spec.answers]))
+        if spec.fatal_log:
+            asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))
         if spec.pointer and spec.pointer_until:
             asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
@@ -208,6 +210,41 @@ class Launcher:
                     if end:
                         await asyncio.sleep(2)
                         await asyncio.create_subprocess_exec("pkill", "-u", str(os.getuid()), "-f", end)
+
+    async def _watch_fatal(self, game_id: str, comm: str, pattern: str) -> None:
+        """End a game whose emulator logged that it could not start, and say
+        why: its error dialog needs a mouse."""
+        regex = re.compile(pattern)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "journalctl", "--user", "--follow", "--lines=0", "--output=cat", f"_COMM={comm}",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        except OSError as err:
+            log.warning("cannot follow the journal: %s", err)
+            return
+        try:
+            while self.current and self.current["gameId"] == game_id:
+                try:
+                    line = await asyncio.wait_for(proc.stdout.readline(), timeout=2)
+                except asyncio.TimeoutError:
+                    continue
+                if not line:
+                    return
+                match = regex.search(line.decode(errors="replace").strip())
+                if not match or not self.current or self.current["gameId"] != game_id:
+                    continue
+                reason = match.group(1).strip().rstrip(".")
+                log.info("%s failed to start: %s", game_id, reason)
+                self.current["failed"] = True
+                self.ctx.rpc.notify("game.failed", {
+                    "gameId": game_id, "title": self.current.get("title", ""),
+                    "error": f"{self.current.get('title') or 'The game'} could not start: {reason}."})
+                await self.quit()
+                return
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
 
     async def _watch_links(self, game_id: str) -> None:
         """Pages the game opens (see providers.windows.prepare_prefix) go to the
@@ -284,7 +321,9 @@ class Launcher:
                 self.current, self._proc = None, None
                 await self.launch(game, replace(spec, retry_quick_exit=False))
                 return
-            if code and ended - current["started"] < FAILED_START_SECONDS:
+            if current.get("failed"):
+                pass   # already told (_watch_fatal), and not play
+            elif code and ended - current["started"] < FAILED_START_SECONDS:
                 # Died straight away: tell the player rather than silently
                 # dropping back home, and do not count it as play.
                 self.ctx.rpc.notify("game.failed", {
