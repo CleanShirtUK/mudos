@@ -9,12 +9,16 @@ asset = "\\.appimage$"
 
 [launch]
 binary = "*.appimage"
+# First start asks (mouse-only dialogs) to build oot.o2r from the ROM: the
+# controller drives the pointer until it exists.
+setup_done = "~/.local/share/soh/oot.o2r"
 
 # Any of these dumps works (HarbourMasters' docs/supportedHashes.json). The
-# port finds the ROM next to itself and builds its asset archive on first run.
+# port looks for the ROM in its data folder and builds its asset archive from
+# it on first run.
 [[requires]]
 name = "Ocarina of Time (N64 or GameCube ROM, .z64)"
-dest = "oot.z64"
+dest = "~/.local/share/soh/oot.z64"
 sha1 = [
   "328a1f1beba30ce5e178f031662019eb32c5f3b5", "cfbb98d392e4a9d39da8285d10cbef3974c2f012",
   "0227d7c0074f2d0ac935631990da8ec5914597b4", "f46239439f59a2a594ef83cf68ef65043b1bffe2",

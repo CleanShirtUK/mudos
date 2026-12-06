@@ -9,6 +9,9 @@ asset = "-Linux\\.zip$"
 
 [launch]
 binary = "2ship.appimage"
+# First start asks (mouse-only dialogs) to build mm.o2r from the ROM next to
+# the AppImage: the controller drives the pointer until it exists.
+setup_done = "mm.o2r"
 
 # HarbourMasters' docs/supportedHashes.json (NTSC-U 1.0 and GameCube).
 [[requires]]

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import Provider, ProviderError, SignIn
-from .emulation import _games_in, _thumbnails
+from .emulation import _digests, _games_in, _thumbnails
 
 log = logging.getLogger(__name__)
 
@@ -324,6 +324,52 @@ class RommProvider(Provider):
         finally:
             archive.unlink(missing_ok=True)
 
+    # ---- files for other providers (ports needing a ROM) -------------------
+    async def fetch_by_hash(self, sha1s: list[str], md5s: list[str], dest: Path, job=None) -> bool:
+        """Find a ROM with one of these hashes on the server and put it at
+        ``dest`` (unpacked from its zip if need be). True if placed."""
+        if not self._auth():
+            return False
+        wanted_sha1, wanted_md5 = {h.lower() for h in sha1s}, {h.lower() for h in md5s}
+        rom = None
+        for kind, values in (("sha1_hash", wanted_sha1), ("md5_hash", wanted_md5)):
+            for value in sorted(values):
+                try:
+                    found = await asyncio.to_thread(self._get_json, f"/api/roms/by-hash?{kind}={value}")
+                except ProviderError:
+                    continue
+                if isinstance(found, dict) and found.get("id"):
+                    rom = found
+                    break
+            if rom:
+                break
+        if not rom:
+            return False
+        job = job or _QuietJob()
+        job.update(stage=f"Fetching {rom.get('name') or rom['fs_name']} from RomM", progress=0.0,
+                   total=rom.get("fs_size_bytes") or 0, force=True)
+        staging = dest.parent / (".romm-" + str(rom["id"]))
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        try:
+            path = f"/api/roms/{rom['id']}/content/{urllib.parse.quote(rom['fs_name'])}"
+            got = await asyncio.to_thread(self._download, path, staging / rom["fs_name"], job)
+            candidates = [got]
+            if got.suffix.lower() == ".zip":
+                await asyncio.to_thread(_unzip, got, staging)
+                candidates = [p for p in staging.rglob("*") if p.is_file()]
+            for candidate in candidates:
+                md5, sha1 = await asyncio.to_thread(_digests, candidate)
+                if sha1 in wanted_sha1 or md5 in wanted_md5:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.replace(dest)
+                    log.info("placed %s from RomM rom %s", dest.name, rom["id"])
+                    return True
+            log.warning("RomM rom %s did not contain a file with the wanted hash", rom["id"])
+            return False
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
     async def uninstall(self, game: dict) -> None:
         folder = self._folder(game["extra"]["system"], game["extra"]["rom_id"])
         await asyncio.to_thread(shutil.rmtree, folder, True)
@@ -337,6 +383,14 @@ class RommProvider(Provider):
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
         return self._emulation.launch_rom(system, rom)
+
+
+class _QuietJob:
+    """Stands in for a Job when a download has no progress to show."""
+    total = 0
+
+    def update(self, **_: Any) -> None:
+        pass
 
 
 def pick_boot(system, roms: list[Path]) -> Path | None:

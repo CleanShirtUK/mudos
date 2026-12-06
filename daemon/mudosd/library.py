@@ -162,6 +162,7 @@ class Library:
             spec = await p.client_sign_in()
         except ProviderError as err:
             raise RpcError(str(err)) from err
+        spec.pointer = True
         pseudo = {"id": f"system:{p.id}-client", "title": f"{p.name} sign-in"}
         state = await self.ctx.launcher.launch(pseudo, spec)
         asyncio.create_task(self._watch_client(p, pseudo["id"]))

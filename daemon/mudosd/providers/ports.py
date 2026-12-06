@@ -95,8 +95,15 @@ class PortsProvider(Provider):
             return Path.home() / ".var/app" / recipe.flatpak / relative
         return self._dir(recipe) / recipe.source.get("data_dir", "")
 
+    def _req_path(self, recipe: Recipe, req: Requirement) -> Path:
+        """Where a required file goes: next to the port, or ``~/...`` for ports
+        that look in their own data folder."""
+        if req.dest.startswith("~/"):
+            return self.ctx.paths.home / req.dest[2:]
+        return self._data_dir(recipe) / req.dest
+
     def _requirement_met(self, recipe: Recipe, req: Requirement) -> bool:
-        return (self._data_dir(recipe) / req.dest).is_file()
+        return self._req_path(recipe, req).is_file()
 
     # ---- install -----------------------------------------------------------
     async def install(self, game: dict, job) -> None:
@@ -138,6 +145,8 @@ class PortsProvider(Provider):
         # Keep player-supplied files across reinstalls/updates.
         if target.exists():
             for req in recipe.requires:
+                if req.dest.startswith("~/"):
+                    continue   # lives outside the port's folder
                 old = target / recipe.source.get("data_dir", "") / req.dest
                 if old.is_file():
                     new = staging / recipe.source.get("data_dir", "") / req.dest
@@ -174,9 +183,18 @@ class PortsProvider(Provider):
                                 (await asyncio.to_thread(n64_hashes, hashes)).items()
                                 if sha1 in req.sha1 or md5 in req.md5), None)
             if match is None and swapped is None:
-                still.append(req.name)
+                # Not on the console: the player's RomM may have it.
+                dest = self._req_path(recipe, req)
+                romm = self.ctx.library.providers.get("romm")
+                try:
+                    placed = bool(romm) and await romm.fetch_by_hash(req.sha1, req.md5, dest, job)
+                except ProviderError as err:
+                    log.info("%s: RomM lookup failed: %s", recipe.id, err)
+                    placed = False
+                if not placed:
+                    still.append(req.name)
                 continue
-            dest = self._data_dir(recipe) / req.dest
+            dest = self._req_path(recipe, req)
             dest.parent.mkdir(parents=True, exist_ok=True)
             if swapped is not None:
                 await asyncio.to_thread(dest.write_bytes, n64_to_z64(swapped.read_bytes()))
@@ -209,6 +227,9 @@ class PortsProvider(Provider):
         if missing:
             raise ProviderError("Needs: " + ", ".join(missing)
                                 + ". Add the file to the Inbox from your phone or a USB stick.")
+        for seed in recipe.launch.get("seed", []):
+            path = Path(os.path.expanduser(seed["file"].replace("~", str(self.ctx.paths.home), 1)))
+            await asyncio.to_thread(seed_settings, path, seed.get("set", {}))
         args = [str(a) for a in recipe.launch.get("args", [])]
         env = {k: str(v) for k, v in recipe.launch.get("env", {}).items()}
         if recipe.flatpak:
@@ -217,11 +238,39 @@ class PortsProvider(Provider):
         if not binary or not binary.exists():
             raise ProviderError(f"{recipe.title} is damaged; reinstall it")
         binary.chmod(binary.stat().st_mode | 0o111)
+        setup = self._setup_marker(recipe)
         return LaunchSpec([str(binary), *args], {"APPIMAGE_EXTRACT_AND_RUN": "1", **env},
-                          cwd=str(binary.parent))
+                          cwd=str(binary.parent), pointer=bool(setup), pointer_until=setup)
+
+    def _setup_marker(self, recipe: Recipe) -> str:
+        """The file a port's own first-run setup (mouse-only dialogs) creates,
+        if that setup is still to do; else ""."""
+        done = recipe.launch.get("setup_done")
+        if not done:
+            return ""
+        path = (self.ctx.paths.home / done[2:]) if done.startswith("~/") else self._dir(recipe) / done
+        return "" if path.exists() else str(path)
 
 
 # ---- helpers (run in threads) ---------------------------------------------
+def seed_settings(path: Path, values: dict) -> None:
+    """Fill in settings a port would otherwise ask for on first start, in a
+    ``key value`` per line config file. Only empty or missing keys change, so
+    the player's own choices stay."""
+    lines = path.read_text().splitlines() if path.is_file() else []
+    seen = set()
+    for i, line in enumerate(lines):
+        key, _, value = line.partition(" ")
+        if key in values:
+            seen.add(key)
+            if not value.strip():
+                lines[i] = f"{key} {values[key]}"
+    lines += [f"{k} {v}" for k, v in values.items() if k not in seen]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+
+
+
 def _github_latest(repo: str) -> dict:
     request = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
                                      headers={"User-Agent": USER_AGENT,

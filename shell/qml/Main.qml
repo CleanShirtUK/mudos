@@ -80,15 +80,29 @@ Window {
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront
     }
 
+    // Pointer the console turned on for a game's setup: off again when the
+    // daemon says the setup is done (Guide can still turn it on by hand).
+    property bool autoPointer: false
+    onRunningChanged: if (autoPointer && running && running.gameId && !running.pointer) {
+        autoPointer = false
+        Gamepad.mouseMode = false
+    }
+
     onRunningIdChanged: {
         Gamescope.game = runningId
         if (runningId) {
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
-            // A store client's sign-in window (system:*) is driven as a mouse.
-            if (runningId.startsWith("system:")) Gamepad.mouseMode = true
+            // A store client's sign-in or a port's first-run setup: mouse-only
+            // windows, so the controller drives the pointer.
+            if (running.pointer) {
+                autoPointer = true
+                Gamepad.mouseMode = true
+                toast("Stick moves the pointer, A clicks. Guide › Controller as mouse turns it off.")
+            }
         } else {
             closeGuide(true)
+            autoPointer = false
             Gamepad.mouseMode = false
             Gamepad.passthrough = false
             }

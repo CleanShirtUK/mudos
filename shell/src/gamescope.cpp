@@ -101,6 +101,7 @@ void Gamescope::setGame(const QString &id) {
     if (id == m_game) return;
     m_game = id;
     m_gameAppId = id.isEmpty() ? 0 : appIdFor(id);
+    m_gameWindows.clear();
     if (m_gameHasWindow) {
         m_gameHasWindow = false;
         emit gameHasWindowChanged();
@@ -140,12 +141,20 @@ void Gamescope::readEvents() {
             // sandboxes all included, whatever their PID namespace).
             if (m_gameAppId && !m_ours.contains(map->window)) {
                 tag(map->window, m_gameAppId);
+                if (!map->override_redirect) {
+                    m_gameWindows.removeAll(map->window);
+                    m_gameWindows.append(map->window);
+                }
                 if (!m_gameHasWindow && !map->override_redirect) {
                     m_gameHasWindow = true;
                     emit gameHasWindowChanged();
                 }
             }
         }
+        if (type == XCB_UNMAP_NOTIFY)
+            m_gameWindows.removeAll(reinterpret_cast<xcb_unmap_notify_event_t *>(event)->window);
+        else if (type == XCB_DESTROY_NOTIFY)
+            m_gameWindows.removeAll(reinterpret_cast<xcb_destroy_notify_event_t *>(event)->window);
         free(event);
     }
     if (xcb_connection_has_error(m_conn)) {
@@ -154,10 +163,51 @@ void Gamescope::readEvents() {
     }
 }
 
+bool Gamescope::pointerBounds(int &x, int &y, int &w, int &h) {
+    while (!m_gameWindows.isEmpty()) {
+        const xcb_window_t win = m_gameWindows.last();
+        auto *geo = xcb_get_geometry_reply(m_conn, xcb_get_geometry(m_conn, win), nullptr);
+        auto *pos = geo ? xcb_translate_coordinates_reply(
+                              m_conn, xcb_translate_coordinates(m_conn, win, m_root, 0, 0), nullptr)
+                        : nullptr;
+        if (geo && pos && geo->width > 1 && geo->height > 1) {
+            x = pos->dst_x; y = pos->dst_y; w = geo->width; h = geo->height;
+            free(geo); free(pos);
+            return true;
+        }
+        free(geo); free(pos);
+        m_gameWindows.removeLast();   // gone
+    }
+    return false;
+}
+
 void Gamescope::fakeMotion(int dx, int dy) {
     if (!m_conn || (!dx && !dy)) return;
-    // detail 1: relative motion.
-    xcb_test_fake_input(m_conn, XCB_MOTION_NOTIFY, 1, XCB_CURRENT_TIME, XCB_NONE, int16_t(dx), int16_t(dy), 0);
+    int x, y, w, h;
+    if (!m_gameAppId || !pointerBounds(x, y, w, h)) {
+        // detail 1: relative motion.
+        xcb_test_fake_input(m_conn, XCB_MOTION_NOTIFY, 1, XCB_CURRENT_TIME, XCB_NONE, int16_t(dx), int16_t(dy), 0);
+        xcb_flush(m_conn);
+        return;
+    }
+    // Gamescope scales the game's window to the screen, but X input is in the
+    // window's own size: move in screen-sized steps scaled to the window, and
+    // never leave it (outside it, clicks would land on the console behind).
+    auto *ptr = xcb_query_pointer_reply(m_conn, xcb_query_pointer(m_conn, m_root), nullptr);
+    if (!ptr) return;
+    const double scale = double(w) / 1920.0;
+    m_restX += dx * scale;
+    m_restY += dy * scale;
+    const int stepX = int(m_restX), stepY = int(m_restY);
+    m_restX -= stepX;
+    m_restY -= stepY;
+    const int nx = qBound(x, ptr->root_x + stepX, x + w - 1);
+    const int ny = qBound(y, ptr->root_y + stepY, y + h - 1);
+    free(ptr);
+    // detail 0: absolute. Gamescope places absolute positions relative to the
+    // focused window, so send them in its coordinates.
+    xcb_test_fake_input(m_conn, XCB_MOTION_NOTIFY, 0, XCB_CURRENT_TIME, m_root,
+                        int16_t(nx - x), int16_t(ny - y), 0);
     xcb_flush(m_conn);
 }
 

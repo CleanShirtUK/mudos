@@ -9,6 +9,8 @@ asset = "^sm64coopdx_Linux\\.zip$"
 
 [launch]
 binary = "sm64coopdx"
+# Skip the first-start language picker.
+seed = [{ file = "~/.local/share/sm64coopdx/sm64config.txt", set = { language = "English" } }]
 
 # The game scans its own folder for the US ROM (md5 in src/pc/rom_checker.cpp;
 # sha1 as in the decompilation project).

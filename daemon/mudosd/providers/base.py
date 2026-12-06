@@ -17,6 +17,11 @@ class LaunchSpec:
     argv: list[str]
     env: dict[str, str] = field(default_factory=dict)
     cwd: str | None = None
+    # Start with the controller driving the mouse (a game's own first-run
+    # setup or sign-in that has no controller support).
+    pointer: bool = False
+    # ...until this file exists (the setup created it); then normal controls.
+    pointer_until: str = ""
 
 
 @dataclass

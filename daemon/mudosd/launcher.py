@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .rpc import RpcError
@@ -63,7 +64,7 @@ class Launcher:
     def state(self) -> dict | None:
         if not self.current:
             return None
-        return {k: self.current[k] for k in ("gameId", "unit", "state", "frozen", "started")}
+        return {k: self.current.get(k) for k in ("gameId", "unit", "state", "frozen", "started", "pointer")}
 
     def _push(self) -> None:
         self.ctx.rpc.notify("game.state", self.state())
@@ -91,11 +92,24 @@ class Launcher:
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
-                        "state": "running", "frozen": False, "title": game["title"]}
+                        "state": "running", "frozen": False, "title": game["title"],
+                        "pointer": spec.pointer}
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
+        if spec.pointer and spec.pointer_until:
+            asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
+
+    async def _pointer_until(self, game_id: str, marker: Path) -> None:
+        """Hand the controller back to the game once its setup is done."""
+        while self.current and self.current["gameId"] == game_id and self.current.get("pointer"):
+            if marker.exists():
+                self.current["pointer"] = False
+                log.info("%s: setup done, controller back to normal", game_id)
+                self._push()
+                return
+            await asyncio.sleep(2)
 
     def _write_game_file(self, unit: str | None, env: dict[str, str]) -> None:
         path = self.ctx.paths.game_file

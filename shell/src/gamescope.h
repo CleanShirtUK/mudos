@@ -77,4 +77,9 @@ private:
     quint32 m_gameAppId = 0;
     bool m_gameInFront = false;
     bool m_gameHasWindow = false;
+    // The game's top-level windows, newest last: the controller pointer stays
+    // inside the newest (gamescope scales it to the screen, X does not).
+    QList<xcb_window_t> m_gameWindows;
+    double m_restX = 0, m_restY = 0;   // sub-pixel motion carried over
+    bool pointerBounds(int &x, int &y, int &w, int &h);
 };
