@@ -332,6 +332,12 @@ class EmulationProvider(Provider):
         if missing := self._missing_bios(system):
             raise ProviderError("Needs " + ", ".join(missing)
                                 + ". Add it to the Inbox from your phone or a USB stick.")
+        keys = system.emulator.get("key_files")
+        if keys and disc_key_missing(rom, self.ctx.paths.bios / keys["dir"]):
+            raise ProviderError(
+                f"This disc image is encrypted and needs its disc key: a file named "
+                f"\"{rom.stem}.{keys['ext']}\" from the same dump. Send it from your phone "
+                f"(Tools › Files from your phone) and the console files it away.")
         if system.flatpak:
             self._seed_flatpak_config(system)
             self._link_flatpak_dirs(system)
@@ -646,7 +652,19 @@ class _Disc:
         if pvd[1:6] != b"CD001":
             return {}
         record = pvd[156:190]
-        lba, size = int.from_bytes(record[2:6], "little"), int.from_bytes(record[10:14], "little")
+        return self.entries(int.from_bytes(record[2:6], "little"), int.from_bytes(record[10:14], "little"))
+
+    def find(self, path: str) -> tuple[int, int] | None:
+        """(lba, size) of a file by its path from the root, or None."""
+        entries = self.root_entries()
+        parts = path.upper().split("/")
+        for part in parts[:-1]:
+            if part not in entries:
+                return None
+            entries = self.entries(*entries[part])
+        return entries.get(parts[-1])
+
+    def entries(self, lba: int, size: int) -> dict[str, tuple[int, int]]:
         data = self.sector(lba, max(1, min(8, (size + 2047) // 2048)))
         entries, pos = {}, 0
         while pos < len(data):
@@ -660,6 +678,32 @@ class _Disc:
                              int.from_bytes(data[pos + 10:pos + 14], "little"))
             pos += length
         return entries
+
+
+def disc_key_missing(iso: Path, key_dir: Path) -> bool:
+    """True for a PS3 disc image that is still encrypted (a plain Redump
+    dump) with no disc key where RPCS3 looks: a .dkey or .key named like the
+    image, beside it or in its redump folder (linked to `key_dir`). RPCS3
+    tells the same way: EBOOT.BIN without its "SCE" header is encrypted.
+    3k3y images carry their key in a watermark and need no file."""
+    if iso.suffix.lower() != ".iso":
+        return False
+    for folder in (iso.parent, key_dir):
+        if any((folder / (iso.stem + ext)).is_file() for ext in (".dkey", ".key")):
+            return False
+    try:
+        with open(iso, "rb") as fh:
+            fh.seek(0xF70)
+            if fh.read(16).endswith(b"3K BLD"):
+                return False
+        disc = _Disc(iso)
+        try:
+            eboot = disc.find("PS3_GAME/USRDIR/EBOOT.BIN")
+            return bool(eboot) and disc.sector(eboot[0])[:4] != b"SCE\x00"
+        finally:
+            disc.close()
+    except (OSError, IndexError, ValueError):
+        return False
 
 
 def identify_disc(path: Path) -> str | None:

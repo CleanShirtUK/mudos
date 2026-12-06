@@ -135,3 +135,45 @@ class Inbox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _ps3_iso(path: Path, eboot: bytes) -> Path:
+    """A minimal ISO 9660 image holding PS3_GAME/USRDIR/EBOOT.BIN."""
+    def record(name: bytes, lba: int, size: int) -> bytes:
+        body = bytes([0]) + lba.to_bytes(4, "little") + lba.to_bytes(4, "big") \
+            + size.to_bytes(4, "little") + size.to_bytes(4, "big") + bytes(14) + bytes([len(name)]) + name
+        body = bytes([33 + len(name) + (len(name) + 1) % 2]) + body
+        return body + bytes(body[0] - len(body))
+    img = bytearray(2048 * 24)
+    pvd = bytearray(2048)
+    pvd[0:6] = b"\x01CD001"
+    pvd[156:156 + 34] = record(b"\x00", 20, 2048)
+    img[16 * 2048:17 * 2048] = pvd
+    for lba, entry in ((20, record(b"PS3_GAME", 21, 2048)), (21, record(b"USRDIR", 22, 2048)),
+                       (22, record(b"EBOOT.BIN;1", 23, len(eboot)))):
+        img[lba * 2048:lba * 2048 + len(entry)] = entry
+    img[23 * 2048:23 * 2048 + len(eboot)] = eboot
+    path.write_bytes(bytes(img))
+    return path
+
+
+class DiscKeyTest(unittest.TestCase):
+    def test_encrypted_disc_needs_its_key(self):
+        tmp = Path(tempfile.mkdtemp())
+        keys = tmp / "keys"
+        keys.mkdir()
+        iso = _ps3_iso(tmp / "Game (USA).iso", b"\xb2\xac\x1d\xd2" * 4)
+        self.assertTrue(emulation.disc_key_missing(iso, keys))
+        (keys / "Game (USA).dkey").write_text("0" * 32)
+        self.assertFalse(emulation.disc_key_missing(iso, keys))
+
+    def test_key_beside_the_image(self):
+        tmp = Path(tempfile.mkdtemp())
+        iso = _ps3_iso(tmp / "Game.iso", b"\xb2\xac\x1d\xd2")
+        (tmp / "Game.key").write_bytes(bytes(16))
+        self.assertFalse(emulation.disc_key_missing(iso, tmp / "keys"))
+
+    def test_decrypted_disc_needs_nothing(self):
+        tmp = Path(tempfile.mkdtemp())
+        iso = _ps3_iso(tmp / "Game.iso", b"SCE\x00" + bytes(12))
+        self.assertFalse(emulation.disc_key_missing(iso, tmp))
