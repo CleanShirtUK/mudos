@@ -47,9 +47,12 @@ class Merge(unittest.TestCase):
         return g
 
     def test_art_layers(self):
-        g = self.game(meta={"art": {"cover": "igdb-cover", "hero": "igdb-hero"}},
+        g = self.game(meta={"art": {"cover": "igdb-cover", "hero": "igdb-hero", "logo": "igdb-logo"},
+                            "sgdbArt": {"cover": "sgdb-cover", "hero": "sgdb-hero"}},
                       user={"favourite": True, "hidden": False, "art": {"hero": "mine"}})
-        self.assertEqual(merged_art(g), {"cover": "store-cover", "hero": "mine"})
+        self.assertEqual(merged_art(g), {"cover": "sgdb-cover", "hero": "mine", "logo": "igdb-logo"})
+        g["meta"]["sgdbArt"] = {}
+        self.assertEqual(merged_art(g)["cover"], "store-cover")
         self.assertEqual(public_game(g)["customArt"], ["hero"])
         self.assertTrue(public_game(g)["favourite"])
 

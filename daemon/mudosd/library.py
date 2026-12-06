@@ -31,9 +31,11 @@ def merged_info(game: dict) -> dict:
 
 
 def merged_art(game: dict) -> dict:
-    """Looked-up art fills gaps; the store's art beats it; the player's pick beats both."""
+    """Each kind from the best source that has it: the player's pick, then
+    SteamGridDB (made to look right in a library), the store's, IGDB's."""
+    meta = game.get("meta") or {}
     art: dict = {}
-    for layer in ((game.get("meta") or {}).get("art") or {}, game["art"] or {},
+    for layer in (meta.get("art") or {}, game["art"] or {}, meta.get("sgdbArt") or {},
                   (game.get("user") or {}).get("art") or {}):
         art.update({k: v for k, v in layer.items() if v})
     return art

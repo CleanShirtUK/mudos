@@ -4,8 +4,9 @@ Both need the player's own keys (IGDB: a Twitch client id + secret;
 SteamGridDB: an API key), entered once from a phone on the companion page or
 on the console, and kept in ``~/.config/mudos/metadata.json`` (mode 600).
 
-What a store already says about a game wins: lookups only fill gaps (see
-``library.merged_info`` / ``merged_art``). A background pass looks up every
+What a store already says about a game wins for facts; for artwork
+SteamGridDB comes first, then the store's, then IGDB's (see
+``library.merged_info`` / ``merged_art``). The player's own pick beats all. A background pass looks up every
 game not looked up yet, matching exactly where a store id allows (Steam app
 id, GOG id, RomM's own IGDB / SteamGridDB ids) and by title on the game's
 platform otherwise. Misses are remembered and retried after a while.
@@ -331,9 +332,12 @@ class Metadata:
             raise RpcError(f"Could not reach the service: {getattr(err, 'reason', err)}") from err
         self.keys.save(new)
         log.info("metadata keys updated (igdb=%s, sgdb=%s)", bool(new.get("igdbClientId")), bool(new.get("sgdbKey")))
-        # Games looked up without a service before get another go with it.
-        self.ctx.db.conn.execute("UPDATE metadata SET fetched = 0 WHERE json_extract(data, '$.igdbId') IS NULL"
-                                 " OR json_extract(data, '$.sgdbId') IS NULL")
+        # A new key: games that service missed (or never saw) get another go.
+        if (new.get("igdbClientId"), new.get("igdbClientSecret")) != (current.get("igdbClientId"), current.get("igdbClientSecret")):
+            self.ctx.db.conn.execute("UPDATE metadata SET fetched = 0 WHERE json_extract(data, '$.igdbId') IS NULL")
+        if new.get("sgdbKey") != current.get("sgdbKey"):
+            self.ctx.db.conn.execute("UPDATE metadata SET data = json_remove(data, '$.sgdbArt')"
+                                     " WHERE json_extract(data, '$.sgdbId') IS NULL")
         self._push()
         self.schedule()
         return self.rpc_status()
@@ -403,14 +407,16 @@ class Metadata:
         self.ctx.rpc.notify("metadata.changed", self.rpc_status())
 
     def _pending(self) -> list[dict]:
-        now = time.time()
-        out = []
-        for game in self.ctx.db.games():
-            fetched = game.get("meta_fetched") or 0
-            matched = (game.get("meta") or {}).get("igdbId") or (game.get("meta") or {}).get("sgdbId")
-            if not fetched or (not matched and now - fetched > RETRY_MISS):
-                out.append(game)
-        return out
+        """Games to look up: never looked up, a miss old enough to retry, or
+        (with a SteamGridDB key) no SteamGridDB pass yet."""
+        has_sgdb = bool(self.keys.load().get("sgdbKey"))
+        return [g for g in self.ctx.db.games() if self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
+
+    @staticmethod
+    def _needs_igdb(game: dict) -> bool:
+        fetched = game.get("meta_fetched") or 0
+        meta = game.get("meta") or {}
+        return not fetched or (not meta.get("igdbId") and time.time() - fetched > RETRY_MISS)
 
     async def _run(self) -> None:
         try:
@@ -481,9 +487,12 @@ class Metadata:
 
     def _lookup_batch(self, batch: list[dict], igdb: Igdb | None, sgdb: SteamGridDb | None,
                       igdb_ids: dict[str, int]) -> dict[str, dict]:
-        """Blocking: IGDB facts (one details call for the batch), then art gaps."""
+        """Blocking: IGDB facts (one details call for the batch) where not
+        looked up yet, then SteamGridDB's art for every game."""
         ids: dict[str, int] = {}
         for game in batch:
+            if not self._needs_igdb(game):
+                continue
             own = game["extra"].get("info") or {}
             gid = igdb_ids.get(game["id"]) or own.get("igdbId") or 0
             if not gid and igdb and game["provider"] != "ports":
@@ -493,20 +502,23 @@ class Metadata:
         details = igdb.details(sorted(set(ids.values()))) if igdb and ids else {}
         out: dict[str, dict] = {}
         for game in batch:
-            data: dict = {"art": {}}
-            if (gid := ids.get(game["id"])) and gid in details:
-                data = igdb_data(details[gid])
+            if self._needs_igdb(game):
+                data: dict = {"art": {}}
+                if (gid := ids.get(game["id"])) and gid in details:
+                    data = igdb_data(details[gid])
+            else:   # IGDB already done: keep it, add SteamGridDB
+                data = {k: v for k, v in (game.get("meta") or {}).items() if k not in ("sgdbArt", "sgdbId")}
+                data.setdefault("art", {})
             if sgdb:
-                have = {**data["art"], **{k: v for k, v in (game["art"] or {}).items() if v}}
-                missing = [k for k in ART_KINDS if not have.get(k)]
+                # SteamGridDB's art comes first for every game (see library.merged_art).
                 own = game["extra"].get("info") or {}
-                # Only games missing some art cost a SteamGridDB lookup.
-                sid = sgdb.game_id(game["title"], _steam_app(game), own.get("sgdbId") or 0) if missing else 0
+                sid = sgdb.game_id(game["title"], _steam_app(game), own.get("sgdbId") or 0)
+                data["sgdbArt"] = {}
                 if sid:
                     data["sgdbId"] = sid
-                    for kind in missing:
+                    for kind in ART_KINDS:
                         if found := sgdb.assets(sid, kind):
-                            data["art"][kind] = found[0]["url"]
+                            data["sgdbArt"][kind] = found[0]["url"]
             out[game["id"]] = data
         return out
 
