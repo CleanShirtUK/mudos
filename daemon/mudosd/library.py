@@ -198,6 +198,9 @@ class Library:
 
         async def work(job):
             await provider.install(game, job)
+            # Playable now; the refresh after fills in size and path.
+            self.ctx.db.update_game(game_id, installed=True)
+            self.touch(game_id)
             self.refresh(provider.id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "install", work).public()
@@ -209,6 +212,8 @@ class Library:
         async def work(job):
             job.update(stage="Removing", progress=-1, force=True)
             await provider.uninstall(game)
+            self.ctx.db.update_game(game_id, installed=False)
+            self.touch(game_id)
             self.refresh(provider.id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "uninstall", work).public()

@@ -197,6 +197,8 @@ class EmulationProvider(Provider):
             for req in system.bios:
                 for digest in req.md5 + req.sha1:
                     known_bios[digest.lower()] = req.dest
+                if not (req.md5 or req.sha1):   # per-console files (Switch keys): by name
+                    known_bios["name:" + Path(req.dest).name.lower()] = req.dest
         files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith("."))
         # Tracks referenced by a .cue/.gdi/.m3u travel with that file only.
         moved: set[Path] = {ref for p in files for ref in _referenced(p)}
@@ -225,6 +227,8 @@ class EmulationProvider(Provider):
         hint = rel.parts[0].lower() if len(rel.parts) > 1 else ""
         ext = path.suffix.lower().lstrip(".")
         bios_dir = self.ctx.paths.bios
+        if dest := known_bios.get("name:" + path.name.lower()):
+            return (bios_dir / dest).parent, [path]
         if hint == "bios":
             return bios_dir, [path]
         if path.stat().st_size <= 64 << 20 and ext not in PLAYLISTS:
