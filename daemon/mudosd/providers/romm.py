@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import shutil
 import urllib.error
@@ -271,9 +272,14 @@ class RommProvider(Provider):
         except ProviderError as err:   # a token without firmware.read: the game may still run
             log.info("romm firmware list: %s", err)
             return
-        for fw in files if isinstance(files, list) else []:
+        files = files if isinstance(files, list) else []
+        skip = (".txt", ".md")
+        if system.firmware_zip:   # the archive replaces its loose files
+            await self._firmware_zip(files, system, job)
+            skip += (".zip", ".nca")
+        for fw in files:
             name = Path(fw.get("file_name") or "").name
-            if not name or name.lower().endswith((".txt", ".md")):
+            if not name or name.lower().endswith(skip):
                 continue
             dest = system.firmware_path(self.ctx.paths.bios, name)
             if dest.exists():
@@ -287,6 +293,37 @@ class RommProvider(Provider):
             except ProviderError as err:
                 log.warning("romm firmware %s: %s", name, err)
 
+    async def _firmware_zip(self, files: list, system, job) -> None:
+        """Firmware shipped as one archive (Switch): fetch the newest zip once
+        and unpack it into the system's firmware folder."""
+        zips = sorted((f for f in files if str(f.get("file_name", "")).lower().endswith(".zip")),
+                      key=lambda f: _version_key(f["file_name"]))
+        if not zips:
+            return
+        fw = zips[-1]
+        name = Path(fw["file_name"]).name
+        folder = self.ctx.paths.bios / system.firmware_dir
+        marker = folder / ".mudos-firmware"
+        if marker.is_file() and marker.read_text().strip() == name:
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        job.update(stage="Downloading system firmware", progress=0.0, total=fw.get("file_size_bytes") or 0, force=True)
+        archive = folder.parent / (name + ".download")
+        try:
+            got = await asyncio.to_thread(
+                self._download, f"/api/firmware/{fw['id']}/content/{urllib.parse.quote(name)}", archive, job)
+            job.update(stage="Unpacking firmware", progress=-1, force=True)
+            await asyncio.to_thread(_unzip, got, folder)
+            got.unlink(missing_ok=True)
+            # The emulator wants the files directly in the folder.
+            for nested in [p for p in folder.rglob("*") if p.is_file() and p.parent != folder]:
+                nested.replace(folder / nested.name)
+            marker.write_text(name + "\n")
+        except (ProviderError, OSError, zipfile.BadZipFile) as err:
+            log.warning("romm firmware %s: %s", name, err)
+        finally:
+            archive.unlink(missing_ok=True)
+
     async def uninstall(self, game: dict) -> None:
         folder = self._folder(game["extra"]["system"], game["extra"]["rom_id"])
         await asyncio.to_thread(shutil.rmtree, folder, True)
@@ -296,12 +333,27 @@ class RommProvider(Provider):
         folder = self._folder(system.id, game["extra"]["rom_id"])
         if not (folder / COMPLETE).is_file():
             raise ProviderError(f"{game['title']} is not downloaded")
-        roms = _games_in(folder)
-        # A multi-disc game: its playlist, else the first disc.
-        rom = next((r for r in roms if r.suffix.lower() == ".m3u"), None) or (roms[0] if roms else None)
+        rom = pick_boot(system, _games_in(folder))
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
         return self._emulation.launch_rom(system, rom)
+
+
+def pick_boot(system, roms: list[Path]) -> Path | None:
+    """The file to start from a downloaded game: the recipe's boot patterns
+    (a PS3 disc folder's EBOOT.BIN), else a multi-disc playlist, else for
+    systems whose folders hold base game + updates the largest, else the first."""
+    for pattern in system.emulator.get("boot", []):
+        for rom in roms:
+            if rom.match(pattern) or rom.name.lower() == pattern.lower():
+                return rom
+    exts = {e.lower() for e in system.extensions}
+    playable = [r for r in roms if r.suffix.lower().lstrip(".") in exts] or roms
+    if m3u := next((r for r in roms if r.suffix.lower() == ".m3u"), None):
+        return m3u
+    if system.emulator.get("boot_largest"):
+        return max(playable, key=lambda r: r.stat().st_size, default=None)
+    return playable[0] if playable else None
 
 
 def _normalise_url(url: str) -> str:
@@ -349,3 +401,7 @@ def _unzip(archive: Path, folder: Path) -> None:
                 raise ProviderError("RomM sent an unsafe archive.")
         zf.extractall(folder)
     archive.unlink()
+
+
+def _version_key(name: str) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", name)) or (0,)

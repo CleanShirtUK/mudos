@@ -20,6 +20,7 @@ import hashlib
 import logging
 import os
 import re
+import shlex
 import shutil
 import tomllib
 import urllib.parse
@@ -52,6 +53,7 @@ class System:
     bios: list[Requirement] = field(default_factory=list)
     #: where in the BIOS folder this system's emulator looks for firmware
     firmware_dir: str = ""
+    firmware_zip: bool = False   # firmware comes as a zip to unpack (Switch)
 
     def firmware_path(self, bios_root: Path, file_name: str) -> Path:
         """Where a firmware file for this system belongs: a known BIOS entry's
@@ -89,7 +91,8 @@ def load_systems() -> dict[str, System]:
                     extensions=[e.lower() for e in data.get("extensions", [])],
                     aliases=[a.lower() for a in data.get("aliases", [])],
                     emulator=data.get("emulator", {}), bios=bios,
-                    firmware_dir=data.get("firmware_dir", "")))
+                    firmware_dir=data.get("firmware_dir", ""),
+                    firmware_zip=bool(data.get("firmware_zip", False))))
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad system %s: %s", path, err)
     return systems
@@ -321,9 +324,14 @@ class EmulationProvider(Provider):
                                 + ". Add it to the Inbox from your phone or a USB stick.")
         if system.flatpak:
             self._seed_flatpak_config(system)
+            self._link_flatpak_dirs(system)
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
-            return LaunchSpec(["flatpak", "run", f"--filesystem={self.ctx.paths.games}",
-                               system.flatpak, *args])
+            run = ["flatpak", "run", f"--filesystem={self.ctx.paths.games}", system.flatpak]
+            if first := self._firmware_install(system):
+                # Installed into the emulator once, in the game's own scope, then the game.
+                script = shlex.join([*run, *first]) + " && exec " + shlex.join([*run, *args])
+                return LaunchSpec(["sh", "-c", script])
+            return LaunchSpec([*run, *args])
         core = CORES / f"{system.core}_libretro.so"
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
@@ -393,6 +401,39 @@ class EmulationProvider(Provider):
                 if wanted.lower() in name.lower():
                     return name
         return found[0] if found else ""
+
+    def _firmware_install(self, system: System) -> list[str]:
+        """Arguments installing system software into the emulator (RPCS3's
+        PS3UPDAT.PUP), when the recipe has a step and it has not run yet."""
+        rule = system.emulator.get("firmware_install")
+        if not rule:
+            return []
+        if (self.ctx.paths.home / ".var/app" / system.flatpak / rule["check"]).exists():
+            return []
+        file = rule["file"].replace("{bios}", str(self.ctx.paths.bios))
+        if not Path(file).is_file():
+            return []
+        return [a.replace("{file}", file) for a in rule["args"]]
+
+    def _link_flatpak_dirs(self, system: System) -> None:
+        """Point folders inside the emulator's sandbox data at our BIOS folder
+        (Switch keys and firmware), so files from RomM or the Inbox just work.
+        A real folder already holding files is left alone."""
+        for relative, target in system.emulator.get("links", {}).items():
+            link = self.ctx.paths.home / ".var/app" / system.flatpak / relative
+            dest = Path(target.replace("{bios}", str(self.ctx.paths.bios)))
+            dest.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink():
+                if link.resolve() == dest.resolve():
+                    continue
+                link.unlink()
+            elif link.is_dir():
+                if any(link.iterdir()):
+                    log.warning("%s has its own files; not linking it to %s", link, dest)
+                    continue
+                link.rmdir()
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(dest, target_is_directory=True)
 
     def _seed_flatpak_config(self, system: System) -> None:
         """Write the recipe's ini keys into the emulator's own config, keeping

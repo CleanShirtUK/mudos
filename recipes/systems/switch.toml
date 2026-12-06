@@ -1,0 +1,39 @@
+id = "switch"
+title = "Nintendo Switch"
+libretro = "Nintendo - Nintendo Switch"
+extensions = ["nsp", "xci", "nca", "nro"]
+aliases = ["ns", "nintendo-switch"]
+
+# Firmware arrives from RomM as one zip, unpacked here; Eden's own
+# key and firmware folders point into the BIOS folder.
+firmware_dir = "switch/firmware"
+firmware_zip = true
+
+# Eden (the maintained yuzu successor) runs from Flathub.
+[emulator]
+flatpak = "dev.eden_emu.eden"
+args = ["-f", "-g", "{rom}"]
+# A folder game holds the base game and its updates/DLC: start the largest.
+boot_largest = true
+config = "config/eden/qt-config.ini"
+
+[emulator.links]
+"data/eden/keys" = "{bios}/switch/keys"
+"data/eden/nand/system/Contents/registered" = "{bios}/switch/firmware"
+
+[emulator.ini.UI]
+fullscreen = "true"
+"fullscreen\\default" = "false"
+confirmStop = "2"              # never ask before stopping
+"confirmStop\\default" = "false"
+calloutFlags = "4294967295"    # first-run notices already seen
+"calloutFlags\\default" = "false"
+check_for_updates = "false"
+"check_for_updates\\default" = "false"
+
+# Every Switch game needs the console's keys, which only the player's own
+# Switch can provide (dumped with Lockpick). Put prod.keys in RomM's Switch
+# firmware or the Inbox.
+[[bios]]
+name = "Switch keys (prod.keys)"
+dest = "switch/keys/prod.keys"

@@ -85,6 +85,8 @@ Window {
         if (runningId) {
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
+            // A store client's sign-in window (system:*) is driven as a mouse.
+            if (runningId.startsWith("system:")) Gamepad.mouseMode = true
         } else {
             closeGuide(true)
             Gamepad.mouseMode = false

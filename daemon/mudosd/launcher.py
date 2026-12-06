@@ -144,11 +144,13 @@ class Launcher:
                     "error": f"{current.get('title') or 'The game'} could not start "
                              f"(exit code {code})."})
             else:
-                self.ctx.db.record_play(game_id, current["started"], ended)
+                if not game_id.startswith("system:"):
+                    self.ctx.db.record_play(game_id, current["started"], ended)
             self.current = None
             self._proc = None
             self._push()
-            self.ctx.library.touch(game_id)
+            if not game_id.startswith("system:"):
+                self.ctx.library.touch(game_id)
 
     async def _any_active(self) -> bool:
         for unit in self._units():

@@ -37,6 +37,9 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
        libretro-ppsspp libretro-flycast libretro-beetle-pce-fast libretro-dolphin
        libretro-kronos libretro-mame)   # fbneo (arcade fallback) is not in Arch proper
+# Steam games that need Valve's client: Aurelia (AUR, built separately) runs
+# the Windows Steam client hidden under plain Wine.
+DEPS+=(wine)
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do

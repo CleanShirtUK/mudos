@@ -56,6 +56,7 @@ class Library:
                  "refreshing": provider.id in self._refreshing,
                  "games": len(games),
                  "platforms": _platforms(games),
+                 "client": await provider.client() if ok else None,
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
         return state
 
@@ -146,6 +147,30 @@ class Library:
         p = self.provider(provider)
         await p.sign_out()
         self.refresh(provider)
+
+    async def rpc_client_sign_in(self, provider: str) -> dict:
+        """Open a provider's own client (Steam's) for its sign-in, like a game:
+        in front, controller as mouse. Closed by itself once signed in."""
+        p = self.provider(provider)
+        try:
+            spec = await p.client_sign_in()
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+        pseudo = {"id": f"system:{p.id}-client", "title": f"{p.name} sign-in"}
+        state = await self.ctx.launcher.launch(pseudo, spec)
+        asyncio.create_task(self._watch_client(p, pseudo["id"]))
+        return state
+
+    async def _watch_client(self, provider: Provider, game_id: str) -> None:
+        while (self.ctx.launcher.current or {}).get("gameId") == game_id:
+            await asyncio.sleep(3)
+            client = await provider.client()
+            if client and client.get("signedIn"):
+                log.info("%s client signed in", provider.id)
+                await asyncio.sleep(3)   # let it write its login before it stops
+                await self.ctx.launcher.quit()
+                break
+        await self.push_provider(provider)
 
     # ---- RPC: games --------------------------------------------------------
     async def rpc_launch(self, game_id: str) -> dict:

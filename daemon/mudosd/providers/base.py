@@ -83,6 +83,16 @@ class Provider:
     async def sign_out(self) -> None:
         raise ProviderError(f"{self.name} does not use accounts")
 
+    # ---- a second, provider-owned client (Steam's, for DRM) -----------------
+    async def client(self) -> dict | None:
+        """A client some games need besides our sign-in, or None:
+        {"name", "why", "signedIn"}."""
+        return None
+
+    async def client_sign_in(self) -> LaunchSpec:
+        """The client's own sign-in window, run like a game."""
+        raise ProviderError(f"{self.name} has no separate client")
+
     # ---- catalogue ---------------------------------------------------------
     async def catalogue(self) -> list[dict]:
         """Every game this provider offers the player (owned or installed).

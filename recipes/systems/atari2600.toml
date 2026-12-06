@@ -1,0 +1,12 @@
+id = "atari2600"
+title = "Atari 2600"
+libretro = "Atari - 2600"   # libretro database/thumbnail set
+extensions = ["a26"]
+aliases = ["2600", "a2600", "vcs"]
+
+# Stella is the reference 2600 emulator; no Stella core is packaged for
+# Arch's RetroArch, so it runs from Flathub. SDL controllers work out of
+# the box; the Guide button quits through the console as usual.
+[emulator]
+flatpak = "io.github.stella_emu.Stella"
+args = ["-fullscreen", "1", "-uimessages", "0", "{rom}"]

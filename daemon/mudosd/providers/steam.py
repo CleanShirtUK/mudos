@@ -314,6 +314,52 @@ class SteamProvider(Provider):
     async def uninstall(self, game: dict) -> None:
         await self._json("uninstall", game["extra"]["appId"], "--delete-prefix", timeout=600)
 
+    # ---- the Steam client inside Wine (DRM) -----------------------------------
+    # Some games refuse to start without Valve's own client. Aurelia runs the
+    # Windows Steam client hidden in its own prefix for those; it keeps its own
+    # login, so this is the one provider that asks for a second sign-in.
+    async def _client_status(self) -> dict:
+        try:
+            status = json.loads(await procutil.run([self.exe, "--json", "steam-wine", "status"],
+                                                   env=self._env(), timeout=30))
+        except (procutil.CommandError, ValueError) as err:
+            log.info("steam-wine status: %s", err)
+            return {}
+        return status if isinstance(status, dict) else {}
+
+    async def _client_ready(self) -> bool:
+        """The client is installed (installing it on first use) with a runner."""
+        status = await self._client_status()
+        if not status.get("steam_wine_runner_configured"):
+            # Plain Wine: Steam's own client spins forever under Proton's bundled Wine.
+            runner = shutil.which("wine")
+            if not runner and (proton := await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games)):
+                runner = str(proton)
+            if runner:
+                await procutil.run([self.exe, "config", "steam-wine-runner", runner],
+                                   env=self._env(), timeout=30)
+                status = await self._client_status()
+        if status.get("steam_wine_runner_configured") and not status.get("steam_exe_present"):
+            await procutil.run([self.exe, "steam-wine", "install"], env=self._env(), timeout=1800)
+            await procutil.run([self.exe, "steam-wine", "stop"], env=self._env(), timeout=60)
+            status = await self._client_status()
+        return bool(status.get("steam_exe_present"))
+
+    async def client(self) -> dict | None:
+        if not await self.account():
+            return None
+        status = await self._client_status()
+        return {"name": "Steam client",
+                "why": "Some Steam games only start with Valve's own Steam client running. "
+                       "The console keeps one out of sight for them; it needs its own sign-in, once.",
+                "signedIn": bool(status.get("saved_login") or status.get("logged_in"))}
+
+    async def client_sign_in(self) -> LaunchSpec:
+        await self._ensure_ready()
+        if not await self._client_ready():
+            raise ProviderError("The Steam client could not be set up. Check the network and try again.")
+        return LaunchSpec(argv=[self.exe, "steam-wine", "login"], env=self._env())
+
     async def launch(self, game: dict) -> LaunchSpec:
         await self._ensure_ready()
         env = self._env()
@@ -322,10 +368,12 @@ class SteamProvider(Provider):
             # Aurelia owns the prefix here: its master prefix carries the Steam
             # API emulation that DRM checks need, so leave WINEPREFIX/GAMEID alone.
         app_id = game["extra"]["appId"]
-        return LaunchSpec(
-            argv=[self.exe, "play", app_id, "--no-update",
-                  "--script", str(self.ctx.paths.game_wrapper)],
-            env=env)
+        argv = [self.exe, "play", app_id, "--no-update", "--script", str(self.ctx.paths.game_wrapper)]
+        # With the Steam client signed in, every Windows game gets it (DRM and
+        # Steamworks); Aurelia starts it hidden and stops it afterwards.
+        if game.get("platform") == "windows" and (await self.client() or {}).get("signedIn"):
+            argv.append("--steam")
+        return LaunchSpec(argv=argv, env=env)
 
 
 def _link_case_insensitive(root: Path, relative: str) -> None:
