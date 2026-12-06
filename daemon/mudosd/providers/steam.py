@@ -332,8 +332,15 @@ class SteamProvider(Provider):
                 await asyncio.to_thread(_link_case_insensitive, Path(root), exe)
 
     async def uninstall(self, game: dict) -> None:
+        app = game["extra"]["appId"]
+        # Aurelia also sees Valve's client library and may act on the copy
+        # there (it removed the frame-generation build that way): never ask it
+        # to uninstall an app the client holds too.
+        if (self.client_root / "steamapps" / f"appmanifest_{app}.acf").exists():
+            raise ProviderError("This game is also installed in the Steam client's own library, "
+                                "so it cannot be uninstalled from here.")
         # Without --delete-prefix: the game's saves are usually in its prefix.
-        await self._json("uninstall", game["extra"]["appId"], timeout=600)
+        await self._json("uninstall", app, timeout=600)
 
     # ---- Valve's Steam client (DRM, Steamworks) ---------------------------------
     # Some games refuse to start without Valve's own client. The native Linux
