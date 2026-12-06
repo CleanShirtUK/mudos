@@ -49,6 +49,9 @@ class Recipe:
     requires: list[Requirement]
     art: dict
     path: Path
+    # Title to look artwork up under, when the port's own name finds nothing
+    # (Starship is filed as Star Fox 64).
+    lookup: str = ""
 
     @property
     def flatpak(self) -> str:
@@ -77,6 +80,7 @@ def load(kind_dir: str) -> dict[str, Recipe]:
                     id=data["id"], title=data["title"], kind=data.get("kind", "game"),
                     description=data.get("description", ""), source=data.get("source", {}),
                     launch=data.get("launch", {}), art=data.get("art", {}), path=path,
+                    lookup=data.get("lookup", ""),
                     requires=[Requirement(**r) for r in data.get("requires", [])])
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad recipe %s: %s", path, err)

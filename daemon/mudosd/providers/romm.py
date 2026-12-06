@@ -46,6 +46,7 @@ class RommProvider(Provider):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self._me: tuple[str, str] | None = None   # (url, account name)
+        self._hashes: set[str] | None = None      # sha1/md5 of every ROM on the server
 
     # ---- credentials -------------------------------------------------------
     @property
@@ -155,6 +156,10 @@ class RommProvider(Provider):
     async def sign_out(self) -> None:
         self._auth_file.unlink(missing_ok=True)
         self._me = None
+        self._hashes = None
+        self._hash_file.unlink(missing_ok=True)
+        if "ports" in self.ctx.library.providers:
+            self.ctx.library.refresh("ports")
 
     # ---- catalogue ---------------------------------------------------------
     @property
@@ -175,12 +180,16 @@ class RommProvider(Provider):
             if system and p.get("rom_count"):
                 systems[p["id"]] = system
         entries = []
+        hashes: set[str] = set()
         offset = 0
         while True:
             query = urllib.parse.urlencode({"limit": PAGE, "offset": offset, "order_by": "name"})
             page = await asyncio.to_thread(self._get_json, f"/api/roms?{query}")
             items = page.get("items", []) if isinstance(page, dict) else []
             for rom in items:
+                # Every ROM, emulated here or not: ports and recompilations
+                # take their base ROM from the server by hash.
+                hashes.update(str(rom.get(k) or "").lower() for k in ("sha1_hash", "md5_hash"))
                 system = systems.get(rom.get("platform_id"))
                 if not system or rom.get("missing_from_fs"):
                     continue
@@ -188,7 +197,40 @@ class RommProvider(Provider):
             offset += len(items)
             if not items or offset >= int(page.get("total") or 0):
                 break
+        hashes.discard("")
+        if hashes != self.known_hashes():
+            self._hashes = hashes
+            await asyncio.to_thread(self._save_hashes, hashes)
+            # Which recompilations can be installed may have changed.
+            if "ports" in self.ctx.library.providers:
+                self.ctx.library.refresh("ports")
         return entries
+
+    # ---- ROMs by hash ------------------------------------------------------
+    @property
+    def _hash_file(self) -> Path:
+        return self.ctx.paths.data / "romm-hashes.json"
+
+    def known_hashes(self) -> set[str]:
+        """sha1 and md5 of every ROM on the server, as of the last refresh
+        (kept on disk, so a server that is briefly away does not grey out
+        what it has)."""
+        if not self._auth():
+            return set()
+        if self._hashes is None:
+            try:
+                self._hashes = set(json.loads(self._hash_file.read_text()))
+            except (OSError, ValueError):
+                self._hashes = set()
+        return self._hashes
+
+    def _save_hashes(self, hashes: set[str]) -> None:
+        try:
+            tmp = self._hash_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(hashes)))
+            tmp.replace(self._hash_file)
+        except OSError as err:
+            log.warning("could not save RomM hashes: %s", err)
 
     def _entry(self, rom: dict, system) -> dict:
         folder = self._folder(system.id, rom["id"])

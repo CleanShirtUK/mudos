@@ -13,7 +13,17 @@ FocusScope {
     visible: false
     z: 100                         // over the page's own hints, wherever it is declared
 
-    function show() { open = -1; visible = true; list.currentIndex = 0; list.forceActiveFocus() }
+    property bool single: false    // opened straight at one row's choices: B closes
+    function show() { single = false; open = -1; visible = true; list.currentIndex = 0; list.forceActiveFocus() }
+    // Just one setting's choices, e.g. from a settings page's own list.
+    function choose(row) {
+        rows = [row]
+        single = true
+        open = 0
+        visible = true
+        list.currentIndex = Math.max(0, row.choices.findIndex(c => c.value === row.current))
+        list.forceActiveFocus()
+    }
     function hide() { visible = false; if (returnFocus) returnFocus.forceActiveFocus() }
 
     readonly property var items: {
@@ -36,7 +46,7 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b) || event.key === Buttons.start) {
-            if (open >= 0) { const was = open; open = -1; list.currentIndex = was }
+            if (open >= 0 && !single) { const was = open; open = -1; list.currentIndex = was }
             else hide()
             event.accepted = true
         }

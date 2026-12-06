@@ -53,7 +53,7 @@ FocusScope {
                 + "console keeps that client out of sight and starts it only for those games.",
                 "Press Guide during a game for its menu: resume, go home, quit, or use the "
                 + "controller as a mouse for a game's own menus. Add your own game files and "
-                + "BIOS from your phone (System › Manage files from your phone) or a USB stick. Accounts can "
+                + "BIOS from your phone (Tools › Files from your phone) or a USB stick. Accounts can "
                 + "be changed any time under System › Accounts."
             ][page.step]
         }

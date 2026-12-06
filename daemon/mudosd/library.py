@@ -41,6 +41,9 @@ def merged_art(game: dict) -> dict:
     return art
 
 
+TOOLS = {"steam:993090"}   # Lossless Scaling (see framegen.py)
+
+
 def public_game(game: dict) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
     info = merged_info(game)
@@ -59,12 +62,22 @@ def public_game(game: dict) -> dict:
         "favourite": bool(user.get("favourite")), "hidden": bool(user.get("hidden")),
         "customArt": sorted(k for k, v in (user.get("art") or {}).items() if v),
         "needs": game["extra"].get("missing", []),
+        # Ports and recompilations: recomp | port | game.
+        "kind": game["extra"].get("kind", "") if game["provider"] == "ports" else "",
+        # Base files a port needs and where each would come from:
+        # [{name, state: ready | console | romm | missing}].
+        "requires": game["extra"].get("needs", []),
+        # Why it cannot be installed yet (a base ROM nowhere to be found), or "".
+        "blocked": game["extra"].get("blocked", ""),
         # Why it can never run here (anti-cheat), or "".
         "unsupported": game["extra"].get("unsupported", ""),
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
         "source": game["extra"].get("source", ""),
+        # Not a game: a tool the console uses (Lossless Scaling, for frame
+        # generation). Kept out of the Library and Collection.
+        "tool": game["id"] in TOOLS,
     }
 
 
@@ -253,6 +266,7 @@ class Library:
             spec = await self.provider(game["provider"]).launch(game)
         except ProviderError as err:
             raise RpcError(str(err)) from err
+        spec.env.update(self.ctx.framegen.env_for(game))
         return await self.ctx.launcher.launch(game, spec)
 
     async def rpc_quit(self) -> None:
@@ -268,6 +282,8 @@ class Library:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
+        if game["extra"].get("blocked"):
+            raise RpcError(game["extra"]["blocked"], code=412)
         provider = self.provider(game["provider"])
 
         async def work(job):

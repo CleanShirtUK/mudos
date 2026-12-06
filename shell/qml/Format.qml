@@ -8,8 +8,14 @@ QtObject {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ports: "Ports & Free Games",
                   emulation: "Retro Systems" })[id] || id
     }
+    // Ports & free games, by kind, in the order they are listed.
+    readonly property var portKinds: ["recomp", "port", "game"]
+    function kindName(kind) {
+        return ({ recomp: "Recompilations", port: "PC Ports", game: "Free Games" })[kind] || kind
+    }
     // Where a game comes from, as the player thinks of it.
     function sourceName(game) {
+        if (game && game.kind) return ({ recomp: "Recompilation", port: "PC port", game: "Free game" })[game.kind] || ""
         return (game && game.source) || providerName((game && game.provider) || "")
     }
     function bytes(n) {

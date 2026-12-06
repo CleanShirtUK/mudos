@@ -7,7 +7,22 @@ FocusScope {
     property var shell
     property var game: ({})
 
-    onActiveFocusChanged: if (activeFocus) menu.currentIndex = 0
+    // Frame generation the game started with, changed live from here.
+    property var frameGen: null
+    onActiveFocusChanged: if (activeFocus) {
+        menu.currentIndex = 0
+        Backend.call("framegen.status", {}, (r, err) => {
+            root.frameGen = !err && r.running && r.running.active ? r : null
+        })
+    }
+    function nextMultiplier() {
+        const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
+        const next = list[(list.indexOf(now) + 1) % list.length]
+        Backend.call("framegen.set", { multiplier: next }, (r, err) => {
+            if (err) root.shell.toast(err, "bad")
+            else root.frameGen = r
+        })
+    }
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }
@@ -55,6 +70,10 @@ FocusScope {
                 focus: true
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
+                    root.frameGen
+                        ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
+                            subtitle: "A changes it, live", action: () => root.nextMultiplier() }
+                        : null,
                     Gamepad.mouseMode
                         ? { text: "Controller as mouse: on", subtitle: "Back to normal controls",
                             action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
@@ -62,7 +81,7 @@ FocusScope {
                             action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
                     { text: "Home", subtitle: "The game stays paused", action: () => root.shell.goHome() },
                     { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
-                ]
+                ].filter(x => x)
             }
         }
         HintBar {

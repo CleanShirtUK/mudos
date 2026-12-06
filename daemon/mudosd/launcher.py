@@ -30,7 +30,10 @@ log = logging.getLogger("mudosd.launcher")
 # Windows some games and emulators open before play, made for a mouse, and
 # how the console answers them for the player: (title pattern, keys, then end
 # the process matching this). Keys go to the window, once per window; a
-# "click:X,Y" step clicks there, as fractions of the window's size.
+# "click:X,Y" step clicks there, as fractions of the window's size (or
+# "center:DX,DY", pixels from the window's centre),
+# "type:TEXT" types the text and "wait:S" waits (dialogs drawn inside the
+# game's own window, one after another). A game can bring its own (LaunchSpec.answers).
 SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
     # Older Unity games: the largest resolution (last in the focused list), Play.
     (r" Configuration$", ["End", "Return"], ""),
@@ -68,17 +71,24 @@ def unit_name(game_id: str) -> str:
 async def _answer(window: str, steps: list[str], env: dict) -> None:
     await procutil.run(["xdotool", "windowfocus", "--sync", window], env=env, timeout=10)
     for step in steps:
-        if step.startswith("click:"):
+        if step.startswith(("click:", "center:")):
             geometry = await procutil.run(["xdotool", "getwindowgeometry", "--shell", window],
                                           env=env, timeout=10)
             size = dict(line.split("=", 1) for line in geometry.split() if "=" in line)
-            fx, fy = (float(v) for v in step[6:].split(","))
-            await procutil.run(["xdotool", "mousemove", "--window", window,
-                                str(int(int(size["WIDTH"]) * fx)), str(int(int(size["HEIGHT"]) * fy)),
+            w, h = int(size["WIDTH"]), int(size["HEIGHT"])
+            a, b = (float(v) for v in step.split(":", 1)[1].split(","))
+            # click: fractions of the window; center: pixels from its centre
+            # (fixed-size dialogs a game centres in its own window).
+            x, y = (w * a, h * b) if step.startswith("click:") else (w / 2 + a, h / 2 + b)
+            await procutil.run(["xdotool", "mousemove", "--window", window, str(int(x)), str(int(y)),
                                 "click", "1"], env=env, timeout=10)
+        elif step.startswith("wait:"):
+            await asyncio.sleep(float(step[5:]))
+        elif step.startswith("type:"):
+            await procutil.run(["xdotool", "type", "--delay", "15", step[5:]], env=env, timeout=30)
         else:
             await procutil.run(["xdotool", "key", step], env=env, timeout=10)
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.4)
 
 
 class Launcher:
@@ -122,6 +132,9 @@ class Launcher:
         if not self.session_env.get("DISPLAY"):
             raise RpcError("the console display is not ready")
         unit = unit_name(game["id"])
+        # A scope by this name still running (an untracked earlier start) would
+        # make systemd-run fail: end it first.
+        await _systemctl("stop", unit + ".scope", check=False)
         env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
         argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
                 "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
@@ -145,7 +158,7 @@ class Launcher:
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
         asyncio.create_task(self._watch_links(game["id"]))
-        asyncio.create_task(self._pass_setup_dialogs(game["id"]))
+        asyncio.create_task(self._pass_setup_dialogs(game["id"], [tuple(a) for a in spec.answers]))
         if spec.pointer and spec.pointer_until:
             asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
@@ -160,25 +173,28 @@ class Launcher:
                 return
             await asyncio.sleep(2)
 
-    async def _pass_setup_dialogs(self, game_id: str) -> None:
-        """Answer SETUP_WINDOWS for the player, in a game's first minutes."""
+    async def _pass_setup_dialogs(self, game_id: str, own: list | None = None) -> None:
+        """Answer SETUP_WINDOWS (and the game's own) for the player, in a
+        game's first minutes."""
         if not shutil.which("xdotool"):
             return
         env = {**os.environ, "DISPLAY": self.session_env.get("DISPLAY", "")}
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         deadline = time.monotonic() + 300
         while self.current and self.current["gameId"] == game_id and time.monotonic() < deadline:
             await asyncio.sleep(2)
-            for pattern, keys, end in SETUP_WINDOWS:
+            for pattern, keys, end in [*(own or []), *SETUP_WINDOWS]:
                 try:
                     found = await procutil.run(["xdotool", "search", "--onlyvisible", "--name", pattern],
                                                env=env, timeout=10)
                 except procutil.CommandError:
                     continue          # xdotool fails when nothing matches
                 for window in found.split():
-                    if window in seen:
+                    # By pattern too: X reuses a closed window's id for the
+                    # next dialog (zenity, one process per question).
+                    if (pattern, window) in seen:
                         continue
-                    seen.add(window)
+                    seen.add((pattern, window))
                     await asyncio.sleep(1)          # let it finish drawing
                     try:
                         await _answer(window, keys, env)
@@ -267,6 +283,7 @@ class Launcher:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
             self.current = None
+            self.ctx.framegen.game_ended()
             self._proc = None
             self._push()
             if not game_id.startswith("system:"):
@@ -293,6 +310,23 @@ class Launcher:
             if unit and unit != self.current["unit"] + ".scope" and unit not in extra:
                 extra.append(unit)
         return [self.current["unit"] + ".scope", *extra]
+
+    async def stop_orphans(self) -> None:
+        """Games left running by an earlier daemon (restarted for an update):
+        nothing tracks them any more, and a new launch could not take their
+        unit name. Stop them; the console starts with no game running."""
+        try:
+            out = await procutil.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
+                                      "--state=active", "mudos-game-*"], timeout=10)
+        except procutil.CommandError as err:
+            log.warning("could not list leftover games: %s", err)
+            return
+        for line in out.splitlines():
+            unit = line.split()[0] if line.split() else ""
+            if unit.startswith("mudos-game-"):
+                log.info("stopping %s, left from before this daemon started", unit)
+                await _systemctl("thaw", unit, check=False)
+                await _systemctl("stop", unit, check=False)
 
     async def quit(self) -> None:
         if not self.current:

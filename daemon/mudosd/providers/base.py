@@ -22,6 +22,9 @@ class LaunchSpec:
     pointer: bool = False
     # ...until this file exists (the setup created it); then normal controls.
     pointer_until: str = ""
+    # This game's own mouse-only setup windows, answered like the launcher's
+    # SETUP_WINDOWS: [(title pattern, steps, process to end afterwards)].
+    answers: list = field(default_factory=list)
 
 
 @dataclass

@@ -43,7 +43,7 @@ SubPage {
             text: "Descriptions, genres, release years and any missing covers, backgrounds and logos come from "
                 + "IGDB and SteamGridDB. Both are free but need your own key: SteamGridDB under Preferences › API "
                 + "on steamgriddb.com, IGDB as a client id and secret from an application registered at dev.twitch.tv. "
-                + "Typing them is easiest from your phone (System › Manage files from your phone › Keys). "
+                + "Typing them is easiest from your phone (Tools › Files from your phone › Keys). "
                 + "What a store already says about a game always wins."
         }
         Text {

@@ -1,0 +1,178 @@
+"""Frame generation with lsfg-vk: Lossless Scaling's frame generation as a
+Vulkan layer, for any game the console starts (native, Proton or emulator,
+as long as it ends up rendering through Vulkan).
+
+lsfg-vk needs Lossless.dll from the player's own copy of Lossless Scaling
+(Steam app 993090), which the console installs like any Steam game. The
+daemon owns lsfg-vk's configuration file: one profile, "mudos", holding the
+running game's settings. The launcher selects it with LSFGVK_PROFILE for
+games that have frame generation on; lsfg-vk re-reads the file while a game
+runs, so the multiplier, flow scale and performance mode change live.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+
+log = logging.getLogger("mudosd.framegen")
+
+LAYER_FILES = [Path("/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json"),
+               Path("/etc/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json")]
+LOSSLESS_APP = "993090"
+LOSSLESS_ID = f"steam:{LOSSLESS_APP}"
+PROFILE = "mudos"
+MULTIPLIERS = [2, 3, 4]
+DEFAULTS = {"enabled": False, "multiplier": 2, "flowScale": 0.8, "performance": True}
+
+
+class FrameGen:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self.active: dict | None = None   # settings the running game started with, or None
+
+    # ---- state -------------------------------------------------------------
+    @property
+    def config_file(self) -> Path:
+        return self.ctx.paths.home / ".config/lsfg-vk/conf.toml"
+
+    def layer_installed(self) -> bool:
+        return any(p.is_file() for p in LAYER_FILES)
+
+    def dll(self) -> Path | None:
+        """Lossless.dll, from the console's Steam library or Valve's default one."""
+        for root in (self.ctx.paths.install_root("steam"), self.ctx.paths.home / ".local/share/Steam"):
+            path = root / "steamapps/common/Lossless Scaling/Lossless.dll"
+            if path.is_file():
+                return path
+        return None
+
+    def settings(self) -> dict:
+        saved = self.ctx.db.setting("framegen", {}) or {}
+        return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+
+    def game_setting(self, game_id: str) -> str:
+        """"default" (follow the console setting), "on" or "off"."""
+        return (self.ctx.db.setting("framegen_games", {}) or {}).get(game_id, "default")
+
+    def enabled_for(self, game_id: str) -> bool:
+        choice = self.game_setting(game_id)
+        return self.settings()["enabled"] if choice == "default" else choice == "on"
+
+    def ready(self) -> str:
+        """Why frame generation cannot run, or "" when it can."""
+        if not self.layer_installed():
+            return "lsfg-vk is not installed on this console."
+        if not self.dll():
+            return "Install Lossless Scaling from your Steam library first."
+        return ""
+
+    # ---- for the launcher --------------------------------------------------
+    def env_for(self, game: dict) -> dict[str, str]:
+        """Environment for a game about to start: selects the console's
+        profile when frame generation is on for it, and nothing otherwise."""
+        self.active = None
+        if not self.enabled_for(game["id"]) or self.ready():
+            return {}
+        self.active = self.settings()
+        self._write(self.active)
+        log.info("%s: frame generation %dx", game["id"], self.active["multiplier"])
+        return {"LSFGVK_PROFILE": PROFILE}
+
+    def game_ended(self) -> None:
+        self.active = None
+
+    def _write(self, s: dict) -> None:
+        dll = self.dll()
+        text = "\n".join([
+            "# Written by the console (mudosd): changes here are overwritten.",
+            "version = 2", "",
+            "[global]",
+            f"dll = {_toml_str(str(dll))}" if dll else "# dll: Lossless Scaling is not installed",
+            "allow_fp16 = true", "",
+            "[[profile]]",
+            f"name = {_toml_str(PROFILE)}",
+            # Chosen by LSFGVK_PROFILE only, never by matching a process name.
+            "active_in = []",
+            f"multiplier = {int(s['multiplier'])}",
+            f"flow_scale = {float(s['flowScale']):.2f}",
+            f"performance_mode = {'true' if s['performance'] else 'false'}",
+            "pacing = 'none'", ""])
+        path = self.config_file
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text)
+            tmp.replace(path)
+        except OSError as err:
+            log.warning("could not write %s: %s", path, err)
+
+    # ---- RPC ---------------------------------------------------------------
+    def rpc_status(self) -> dict:
+        running = self.ctx.launcher.current
+        lossless = self.ctx.db.game(LOSSLESS_ID)
+        return {
+            "layer": self.layer_installed(),
+            "dll": bool(self.dll()),
+            "reason": self.ready(),
+            # Lossless Scaling in the player's Steam library (owned), and whether it is on the console.
+            "losslessOwned": bool(lossless),
+            "losslessId": LOSSLESS_ID,
+            "settings": self.settings(),
+            "multipliers": MULTIPLIERS,
+            "running": {"gameId": running["gameId"], "active": self.active is not None,
+                        "settings": self.active} if running else None,
+        }
+
+    def rpc_set(self, enabled: bool | None = None, multiplier: int | None = None,
+                flow_scale: float | None = None, performance: bool | None = None) -> dict:
+        s = self.settings()
+        if enabled is not None:
+            s["enabled"] = bool(enabled)
+        if multiplier is not None:
+            if int(multiplier) not in MULTIPLIERS:
+                raise RpcError(f"multiplier must be one of {MULTIPLIERS}")
+            s["multiplier"] = int(multiplier)
+        if flow_scale is not None:
+            if not 0.25 <= float(flow_scale) <= 1.0:
+                raise RpcError("flow scale must be between 0.25 and 1.0")
+            s["flowScale"] = round(float(flow_scale), 2)
+        if performance is not None:
+            s["performance"] = bool(performance)
+        self.ctx.db.set_setting("framegen", s)
+        # A game running with frame generation picks the change up live.
+        if self.active is not None:
+            self.active = {**s, "enabled": True}
+            self._write(self.active)
+        return self.rpc_status()
+
+    def rpc_set_game(self, game_id: str, mode: str) -> dict:
+        if mode not in ("default", "on", "off"):
+            raise RpcError("mode must be default, on or off")
+        games = dict(self.ctx.db.setting("framegen_games", {}) or {})
+        if mode == "default":
+            games.pop(game_id, None)
+        else:
+            games[game_id] = mode
+        self.ctx.db.set_setting("framegen_games", games)
+        return {"gameId": game_id, "mode": mode, "enabled": self.enabled_for(game_id)}
+
+    def rpc_game(self, game_id: str) -> dict:
+        return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id)}
+
+    def rpc_install_lossless(self) -> dict:
+        """Lossless Scaling from the player's Steam library, for its DLL."""
+        if not self.ctx.db.game(LOSSLESS_ID):
+            raise RpcError("Lossless Scaling is not in your Steam library. Buy it on Steam, then try again.",
+                           code=404)
+        return self.ctx.library.rpc_install(LOSSLESS_ID)
+
+
+def _toml_str(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'

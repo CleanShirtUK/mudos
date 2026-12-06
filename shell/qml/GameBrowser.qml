@@ -1,10 +1,12 @@
 import QtQuick
 import QtCore
+import QtQuick.Effects
 import Mudos
 
 // A grid of games that stays usable at thousands of entries: chips for the
 // source (LT/RT), Y to search, Menu for sort / show / genre, View to jump by
-// letter. Used by the Library tab and by each Store shelf's "See all".
+// letter. The Library tab shows what is installed; each Collection shelf's
+// "See all" shows what can be installed.
 FocusScope {
     id: browser
     property var shell
@@ -12,19 +14,24 @@ FocusScope {
     property var chips: []
     property string provider: ""          // fixed scope when there are no chips
     property string platform: ""
-    property bool storeMode: false         // games you can get: not installed ones
+    property string kind: ""               // ports: recomp | port | game
+    property bool collectionMode: false    // games you can install, not installed ones
     property string settingsKey: "library"
     property real topInset: 150
 
-    property int chip: 0
-    property string show: storeMode ? "all" : "installed"     // installed | all | favourites | hidden
+    // The chosen chip by key, so it survives chips coming and going.
+    property string chipKey: ""
+    readonly property int chip: Math.max(0, chips.findIndex(c => browser.keyOf(c) === chipKey))
+    function keyOf(c) { return (c.id || "") + "/" + (c.platform || "") + "/" + (c.kind || "") }
+    function moveChip(step) { chipKey = keyOf(chips[(chip + step + chips.length) % chips.length]) }
+    property string show: "all"            // all | favourites | hidden
     property string sort: "title"
     property string genre: ""
     property alias search: games.search
 
     Settings {
         category: "browser-" + browser.settingsKey
-        property alias chip: browser.chip
+        property alias chipKey: browser.chipKey
         property alias show: browser.show
         property alias sort: browser.sort
     }
@@ -34,11 +41,11 @@ FocusScope {
         { value: "added", text: "Recently added" }, { value: "playtime", text: "Most played" },
         { value: "size", text: "Size" }, { value: "year", text: "Release year" },
         { value: "rating", text: "Rating" }]
-    readonly property var shows: storeMode
-        ? [{ value: "all", text: "Everything" }, { value: "favourites", text: "Favourites" },
-           { value: "hidden", text: "Hidden games" }]
-        : [{ value: "installed", text: "Installed" }, { value: "all", text: "Everything you own" },
-           { value: "favourites", text: "Favourites" }, { value: "hidden", text: "Hidden games" }]
+    readonly property var shows: [
+        { value: "all", text: collectionMode ? "Everything you can install" : "Everything installed" },
+        { value: "favourites", text: "Favourites" }, { value: "hidden", text: "Hidden games" }]
+    // Settings saved by older versions may name a view that no longer exists.
+    Component.onCompleted: if (!shows.some(x => x.value === show)) show = "all"
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
 
     GameFilter {
@@ -46,14 +53,14 @@ FocusScope {
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
         provider: browser.chips.length ? (browser.chips[browser.chip] || {}).id || "" : browser.provider
         platform: browser.chips.length ? (browser.chips[browser.chip] || {}).platform || "" : browser.platform
-        installedOnly: browser.show === "installed"
-        notInstalledOnly: browser.storeMode && browser.show === "all"
+        kind: browser.chips.length ? (browser.chips[browser.chip] || {}).kind || "" : browser.kind
+        installedOnly: !browser.collectionMode
+        notInstalledOnly: browser.collectionMode
         favouritesOnly: browser.show === "favourites"
         hiddenOnly: browser.show === "hidden"
         genre: browser.genre
         sort: browser.sort
     }
-    onChipsChanged: if (chip >= chips.length) chip = 0
 
     function openOptions() {
         const genres = games.genres()
@@ -82,8 +89,8 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt && chips.length) { chip = (chip - 1 + chips.length) % chips.length; event.accepted = true }
-        else if (event.key === Buttons.rt && chips.length) { chip = (chip + 1) % chips.length; event.accepted = true }
+        if (event.key === Buttons.lt && chips.length > 1) { moveChip(-1); event.accepted = true }
+        else if (event.key === Buttons.rt && chips.length > 1) { moveChip(1); event.accepted = true }
         else if (event.key === Buttons.y) { openSearch(); event.accepted = true }
         else if (event.key === Buttons.start) { openOptions(); event.accepted = true }
         else if (event.key === Buttons.select) { openLetters(); event.accepted = true }
@@ -103,7 +110,15 @@ FocusScope {
                       top: parent.top; bottom: parent.bottom }
             orientation: ListView.Horizontal
             spacing: 16
-            clip: true
+            // Chips running past an end fade out there instead of being cut.
+            readonly property bool overflows: contentWidth > width + 1
+            layer.enabled: overflows
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: chipFade
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
             interactive: false
             model: browser.chips
             currentIndex: browser.chip
@@ -134,6 +149,19 @@ FocusScope {
                 }
             }
         }
+        Rectangle {   // the fade: opaque in the middle, clear at an end with more chips past it
+            id: chipFade
+            anchors.fill: chipList
+            visible: false
+            layer.enabled: true
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: chipList.atXBeginning ? "white" : "transparent" }
+                GradientStop { position: 0.12; color: "white" }
+                GradientStop { position: 0.88; color: "white" }
+                GradientStop { position: 1.0; color: chipList.atXEnd ? "white" : "transparent" }
+            }
+        }
         ButtonHint {
             id: rt
             button: "rt"
@@ -144,8 +172,8 @@ FocusScope {
     Text {
         id: countLabel
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: browser.topInset + 12 }
-        text: games.count + " " + (browser.show === "installed" ? "installed"
-              : browser.show === "favourites" ? "favourites" : browser.show === "hidden" ? "hidden" : "games")
+        text: games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
+              : browser.show === "hidden" ? "hidden" : games.count === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
@@ -175,9 +203,10 @@ FocusScope {
         id: grid
         focus: true
         anchors { left: parent.left; right: parent.right; top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-                  bottom: parent.bottom; topMargin: 28; leftMargin: Theme.margin - 12 }
-        cellWidth: 288
-        cellHeight: 392
+                  bottom: parent.bottom; topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
+        // As many columns as fit, spread to the full width (no ragged gap on the right).
+        cellWidth: width / Math.max(1, Math.floor(width / 268))
+        cellHeight: 408
         model: games
         clip: true
         keyNavigationEnabled: true
@@ -206,11 +235,12 @@ FocusScope {
             const g = games.get(currentIndex)
             if (!g.id) return
             if (Buttons.is(event, Buttons.a)) {
-                if (g.installed && !browser.storeMode) browser.shell.launch(g.id)
+                if (!browser.collectionMode) browser.shell.launch(g.id)
                 else browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
                 event.accepted = true
-            } else if (event.key === Buttons.x && browser.storeMode) {
-                if (!g.installed && !g.unsupported) browser.shell.install(g.id)
+            } else if (event.key === Buttons.x && browser.collectionMode) {
+                if (g.blocked) browser.shell.toast(g.blocked, "warn")
+                else if (!g.installed && !g.unsupported) browser.shell.install(g.id)
                 event.accepted = true
             } else if (event.key === Buttons.x) {
                 browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
@@ -226,10 +256,10 @@ FocusScope {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
-            : browser.show === "installed" ? "Nothing installed here yet. Press Menu › Show › Everything you own."
             : browser.show === "favourites" ? "No favourites here yet. Add one from a game's page."
             : browser.show === "hidden" ? "No hidden games here."
-            : "No games from this source."
+            : browser.collectionMode ? "Everything from here is installed."
+            : "Nothing installed yet. Install games you own from the Collection."
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textBody
@@ -246,8 +276,8 @@ FocusScope {
     HintBar {
         visible: !keyboard.visible
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: browser.storeMode ? "Details" : "Play" },
-                { button: "x", text: browser.storeMode ? "Install" : "Details" },
+        hints: [{ button: "a", text: browser.collectionMode ? "Details" : "Play" },
+                { button: "x", text: browser.collectionMode ? "Install" : "Details" },
                 { button: "y", text: "Search" }, { button: "start", text: "Options" },
                 { button: "select", text: "Jump to letter" }]
     }

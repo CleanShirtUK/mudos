@@ -14,7 +14,15 @@ FocusScope {
         target: Backend.games
         function onGameChanged(id) { if (id === page.gameId) page.game = Backend.games.get(page.gameId) }
     }
-    Component.onCompleted: actions.forceActiveFocus()
+    Component.onCompleted: {
+        actions.forceActiveFocus()
+        loadFrameGen()
+    }
+    // Frame generation for this game: default (the console setting), on or off.
+    property var frameGen: null
+    function loadFrameGen() {
+        Backend.call("framegen.game", { gameId: gameId }, (r, err) => { if (!err) page.frameGen = r })
+    }
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
@@ -34,6 +42,13 @@ FocusScope {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
             items.push({ text: "Play", action: () => shell.launch(g.id) })
+        } else if (g.blocked) {
+            // A base ROM is nowhere to be found: look again once it is added.
+            items.push({ text: "Check RomM again", action: () => {
+                Backend.call("library.refresh", { provider: "romm" })
+                Backend.call("library.refresh", { provider: "ports" })
+                shell.toast("Looking on your RomM server…")
+            } })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
@@ -61,11 +76,22 @@ FocusScope {
               action: () => Backend.call("metadata.refresh", { gameId: g.id }, (r, err) => {
                   shell.toast(err ? err : "Looking up " + g.title + "…", err ? "bad" : "info")
               }) },
+            { label: "Frame generation",
+              value: !page.frameGen ? "" : page.frameGen.mode === "default"
+                     ? "Console setting (" + (page.frameGen.enabled ? "on" : "off") + ")"
+                     : page.frameGen.mode === "on" ? "On" : "Off",
+              current: page.frameGen ? page.frameGen.mode : "default",
+              choices: [{ value: "default", text: "Use the console setting", detail: "System › Frame generation" },
+                        { value: "on", text: "On" }, { value: "off", text: "Off" }],
+              pick: (v) => Backend.call("framegen.setGame", { gameId: g.id, mode: v }, (r, err) => {
+                  if (err) shell.toast(err, "bad")
+                  else { page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good") }
+              }) },
             { label: g.hidden ? "Show in the library again" : "Hide from the library",
               action: () => Backend.call("library.setHidden", { gameId: g.id, hidden: !g.hidden }, (r, err) => {
                   if (err) shell.toast(err, "bad")
                   else shell.toast(g.hidden ? g.title + " is back in the library"
-                                            : g.title + " is hidden. Menu › Show › Hidden games lists it.", "good")
+                                            : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
               }) }]
         more.show()
     }
@@ -173,22 +199,60 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
         }
-        Rectangle {   // files the player still has to supply (ports)
-            visible: (page.game.needs || []).length > 0
+        Rectangle {   // base files a port needs, and where each comes from
+            readonly property var reqs: (page.game.requires || []).filter(r => r.state !== "ready" || !page.game.installed)
+            visible: reqs.length > 0
             width: parent.width
-            height: needsText.implicitHeight + 40
+            height: reqList.implicitHeight + 40
             radius: Theme.radius
-            color: Theme.fade(Theme.warn, 0.2)
-            border.color: Theme.warn
-            Text {
-                id: needsText
-                anchors { fill: parent; margins: 20 }
-                text: "Needs your own copy of: " + (page.game.needs || []).join(", ")
-                      + ".\nAdd it from your phone (System › Manage files from your phone) or a USB stick."
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
-                wrapMode: Text.WordWrap
+            readonly property color edge: page.game.blocked ? Theme.warn : Theme.glassRim
+            color: page.game.blocked ? Theme.fade(Theme.warn, 0.2) : Theme.glass
+            border.color: edge
+            Column {
+                id: reqList
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
+                spacing: 10
+                Repeater {
+                    model: parent.parent.reqs
+                    Row {
+                        required property var modelData
+                        width: reqList.width
+                        spacing: 16
+                        Text {
+                            id: mark
+                            text: modelData.state === "missing" ? "✕" : "✓"
+                            color: modelData.state === "missing" ? Theme.warn : Theme.good
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            width: parent.width - mark.width - 16
+                            text: modelData.name + "  ·  " + ({
+                                ready: "in place",
+                                console: "on the console",
+                                romm: "on your RomM server, fetched when you install",
+                                missing: "not found on your RomM server"
+                            })[modelData.state]
+                            color: Theme.text
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+                Text {
+                    visible: !!page.game.blocked
+                    width: reqList.width
+                    // The name is on the line above: say only what to do.
+                    text: (Backend.providers.find(p => p.id === "romm") || {}).account
+                          ? "Add it to your RomM server (the exact dump: other revisions are refused), then check again."
+                          : "Sign in to RomM in System › Accounts, or copy it to the console with Tools › Files from your phone."
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    wrapMode: Text.WordWrap
+                }
             }
         }
         Column {   // install progress

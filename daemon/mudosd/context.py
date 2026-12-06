@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .db import Database
+    from .framegen import FrameGen
     from .jobs import JobQueue
     from .launcher import Launcher
     from .library import Library
@@ -24,3 +25,4 @@ class Context:
     launcher: "Launcher" = field(init=False)
     library: "Library" = field(init=False)
     metadata: "Metadata" = field(init=False)
+    framegen: "FrameGen" = field(init=False)

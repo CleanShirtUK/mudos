@@ -27,14 +27,16 @@ FocusScope {
         x: Theme.margin
         y: 240
         width: 900
-        rowHeight: 96
+        rowHeight: 88
+        // Longer than the screen: scrolls with the selection.
+        height: parent.height - y - 150
+        highlightRangeMode: ListView.ApplyRange
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: height - rowHeight
         items: {
-            const running = Backend.jobs.filter(j => j.state === "running" || j.state === "queued").length
             const accounts = Backend.providers.filter(p => p.needsAccount)
             const signedIn = accounts.filter(p => p.account).length
             return [
-                { text: "Downloads", detail: running ? running + " active" : "", action: () => tab.open("DownloadsPage.qml") },
-                { text: "Manage files from your phone", detail: "", action: () => tab.open("CompanionPage.qml") },
                 { text: "Game info & artwork", action: () => tab.open("MetadataPage.qml") },
                 { text: "Accounts", detail: signedIn + " of " + accounts.length + " signed in", action: () => tab.open("AccountsPage.qml") },
                 { text: "Appearance", detail: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "") + " · " + Theme.currentFlavour.name, action: () => tab.open("AppearancePage.qml") },

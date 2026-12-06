@@ -2,12 +2,12 @@ import QtQuick
 import QtQuick.Layouts
 import Mudos
 
-// The four top-level spaces, switched with the shoulder buttons.
+// The top-level spaces, switched with the shoulder buttons.
 FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Store", "System"]
+    readonly property var tabs: ["Home", "Library", "Collection", "Tools", "System"]
 
     function showTab(i) {
         tab = (i + tabs.length) % tabs.length
@@ -18,7 +18,7 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
-        else if (event.key === Buttons.start) { showTab(3); event.accepted = true }
+        else if (event.key === Buttons.start) { showTab(4); event.accepted = true }
     }
 
     // ---- top bar ----------------------------------------------------------
@@ -72,7 +72,8 @@ FocusScope {
         currentIndex: page.tab
         HomeTab { shell: page.shell }
         LibraryTab { shell: page.shell }
-        StoreTab { shell: page.shell }
+        CollectionTab { shell: page.shell }
+        ToolsTab { shell: page.shell }
         SystemTab { shell: page.shell }
     }
 }

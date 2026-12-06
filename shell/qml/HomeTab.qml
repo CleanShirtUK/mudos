@@ -43,7 +43,7 @@ FocusScope {
         id: row
         focus: true
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 170 }
-        height: 400
+        height: 410
         orientation: ListView.Horizontal
         leftMargin: Theme.margin
         rightMargin: Theme.margin
@@ -51,7 +51,7 @@ FocusScope {
         model: games
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
-        preferredHighlightEnd: width - Theme.margin - 264
+        preferredHighlightEnd: width - Theme.margin - 240
         highlightMoveDuration: Theme.normal
         keyNavigationEnabled: true
         cacheBuffer: 1200
@@ -62,7 +62,10 @@ FocusScope {
             selected: ListView.isCurrentItem && row.activeFocus
         }
         Keys.onPressed: (event) => {
-            if (!tab.current) return
+            if (!tab.current) {
+                if (Buttons.is(event, Buttons.a)) { tab.shell.showTab(2); event.accepted = true }
+                return
+            }
             if (Buttons.is(event, Buttons.a)) { tab.shell.launch(tab.current.id); event.accepted = true }
             else if (event.key === Buttons.x) {
                 tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
@@ -105,7 +108,7 @@ FocusScope {
         }
     }
 
-    // Empty console: point the player at the Store.
+    // Empty console: point the player at the Collection.
     Column {
         visible: games.count === 0
         anchors.centerIn: parent
@@ -122,7 +125,7 @@ FocusScope {
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Sign in to your stores or pick a free game in the Store."
+            text: "Sign in to your stores, then install what you own from the Collection."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -131,7 +134,7 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: !tab.current ? [{ button: "rb", text: "Store" }]
+        hints: !tab.current ? [{ button: "a", text: "Open the Collection" }]
              : tab.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" },
                                      { button: "x", text: "Details" }]
              : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]

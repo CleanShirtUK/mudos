@@ -40,6 +40,7 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
 # Steam games that need Valve's client: Aurelia (AUR, built separately)
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
+DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do

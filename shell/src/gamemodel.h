@@ -28,6 +28,10 @@ public:
     void reset(const QJsonArray &games);
     void apply(const QJsonArray &changed, const QJsonArray &removed);
     Q_INVOKABLE QVariantMap get(const QString &id) const;
+    // Installed, visible games per source: {"provider:<id>": n, "platform:<id>": n}.
+    Q_INVOKABLE QVariantMap installedCounts() const;
+    // Ports by kind, installed or not: {"<kind>": {"installed": n, "all": n}}.
+    Q_INVOKABLE QVariantMap kindCounts() const;
 
     int revision() const { return m_revision; }
 
@@ -50,6 +54,8 @@ class GameFilter : public QSortFilterProxyModel {
     Q_PROPERTY(QString provider READ provider WRITE setProvider NOTIFY changed)
     // An emulated system (e.g. "psx"): games for it from every provider.
     Q_PROPERTY(QString platform READ platform WRITE setPlatform NOTIFY changed)
+    // Ports only: "recomp", "port" or "game".
+    Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
     Q_PROPERTY(bool installedOnly MEMBER m_installedOnly WRITE setInstalledOnly NOTIFY changed)
     Q_PROPERTY(bool playedOnly MEMBER m_playedOnly WRITE setPlayedOnly NOTIFY changed)
     Q_PROPERTY(bool notInstalledOnly MEMBER m_notInstalledOnly WRITE setNotInstalledOnly NOTIFY changed)
@@ -72,6 +78,7 @@ public:
     void setProvider(const QString &p);
     QString platform() const { return m_platform; }
     void setPlatform(const QString &p);
+    void setKind(const QString &k);
     void setInstalledOnly(bool v);
     void setPlayedOnly(bool v);
     void setNotInstalledOnly(bool v);
@@ -102,6 +109,7 @@ private:
     void refilter();
     QString m_provider;
     QString m_platform;
+    QString m_kind;
     bool m_installedOnly = false;
     bool m_playedOnly = false;
     bool m_notInstalledOnly = false;

@@ -9,6 +9,7 @@ import signal
 
 from .context import Context
 from .db import Database
+from .framegen import FrameGen
 from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
@@ -52,17 +53,20 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.launcher = Launcher(ctx)
     ctx.library = Library(ctx, build_providers(ctx))
     ctx.metadata = Metadata(ctx)
+    ctx.framegen = FrameGen(ctx)
 
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
     ctx.rpc.register_object("system", System(ctx))
     ctx.rpc.register_object("metadata", ctx.metadata)
+    ctx.rpc.register_object("framegen", ctx.framegen)
     companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
     ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
     ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
 
+    await ctx.launcher.stop_orphans()
     await ctx.rpc.start()
     await companion.start()
     ctx.jobs.start()

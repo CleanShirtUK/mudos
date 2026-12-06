@@ -63,6 +63,11 @@ class LookupError_(Exception):
     """A key was refused or a service is unreachable (stops the pass)."""
 
 
+def _lookup(game: dict) -> str:
+    """The title to search artwork under: a recipe may name the original game."""
+    return game["extra"].get("lookup") or game["title"]
+
+
 def clean_title(title: str) -> str:
     """'Legend of Zelda, The (USA) [!]' -> 'The Legend of Zelda'."""
     t = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", title)
@@ -367,7 +372,7 @@ class Metadata:
             options: list[dict] = []
             if sgdb:
                 # The player picks by eye here, so SteamGridDB's best guess will do.
-                sid = meta.get("sgdbId") or sgdb.game_id(game["title"], _steam_app(game),
+                sid = meta.get("sgdbId") or sgdb.game_id(_lookup(game), _steam_app(game),
                                                          (game["extra"].get("info") or {}).get("sgdbId") or 0,
                                                          loose=True)
                 if sid:
@@ -512,7 +517,7 @@ class Metadata:
             if sgdb:
                 # SteamGridDB's art comes first for every game (see library.merged_art).
                 own = game["extra"].get("info") or {}
-                sid = sgdb.game_id(game["title"], _steam_app(game), own.get("sgdbId") or 0)
+                sid = sgdb.game_id(_lookup(game), _steam_app(game), own.get("sgdbId") or 0)
                 data["sgdbArt"] = {}
                 if sid:
                     data["sgdbId"] = sid

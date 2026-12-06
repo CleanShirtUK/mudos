@@ -6,7 +6,7 @@ import Mudos
 // page shows a one-time pairing code; leaving it closes pairing again.
 SubPage {
     id: page
-    title: "Manage files from your phone"
+    title: "Files from your phone"
     hints: (status.devices || []).length ? [{ button: "a", text: "Remove" }, { button: "b", text: "Back" }]
                                          : [{ button: "b", text: "Back" }]
     property var status: ({})

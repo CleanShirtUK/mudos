@@ -1,11 +1,12 @@
 import QtQuick
 import Mudos
 
-// Everything one Store shelf offers, as a searchable, sortable grid.
+// Everything one Collection shelf offers, as a searchable, sortable grid.
 SubPage {
     id: page
     property string provider: ""
     property string platform: ""
+    property string kind: ""
     hints: []
 
     GameBrowser {
@@ -16,7 +17,8 @@ SubPage {
         shell: page.shell
         provider: page.provider
         platform: page.platform
-        storeMode: true
+        kind: page.kind
+        collectionMode: true
         settingsKey: "store"
         topInset: 0
     }

@@ -1,15 +1,21 @@
 import QtQuick
 import Mudos
 
-// One shelf per provider: games you can get (owned but not installed, or free),
-// plus the provider's account state. Every provider gets the same treatment.
-// A ROM library (RomM) spans many systems: it gets one shelf per system.
+// Everything you own that is not on the console yet, ready to install: one
+// shelf per provider, with its account state. Every provider gets the same
+// treatment. A ROM library (RomM) spans many systems: one shelf per system.
+// Ports get one shelf per kind; a recompilation whose base ROM is nowhere to
+// be found is greyed out and says what is missing.
 FocusScope {
     id: tab
     property var shell
     readonly property var shelfList: {
         const list = []
         for (const p of Backend.providers) {
+            if (p.id === "ports") {
+                Format.portKinds.forEach((k, i) => list.push({ provider: p, platform: null, kind: k, first: i === 0 }))
+                continue
+            }
             const perSystem = p.id === "romm" && p.account && (p.platforms || []).length
             if (!perSystem) { list.push({ provider: p, platform: null, first: true }); continue }
             p.platforms.forEach((pl, i) => list.push({ provider: p, platform: pl, first: i === 0 }))
@@ -38,15 +44,17 @@ FocusScope {
             required property int index
             readonly property var provider: modelData.provider
             readonly property var platform: modelData.platform
+            readonly property string kind: modelData.kind || ""
             readonly property bool signedOut: provider.needsAccount && !provider.account
             width: shelves.width
-            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 400)
+            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 430)
             focus: ListView.isCurrentItem
 
             GameFilter {
                 id: games
                 provider: shelf.provider.id
                 platform: shelf.platform ? shelf.platform.id : ""
+                kind: shelf.kind
                 notInstalledOnly: true
                 onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
             }
@@ -58,7 +66,7 @@ FocusScope {
                 height: 56
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.platform ? shelf.platform.name : shelf.provider.name
+                    text: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
@@ -67,6 +75,9 @@ FocusScope {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: shelf.platform ? shelf.provider.name + " · " + shelf.platform.games + " games"
+                        : shelf.kind === "recomp" ? "Native PC versions built from the original game: base ROMs come from RomM"
+                        : shelf.kind === "port" ? "Rebuilt for PC from the original game: base ROMs come from RomM"
+                        : shelf.kind === "game" ? "Free and open-source games"
                         : !shelf.provider.available ? shelf.provider.reason
                         : shelf.provider.account ? "Signed in as " + shelf.provider.account.name
                         : shelf.provider.refreshing ? "Updating…"
@@ -97,6 +108,7 @@ FocusScope {
                     text: !shelf.provider.available ? "Not available on this console yet"
                         : shelf.signedOut ? "Sign in to " + shelf.provider.name
                         : shelf.provider.refreshing ? "Checking your library…"
+                        : shelf.kind ? "All of these are installed"
                         : "Everything you own here is installed"
                     color: Theme.text
                     font.family: Theme.font
@@ -116,7 +128,7 @@ FocusScope {
                 visible: !action.visible
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 380
+                height: 410
                 orientation: ListView.Horizontal
                 leftMargin: Theme.margin
                 rightMargin: Theme.margin
@@ -125,7 +137,7 @@ FocusScope {
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: Theme.margin
-                preferredHighlightEnd: width - Theme.margin - 264
+                preferredHighlightEnd: width - Theme.margin - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: GameCard {
@@ -143,12 +155,14 @@ FocusScope {
                         tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: g.id })
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
-                        tab.shell.install(g.id)
+                        if (g.blocked) tab.shell.toast(g.blocked, "warn")
+                        else tab.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.x) {
-                        tab.shell.push(Qt.resolvedUrl("StoreBrowsePage.qml"), {
-                            shell: tab.shell, title: shelf.platform ? shelf.platform.name : shelf.provider.name,
-                            provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "" })
+                        tab.shell.push(Qt.resolvedUrl("CollectionBrowsePage.qml"), {
+                            shell: tab.shell,
+                            title: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name,
+                            provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "", kind: shelf.kind })
                         event.accepted = true
                     }
                 }

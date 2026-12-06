@@ -486,11 +486,11 @@ _STYLE = """
 
 PAGE_UNPAIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>Pair this device first</h1>
-<p>On the console, open <b>System &rsaquo; Manage files from your phone</b> and scan the code shown there.</p>"""
+<p>On the console, open <b>Tools &rsaquo; Files from your phone</b> and scan the code shown there.</p>"""
 
 PAGE_EXPIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>That pairing code has expired</h1>
-<p>Open <b>System &rsaquo; Manage files from your phone</b> on the console again for a fresh code.</p>"""
+<p>Open <b>Tools &rsaquo; Files from your phone</b> on the console again for a fresh code.</p>"""
 
 PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>The companion page is missing</h1><p>Reinstall the console software.</p>"""

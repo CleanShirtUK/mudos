@@ -50,13 +50,22 @@ class PortsProvider(Provider):
     async def catalogue(self) -> list[dict]:
         self.recipes = recipes.load("ports")
         installed_flatpaks = await self._installed_flatpaks()
+        # Where each base ROM would come from: already in place, on the
+        # console (Inbox or ROMs), or on the player's RomM server.
+        local = await asyncio.to_thread(_local_hashes, self.ctx.paths.inbox, self.ctx.paths.roms) \
+            if any(r.requires for r in self.recipes.values()) else set()
+        romm = self.ctx.library.providers.get("romm")
+        romm_hashes = romm.known_hashes() if romm else set()
+        romm_signed_in = bool(romm and romm._auth())
         entries = []
         for recipe in self.recipes.values():
             if recipe.flatpak:
                 installed = recipe.flatpak in installed_flatpaks
             else:
                 installed = (self._dir(recipe) / ".mudos-installed").exists()
-            missing = [r.name for r in recipe.requires if not self._requirement_met(recipe, r)]
+            needs = [{"name": r.name, "state": self._req_state(recipe, r, local, romm_hashes)}
+                     for r in recipe.requires]
+            missing = [n["name"] for n in needs if n["state"] != "ready"]
             art = dict(recipe.art)
             if recipe.flatpak:
                 art.setdefault("icon", FLATHUB_ICON.format(recipe.flatpak))
@@ -64,8 +73,9 @@ class PortsProvider(Provider):
                 "key": recipe.id, "title": recipe.title, "platform": "linux",
                 "installed": installed, "install_path": str(self._dir(recipe)),
                 "art": art,
-                "extra": {"kind": recipe.kind, "description": recipe.description,
-                          "missing": missing, "flatpak": recipe.flatpak},
+                "extra": {"kind": recipe.kind, "description": recipe.description, "lookup": recipe.lookup,
+                          "missing": missing, "needs": needs, "flatpak": recipe.flatpak,
+                          "blocked": "" if installed else _blocked(needs, romm_signed_in)},
             })
         return entries
 
@@ -104,6 +114,17 @@ class PortsProvider(Provider):
 
     def _requirement_met(self, recipe: Recipe, req: Requirement) -> bool:
         return self._req_path(recipe, req).is_file()
+
+    def _req_state(self, recipe: Recipe, req: Requirement, local: set[str], romm: set[str]) -> str:
+        """ready (in place) | console (Inbox or ROMs) | romm (on the server) | missing"""
+        if self._requirement_met(recipe, req):
+            return "ready"
+        wanted = {h.lower() for h in (*req.sha1, *req.md5)}
+        if wanted & local:
+            return "console"
+        if wanted & romm:
+            return "romm"
+        return "missing"
 
     # ---- install -----------------------------------------------------------
     async def install(self, game: dict, job) -> None:
@@ -239,8 +260,17 @@ class PortsProvider(Provider):
             raise ProviderError(f"{recipe.title} is damaged; reinstall it")
         binary.chmod(binary.stat().st_mode | 0o111)
         setup = self._setup_marker(recipe)
+        answers = self._setup_answers(recipe) if setup else []
         return LaunchSpec([str(binary), *args], {"APPIMAGE_EXTRACT_AND_RUN": "1", **env},
-                          cwd=str(binary.parent), pointer=bool(setup), pointer_until=setup)
+                          cwd=str(binary.parent), pointer=bool(setup), pointer_until=setup,
+                          answers=answers)
+
+    def _setup_answers(self, recipe: Recipe) -> list[tuple[str, list[str], str]]:
+        """The recipe's answers to its first-run windows ([[launch.setup_answers]]:
+        window, steps). In steps, {rom} is the first base ROM where it was put."""
+        rom = str(self._req_path(recipe, recipe.requires[0])) if recipe.requires else ""
+        return [(a["window"], [step.replace("{rom}", rom) for step in a["steps"]], a.get("end", ""))
+                for a in recipe.launch.get("setup_answers", [])]
 
     def _setup_marker(self, recipe: Recipe) -> str:
         """The file a port's own first-run setup (mouse-only dialogs) creates,
@@ -350,6 +380,38 @@ def n64_hashes(hashes: dict[Path, tuple[str, str]]) -> dict[Path, tuple[str, str
         except OSError:
             continue
     return result
+
+
+def _blocked(needs: list[dict], romm_signed_in: bool) -> str:
+    """Why a port cannot be installed yet: a base ROM that is nowhere to be
+    found. Empty when everything it needs is at hand."""
+    absent = [n["name"] for n in needs if n["state"] == "missing"]
+    if not absent:
+        return ""
+    what = " and ".join(absent)
+    if romm_signed_in:
+        return f"Your RomM server does not have {what}. Add it to RomM and it is fetched when you install."
+    return f"Needs {what}. Sign in to RomM (Accounts) to fetch it from there, or copy it to the console's Inbox."
+
+
+def _local_hashes(*folders: Path) -> set[str]:
+    """sha1/md5 of ROM-sized files on the console, plus the .z64 form of
+    byte-swapped N64 dumps. Big files (disc images) are skipped: no base ROM
+    a port needs is anywhere near their size."""
+    found: dict[Path, tuple[str, str]] = {}
+    from .emulation import _digests
+    for folder in folders:
+        for path in folder.rglob("*") if folder.is_dir() else []:
+            try:
+                if not path.is_file() or path.stat().st_size > (128 << 20):
+                    continue
+                md5, sha1 = _digests(path)
+            except OSError:
+                continue
+            found[path] = (sha1, md5)
+    out = {h for pair in found.values() for h in pair}
+    out.update(h for pair in n64_hashes(found).values() for h in pair)
+    return out
 
 
 def hash_files(*folders: Path) -> dict[Path, tuple[str, str]]:

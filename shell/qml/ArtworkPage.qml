@@ -115,13 +115,16 @@ SubPage {
                 color: page.kind === "logo" ? Theme.surfaceHigh : Theme.surface
                 border.width: parent.current ? Theme.focusWidth : (parent.inUse ? 2 : 0)
                 border.color: parent.current ? Theme.accent : Theme.good
-                clip: true
-                Image {
+                Rounded {
                     anchors { fill: parent; margins: page.kind === "logo" ? 18 : 4 }
-                    source: modelData.thumb
-                    fillMode: page.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
-                    asynchronous: true
-                    sourceSize: Qt.size(width, height)
+                    radius: Math.max(0, Theme.radius - 4)
+                    Image {
+                        anchors.fill: parent
+                        source: modelData.thumb
+                        fillMode: page.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                        asynchronous: true
+                        sourceSize: Qt.size(width, height)
+                    }
                 }
                 Text {
                     visible: parent.parent.inUse

@@ -1,0 +1,18 @@
+id = "goemon64recomp"
+title = "Goemon 64: Recompiled"
+kind = "recomp"
+description = "Static recompilation of Mystical Ninja Starring Goemon: a native PC version with high frame rates, widescreen and full controller support. Needs the US N64 release."
+
+[source]
+github = "klorfmorf/Goemon64Recomp"
+asset = "-Linux-X64-Release\\.zip$"
+create = ["portable.txt"]
+
+[launch]
+binary = "Goemon64Recompiled"
+
+# XXH3 0xDB1BC7EE0E6BEBA1 in src/main/main.cpp; this sha1 is that dump.
+[[requires]]
+name = "Mystical Ninja Starring Goemon (US N64 ROM)"
+dest = "mnsg.us.z64"
+sha1 = ["df8083a54296b8c151917c5333e1c85f014a2a66"]
