@@ -1,31 +1,63 @@
 import QtQuick
 import Mudos
 
-// Applications and utilities that are not games: each a tile that opens its
-// own page. Add a tool by adding an entry to `tools`.
+// Applications and utilities that are not games: the list on the left, the
+// selected tool's state on the right. Add a tool by adding an entry to `items`.
 FocusScope {
     id: tab
     property var shell
     property var frameGen: ({})
+    property var companion: ({})
 
-    function refresh() { Backend.call("framegen.status", {}, (r, err) => { if (!err) tab.frameGen = r }) }
+    function refresh() {
+        Backend.call("framegen.status", {}, (r, err) => { if (!err) tab.frameGen = r })
+        Backend.call("companion.status", {}, (r, err) => { if (!err) tab.companion = r })
+    }
     onActiveFocusChanged: if (activeFocus) refresh()
 
-    readonly property var tools: [
-        { name: "Frame generation", by: "Lossless Scaling",
-          about: "Smoother motion: extra frames between the ones a game draws.",
-          status: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up"
-                : frameGen.settings.enabled ? "On for every game · " + frameGen.settings.multiplier + "×"
-                : "Off unless a game turns it on",
-          page: "FrameGenPage.qml" },
-        { name: "Files from your phone", by: "Inbox",
-          about: "Send ROMs, firmware and keys from a phone or laptop on the same network.",
-          status: "", page: "CompanionPage.qml" },
-        { name: "Downloads", by: "",
-          about: "What is installing, queued, or finished.",
-          status: (() => { const n = Backend.jobs.filter(j => j.state === "running" || j.state === "queued").length
-                           return n ? n + " active" : "Nothing in progress" })(),
-          page: "DownloadsPage.qml" },
+    readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
+    readonly property var finished: Backend.jobs.filter(j => j.state === "done" || j.state === "failed")
+    readonly property var fgSettings: frameGen.settings || {}
+
+    readonly property var items: [
+        { text: "Frame generation", subtitle: "Lossless Scaling",
+          detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : fgSettings.enabled ? "On" : "Per game",
+          action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
+          panel: { title: "Frame generation",
+                   about: "Smoother motion: extra frames generated between the ones a game draws, "
+                        + "for any game, native or emulated.",
+                   facts: frameGen.reason ? [{ label: "Status", value: "Needs setting up", tone: "warn" }]
+                        : !frameGen.settings ? [] : [
+                       { label: "Status", value: "Ready", tone: "good" },
+                       { label: "For every game", value: fgSettings.enabled ? "On" : "Off, unless a game turns it on" },
+                       { label: "Multiplier", value: fgSettings.multiplier + "×" },
+                       { label: "Motion quality", value: Math.round(fgSettings.flowScale * 100) + "%" },
+                   ],
+                   note: frameGen.reason || "Each game's page can turn it on or off for that game." } },
+        { text: "Files from your phone", subtitle: "Inbox",
+          detail: (companion.devices || []).length ? (companion.devices.length === 1 ? "1 device" : companion.devices.length + " devices") : "",
+          action: () => tab.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: tab.shell }),
+          panel: { title: "Files from your phone",
+                   about: "Send ROMs, firmware and keys from a phone or laptop on the same network, "
+                        + "and type long keys there instead of here.",
+                   facts: companion.running ? [
+                       { label: "Address", value: (companion.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "") },
+                       { label: "Paired devices", value: String((companion.devices || []).length) },
+                   ] : [{ label: "Status", value: "Not running", tone: "bad" }],
+                   qr: companion.running ? companion.url : "",
+                   qrCaption: "Scan with your phone's camera. Open this tool to pair a new device." } },
+        { text: "Downloads",
+          detail: active.length ? active.length + " active" : "",
+          action: () => tab.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: tab.shell }),
+          panel: { title: "Downloads",
+                   about: active.length ? "Installing now, and waiting their turn." : "Nothing is installing.",
+                   facts: active.map(j => ({ label: j.title,
+                                             value: j.state === "queued" ? "Waiting"
+                                                  : (j.progress >= 0 ? Math.round(j.progress * 100) + "%" : j.stage || "…") }))
+                          .concat(finished.slice(-4).reverse().map(j => ({
+                              label: j.title, value: j.state === "done" ? "Done" : "Failed",
+                              tone: j.state === "done" ? "good" : "bad" }))),
+                   note: active.length ? "" : "Games you install from Available show their progress here." } },
     ]
 
     Text {
@@ -39,78 +71,23 @@ FocusScope {
         font.pixelSize: Theme.textTitle
         font.weight: Font.DemiBold
     }
-
-    GridView {
-        id: grid
+    MenuList {
+        id: menu
         focus: true
-        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom
-                  topMargin: 240; leftMargin: Theme.margin - 12; bottomMargin: 140 }
-        cellWidth: 560
-        cellHeight: 280
-        model: tab.tools
-        keyNavigationEnabled: true
-        interactive: false
-        delegate: Item {
-            id: cell
-            required property var modelData
-            required property int index
-            readonly property bool current: GridView.isCurrentItem && grid.activeFocus
-            width: grid.cellWidth
-            height: grid.cellHeight
-            Rectangle {
-                id: tile
-                anchors { fill: parent; margins: 12 }
-                radius: Theme.radius
-                color: cell.current ? Theme.surfaceHigh : Theme.surface
-                scale: cell.current ? 1.03 : 1.0
-                Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
-                Column {
-                    anchors { fill: parent; margins: 32 }
-                    spacing: 10
-                    Text {
-                        text: cell.modelData.name
-                        color: Theme.text
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textLarge
-                        font.weight: Font.DemiBold
-                    }
-                    Text {   // kept when empty, so every tile's text lines up
-                        text: cell.modelData.by || " "
-                        color: Theme.accent
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        width: parent.width
-                        text: cell.modelData.about
-                        color: Theme.textDim
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                    }
-                }
-                Text {
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 32 }
-                    text: cell.modelData.status
-                    color: Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    elide: Text.ElideRight
-                }
-                FocusRing { anchors.fill: parent; visible: cell.current }
-            }
-        }
-        Keys.onPressed: (event) => {
-            if (!Buttons.is(event, Buttons.a)) return
-            const t = tab.tools[currentIndex]
-            if (t) tab.shell.push(Qt.resolvedUrl(t.page), { shell: tab.shell })
-            event.accepted = true
-        }
+        x: Theme.margin
+        y: 240
+        width: Theme.hubListWidth
+        rowHeight: 104
+        height: parent.height - y - 150
+        items: tab.items
     }
-
+    DetailPanel {
+        id: panel
+        anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: Theme.margin; top: menu.top }
+        // As tall as what it says, at least as tall as the list, never past the hints.
+        height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
+        detail: (tab.items[menu.currentIndex] || {}).panel || {}
+    }
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
         hints: [{ button: "a", text: "Open" }]

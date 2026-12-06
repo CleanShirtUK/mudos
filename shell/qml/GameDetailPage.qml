@@ -58,7 +58,6 @@ FocusScope {
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
         items.push({ text: "More…", action: () => page.openMore() })
-        items.push({ text: "Back", action: () => shell.pop() })
         return items
     }
 

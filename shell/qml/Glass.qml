@@ -8,11 +8,26 @@ import Mudos
 Item {
     id: glass
     property bool light: false
+    // Opaque underneath: for dialogs over busy screens, where text behind the
+    // panel would otherwise show through its glass.
+    property bool solid: false
     property real radius: Theme.radiusLarge
     readonly property var style: Theme.surfaceStyle
     readonly property bool chamfer: Theme.shape.corner === "chamfer"
     readonly property color fill: light ? style.fillLight : style.fill
 
+    Rectangle {
+        visible: glass.solid && !glass.chamfer
+        anchors.fill: parent
+        radius: glass.radius
+        color: Theme.background
+    }
+    ChamferRect {
+        visible: glass.solid && glass.chamfer
+        anchors.fill: parent
+        cut: glass.radius
+        fill: Theme.background
+    }
     Rectangle {
         id: round
         visible: !glass.chamfer

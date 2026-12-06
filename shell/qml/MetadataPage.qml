@@ -29,25 +29,27 @@ SubPage {
         return s.igdb || s.sgdb ? "Every game has been looked up." : ""
     }
 
+    aside: page.editing ? null : {
+        title: "Where game info comes from",
+        about: "Descriptions, genres, series, release years and any missing covers, backgrounds and logos "
+             + "come from IGDB and SteamGridDB. Both are free but need your own key: SteamGridDB under "
+             + "Preferences › API on steamgriddb.com, IGDB as a client id and secret from an application "
+             + "registered at dev.twitch.tv.",
+        facts: [
+            { label: "SteamGridDB", value: page.status.sgdb ? "Key saved" : "No key yet", tone: page.status.sgdb ? "good" : "warn" },
+            { label: "IGDB", value: page.status.igdb ? "Key saved" : "No key yet", tone: page.status.igdb ? "good" : "warn" },
+        ],
+        note: "Typing keys is easiest from your phone. What a store already says about a game always wins." }
+    asideMinHeight: 520
+
     Column {
         visible: !page.editing
-        width: 1100
+        width: page.listWidth
         spacing: 28
         Text {
+            visible: text !== ""
             width: parent.width
             wrapMode: Text.WordWrap
-            lineHeight: 1.2
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            text: "Descriptions, genres, release years and any missing covers, backgrounds and logos come from "
-                + "IGDB and SteamGridDB. Both are free but need your own key: SteamGridDB under Preferences › API "
-                + "on steamgriddb.com, IGDB as a client id and secret from an application registered at dev.twitch.tv. "
-                + "Typing them is easiest from your phone (Tools › Files from your phone › Keys). "
-                + "What a store already says about a game always wins."
-        }
-        Text {
-            visible: text !== ""
             text: page.progressText
             color: page.status.error && !page.status.running ? Theme.warn : Theme.accent
             font.family: Theme.font
@@ -55,7 +57,7 @@ SubPage {
         }
         MenuList {
             id: menu
-            width: Theme.listWidth
+            width: parent.width
             rowHeight: 96
             focus: !page.editing
             items: [

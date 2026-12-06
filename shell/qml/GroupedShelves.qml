@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Games in rows by a grouping (Menu › Group by): one shelf per platform,
@@ -53,6 +54,9 @@ FocusScope {
     ListView {
         id: rows
         focus: true
+        // Dissolves under the button hints instead of running behind them.
+        layer.enabled: true
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
         spacing: 36
@@ -171,6 +175,8 @@ FocusScope {
             }
         }
     }
+
+    EdgeFade { id: rowsFade; target: rows }
 
     Text {
         visible: view.count === 0

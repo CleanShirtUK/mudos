@@ -1,14 +1,90 @@
 import QtQuick
 import Mudos
 
-// Console settings, all reachable with the controller.
+// Console settings, all reachable with the controller: the list on the left,
+// the selected setting's state on the right.
 FocusScope {
     id: tab
     property var shell
+    property var storage: ({})
+    property var metadata: ({})
 
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
     }
+    function refresh() {
+        Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
+        Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
+    }
+    onActiveFocusChanged: if (activeFocus) refresh()
+
+    readonly property var accounts: Backend.providers.filter(p => p.needsAccount)
+    readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")
+
+    readonly property var items: [
+        { text: "Game info & artwork",
+          detail: metadata.igdb && metadata.sgdb ? "" : "Needs keys",
+          action: () => tab.open("MetadataPage.qml"),
+          panel: { title: "Game info & artwork",
+                   about: "Names, descriptions, series, genres and cover art come from IGDB and SteamGridDB, "
+                        + "looked up with your own free keys.",
+                   facts: [
+                       { label: "IGDB", value: metadata.igdb ? "Key saved" : "No key yet", tone: metadata.igdb ? "good" : "warn" },
+                       { label: "SteamGridDB", value: metadata.sgdb ? "Key saved" : "No key yet", tone: metadata.sgdb ? "good" : "warn" },
+                       { label: "Lookups", value: metadata.running ? "Looking up " + metadata.done + " of " + metadata.total
+                                                : metadata.error ? metadata.error : "Up to date",
+                         tone: metadata.error ? "bad" : "" },
+                   ] } },
+        { text: "Accounts",
+          detail: accounts.filter(p => p.account).length + " of " + accounts.length + " signed in",
+          action: () => tab.open("AccountsPage.qml"),
+          panel: { title: "Accounts",
+                   about: "Each store is signed in to once, here; the console keeps you signed in.",
+                   facts: accounts.map(p => ({ label: p.name,
+                                               value: p.account ? p.account.name : "Not signed in",
+                                               tone: p.account ? "" : "warn" }))
+                          .concat(accounts.filter(p => p.client).map(p => ({
+                              label: p.client.name, value: p.client.signedIn ? "Signed in" : "Not signed in",
+                              tone: p.client.signedIn ? "" : "warn" }))) } },
+        { text: "Appearance",
+          detail: themeName,
+          action: () => tab.open("AppearancePage.qml"),
+          panel: { title: "Appearance",
+                   about: "The console's look: its theme, and the colour it is drawn in.",
+                   facts: [{ label: "Theme", value: themeName }, { label: "Colour", value: Theme.currentFlavour.name }] } },
+        { text: "Controllers",
+          detail: Gamepad.controllers.length + " connected",
+          action: () => tab.open("ControllersPage.qml"),
+          panel: { title: "Controllers",
+                   about: Gamepad.controllers.length ? "Connected now. Open to see which is which: the one you pick rumbles."
+                                                     : "No controllers connected. Pair one over Bluetooth or plug one in.",
+                   facts: Gamepad.controllers.map(c => ({
+                       label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
+                       value: c.name + (c.wired ? " · wired" : c.battery >= 0 ? " · " + c.battery + "%" : ""),
+                       tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
+        { text: "Storage",
+          detail: storage.total ? Format.bytes(storage.free) + " free" : "",
+          action: () => tab.open("StoragePage.qml"),
+          panel: { title: "Storage",
+                   about: "Games, ROMs and saves all live on the console's own drive.",
+                   facts: storage.total ? [
+                       { label: "Free", value: Format.bytes(storage.free), tone: storage.free < storage.total * 0.05 ? "warn" : "good" },
+                       { label: "Used", value: Format.bytes(storage.used) },
+                       { label: "Drive size", value: Format.bytes(storage.total) },
+                   ] : [] } },
+        { text: "Power",
+          action: () => tab.shell.openPowerMenu(),
+          panel: { title: "Power", about: "Sleep, restart or turn off the console.",
+                   note: "Holding the Guide button opens this from anywhere, also during a game." } },
+        { text: "About this console",
+          action: () => tab.open("AboutPage.qml"),
+          panel: { title: "About this console",
+                   facts: [
+                       { label: "Software", value: "Mudos " + Qt.application.version },
+                       { label: "Console service", value: Backend.connected ? "Running" : "Not running",
+                         tone: Backend.connected ? "good" : "bad" },
+                   ] } },
+    ]
 
     Text {
         x: Theme.margin
@@ -26,26 +102,20 @@ FocusScope {
         focus: true
         x: Theme.margin
         y: 240
-        width: Theme.listWidth
+        width: Theme.hubListWidth
         rowHeight: 88
-        // Longer than the screen: scrolls with the selection.
         height: parent.height - y - 150
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - rowHeight
-        items: {
-            const accounts = Backend.providers.filter(p => p.needsAccount)
-            const signedIn = accounts.filter(p => p.account).length
-            return [
-                { text: "Game info & artwork", action: () => tab.open("MetadataPage.qml") },
-                { text: "Accounts", detail: signedIn + " of " + accounts.length + " signed in", action: () => tab.open("AccountsPage.qml") },
-                { text: "Appearance", detail: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "") + " · " + Theme.currentFlavour.name, action: () => tab.open("AppearancePage.qml") },
-                { text: "Controllers", detail: Gamepad.controllers.length + " connected", action: () => tab.open("ControllersPage.qml") },
-                { text: "Storage", action: () => tab.open("StoragePage.qml") },
-                { text: "Power", action: () => tab.shell.openPowerMenu() },
-                { text: "About this console", action: () => tab.open("AboutPage.qml") },
-            ]
-        }
+        items: tab.items
+    }
+    DetailPanel {
+        id: panel
+        anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: Theme.margin; top: menu.top }
+        // As tall as what it says, at least as tall as the list, never past the hints.
+        height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
+        detail: (tab.items[menu.currentIndex] || {}).panel || {}
     }
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }

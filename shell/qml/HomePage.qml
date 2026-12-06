@@ -27,6 +27,9 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: 132
         z: 10
+        // Under an open side sheet it would show through: it steps back.
+        opacity: Ui.sheetsOpen > 0 ? 0 : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         Glass {   // the tabs sit in a glass capsule
             anchors { fill: tabRow; leftMargin: -14; rightMargin: -14; topMargin: -12; bottomMargin: -12 }
             radius: Theme.pill(height)

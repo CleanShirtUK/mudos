@@ -46,25 +46,23 @@ SubPage {
         return f ? f.text : Math.round(v * 100) + "%"
     }
 
+    asideMinHeight: 520
+    aside: ({
+        title: "How it works",
+        about: "Lossless Scaling generates frames between the ones a game draws, so motion looks smoother: "
+             + "2× turns 30 fps into 60. It adds a little input delay, and works with games that render "
+             + "through Vulkan: Windows games under Proton, most emulators and native ports.",
+        facts: [{ label: "Status", value: page.status.reason ? "Needs setting up" : page.status.settings ? "Ready" : "",
+                  tone: page.status.reason ? "warn" : "good" }],
+        note: "Per game: the game's page › More… › Frame generation. While playing, the Guide menu changes the multiplier live." })
+
     Column {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         spacing: 32
 
-        Text {
-            width: 1200
-            text: "Lossless Scaling generates frames between the ones a game draws, so motion looks smoother: "
-                + "2× turns 30 fps into 60. It adds a little input delay, and works with games that render "
-                + "through Vulkan (Windows games under Proton, most emulators and native ports)."
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            wrapMode: Text.WordWrap
-            lineHeight: 1.15
-        }
-
         Rectangle {   // what is still needed, if anything
             visible: !!page.status.reason
-            width: 1200
+            width: page.listWidth
             height: needText.implicitHeight + 40
             radius: Theme.radius
             color: Theme.fade(Theme.warn, 0.2)
@@ -88,7 +86,7 @@ SubPage {
         MenuList {
             id: menu
             focus: true
-            width: Theme.listWidth
+            width: page.listWidth
             rowHeight: 88
             items: {
                 const st = page.status, s = page.s
@@ -121,15 +119,6 @@ SubPage {
                                 pick: (v) => page.set({ performance: v }) }) })
                 return rows
             }
-        }
-
-        Text {
-            width: 1200
-            text: "Per game: the game's page › More… › Frame generation. While playing, the Guide menu changes the multiplier live."
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            wrapMode: Text.WordWrap
         }
     }
 

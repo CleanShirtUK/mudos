@@ -30,6 +30,7 @@ FocusScope {
     }
 
     Glass {
+        solid: true
         anchors.fill: parent
         ListView {
             id: row

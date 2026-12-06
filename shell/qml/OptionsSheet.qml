@@ -12,6 +12,9 @@ FocusScope {
     property int open: -1          // row whose choices are shown, or -1
     visible: false
     z: 100                         // over the page's own hints, wherever it is declared
+    // The top bar (drawn above every tab) steps back while a sheet is open.
+    onVisibleChanged: Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen + (visible ? 1 : -1))
+    Component.onDestruction: if (visible) Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen - 1)
 
     property bool single: false    // opened straight at one row's choices: B closes
     function show() { single = false; open = -1; visible = true; list.currentIndex = 0; list.forceActiveFocus() }

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Everything you own that is not on the console yet, ready to install: one
@@ -35,6 +36,9 @@ FocusScope {
     ListView {
         id: shelves
         focus: true
+        // Dissolves under the button hints instead of running behind them.
+        layer.enabled: true
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors { fill: parent; topMargin: 150 }
         model: tab.shelfList
         spacing: 36
@@ -182,6 +186,8 @@ FocusScope {
             }
         }
     }
+
+    EdgeFade { id: shelvesFade; target: shelves }
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }

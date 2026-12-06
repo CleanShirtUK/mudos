@@ -268,6 +268,8 @@ FocusScope {
         genre: browser.genre
     }
 
+    EdgeFade { id: gridFade; target: grid; fadeHeight: 200 }
+
     GridView {
         id: grid
         visible: !browser.grouped
@@ -279,6 +281,9 @@ FocusScope {
         cellHeight: 408
         model: games
         clip: true
+        // Dissolves under the button hints instead of running behind them.
+        layer.enabled: visible
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 40
@@ -375,14 +380,25 @@ FocusScope {
         onJump: (row) => grid.positionViewAtIndex(grid.currentIndex = row, GridView.Beginning)
     }
 
-    // Search as you type: the grid narrows with every letter.
+    // Search as you type: the grid narrows with every letter, so only the
+    // part under the keyboard is dimmed; the results above stay in view.
     Rectangle {
+        visible: keyboard.visible
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: searchField.top; topMargin: -120 }
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "transparent" }
+            GradientStop { position: 0.35; color: Theme.scrim }
+            GradientStop { position: 1.0; color: Theme.scrim }
+        }
+    }
+    Rectangle {
+        id: searchField
         visible: keyboard.visible
         anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 20 }
         width: 900
         height: 84
         radius: Theme.pill(height)
-        color: Theme.glass
+        color: Theme.background
         border.color: Theme.accent
         border.width: 2
         Text {

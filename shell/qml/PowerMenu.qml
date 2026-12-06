@@ -37,7 +37,7 @@ FocusScope {
         width: 720
         height: column.implicitHeight + 96
         color: "transparent"
-        Glass { anchors.fill: parent }
+        Glass { anchors.fill: parent; solid: true }
         Column {
             id: column
             anchors { fill: parent; margins: 48 }

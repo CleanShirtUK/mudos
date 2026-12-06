@@ -6,10 +6,9 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
-    readonly property var current: {
-        games.revision  // re-read when the games change
-        return row.currentIndex >= 0 && row.count ? games.get(row.currentIndex) : null
-    }
+    // The highlighted card's game: always the card the player sees selected,
+    // also right after the list re-sorts (a game just played moves first).
+    readonly property var current: row.currentItem && row.count ? row.currentItem.game : null
     readonly property bool currentRunning: current && shell.runningId === current.id
 
     GameFilter {
