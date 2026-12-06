@@ -77,6 +77,7 @@ QtObject {
 
     // ---- shape and layout -------------------------------------------------------
     readonly property int margin: 96          // TV-safe horizontal margin: not the theme's to change
+    readonly property int listWidth: 1000   // menus and settings lists, on every page
     readonly property int gap: 24
     readonly property int radius: t.shape.radius
     readonly property int radiusLarge: t.shape.radiusLarge

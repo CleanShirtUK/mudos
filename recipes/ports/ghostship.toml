@@ -1,6 +1,8 @@
 id = "ghostship"
 title = "Ghostship"
 kind = "port"
+# Artwork and details: the original game (a search for "Ghostship" finds another game).
+lookup = "Super Mario 64"
 description = "PC port of Super Mario 64 from HarbourMasters, built from the decompilation: high frame rates, widescreen, mods and modern controls. Needs the US or Japanese N64 release."
 
 [source]

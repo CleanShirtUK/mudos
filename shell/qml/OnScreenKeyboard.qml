@@ -70,11 +70,11 @@ FocusScope {
     Keys.onReleased: (event) => { event.accepted = true }
 
     width: 1360
-    height: 520
+    height: 610   // keys, then the button hints, all inside the panel
 
     Glass { anchors.fill: parent }
     Column {
-        anchors.centerIn: parent
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 30 }
         spacing: 12
         Repeater {
             model: kb.rows
@@ -112,7 +112,8 @@ FocusScope {
         }
     }
     HintBar {
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 20 }
+        // Inside the panel: below it, the hints ran off the bottom of the screen.
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 26 }
         hints: [{ button: "x", text: "Delete" }, { button: "y", text: "Space" }, { button: "lt", text: "Shift" },
                 { button: "rt", text: "Symbols" }, { button: "start", text: "Enter" }, { button: "b", text: "Close" }]
     }

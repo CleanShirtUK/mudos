@@ -1,5 +1,7 @@
 id = "sm64coopdx"
-title = "sm64coopdx"
+title = "SM64 Co-op Deluxe"
+# Artwork and details: the original game.
+lookup = "Super Mario 64"
 kind = "port"
 description = "PC port of Super Mario 64 with online and local co-op, mods and free camera. Needs your own US copy of the game."
 

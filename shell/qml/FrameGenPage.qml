@@ -74,7 +74,7 @@ SubPage {
         MenuList {
             id: menu
             focus: true
-            width: 1000
+            width: Theme.listWidth
             rowHeight: 88
             items: {
                 const st = page.status, s = page.s

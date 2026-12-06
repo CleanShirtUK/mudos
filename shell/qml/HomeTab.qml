@@ -60,6 +60,7 @@ FocusScope {
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
             game: model.game
             selected: ListView.isCurrentItem && row.activeFocus
+            caption: false   // named large below the row
         }
         Keys.onPressed: (event) => {
             if (!tab.current) {

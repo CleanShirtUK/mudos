@@ -4,7 +4,14 @@ import Mudos
 SubPage {
     id: page
     title: "Downloads"
-    hints: [{ button: "a", text: "Cancel" }, { button: "y", text: "Clear finished" }, { button: "b", text: "Back" }]
+    // Only what applies: Cancel for a job still going, Clear for finished ones.
+    hints: {
+        const jobs = Backend.jobs, job = list.model[list.currentIndex], h = []
+        if (job && (job.state === "queued" || job.state === "running")) h.push({ button: "a", text: "Cancel" })
+        if (jobs.some(j => j.state !== "queued" && j.state !== "running")) h.push({ button: "y", text: "Clear finished" })
+        h.push({ button: "b", text: "Back" })
+        return h
+    }
 
     ListView {
         id: list

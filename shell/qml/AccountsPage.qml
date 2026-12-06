@@ -8,7 +8,7 @@ SubPage {
 
     AccountsMenu {
         anchors { left: parent.left; top: parent.top }
-        width: 1000
+        width: Theme.listWidth
         height: parent.height
         shell: page.shell
         dialogParent: page

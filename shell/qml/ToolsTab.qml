@@ -74,9 +74,8 @@ FocusScope {
                         font.pixelSize: Theme.textLarge
                         font.weight: Font.DemiBold
                     }
-                    Text {
-                        visible: !!cell.modelData.by
-                        text: cell.modelData.by
+                    Text {   // kept when empty, so every tile's text lines up
+                        text: cell.modelData.by || " "
                         color: Theme.accent
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall

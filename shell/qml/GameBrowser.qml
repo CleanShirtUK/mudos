@@ -122,10 +122,23 @@ FocusScope {
             interactive: false
             model: browser.chips
             currentIndex: browser.chip
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: 120
-            preferredHighlightEnd: width - 120
-            highlightMoveDuration: Theme.normal
+            // The chosen chip stays clear of the faded ends (12% each side),
+            // scrolled there explicitly: a range without a highlight item
+            // left it under the fade.
+            function reveal() {
+                const it = currentItem
+                if (!it || !overflows) { contentX = originX; return }
+                const edge = Math.round(width * 0.14)
+                let x = contentX
+                if (it.x - x < edge) x = it.x - edge
+                if (it.x + it.width - x > width - edge) x = it.x + it.width - width + edge
+                contentX = Math.max(originX, Math.min(x, originX + contentWidth - width))
+            }
+            onCurrentIndexChanged: Qt.callLater(reveal)
+            onWidthChanged: Qt.callLater(reveal)
+            onContentWidthChanged: Qt.callLater(reveal)
+            Behavior on contentX { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+            highlightFollowsCurrentItem: false
             delegate: Rectangle {
                 required property var modelData
                 required property int index
@@ -177,6 +190,9 @@ FocusScope {
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
+        // A fixed width, so the chip bar does not shift as the count changes.
+        width: Math.max(implicitWidth, 170)
+        horizontalAlignment: Text.AlignRight
     }
     // What is narrowing the list, so an empty or short grid explains itself.
     Text {
@@ -276,10 +292,22 @@ FocusScope {
     HintBar {
         visible: !keyboard.visible
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: browser.collectionMode ? "Details" : "Play" },
-                { button: "x", text: browser.collectionMode ? "Install" : "Details" },
-                { button: "y", text: "Search" }, { button: "start", text: "Options" },
-                { button: "select", text: "Jump to letter" }]
+        // X is a game's second action everywhere (Details here, Install in
+        // the Collection); only what applies to the focused game is shown.
+        hints: {
+            const n = games.count, jobs = Backend.jobs
+            const g = n && grid.currentIndex >= 0 ? games.get(grid.currentIndex) : null
+            const h = []
+            if (g && g.id) {
+                h.push({ button: "a", text: browser.collectionMode ? "Details" : "Play" })
+                if (!browser.collectionMode) h.push({ button: "x", text: "Details" })
+                else if (!g.blocked && !g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
+                    h.push({ button: "x", text: "Install" })
+            }
+            h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })
+            if (n > 1) h.push({ button: "select", text: "Jump to letter" })
+            return h
+        }
     }
 
     LetterJump {

@@ -179,10 +179,11 @@ class FrameGen:
         else:
             games[game_id] = mode
         self.ctx.db.set_setting("framegen_games", games)
-        return {"gameId": game_id, "mode": mode, "enabled": self.enabled_for(game_id)}
+        return self.rpc_game(game_id)
 
     def rpc_game(self, game_id: str) -> dict:
-        return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id)}
+        return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id),
+                "reason": self.ready()}   # why it cannot run at all, or ""
 
     def rpc_install_lossless(self) -> dict:
         """Lossless Scaling from the player's Steam library, for its DLL."""

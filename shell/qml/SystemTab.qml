@@ -26,7 +26,7 @@ FocusScope {
         focus: true
         x: Theme.margin
         y: 240
-        width: 900
+        width: Theme.listWidth
         rowHeight: 88
         // Longer than the screen: scrolls with the selection.
         height: parent.height - y - 150

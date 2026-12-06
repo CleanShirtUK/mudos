@@ -22,7 +22,7 @@ SubPage {
         MenuList {
             id: themes
             focus: true
-            width: 1100
+            width: Theme.listWidth
             height: Math.min(contentHeight, 3 * (rowHeight + spacing))
             interactive: true
             items: Themes.available.map(t => ({

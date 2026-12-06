@@ -81,6 +81,8 @@ def public_game(game: dict) -> dict:
     }
 
 
+RETRY_DELAYS = (30, 120, 480)   # seconds before retrying a failed catalogue refresh
+
 class Library:
     def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
         self.ctx = ctx
@@ -88,6 +90,7 @@ class Library:
         self._refreshing: dict[str, asyncio.Task] = {}
         self.anticheat = anticheat.AntiCheat(ctx.paths.data / "anticheat.json")
         self._again: set[str] = set()   # asked for while refreshing: run once more after
+        self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
 
     # ---- providers ---------------------------------------------------------
@@ -156,6 +159,14 @@ class Library:
             if provider.id in self._again:
                 self._again.discard(provider.id)
                 self.refresh(provider.id)
+            elif error:
+                # Often passing (a backend restarting, the network coming up):
+                # try again after 30 s, 2 min, 8 min, then leave it to the player.
+                tries = self._failures[provider.id] = self._failures.get(provider.id, 0) + 1
+                if tries <= len(RETRY_DELAYS):
+                    asyncio.get_running_loop().call_later(RETRY_DELAYS[tries - 1], self.refresh, provider.id)
+            if not error:
+                self._failures.pop(provider.id, None)
 
     def touch(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)

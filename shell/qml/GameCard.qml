@@ -7,6 +7,9 @@ Item {
     property var game: ({})
     property real progress: -2      // install progress (0..1), -1 busy, -2 none
     property bool selected: false
+    // The focused card names its game (artwork often shows another title, or
+    // none). Off where the screen already shows the name large.
+    property bool caption: true
     readonly property bool blocked: !!card.game.blocked && !card.game.installed
     signal activated()
 
@@ -47,6 +50,36 @@ Item {
             height: 10
             color: Theme.scrim
             ProgressStrip { anchors.fill: parent; value: card.progress }
+        }
+    }
+    Rectangle {   // the focused card's title, over the foot of its artwork
+        anchors { left: frame.left; right: frame.right; bottom: frame.bottom
+                  bottomMargin: card.progress > -2 ? 10 : 0 }   // above a download's progress strip
+        // Outside the masked frame, like the band at the top (inside it, it
+        // did not show on the console); rounded to match it.
+        bottomLeftRadius: frame.chamfer || card.progress > -2 ? 0 : Theme.radius
+        bottomRightRadius: frame.chamfer || card.progress > -2 ? 0 : Theme.radius
+        height: titleText.implicitHeight + 56
+        visible: opacity > 0
+        opacity: card.caption && card.selected ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "transparent" }
+            GradientStop { position: 0.45; color: Theme.fade(Theme.scrim, 0.75) }
+            GradientStop { position: 1.0; color: Theme.fade(Theme.scrim, 0.95) }
+        }
+        Text {
+            id: titleText
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+            text: card.game.title || ""
+            color: "white"
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
         }
     }
     Rectangle {   // what is missing, along the top (the title stays readable below)

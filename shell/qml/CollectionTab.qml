@@ -46,6 +46,9 @@ FocusScope {
             readonly property var platform: modelData.platform
             readonly property string kind: modelData.kind || ""
             readonly property bool signedOut: provider.needsAccount && !provider.account
+            // What the shelf's focus is on, for the hints: a game, or its one action.
+            readonly property var focusGame: row.visible && row.currentIndex >= 0 && games.count
+                                             ? games.get(row.currentIndex) : null
             width: shelves.width
             height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 430)
             focus: ListView.isCurrentItem
@@ -79,10 +82,11 @@ FocusScope {
                         : shelf.kind === "port" ? "Rebuilt for PC from the original game: base ROMs come from RomM"
                         : shelf.kind === "game" ? "Free and open-source games"
                         : !shelf.provider.available ? shelf.provider.reason
-                        : shelf.provider.account ? "Signed in as " + shelf.provider.account.name
-                        : shelf.provider.refreshing ? "Updating…"
-                        : shelf.provider.error ? shelf.provider.error
-                        : ""
+                        : (shelf.provider.account ? "Signed in as " + shelf.provider.account.name : "")
+                          + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
+                          + (shelf.provider.refreshing ? "Updating…"
+                             : shelf.provider.error ? "Could not update (" + shelf.provider.error + "), trying again soon"
+                             : games.count ? games.count + (games.count === 1 ? " game" : " games") : "")
                     color: shelf.provider.error || !shelf.provider.available ? Theme.warn : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -154,11 +158,11 @@ FocusScope {
                     if (Buttons.is(event, Buttons.a)) {
                         tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: g.id })
                         event.accepted = true
-                    } else if (event.key === Buttons.y) {
+                    } else if (event.key === Buttons.x) {   // a game's second action, as in the browse page
                         if (g.blocked) tab.shell.toast(g.blocked, "warn")
                         else tab.shell.install(g.id)
                         event.accepted = true
-                    } else if (event.key === Buttons.x) {
+                    } else if (event.key === Buttons.y) {
                         tab.shell.push(Qt.resolvedUrl("CollectionBrowsePage.qml"), {
                             shell: tab.shell,
                             title: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name,
@@ -172,6 +176,17 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Open" }, { button: "y", text: "Install" }, { button: "x", text: "See all" }]
+        readonly property var shelf: shelves.currentItem
+        hints: {
+            const sh = shelf, g = sh ? sh.focusGame : null, jobs = Backend.jobs   // re-evaluates as downloads start
+            if (g && g.id) {
+                const list = [{ button: "a", text: "Open" }]
+                if (!g.blocked && !tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
+                list.push({ button: "y", text: "See all" })
+                return list
+            }
+            if (sh && sh.signedOut && sh.provider.available) return [{ button: "a", text: "Sign in" }]
+            return []
+        }
     }
 }

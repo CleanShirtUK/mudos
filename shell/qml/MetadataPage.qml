@@ -55,7 +55,7 @@ SubPage {
         }
         MenuList {
             id: menu
-            width: 900
+            width: Theme.listWidth
             rowHeight: 96
             focus: !page.editing
             items: [
