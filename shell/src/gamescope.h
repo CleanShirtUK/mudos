@@ -26,7 +26,10 @@ class Gamescope : public QObject {
     Q_PROPERTY(bool gameHasWindow READ gameHasWindow NOTIFY gameHasWindowChanged)
 
 public:
-    static constexpr quint32 kHomeAppId = 769;
+    // Not 769: that is the id Valve's Steam client puts on its own windows,
+    // and gamescope would then show Steam's window as the console's home
+    // whenever a headless Steam backend opens one.
+    static constexpr quint32 kHomeAppId = 0x6d756400;   // "mud\0"
 
     // No default argument: a default-constructible singleton would be
     // instantiated a second time by QML instead of going through create().

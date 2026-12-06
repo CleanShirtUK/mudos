@@ -61,7 +61,7 @@ SubPage {
                 anchors { fill: parent; margins: 20 }
                 text: page.job ? "Installing Lossless Scaling: " + page.job.stage
                                  + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
-                    : !page.status.layer ? page.status.reason
+                    : !page.status.layer || page.status.losslessInstalled ? page.status.reason
                     : page.status.losslessOwned ? "Frame generation uses Lossless Scaling from your Steam library. Install it once (it is not shown as a game)."
                     : "Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam, sign in to Steam here, and it appears."
                 color: Theme.text
@@ -80,7 +80,7 @@ SubPage {
                 const st = page.status, s = page.s
                 if (!st.settings) return []
                 const rows = []
-                if (st.reason && st.layer && st.losslessOwned && !page.job)
+                if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job)
                     rows.push({ text: "Install Lossless Scaling", detail: "From Steam",
                                 action: () => Backend.call("framegen.installLossless", {}, (r, err) => {
                                     page.shell.toast(err ? err : "Added to downloads", err ? "bad" : "info")

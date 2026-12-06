@@ -259,6 +259,8 @@ class PortsProvider(Provider):
         if not binary or not binary.exists():
             raise ProviderError(f"{recipe.title} is damaged; reinstall it")
         binary.chmod(binary.stat().st_mode | 0o111)
+        if binary.suffix.lower() == ".appimage":
+            await asyncio.to_thread(_clear_appimage_extractions)
         setup = self._setup_marker(recipe)
         answers = self._setup_answers(recipe) if setup else []
         return LaunchSpec([str(binary), *args], {"APPIMAGE_EXTRACT_AND_RUN": "1", **env},
@@ -283,6 +285,18 @@ class PortsProvider(Provider):
 
 
 # ---- helpers (run in threads) ---------------------------------------------
+def _clear_appimage_extractions() -> None:
+    """AppImages here run extracted (APPIMAGE_EXTRACT_AND_RUN) into /tmp, which
+    is memory; a game that is stopped rather than quit leaves its copy behind.
+    Only one game runs at a time, so before the next starts, none is in use."""
+    tmp = Path(os.environ.get("TMPDIR") or "/tmp")
+    for path in tmp.glob("appimage_extracted_*"):
+        try:
+            if path.is_dir() and path.stat().st_uid == os.getuid():
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
 def seed_settings(path: Path, values: dict) -> None:
     """Fill in settings a port would otherwise ask for on first start, in a
     ``key value`` per line config file. Only empty or missing keys change, so

@@ -45,10 +45,22 @@ class FrameGen:
     def layer_installed(self) -> bool:
         return any(p.is_file() for p in LAYER_FILES)
 
-    def dll(self) -> Path | None:
-        """Lossless.dll, from the console's Steam library or Valve's default one."""
+    def lossless_dir(self) -> Path | None:
         for root in (self.ctx.paths.install_root("steam"), self.ctx.paths.home / ".local/share/Steam"):
-            path = root / "steamapps/common/Lossless Scaling/Lossless.dll"
+            path = root / "steamapps/common/Lossless Scaling"
+            if path.is_dir():
+                return path
+        return None
+
+    def dll(self) -> Path | None:
+        """lsfg-vk.dll, which only Lossless Scaling's "lsfg-vk" Steam branch
+        ships. The public branch's Lossless.dll lacks lsfg-vk 2's shaders, and
+        a game started with it fails to set up frame generation in a way that
+        exhausts the console's memory, so it is never used."""
+        folder = self.lossless_dir()
+        if not folder:
+            return None
+        for path in (folder / "lsfg-vk.dll", *folder.glob("*/lsfg-vk.dll")):
             if path.is_file():
                 return path
         return None
@@ -70,6 +82,9 @@ class FrameGen:
         if not self.layer_installed():
             return "lsfg-vk is not installed on this console."
         if not self.dll():
+            if self.lossless_dir():
+                return ("Lossless Scaling is installed, but frame generation needs its \"lsfg-vk\" "
+                        "Steam branch, which this Steam account cannot download yet.")
             return "Install Lossless Scaling from your Steam library first."
         return ""
 
@@ -83,7 +98,9 @@ class FrameGen:
         self.active = self.settings()
         self._write(self.active)
         log.info("%s: frame generation %dx", game["id"], self.active["multiplier"])
-        return {"LSFGVK_PROFILE": PROFILE}
+        # lsfg-vk is 64-bit only: 32-bit Windows games must run on Proton's
+        # new WoW64 mode, where Vulkan lives in a 64-bit process.
+        return {"LSFGVK_PROFILE": PROFILE, "PROTON_USE_WOW64": "1"}
 
     def game_ended(self) -> None:
         self.active = None
@@ -120,6 +137,7 @@ class FrameGen:
         return {
             "layer": self.layer_installed(),
             "dll": bool(self.dll()),
+            "losslessInstalled": bool(self.lossless_dir()),
             "reason": self.ready(),
             # Lossless Scaling in the player's Steam library (owned), and whether it is on the console.
             "losslessOwned": bool(lossless),

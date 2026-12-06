@@ -29,7 +29,7 @@ class FakeDb:
 def make(tmp: Path, with_dll=True):
     paths = SimpleNamespace(home=tmp, install_root=lambda p: tmp / "Games" / p)
     if with_dll:
-        dll = tmp / "Games/steam/steamapps/common/Lossless Scaling/Lossless.dll"
+        dll = tmp / "Games/steam/steamapps/common/Lossless Scaling/lsfg-vk.dll"
         dll.parent.mkdir(parents=True)
         dll.write_bytes(b"MZ")
     ctx = SimpleNamespace(paths=paths, db=FakeDb(), launcher=SimpleNamespace(current=None))
@@ -43,7 +43,7 @@ class FrameGenTest(unittest.TestCase):
         fg = make(Path(tempfile.mkdtemp()))
         self.assertEqual(fg.env_for({"id": "steam:1"}), {})
         fg.rpc_set_game("steam:1", "on")
-        self.assertEqual(fg.env_for({"id": "steam:1"}), {"LSFGVK_PROFILE": "mudos"})
+        self.assertEqual(fg.env_for({"id": "steam:1"})["LSFGVK_PROFILE"], "mudos")
         self.assertEqual(fg.env_for({"id": "steam:2"}), {})
 
     def test_console_wide_with_opt_out(self):
@@ -64,7 +64,7 @@ class FrameGenTest(unittest.TestCase):
         self.assertIn("multiplier = 3", text)
         self.assertIn("flow_scale = 0.60", text)
         self.assertIn("performance_mode = false", text)
-        self.assertIn("Lossless Scaling/Lossless.dll", text)
+        self.assertIn("Lossless Scaling/lsfg-vk.dll", text)
 
     def test_live_change_rewrites_running_profile(self):
         tmp = Path(tempfile.mkdtemp())
@@ -79,6 +79,16 @@ class FrameGenTest(unittest.TestCase):
         fg.rpc_set(enabled=True)
         self.assertEqual(fg.env_for({"id": "steam:1"}), {})
         self.assertIn("Lossless Scaling", fg.ready())
+
+    def test_public_branch_dll_is_not_enough(self):
+        tmp = Path(tempfile.mkdtemp())
+        fg = make(tmp, with_dll=False)
+        folder = tmp / "Games/steam/steamapps/common/Lossless Scaling"
+        folder.mkdir(parents=True)
+        (folder / "Lossless.dll").write_bytes(b"MZ")
+        fg.rpc_set(enabled=True)
+        self.assertEqual(fg.env_for({"id": "steam:1"}), {})
+        self.assertIn("lsfg-vk", fg.ready())
 
     def test_rejects_bad_values(self):
         fg = make(Path(tempfile.mkdtemp()))
