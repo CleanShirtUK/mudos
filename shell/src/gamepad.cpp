@@ -208,7 +208,9 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(worker, &SdlWorker::button, this, &Gamepad::onButton, Qt::QueuedConnection);
     connect(worker, &SdlWorker::controllers, this, &Gamepad::onControllers, Qt::QueuedConnection);
     m_thread.setObjectName("sdl-gamepad");
-    m_thread.start();
+    // A second shell previewing the UI beside the console's own must not
+    // answer the console's controllers.
+    if (!qEnvironmentVariableIsSet("MUDOS_NO_GAMEPAD")) m_thread.start();
 
     m_repeat.setTimerType(Qt::PreciseTimer);
     connect(&m_repeat, &QTimer::timeout, this, &Gamepad::onRepeat);

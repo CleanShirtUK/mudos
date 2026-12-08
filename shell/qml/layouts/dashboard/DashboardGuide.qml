@@ -1,0 +1,73 @@
+import QtQuick
+import Mudos
+
+// In a game: the core with the game in it, and the capsule buttons beside it.
+FocusScope {
+    id: root
+    property var shell
+    property var game: ({})
+    property var frameGen: null
+    property int chosen: 0
+    onActiveFocusChanged: if (activeFocus) {
+        chosen = 0
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+    }
+    function nextMultiplier() {
+        const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
+        Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
+            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
+        })
+    }
+    readonly property var items: [
+        { text: "Resume", action: () => root.shell.resumeGame() },
+        root.frameGen ? { text: "Frame gen " + root.frameGen.running.settings.multiplier + "×", action: () => root.nextMultiplier() } : null,
+        Gamepad.mouseMode ? { text: "Mouse: on", action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
+                          : { text: "Mouse", action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
+        { text: "Home", action: () => root.shell.goHome() },
+        { text: "Quit game", action: () => root.shell.quitGame() },
+    ].filter(x => x)
+
+    Keys.onPressed: (event) => {
+        if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }
+        else if (event.key === Qt.Key_Up) { chosen = Math.max(0, chosen - 1); event.accepted = true }
+        else if (event.key === Qt.Key_Down) { chosen = Math.min(items.length - 1, chosen + 1); event.accepted = true }
+        else if (Buttons.is(event, Buttons.a)) { items[chosen].action(); event.accepted = true }
+    }
+
+    Rectangle { anchors.fill: parent; color: Qt.rgba(0.01, 0.03, 0.06, 0.8) }
+    DashboardOrb {
+        x: parent.width * 0.24 - width / 2
+        y: parent.height * 0.5 - height / 2
+        game: root.game && root.game.art ? root.game : null
+    }
+    Text {
+        x: parent.width * 0.24 - width / 2
+        y: parent.height * 0.5 + 250
+        width: 600
+        horizontalAlignment: Text.AlignHCenter
+        text: root.game.title || ""
+        color: "#d8e1ea"
+        font.family: Theme.displayFont
+        font.capitalization: Theme.displayCaps
+        font.letterSpacing: Theme.displaySpacing
+        font.pixelSize: Theme.textLarge
+        font.weight: Font.Bold
+        wrapMode: Text.WordWrap
+    }
+    Repeater {
+        model: root.items
+        DashboardPod {
+            required property var modelData
+            required property int index
+            readonly property real d: index - (root.items.length - 1) / 2
+            x: 900 - Math.abs(d) * Math.abs(d) * 26
+            y: 540 - height / 2 + d * 128
+            text: modelData.text
+            chosen: root.chosen === index
+        }
+    }
+    HintBar {
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Resume" }]
+    }
+}

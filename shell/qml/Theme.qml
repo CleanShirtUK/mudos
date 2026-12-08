@@ -21,7 +21,10 @@ QtObject {
     property string flavour: store.flavour
     onFlavourChanged: store.flavour = flavour
     readonly property var currentFlavour: flavours.find(x => x.id === flavour)
-                                          || flavours.find(x => x.id === t.defaultFlavour) || flavours[0]
+                                          || flavours.find(x => x.id === t.defaultFlavour)
+                                          // "month": the flavours are the months, this one the default
+                                          || (t.defaultFlavour === "month" && flavours.length === 12 ? flavours[new Date().getMonth()] : null)
+                                          || flavours[0]
     readonly property color accent: currentFlavour.color
     // The flavour two along, for the backdrop's second light: colour, not monotone.
     readonly property color accent2: flavours[(flavours.indexOf(currentFlavour) + 2) % flavours.length].color
@@ -87,9 +90,33 @@ QtObject {
     function pill(h) { return shape.pill ? h / 2 : radius }
     readonly property int focusWidth: focus.width
 
+    // ---- layout: how the console is arranged -------------------------------------
+    // Built in; a theme names one ("layout"). Each lives in layouts/<id>/ and
+    // provides some of the parts below; what it leaves out comes from "tabs".
+    //   Home      the top level, reaching the five spaces (see HomePage)
+    //   Frame     the chrome around every settings page (see SubPage)
+    //   Guide     the in-game menu
+    //   Backdrop  behind screens without game art
+    readonly property var layouts: ({
+        tabs:      { file: "Tabs",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        aqua:      { file: "Aqua",      parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        dashboard: { file: "Dashboard", parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        blades:    { file: "Blades",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        xmb:       { file: "Xmb",       parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        teletext:  { file: "Teletext",  parts: ["Home", "Frame", "Guide", "Backdrop"] },
+        liquid:    { file: "Liquid",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
+    })
+    readonly property string layout: layouts[t.layout] ? t.layout : "tabs"
+    function part(name) {
+        const id = layouts[layout].parts.includes(name) ? layout : "tabs"
+        return Qt.resolvedUrl("layouts/" + id + "/" + layouts[id].file + name + ".qml")
+    }
+
     // ---- motion -----------------------------------------------------------------
     readonly property int fast: t.motion.fast
     readonly property int normal: t.motion.normal
     readonly property int pulse: focus.pulse   // 0: the focus holds still
     readonly property real pageSwell: t.motion.pageSwell
+    // Pages drawn this many times larger than their pixels (1: smooth).
+    readonly property real pixelate: t.pixelate > 1 ? t.pixelate : 1
 }

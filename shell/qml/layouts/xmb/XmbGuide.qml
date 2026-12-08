@@ -1,0 +1,55 @@
+import QtQuick
+import Mudos
+
+// In a game, the cross bar comes down over it: the game's own column first,
+// then power. B goes back to the game.
+FocusScope {
+    id: root
+    property var shell
+    property var game: ({})
+    property var frameGen: null
+    onActiveFocusChanged: if (activeFocus) {
+        bar.closeAll(); bar.cat = 0
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+    }
+    function nextMultiplier() {
+        const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
+        Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
+            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
+        })
+    }
+    function power(method) { Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") }) }
+
+    Rectangle { anchors.fill: parent; color: Theme.fade(Qt.darker(Theme.accent, 3), 0.82) }
+    XmbBar {
+        id: bar
+        anchors.fill: parent
+        focus: true
+        categories: [
+            { name: root.game.title || "Game", icon: "gamepad", model: [
+                { title: "Resume", icon: "play", action: () => root.shell.resumeGame() },
+                root.frameGen ? { title: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
+                                  subtitle: "A changes it, live", icon: "sparkle", action: () => root.nextMultiplier() } : null,
+                Gamepad.mouseMode
+                    ? { title: "Controller as mouse: on", subtitle: "Back to normal controls", icon: "pointer",
+                        action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
+                    : { title: "Controller as mouse", subtitle: "For game menus: stick moves, A clicks", icon: "pointer",
+                        action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
+                { title: "Home", subtitle: "The game stays paused", icon: "home", action: () => root.shell.goHome() },
+                { title: "Quit game", icon: "quit", action: () => root.shell.quitGame() },
+            ].filter(x => x) },
+            { name: "Power", icon: "power", model: [
+                { title: "Sleep", icon: "moon", action: () => root.power("system.sleep") },
+                { title: "Restart", icon: "restart", action: () => root.power("system.restart") },
+                { title: "Turn off", icon: "power", action: () => root.power("system.powerOff") },
+            ] },
+        ]
+        onActivated: (e) => { if (e.action) e.action() }
+        onLeave: root.shell.resumeGame()
+    }
+    XmbClock { anchors { right: parent.right; top: parent.top; rightMargin: Theme.margin; topMargin: 64 } }
+    HintBar {
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }]
+    }
+}

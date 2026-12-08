@@ -1,0 +1,117 @@
+{
+    "name": "Metalheart",
+    "author": "Mudos",
+    "description": "A glowing core and silver conduits; capsule buttons lit in cold blue.",
+    "flavours": [
+        {
+            "id": "glacier",
+            "name": "Glacier",
+            "color": "#3f9bff"
+        },
+        {
+            "id": "arctic",
+            "name": "Arctic",
+            "color": "#62d0ff"
+        },
+        {
+            "id": "cobalt",
+            "name": "Cobalt",
+            "color": "#2f6bff"
+        },
+        {
+            "id": "steel",
+            "name": "Steel",
+            "color": "#8fa6c2"
+        },
+        {
+            "id": "ice",
+            "name": "Ice",
+            "color": "#a9e6ff"
+        }
+    ],
+    "defaultFlavour": "glacier",
+    "colors": {
+        "background": "#03060b",
+        "backgroundRaised": "#08101a",
+        "surface": "#0e1824",
+        "surfaceHigh": "#1a2736",
+        "line": "#33465a",
+        "text": "#e6edf4",
+        "textDim": "#9fb0c2",
+        "textFaint": "#5e6f82",
+        "selectedText": "#06101c",
+        "selectedTextDim": "#cc0e1824",
+        "emboss": "#66f0f5fa",
+        "scrim": "#e003060b",
+        "dim": "#8003060b",
+        "neutralButton": "#2a3a4c"
+    },
+    "tint": 0.03,
+    "surface": {
+        "fill": "#e406101a",
+        "fillLight": "#0ca0a0a8",
+        "rim": "#6694a7bc",
+        "rimWidth": 1,
+        "shine": "#33cfd9e4",
+        "shineDepth": 0.08,
+        "brackets": 0,
+        "accentLine": 2
+    },
+    "gel": {
+        "material": "chrome",
+        "chrome": [
+            "#f4f7fa",
+            "#a7b2be",
+            "#7b8794",
+            "#d5dbe1"
+        ],
+        "accentEdge": 3
+    },
+    "focus": {
+        "shape": "ring",
+        "width": 3,
+        "gap": 6,
+        "glowWidth": 10,
+        "glowAlpha": 0.4,
+        "pulse": 1800,
+        "pulseLow": 0.25,
+        "shine": 0
+    },
+    "backdrop": {
+        "glows": [],
+        "grid": {
+            "alpha": 0,
+            "color": "accent",
+            "lines": 16,
+            "horizon": 0.6
+        },
+        "streaks": []
+    },
+    "placeholder": {
+        "lift": 1.0,
+        "shade": 3.0,
+        "shine": 0.16
+    },
+    "shape": {
+        "radius": 10,
+        "radiusLarge": 22,
+        "corner": "round",
+        "pill": true
+    },
+    "type": {
+        "display": "Chakra Petch",
+        "displayCaps": true,
+        "displaySpacing": 2,
+        "fonts": [
+            "fonts/ChakraPetch-Medium.ttf",
+            "fonts/ChakraPetch-SemiBold.ttf",
+            "fonts/ChakraPetch-Bold.ttf"
+        ]
+    },
+    "motion": {
+        "fast": 90,
+        "normal": 160,
+        "pageSwell": 0
+    },
+    "layout": "dashboard"
+}

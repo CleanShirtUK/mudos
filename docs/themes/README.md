@@ -25,7 +25,8 @@ wrong kind, or a colour that is not a colour, is ignored and the default is
 used. Appearance lists what was ignored. A broken theme can never leave the
 console unusable.
 
-`docs/themes/metalheart/` is a fuller example after the Metalheart aesthetic
+`shell/themes/` holds the built-in themes (Aqua, Metalheart, Blades, Crossbar,
+Teletext, Liquid), each a fuller example; Metalheart is after the Metalheart aesthetic
 (late-90s/early-2000s chrome): clipped corners, chrome selection, corner-bracket
 focus, a perspective grid, and its own display font (Chakra Petch, SIL OFL; the
 licence is in its `fonts/`).
@@ -36,8 +37,10 @@ licence is in its `fonts/`).
 | `flavours`, `defaultFlavour` | the accent colours the player chooses between (one hides the choice) |
 | `colors` | base colours; `selectedText` is text on the selection; `emboss` is its shadow; `glyph` is the letter on controller-button glyphs |
 | `tint` | how far the base colours lean towards the chosen flavour (0 = not at all) |
-| `surface` | the panel material: `fill`, `fillLight` (over the plain backdrop), `rim`, `rimWidth`, `shine`, `shineDepth` (0 = no shine), `brackets` (corner-mark size, 0 = none), `accentLine` (accent line along the top, px) |
-| `gel` | the selection material: `material` (`gel` or `chrome`). Gel: `lift` / `glow` (lighter top and bottom, 1 = none), `edge` (darker border, 1 = none), `shine` / `shineEnd` (white highlight, 0 = none). Chrome: `chrome` (four colours, top to bottom, with a specular break in the middle), `accentEdge` (accent line under it, px) |
+| `layout` | how the console is arranged, one of the built-in layouts: `tabs` (spaces in a tab bar), `aqua` (desktop, dock, windows), `dashboard` (glowing core and capsule buttons), `blades` (panels flipped with the bumpers), `xmb` (icons across, entries down), `teletext` (numbered pages), `liquid` (floating glass). A layout is code shipped with the console; a theme picks one and skins it |
+| `pixelate` | draw settings pages this many times larger than their pixels (1 = smooth) |
+| `surface` | the panel material: `material` (`liquid` for refracting glass, otherwise drawn from these), `fill`, `fillLight` (over the plain backdrop), `rim`, `rimWidth`, `shine`, `shineDepth` (0 = no shine), `brackets` (corner-mark size, 0 = none), `accentLine` (accent line along the top, px) |
+| `gel` | the selection material: `material` (`gel`, `chrome`, `glow` (a soft band of light), `flat` (a solid block) or `liquid` (refracting glass)). Gel: `lift` / `glow` (lighter top and bottom, 1 = none), `edge` (darker border, 1 = none), `shine` / `shineEnd` (white highlight, 0 = none). Chrome: `chrome` (four colours, top to bottom, with a specular break in the middle), `accentEdge` (accent line under it, px) |
 | `focus` | the focus ring: `width`, `gap`, `glowWidth`, `glowAlpha`, `pulse` (ms per breath, 0 = still), `pulseLow`, `shine`, `shape` (`ring` or `brackets`) |
 | `backdrop` | `image` (a file in the theme), `imageOpacity`, `glows`: pools of light `{x, y, radius, color, alpha}` in fractions of the screen; `grid`: a perspective grid `{alpha (0 = none), color, lines, horizon}`; `streaks`: lines of light `{x, y, length, angle, color, alpha}`. Any `color` may be `accent` or `accent2` |
 | `placeholder` | tiles for games without art: `colors` per store (`other` for the rest), `lift`, `shade`, `shine` |

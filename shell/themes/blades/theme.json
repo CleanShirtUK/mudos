@@ -1,0 +1,74 @@
+{
+    "name": "Blades",
+    "author": "Mudos",
+    "description": "Bright lacquered panels that flip like pages with the bumpers.",
+    "schema": 1,
+    "layout": "blades",
+    "blades": {
+        "colors": ["#62a823", "#1b93c2", "#ec8a12", "#8452c8", "#7c8793"],
+        "page": "#5f6b77",
+        "ink": "#2a3138"
+    },
+    "flavours": [
+        { "id": "lime", "name": "Lime", "color": "#7cc62d" },
+        { "id": "sky", "name": "Sky", "color": "#26a6dc" },
+        { "id": "amber", "name": "Amber", "color": "#f29a1c" },
+        { "id": "violet", "name": "Violet", "color": "#9160d6" }
+    ],
+    "defaultFlavour": "lime",
+    "colors": {
+        "background": "#1c2227",
+        "backgroundRaised": "#252c33",
+        "surface": "#2c343c",
+        "surfaceHigh": "#36404a",
+        "line": "#40ffffff",
+        "text": "#ffffff",
+        "textDim": "#dcffffff",
+        "textFaint": "#a0ffffff",
+        "selectedText": "#1d2328",
+        "selectedTextDim": "#b01d2328",
+        "emboss": "#00000000",
+        "scrim": "#a0101418",
+        "dim": "#60000000",
+        "neutralButton": "#50000000",
+        "glyph": "#ffffff"
+    },
+    "tint": 0.0,
+    "surface": {
+        "fill": "#38000000",
+        "fillLight": "#20ffffff",
+        "rim": "#50ffffff",
+        "rimWidth": 1,
+        "shine": "#20ffffff",
+        "shineDepth": 0.25,
+        "brackets": 0,
+        "accentLine": 0
+    },
+    "gel": {
+        "material": "chrome",
+        "chrome": ["#ffffff", "#f3f6f8", "#e4eaee", "#d4dce1"],
+        "accentEdge": 0
+    },
+    "focus": {
+        "width": 4,
+        "gap": 5,
+        "glowWidth": 8,
+        "glowAlpha": 0.45,
+        "pulse": 1600,
+        "pulseLow": 0.5,
+        "shine": 0,
+        "shape": "ring"
+    },
+    "placeholder": { "lift": 1.15, "shade": 1.6, "shine": 0.3 },
+    "shape": { "radius": 4, "radiusLarge": 8, "corner": "round", "pill": false },
+    "type": {
+        "font": "Noto Sans",
+        "display": "Noto Sans",
+        "small": 22,
+        "body": 27,
+        "large": 34,
+        "title": 46,
+        "hero": 68
+    },
+    "motion": { "fast": 110, "normal": 220, "pageSwell": 0.0 }
+}

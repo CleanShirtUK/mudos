@@ -1,0 +1,73 @@
+{
+    "name": "Crossbar",
+    "author": "Mudos",
+    "description": "Icons across, games down, ribbons of light; the colour changes with the month.",
+    "schema": 1,
+    "layout": "xmb",
+    "flavours": [
+        { "id": "jan", "name": "January", "color": "#8e9aa8" },
+        { "id": "feb", "name": "February", "color": "#b8973c" },
+        { "id": "mar", "name": "March", "color": "#6c9a37" },
+        { "id": "apr", "name": "April", "color": "#c77e98" },
+        { "id": "may", "name": "May", "color": "#3a9a5a" },
+        { "id": "jun", "name": "June", "color": "#8a62c4" },
+        { "id": "jul", "name": "July", "color": "#2a9fa6" },
+        { "id": "aug", "name": "August", "color": "#3b7dd0" },
+        { "id": "sep", "name": "September", "color": "#7a52b8" },
+        { "id": "oct", "name": "October", "color": "#c2742e" },
+        { "id": "nov", "name": "November", "color": "#93613f" },
+        { "id": "dec", "name": "December", "color": "#b03c3c" }
+    ],
+    "defaultFlavour": "month",
+    "colors": {
+        "background": "#0b0d12",
+        "backgroundRaised": "#141821",
+        "surface": "#1c212c",
+        "surfaceHigh": "#262c39",
+        "line": "#40ffffff",
+        "text": "#ffffff",
+        "textDim": "#c8ffffff",
+        "textFaint": "#80ffffff",
+        "selectedText": "#ffffff",
+        "selectedTextDim": "#d0ffffff",
+        "emboss": "#50000000",
+        "scrim": "#b0000000",
+        "dim": "#70000000",
+        "neutralButton": "#40ffffff",
+        "glyph": "#ffffff"
+    },
+    "tint": 0.35,
+    "surface": {
+        "fill": "#80000000",
+        "fillLight": "#14ffffff",
+        "rim": "#40ffffff",
+        "rimWidth": 1,
+        "shine": "#14ffffff",
+        "shineDepth": 0.3,
+        "brackets": 0,
+        "accentLine": 0
+    },
+    "gel": { "material": "glow" },
+    "focus": {
+        "width": 2,
+        "gap": 4,
+        "glowWidth": 10,
+        "glowAlpha": 0.25,
+        "pulse": 2400,
+        "pulseLow": 0.5,
+        "shine": 0,
+        "shape": "ring"
+    },
+    "placeholder": { "lift": 1.0, "shade": 2.2, "shine": 0.12 },
+    "shape": { "radius": 6, "radiusLarge": 10, "corner": "round", "pill": false },
+    "type": {
+        "font": "Noto Sans",
+        "display": "Noto Sans",
+        "small": 22,
+        "body": 28,
+        "large": 36,
+        "title": 52,
+        "hero": 72
+    },
+    "motion": { "fast": 140, "normal": 260, "pageSwell": 0.0 }
+}

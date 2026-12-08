@@ -1,79 +1,79 @@
 {
-    "name": "Aqua Glass",
+    "name": "Aqua",
     "author": "Mudos",
-    "description": "Dark frosted glass with glossy fruit-coloured gel.",
+    "description": "A desktop for the sofa: brushed metal and pinstripe windows, gel buttons, a dock that swells.",
     "schema": 1,
     "flavours": [
         {
-            "id": "bondi",
-            "name": "Bondi Blue",
-            "color": "#00a4c7"
+            "id": "blue",
+            "name": "Blue",
+            "color": "#2a74d8"
         },
         {
-            "id": "blueberry",
-            "name": "Blueberry",
-            "color": "#2c6fe0"
+            "id": "graphite",
+            "name": "Graphite",
+            "color": "#7d8a98"
+        },
+        {
+            "id": "bondi",
+            "name": "Bondi Blue",
+            "color": "#0097b8"
         },
         {
             "id": "grape",
             "name": "Grape",
-            "color": "#8b4fd6"
-        },
-        {
-            "id": "strawberry",
-            "name": "Strawberry",
-            "color": "#ea4a7f"
+            "color": "#8a4fd0"
         },
         {
             "id": "tangerine",
             "name": "Tangerine",
-            "color": "#ff8a24"
+            "color": "#f07f1a"
         },
         {
             "id": "lime",
             "name": "Lime",
-            "color": "#6cc63a"
+            "color": "#5cb82e"
         }
     ],
-    "defaultFlavour": "bondi",
+    "defaultFlavour": "blue",
     "colors": {
-        "background": "#07090f",
-        "backgroundRaised": "#10141d",
-        "surface": "#171d29",
-        "surfaceHigh": "#212a39",
-        "line": "#2b3647",
-        "text": "#f2f5fa",
-        "textDim": "#a3afc0",
-        "textFaint": "#6a7890",
+        "background": "#e8eaed",
+        "backgroundRaised": "#f3f4f6",
+        "surface": "#ffffff",
+        "surfaceHigh": "#dde1e6",
+        "line": "#b6bdc5",
+        "text": "#141414",
+        "textDim": "#4f545b",
+        "textFaint": "#8a9098",
         "selectedText": "#ffffff",
-        "selectedTextDim": "#d9ffffff",
+        "selectedTextDim": "#e6ffffff",
         "emboss": "#40000000",
-        "good": "#5ad88f",
-        "warn": "#ffbf47",
-        "bad": "#ff6b7a",
-        "scrim": "#c005070b",
-        "dim": "#66000000",
-        "neutralButton": "#3a4252",
+        "good": "#1e9447",
+        "warn": "#b87400",
+        "bad": "#cc2f3b",
+        "scrim": "#8c000000",
+        "dim": "#50000000",
+        "neutralButton": "#aeb6bf",
         "glyph": "#ffffff"
     },
-    "tint": 0.08,
+    "tint": 0.0,
     "surface": {
-        "fill": "#b81c212e",
-        "fillLight": "#0fffffff",
-        "rim": "#29ffffff",
+        "fill": "#f4ffffff",
+        "fillLight": "#b0ffffff",
+        "rim": "#40000000",
         "rimWidth": 1,
-        "shine": "#1affffff",
-        "shineDepth": 0.35,
+        "shine": "#c0ffffff",
+        "shineDepth": 0.5,
         "brackets": 0,
         "accentLine": 0
     },
     "gel": {
         "material": "gel",
-        "lift": 1.25,
-        "glow": 1.45,
-        "edge": 1.35,
-        "shine": 0.55,
-        "shineEnd": 0.06,
+        "lift": 1.6,
+        "glow": 1.5,
+        "edge": 1.5,
+        "shine": 0.8,
+        "shineEnd": 0.12,
         "chrome": [
             "#e0e0e8",
             "#a0a0a8",
@@ -83,13 +83,13 @@
         "accentEdge": 0
     },
     "focus": {
-        "width": 4,
-        "gap": 6,
+        "width": 3,
+        "gap": 4,
         "glowWidth": 8,
-        "glowAlpha": 0.35,
-        "pulse": 1400,
+        "glowAlpha": 0.45,
+        "pulse": 0,
         "pulseLow": 0.35,
-        "shine": 0.7,
+        "shine": 0.6,
         "shape": "ring"
     },
     "backdrop": {
@@ -134,26 +134,27 @@
         "shine": 0.28
     },
     "shape": {
-        "radius": 16,
-        "radiusLarge": 28,
+        "radius": 10,
+        "radiusLarge": 14,
         "corner": "round",
         "pill": true
     },
     "type": {
-        "font": "Inter",
-        "display": "",
+        "font": "DejaVu Sans",
+        "display": "DejaVu Sans",
         "displayCaps": false,
         "displaySpacing": 0,
         "fonts": [],
-        "small": 22,
-        "body": 26,
-        "large": 34,
-        "title": 48,
-        "hero": 72
+        "small": 21,
+        "body": 25,
+        "large": 32,
+        "title": 44,
+        "hero": 64
     },
     "motion": {
-        "fast": 120,
-        "normal": 200,
-        "pageSwell": 0.03
-    }
+        "fast": 130,
+        "normal": 240,
+        "pageSwell": 0.0
+    },
+    "layout": "aqua"
 }

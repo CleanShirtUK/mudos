@@ -1,9 +1,10 @@
 import QtQuick
 import Mudos
 
-// Frame for every settings page: title, B to go back, a hint bar, and
-// optionally `aside`: a DetailPanel on the right about what is selected
-// (lists then use `listWidth`, narrower to make room for it).
+// Every settings page: a title, B to go back, button hints, and optionally
+// `aside`: a DetailPanel on the right about what is selected (lists then use
+// `listWidth`, narrower to make room for it). The chrome around the content is
+// the theme's layout (Theme.part("Frame")); it says where the content goes.
 FocusScope {
     id: page
     property var shell
@@ -14,41 +15,37 @@ FocusScope {
     readonly property int listWidth: aside ? Theme.hubListWidth : Theme.listWidth
     // The panel's least height: pages match it to their list so the two line up.
     property real asideMinHeight: 0
+    readonly property rect area: frame.item ? frame.item.area : Qt.rect(Theme.margin, 192, width - 2 * Theme.margin, 700)
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
     }
+    // A theme drawn in big pixels (Theme.pixelate > 1): the page is rendered
+    // that much smaller and blown up with hard edges.
+    layer.enabled: Theme.pixelate > 1
+    layer.smooth: false
+    layer.textureSize: Qt.size(width / Theme.pixelate, height / Theme.pixelate)
 
-    Backdrop { anchors.fill: parent }
-    Text {
-        id: heading
-        x: Theme.margin
-        y: 96
-        text: page.title
-        color: Theme.text
-        font.family: Theme.displayFont
-        font.capitalization: Theme.displayCaps
-        font.letterSpacing: Theme.displaySpacing
-        font.pixelSize: Theme.textTitle
-        font.weight: Font.DemiBold
+    Loader {
+        id: frame
+        anchors.fill: parent
+        source: Theme.part("Frame")
+        onLoaded: item.page = page
     }
-    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: heading.verticalCenter } }
     FocusScope {
         id: body
         focus: true
-        anchors { left: parent.left; right: parent.right; top: heading.bottom; bottom: hintBar.top
-                  leftMargin: Theme.margin; rightMargin: Theme.margin; topMargin: 48; bottomMargin: 24 }
+        x: page.area.x
+        y: page.area.y
+        width: page.area.width
+        height: page.area.height
     }
     DetailPanel {
         visible: !!page.aside
-        anchors { left: parent.left; leftMargin: Theme.margin + page.listWidth + 48; right: parent.right
-                  rightMargin: Theme.margin; top: body.top }
+        x: body.x + page.listWidth + 48
+        y: body.y
+        width: body.width - page.listWidth - 48
         height: Math.min(body.height, Math.max(implicitHeight, page.asideMinHeight))
         detail: page.aside || {}
-    }
-    HintBar {
-        id: hintBar
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: page.hints
     }
 }

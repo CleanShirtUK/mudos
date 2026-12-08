@@ -1,0 +1,67 @@
+import QtQuick
+import Mudos
+
+// In a game: a tall slab of glass at the left over the picture, with the
+// game's name and its choices on a lens that flows between them.
+FocusScope {
+    id: root
+    property var shell
+    property var game: ({})
+    property var frameGen: null
+    onActiveFocusChanged: if (activeFocus) {
+        list.currentIndex = 0
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+    }
+    function nextMultiplier() {
+        const l = frameGen.multipliers, now = frameGen.running.settings.multiplier
+        Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, err) => {
+            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
+        })
+    }
+    readonly property var items: [
+        { text: "Resume", action: () => root.shell.resumeGame() },
+        root.frameGen ? { text: "Frame generation " + root.frameGen.running.settings.multiplier + "×", action: () => root.nextMultiplier() } : null,
+        Gamepad.mouseMode ? { text: "Controller as mouse: on", action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
+                          : { text: "Controller as mouse", action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
+        { text: "Home", action: () => root.shell.goHome() },
+        { text: "Quit game", action: () => root.shell.quitGame() },
+    ].filter(x => x)
+    Keys.onPressed: (event) => {
+        if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }
+        else if (Buttons.is(event, Buttons.a)) { root.items[list.currentIndex].action(); event.accepted = true }
+    }
+    LiquidGlass {
+        x: 40; y: 40
+        width: 640; height: parent.height - 80
+        radius: 48
+        frost: 10
+        tint: Qt.rgba(0, 0, 0, 0.25)
+    }
+    Text {
+        x: 96; y: 110; width: 530
+        text: root.game.title || ""
+        color: "white"; font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.Bold
+        wrapMode: Text.WordWrap
+    }
+    ListView {
+        id: list
+        focus: true
+        x: 80; y: 300
+        width: 560; height: contentHeight
+        model: root.items
+        interactive: false
+        keyNavigationEnabled: true
+        spacing: 12
+        highlightMoveDuration: 260
+        highlight: LiquidGlass { refraction: 50; aberration: 0.8; frost: 2; tint: Theme.fade(Theme.accent, 0.3) }
+        delegate: Item {
+            required property var modelData
+            width: list.width; height: 84
+            Text {
+                anchors { left: parent.left; leftMargin: 34; verticalCenter: parent.verticalCenter }
+                text: parent.modelData.text
+                color: "white"; font.family: Theme.font; font.pixelSize: Theme.textBody; font.weight: Font.DemiBold
+            }
+        }
+    }
+}

@@ -30,7 +30,7 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 # --- packages ---------------------------------------------------------------
 # Runtime dependencies only. Installed together with a full upgrade so the
 # system is never partially upgraded.
-DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine sdl3 qrencode
+DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine qt6-shadertools sdl3 qrencode
       python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms)
 # Emulation: RetroArch and the cores the system recipes name (recipes/systems).
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte

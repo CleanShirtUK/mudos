@@ -16,21 +16,31 @@ Item {
     readonly property bool chamfer: Theme.shape.corner === "chamfer"
     readonly property color fill: light ? style.fillLight : style.fill
 
+    // Liquid glass (surface.material "liquid"): refracts the scene behind.
+    readonly property bool liquid: style.material === "liquid"
+    LiquidGlass {
+        visible: glass.liquid
+        anchors.fill: parent
+        radius: glass.radius
+        frost: 9
+        refraction: 30
+        tint: glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Qt.rgba(0.04, 0.05, 0.08, 0.30)
+    }
     Rectangle {
-        visible: glass.solid && !glass.chamfer
+        visible: glass.solid && !glass.chamfer && !glass.liquid
         anchors.fill: parent
         radius: glass.radius
         color: Theme.background
     }
     ChamferRect {
-        visible: glass.solid && glass.chamfer
+        visible: glass.solid && glass.chamfer && !glass.liquid
         anchors.fill: parent
         cut: glass.radius
         fill: Theme.background
     }
     Rectangle {
         id: round
-        visible: !glass.chamfer
+        visible: !glass.chamfer && !glass.liquid
         anchors.fill: parent
         radius: glass.radius
         color: glass.fill
@@ -48,7 +58,7 @@ Item {
         }
     }
     ChamferRect {
-        visible: glass.chamfer
+        visible: glass.chamfer && !glass.liquid
         anchors.fill: parent
         cut: glass.radius
         stops: [Qt.tint(glass.fill, glass.style.shine), glass.fill, glass.fill, glass.fill]

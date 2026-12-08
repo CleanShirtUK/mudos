@@ -19,9 +19,48 @@ Item {
         : [Qt.lighter(tint, style.lift), tint, tint, Qt.lighter(tint, style.glow)]
     readonly property var positions: chrome ? [0, 0.48, 0.52, 1] : [0, 0.55, 0.56, 1]
 
+    // "liquid": a lens of thick glass, tinted, bending what is behind it.
+    LiquidGlass {
+        visible: gel.material === "liquid"
+        anchors.fill: parent
+        radius: gel.radius
+        refraction: 46
+        aberration: 0.8
+        frost: 2
+        shine: 1.3
+        tint: Theme.fade(gel.tint, 0.38)
+    }
+    // "flat": a solid block of the colour, square (teletext).
+    Rectangle {
+        visible: gel.material === "flat"
+        anchors.fill: parent
+        color: gel.tint
+    }
+    // "glow": a soft band of light with a bright rim (the cross bar's selection).
+    Rectangle {
+        visible: gel.material === "glow"
+        anchors.fill: parent
+        anchors.margins: -6
+        radius: Math.min(gel.radius, 8) + 6
+        color: "transparent"
+        border.width: 6
+        border.color: Qt.rgba(1, 1, 1, 0.10)
+    }
+    Rectangle {
+        visible: gel.material === "glow"
+        anchors.fill: parent
+        radius: Math.min(gel.radius, 8)
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.55)
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.30) }
+            GradientStop { position: 0.5; color: Qt.rgba(1, 1, 1, 0.16) }
+            GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0.24) }
+        }
+    }
     Rectangle {
         id: body
-        visible: !gel.chamfer
+        visible: !gel.chamfer && gel.material === "gel" || !gel.chamfer && gel.chrome
         anchors.fill: parent
         radius: gel.radius
         gradient: Gradient {
@@ -34,7 +73,7 @@ Item {
         border.color: gel.chrome ? Qt.darker(gel.style.chrome[3], 1.6) : Qt.darker(gel.tint, gel.style.edge)
     }
     ChamferRect {
-        visible: gel.chamfer
+        visible: gel.chamfer && (gel.material === "gel" || gel.chrome)
         anchors.fill: parent
         cut: Math.min(gel.height / 3, 14)
         stops: gel.stops
@@ -43,7 +82,7 @@ Item {
         strokeWidth: 1
     }
     Rectangle {   // the shine (gel only)
-        visible: !gel.chrome && !gel.chamfer && gel.style.shine > 0
+        visible: gel.material === "gel" && !gel.chamfer && gel.style.shine > 0
         anchors { left: parent.left; right: parent.right; top: parent.top
                   // inset so the shine stays inside the curve, whether pill, row or sphere
                   leftMargin: Math.max(10, gel.radius * 0.5); rightMargin: anchors.leftMargin

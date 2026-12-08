@@ -1,0 +1,38 @@
+import QtQuick
+import Mudos
+
+// The top level: a glass capsule of spaces floating at the top centre, the
+// space below it. The bumpers move the lens along the capsule.
+FocusScope {
+    id: page
+    property var shell
+    property int tab: 0
+    readonly property var tabs: ["Home", "Library", "Available", "Tools", "System"]
+    function showTab(i) {
+        tab = (i + tabs.length) % tabs.length
+        content.children[tab].forceActiveFocus()
+        if (tab !== 0) Ui.liquidHero = null
+    }
+    Component.onCompleted: showTab(0)
+    Keys.onPressed: (event) => {
+        if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
+        else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
+        else if (event.key === Buttons.start) { showTab(4); event.accepted = true }
+    }
+    Item {
+        id: content
+        anchors.fill: parent
+        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.tab === 0 }
+        LibraryTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 1 }
+        AvailableTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 2 }
+        ToolsTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 3 }
+        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 4 }
+    }
+    LiquidTabs {
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 40 }
+        tabs: page.tabs
+        current: page.tab
+        opacity: Ui.sheetsOpen > 0 ? 0 : 1
+    }
+    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 } }
+}

@@ -6,6 +6,8 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
+    property real topInset: 150      // room for the layout's own bar
+    property bool showTitle: true    // off where the layout names the space itself
     property var storage: ({})
     property var metadata: ({})
     property var streaming: ({})
@@ -24,7 +26,7 @@ FocusScope {
     readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")
 
     readonly property var items: [
-        { text: "Game info & artwork",
+        { text: "Game info & artwork", icon: "picture",
           detail: metadata.igdb && metadata.sgdb ? "" : "Needs keys",
           action: () => tab.open("MetadataPage.qml"),
           panel: { title: "Game info & artwork",
@@ -37,7 +39,7 @@ FocusScope {
                                                 : metadata.error ? metadata.error : "Up to date",
                          tone: metadata.error ? "bad" : "" },
                    ] } },
-        { text: "Accounts",
+        { text: "Accounts", icon: "key",
           detail: accounts.filter(p => p.account).length + " of " + accounts.length + " signed in",
           action: () => tab.open("AccountsPage.qml"),
           panel: { title: "Accounts",
@@ -48,13 +50,13 @@ FocusScope {
                           .concat(accounts.filter(p => p.client).map(p => ({
                               label: p.client.name, value: p.client.signedIn ? "Signed in" : "Not signed in",
                               tone: p.client.signedIn ? "" : "warn" }))) } },
-        { text: "Appearance",
+        { text: "Appearance", icon: "palette",
           detail: themeName,
           action: () => tab.open("AppearancePage.qml"),
           panel: { title: "Appearance",
                    about: "The console's look: its theme, and the colour it is drawn in.",
                    facts: [{ label: "Theme", value: themeName }, { label: "Colour", value: Theme.currentFlavour.name }] } },
-        { text: "Controllers",
+        { text: "Controllers", icon: "gamepad",
           detail: Gamepad.controllers.length + " connected",
           action: () => tab.open("ControllersPage.qml"),
           panel: { title: "Controllers",
@@ -64,7 +66,7 @@ FocusScope {
                        label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
                        value: c.name + (c.wired ? " · wired" : c.battery >= 0 ? " · " + c.battery + "%" : ""),
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
-        { text: "Streaming",
+        { text: "Streaming", icon: "stream",
           detail: !streaming.installed ? "" : streaming.enabled ? "On" : "Off",
           action: () => tab.open("StreamingPage.qml"),
           panel: { title: "Streaming",
@@ -74,7 +76,7 @@ FocusScope {
                          tone: streaming.enabled ? "good" : "" },
                        { label: "Paired devices", value: String((streaming.devices || []).length) },
                    ] } },
-        { text: "Storage",
+        { text: "Storage", icon: "disk",
           detail: storage.total ? Format.bytes(storage.free) + " free" : "",
           action: () => tab.open("StoragePage.qml"),
           panel: { title: "Storage",
@@ -84,11 +86,11 @@ FocusScope {
                        { label: "Used", value: Format.bytes(storage.used) },
                        { label: "Drive size", value: Format.bytes(storage.total) },
                    ] : [] } },
-        { text: "Power",
+        { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: "Power", about: "Sleep, restart or turn off the console.",
                    note: "Holding the Guide button opens this from anywhere, also during a game." } },
-        { text: "About this console",
+        { text: "About this console", icon: "about",
           action: () => tab.open("AboutPage.qml"),
           panel: { title: "About this console",
                    facts: [
@@ -99,8 +101,9 @@ FocusScope {
     ]
 
     Text {
+        visible: tab.showTitle
         x: Theme.margin
-        y: 150
+        y: tab.topInset
         text: "System"
         color: Theme.text
         font.family: Theme.displayFont
@@ -113,7 +116,7 @@ FocusScope {
         id: menu
         focus: true
         x: Theme.margin
-        y: 240
+        y: tab.topInset + (tab.showTitle ? 90 : 0)
         width: Theme.hubListWidth
         rowHeight: 88
         height: parent.height - y - 150

@@ -1,0 +1,72 @@
+{
+    "name": "Teletext",
+    "author": "Mudos",
+    "description": "Pages by number, block graphics, eight colours and a header that counts while it searches.",
+    "schema": 1,
+    "layout": "teletext",
+    "pixelate": 2,
+    "flavours": [
+        { "id": "cyan", "name": "Cyan", "color": "#00ffff" },
+        { "id": "yellow", "name": "Yellow", "color": "#ffff00" },
+        { "id": "green", "name": "Green", "color": "#00ff00" },
+        { "id": "magenta", "name": "Magenta", "color": "#ff00ff" },
+        { "id": "white", "name": "White", "color": "#ffffff" }
+    ],
+    "defaultFlavour": "cyan",
+    "colors": {
+        "background": "#000000",
+        "backgroundRaised": "#000000",
+        "surface": "#000000",
+        "surfaceHigh": "#0000ff",
+        "line": "#0000ff",
+        "text": "#ffffff",
+        "textDim": "#00ffff",
+        "textFaint": "#ffff00",
+        "selectedText": "#000000",
+        "selectedTextDim": "#000000",
+        "emboss": "#00000000",
+        "good": "#00ff00",
+        "warn": "#ffff00",
+        "bad": "#ff0000",
+        "scrim": "#e0000000",
+        "dim": "#80000000",
+        "neutralButton": "#0000ff",
+        "glyph": "#ffffff"
+    },
+    "tint": 0.0,
+    "surface": {
+        "fill": "#ff000000",
+        "fillLight": "#ff000000",
+        "rim": "#ff0000ff",
+        "rimWidth": 4,
+        "shine": "#00000000",
+        "shineDepth": 0,
+        "brackets": 0,
+        "accentLine": 0
+    },
+    "gel": { "material": "flat" },
+    "focus": {
+        "width": 6,
+        "gap": 4,
+        "glowWidth": 0,
+        "glowAlpha": 0,
+        "pulse": 1200,
+        "pulseLow": 0.0,
+        "shine": 0,
+        "shape": "ring"
+    },
+    "placeholder": { "lift": 1.0, "shade": 1.0, "shine": 0 },
+    "shape": { "radius": 0, "radiusLarge": 0, "corner": "round", "pill": false },
+    "type": {
+        "font": "DejaVu Sans Mono",
+        "display": "DejaVu Sans Mono",
+        "displayCaps": true,
+        "displaySpacing": 2,
+        "small": 24,
+        "body": 30,
+        "large": 36,
+        "title": 52,
+        "hero": 72
+    },
+    "motion": { "fast": 0, "normal": 0, "pageSwell": 0.0 }
+}

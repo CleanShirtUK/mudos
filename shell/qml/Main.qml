@@ -222,6 +222,21 @@ Window {
             }
         }
 
+        // Development (no gamescope): F12 shows the Guide here, to see the theme's.
+        Loader {
+            id: guidePreview
+            anchors.fill: parent
+            active: false
+            focus: active
+            sourceComponent: GuideMenu { shell: home; game: home.runningGame.title ? home.runningGame : ({ title: "A game" }); focus: true }
+            onLoaded: item.forceActiveFocus()
+        }
+        Shortcut {
+            sequence: "F12"
+            enabled: !Gamescope.available
+            onActivated: { guidePreview.active = !guidePreview.active; if (!guidePreview.active) home.focusContent() }
+        }
+
         LaunchScreen {
             anchors.fill: parent
             game: home.runningGame

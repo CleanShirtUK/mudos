@@ -114,6 +114,17 @@ QVariantList Backend::providers() const {
 }
 
 void Backend::call(const QString &method, const QVariantMap &params, const QJSValue &callback) {
+    // A preview shell (MUDOS_READONLY, beside the console's own) only looks:
+    // nothing it does may change the console.
+    static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
+    static const QStringList looks{"framegen.status", "framegen.game", "streaming.status", "system.storage",
+                                   "system.info", "system.onboarding", "metadata.status", "metadata.artOptions",
+                                   "companion.status"};
+    if (readOnly && !looks.contains(method)) {
+        if (callback.isCallable())
+            callback.call({QJSValue(), QJSValue(QStringLiteral("Preview: %1 is not sent").arg(method))});
+        return;
+    }
     const int id = m_nextId++;
     m_pending.insert(id, {callback, {}});
     const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},

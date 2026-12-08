@@ -6,6 +6,7 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
+    property real topInset: 150      // room for the layout's own bar
     // The highlighted card's game: always the card the player sees selected,
     // also right after the list re-sorts (a game just played moves first).
     readonly property var current: row.currentItem && row.count ? row.currentItem.game : null
@@ -41,7 +42,7 @@ FocusScope {
     ListView {
         id: row
         focus: true
-        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 170 }
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: tab.topInset + 20 }
         height: 410
         orientation: ListView.Horizontal
         leftMargin: Theme.margin

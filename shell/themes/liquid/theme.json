@@ -1,0 +1,68 @@
+{
+    "name": "Liquid",
+    "author": "Mudos",
+    "description": "Thick glass that bends, splits and frosts the light behind it; a lens that flows between choices.",
+    "schema": 1,
+    "layout": "liquid",
+    "liquid": { "refraction": 70, "aberration": 1.0 },
+    "flavours": [
+        { "id": "ocean", "name": "Ocean", "color": "#2f7bff" },
+        { "id": "orchid", "name": "Orchid", "color": "#b45cff" },
+        { "id": "coral", "name": "Coral", "color": "#ff6a4d" },
+        { "id": "mint", "name": "Mint", "color": "#20c997" },
+        { "id": "sunset", "name": "Sunset", "color": "#ff9f1a" }
+    ],
+    "defaultFlavour": "ocean",
+    "colors": {
+        "background": "#0b0e16",
+        "backgroundRaised": "#121725",
+        "surface": "#171d2c",
+        "surfaceHigh": "#222a3d",
+        "line": "#40ffffff",
+        "text": "#ffffff",
+        "textDim": "#d0ffffff",
+        "textFaint": "#90ffffff",
+        "selectedText": "#ffffff",
+        "selectedTextDim": "#e0ffffff",
+        "emboss": "#40000000",
+        "scrim": "#90000000",
+        "dim": "#60000000",
+        "neutralButton": "#40ffffff",
+        "glyph": "#ffffff"
+    },
+    "tint": 0.0,
+    "surface": {
+        "material": "liquid",
+        "fill": "#60101420",
+        "fillLight": "#20ffffff",
+        "rim": "#60ffffff",
+        "rimWidth": 1,
+        "shine": "#30ffffff",
+        "shineDepth": 0.4,
+        "brackets": 0,
+        "accentLine": 0
+    },
+    "gel": { "material": "liquid" },
+    "focus": {
+        "width": 3,
+        "gap": 8,
+        "glowWidth": 14,
+        "glowAlpha": 0.3,
+        "pulse": 2200,
+        "pulseLow": 0.5,
+        "shine": 0.8,
+        "shape": "ring"
+    },
+    "placeholder": { "lift": 1.2, "shade": 1.8, "shine": 0.3 },
+    "shape": { "radius": 22, "radiusLarge": 36, "corner": "round", "pill": true },
+    "type": {
+        "font": "Inter",
+        "display": "Inter",
+        "small": 22,
+        "body": 27,
+        "large": 34,
+        "title": 50,
+        "hero": 76
+    },
+    "motion": { "fast": 160, "normal": 280, "pageSwell": 0.02 }
+}

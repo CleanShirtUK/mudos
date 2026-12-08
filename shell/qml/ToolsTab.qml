@@ -6,6 +6,8 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
+    property real topInset: 150      // room for the layout's own bar
+    property bool showTitle: true    // off where the layout names the space itself
     property var frameGen: ({})
     property var companion: ({})
 
@@ -20,7 +22,7 @@ FocusScope {
     readonly property var fgSettings: frameGen.settings || {}
 
     readonly property var items: [
-        { text: "Frame generation", subtitle: "Lossless Scaling",
+        { text: "Frame generation", icon: "sparkle", subtitle: "Lossless Scaling",
           detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : fgSettings.enabled ? "On" : "Per game",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
           panel: { title: "Frame generation",
@@ -34,7 +36,7 @@ FocusScope {
                        { label: "Motion quality", value: Math.round(fgSettings.flowScale * 100) + "%" },
                    ],
                    note: frameGen.reason || "Each game's page can turn it on or off for that game." } },
-        { text: "Files from your phone", subtitle: "Inbox",
+        { text: "Files from your phone", icon: "phone", subtitle: "Inbox",
           detail: (companion.devices || []).length ? (companion.devices.length === 1 ? "1 device" : companion.devices.length + " devices") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: tab.shell }),
           panel: { title: "Files from your phone",
@@ -46,7 +48,7 @@ FocusScope {
                    ] : [{ label: "Status", value: "Not running", tone: "bad" }],
                    qr: companion.running ? companion.url : "",
                    qrCaption: "Scan with your phone's camera. Open this tool to pair a new device." } },
-        { text: "Downloads",
+        { text: "Downloads", icon: "download",
           detail: active.length ? active.length + " active" : "",
           action: () => tab.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: tab.shell }),
           panel: { title: "Downloads",
@@ -61,8 +63,9 @@ FocusScope {
     ]
 
     Text {
+        visible: tab.showTitle
         x: Theme.margin
-        y: 150
+        y: tab.topInset
         text: "Tools"
         color: Theme.text
         font.family: Theme.displayFont
@@ -75,7 +78,7 @@ FocusScope {
         id: menu
         focus: true
         x: Theme.margin
-        y: 240
+        y: tab.topInset + (tab.showTitle ? 90 : 0)
         width: Theme.hubListWidth
         rowHeight: 104
         height: parent.height - y - 150

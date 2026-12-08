@@ -10,19 +10,8 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
-    readonly property var shelfList: {
-        const list = []
-        for (const p of Backend.providers) {
-            if (p.id === "ports") {
-                Format.portKinds.forEach((k, i) => list.push({ provider: p, platform: null, kind: k, first: i === 0 }))
-                continue
-            }
-            const perSystem = p.id === "romm" && p.account && (p.platforms || []).length
-            if (!perSystem) { list.push({ provider: p, platform: null, first: true }); continue }
-            p.platforms.forEach((pl, i) => list.push({ provider: p, platform: pl, first: i === 0 }))
-        }
-        return list
-    }
+    property real topInset: 150      // room for the layout's own bar
+    readonly property var shelfList: { Backend.providers; return Sources.available() }
 
     // Start: everything to install at once, in rows by platform, genre, series...
     Keys.onPressed: (event) => {
@@ -39,7 +28,7 @@ FocusScope {
         // Dissolves under the button hints instead of running behind them.
         layer.enabled: true
         layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
-        anchors { fill: parent; topMargin: 150 }
+        anchors { fill: parent; topMargin: tab.topInset }
         model: tab.shelfList
         spacing: 36
         clip: true
