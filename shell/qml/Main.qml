@@ -33,6 +33,9 @@ Window {
         return null
     }
     function toast(text, kind) { toasts.show(text, kind || "info") }
+    // A failure the player can act on: in full, until dismissed (not a toast that fades).
+    function notice(title, body) { notices.show(title, body) }
+    function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
     // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
     function showTab(i) { stack.pop(null); homePage.showTab(i) }
 
@@ -40,12 +43,12 @@ Window {
         if (runningId === gameId) { resumeGame(); return }
         if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
-            if (error) toast(error, "bad")
+            if (error) notice(gameTitle(gameId) + " did not start", error)
         })
     }
     function install(gameId) {
         Backend.call("library.install", { gameId: gameId }, function (result, error) {
-            if (error) toast(error, "bad")
+            if (error) notice(gameTitle(gameId) + " cannot be installed", error)
             else toast("Added to downloads")
         })
     }
@@ -162,14 +165,15 @@ Window {
         target: Backend
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
-            if (method === "game.failed") home.toast(params.error, "bad")
+            if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install")
                 home.toast(params.title + " is ready to play", "good")
             else if (method === "job.changed" && params.state === "failed")
-                home.toast(params.title + ": " + params.error, "bad")
+                home.notice(params.title + (params.kind === "install" ? " was not installed" : ": something went wrong"),
+                            params.error)
         }
     }
 
@@ -222,6 +226,7 @@ Window {
 
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
+        NoticeDialog { id: notices; anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
 
         Rectangle {   // daemon not reachable: say so instead of showing an empty library

@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s daemon/tests
 
 import struct
 import sys
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -137,43 +138,77 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def _ps3_iso(path: Path, eboot: bytes) -> Path:
-    """A minimal ISO 9660 image holding PS3_GAME/USRDIR/EBOOT.BIN."""
+KEY = bytes(range(16))
+
+
+def _encrypt_sector(data: bytes, lba: int, key: bytes = KEY) -> bytes:
+    """AES-128-CBC with the LBA as IV, as on a PS3 disc."""
+    iv = bytes(12) + lba.to_bytes(4, "big")
+    out = subprocess.run(["openssl", "enc", "-aes-128-cbc", "-nopad", "-K", key.hex(), "-iv", iv.hex()],
+                         input=data.ljust(2048, b"\x00"), capture_output=True, check=True)
+    return out.stdout
+
+
+def _ps3_iso(path: Path, eboot: bytes, encrypted: bool = True) -> Path:
+    """A minimal PS3 disc image: ISO 9660 with PS3_GAME/USRDIR/EBOOT.BIN at
+    sector 23 and a region table making sector 23 an encrypted region."""
     def record(name: bytes, lba: int, size: int) -> bytes:
         body = bytes([0]) + lba.to_bytes(4, "little") + lba.to_bytes(4, "big") \
             + size.to_bytes(4, "little") + size.to_bytes(4, "big") + bytes(14) + bytes([len(name)]) + name
         body = bytes([33 + len(name) + (len(name) + 1) % 2]) + body
         return body + bytes(body[0] - len(body))
     img = bytearray(2048 * 24)
+    # Region table: 0-22 plain, 23 encrypted, 24-99 plain.
+    img[0:4] = (2).to_bytes(4, "big")
+    img[12:24] = b"".join(v.to_bytes(4, "big") for v in (22, 24, 99))
     pvd = bytearray(2048)
     pvd[0:6] = b"\x01CD001"
+    pvd[80:84] = (24).to_bytes(4, "little")          # volume size in blocks
+    pvd[128:130] = (2048).to_bytes(2, "little")
     pvd[156:156 + 34] = record(b"\x00", 20, 2048)
     img[16 * 2048:17 * 2048] = pvd
     for lba, entry in ((20, record(b"PS3_GAME", 21, 2048)), (21, record(b"USRDIR", 22, 2048)),
                        (22, record(b"EBOOT.BIN;1", 23, len(eboot)))):
         img[lba * 2048:lba * 2048 + len(entry)] = entry
-    img[23 * 2048:23 * 2048 + len(eboot)] = eboot
+    img[23 * 2048:24 * 2048] = _encrypt_sector(eboot, 23) if encrypted else eboot.ljust(2048, b"\x00")
     path.write_bytes(bytes(img))
     return path
 
 
 class DiscKeyTest(unittest.TestCase):
-    def test_encrypted_disc_needs_its_key(self):
-        tmp = Path(tempfile.mkdtemp())
-        keys = tmp / "keys"
-        keys.mkdir()
-        iso = _ps3_iso(tmp / "Game (USA).iso", b"\xb2\xac\x1d\xd2" * 4)
-        self.assertTrue(emulation.disc_key_missing(iso, keys))
-        (keys / "Game (USA).dkey").write_text("0" * 32)
-        self.assertFalse(emulation.disc_key_missing(iso, keys))
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.keys = self.tmp / "keys"
+        self.keys.mkdir()
+        self.iso = _ps3_iso(self.tmp / "Game (USA).iso", b"SCE\x00" + bytes(12))
 
-    def test_key_beside_the_image(self):
-        tmp = Path(tempfile.mkdtemp())
-        iso = _ps3_iso(tmp / "Game.iso", b"\xb2\xac\x1d\xd2")
-        (tmp / "Game.key").write_bytes(bytes(16))
-        self.assertFalse(emulation.disc_key_missing(iso, tmp / "keys"))
+    def test_encrypted_disc_needs_its_key(self):
+        self.assertEqual(emulation.disc_key_problem(self.iso, self.keys)[0], emulation.KEY_MISSING)
+
+    def test_right_key_in_the_keys_folder(self):
+        (self.keys / "Game (USA).dkey").write_text(KEY.hex().upper() + "\n")
+        self.assertEqual(emulation.disc_key_problem(self.iso, self.keys)[0], emulation.KEY_OK)
+
+    def test_right_binary_key_beside_the_image(self):
+        (self.tmp / "Game (USA).key").write_bytes(KEY)
+        self.assertEqual(emulation.disc_key_problem(self.iso, self.keys)[0], emulation.KEY_OK)
+
+    def test_wrong_key(self):
+        (self.keys / "Game (USA).dkey").write_text("ff" * 16)
+        problem, key_file = emulation.disc_key_problem(self.iso, self.keys)
+        self.assertEqual(problem, emulation.KEY_WRONG)
+        self.assertEqual(key_file.name, "Game (USA).dkey")
+
+    def test_not_a_key(self):
+        (self.keys / "Game (USA).dkey").write_text("not a key")
+        self.assertEqual(emulation.disc_key_problem(self.iso, self.keys)[0], emulation.KEY_UNREADABLE)
 
     def test_decrypted_disc_needs_nothing(self):
-        tmp = Path(tempfile.mkdtemp())
-        iso = _ps3_iso(tmp / "Game.iso", b"SCE\x00" + bytes(12))
-        self.assertFalse(emulation.disc_key_missing(iso, tmp))
+        iso = _ps3_iso(self.tmp / "Plain.iso", b"SCE\x00" + bytes(12), encrypted=False)
+        self.assertEqual(emulation.disc_key_problem(iso, self.keys)[0], emulation.KEY_OK)
+
+    def test_message_says_what_to_do(self):
+        text = emulation.ps3_key_message(emulation.KEY_MISSING, "Game", "Game (USA)", None, "install it again")
+        self.assertIn("Game (USA).dkey", text)
+        self.assertIn("redump.org", text)
+        self.assertIn("Files from your phone", text)

@@ -1,0 +1,77 @@
+import QtQuick
+import Mudos
+
+// Something went wrong and the player has something to do about it (a file to
+// replace, a key to add): said in full, and left up until A or B. Notices that
+// arrive while one is showing wait their turn.
+FocusScope {
+    id: dialog
+    property var shell
+    property Item returnFocus: null
+    property var queue: []
+    property string title: ""
+    property string body: ""
+    visible: false
+    z: 140
+
+    function show(title, body) {
+        if (visible) { queue = queue.concat([{ title: title, body: body }]); return }
+        returnFocus = dialog.Window.activeFocusItem
+        dialog.title = title
+        dialog.body = body
+        visible = true
+        menu.forceActiveFocus()
+    }
+    function close() {
+        if (queue.length) {
+            const next = queue[0]
+            queue = queue.slice(1)
+            title = next.title
+            body = next.body
+            return
+        }
+        visible = false
+        if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
+        else shell.focusContent()
+    }
+    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) menu.forceActiveFocus() })
+    Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) { close(); event.accepted = true } }
+
+    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 860
+        height: col.implicitHeight + 96
+        color: "transparent"
+        Glass { anchors.fill: parent; solid: true }
+        Column {
+            id: col
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 48 }
+            spacing: 20
+            Text {
+                width: parent.width
+                text: dialog.title
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textLarge
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                width: parent.width
+                text: dialog.body
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                lineHeight: 1.2
+                wrapMode: Text.WordWrap
+            }
+            Item { width: 1; height: 8 }
+            MenuList {
+                id: menu
+                width: parent.width
+                items: [{ text: dialog.queue.length ? "Next" : "OK", action: () => dialog.close() }]
+            }
+        }
+    }
+}

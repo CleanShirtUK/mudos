@@ -30,7 +30,8 @@ Item {
                 required property string kind
                 width: Math.min(720, label.implicitWidth + 64)
                 height: label.implicitHeight + 36
-                radius: Theme.pill(height)
+                // A pill for one line; wrapped text needs corners it fits in.
+                radius: label.lineCount > 1 ? Theme.radius : Theme.pill(height)
                 color: Theme.glass
                 border.width: 2
                 border.color: kind === "bad" ? Theme.bad : kind === "good" ? Theme.good

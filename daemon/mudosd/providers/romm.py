@@ -15,6 +15,7 @@ it uses the emulation provider's emulators and settings.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import re
@@ -27,8 +28,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from .. import integrity
+from ..integrity import bytes_text
 from .base import Provider, ProviderError, SignIn
-from .emulation import _digests, _games_in, _thumbnails
+from .emulation import (_Disc, _digests, _games_in, _thumbnails, disc_key_problem,
+                        ps3_key_check, ps3_key_message)
 
 log = logging.getLogger(__name__)
 
@@ -255,6 +259,8 @@ class RommProvider(Provider):
                       "platform_id": rom.get("platform_id"),
                       # A folder on the server: RomM sends its one file, or a zip of several.
                       "folder": not rom.get("has_simple_single_file", True),
+                      # RomM's checksum of the file, when it made one (it skips big files).
+                      "sha1": (rom.get("sha1_hash") or "") if rom.get("has_simple_single_file", True) else "",
                       "source": f"RomM · {system.title}",
                       "description": rom.get("summary") or "",
                       "info": _info(rom)},
@@ -270,6 +276,10 @@ class RommProvider(Provider):
     async def install(self, game: dict, job) -> None:
         extra = game["extra"]
         system = self._system(game)
+        # A game that cannot play (RomM's copy cut short, a PS3 disc without its
+        # key) is refused before anything is downloaded, with what to do.
+        job.update(stage="Checking", progress=-1, force=True)
+        await asyncio.to_thread(self._check_before, game, system)
         # The emulator first (a Flatpak for some systems), so a download is playable.
         await self._emulation.install({"title": game["title"], "extra": {"system": system.id}}, job)
         await self._firmware(extra["platform_id"], system, job)
@@ -282,28 +292,44 @@ class RommProvider(Provider):
         job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
         try:
             # Named as the server names it (a folder game arrives as its file or a zip).
-            dest = await asyncio.to_thread(self._download, path, folder / name, job)
+            dest = await asyncio.to_thread(self._download, path, folder / name, job, extra.get("sha1", ""))
             if extra.get("folder", extra.get("multi")) and dest.suffix.lower() == ".zip":
                 job.update(stage="Unpacking", progress=-1, force=True)
                 await asyncio.to_thread(_unzip, dest, folder)
+            job.update(stage="Checking", progress=-1, force=True)
+            await asyncio.to_thread(self._check_after, game, system, folder)
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
         (folder / COMPLETE).touch()
 
-    def _download(self, path: str, dest: Path, job) -> Path:
-        """Download to ``dest``, renamed to the file name the server gives. Returns the file."""
+    def _download(self, path: str, dest: Path, job, sha1: str = "") -> Path:
+        """Download to ``dest``, renamed to the file name the server gives. Returns the file.
+        A transfer that ends short of its length, or whose checksum is not RomM's, fails."""
         part = dest.with_name(dest.name + ".part")
+        digest = hashlib.sha1() if sha1 else None
         try:
             with urllib.request.urlopen(self._request(path), timeout=60) as resp, open(part, "wb") as out:
                 if served := _served_name(resp.headers.get("Content-Disposition", "")):
                     dest = dest.with_name(served)
-                total = int(resp.headers.get("Content-Length") or 0) or job.total or 0
+                length = int(resp.headers.get("Content-Length") or 0)
+                total = length or job.total or 0
                 done = 0
                 while chunk := resp.read(1 << 20):
                     out.write(chunk)
+                    if digest:
+                        digest.update(chunk)
                     done += len(chunk)
                     job.update(downloaded=done, total=total, progress=done / total if total else -1)
+            if length and done != length:
+                part.unlink(missing_ok=True)
+                raise ProviderError(f"The download stopped early ({bytes_text(done)} of {bytes_text(length)}). "
+                                    "Install it again.")
+            if digest and digest.hexdigest().lower() != sha1.lower():
+                part.unlink(missing_ok=True)
+                raise ProviderError("The download does not match RomM's copy (its checksum differs). "
+                                    "Install it again. If it happens again, the network or the RomM "
+                                    "server's disk may be at fault.")
         except urllib.error.HTTPError as err:
             part.unlink(missing_ok=True)
             raise ProviderError(f"RomM could not send the game (error {err.code}).") from err
@@ -312,6 +338,68 @@ class RommProvider(Provider):
             raise ProviderError("Lost the connection to the RomM server.") from err
         part.replace(dest)
         return dest
+
+    # ---- is it whole, can it play -------------------------------------------
+    def _check_before(self, game: dict, system) -> None:
+        """Before downloading: the server's copy's own header (read by range)
+        against its size, and a PS3 disc's key. Unknown formats and servers
+        that cannot send ranges pass: the checks after the download remain."""
+        extra, title = game["extra"], game["title"]
+        name = extra["fs_name"]
+        keys = system.emulator.get("key_files")
+        key_dir = self.ctx.paths.bios / keys["dir"] if keys else None
+        if extra.get("folder"):
+            if key_dir is not None:
+                self._check_folder_keys(game, key_dir)
+            return
+        source = _RangeSource(self, f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}")
+        try:
+            size = int(game.get("download_size") or 0)
+            expected = integrity.expected_size(source, name)
+            if expected and size and size < expected:
+                raise ProviderError(
+                    f"RomM's copy of {title} is incomplete: {name} is {bytes_text(size)}, but the file "
+                    f"itself says it should be {bytes_text(expected)}. It was probably cut short when it "
+                    f"was copied to the RomM server. Replace it there with a complete copy, then install "
+                    f"it again.")
+            if key_dir is not None and name.lower().endswith(".iso"):
+                stem = Path(name).stem
+                problem, key_file = ps3_key_check(_Disc(source), stem, [key_dir])
+                if problem:
+                    raise ProviderError(ps3_key_message(problem, title, stem, key_file, "install it again"))
+        except _NoRange as err:
+            log.info("%s: no range reads from RomM (%s); checking after the download", title, err)
+        except (OSError, IndexError, ValueError) as err:
+            log.info("%s: could not check before downloading: %s", title, err)
+
+    def _check_folder_keys(self, game: dict, key_dir: Path) -> None:
+        """A folder game arrives as one zip, so its disc cannot be read first:
+        an ISO with no key beside it on RomM and none on the console is refused."""
+        try:
+            files = self._get_json(f"/api/roms/{game['extra']['rom_id']}").get("files") or []
+        except ProviderError:
+            return
+        names = {f.get("file_name", "") for f in files}
+        lower = {n.lower() for n in names}
+        for iso in (n for n in names if n.lower().endswith(".iso")):
+            stem = Path(iso).stem
+            if any(f"{stem}{ext}".lower() in lower or (key_dir / f"{stem}{ext}").is_file()
+                   for ext in (".dkey", ".key")):
+                continue
+            raise ProviderError(ps3_key_message("missing", game["title"], stem, None, "install it again"))
+
+    def _check_after(self, game: dict, system, folder: Path) -> None:
+        """After downloading: every file whole, and a PS3 disc's key right."""
+        for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.name != COMPLETE):
+            if problem := integrity.check_file(path):
+                raise ProviderError(f"The download of {game['title']} is not whole: {problem}. Install it "
+                                    f"again. If it happens again, the copy on the RomM server is damaged.")
+        if keys := system.emulator.get("key_files"):
+            for iso in sorted(folder.rglob("*.iso")):
+                problem, key_file = disc_key_problem(iso, self.ctx.paths.bios / keys["dir"])
+                if problem:
+                    raise ProviderError(ps3_key_message(problem, game["title"], iso.stem, key_file,
+                                                        "install it again"))
 
     async def _firmware(self, platform_id: int, system, job) -> None:
         """The platform's BIOS files from RomM, for any the console does not have yet."""
@@ -430,7 +518,57 @@ class RommProvider(Provider):
         rom = pick_boot(system, _games_in(folder))
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
-        return self._emulation.launch_rom(system, rom)
+        return self._emulation.launch_rom(system, rom, game["title"])
+
+
+class _NoRange(Exception):
+    """The server sent the whole file instead of the part asked for."""
+
+
+class _RangeSource:
+    """A file on the RomM server, read by range, in cached 64 KiB blocks: a
+    disc's header and directories without downloading the disc."""
+    BLOCK = 64 * 1024
+
+    def __init__(self, provider: "RommProvider", path: str) -> None:
+        self.provider, self.path = provider, path
+        self.blocks: dict[int, bytes] = {}
+
+    def _block(self, index: int) -> bytes:
+        if index not in self.blocks:
+            if len(self.blocks) > 256:
+                self.blocks.clear()
+            request = self.provider._request(self.path)
+            start = index * self.BLOCK
+            request.add_header("Range", f"bytes={start}-{start + self.BLOCK - 1}")
+            try:
+                with urllib.request.urlopen(request, timeout=30) as resp:
+                    if resp.status != 206:
+                        raise _NoRange(f"status {resp.status}")
+                    self.blocks[index] = resp.read(self.BLOCK)
+            except urllib.error.HTTPError as err:
+                if err.code == 416:          # past the end of the file
+                    self.blocks[index] = b""
+                else:
+                    raise _NoRange(f"error {err.code}") from err
+            except (urllib.error.URLError, TimeoutError) as err:
+                raise _NoRange(str(err)) from err
+        return self.blocks[index]
+
+    def read_at(self, offset: int, size: int) -> bytes:
+        out = bytearray()
+        while size > 0:
+            index, skip = divmod(offset, self.BLOCK)
+            chunk = self._block(index)[skip:skip + size]
+            if not chunk:
+                break
+            out += chunk
+            offset += len(chunk)
+            size -= len(chunk)
+        return bytes(out)
+
+    def close(self) -> None:
+        self.blocks.clear()
 
 
 class _QuietJob:

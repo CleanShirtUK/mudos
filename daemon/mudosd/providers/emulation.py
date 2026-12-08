@@ -22,13 +22,14 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import tomllib
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import procutil, recipes
+from .. import integrity, procutil, recipes
 from ..recipes import Requirement
 from .base import LaunchSpec, Provider, ProviderError
 
@@ -314,7 +315,7 @@ class EmulationProvider(Provider):
         rom = self.ctx.paths.roms / system.id / game["extra"]["rom"]
         if not rom.exists():
             raise ProviderError(f"{game['title']} is no longer in the library")
-        return self.launch_rom(system, rom)
+        return self.launch_rom(system, rom, game["title"])
 
     def system_for(self, *names: str) -> System | None:
         """The system a platform name (id or alias, e.g. RomM's slug) refers to."""
@@ -327,17 +328,20 @@ class EmulationProvider(Provider):
                     return system
         return None
 
-    def launch_rom(self, system: System, rom: Path) -> LaunchSpec:
+    def launch_rom(self, system: System, rom: Path, title: str = "") -> LaunchSpec:
         """Start any ROM file (ours or another provider's) in the system's emulator."""
         if missing := self._missing_bios(system):
             raise ProviderError("Needs " + ", ".join(missing)
                                 + ". Add it to the Inbox from your phone or a USB stick.")
+        if rom.is_file() and (damaged := integrity.check_file(rom)):
+            raise ProviderError(f"{title or rom.stem} cannot start: {damaged}. The file was cut short "
+                                f"when it was copied. Replace it with a complete copy, then start it again.")
         keys = system.emulator.get("key_files")
-        if keys and disc_key_missing(rom, self.ctx.paths.bios / keys["dir"]):
-            raise ProviderError(
-                f"This disc image is encrypted and needs its disc key: a file named "
-                f"\"{rom.stem}.{keys['ext']}\" from the same dump. Send it from your phone "
-                f"(Tools › Files from your phone) and the console files it away.")
+        if keys:
+            problem, key_file = disc_key_problem(rom, self.ctx.paths.bios / keys["dir"])
+            if problem:
+                raise ProviderError(ps3_key_message(problem, title or rom.stem, rom.stem, key_file,
+                                                    "start it again"))
         if system.flatpak:
             self._seed_flatpak_config(system)
             self._link_flatpak_dirs(system)
@@ -624,30 +628,39 @@ def _zip_extension(path: Path) -> str:
     return exts.pop() if len(exts) == 1 else ""
 
 
-class _Disc:
-    """Reads 2048-byte logical sectors from .iso (2048) or raw .bin (2352) images."""
+class FileSource:
+    """A disc image on the console's drive, read by offset."""
 
     def __init__(self, path: Path) -> None:
         self.fh = open(path, "rb")
-        head = self.fh.read(16)
-        self.raw = head[:12] == b"\x00" + b"\xff" * 10 + b"\x00"
-        self.offset = 0
-        if self.raw:
-            self.fh.seek(15)
-            self.offset = 24 if self.fh.read(1) == b"\x02" else 16  # mode 2 / mode 1
+
+    def read_at(self, offset: int, size: int) -> bytes:
+        self.fh.seek(offset)
+        return self.fh.read(size)
 
     def close(self) -> None:
         self.fh.close()
 
+
+class _Disc:
+    """Reads 2048-byte logical sectors from .iso (2048) or raw .bin (2352) images,
+    from a file or anything with read_at(offset, size) (a server, by range)."""
+
+    def __init__(self, source) -> None:
+        self.src = source if hasattr(source, "read_at") else FileSource(source)
+        head = self.src.read_at(0, 16)
+        self.raw = head[:12] == b"\x00" + b"\xff" * 10 + b"\x00"
+        self.offset = 0
+        if self.raw:
+            self.offset = 24 if self.src.read_at(15, 1) == b"\x02" else 16  # mode 2 / mode 1
+
+    def close(self) -> None:
+        self.src.close()
+
     def sector(self, lba: int, count: int = 1) -> bytes:
         if not self.raw:
-            self.fh.seek(lba * 2048)
-            return self.fh.read(2048 * count)
-        data = b""
-        for i in range(count):
-            self.fh.seek((lba + i) * 2352 + self.offset)
-            data += self.fh.read(2048)
-        return data
+            return self.src.read_at(lba * 2048, 2048 * count)
+        return b"".join(self.src.read_at((lba + i) * 2352 + self.offset, 2048) for i in range(count))
 
     def root_entries(self) -> dict[str, tuple[int, int]]:
         pvd = self.sector(16)
@@ -682,30 +695,107 @@ class _Disc:
         return entries
 
 
-def disc_key_missing(iso: Path, key_dir: Path) -> bool:
-    """True for a PS3 disc image that is still encrypted (a plain Redump
-    dump) with no disc key where RPCS3 looks: a .dkey or .key named like the
-    image, beside it or in its redump folder (linked to `key_dir`). RPCS3
-    tells the same way: EBOOT.BIN without its "SCE" header is encrypted.
-    3k3y images carry their key in a watermark and need no file."""
+# ---- PS3 disc keys ------------------------------------------------------------
+# A plain Redump PS3 dump is encrypted: RPCS3 needs its disc key, a .dkey (32
+# hex characters) or .key (16 bytes) named like the image, beside it or in its
+# redump folder. Odd-numbered regions of the region table in sector 0 are
+# AES-128-CBC encrypted, each sector with its LBA as IV. A key is right when it
+# decrypts LIC.DAT ("PS3LICDA") or EBOOT.BIN ("SCE"), RPCS3's own test.
+KEY_OK, KEY_MISSING, KEY_UNREADABLE, KEY_WRONG = "", "missing", "unreadable", "wrong"
+_KEY_PROBES = (("PS3_GAME/LICDIR/LIC.DAT", b"PS3LICDA"), ("PS3_GAME/USRDIR/EBOOT.BIN", b"SCE\x00"))
+
+
+def ps3_key_check(disc: "_Disc", stem: str, folders: list[Path]) -> tuple[str, Path | None]:
+    """(problem, key file) for a PS3 disc image: KEY_OK when it plays as it is
+    (decrypted, or 3k3y with its key built in) or a key file unlocks it."""
+    head = disc.sector(0, 2)
+    if head[0xF70:0xF80].endswith(b"3K BLD"):
+        return KEY_OK, None
+    probes = [(disc.find(path), magic) for path, magic in _KEY_PROBES]
+    probes = [(entry[0], magic) for entry, magic in probes if entry]
+    encrypted = _encrypted_regions(head)
+    sealed = [(lba, magic) for lba, magic in probes if any(a <= lba <= b for a, b in encrypted)]
+    if not sealed or any(disc.sector(lba)[:len(magic)] == magic for lba, magic in sealed):
+        return KEY_OK, None   # not an encrypted image
+    key_file = next((folder / (stem + ext) for folder in folders for ext in (".dkey", ".key")
+                     if (folder / (stem + ext)).is_file()), None)
+    if key_file is None:
+        return KEY_MISSING, None
+    key = _read_disc_key(key_file)
+    if key is None:
+        return KEY_UNREADABLE, key_file
+    for lba, magic in sealed:
+        block = disc.sector(lba)[:16]
+        iv = bytes(12) + lba.to_bytes(4, "big")
+        plain = bytes(a ^ b for a, b in zip(_aes_decrypt_block(key, block), iv))
+        if plain.startswith(magic):
+            return KEY_OK, key_file
+    return KEY_WRONG, key_file
+
+
+def ps3_key_message(problem: str, title: str, stem: str, key_file: Path | None, then: str) -> str:
+    """What to tell the player, and what to do about it."""
+    if problem == KEY_MISSING:
+        return (f"{title} is an encrypted PS3 disc and needs its disc key, \"{stem}.dkey\". "
+                f"redump.org lists the key on this disc's page. Add it to the game in RomM (the ISO "
+                f"and the key together in one folder, roms/ps3/{stem}/), or send it to the console "
+                f"from your phone (Tools › Files from your phone). Then {then}.")
+    name = key_file.name if key_file else stem + ".dkey"
+    if problem == KEY_UNREADABLE:
+        return (f"\"{name}\" is not a disc key: a .dkey holds 32 hexadecimal characters, a .key "
+                f"16 bytes. Replace it with the key from redump.org's page for {title}. Then {then}.")
+    return (f"\"{name}\" does not unlock {title}: it is the key of another disc or version. "
+            f"Replace it with the key for exactly this disc ({stem}) from redump.org. Then {then}.")
+
+
+def disc_key_problem(iso: Path, key_dir: Path) -> tuple[str, Path | None]:
+    """ps3_key_check for an image on the console (beside it, then key_dir)."""
     if iso.suffix.lower() != ".iso":
-        return False
-    for folder in (iso.parent, key_dir):
-        if any((folder / (iso.stem + ext)).is_file() for ext in (".dkey", ".key")):
-            return False
+        return KEY_OK, None
     try:
-        with open(iso, "rb") as fh:
-            fh.seek(0xF70)
-            if fh.read(16).endswith(b"3K BLD"):
-                return False
         disc = _Disc(iso)
         try:
-            eboot = disc.find("PS3_GAME/USRDIR/EBOOT.BIN")
-            return bool(eboot) and disc.sector(eboot[0])[:4] != b"SCE\x00"
+            return ps3_key_check(disc, iso.stem, [iso.parent, key_dir])
         finally:
             disc.close()
     except (OSError, IndexError, ValueError):
-        return False
+        return KEY_OK, None   # not a disc image we can read: the emulator will say
+
+
+def _encrypted_regions(sector0: bytes) -> list[tuple[int, int]]:
+    """Sector ranges of the encrypted (odd) regions in a PS3 disc's region table."""
+    count = int.from_bytes(sector0[0:4], "big")
+    if not 1 <= count <= 127:
+        return []
+    regions, first = [], 0
+    for i in range(count * 2 - 1):
+        last = int.from_bytes(sector0[12 + i * 4:16 + i * 4], "big") - i % 2
+        if i % 2:
+            regions.append((first, last))
+        first = last + 1
+    return regions
+
+
+def _read_disc_key(path: Path) -> bytes | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) == 16:
+        return data
+    text = data.decode("ascii", "replace").strip()
+    if re.fullmatch(r"[0-9A-Fa-f]{32}", text):
+        return bytes.fromhex(text)
+    return None
+
+
+def _aes_decrypt_block(key: bytes, block: bytes) -> bytes:
+    """One AES-128 block, decrypted (openssl: no Python crypto library needed)."""
+    out = subprocess.run(["openssl", "enc", "-d", "-aes-128-ecb", "-nopad", "-K", key.hex()],
+                         input=block, capture_output=True, timeout=10)
+    if out.returncode != 0 or len(out.stdout) != 16:
+        raise ValueError("openssl could not decrypt")
+    return out.stdout
 
 
 def identify_disc(path: Path) -> str | None:
