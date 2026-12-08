@@ -1,0 +1,14 @@
+[Unit]
+Description=Virtual display for streaming when no screen is connected
+Documentation=file:///usr/lib/mudos/mudos-virtual-display
+Before=mudos-session.service
+After=systemd-udev-settle.service sys-kernel-debug.mount
+Requires=sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/mudos/mudos-virtual-display
+
+[Install]
+WantedBy=mudos-session.service

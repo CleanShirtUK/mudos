@@ -8,6 +8,7 @@ FocusScope {
     property var shell
     property var storage: ({})
     property var metadata: ({})
+    property var streaming: ({})
 
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
@@ -15,6 +16,7 @@ FocusScope {
     function refresh() {
         Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
+        Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
     }
     onActiveFocusChanged: if (activeFocus) refresh()
 
@@ -62,6 +64,16 @@ FocusScope {
                        label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
                        value: c.name + (c.wired ? " · wired" : c.battery >= 0 ? " · " + c.battery + "%" : ""),
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
+        { text: "Streaming",
+          detail: !streaming.installed ? "" : streaming.enabled ? "On" : "Off",
+          action: () => tab.open("StreamingPage.qml"),
+          panel: { title: "Streaming",
+                   about: "Play the console on a phone, tablet, TV or computer with Moonlight.",
+                   facts: [
+                       { label: "Status", value: !streaming.installed ? "Not installed" : streaming.enabled ? "On" : "Off",
+                         tone: streaming.enabled ? "good" : "" },
+                       { label: "Paired devices", value: String((streaming.devices || []).length) },
+                   ] } },
         { text: "Storage",
           detail: storage.total ? Format.bytes(storage.free) + " free" : "",
           action: () => tab.open("StoragePage.qml"),

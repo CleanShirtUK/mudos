@@ -23,6 +23,7 @@ from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .rpc import RpcServer
+from .streaming import Streaming
 from .system import System
 
 log = logging.getLogger("mudosd")
@@ -42,6 +43,8 @@ class Session:
         """Called by the shell on connect: hands over the compositor environment."""
         if env:
             self.ctx.launcher.set_session_env(env)
+        # The screen is up now (the shell runs inside it): what Sunshine captures.
+        asyncio.get_running_loop().create_task(self.ctx.streaming.start(restart=True))
         return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active()}
 
 
@@ -62,6 +65,8 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("framegen", ctx.framegen)
     companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
+    streaming = ctx.streaming = Streaming(ctx)
+    ctx.rpc.register_object("streaming", streaming)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
     ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
     ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
@@ -90,6 +95,7 @@ async def main_async(args: argparse.Namespace) -> None:
     await stop.wait()
     log.info("stopping")
     await companion.close()
+    await streaming.close()
     await ctx.rpc.close()
 
 

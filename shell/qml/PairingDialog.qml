@@ -1,0 +1,178 @@
+import QtQuick
+import Mudos
+
+// Pair a phone, tablet, TV or PC for streaming. Moonlight on that device shows
+// a four-digit PIN; it is entered here with the d-pad: up and down change a
+// digit, left and right move, A pairs. Opens by itself when a device asks to
+// pair, or from System › Streaming, where it waits for one to ask.
+FocusScope {
+    id: root
+    property var shell
+    property Item returnFocus: null
+    property var request: null          // {id, name, address}: the device waiting for its PIN
+    property var digits: [0, 0, 0, 0]
+    property int cursor: 0
+    property bool busy: false
+    property string error: ""
+    property var status: ({})
+    visible: false
+    z: 150
+
+    function open(request) {
+        if (!visible) returnFocus = root.Window.activeFocusItem
+        root.request = request || null
+        digits = [0, 0, 0, 0]
+        cursor = 0
+        error = ""
+        busy = false
+        visible = true
+        forceActiveFocus()
+        Backend.call("streaming.status", {}, (r, e) => {
+            if (e) return
+            root.status = r
+            if (!root.request && (r.pending || []).length) root.request = r.pending[0]
+        })
+    }
+    function close(cancel) {
+        if (cancel && request) Backend.call("streaming.cancelPairing", { pairingId: request.id })
+        visible = false
+        request = null
+        if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
+        else shell.focusContent()
+    }
+    function setDigit(i, delta) {
+        const d = digits.slice()
+        d[i] = (d[i] + delta + 10) % 10
+        digits = d
+        error = ""
+    }
+    function pair() {
+        busy = true
+        Backend.call("streaming.pair", { pin: digits.join(""), pairingId: request.id }, (r, e) => {
+            busy = false
+            if (e) { error = e; return }
+            shell.toast((request.name || "Your device") + " is paired. Pick Console in Moonlight to play.", "good")
+            close(false)
+        })
+    }
+    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) forceActiveFocus() })
+
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "streaming.pairingRequested" && root.visible && !root.request) root.request = params
+            else if (method === "streaming.changed" && root.visible && root.request && params.pending
+                     && !params.pending.some(p => p.id === root.request.id) && !root.busy) {
+                root.error = ""
+                root.request = null          // Moonlight gave up waiting: back to waiting for one
+            }
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        if (Buttons.is(event, Buttons.b)) { close(true); event.accepted = true; return }
+        if (!request || busy) return
+        if (event.key === Qt.Key_Up) setDigit(cursor, 1)
+        else if (event.key === Qt.Key_Down) setDigit(cursor, -1)
+        else if (event.key === Qt.Key_Left) cursor = Math.max(0, cursor - 1)
+        else if (event.key === Qt.Key_Right) cursor = Math.min(3, cursor + 1)
+        else if (Buttons.is(event, Buttons.a)) { if (cursor < 3) cursor++; else pair() }
+        else if (Buttons.is(event, Buttons.start)) pair()
+        else return
+        event.accepted = true
+    }
+
+    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 820
+        height: col.implicitHeight + 96
+        color: "transparent"
+        Glass { anchors.fill: parent; solid: true }
+        Column {
+            id: col
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 48 }
+            spacing: 24
+            Text {
+                width: parent.width
+                text: root.request ? "Pair " + (root.request.name || "this device") + "?" : "Pair a device"
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textLarge
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                lineHeight: 1.2
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                text: root.request
+                    ? "Enter the PIN that Moonlight shows" + (root.request.address ? " on " + root.request.address : "") + "."
+                    : "Open Moonlight on your phone, tablet, TV or computer and pick "
+                      + (root.status.name || "this console") + (root.status.address ? " (" + root.status.address + ")" : "")
+                      + ". If it is not listed, add it by that address. Moonlight then shows a PIN."
+            }
+            Row {
+                visible: !!root.request
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 24
+                Repeater {
+                    model: 4
+                    Item {
+                        required property int index
+                        readonly property bool current: index === root.cursor
+                        width: 120; height: 168
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Theme.radius
+                            color: Theme.surface
+                            border.width: current ? 3 : 0
+                            border.color: Theme.accent
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.digits[index]
+                            color: current ? Theme.text : Theme.textDim
+                            font.family: Theme.font
+                            font.pixelSize: 88
+                            font.weight: Font.DemiBold
+                        }
+                        Text {   // up and down change it
+                            visible: current
+                            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 6 }
+                            text: "▲"; color: Theme.accent; font.pixelSize: 18
+                        }
+                        Text {
+                            visible: current
+                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 6 }
+                            text: "▼"; color: Theme.accent; font.pixelSize: 18
+                        }
+                    }
+                }
+            }
+            BusyDots {
+                visible: !root.request || root.busy
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+            Text {
+                width: parent.width
+                visible: !!root.error
+                text: root.error
+                color: Theme.bad
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+            }
+            HintBar {
+                anchors.right: parent.right
+                hints: root.request
+                    ? [{ button: "a", text: root.cursor < 3 ? "Next" : "Pair" }, { button: "b", text: "Cancel" }]
+                    : [{ button: "b", text: "Cancel" }]
+            }
+        }
+    }
+}

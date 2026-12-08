@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""A screen for streaming when no real one is connected.
+
+Without a display the GPU drives no output, so the console has nothing to show
+and Sunshine nothing to capture. At boot, if no connector has a display on it,
+this forces a free one on with a 1920x1080 60 Hz EDID (a kernel debugfs
+override: no kernel parameters). The connector's name goes to
+/run/mudos/virtual-display; mudos-session then tells gamescope to prefer every
+real connector over it, so a monitor plugged in later still wins.
+"""
+
+import struct
+import sys
+from pathlib import Path
+
+DRM = Path("/sys/class/drm")
+DEBUGFS = Path("/sys/kernel/debug/dri")
+MARK = Path("/run/mudos/virtual-display")
+
+
+def edid_1080p() -> bytes:
+    """EDID 1.4, digital (DisplayPort), one CEA 1920x1080@60 timing (148.5 MHz)."""
+    e = bytearray(128)
+    e[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+    e[8:10] = struct.pack(">H", (13 << 10) | (21 << 5) | 4)     # manufacturer "MUD"
+    e[10:12], e[12:16] = struct.pack("<H", 1), struct.pack("<I", 1)
+    e[16], e[17], e[18], e[19] = 1, 36, 1, 4                      # week 1 2026, EDID 1.4
+    e[20], e[21], e[22], e[23], e[24] = 0xA5, 53, 30, 120, 0x06   # digital 8 bpc DP, 53x30 cm, gamma 2.2
+    e[25:35] = bytes([0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54])  # sRGB primaries
+    e[38:54] = b"\x01\x01" * 8                                     # no standard timings
+
+    def dtd(clock_khz, ha, hb, hfp, hsw, va, vb, vfp, vsw) -> bytes:
+        d = bytearray(18)
+        d[0:2] = struct.pack("<H", clock_khz // 10)
+        d[2], d[3], d[4] = ha & 0xFF, hb & 0xFF, ((ha >> 8) << 4) | (hb >> 8)
+        d[5], d[6], d[7] = va & 0xFF, vb & 0xFF, ((va >> 8) << 4) | (vb >> 8)
+        d[8], d[9], d[10] = hfp & 0xFF, hsw & 0xFF, ((vfp & 0xF) << 4) | (vsw & 0xF)
+        d[11] = ((hfp >> 8) << 6) | ((hsw >> 8) << 4) | ((vfp >> 4) << 2) | (vsw >> 4)
+        d[12], d[13], d[14], d[17] = 0x12, 0x2C, 0x21, 0x1E       # 530x300 mm, +hsync +vsync
+        return bytes(d)
+
+    def text(tag: int, value: bytes) -> bytes:
+        return bytes([0, 0, 0, tag, 0]) + value.ljust(13, b" ")[:13]
+
+    e[54:72] = dtd(148500, 1920, 280, 88, 44, 1080, 45, 4, 5)
+    e[72:90] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 160, 16, 0, 0x0A]) + b" " * 6   # range limits
+    e[90:108] = text(0xFC, b"Mudos Stream\n")
+    e[108:126] = text(0xFF, b"0001\n")
+    e[127] = -sum(e[:127]) & 0xFF
+    return bytes(e)
+
+
+def main() -> int:
+    if MARK.exists():   # already done this boot: that "connected" display is ours
+        print(f"virtual display already on {MARK.read_text().strip()}")
+        return 0
+    connectors = sorted(p for p in DRM.glob("card*-*") if (p / "status").exists())
+    if not connectors:
+        print("no display connectors")
+        return 0
+    if any((p / "status").read_text().strip() == "connected" for p in connectors):
+        print("a display is connected; no virtual display needed")
+        MARK.unlink(missing_ok=True)
+        return 0
+    # The last free connector, so the first stays free for a real monitor.
+    target = connectors[-1]
+    card, name = target.name.split("-", 1)
+    pci = (DRM / card / "device").resolve().name                  # debugfs is keyed by minor or PCI id
+    override = next((d / name / "edid_override" for d in DEBUGFS.iterdir()
+                     if (d / "name").exists() and f"unique={pci}" in (d / "name").read_text()
+                     and (d / name / "edid_override").exists()), None)
+    if override is None:
+        print(f"cannot override the EDID of {name} (is debugfs mounted?)", file=sys.stderr)
+        return 1
+    override.write_bytes(edid_1080p())
+    (target / "status").write_text("on")
+    MARK.parent.mkdir(parents=True, exist_ok=True)
+    MARK.write_text(name + "\n")
+    print(f"virtual 1920x1080 display on {name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

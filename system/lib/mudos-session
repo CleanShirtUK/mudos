@@ -6,4 +6,16 @@ set -eu
 export WLR_LIBINPUT_NO_DEVICES=1
 systemctl --user import-environment XDG_SESSION_ID XDG_SEAT XDG_VTNR
 systemctl --user start mudosd.service || echo "mudosd failed to start; the shell will retry" >&2
-exec gamescope -e --backend drm --xwayland-count 1 -- /usr/bin/mudos-shell
+# With no screen connected, mudos-virtual-display gives streaming one to show;
+# every real connector is preferred over it, so a monitor plugged in wins.
+prefer=""
+if [ -r /run/mudos/virtual-display ]; then
+    virtual=$(cat /run/mudos/virtual-display)
+    for c in /sys/class/drm/card*-*; do
+        name=${c##*/}; name=${name#*-}
+        [ "$name" = "$virtual" ] || prefer="$prefer$name,"
+    done
+    prefer="--prefer-output $prefer$virtual"
+fi
+# shellcheck disable=SC2086
+exec gamescope -e --backend drm --xwayland-count 1 $prefer -- /usr/bin/mudos-shell

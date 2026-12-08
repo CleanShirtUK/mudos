@@ -163,6 +163,8 @@ Window {
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
             if (method === "game.failed") home.toast(params.error, "bad")
+            // A device asks to stream: ask for its PIN (on the home screen; not over a game).
+            if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install")
                 home.toast(params.title + " is ready to play", "good")
@@ -219,6 +221,7 @@ Window {
         }
 
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
+        PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
 
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
@@ -241,6 +244,7 @@ Window {
     }
 
     function openPowerMenu() { powerMenu.open() }
+    function openPairing(request) { pairing.open(request) }
     function focusContent() {
         if (stack.currentItem) stack.currentItem.forceActiveFocus()
         else stack.forceActiveFocus()

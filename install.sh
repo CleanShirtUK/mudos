@@ -41,6 +41,7 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
 DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
+DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 BUILD_DEPS=(cmake ninja gcc)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
@@ -99,6 +100,7 @@ install -d "$PREFIX/share/mudos"
 cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
+install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
 
 log "installing system integration"
@@ -150,16 +152,24 @@ fi
 # The companion page (files from a phone) listens on 8090: reachable from the
 # home network only, never the internet.
 COMPANION_PORT=8090
+# Streaming (Sunshine, for Moonlight): the same, home network only. Its web
+# page stays on localhost; only the console uses it.
+STREAM_TCP=47984,47989,48010
+STREAM_UDP=47998:48000,48002,48010
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
     for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
         ufw allow proto tcp from "$net" to any port "$COMPANION_PORT" comment "mudos companion" >/dev/null
+        ufw allow proto tcp from "$net" to any port "$STREAM_TCP" comment "mudos streaming" >/dev/null
+        ufw allow proto udp from "$net" to any port "$STREAM_UDP" comment "mudos streaming" >/dev/null
     done
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     firewall-cmd --permanent --zone=home --add-port="$COMPANION_PORT/tcp" >/dev/null
+    for port in 47984 47989 48010; do firewall-cmd --permanent --zone=home --add-port="$port/tcp" >/dev/null; done
+    for port in 47998-48000 48002 48010; do firewall-cmd --permanent --zone=home --add-port="$port/udp" >/dev/null; done
     firewall-cmd --reload >/dev/null
 fi
 systemctl set-default graphical.target >/dev/null
-systemctl enable mudos-session.service
+systemctl enable mudos-session.service mudos-virtual-display.service
 # Pick up new daemon code in a running console (the session itself is left alone).
 if systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/null; then
     systemctl --user -M "$CONSOLE_USER@" daemon-reload

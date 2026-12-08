@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .metadata import Metadata
     from .paths import Paths
     from .rpc import RpcServer
+    from .streaming import Streaming
 
 
 @dataclass
@@ -26,3 +27,4 @@ class Context:
     library: "Library" = field(init=False)
     metadata: "Metadata" = field(init=False)
     framegen: "FrameGen" = field(init=False)
+    streaming: "Streaming" = field(init=False)

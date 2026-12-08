@@ -1,0 +1,10 @@
+[Unit]
+Description=Streaming to other screens (Sunshine) for Mudos
+ConditionPathExists=/usr/bin/sunshine
+# mudosd writes the config and starts this when the player turns streaming on.
+ConditionPathExists=%h/.config/mudos/sunshine/sunshine.conf
+
+[Service]
+ExecStart=/usr/bin/sunshine %h/.config/mudos/sunshine/sunshine.conf
+Restart=on-failure
+RestartSec=3
