@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+# "Never checked" for a time.monotonic() cache: monotonic time starts near 0 at
+# boot, so 0.0 would read as "just checked" for the first minutes after boot.
+NEVER = float("-inf")
+
 if TYPE_CHECKING:
     from ..context import Context
     from ..jobs import Job
@@ -94,7 +98,7 @@ class Provider:
     def recheck_account(self) -> None:
         """Forget a cached account answer, so the next account() asks again."""
         if hasattr(self, "_account"):
-            self._account = (0.0, None)
+            self._account = (NEVER, None)
 
     # ---- sign in -----------------------------------------------------------
     async def sign_in_start(self) -> SignIn:

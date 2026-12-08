@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import procutil
 from . import windows
-from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -49,7 +49,7 @@ class SteamProvider(Provider):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self.exe = shutil.which("aurelia") or ""
-        self._account: tuple[float, dict | None] = (0.0, None)
+        self._account: tuple[float, dict | None] = (NEVER, None)
         self._login: asyncio.subprocess.Process | None = None
         self._login_task: asyncio.Task | None = None
         self._configured = False
@@ -140,7 +140,7 @@ class SteamProvider(Provider):
         return account
 
     def _forget_account(self) -> None:
-        self._account = (0.0, None)
+        self._account = (NEVER, None)
 
     def has_credentials(self) -> bool:
         # Aurelia's saved session ("logout" clears it, perhaps leaving the file).
@@ -403,6 +403,22 @@ class SteamProvider(Provider):
             log.info("restarted %s for the console's display", DAEMON_UNIT)
         except procutil.CommandError as err:
             log.warning("could not restart %s: %s", DAEMON_UNIT, err)
+            return
+        asyncio.get_running_loop().create_task(self._refresh_when_ready())
+
+    async def _refresh_when_ready(self) -> None:
+        """The library's first check ran against the old session: once the new
+        one is signed in, check again rather than wait for the next retry."""
+        for _ in range(45):   # up to 90 s: signing the session in takes a while
+            await asyncio.sleep(2)
+            try:
+                health = await self._json("login", "--health", timeout=10)
+                if isinstance(health, dict) and health.get("logged_in"):
+                    break
+            except ProviderError:
+                continue
+        self.recheck_account()
+        self.ctx.library.refresh(self.id)
 
 
     # ---- a game's own installers (DirectX, Visual C++) -------------------------

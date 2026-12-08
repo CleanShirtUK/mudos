@@ -89,3 +89,7 @@ class Paths:
     def ensure(self) -> None:
         for path in (self.inbox, self.roms, self.bios, self.ports, self.prefixes, self.artwork):
             path.mkdir(parents=True, exist_ok=True)
+        # Store sign-ins and keys live here: readable by the console user only,
+        # whatever mode the tools that write them choose for their files.
+        self.config.mkdir(parents=True, exist_ok=True)
+        self.config.chmod(0o700)

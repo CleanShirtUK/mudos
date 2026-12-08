@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import procutil
 from . import windows
-from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -47,7 +47,7 @@ class EpicProvider(Provider):
         super().__init__(ctx)
         bundled = ctx.paths.libexec / "bin" / "legendary"
         self.exe = str(bundled) if bundled.exists() else (shutil.which("legendary") or "")
-        self._account: tuple[float, dict | None] = (0.0, None)
+        self._account: tuple[float, dict | None] = (NEVER, None)
 
     def _env(self) -> dict[str, str]:
         config = self.ctx.paths.provider_config(self.id)
@@ -101,13 +101,13 @@ class EpicProvider(Provider):
         if not match:
             raise ProviderError("Epic did not return a sign-in code. Please try again.")
         await self._run("auth", "--code", match.group(1), timeout=120)
-        self._account = (0.0, None)
+        self._account = (NEVER, None)
         if not await self.account():
             raise ProviderError("Epic sign-in did not complete. Please try again.")
 
     async def sign_out(self) -> None:
         await self._run("auth", "--delete", timeout=60)
-        self._account = (0.0, None)
+        self._account = (NEVER, None)
 
     # ---- catalogue ---------------------------------------------------------
     async def catalogue(self) -> list[dict]:

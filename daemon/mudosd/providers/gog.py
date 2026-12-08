@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import procutil
 from . import windows
-from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -36,6 +36,7 @@ PRODUCTS = "https://embed.gog.com/account/getFilteredProducts?mediaType=1&sortBy
 USER = "https://embed.gog.com/userData.json"
 GAMESDB = "https://gamesdb.gog.com/platforms/gog/external_releases/{}"
 ACCOUNT_TTL = 120.0
+FAILED_TTL = 10.0
 
 
 class GogProvider(Provider):
@@ -48,7 +49,7 @@ class GogProvider(Provider):
         super().__init__(ctx)
         bundled = ctx.paths.libexec / "bin" / "gogdl"
         self.exe = str(bundled) if bundled.exists() else (shutil.which("gogdl") or "")
-        self._account: tuple[float, dict | None] = (0.0, None)
+        self._account: tuple[float, dict | None] = (NEVER, None)
 
     @property
     def auth_file(self) -> Path:
@@ -69,6 +70,7 @@ class GogProvider(Provider):
             out = await procutil.run(self._cli("auth"), timeout=60)
             creds = json.loads(out)
         except (procutil.CommandError, ValueError) as err:
+            log.warning("gogdl auth failed: %s", str(err)[:300])
             raise ProviderError("GOG sign-in has expired; sign in again.") from err
         if not isinstance(creds, dict) or creds.get("error") or not creds.get("access_token"):
             raise ProviderError("GOG sign-in has expired; sign in again.")
@@ -100,7 +102,10 @@ class GogProvider(Provider):
                 if isinstance(user, dict) and user.get("isLoggedIn", True):
                     account = {"name": str(user.get("username") or "GOG")}
             except ProviderError:
-                account = None
+                # No answer is often no network yet (boot): ask again soon, not
+                # after the full TTL, so the library's retry gets a fresh answer.
+                self._account = (time.monotonic() - ACCOUNT_TTL + FAILED_TTL, None)
+                return None
             except Exception as err:  # noqa: BLE001 - offline: keep the last answer
                 log.info("GOG account check failed: %s", err)
                 return cached
@@ -126,11 +131,11 @@ class GogProvider(Provider):
             raise ProviderError("GOG sign-in failed. Please try again.") from err
         if not isinstance(result, dict) or result.get("error"):
             raise ProviderError("GOG sign-in failed. Please try again.")
-        self._account = (0.0, None)
+        self._account = (NEVER, None)
 
     async def sign_out(self) -> None:
         self.auth_file.unlink(missing_ok=True)
-        self._account = (0.0, None)
+        self._account = (NEVER, None)
 
     # ---- catalogue ---------------------------------------------------------
     async def catalogue(self) -> list[dict]:
