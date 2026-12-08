@@ -56,9 +56,16 @@ class RpcServer:
         log.info("listening on %s (%d methods)", self.path, len(self._methods))
 
     async def close(self) -> None:
+        """Stop listening and hang up on clients: wait_closed() waits for every
+        connection to end, and the shell never hangs up by itself."""
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
+            for writer in list(self._clients):
+                writer.close()
+            try:
+                await asyncio.wait_for(self._server.wait_closed(), 2)
+            except asyncio.TimeoutError:
+                log.warning("clients still connected at shutdown")
 
     def notify(self, method: str, params: Any = None) -> None:
         """Push a notification to every connected client. Never blocks."""

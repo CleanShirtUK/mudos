@@ -85,6 +85,7 @@ def public_game(game: dict) -> dict:
 
 
 RETRY_DELAYS = (15, 45, 120, 480)   # seconds before retrying a failed catalogue refresh
+QUIET_TRIES = 2                      # unreachable this many times (~1 min) before it shows as an error
 
 class Library:
     def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
@@ -127,7 +128,9 @@ class Library:
         state = {"id": provider.id, "name": provider.name, "kind": provider.kind,
                  "needsAccount": provider.needs_account, "available": ok, "reason": reason,
                  "account": account,
-                 "refreshing": provider.id in self._refreshing,
+                 # A backend still starting (boot) reads as updating, not as an error.
+                 "refreshing": provider.id in self._refreshing
+                               or bool(self._provider_state.get(provider.id, {}).get("waiting")),
                  "games": len(games),
                  "platforms": _platforms(games),
                  "client": await provider.client() if ok else None,
@@ -181,7 +184,11 @@ class Library:
             error = f"{type(err).__name__}: {err}"
             log.exception("%s refresh failed", provider.id)
         finally:
-            self._provider_state[provider.id] = {"error": error}
+            # Its first misses in a row (the network or its backend still
+            # starting, as after boot) are retried quietly; an error shows if
+            # it persists.
+            waiting = bool(error) and self._failures.get(provider.id, 0) < QUIET_TRIES
+            self._provider_state[provider.id] = {"error": "" if waiting else error, "waiting": waiting}
             self._refreshing.pop(provider.id, None)
             await self.push_provider(provider)
             if provider.id in self._again:

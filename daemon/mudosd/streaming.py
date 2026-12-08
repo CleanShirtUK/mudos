@@ -174,7 +174,14 @@ class Streaming:
             if running:
                 try:
                     certs = (await self._api("GET", "/api/clients/list")).get("named_certs") or []
-                    devices = [{"id": c.get("uuid", ""), "name": c.get("name") or "Device"} for c in certs]
+                    devices = [{"id": c.get("uuid", ""), "name": c.get("name") or ""} for c in certs]
+                    # Paired before names came from addresses: Moonlight's placeholder
+                    # ("roth") on all of them. Numbered, so they can be told apart.
+                    generic = 0
+                    for device in devices:
+                        if not _device_name({"name": device["name"]}):
+                            generic += 1
+                            device["name"] = f"Moonlight device {generic}"
                 except RpcError:
                     pass
         return {"installed": self.installed, "enabled": self.enabled, "running": running,

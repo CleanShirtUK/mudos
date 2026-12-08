@@ -68,7 +68,11 @@ class Companion:
     async def close(self) -> None:
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
+            self._server.close_clients()     # a browser may hold a connection open
+            try:
+                await asyncio.wait_for(self._server.wait_closed(), 2)
+            except asyncio.TimeoutError:
+                pass
 
     # ---- devices -----------------------------------------------------------------
     def _devices(self) -> dict[str, dict]:

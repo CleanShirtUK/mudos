@@ -155,6 +155,10 @@ Window {
     Connections {
         target: Gamepad
         function onGuidePressed() {
+            // What decides what Guide does, for the journal (_COMM=mudos-shell).
+            console.info("guide: running", home.runningId || "-", "inFront", Gamescope.gameInFront,
+                         "shown", Gamescope.gameShown, "guideOpen", home.guideOpen,
+                         "overlay", Gamescope.available, "powerMenu", powerMenu.visible)
             if (powerMenu.visible) powerMenu.close()
             else if (home.guideOpen) home.resumeGame()
             else home.openGuide()
