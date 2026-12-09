@@ -36,6 +36,10 @@ log = logging.getLogger("mudosd.steam")
 
 CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
 DAEMON_UNIT = "mudos-aurelia.service"
+# Steam turning a logon away. Trying again on our own only makes it worse:
+# each try is more logons, and enough of them get the account rate-limited
+# (which Aurelia also reports as "invalid credentials").
+REJECTED = re.compile(r"invalid credentials|access ?denied|access_denied|revoked|rate ?limit|expired", re.I)
 CLIENT_UNIT = "mudos-steam-client"   # Valve's client, started early at boot
 ACCOUNT_TTL = 30.0
 
@@ -114,16 +118,31 @@ class SteamProvider(Provider):
             log.warning("could not %s %s: %s", verb, DAEMON_UNIT, err)
         self._configured = True
 
-    async def _json(self, *args: str, timeout: float = 120) -> Any:
+    async def _json(self, *args: str, timeout: float = 120, player: bool = False) -> Any:
+        """Run an Aurelia command. Once Steam has turned this console's logon
+        away, nothing runs unless the player asked (signing in): every command
+        makes Aurelia's daemon log on again."""
+        if not player and (rejected := self.rejected()):
+            raise ProviderError(f"Steam turned the console's sign-in away ({rejected['reason']}). Sign in again.")
         await self._ensure_ready()
         try:
             out = await procutil.run([self.exe, "--json", *args], env=self._env(), timeout=timeout)
         except procutil.CommandError as err:
-            raise ProviderError(_aurelia_error(err.output) or str(err)) from err
+            message = _aurelia_error(err.output) or str(err)
+            if REJECTED.search(message):
+                await self._reject(message)
+            raise ProviderError(message) from err
         try:
-            return json.loads(out) if out.strip() else None
+            value = json.loads(out) if out.strip() else None
         except ValueError as err:
             raise ProviderError(f"Aurelia returned something unexpected for {args[0]}") from err
+        # Some commands report a refused logon in their output, not their exit code.
+        if isinstance(value, dict) and value.get("error"):
+            message = f"{value.get('type', '')} {value['error']}"
+            if REJECTED.search(message):
+                await self._reject(message)
+                raise ProviderError(str(value["error"]))
+        return value
 
     # ---- status ------------------------------------------------------------
     async def available(self) -> tuple[bool, str]:
@@ -132,6 +151,8 @@ class SteamProvider(Provider):
         return True, ""
 
     async def account(self) -> dict | None:
+        if self.rejected():
+            return None
         stamp, cached = self._account
         if time.monotonic() - stamp < ACCOUNT_TTL:
             return cached
@@ -149,7 +170,43 @@ class SteamProvider(Provider):
     def _forget_account(self) -> None:
         self._account = (NEVER, None)
 
+    # ---- Steam said no -------------------------------------------------------
+    # Kept on disk, so a restart or reboot does not try again either. Only the
+    # player signing in (sign_in_start) clears it.
+    @property
+    def _rejected_path(self) -> Path:
+        return self.ctx.paths.data / "steam-rejected.json"
+
+    def rejected(self) -> dict | None:
+        try:
+            return json.loads(self._rejected_path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    async def _reject(self, message: str) -> None:
+        if self.rejected():
+            return
+        reason = "rate-limited" if re.search(r"rate ?limit", message, re.I) else "the sign-in is no longer accepted"
+        log.warning("Steam turned the logon away (%s): no more automatic logons until the player "
+                    "signs in again", _redact(message))
+        self._rejected_path.parent.mkdir(parents=True, exist_ok=True)
+        self._rejected_path.write_text(json.dumps({"reason": reason, "at": time.time()}))
+        self._forget_account()
+        # Its daemon would log on again for any command, and on its own restarts.
+        try:
+            await procutil.run(["systemctl", "--user", "stop", DAEMON_UNIT], timeout=30)
+        except procutil.CommandError as err:
+            log.warning("could not stop %s: %s", DAEMON_UNIT, err)
+        self._configured = False
+
+    def _accepted(self) -> None:
+        self._rejected_path.unlink(missing_ok=True)
+
     def has_credentials(self) -> bool:
+        # Turned away by Steam: signed out until the player signs in again
+        # (rather than "unverified", which retries).
+        if self.rejected():
+            return False
         # Aurelia's saved session ("logout" clears it, perhaps leaving the file).
         try:
             return bool(json.loads((_aurelia_config_dir() / "session.json").read_text()))
@@ -158,6 +215,8 @@ class SteamProvider(Provider):
 
     # ---- sign in (QR, approved in the Steam mobile app) --------------------
     async def sign_in_start(self) -> SignIn:
+        # The player is signing in: the one thing that tries Steam again.
+        self._accepted()
         await self._ensure_ready()
         await self._cancel_login()
         # A saved session Steam no longer accepts (revoked, expired) makes the
@@ -167,7 +226,7 @@ class SteamProvider(Provider):
             self._forget_account()
             if not await self.account():
                 log.info("clearing a Steam session Steam no longer accepts before signing in")
-                await self._json("logout", timeout=30)
+                await self._json("logout", timeout=30, player=True)
         self._login = await asyncio.create_subprocess_exec(
             self.exe, "--json", "login", "--qr", env={**os.environ, **self._env()},
             # Aurelia writes its events to stderr; read everything as one stream.
@@ -212,6 +271,7 @@ class SteamProvider(Provider):
         self._login = None
         self._forget_account()
         if code == 0:
+            self._accepted()
             log.info("Steam sign-in complete")
             await self.ctx.library.push_provider(self)
             self.ctx.library.refresh(self.id)
@@ -221,6 +281,10 @@ class SteamProvider(Provider):
             # Why, for the journal: Aurelia's last words, anything token-like blanked.
             log.warning("Steam sign-in failed (exit %s): %s | %s", code, _redact(message),
                         _redact(" / ".join(text)))
+            if REJECTED.search(message):
+                await self._reject(message)
+                message += (". Steam may be limiting sign-ins after too many attempts: "
+                            "wait an hour before trying again.")
             self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": message})
 
     async def _cancel_login(self) -> None:
@@ -243,7 +307,7 @@ class SteamProvider(Provider):
 
     async def sign_out(self) -> None:
         await self._cancel_login()
-        await self._json("logout", timeout=30)
+        await self._json("logout", timeout=30, player=True)
         self._forget_account()
 
     # ---- catalogue ---------------------------------------------------------
@@ -416,6 +480,8 @@ class SteamProvider(Provider):
         current = self.ctx.launcher.current
         if current and current["gameId"].startswith(self.id + ":"):
             return
+        if self.rejected():
+            return   # a restarted daemon would log on again
         try:
             await procutil.run(["systemctl", "--user", "try-restart", DAEMON_UNIT], timeout=30)
             log.info("restarted %s for the console's display", DAEMON_UNIT)
@@ -512,6 +578,8 @@ class SteamProvider(Provider):
         """Start Valve's client, out of sight, when the console starts, so it
         has signed in before the first game that needs it."""
         try:
+            if self.rejected():
+                return   # while Steam is turning logons away, not one more
             if not await asyncio.to_thread(self._client_signed_in) or await asyncio.to_thread(_steam_running):
                 return
             await asyncio.to_thread(_quiet_client, self.client_root)
