@@ -38,6 +38,15 @@ class HashTest(unittest.TestCase):
         self.assertEqual(ra_hash("n64", self.write(bytes(v64))), want)
         self.assertEqual(ra_hash("n64", self.write(bytes(n64))), want)
 
+    def test_zipped_rom(self):
+        import zipfile
+        body = bytes(range(256)) * 16
+        path = self.write(b"")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("readme.txt", "x" * 9000)
+            z.writestr("Game (USA).gb", body)
+        self.assertEqual(ra_hash("gb", path), hashlib.md5(body).hexdigest())
+
     def test_disc_systems_are_not_hashed(self):
         self.assertEqual(ra_hash("psx", self.write(b"x")), "")
 

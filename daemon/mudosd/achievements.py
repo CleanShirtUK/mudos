@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 import zlib
 from datetime import datetime
 from pathlib import Path
@@ -113,15 +114,17 @@ def _http(url: str, data: Any = None, headers: dict | None = None, timeout: floa
 
 # ---- RetroAchievements' ROM hashes ---------------------------------------------
 # As rcheevos hashes cartridges: the whole file, less any copier header, N64
-# in big-endian order. Disc systems hash their boot files (not done here:
+# in big-endian order. Discs and the DS hash parts of the game (not done here:
 # those games are found once played, from the player's recent games).
-CARTRIDGE = {"gb", "gbc", "gba", "genesis", "mastersystem", "gamegear", "atari2600", "pcengine", "nds"}
+CARTRIDGE = {"gb", "gbc", "gba", "genesis", "mastersystem", "gamegear", "atari2600", "pcengine"}
 
 
 def ra_hash(system: str, path: Path) -> str:
     if system not in CARTRIDGE | {"nes", "snes", "n64"} or not path.is_file():
         return ""
-    data = path.read_bytes()
+    data = _rom_bytes(path)
+    if data is None:
+        return ""
     if system == "nes" and data[:4] == b"NES\x1a":
         data = data[16:]
     elif system == "snes" and len(data) % 1024 == 512:
@@ -159,12 +162,28 @@ ROM_SUFFIXES = {".nes", ".sfc", ".smc", ".z64", ".n64", ".v64", ".gb", ".gbc", "
 
 
 def _rom_file(path: Path) -> Path | None:
+    """The ROM in a game's file or folder: the biggest ROM-like file, a zip
+    of one counting (RomM's downloads stay zipped)."""
     if path.is_file():
         return path
     if path.is_dir():
-        files = [p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in ROM_SUFFIXES]
+        files = [p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in ROM_SUFFIXES | {".zip"}]
         return max(files, key=lambda p: p.stat().st_size, default=None)
     return None
+
+
+def _rom_bytes(path: Path) -> bytes | None:
+    """A ROM's bytes; from a zip, its biggest ROM inside."""
+    if not zipfile.is_zipfile(path):
+        return path.read_bytes()
+    try:
+        with zipfile.ZipFile(path) as z:
+            members = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in ROM_SUFFIXES]
+            if not members:
+                return None
+            return z.read(max(members, key=lambda i: i.file_size))
+    except (zipfile.BadZipFile, OSError):
+        return None
 
 
 class Achievements:
