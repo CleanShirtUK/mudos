@@ -62,8 +62,8 @@ SubPage {
         message: page.error || "Your user name, then your password, your web API key, or both. A field left empty keeps what is saved."
         error: !!page.error
         fields: [{ id: "username", label: "User name", value: page.status.username || "" },
-                 { id: "password", label: "Password", kind: "secret" },
-                 { id: "apiKey", label: "Web API key", kind: "secret" }]
+                 { id: "password", label: "Password", kind: "secret", saved: !!page.status.emulators, savedText: "Signed in" },
+                 { id: "apiKey", label: "Web API key", kind: "secret", saved: !!page.status.apiKey }]
         onSubmitted: (values) => {
             page.error = ""
             Backend.call("achievements.retroSignIn", { username: (values.username || "").trim(), password: values.password || "",

@@ -204,10 +204,14 @@ $('newFolder').onclick = async () => {
 };
 
 // ---- keys ----------------------------------------------------------------------
+// A saved key is never sent back here: its field shows a mask instead, and
+// left empty it keeps what is saved.
+function masked(id, saved) { $(id).placeholder = saved ? '•••••••• saved' : ''; }
 function badges(s) {
   for (const [id, on] of [['sgdbState', s.sgdb], ['igdbState', s.igdb]]) {
     $(id).textContent = on ? 'set' : 'not set'; $(id).className = 'badge' + (on ? ' ok' : '');
   }
+  masked('sgdbKey', s.sgdb); masked('igdbClientId', s.igdb); masked('igdbClientSecret', s.igdb);
 }
 async function loadKeys() {
   try { badges(await call('GET', '/api/keys')); } catch (e) {}
@@ -217,6 +221,7 @@ function raBadge(s) {
   $('raState').textContent = s.signedIn ? 'signed in as ' + s.username : s.username ? s.username + ': no API key' : 'not signed in';
   $('raState').className = 'badge' + (s.signedIn ? ' ok' : '');
   if (s.username && !$('raUser').value) $('raUser').value = s.username;
+  masked('raKey', s.apiKey); $('raPass').placeholder = s.emulators ? '•••••••• signed in' : '';
 }
 $('saveRetro').onclick = async () => {
   const body = { username: $('raUser').value.trim(), password: $('raPass').value, apiKey: $('raKey').value.trim() };

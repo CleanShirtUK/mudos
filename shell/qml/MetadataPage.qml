@@ -79,9 +79,9 @@ SubPage {
         requireAll: false
         message: page.error || "Enter what you have; a field left empty keeps the key already set."
         error: !!page.error
-        fields: [{ id: "sgdbKey", label: "SteamGridDB API key", kind: "secret" },
-                 { id: "igdbClientId", label: "IGDB client id" },
-                 { id: "igdbClientSecret", label: "IGDB client secret", kind: "secret" }]
+        fields: [{ id: "sgdbKey", label: "SteamGridDB API key", kind: "secret", saved: !!page.status.sgdb },
+                 { id: "igdbClientId", label: "IGDB client id", saved: !!page.status.igdb },
+                 { id: "igdbClientSecret", label: "IGDB client secret", kind: "secret", saved: !!page.status.igdb }]
         onSubmitted: (values) => {
             const params = {}
             for (const k in values) if ((values[k] || "").trim()) params[k] = values[k].trim()

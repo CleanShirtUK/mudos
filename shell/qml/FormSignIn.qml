@@ -5,7 +5,10 @@ import Mudos
 // with the on-screen keyboard. A on a field edits it; "Sign in" submits.
 FocusScope {
     id: root
-    property var fields: []          // [{id, label, kind ("secret" shows only its end), value}]
+    // [{id, label, kind ("secret" shows only its end), value, saved, savedText}]. `saved`:
+    // the console already has one (never sent here); shown masked, and kept
+    // unless a new one is typed.
+    property var fields: []
     property string submitText: "Sign in"
     property bool requireAll: true   // false: any one field is enough
     property string message: ""
@@ -58,7 +61,7 @@ FocusScope {
             focus: true
             items: root.fields.map((f, i) => ({
                 text: f.label,
-                detail: !root.values[f.id] ? "Not set"
+                detail: !root.values[f.id] ? (f.saved ? "••••••••  " + (f.savedText || "Saved") : "Not set")
                         : f.kind === "secret" ? "•••• " + root.values[f.id].slice(-4) : root.values[f.id],
                 action: () => root.edit(i)
             })).concat([{
