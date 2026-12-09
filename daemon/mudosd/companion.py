@@ -113,19 +113,23 @@ class Companion:
         return self.rpc_status()
 
     def request_file(self, *, key: str, title: str, ask: str, note: str, extensions: list[str],
-                     accept: Callable[[Path], str]) -> dict:
+                     accept: Callable[[Path], str], folder: bool = False) -> dict:
         """A one-time link that asks for one file, for a QR code: no pairing,
         and good for nothing else. ``accept(path)`` (run in a thread) takes the
         file and returns what it was taken as, or raises ValueError saying why
         not, which the phone shows so the player can send another. The link
         works until a file is taken or REQUEST_TTL passes; asking again for
-        the same key gives the same link. {url, expires}."""
+        the same key gives the same link. {url, expires}.
+
+        ``folder``: a game folder (an extracted disc or dump) may be sent
+        instead, chosen whole in the browser: its files arrive one by one
+        with their paths, and ``accept`` gets the folder once all are in."""
         now = time.monotonic()
         self._requests = {t: r for t, r in self._requests.items() if r["until"] > now}
         token = next((t for t, r in self._requests.items() if r["key"] == key), "") or secrets.token_urlsafe(12)
         self._requests[token] = {"key": key, "title": title, "ask": ask, "note": note,
                                  "extensions": [e.lower().lstrip(".") for e in extensions],
-                                 "accept": accept, "until": now + REQUEST_TTL}
+                                 "accept": accept, "until": now + REQUEST_TTL, "folder": folder}
         return {"url": f"http://{_lan_address()}:{self.port}/send/{token}", "expires": int(REQUEST_TTL)}
 
     def _request(self, token: str) -> dict | None:
@@ -140,7 +144,7 @@ class Companion:
         if not req:
             await _respond(writer, 404, "text/html; charset=utf-8", PAGE_REQUEST_GONE.encode())
             return
-        data = json.dumps({"title": req["title"], "ask": req["ask"], "note": req["note"],
+        data = json.dumps({"title": req["title"], "ask": req["ask"], "note": req["note"], "folder": req["folder"],
                            "accept": ",".join("." + e for e in req["extensions"])}).replace("<", "\\u003c")
         await _respond(writer, 200, "text/html; charset=utf-8", PAGE_SEND.replace("__DATA__", data).encode())
 
@@ -149,21 +153,47 @@ class Companion:
         if not req:
             await _respond(writer, 404, "application/json", json.dumps({"message": "This link has expired. Ask the console for a new one."}).encode())
             return
-        name = safe_filename(urllib.parse.unquote((query.get("name") or [""])[0])) or "file"
-        folder = self.ctx.paths.games / ".incoming" / token
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
-        try:
-            path = await self._receive(folder, name, headers, reader, writer)
-            if path is None:
+        arg = lambda name: urllib.parse.unquote((query.get(name) or [""])[0])  # noqa: E731
+        incoming = self.ctx.paths.games / ".incoming" / token
+        if req["folder"] and (arg("path") or arg("done")):
+            # A folder, file by file: each kept under its path until "done".
+            req["until"] = time.monotonic() + REQUEST_TTL       # still sending: the link stays good
+            if not arg("done"):
+                if arg("first"):
+                    shutil.rmtree(incoming, ignore_errors=True)
+                rel = _safe_relpath(arg("path"))
+                if not rel:
+                    await _respond(writer, 400, "application/json", json.dumps({"message": "A file had a name that cannot be used."}).encode())
+                    return
+                (incoming / "folder" / rel).parent.mkdir(parents=True, exist_ok=True)
+                if await self._receive((incoming / "folder" / rel).parent, (incoming / "folder" / rel).name,
+                                       headers, reader, writer) is not None:
+                    await _json(writer, {"ok": True})
                 return
+            path = incoming / "folder"
+            if not path.is_dir():
+                await _respond(writer, 409, "application/json", json.dumps({"message": "Nothing arrived. Choose the folder again."}).encode())
+                return
+            # The folder under its own name, as chosen.
+            top = [p for p in path.iterdir()]
+            path = top[0] if len(top) == 1 and top[0].is_dir() else path
+        else:
+            name = safe_filename(arg("name")) or "file"
+            shutil.rmtree(incoming, ignore_errors=True)
+            incoming.mkdir(parents=True)
+            path = None
+        try:
+            if path is None:
+                path = await self._receive(incoming, name, headers, reader, writer)
+                if path is None:
+                    return
             try:
                 taken = await asyncio.to_thread(req["accept"], path)
             except ValueError as err:
                 await _respond(writer, 409, "application/json", json.dumps({"message": str(err)}).encode())
                 return
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(incoming, ignore_errors=True)
         self._requests.pop(token, None)
         log.info("companion: %s received for %s", taken, req["key"])
         self.ctx.rpc.notify("companion.fulfilled", {"key": req["key"], "name": taken})
@@ -246,7 +276,7 @@ class Companion:
             token = path[len("/send/"):]
             if method == "GET":
                 await self._send_page(token, writer)
-            elif method == "PUT":
+            elif method == "PUT" or (method == "POST" and (query.get("done") or [""])[0]):
                 await self._send_file(token, query, headers, reader, writer)
             else:
                 await _respond(writer, 404, "text/plain", b"Not found")
@@ -525,6 +555,16 @@ def _lan_address() -> str:
             return socket.gethostname()
 
 
+def _safe_relpath(raw: str) -> str:
+    """A file's path inside a folder being sent, each part a safe name; ""
+    for one that is not (empty, "..", absolute)."""
+    parts = [p for p in raw.replace("\\", "/").split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return ""
+    safe = [safe_filename(p) for p in parts]
+    return "/".join(safe) if all(safe) else ""
+
+
 def _page() -> bytes:
     try:
         return (WEB / "companion.html").read_bytes()
@@ -600,28 +640,51 @@ PAGE_REQUEST_GONE = f"""<!doctype html><title>Mudos</title>{_STYLE}
 PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
 <h1 id="title"></h1><p id="ask" style="color:#eef0f5"></p><p id="note"></p>
 <label class="drop" id="drop">Choose the file<input id="file" type="file" hidden></label>
+<label class="drop" id="dropdir" hidden>Or choose the folder<input id="dir" type="file" webkitdirectory hidden></label>
 <p id="name"></p><div class="bar" id="bar" hidden><i id="fill" style="width:0"></i></div>
 <p id="result"></p>
 <script>
 const d = __DATA__;
 for (const k of ["title", "ask", "note"]) document.getElementById(k).textContent = d[k];
-const file = document.getElementById("file"), result = document.getElementById("result");
-if (d.accept) file.accept = d.accept + ",.zip";
-file.onchange = () => {{
+const file = document.getElementById("file"), dir = document.getElementById("dir"), result = document.getElementById("result");
+const bar = document.getElementById("bar"), fill = document.getElementById("fill"), name = document.getElementById("name");
+if (d.accept && !d.folder) file.accept = d.accept + ",.zip";
+if (d.folder) {{ document.getElementById("drop").firstChild.textContent = "Choose a file (an image, or a zip of the folder)";
+                 document.getElementById("dropdir").hidden = !("webkitdirectory" in dir) }}
+function put(url, body, onprogress) {{
+  return new Promise(resolve => {{
+    const x = new XMLHttpRequest();
+    x.open(body === null ? "POST" : "PUT", url);
+    if (onprogress) x.upload.onprogress = onprogress;
+    x.onload = () => {{ let m = ""; try {{ m = JSON.parse(x.responseText).message || "" }} catch (e) {{ m = x.responseText }}
+                       resolve({{ ok: x.status < 300, message: m }}) }};
+    x.onerror = () => resolve({{ ok: false, message: "The upload stopped." }});
+    x.send(body);
+  }});
+}}
+function done(r) {{
+  if (r.ok) {{ result.className = "ok"; result.textContent = r.message;
+              document.getElementById("drop").hidden = document.getElementById("dropdir").hidden = true }}
+  else {{ result.className = "err"; result.textContent = r.message + " Choose again to try again."; fill.style.width = "0" }}
+}}
+file.onchange = async () => {{
   const f = file.files[0]; if (!f) return;
-  document.getElementById("name").textContent = f.name;
-  result.textContent = ""; result.className = "";
-  const bar = document.getElementById("bar"), fill = document.getElementById("fill");
-  bar.hidden = false;
-  const x = new XMLHttpRequest();
-  x.open("PUT", location.pathname + "?name=" + encodeURIComponent(f.name));
-  x.upload.onprogress = e => fill.style.width = (e.loaded / e.total * 100) + "%";
-  x.onload = () => {{
-    let m = ""; try {{ m = JSON.parse(x.responseText).message }} catch (e) {{ m = x.responseText }}
-    if (x.status < 300) {{ result.className = "ok"; result.textContent = m; document.getElementById("drop").hidden = true }}
-    else {{ result.className = "err"; result.textContent = m + " Choose another file to try again."; fill.style.width = "0" }}
-  }};
-  x.onerror = () => {{ result.className = "err"; result.textContent = "The upload stopped. Try again." }};
-  x.send(f);
+  name.textContent = f.name; result.textContent = ""; result.className = ""; bar.hidden = false;
+  done(await put(location.pathname + "?name=" + encodeURIComponent(f.name), f,
+                 e => fill.style.width = (e.loaded / e.total * 100) + "%"));
+}};
+dir.onchange = async () => {{
+  const files = [...dir.files]; if (!files.length) return;
+  const total = files.reduce((n, f) => n + f.size, 0); let sent = 0;
+  result.textContent = ""; result.className = ""; bar.hidden = false;
+  for (const [i, f] of files.entries()) {{
+    name.textContent = (i + 1) + " of " + files.length + ": " + f.webkitRelativePath;
+    const r = await put(location.pathname + "?path=" + encodeURIComponent(f.webkitRelativePath) + (i ? "" : "&first=1"), f,
+                        e => fill.style.width = ((sent + e.loaded) / total * 100) + "%");
+    if (!r.ok) {{ done(r); return }}
+    sent += f.size;
+  }}
+  name.textContent = "Checking it on the console…";
+  done(await put(location.pathname + "?done=1", null));
 }};
 </script>"""

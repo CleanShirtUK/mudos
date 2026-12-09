@@ -43,7 +43,7 @@ SubPage {
                 return
             }
             page.info = r
-            if (page.missing.length && !page.request) page.askPhone()
+            if (page.missing.length && !page.request && !r.noBuild) page.askPhone()
         })
     }
     function askPhone() {
@@ -81,15 +81,25 @@ SubPage {
                   unowned: "Not in your Steam, GOG or Epic library" })[n.state] || ""
     }
 
-    aside: page.info === null ? null : page.missing.length ? {
-        title: "Send your copy",
-        about: "Scan with your phone's camera and choose the file. Zipped is fine. "
-               + "The console checks it is a copy this port takes before it is used.",
+    readonly property bool sendsFolder: (info || {}).how === "send"
+    aside: page.info === null ? null : page.info.noBuild ? {
+        title: "Not for this console yet",
+        about: page.info.noBuild,
+        facts: [{ label: "Original", value: (page.port.consoles || []).join(", ") }]
+    } : page.missing.length ? {
+        title: page.sendsFolder ? "Send the game's files" : "Send your copy",
+        about: page.sendsFolder
+               ? "Scan with your phone, or open the link on a computer on the same network: dumps are large. "
+                 + "Choose the game's folder, its image, or a zip. The console checks it before it is used."
+               : "Scan with your phone's camera and choose the file. Zipped is fine. "
+                 + "The console checks it is a copy this port takes before it is used.",
         facts: page.missing.map(n => ({ label: "Needs", value: n.label }))
                .concat(page.missing[0].versions.length ? [{ label: "Versions", value: page.missing[0].versions.join(", ") }] : [])
                .concat([{ label: "Or", value: page.info.rommSignedIn ? "Add it to your RomM server" : "Sign in to RomM" }]),
         qr: page.request ? page.request.url : "",
-        qrCaption: page.request ? "The link works for 30 minutes, for this file only." : ""
+        qrCaption: !page.request ? ""
+                   : page.sendsFolder ? "On a computer, open " + page.request.url + ". It works for 30 minutes, for this game only."
+                   : "The link works for 30 minutes, for this file only."
     } : {
         title: page.port.project || page.title,
         about: page.info.description,
@@ -138,11 +148,15 @@ SubPage {
             } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
                 list.push({ text: "Not in your libraries", subtitle: "It plays " + page.needs.map(n => n.label).join(" or ")
                                   + " from Steam, GOG or Epic", action: () => {} })
+            } else if (page.info.noBuild) {
+                list.push({ text: "No Linux build yet", subtitle: page.info.noBuild, action: () => {} })
             } else if (page.missing.length) {
-                list.push({ text: "Send it from your phone", subtitle: "Scan the code beside this list",
+                list.push({ text: page.sendsFolder ? "Send it from a phone or computer" : "Send it from your phone",
+                            subtitle: "Scan the code beside this list, or open its link",
                             action: () => page.askPhone() })
-                list.push({ text: "Check again", subtitle: "After adding it to RomM",
-                            action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
+                if (!page.sendsFolder)
+                    list.push({ text: "Check again", subtitle: "After adding it to RomM",
+                                action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
             } else
                 list.push({ text: "Install", subtitle: page.pc ? "The port, and each game you own from its store if it is not installed"
                                                       : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"

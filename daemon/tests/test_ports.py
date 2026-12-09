@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import io  # noqa: E402
 import tarfile  # noqa: E402
 
-from mudosd.providers.ports import (_as_wanted, _data_dir, _overlay, _unpack, check_dump,  # noqa: E402
+from mudosd.providers.ports import (_as_wanted, _data_dir, _holding, _main_file, _overlay, _unpack, check_dump,  # noqa: E402
                                     find_executable, how, pick_asset, pick_dump, pick_env,
                                     recomp_ids, suitable, wants)
 
@@ -130,7 +130,7 @@ class KindsTest(unittest.TestCase):
     def test_discs_and_pc_data_need_more(self):
         self.assertEqual(how(entry(launcher={}, consoles=["ps2"])), "pick")
         self.assertIn("cue", wants(entry(launcher={}, consoles=["ps1"]))[0]["extensions"])
-        self.assertIsNone(how(entry(launcher={}, consoles=["x360"])))
+        self.assertEqual(how(entry(launcher={}, consoles=["x360"])), "send")
         self.assertIsNone(how(entry(launcher={}, consoles=["pc"])))
         self.assertEqual(how(entry(consoles=["pc"]), {"x": {}}), "pc")
         self.assertEqual(how(entry()), "auto")
@@ -155,6 +155,36 @@ class KindsTest(unittest.TestCase):
 
     def test_pick_env(self):
         self.assertEqual(pick_env(""), {})
+
+
+class SentTest(unittest.TestCase):
+    def test_kinds(self):
+        folder = {"id": "assets", "kind": "folder", "destination": "assets", "label": "CoD2 dump",
+                  "contains": ["default.xbe", "media"]}
+        self.assertEqual(how(entry(consoles=["og xbox"], launcher={"setupFiles": [folder]})), "send")
+        no_place = {**folder, "destination": ""}
+        self.assertIsNone(how(entry(consoles=["og xbox"], launcher={"setupFiles": [no_place]})))
+        [game] = wants(entry(consoles=["switch"], launcher={}))
+        self.assertEqual((game["kind"], game["extensions"][0]), ("any", "nsp"))
+
+    def test_finds_the_dump_and_its_main_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sent = Path(tmp) / "upload"
+            dump = sent / "CoD2BRO"
+            (dump / "media").mkdir(parents=True)
+            (dump / "Default.xbe").write_bytes(b"x")
+            self.assertEqual(_holding(sent, ["default.xbe", "media"]), dump)
+            self.assertIsNone(_holding(sent, ["eboot.bin"]))
+            self.assertEqual(_main_file(sent, {"extensions": ["iso"]}), dump / "Default.xbe")
+            (Path(tmp) / "img").mkdir()
+            (Path(tmp) / "img" / "game.iso").write_bytes(b"x" * 10)
+            self.assertEqual(_main_file(Path(tmp) / "img", {"extensions": ["iso"]}).name, "game.iso")
+
+    def test_upload_paths(self):
+        from mudosd.companion import _safe_relpath
+        self.assertEqual(_safe_relpath("Game/media/a.bin"), "Game/media/a.bin")
+        self.assertEqual(_safe_relpath("../etc/passwd"), "")
+        self.assertEqual(_safe_relpath("/abs/x"), "abs/x")
 
 
 class PcGameTest(unittest.TestCase):

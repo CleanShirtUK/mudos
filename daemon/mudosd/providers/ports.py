@@ -91,6 +91,16 @@ DISCS = {
     "gcn": ["iso", "gcm", "rvz", "ciso"], "wii": ["iso", "wbfs", "rvz"], "dreamcast": ["gdi", "cdi", "chd"],
     "saturn": ["cue", "chd"], "segacd": ["cue", "chd"],
 }
+# Consoles whose games the player sends themselves (never RomM's): a dump is
+# a folder or a large image, from a computer as often as a phone. The kinds
+# of file that are the game, best first, for a port that asks for it.
+SENT = {
+    "x360": ["iso", "xex", "god"], "og xbox": ["iso", "xbe"], "switch": ["nsp", "xci", "nca"],
+    "switch2": ["nsp", "xci"], "ps3": ["iso", "pkg", "bin"], "ps4": ["pkg", "bin"], "ps5": ["pkg", "bin"],
+    "xone": ["xvc"], "xsx": ["xvc"], "wiiu": ["wux", "wud", "rpx"], "vita": ["vpk"], "3ds": ["3ds", "cci", "cia"],
+}
+# A dump's main file by name, when it has one (default.xex, EBOOT.BIN...).
+_MAIN_NAMES = ("default.xex", "default.xbe", "eboot.bin", "main")
 # Where the file-dialog stand-ins are installed (install.sh).
 PICK_DIR = Path(os.environ.get("MUDOS_PICK_DIR") or "/usr/lib/mudos/pick")
 # The id an N64Recomp game is registered under, e.g. "mm.n64.us.1.0": its
@@ -125,6 +135,7 @@ class PortsProvider(Provider):
         self._fetched = 0.0
         self._loading: asyncio.Task | None = None
         self.adapters = load_port_adapters()
+        self._builds: dict[tuple, str] = {}
 
     async def available(self) -> tuple[bool, str]:
         return True, ""
@@ -229,7 +240,10 @@ class PortsProvider(Provider):
     def held_for(self, entry: dict, setup: dict) -> Path | None:
         """The copy the player sent for this file, if any: its main file (a
         disc's .cue, whose tracks sit beside it)."""
-        files = sorted(p for p in (self._held / entry["slug"] / setup["id"]).glob("*") if p.is_file())
+        where = self._held / entry["slug"] / setup["id"]
+        if setup.get("kind") in ("folder", "any") and where.is_dir() and (where / ".folder").exists():
+            return where / "folder"                  # a folder that was sent
+        files = sorted(p for p in where.glob("*") if p.is_file() and not p.name.startswith("."))
         return next((p for p in files if p.suffix.lower() in DISC_SHEETS), files[0] if files else None)
 
     def romm_match(self, entry: dict, setup: dict, index: list[dict]) -> dict | None:
@@ -237,6 +251,8 @@ class PortsProvider(Provider):
         sha1 or CRC32; only when the port publishes neither (sha256 only, or
         any copy), the game by title on the same system, checked once it is
         downloaded."""
+        if setup.get("kind") in ("folder", "any"):
+            return None                              # the player sends these
         sha1s = {d["value"].lower() for d in setup.get("accepted") or [] if d.get("algo") == "sha1"}
         crcs = {c["value"].lower().zfill(8) for c in setup.get("crc32") or []}
         for rom in index:
@@ -327,13 +343,17 @@ class PortsProvider(Provider):
         romm = self._romm()
         index = romm.rom_index() if romm else []
         installed = self._installed()
-        ready, waiting = [], []
+        ready, waiting, sent = [], [], []
         for entry in entries:
             needs = self.rom_state(entry, index)
             card = self._card(entry, needs, installed)
             rom = card["port"]["rom"]
-            if rom != "unowned":
-                (waiting if rom == "missing" else ready).append(card)
+            if rom == "unowned":
+                continue
+            if rom != "missing":
+                ready.append(card)
+            else:
+                (sent if self._how(entry) == "send" else waiting).append(card)
         sections = []
         if ready:
             sections.append({"id": "ports-ready", "title": "PC ports & recompilations: your game is ready",
@@ -341,6 +361,9 @@ class PortsProvider(Provider):
         if waiting:
             sections.append({"id": "ports-needed", "title": "PC ports & recompilations: send your copy of the game",
                              "items": waiting})
+        if sent:
+            sections.append({"id": "ports-sent", "title": "PC ports of newer consoles: send your game's files",
+                             "items": sent})
         return sections
 
     async def search(self, query: str) -> list[dict]:
@@ -351,6 +374,20 @@ class PortsProvider(Provider):
         installed = self._installed()
         return [self._card(e, self.rom_state(e), installed) for e in sorted(hits, key=_liked)]
 
+    async def _linux_build(self, entry: dict) -> str:
+        """"" when the port has a Linux build this console can run, else why
+        not (checked once per release)."""
+        key = (entry["slug"], (entry.get("verified") or {}).get("version"))
+        if key not in self._builds:
+            try:
+                release = await asyncio.to_thread(self._release, entry)
+                settings = release.get("installationOverride") or entry["launcher"]
+                ok = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
+                self._builds[key] = "" if ok else "Its release has no build for Linux on this kind of processor yet."
+            except ProviderError:
+                return ""                    # unknown: Install says, if so
+        return self._builds[key]
+
     async def detail(self, slug: str) -> dict:
         entry = await self.entry(slug)
         needs = self.rom_state(entry)
@@ -358,7 +395,8 @@ class PortsProvider(Provider):
         verified = entry.get("verified") or {}
         return {**card, "description": entry.get("description") or "", "needs": needs,
                 "gameId": self._game_ids(entry)[0], "gameIds": self._game_ids(entry),
-                "how": self._how(entry) or "", "baseGameId": self._base(entry), "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
+                "how": self._how(entry) or "", "baseGameId": self._base(entry),
+                "noBuild": await self._linux_build(entry), "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
                 "developer": (entry.get("developer") or {}).get("name") or "",
                 "liked": entry.get("recommended") or 0,
                 "reports": (entry.get("recommended") or 0) + (entry.get("reportIssues") or 0) + (entry.get("reportBroken") or 0),
@@ -405,6 +443,14 @@ class PortsProvider(Provider):
         waiting = [s for s in wants(entry) if not self.held_for(entry, s)]
         if not waiting:
             raise ValueError("This port has everything it needs.")
+        if any(s.get("kind") in ("folder", "any") for s in waiting):
+            if taken := self._accept_folder(entry, waiting, path):
+                return taken
+            waiting = [s for s in waiting if s.get("kind") not in ("folder", "any")]
+            if not waiting:
+                raise ValueError(_folder_why(entry, path))
+        if path.is_dir():
+            raise ValueError("Send a file for this one, not a folder.")
         files = [path]
         if path.suffix.lower() == ".zip" and not all(_takes_zip(s) for s in waiting):
             folder = path.with_name(path.name + ".d")
@@ -486,6 +532,44 @@ class PortsProvider(Provider):
         romm = self._romm()
         rom = self.romm_match(entry, setups[0], romm.rom_index()) if romm else None
         return f"romm:{rom['id']}" if rom else ""
+
+    def _accept_folder(self, entry: dict, waiting: list[dict], path: Path) -> str:
+        """A game folder (sent whole, or zipped) or, for a port that asks for
+        the game itself, an image: kept for the setup it is, moved (dumps
+        are large). "" when it is none of them."""
+        sent = path
+        if path.is_file() and path.suffix.lower() == ".zip":
+            sent = path.with_name(path.name + ".d")
+            try:
+                with zipfile.ZipFile(path) as zf:
+                    for member in zf.infolist():
+                        _inside(sent, member.filename)
+                    zf.extractall(sent)
+            except zipfile.BadZipFile:
+                raise ValueError("That zip could not be opened.") from None
+        for setup in waiting:
+            kind = setup.get("kind")
+            if kind == "folder":
+                if not sent.is_dir() or not (found := _holding(sent, setup.get("contains") or [])):
+                    continue
+            elif kind == "any":
+                found = sent
+                if sent.is_file() and not _right_kind(setup, sent.name, loose=True):
+                    continue
+            else:
+                continue
+            dest = self._held / entry["slug"] / setup["id"]
+            shutil.rmtree(dest, ignore_errors=True)
+            dest.mkdir(parents=True)
+            if found.is_dir():
+                shutil.move(str(found), dest / "folder")
+                (dest / ".folder").touch()
+            else:
+                shutil.move(str(found), dest / found.name)
+                self._file_as_game(entry, dest, found.name)
+            self.ctx.rpc.notify("ports.changed", {"slug": entry["slug"]})
+            return setup.get("label") or "the game"
+        return ""
 
     # ---- for the shell ------------------------------------------------------------------
     async def rpc_detail(self, slug: str) -> dict:
@@ -593,9 +677,21 @@ class PortsProvider(Provider):
         if not missing:
             raise ProviderError("It has everything it needs.")
         need = missing[0]
+        setup = next((s for s in wants(entry) if s["id"] == need["id"]), {})
         what = (" (" + ", ".join(need["versions"]) + ")") if need["versions"] else ""
+        title = f"{entry['name']}: {entry.get('projectName') or ''}".rstrip(": ")
+        if setup.get("kind") in ("folder", "any"):
+            holds = ", ".join(setup.get("contains") or [])
+            exts = ", ".join("." + e for e in setup.get("extensions") or [])
+            return self.ctx.companion.request_file(
+                key="port:" + slug, title=title, folder=True, extensions=[],
+                ask=(f"Send {need['label']}: the game's folder" + (f" (it holds {holds})" if holds else "")
+                     + (f", or its image ({exts})" if setup.get("kind") == "any" and exts else "") + ", or a zip of it."),
+                note="Dumps are large: open this link on a computer on the same network to send it from there. "
+                     "The console keeps it for this port, and checks it before it is used.",
+                accept=lambda path: self.accept_sent(slug, path))
         return self.ctx.companion.request_file(
-            key="port:" + slug, title=f"{entry['name']}: {entry.get('projectName') or ''}".rstrip(": "),
+            key="port:" + slug, title=title,
             ask=f"Send your copy of {need['label']}{what}.",
             note=need["prompt"] or "The console checks it is a copy this port takes before using it.",
             extensions=need["extensions"], accept=lambda path: self.accept_sent(slug, path))
@@ -794,8 +890,8 @@ class PortsProvider(Provider):
         display = f":{_free_display()}"
         xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
                                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        pick = next((i["path"] for i in launch if i.get("pick")), "")
-        env = {**os.environ, **pick_env(pick), "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
+        pick = next((i for i in launch if i.get("pick")), {})
+        env = {**os.environ, **pick_env(pick.get("path", ""), pick.get("folder", "")), "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
                "SDL_AUDIODRIVER": "dummy"}
         env.pop("WAYLAND_DISPLAY", None)
         proc = None
@@ -849,6 +945,11 @@ class PortsProvider(Provider):
         shutil.rmtree(temp, ignore_errors=True)
         try:
             held = self.held_for(entry, setup)
+            if setup.get("kind") in ("folder", "any"):
+                if held is None:
+                    raise ProviderError(f"Needs {setup.get('label') or 'the game'}: send it from your phone or a "
+                                        "computer (the Store shows a link).")
+                return await asyncio.to_thread(self._place_sent, entry, setup, held, folder)
             base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             if held is not None:
                 files, source = [p for p in held.parent.iterdir() if p.is_file()], "The copy you sent"
@@ -883,6 +984,28 @@ class PortsProvider(Provider):
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "pick": bool(setup.get("pick")) or not deliverable(setup)}
+
+    def _place_sent(self, entry: dict, setup: dict, held: Path, folder: Path) -> dict:
+        """What the player sent, where the port wants it: linked (dumps are
+        large, and the copy kept for reinstalls stays). How it is told."""
+        if setup.get("destination"):
+            target = _root(setup, folder) / setup["destination"]
+        else:
+            target = folder / ".mudos-roms" / setup["id"] / held.name
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if held.is_dir():
+            _link_tree(held, target)
+        else:
+            _link_or_copy(held, target)
+        main = _main_file(target, setup) if target.is_dir() else target
+        return {"path": str(main), "folder": str(target if target.is_dir() else target.parent),
+                "flag": setup.get("flag") or "", "env": setup.get("env") or "",
+                "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                "pick": bool(setup.get("pick")) or not (deliverable(setup) or _folder_deliverable(setup))}
 
     async def uninstall(self, game: dict) -> None:
         """Removes the port's folder (a port on PC games: once none of its
@@ -921,8 +1044,8 @@ class PortsProvider(Provider):
             if Path(played["cwd"]) != Path(played.get("data") or played["cwd"]):   # an overlay: the port's own copy
                 exe = Path(played["cwd"]) / state["exe"]
             return LaunchSpec([str(exe), *played["args"]], {}, cwd=played["cwd"])
-        pick = next((i["path"] for i in state.get("launch") or [] if i.get("pick")), "")
-        argv, env = [str(exe)], pick_env(pick)
+        pick = next((i for i in state.get("launch") or [] if i.get("pick")), {})
+        argv, env = [str(exe)], pick_env(pick.get("path", ""), pick.get("folder", ""))
         for item in state.get("launch") or []:
             if item.get("positional"):
                 argv.insert(1, item["path"])
@@ -963,6 +1086,15 @@ def how(entry: dict, adapters: dict | None = None) -> str | None:
     if not consoles or consoles & NOT_CONSOLES:
         return None
     files = needed(entry)
+    if consoles <= set(SENT):
+        # Sent by the player: folders the catalogue says where to put, files
+        # it puts, and at most one it asks for itself; or, with no setup at
+        # all, whatever the player sends, given when the port asks.
+        if not files:
+            return "send"
+        loose = [s for s in files if not (deliverable(s) or _folder_deliverable(s))]
+        return "send" if len(loose) <= 1 and all(_askable(s) or s.get("kind") == "folder" for s in loose) \
+            and not any(s.get("kind") == "folder" and not _folder_deliverable(s) for s in loose) else None
     if files:
         loose = [s for s in files if not deliverable(s)]
         if not loose:
@@ -972,6 +1104,13 @@ def how(entry: dict, adapters: dict | None = None) -> str | None:
         one = loose[0]
         return "pick" if len(loose) == 1 and _askable(one) else None
     return "pick" if len(consoles) == 1 and consoles <= set(CARTRIDGES) | set(DISCS) else None
+
+
+def _folder_deliverable(setup: dict) -> bool:
+    """A folder the catalogue says where to put (or how to name to the port)."""
+    return (setup.get("kind") == "folder"
+            and bool(setup.get("destination") or setup.get("flag") or setup.get("env") or setup.get("positional"))
+            and setup.get("root", "app") in ("app", "data", "config", "localData"))
 
 
 def _askable(setup: dict) -> bool:
@@ -988,7 +1127,14 @@ def wants(entry: dict, settings: dict | None = None) -> list[dict]:
     """The files the console finds for a port: those it says it needs, or
     for one that asks for the game itself, the game's ROM."""
     files = needed(entry, settings)
-    if files or how(entry) != "pick":
+    kind = how(entry)
+    if kind == "send" and not files:
+        console = entry["consoles"][0]
+        games = entry.get("games") or []
+        return [{"id": "game", "label": games[0]["title"] if games else entry["name"], "kind": "any",
+                 "extensions": SENT[console], "pick": True,
+                 "prompt": "The port asks for the game in its own menu; the console answers with what you sent."}]
+    if files or kind != "pick":
         return files
     console = entry["consoles"][0]
     games = entry.get("games") or []
@@ -1011,7 +1157,7 @@ def recomp_ids(exe: Path) -> list[str]:
     return sorted({m.decode() for m in _RECOMP_ID.findall(data)})
 
 
-def pick_env(path: str) -> dict[str, str]:
+def pick_env(path: str, folder: str = "") -> dict[str, str]:
     """What a port runs with so its own file dialogs are answered with the
     game (system/pick), never shown: GTK's through a preloaded library,
     zenity's and kdialog's by stand-ins first on PATH."""
@@ -1020,7 +1166,7 @@ def pick_env(path: str) -> dict[str, str]:
         return {}
     preload = " ".join(p for p in (str(lib), os.environ.get("LD_PRELOAD", "")) if p)
     return {"LD_PRELOAD": preload, "PATH": f"{PICK_DIR / 'bin'}:{os.environ.get('PATH', '/usr/bin')}",
-            "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": str(Path(path).parent)}
+            "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": folder or str(Path(path).parent)}
 
 
 def _overlay(data: Path, port: Path, dest: Path) -> Path:
@@ -1059,6 +1205,53 @@ def _overlay(data: Path, port: Path, dest: Path) -> Path:
     lay(data, dest, False)
     lay(port, dest, True)
     return dest
+
+
+def _holding(root: Path, contains: list[str], depth: int = 3) -> Path | None:
+    """The folder at or under ``root`` that holds everything a dump should
+    (any case); root itself when nothing is named."""
+    return _data_dir(root, contains, depth) if contains else root
+
+
+def _folder_why(entry: dict, path: Path) -> str:
+    wanted = [", ".join(s.get("contains") or []) for s in needed(entry) if s.get("kind") == "folder"]
+    if wanted and wanted[0]:
+        return f"That is not the game's folder: it should hold {wanted[0]}. Send the folder itself, or a zip of it."
+    return "That is not something this port takes."
+
+
+def _main_file(folder: Path, setup: dict) -> Path:
+    """In a sent folder, the file that is the game (default.xex, an image),
+    for a port that asks for a file; the folder itself if none stands out."""
+    files = [p for p in folder.rglob("*") if p.is_file() or p.is_symlink()]
+    for name in _MAIN_NAMES:
+        hit = sorted((p for p in files if p.name.lower() == name), key=lambda p: len(p.parts))
+        if hit:
+            return hit[0]
+    for ext in [e.lower() for e in setup.get("extensions") or []]:
+        hit = sorted((p for p in files if p.suffix.lower() == "." + ext), key=lambda p: -p.stat().st_size)
+        if hit:
+            return hit[0]
+    return folder
+
+
+def _link_or_copy(src: Path, dest: Path) -> None:
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+
+
+def _link_tree(src: Path, dest: Path) -> None:
+    """``src``'s files at ``dest``, hard-linked where the disk allows."""
+    for path in src.rglob("*"):
+        to = dest / path.relative_to(src)
+        if path.is_dir():
+            to.mkdir(parents=True, exist_ok=True)
+        elif path.is_file():
+            to.parent.mkdir(parents=True, exist_ok=True)
+            _link_or_copy(path, to)
+    dest.mkdir(parents=True, exist_ok=True)
 
 
 def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:

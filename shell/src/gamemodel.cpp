@@ -91,7 +91,7 @@ QVariantMap GameModel::installedCounts() const {
     QHash<QString, int> counts;
     for (const auto &g : m_games) {
         if (!g.value("installed").toBool() || g.value("hidden").toBool() || g.value("tool").toBool()
-            || g.value("provider").toString() == QLatin1String("ports")) continue;
+            || !g.value("playsFor").toString().isEmpty()) continue;
         ++counts[QStringLiteral("provider:") + g.value("provider").toString()];
         const QString platform = g.value("platform").toString();
         if (!platform.isEmpty()) ++counts[QStringLiteral("platform:") + platform];
@@ -261,9 +261,10 @@ bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre, bool ignoreGrou
     if (!m_provider.isEmpty() && g.value("provider").toString() != m_provider) return false;
     if (!m_platform.isEmpty() && g.value("platform").toString() != m_platform) return false;
     if (g.value("tool").toBool()) return false;   // e.g. Lossless Scaling: used by the console, not played
-    // PC ports and recompilations are never games of their own: each is a
-    // way to play the original game, on that game's page ("Play with").
-    if (g.value("provider").toString() == QLatin1String("ports")) return false;
+    // A PC port or recompilation is a way to play a game: under that game,
+    // on its page ("Play with"). Only a port whose game has no entry of its
+    // own (a newer console's, sent to it) stands for the game itself.
+    if (!g.value("playsFor").toString().isEmpty()) return false;
     if (g.value("hidden").toBool() != m_hiddenOnly) return false;
     const bool installed = g.value("installed").toBool();
     if (m_installedOnly && !installed) return false;
