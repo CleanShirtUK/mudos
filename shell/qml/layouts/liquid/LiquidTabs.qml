@@ -17,12 +17,18 @@ Item {
         tint: Qt.rgba(1, 1, 1, 0.07)
     }
     // The lens: each edge on its own spring, the one in front quicker.
-    readonly property Item target: { labels.count; row.width; return labels.itemAt(current) }
+    // The labels as the Repeater makes them: its itemAt() is still empty
+    // while they arrive, and tells no binding when they have.
+    property var made: []
+    readonly property Item target: made[current] || null
     property real leftEdge: target ? target.x + row.x - 26 : 0
     property real rightEdge: target ? target.x + row.x + target.width + 26 : 0
     readonly property bool movingRight: (target ? target.x : 0) > lens.x
-    Behavior on leftEdge { SpringAnimation { spring: bar.movingRight ? 2.2 : 4.5; damping: 0.22; epsilon: 0.2 } }
-    Behavior on rightEdge { SpringAnimation { spring: bar.movingRight ? 4.5 : 2.2; damping: 0.22; epsilon: 0.2 } }
+    // Only a move between spaces flows; at start the lens is simply there.
+    property bool settled: false
+    onCurrentChanged: settled = true
+    Behavior on leftEdge { enabled: bar.settled; SpringAnimation { spring: bar.movingRight ? 2.2 : 4.5; damping: 0.22; epsilon: 0.2 } }
+    Behavior on rightEdge { enabled: bar.settled; SpringAnimation { spring: bar.movingRight ? 4.5 : 2.2; damping: 0.22; epsilon: 0.2 } }
     LiquidGlass {
         id: lens
         x: bar.leftEdge
@@ -42,6 +48,8 @@ Item {
         Repeater {
             id: labels
             model: bar.tabs
+            onItemAdded: (index, item) => { const m = bar.made.slice(); m[index] = item; bar.made = m }
+            onItemRemoved: (index, item) => { const m = bar.made.slice(); m[index] = null; bar.made = m }
             Text {
                 required property string modelData
                 required property int index
