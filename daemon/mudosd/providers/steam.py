@@ -95,7 +95,11 @@ class SteamProvider(Provider):
         # Our library location.
         # Valve's native client, never the Windows one in Wine.
         wanted: dict[str, Any] = {"steam_library_path": str(self.library), "umu_enabled": False,
-                                  "steam_wine_policy": "Disabled"}
+                                  "steam_wine_policy": "Disabled",
+                                  # Online, as Steam's own client is: logged on as
+                                  # invisible, Steam sends no presence for friends,
+                                  # and Friends would show everyone offline.
+                                  "chat_presence": "online"}
         # Windows games use the same GE-Proton build as Epic and GOG, run
         # through Aurelia's own Proton pipeline (which provides the Steam API
         # emulation DRM checks need).
@@ -482,6 +486,12 @@ class SteamProvider(Provider):
             return
         if self.rejected():
             return   # a restarted daemon would log on again
+        if await self._daemon_has_display():
+            # Already started with the console's display (the user manager had
+            # it). Restarting anyway logs on twice in two seconds, after which
+            # Steam sends the new session no presence for friends.
+            log.info("%s already has the console's display", DAEMON_UNIT)
+            return
         try:
             await procutil.run(["systemctl", "--user", "try-restart", DAEMON_UNIT], timeout=30)
             log.info("restarted %s for the console's display", DAEMON_UNIT)
@@ -489,6 +499,18 @@ class SteamProvider(Provider):
             log.warning("could not restart %s: %s", DAEMON_UNIT, err)
             return
         asyncio.get_running_loop().create_task(self._refresh_when_ready())
+
+    async def _daemon_has_display(self) -> bool:
+        want = self.ctx.launcher.session_env.get("DISPLAY")
+        if not want:
+            return False
+        try:
+            pid = (await procutil.run(["systemctl", "--user", "show", DAEMON_UNIT, "-p", "MainPID", "--value"],
+                                      timeout=10)).strip()
+            env = Path(f"/proc/{int(pid)}/environ").read_bytes().split(b"\0") if pid and pid != "0" else []
+        except (procutil.CommandError, ValueError, OSError):
+            return False
+        return f"DISPLAY={want}".encode() in env
 
     async def _refresh_when_ready(self) -> None:
         """The library's first check ran against the old session: once the new

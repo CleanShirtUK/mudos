@@ -37,6 +37,10 @@ EPIC_FRIENDS = "https://friends-public-service-prod.ol.epicgames.com/friends/api
 EPIC_LAST_ONLINE = "https://presence-public-service-prod.ol.epicgames.com/presence/api/v1/_/{}/last-online"
 EPIC_ACCOUNTS = "https://account-public-service-prod.ol.epicgames.com/account/api/public/account?"
 GOG_FRIENDS = "https://chat.gog.com/users/{}/friends"
+# Public Steam data (no account): a game's name, a profile's picture.
+STEAM_APP = "https://store.steampowered.com/api/appdetails?appids={}&filters=basic"
+STEAM_PROFILE = "https://steamcommunity.com/profiles/{}/?xml=1"
+AVATAR_TTL = 24 * 3600
 RECENT = 15 * 60       # Epic: "last online" this recent counts as online
 STATES = ("ingame", "online", "away", "offline")
 # Steam persona states (EPersonaState): 0 offline, 1 online, 2 busy, 3 away,
@@ -80,6 +84,14 @@ def _get_json(url: str, token: str, scheme: str = "bearer") -> Any:
         return json.load(resp)
 
 
+def _get_public(url: str, as_json: bool = True) -> Any:
+    """A public page: no account, no cookies."""
+    req = urllib.request.Request(url, headers={"User-Agent": "mudos", "Accept-Language": "en"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        body = resp.read()
+    return json.loads(body) if as_json else body.decode(errors="replace")
+
+
 # ---- networks ------------------------------------------------------------------
 class Network:
     id = ""
@@ -120,6 +132,13 @@ class SteamNetwork(Network):
 
     def __init__(self, social: "Social") -> None:
         super().__init__(social)
+        self._app_names: dict[str, str] = {}
+        self._avatars_path = social.ctx.paths.data / "steam-avatars.json"
+        try:
+            self._avatars: dict[str, dict] = json.loads(self._avatars_path.read_text())
+        except (OSError, ValueError):
+            self._avatars = {}
+        self._avatar_task: asyncio.Task | None = None
         self._live: asyncio.subprocess.Process | None = None
         self._live_id = ""
         self._live_task: asyncio.Task | None = None
@@ -149,12 +168,47 @@ class SteamNetwork(Network):
                 app = ""
             if game or app:
                 state = "ingame"
+            if app and not game:
+                game = await self._app_name(app)
             out.append(friend("steam", fid, str(_pick(r, "persona_name", "name", "persona", "nickname")),
                               state=state, game=game, app_id=app,
-                              avatar=str(_pick(r, "avatar_url", "avatar_full", "avatar_medium", "avatar")),
+                              avatar=str(_pick(r, "avatar_url", "avatar_full", "avatar_medium", "avatar"))
+                              or self._avatars.get(fid, {}).get("url", ""),
                               last_seen=_time(_pick(r, "last_logoff", "last_seen", "last_online", default=0)),
                               can_chat=True, can_invite=True, joinable=bool(app)))
+        stale = [f["id"] for f in out if time.time() - self._avatars.get(f["id"], {}).get("at", 0) > AVATAR_TTL]
+        if stale and not (self._avatar_task and not self._avatar_task.done()):
+            self._avatar_task = asyncio.get_running_loop().create_task(self._fetch_avatars(stale))
         return out
+
+    async def _app_name(self, app: str) -> str:
+        """A game's name from Steam's public store data (Aurelia gives only its id)."""
+        if app not in self._app_names:
+            try:
+                data = await asyncio.to_thread(_get_public, STEAM_APP.format(app))
+                self._app_names[app] = str((((data or {}).get(app) or {}).get("data") or {}).get("name") or "")
+            except (urllib.error.URLError, OSError, ValueError):
+                return ""
+        return self._app_names[app]
+
+    async def _fetch_avatars(self, ids: list[str]) -> None:
+        """Profile pictures from public profiles, slowly, once a day each."""
+        import re
+        for fid in ids:
+            url = ""
+            try:
+                xml = await asyncio.to_thread(_get_public, STEAM_PROFILE.format(fid), False)
+                m = re.search(r"<avatarMedium><!\[CDATA\[(https://[^\]]+)\]\]>", xml or "")
+                url = m.group(1) if m else ""
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+            self._avatars[fid] = {"url": url, "at": time.time()}
+            await asyncio.sleep(1.5)
+        try:
+            self._avatars_path.write_text(json.dumps(self._avatars))
+        except OSError:
+            pass
+        self.social.changed()
 
     async def history(self, fid: str) -> list[dict]:
         rows = await self.provider()._json("chat", "history", fid, "-n", "50", timeout=60)

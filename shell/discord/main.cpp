@@ -121,7 +121,13 @@ void handle(const QJsonObject &req) {
     } else if (op == "history") {
         client->GetUserMessagesWithLimit(friendId, 50, [id](discordpp::ClientResult r,
                                                             std::vector<discordpp::MessageHandle> msgs) {
-            if (!r.Successful()) { fail(id, str(r.Error())); return; }
+            if (!r.Successful()) {
+                // No conversation yet (never messaged through Discord's social
+                // layer) is an empty history, not a failure.
+                if (str(r.Error()).contains("Unknown Channel")) { answer(id, QJsonArray()); return; }
+                fail(id, str(r.Error()));
+                return;
+            }
             QJsonArray out;
             for (const auto &m : msgs) out.append(messageJson(m));
             answer(id, out);
@@ -177,7 +183,11 @@ int main(int argc, char **argv) {
     client = std::make_shared<discordpp::Client>();
     client->SetApplicationId(appId);
     client->AddLogCallback([](std::string message, discordpp::LoggingSeverity) {
-        fprintf(stderr, "sdk: %s\n", message.c_str());
+        // Its attempts to reach a desktop Discord app (there is none) repeat
+        // every few seconds: not worth the journal.
+        if (message.find("rpc_manager") != std::string::npos) return;
+        while (!message.empty() && (message.back() == '\n' || message.back() == '\r')) message.pop_back();
+        if (!message.empty()) fprintf(stderr, "sdk: %s\n", message.c_str());
     }, discordpp::LoggingSeverity::Warning);
 
     friendsDebounce = new QTimer(&app);
