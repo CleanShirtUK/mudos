@@ -9,8 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd.providers.ports import (_as_wanted, check_dump, find_executable,  # noqa: E402
-                                    pick_asset, pick_dump, suitable)
+import io  # noqa: E402
+import tarfile  # noqa: E402
+
+from mudosd.providers.ports import (_as_wanted, _data_dir, _unpack, check_dump,  # noqa: E402
+                                    find_executable, how, pick_asset, pick_dump, pick_env,
+                                    recomp_ids, suitable, wants)
 
 ROM = bytes(range(256)) * 64     # 16 KiB, big-endian ("z64")
 ROM = bytes.fromhex("80371240") + ROM[4:]
@@ -112,6 +116,67 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(find_executable(root, {"preferredExecutables": {"linux": ["soh.appimage"]}}).name,
                              "soh.appimage")
             self.assertEqual(find_executable(root, {}).name, "soh.appimage")
+
+
+class KindsTest(unittest.TestCase):
+    def test_asks_in_the_game(self):
+        e = entry(launcher={})
+        self.assertEqual(how(e), "pick")
+        [rom] = wants(e)
+        self.assertTrue(rom["pick"])
+        self.assertIn("z64", rom["extensions"])
+        self.assertEqual(rom["label"], "Banjo-Kazooie")
+
+    def test_discs_and_pc_data_need_more(self):
+        self.assertIsNone(how(entry(launcher={}, consoles=["ps2"])))
+        self.assertIsNone(how(entry(launcher={}, consoles=["pc"])))
+        self.assertEqual(how(entry(consoles=["pc"]), {"x": {}}), "pc")
+        self.assertEqual(how(entry()), "auto")
+
+    def test_n64recomp_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Zelda64Recompiled"
+            exe.write_bytes(b"\x7fELF" + b"\0" * 60 + b"mod_config\0mm.n64.us.1.0\0bk.n64.jp\0notmm.n64.us.1.0x")
+            self.assertEqual(recomp_ids(exe), ["bk.n64.jp", "mm.n64.us.1.0"])
+            other = Path(tmp) / "other"
+            other.write_bytes(b"\x7fELF" + b"\0" * 60 + b"mm.n64.us.1.0\0")
+            self.assertEqual(recomp_ids(other), [])
+
+    def test_pick_env(self):
+        self.assertEqual(pick_env(""), {})
+
+
+class PcGameTest(unittest.TestCase):
+    def test_finds_the_data_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "Oddworld Abes Oddysee"
+            (game / "Data").mkdir(parents=True)
+            for name in ("S1.LVL", "r1.lvl", "x.exe"):
+                (game / "Data" / name).touch()
+            self.assertEqual(_data_dir(game, ["s1.lvl", "r1.lvl"]), game / "Data")
+            self.assertIsNone(_data_dir(game, ["st.lvl"]))
+
+    def test_debian_package_in_a_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w:gz") as tf:
+                body = b"#!/bin/sh\n"
+                info = tarfile.TarInfo("./usr/bin/relive")
+                info.size, info.mode = len(body), 0o755
+                tf.addfile(info, io.BytesIO(body))
+            members = [("debian-binary", b"2.0\n"), ("control.tar.gz", b""), ("data.tar.gz", data.getvalue())]
+            deb = b"!<arch>\n" + b"".join(
+                f"{n:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(d):<10}`\n".encode() + d + (b"\n" if len(d) % 2 else b"")
+                for n, d in members)
+            import zipfile
+            archive = Path(tmp) / "Linux-relive.deb.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("relive-0.1-Linux.deb", deb)
+            dest = Path(tmp) / "out"
+            dest.mkdir()
+            _unpack(archive, dest)
+            exe = find_executable(dest, {"preferredExecutables": {"linux": ["relive"]}})
+            self.assertEqual(exe.relative_to(dest).as_posix(), "bin/relive")
 
 
 if __name__ == "__main__":

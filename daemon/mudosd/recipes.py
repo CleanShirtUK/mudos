@@ -1,8 +1,9 @@
 """Recipes: declarative descriptions of what the console can install.
 
 ``recipes/flatpak/*.toml`` are games from Flathub; ``recipes/systems/*.toml``
-are emulated systems (see providers/emulation.py). Adding a Flatpak game is
-adding a file; no code changes.
+are emulated systems (see providers/emulation.py); ``recipes/ports/*.toml``
+are PC ports that play a PC game the player owns (see load_port_adapters).
+Adding a Flatpak game is adding a file; no code changes.
 
     id = "supertux"
     title = "SuperTux"
@@ -70,3 +71,30 @@ def load_flatpaks() -> dict[str, Recipe]:
                 continue
             recipes.setdefault(recipe.id, recipe)  # earlier dirs override later ones
     return recipes
+
+
+def load_port_adapters() -> dict[str, dict]:
+    """PC ports built on a PC game's own files, which the player has from a
+    PC store (Steam, GOG, Epic): what Quiver's catalogue does not say.
+
+        slug = "<the port's slug in Quiver's catalogue>"
+        exe = ["relive"]                 # its program, as file-name globs
+        [[games]]                        # each game it plays: a library entry
+        id = "ao"
+        title = "Oddworld: Abe's Oddysee"   # as the stores name it
+        files = ["s1.lvl", "r1.lvl"]     # in the folder it is started in
+        args = ["AO"]
+    """
+    adapters: dict[str, dict] = {}
+    for base in recipe_dirs():
+        for path in sorted((base / "ports").glob("*.toml")):
+            try:
+                data = tomllib.loads(path.read_text())
+                games = [{"id": g["id"], "title": g["title"], "files": list(g.get("files", [])),
+                          "args": list(g.get("args", []))} for g in data["games"]]
+                adapter = {"slug": data["slug"], "exe": list(data.get("exe", [])), "games": games}
+            except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
+                log.error("ignoring bad recipe %s: %s", path, err)
+                continue
+            adapters.setdefault(adapter["slug"], adapter)
+    return adapters

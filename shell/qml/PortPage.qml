@@ -4,7 +4,9 @@ import Mudos
 // A PC port or recompilation from the Store. It installs by itself once the
 // copy of the original game it is built on is at hand: from RomM, or sent
 // from the player's phone with the QR code shown here (a one-time link; the
-// console checks the copy is one the port takes). Installed, it is in the
+// console checks the copy is one the port takes). A port on a PC game the
+// player owns (R.E.L.I.V.E. on Steam's Oddworld games) installs the game
+// from its store too, and has a Play for each game. Installed, it is in the
 // Library under PC Ports.
 SubPage {
     id: page
@@ -16,8 +18,16 @@ SubPage {
     readonly property var needs: (info || {}).needs || []
     readonly property var missing: needs.filter(n => n.state === "missing")
     readonly property string gameId: (info || {}).gameId || ""
-    readonly property var job: { Backend.jobs; return gameId ? page.shell.jobFor(gameId) : null }
-    readonly property bool installed: { Backend.games.revision; return !!(gameId && (Backend.games.get(gameId) || {}).installed) }
+    readonly property var gameIds: (info || {}).gameIds || (gameId ? [gameId] : [])
+    readonly property bool pc: (info || {}).how === "pc"
+    readonly property var job: { Backend.jobs; for (const id of gameIds) { const j = page.shell.jobFor(id); if (j) return j } return null }
+    // Installed games: [{id, title}]; the port's own title when it is one.
+    readonly property var playable: {
+        Backend.games.revision
+        return gameIds.map(id => Backend.games.get(id) || {}).filter(g => g.installed)
+    }
+    readonly property bool installed: playable.length > 0
+    readonly property bool allInstalled: playable.length >= needs.filter(n => n.state === "owned").length
     title: game.title || "PC port"
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
@@ -56,8 +66,11 @@ SubPage {
     }
 
     function stateText(n) {
+        if (n.state === "owned")
+            return n.ready ? "Installed from " + n.source : "You own it on " + n.source + ": installed with the port"
         return ({ console: "On the console", romm: "On your RomM server: fetched when you install",
-                  missing: "Not found yet: send it from your phone" })[n.state] || ""
+                  missing: "Not found yet: send it from your phone",
+                  unowned: "Not in your Steam, GOG or Epic library" })[n.state] || ""
     }
 
     aside: page.info === null ? null : page.missing.length ? {
@@ -106,16 +119,26 @@ SubPage {
                             subtitle: page.job.stage || "", detail: page.job.progress >= 0 ? Math.round(page.job.progress * 100) + "%" : "",
                             action: () => {} })
             else if (page.installed) {
-                list.push({ text: "Play", action: () => page.shell.launch(page.gameId) })
+                for (const g of page.playable)
+                    list.push({ text: page.playable.length > 1 || page.pc ? "Play " + g.title : "Play",
+                                action: () => page.shell.launch(g.id) })
+                if (!page.allInstalled)
+                    list.push({ text: "Install the rest", subtitle: "Every game it plays that you own",
+                                action: () => page.install() })
                 list.push({ text: "Open in the Library", subtitle: "Artwork, uninstall and more",
-                            action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.gameId }) })
+                            action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.playable[0].id }) })
+            } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
+                list.push({ text: "Not in your libraries", subtitle: "It plays " + page.needs.map(n => n.label).join(" or ")
+                                  + " from Steam, GOG or Epic", action: () => {} })
             } else if (page.missing.length) {
                 list.push({ text: "Send it from your phone", subtitle: "Scan the code beside this list",
                             action: () => page.askPhone() })
                 list.push({ text: "Check again", subtitle: "After adding it to RomM",
                             action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
             } else
-                list.push({ text: "Install", subtitle: "Downloads the port and puts your game in place",
+                list.push({ text: "Install", subtitle: page.pc ? "The port, and each game you own from its store if it is not installed"
+                                                      : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"
+                                                                                  : "Downloads the port and puts your game in place"),
                             action: () => page.install() })
             return list
         }
@@ -127,7 +150,7 @@ SubPage {
         spacing: 14
         visible: page.needs.length > 0
         Text {
-            text: "Built on your copy of the original game"
+            text: page.pc ? "Plays your PC games, on their own files" : "Built on your copy of the original game"
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -140,8 +163,9 @@ SubPage {
                 width: parent.width
                 Text {
                     id: mark
-                    text: modelData.state === "missing" ? "✕" : "✓"
-                    color: modelData.state === "missing" ? Theme.warn : Theme.good
+                    readonly property bool lacking: modelData.state === "missing" || modelData.state === "unowned"
+                    text: lacking ? "✕" : "✓"
+                    color: lacking ? Theme.warn : Theme.good
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                     font.weight: Font.Bold

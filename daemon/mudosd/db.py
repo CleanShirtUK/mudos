@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -73,7 +73,10 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
-        self._retire_ports()
+        # Once: version 3 is the "ports" provider back as the Store's PC
+        # ports, whose rows (and play history) must not be dropped again.
+        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+            self._retire_ports()
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def _retire_ports(self) -> None:

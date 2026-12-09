@@ -4,9 +4,17 @@ The list is quiverlauncher.com's public catalogue (the one Quiver Launcher
 uses): for every port, its GitHub releases with each file's SHA-256, which
 copy of the original game it takes (the dumps it accepts, by hash) and where
 that copy goes (a file next to the port, a command-line flag, an argument or
-an environment variable). Only ports the console can set up with nothing
-asked of the player are listed: a Linux release, and every file it needs
-delivered one of those ways.
+an environment variable). Three kinds are listed (see ``how``):
+
+- "auto": every file it needs is delivered one of those ways.
+- "pick": a cartridge console's port that asks for the game in its own
+  window. The ROM is fetched all the same; while the port runs, its file
+  dialogs (GTK's, zenity's, kdialog's) are answered with it, never shown
+  (system/pick). Ports built on N64Recomp are given the ROM where they keep
+  it, and started once off-screen at install to see that they keep it.
+- "pc": built on a PC game's own files, which the player owns on Steam, GOG
+  or Epic; recipes/ports says which game and how the port is started in
+  its folder. The store installs the game, the port plays it.
 
 The original game comes from the player's RomM server (matched by hash, or
 by title and system and then checked) or from their phone: a one-time link
@@ -20,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import logging
 import os
@@ -34,7 +43,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from ..metadata import Http, best_match
+from ..metadata import Http, best_match, norm
+from ..recipes import load_port_adapters
 from .base import LaunchSpec, Provider, ProviderError
 
 log = logging.getLogger("mudosd.ports")
@@ -62,10 +72,25 @@ CONSOLE_NAMES = {
     "ps2": "PlayStation 2", "psp": "PSP", "wii": "Wii", "dreamcast": "Dreamcast", "arcade": "Arcade",
     "sms": "Master System", "segacd": "Mega-CD", "32x": "32X", "vb": "Virtual Boy", "3ds": "Nintendo 3DS",
     "x360": "Xbox 360", "og xbox": "Xbox", "ps3": "PlayStation 3", "ps4": "PlayStation 4", "switch": "Switch",
-    "switch2": "Switch 2", "wiiu": "Wii U", "saturn": "Saturn",
+    "switch2": "Switch 2", "wiiu": "Wii U", "saturn": "Saturn", "pc": "PC",
 }
 # Not from a console: game data from PC releases, which the player has as folders.
 NOT_CONSOLES = {"pc", "mobile", "ami", "dos"}
+# Consoles whose games are one file, and its kinds: what a port that asks for
+# the game in its own window is handed. (A disc is a folder or a set of
+# files, which such a port may want in any of several forms.)
+CARTRIDGES = {
+    "n64": ["z64", "n64", "v64"], "snes": ["sfc", "smc"], "nes": ["nes"], "gb": ["gb"], "gbc": ["gbc", "gb"],
+    "gba": ["gba"], "gen": ["md", "gen", "bin", "smd"], "sms": ["sms"], "nds": ["nds"], "32x": ["32x"], "vb": ["vb"],
+}
+# Where the file-dialog stand-ins are installed (install.sh).
+PICK_DIR = Path(os.environ.get("MUDOS_PICK_DIR") or "/usr/lib/mudos/pick")
+# The id an N64Recomp game is registered under, e.g. "mm.n64.us.1.0": its
+# ROM is kept as ~/.config/<program>/<id>.z64.
+_RECOMP_ID = re.compile(rb"(?<![\w.])([a-z0-9_]{2,40}\.n64\.[a-z]{2}(?:\.[0-9]+)*)\x00")
+_REGIONS = {"us": "the USA release", "jp": "the Japanese release", "eu": "the European release",
+            "pal": "the European release"}
+PC_STORES = ("steam", "gog", "epic")
 
 _N64_MAGIC = {bytes.fromhex("37804012"): 2,   # .v64: 16-bit byte-swapped
               bytes.fromhex("40123780"): 4}   # .n64: 32-bit little-endian
@@ -82,6 +107,7 @@ class PortsProvider(Provider):
         self._catalogue: list[dict] | None = None
         self._fetched = 0.0
         self._loading: asyncio.Task | None = None
+        self.adapters = load_port_adapters()
 
     async def available(self) -> tuple[bool, str]:
         return True, ""
@@ -132,17 +158,18 @@ class PortsProvider(Provider):
     def _fetch_catalogue(self) -> list[dict]:
         items, cursor = [], ""
         for _ in range(50):
-            page = self._get("/apps?limit=100&os=linux&setup=easy" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else ""))
+            page = self._get("/apps?limit=100&os=linux" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else ""))
             if not isinstance(page, dict):
                 break
             items += page.get("items") or []
             cursor = page.get("nextCursor") or ""
             if page.get("isDone") or not cursor or not page.get("items"):
                 break
-        return [e for e in items if suitable(e)]
+        adapters = load_port_adapters()
+        return [e for e in items if how(e, adapters)]
 
     async def catalogue_entries(self, fresh: bool = False) -> list[dict]:
-        """Every port the console can set up by itself."""
+        """Every port the console can set up (see ``how``)."""
         if self._catalogue is None:
             try:
                 saved = json.loads(self._catalogue_file.read_text())
@@ -209,12 +236,39 @@ class PortsProvider(Provider):
                 return hit
         return None
 
+    def _how(self, entry: dict) -> str | None:
+        return how(entry, self.adapters)
+
+    def _owned(self, spec: dict) -> dict | None:
+        """The player's copy of a PC game on a PC store, installed first."""
+        rows = [g for p in PC_STORES for g in self.ctx.db.games(p)]
+        want = norm(spec["title"])
+        hits = [g for g in rows if norm(g["title"]) == want]
+        if not hits and (close := best_match(spec["title"], rows, key="title")):
+            hits = [close]
+        return min(hits, key=lambda g: (not g["installed"], PC_STORES.index(g["provider"])), default=None)
+
+    def _store_name(self, provider: str) -> str:
+        p = self.ctx.library.providers.get(provider)
+        return p.name if p else provider
+
     def rom_state(self, entry: dict, index: list[dict] | None = None) -> list[dict]:
         """Each file the port needs and where it would come from:
-        [{id, label, state: console | romm | missing, versions}]."""
+        [{id, label, state: console | romm | missing, versions}]; for a port
+        on a PC game, each game it plays: state owned (on the store named
+        by "source"; "ready" when installed) or unowned."""
+        if adapter := self.adapters.get(entry["slug"]):
+            out = []
+            for spec in adapter["games"]:
+                store = self._owned(spec)
+                out.append({"id": spec["id"], "label": spec["title"], "state": "owned" if store else "unowned",
+                            "source": self._store_name(store["provider"]) if store else "",
+                            "ready": bool(store and store["installed"]),
+                            "prompt": "", "versions": [], "extensions": []})
+            return out
         index = self._romm().rom_index() if index is None and self._romm() else (index or [])
         out = []
-        for setup in needed(entry):
+        for setup in wants(entry):
             state = ("console" if self.held_for(entry, setup)
                      else "romm" if self.romm_match(entry, setup, index) else "missing")
             out.append({"id": setup["id"], "label": setup.get("label") or "The game", "state": state,
@@ -226,23 +280,27 @@ class PortsProvider(Provider):
     # ---- the Store's view ---------------------------------------------------------------
     def _card(self, entry: dict, needs: list[dict], installed: set[str]) -> dict:
         art = entry.get("libraryArt") or {}
-        missing = any(n["state"] == "missing" for n in needs)
+        states = {n["state"] for n in needs}
+        rom = next((s for s in ("missing", "owned", "unowned", "romm") if s in states), "console")
         return {
             "id": "port:" + entry["slug"], "title": entry["name"], "offers": [],
             "art": {"cover": art.get("capsule") or entry.get("artwork") or "", "wide": art.get("header") or "",
                     "hero": art.get("hero") or "", "logo": art.get("logo") or ""},
             "port": {"slug": entry["slug"], "project": entry.get("projectName") or "",
                      "consoles": [CONSOLE_NAMES.get(c, c) for c in entry.get("consoles") or []],
-                     "rom": "missing" if missing else "romm" if any(n["state"] == "romm" for n in needs) else "console",
+                     "rom": rom, "how": self._how(entry) or "",
                      "installed": entry["slug"] in installed},
         }
 
     def _installed(self) -> set[str]:
-        return {g["key"] for g in self.ctx.db.games(self.id) if g["installed"]}
+        """Slugs of installed ports (a port on PC games: any of its games)."""
+        return {g["key"].partition("~")[0] for g in self.ctx.db.games(self.id) if g["installed"]}
 
     async def sections(self) -> list[dict]:
-        """The Store's shelves: ports whose game is at hand (RomM, or sent
-        before), then ports still waiting for it. Most liked first."""
+        """The Store's shelves: ports whose game is at hand (RomM, sent
+        before, or a PC game the player owns), then ports still waiting for
+        it. Most liked first. Ports on a PC game nobody here owns are left
+        to search."""
         entries = sorted(await self.catalogue_entries(), key=_liked)
         romm = self._romm()
         index = romm.rom_index() if romm else []
@@ -251,7 +309,9 @@ class PortsProvider(Provider):
         for entry in entries:
             needs = self.rom_state(entry, index)
             card = self._card(entry, needs, installed)
-            (waiting if card["port"]["rom"] == "missing" else ready).append(card)
+            rom = card["port"]["rom"]
+            if rom != "unowned":
+                (waiting if rom == "missing" else ready).append(card)
         sections = []
         if ready:
             sections.append({"id": "ports-ready", "title": "PC ports & recompilations: your game is ready",
@@ -275,18 +335,30 @@ class PortsProvider(Provider):
         card = self._card(entry, needs, self._installed())
         verified = entry.get("verified") or {}
         return {**card, "description": entry.get("description") or "", "needs": needs,
-                "gameId": f"{self.id}:{slug}", "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
+                "gameId": self._game_ids(entry)[0], "gameIds": self._game_ids(entry),
+                "how": self._how(entry) or "", "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
                 "developer": (entry.get("developer") or {}).get("name") or "",
                 "liked": entry.get("recommended") or 0,
                 "reports": (entry.get("recommended") or 0) + (entry.get("reportIssues") or 0) + (entry.get("reportBroken") or 0),
                 "rommSignedIn": self._romm() is not None}
 
+    def _game_ids(self, entry: dict) -> list[str]:
+        """Its library entries: one, or one per PC game it plays that the
+        player owns."""
+        if adapter := self.adapters.get(entry["slug"]):
+            ids = [f"{self.id}:{entry['slug']}~{g['id']}" for g in adapter["games"] if self._owned(g)]
+            return ids or [f"{self.id}:{entry['slug']}~{adapter['games'][0]['id']}"]
+        return [f"{self.id}:{entry['slug']}"]
+
     async def choose(self, slug: str) -> str:
         """Put a port in the library (not yet installed); returns its game id."""
         entry = await self.entry(slug)
-        missing = [n["label"] for n in self.rom_state(entry) if n["state"] == "missing"]
+        needs = self.rom_state(entry)
+        missing = [n["label"] for n in needs if n["state"] == "missing"]
         if missing:
             raise ProviderError("Needs " + " and ".join(missing) + " first.")
+        if needs and all(n["state"] == "unowned" for n in needs):
+            raise ProviderError("Needs " + " or ".join(n["label"] for n in needs) + " from Steam, GOG or Epic.")
         chosen = self._chosen()
         chosen[slug] = entry
         self._save_chosen(chosen)
@@ -302,7 +374,7 @@ class PortsProvider(Provider):
         entry = next((e for e in (self._catalogue or []) if e["slug"] == slug), None) or self._chosen().get(slug)
         if not entry:
             raise ValueError("That port is no longer listed.")
-        waiting = [s for s in needed(entry) if not self.held_for(entry, s)]
+        waiting = [s for s in wants(entry) if not self.held_for(entry, s)]
         if not waiting:
             raise ValueError("This port has everything it needs.")
         files = [path]
@@ -337,9 +409,22 @@ class PortsProvider(Provider):
         return await self.detail(slug)
 
     async def rpc_install(self, slug: str) -> dict:
-        """Add the port to the library and install it: the download's job."""
+        """Add the port to the library and install it: the download's job.
+        A port on PC games: each game the player owns, the store's install
+        first when it is not installed (the queue runs them in order)."""
         game_id = await self.choose(slug)
-        return self.ctx.library.rpc_install(game_id)
+        adapter = self.adapters.get(slug)
+        if not adapter:
+            return self.ctx.library.rpc_install(game_id)
+        job = None
+        for spec in adapter["games"]:
+            store = self._owned(spec)
+            if not store:
+                continue
+            if not store["installed"]:
+                self.ctx.library.rpc_install(store["id"])
+            job = self.ctx.library.rpc_install(f"{self.id}:{slug}~{spec['id']}")
+        return job
 
     async def rpc_request_rom(self, slug: str) -> dict:
         """A one-time link for the player's phone to send the game the port
@@ -367,6 +452,9 @@ class PortsProvider(Provider):
             folder = self._folder(entry)
             state = _read_state(folder)
             art = entry.get("libraryArt") or {}
+            if adapter := self.adapters.get(slug):
+                entries += self._pc_entries(entry, adapter, folder, state)
+                continue
             entries.append({
                 "key": slug, "title": entry["name"], "platform": "linux",
                 "installed": bool(state), "install_path": str(folder),
@@ -379,13 +467,79 @@ class PortsProvider(Provider):
             })
         return entries
 
+    def _pc_entries(self, entry: dict, adapter: dict, folder: Path, state: dict | None) -> list[dict]:
+        """A port on PC games: an entry for each one the player owns, with
+        the store's art (it is that game, played another way)."""
+        out = []
+        for spec in adapter["games"]:
+            store = self._owned(spec)
+            if not store:
+                continue
+            art = {**(store.get("art") or {}), **(store["user"].get("art") or {})}
+            out.append({
+                "key": f"{entry['slug']}~{spec['id']}", "title": spec["title"], "platform": "linux",
+                "installed": spec["id"] in ((state or {}).get("games") or {}), "install_path": str(folder),
+                "art": art,
+                "extra": {"description": entry.get("description") or "", "project": entry.get("projectName") or "",
+                          "version": (state or {}).get("version", ""), "source": entry.get("projectName") or "",
+                          "plays": store["id"]},
+            })
+        return out
+
     async def install(self, game: dict, job) -> None:
-        entry = self._chosen().get(game["key"])
+        slug, _, part = game["key"].partition("~")
+        entry = self._chosen().get(slug)
         if not entry:
             raise ProviderError(f"{game['title']} is no longer chosen")
-        job.update(stage="Finding the release", progress=-1, force=True)
+        if part:
+            return await self._install_pc(entry, part, job)
+        release, settings, exe = await self._fetch(entry, job)
+        folder = self._folder(entry)
+        launch = []
+        for setup in wants(entry, settings):
+            launch.append(await self._provide(entry, setup, folder, job))
+        _write_state(folder, {"slug": entry["slug"], "version": release.get("version", ""),
+                              "exe": str(exe.relative_to(folder)), "launch": launch})
+        if not (self._how(entry) == "pick" and await self._settle_pick(entry, exe, launch, job)):
+            await self._prepare(entry, folder, exe, launch, job)
+
+    async def _install_pc(self, entry: dict, part: str, job) -> None:
+        """One game of a port on PC games: the port (once, shared by its
+        games), then where the player's installed copy is."""
+        spec = next((g for g in self.adapters[entry["slug"]]["games"] if g["id"] == part), None)
+        if spec is None:
+            raise ProviderError("That game is no longer part of this port.")
+        store = self._owned(spec)
+        if store and store["installed"] and not store.get("install_path"):
+            await self.ctx.library.refresh_now(store["provider"])      # just installed: where?
+            store = self._owned(spec)
+        if not store:
+            raise ProviderError(f"Needs {spec['title']} from Steam, GOG or Epic.")
+        if not store["installed"]:
+            raise ProviderError(f"Install {spec['title']} from {self._store_name(store['provider'])} first.")
+        data = await asyncio.to_thread(_data_dir, Path(store["install_path"]), spec["files"])
+        if data is None:
+            raise ProviderError(f"{spec['title']} from {self._store_name(store['provider'])} does not have the "
+                                f"files {entry.get('projectName') or 'the port'} plays ({', '.join(spec['files'])}).")
+        folder = self._folder(entry)
+        state = _read_state(folder) or {}
         release = await asyncio.to_thread(self._release, entry)
+        if state.get("version") != release.get("version") or not (folder / state.get("exe", "-")).is_file():
+            release, _, exe = await self._fetch(entry, job, release)
+            state = {**state, "slug": entry["slug"], "version": release.get("version", ""),
+                     "exe": str(exe.relative_to(folder))}
+        state["games"] = {**(state.get("games") or {}), spec["id"]: {"cwd": str(data), "args": spec["args"]}}
+        _write_state(folder, state)
+
+    async def _fetch(self, entry: dict, job, release: dict | None = None) -> tuple[dict, dict, Path]:
+        """Download the port's release (checked against the catalogue's
+        SHA-256) into its folder, over what is there: (release, its
+        settings, the program)."""
+        job.update(stage="Finding the release", progress=-1, force=True)
+        release = release or await asyncio.to_thread(self._release, entry)
         settings = release.get("installationOverride") or entry["launcher"]
+        if adapter := self.adapters.get(entry["slug"]):
+            settings = {**settings, "preferredExecutables": {"linux": adapter["exe"]}}
         asset = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
         if not asset:
             raise ProviderError(f"{entry['name']} {release.get('version', '')} has no Linux download.")
@@ -409,21 +563,46 @@ class PortsProvider(Provider):
                 target = _inside(staging, name)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.touch()
+            exe.chmod(exe.stat().st_mode | 0o111)
             # An update keeps everything the port made (saves, settings, its
             # extracted game data): the new files go over the old folder.
             if folder.is_dir():
                 await asyncio.to_thread(_merge, staging, folder)
             else:
                 staging.rename(folder)
-            launch = []
-            for setup in needed(entry, settings):
-                launch.append(await self._provide(entry, setup, folder, job))
-            exe = folder / exe.relative_to(staging)
-            _write_state(folder, {"slug": entry["slug"], "version": release.get("version", ""),
-                                  "exe": str(exe.relative_to(folder)), "launch": launch})
-            await self._prepare(entry, folder, exe, launch, job)
+            return release, settings, folder / exe.relative_to(staging)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+
+    async def _settle_pick(self, entry: dict, exe: Path, launch: list[dict], job) -> bool:
+        """A port that asks for the game in its own window. One built on
+        N64Recomp keeps the game it was given as ~/.config/<program>/<id>.z64
+        and checks that copy each time it starts, deleting one that is not
+        the release it takes: the ROM is put there, the port started once
+        off-screen, and kept means taken. Any other port is answered when it
+        asks (see launch). Whether it was one."""
+        ids = await asyncio.to_thread(recomp_ids, exe)
+        if not ids or not launch:
+            return False
+        rom = Path(launch[0]["path"])
+        config = _root({"root": "config"}, exe.parent) / exe.stem
+        config.mkdir(parents=True, exist_ok=True)
+        placed = []
+        for gid in ids:
+            target = config / f"{gid}.z64"
+            if not (target.is_file() and _same(rom, target)):
+                await asyncio.to_thread(shutil.copyfile, rom, target)
+                placed.append(target)
+        if not placed or not shutil.which("Xvfb"):
+            return True
+        job.update(stage="Checking the game with the port", progress=-1, force=True)
+        await _offscreen([str(exe)], exe.parent, 12)
+        if any(t.is_file() for t in placed):
+            return True
+        wanted = sorted({_REGIONS.get(g.split(".")[2], g.split(".")[2].upper()) for g in ids})
+        name = entry.get("projectName") or entry["name"]
+        raise ProviderError(f"{name} did not take that copy of the game: it takes {' or '.join(wanted)}. "
+                            "Send that one from your phone, or add it to RomM.")
 
     async def _prepare(self, entry: dict, folder: Path, exe: Path, launch: list[dict], job) -> None:
         """The port's own first-run setup, done now and out of sight: ports
@@ -442,7 +621,9 @@ class PortsProvider(Provider):
         display = f":{_free_display()}"
         xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
                                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        env = {**os.environ, "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1", "SDL_AUDIODRIVER": "dummy"}
+        pick = next((i["path"] for i in launch if i.get("pick")), "")
+        env = {**os.environ, **pick_env(pick), "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
+               "SDL_AUDIODRIVER": "dummy"}
         env.pop("WAYLAND_DISPLAY", None)
         proc = None
         try:
@@ -522,26 +703,46 @@ class PortsProvider(Provider):
         finally:
             shutil.rmtree(temp, ignore_errors=True)
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
-                "positional": bool(setup.get("positional")) and not setup.get("flag")}
+                "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                "pick": bool(setup.get("pick"))}
 
     async def uninstall(self, game: dict) -> None:
+        """Removes the port's folder (a port on PC games: once none of its
+        games is left; the games themselves stay in their stores)."""
+        slug, _, part = game["key"].partition("~")
         chosen = self._chosen()
-        entry = chosen.pop(game["key"], None)
-        if entry:
-            await asyncio.to_thread(shutil.rmtree, self._folder(entry), True)
-            self._save_chosen(chosen)
+        entry = chosen.get(slug)
+        if not entry:
+            return
+        folder = self._folder(entry)
+        if part and (state := _read_state(folder)):
+            games = state.get("games") or {}
+            games.pop(part, None)
+            if games:
+                _write_state(folder, {**state, "games": games})
+                return
+        await asyncio.to_thread(shutil.rmtree, folder, True)
+        chosen.pop(slug, None)
+        self._save_chosen(chosen)
 
     async def launch(self, game: dict) -> LaunchSpec:
-        entry = self._chosen().get(game["key"])
+        slug, _, part = game["key"].partition("~")
+        entry = self._chosen().get(slug)
         folder = self._folder(entry) if entry else None
         state = _read_state(folder) if folder else None
-        if not state:
+        played = ((state or {}).get("games") or {}).get(part) if part else None
+        if not state or (part and not played):
             raise ProviderError(f"{game['title']} is not installed")
         exe = folder / state["exe"]
         if not exe.is_file():
             raise ProviderError(f"{game['title']} is damaged; reinstall it")
         exe.chmod(exe.stat().st_mode | 0o111)
-        argv, env = [str(exe)], {}
+        if played:
+            if not Path(played["cwd"]).is_dir():
+                raise ProviderError(f"{game['title']} is not installed in its store any more; install it there.")
+            return LaunchSpec([str(exe), *played["args"]], {}, cwd=played["cwd"])
+        pick = next((i["path"] for i in state.get("launch") or [] if i.get("pick")), "")
+        argv, env = [str(exe)], pick_env(pick)
         for item in state.get("launch") or []:
             if item.get("positional"):
                 argv.insert(1, item["path"])
@@ -568,14 +769,112 @@ def deliverable(setup: dict) -> bool:
             and setup.get("root", "app") in ("app", "data", "config", "localData"))
 
 
+def how(entry: dict, adapters: dict | None = None) -> str | None:
+    """How the console sets a port up, if it can: "auto" (every file it
+    needs delivered as the catalogue says), "pick" (a cartridge console's
+    port that asks for the game itself) or "pc" (on a PC game, as a recipe
+    says). See the module's docstring."""
+    if entry.get("slug") in (adapters or {}):
+        return "pc"
+    if not (entry.get("projectType") == "port" and "linux" in (entry.get("supportedOS") or [])
+            and (entry.get("verified") or {}).get("pinned")):
+        return None
+    consoles = set(entry.get("consoles") or [])
+    if not consoles or consoles & NOT_CONSOLES:
+        return None
+    files = needed(entry)
+    if files:
+        return "auto" if all(deliverable(s) for s in files) else None
+    return "pick" if len(consoles) == 1 and consoles <= set(CARTRIDGES) else None
+
+
 def suitable(entry: dict) -> bool:
     """A port the console can set up with nothing asked of the player."""
-    consoles = set(entry.get("consoles") or [])
-    files = needed(entry)
-    return (entry.get("projectType") == "port" and "linux" in (entry.get("supportedOS") or [])
-            and bool(consoles) and not consoles & NOT_CONSOLES
-            and bool(files) and all(deliverable(s) for s in files)
-            and bool((entry.get("verified") or {}).get("pinned")))
+    return how(entry) == "auto"
+
+
+def wants(entry: dict, settings: dict | None = None) -> list[dict]:
+    """The files the console finds for a port: those it says it needs, or
+    for one that asks for the game itself, the game's ROM."""
+    files = needed(entry, settings)
+    if files or how(entry) != "pick":
+        return files
+    console = entry["consoles"][0]
+    games = entry.get("games") or []
+    return [{"id": "game", "label": games[0]["title"] if games else entry["name"], "kind": "file",
+             "extensions": CARTRIDGES[console], "pick": True,
+             "prompt": "The port asks for the game in its own menu; the console answers with this copy."}]
+
+
+def recomp_ids(exe: Path) -> list[str]:
+    """The games an N64Recomp program is built for ("mm.n64.us.1.0"), from
+    its own strings; none for any other program."""
+    try:
+        if exe.stat().st_size > (256 << 20) or not _is_elf(exe):
+            return []
+        data = exe.read_bytes()
+    except OSError:
+        return []
+    if b"mod_config" not in data and b"recomp" not in data.lower():
+        return []
+    return sorted({m.decode() for m in _RECOMP_ID.findall(data)})
+
+
+def pick_env(path: str) -> dict[str, str]:
+    """What a port runs with so its own file dialogs are answered with the
+    game (system/pick), never shown: GTK's through a preloaded library,
+    zenity's and kdialog's by stand-ins first on PATH."""
+    lib = PICK_DIR / "libmudos-pick.so"
+    if not path or not lib.is_file():
+        return {}
+    preload = " ".join(p for p in (str(lib), os.environ.get("LD_PRELOAD", "")) if p)
+    return {"LD_PRELOAD": preload, "PATH": f"{PICK_DIR / 'bin'}:{os.environ.get('PATH', '/usr/bin')}",
+            "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": str(Path(path).parent)}
+
+
+def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:
+    """The folder in a PC game's install holding all of ``files`` (any case)."""
+    want = {f.lower() for f in files}
+    level = [root]
+    for _ in range(depth + 1):
+        nxt = []
+        for folder in level:
+            try:
+                children = list(folder.iterdir())
+            except OSError:
+                continue
+            if want <= {c.name.lower() for c in children if c.is_file()}:
+                return folder
+            nxt += [c for c in children if c.is_dir() and not c.name.startswith(".")]
+        level = nxt
+    return None
+
+
+async def _offscreen(argv: list[str], cwd: Path, seconds: float) -> None:
+    """Run a program on a private, invisible display for a while (or until
+    it ends), with no sound, then end it."""
+    display = f":{_free_display()}"
+    xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
+                                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    env = {**os.environ, "DISPLAY": display, "SDL_AUDIODRIVER": "dummy"}
+    env.pop("WAYLAND_DISPLAY", None)
+    proc = None
+    try:
+        await asyncio.sleep(1)
+        proc = await asyncio.create_subprocess_exec(*argv, cwd=str(cwd), env=env, stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+        try:
+            await asyncio.wait_for(proc.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+    finally:
+        for p in (proc, xvfb):
+            if p and p.returncode is None:
+                p.terminate()
+                try:
+                    await asyncio.wait_for(p.wait(), 5)
+                except asyncio.TimeoutError:
+                    p.kill()
 
 
 def _liked(entry: dict) -> tuple:
@@ -828,6 +1127,8 @@ def _unpack(archive: Path, dest: Path) -> None:
     elif re.search(r"\.tar(\.\w+)?$|\.tgz$", name):
         with tarfile.open(archive) as tf:
             tf.extractall(dest, filter="data")
+    elif name.endswith(".deb"):
+        _unpack_deb(archive, dest)
     else:
         archive.chmod(0o755)  # AppImage or bare binary: keep as-is
         return
@@ -839,9 +1140,27 @@ def _unpack(archive: Path, dest: Path) -> None:
         for child in inner.iterdir():
             child.rename(dest / child.name)
         inner.rmdir()
-    # A zip that only wraps a tarball (keeps Unix permissions): unpack that too.
-    elif len(entries) == 1 and re.search(r"\.tar(\.\w+)?$|\.tgz$", entries[0].name.lower()):
+    # A zip that only wraps a tarball (keeps Unix permissions) or a Debian
+    # package: unpack that too.
+    elif len(entries) == 1 and re.search(r"\.tar(\.\w+)?$|\.tgz$|\.deb$", entries[0].name.lower()):
         _unpack(entries[0], dest)
+
+
+def _unpack_deb(archive: Path, dest: Path) -> None:
+    """A Debian package's files (its data.tar), as installed under /."""
+    with open(archive, "rb") as fh:
+        if fh.read(8) != b"!<arch>\n":
+            raise ProviderError("The download is not a package that can be opened.")
+        while len(header := fh.read(60)) == 60:
+            member, size = header[:16].decode(errors="replace").strip().rstrip("/"), int(header[48:58])
+            data = fh.read(size)
+            if size % 2:
+                fh.read(1)
+            if member.startswith("data.tar"):
+                with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+                    tf.extractall(dest, filter="data")
+                return
+    raise ProviderError("The package has no files in it.")
 
 
 def _clear_appimage_extractions() -> None:

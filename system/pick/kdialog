@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stands in for kdialog while a PC port runs; see zenity beside it.
+args=" $* "
+case $args in
+*" --getopenfilename"*) pick=$MUDOS_PICK_FILE ;;
+*" --getexistingdirectory"*) pick=$MUDOS_PICK_FOLDER ;;
+*" --getsavefilename"* | *" --inputbox"* | *" --password"* | *" --menu"*) exit 1 ;;
+*) echo "kdialog (mudos): $*" >&2; exit 0 ;;   # messages, and yes to questions
+esac
+[ -n "$pick" ] || exit 1
+printf '%s\n' "$pick"

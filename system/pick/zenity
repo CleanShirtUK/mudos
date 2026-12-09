@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for zenity while a PC port runs: a port's script that asks for
+# the game's file or folder gets the one the console already has
+# (MUDOS_PICK_FILE / MUDOS_PICK_FOLDER); messages have nobody to read them.
+args=" $* "
+case $args in
+*" --file-selection"*)
+    case $args in
+    *" --save"*) exit 1 ;;
+    *" --directory"*) pick=$MUDOS_PICK_FOLDER ;;
+    *) pick=$MUDOS_PICK_FILE ;;
+    esac
+    [ -n "$pick" ] || exit 1
+    printf '%s\n' "$pick" ;;
+*" --entry"* | *" --password"* | *" --forms"* | *" --list"*) exit 1 ;;
+*) echo "zenity (mudos): $*" >&2 ;;   # --info, --warning, --error, --question: yes
+esac
+exit 0

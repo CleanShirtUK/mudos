@@ -46,6 +46,7 @@ class RetirePortsTest(unittest.TestCase):
                                '{"flatpak": ""}', time.time(), 5.0))
             conn.execute("INSERT INTO user_game (id, favourite) VALUES ('ports:supertux', 1)")
             conn.execute("INSERT INTO user_game (id, favourite) VALUES ('ports:zelda64recomp', 1)")
+            conn.execute("PRAGMA user_version=2")      # a library from before the change
             conn.commit()
             conn.close()
             db = Database(path)
@@ -54,6 +55,10 @@ class RetirePortsTest(unittest.TestCase):
             self.assertEqual(moved["provider"], "flatpak")
             self.assertEqual(moved["last_played"], 123.0)
             self.assertEqual([r[0] for r in db.conn.execute("SELECT id FROM user_game")], ["flatpak:supertux"])
+            # Done once: the Store's PC ports, which are "ports" again, stay.
+            db.conn.execute(row, ("ports:banjo", "ports", "banjo", "Banjo", "banjo", "{}", time.time(), 9.0))
+            db.conn.close()
+            self.assertEqual([g["id"] for g in Database(path).games("ports")], ["ports:banjo"])
 
 
 if __name__ == "__main__":

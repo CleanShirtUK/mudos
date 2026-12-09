@@ -74,9 +74,11 @@ Item {
             Text {
                 anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: 6 }
                 text: card.port ? (card.port.installed ? "Installed" : card.port.rom === "missing" ? "Needs your copy"
+                                   : card.port.rom === "unowned" ? "Needs the PC game"
+                                   : card.port.rom === "owned" ? "You own the game"
                                    : card.port.rom === "romm" ? "Game in RomM" : "Ready")
                     : card.owned ? "Owned" : card.best.price || ""
-                color: card.port ? (card.port.installed || card.port.rom !== "missing" ? Theme.good : Theme.warn)
+                color: card.port ? (card.port.installed || (card.port.rom !== "missing" && card.port.rom !== "unowned") ? Theme.good : Theme.warn)
                     : card.owned ? Theme.good : card.best.free ? Theme.good : "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

@@ -1,0 +1,17 @@
+# R.E.L.I.V.E. (AliveTeam/alive_reversing): Abe's Oddysee and Abe's Exoddus
+# rebuilt as native programs that play on the PC release's own files. It is
+# started in the game's folder, where it finds the .lvl files; "AO" on its
+# command line picks Abe's Oddysee.
+slug = "oddworldabesoddyseeandabesexoddus-relive"
+exe = ["relive"]
+
+[[games]]
+id = "ao"
+title = "Oddworld: Abe's Oddysee"
+files = ["s1.lvl", "r1.lvl"]
+args = ["AO"]
+
+[[games]]
+id = "ae"
+title = "Oddworld: Abe's Exoddus"
+files = ["st.lvl", "mi.lvl"]

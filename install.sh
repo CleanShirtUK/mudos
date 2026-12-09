@@ -40,7 +40,7 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
 # Steam games that need Valve's client: Aurelia (AUR, built separately)
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
-DEPS+=(xorg-server-xvfb)   # PC ports: their first-run setup runs off-screen at install
+DEPS+=(xorg-server-xvfb gcc)   # PC ports: first-run setup off-screen; the file-dialog stand-in
 DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 BUILD_DEPS=(cmake ninja gcc)
@@ -107,6 +107,9 @@ install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+# What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).
+install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
+gcc -shared -fPIC -O2 -o "$PREFIX/lib/mudos/pick/libmudos-pick.so" "$SRC/system/pick/mudos-pick.c" -ldl
 install -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
 install -d -m755 /var/lib/mudos
 install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
