@@ -1,0 +1,13 @@
+# After a kernel update, the next start is a trial (mudos-helper arm-trial):
+# if the new kernel never gets the console to its home screen, the start after
+# uses the standard kernel and the console shows recovery.
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Making the next start a trial of the new kernel...
+When = PostTransaction
+Exec = /usr/lib/mudos/mudos-helper arm-trial

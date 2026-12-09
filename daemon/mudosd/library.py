@@ -92,6 +92,7 @@ class Library:
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
         self._refreshing: dict[str, asyncio.Task] = {}
+        self._settled: set[str] = set()     # first refresh pass over (boot splash)
         self.anticheat = anticheat.AntiCheat(ctx.paths.data / "anticheat.json")
         self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
@@ -129,6 +130,10 @@ class Library:
                  "needsAccount": provider.needs_account, "available": ok, "reason": reason,
                  "account": account,
                  # A backend still starting (boot) reads as updating, not as an error.
+                 # For the boot splash: its first pass is over (whatever came of
+                 # it), and whether a pass is running right now.
+                 "settled": provider.id in self._settled,
+                 "busy": provider.id in self._refreshing,
                  "refreshing": provider.id in self._refreshing
                                or bool(self._provider_state.get(provider.id, {}).get("waiting")),
                  "games": len(games),
@@ -190,6 +195,7 @@ class Library:
             waiting = bool(error) and self._failures.get(provider.id, 0) < QUIET_TRIES
             self._provider_state[provider.id] = {"error": "" if waiting else error, "waiting": waiting}
             self._refreshing.pop(provider.id, None)
+            self._settled.add(provider.id)
             await self.push_provider(provider)
             if provider.id in self._again:
                 self._again.discard(provider.id)

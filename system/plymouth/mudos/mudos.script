@@ -1,0 +1,13 @@
+// The boot splash. The shell draws this same frame first (BootSplash.qml) and
+// keeps it until the console is ready, so the two must match: the logo at 11%
+// of the screen's height, centred, sizes and positions rounded down, on
+// #0b0d12. logo.png is the shell's assets/boot-logo.png (install.sh copies it).
+Window.SetBackgroundTopColor(0.043, 0.051, 0.071);
+Window.SetBackgroundBottomColor(0.043, 0.051, 0.071);
+
+logo = Image("logo.png");
+h = Math.Int(Window.GetHeight() * 0.11);
+w = Math.Int(logo.GetWidth() * h / logo.GetHeight());
+logo_sprite = Sprite(logo.Scale(w, h));
+logo_sprite.SetPosition(Window.GetX() + Math.Int((Window.GetWidth() - w) / 2),
+                        Window.GetY() + Math.Int((Window.GetHeight() - h) / 2), 1);

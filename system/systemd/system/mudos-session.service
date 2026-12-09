@@ -2,14 +2,16 @@
 Description=Mudos console session
 Documentation=file:///usr/share/doc/mudos/architecture.md
 # The console owns tty1. A getty there would fight it for the VT.
-Conflicts=getty@tty1.service
-After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service systemd-logind.service
-Wants=plymouth-quit-wait.service
-# A crash brings the console straight back; repeated crashes fall back to the
-# text console on tty2 (see mudos-session-failed) instead of a black screen.
+# The boot splash is the session's to end (mudos-session quits Plymouth and
+# keeps its last frame up for the shell), so Plymouth's own quit, which would
+# blank the screen first, does not run; nor does the recovery menu.
+Conflicts=getty@tty1.service plymouth-quit.service mudos-recovery.service
+After=systemd-user-sessions.service plymouth-start.service getty@tty1.service systemd-logind.service
+# A crash brings the console straight back; repeated crashes open the recovery
+# menu on its own (mudos-recovery) instead of a black screen.
 StartLimitIntervalSec=60
 StartLimitBurst=5
-OnFailure=mudos-session-failed.service
+OnFailure=mudos-recovery.service
 
 [Service]
 User=mudos

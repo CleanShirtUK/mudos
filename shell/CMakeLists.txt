@@ -16,6 +16,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 qt_add_executable(mudos-shell
     src/main.cpp
     src/backend.cpp src/backend.h
+    src/boot.cpp src/boot.h
     src/gamemodel.cpp src/gamemodel.h
     src/gamepad.cpp src/gamepad.h
     src/gamescope.cpp src/gamescope.h

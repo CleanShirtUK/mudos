@@ -1,0 +1,59 @@
+#pragma once
+
+#include <QObject>
+#include <QVariantList>
+#include <QtQml/qqmlregistration.h>
+
+class QQmlEngine;
+class QJSEngine;
+
+// Starting up and recovering, without the console service: the shell's boot
+// splash asks it whether the network is up, and the recovery menu uses it to
+// choose what the next start boots (Limine's one-shot entry), reset the look,
+// or reach a text console. It must work when nothing else does, so it talks
+// to systemd and the firmware's loader variables directly.
+class Boot : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    // Why recovery shows at this start: "" (it does not), "requested",
+    // "unfinished", "update" or "crashed". MUDOS_RECOVERY, set by the session.
+    Q_PROPERTY(QString reason READ reason CONSTANT)
+    // Running on its own (mudos-recovery.service): no gamescope, no session.
+    Q_PROPERTY(bool standalone READ standalone CONSTANT)
+    Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
+    Q_PROPERTY(QString address READ address NOTIFY onlineChanged)
+
+public:
+    explicit Boot(bool standalone, QObject *parent = nullptr);
+    static Boot *create(QQmlEngine *, QJSEngine *);
+
+    QString reason() const { return m_reason; }
+    bool standalone() const { return m_standalone; }
+    bool online() const { return m_online; }
+    QString address() const;
+
+    // What the loader can start: [{ id, title, detail, current }], newest first.
+    Q_INVOKABLE QVariantList entries() const;
+    // The start has finished (home is showing): this boot counts as good.
+    Q_INVOKABLE void finished();
+    Q_INVOKABLE void startEntry(const QString &id);        // once, then restart
+    Q_INVOKABLE void restartToRecovery();
+    Q_INVOKABLE void showBootMenuNextTime();
+    Q_INVOKABLE void textConsole();
+    Q_INVOKABLE void resetAppearance();
+    Q_INVOKABLE void restartConsole();                     // the session, afresh
+    Q_INVOKABLE void restart();
+    Q_INVOKABLE void powerOff();
+
+signals:
+    void onlineChanged();
+
+private:
+    void helper(const QString &action);
+    void updateOnline();
+
+    QString m_reason;
+    bool m_standalone = false;
+    bool m_online = false;
+};

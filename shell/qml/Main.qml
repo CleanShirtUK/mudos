@@ -37,7 +37,7 @@ Window {
     function notice(title, body) { notices.show(title, body) }
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
     // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
-    function showTab(i) { stack.pop(null); homePage.showTab(i) }
+    function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
 
     function launch(gameId) {
         if (runningId === gameId) { resumeGame(); return }
@@ -88,7 +88,7 @@ Window {
             resumeGame()          // Guide at home with a game suspended goes back to it
         } else {
             stack.pop(null)       // Guide at home: back to the top of Home
-            homePage.showTab(0)
+            if (homePage) homePage.showTab(0)
         }
     }
     function closeGuide(stayHome) {
@@ -133,7 +133,7 @@ Window {
     // First start: the onboarding page, once the console service answers.
     property bool onboardingChecked: false
     function checkOnboarding() {
-        if (onboardingChecked || !Backend.connected) return
+        if (onboardingChecked || !Backend.connected || !bootSplash.done) return
         onboardingChecked = true
         Backend.call("system.onboarding", {}, (r, err) => {
             if (!err && r && !r.done) push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
@@ -144,12 +144,25 @@ Window {
         function onConnectedChanged() { home.checkOnboarding() }
     }
 
+    property var homePage: null
+    Component { id: homeComponent; HomePage { shell: home } }
+    function buildHome() {
+        homePage = stack.replace(null, homeComponent, {}, StackView.Immediate)
+        bootSplash.homeReady = true
+    }
+    property bool built: false
+    onFrameSwapped: if (!built) {
+        built = true
+        console.info("boot: first frame")   // the splash, continuing Plymouth's
+        Qt.callLater(buildHome)
+    }
+
     Component.onCompleted: {
-        checkOnboarding()
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
-        stack.forceActiveFocus()
+        if (bootSplash.showRecovery) recovery.forceActiveFocus()
+        else bootSplash.forceActiveFocus()
     }
 
     Connections {
@@ -194,7 +207,9 @@ Window {
             id: stack
             anchors.fill: parent
             focus: true
-            initialItem: HomePage { id: homePage; shell: home }
+            // Home is built after the first frame, which is the boot splash:
+            // the splash is on screen at once, home is ready behind it.
+            initialItem: Item {}
             // Pages settle in like liquid: a fade with a slight swell.
             pushEnter: Transition {
                 ParallelAnimation {
@@ -280,6 +295,34 @@ Window {
     }
     function push(component, props) { return stack.push(component, props || {}) }
     function pop() { if (stack.depth > 1) stack.pop() }
+
+    // ---- starting up: the boot splash, and recovery when it is needed ---------
+    BootSplash {
+        id: bootSplash
+        onFinished: { home.checkOnboarding(); home.focusContent() }
+    }
+    Loader {
+        id: recovery
+        anchors.fill: parent
+        z: 1001
+        active: bootSplash.showRecovery
+        focus: active
+        sourceComponent: FocusScope {
+            focus: true
+            RecoveryMenu {
+                id: recoveryMenu
+                anchors.centerIn: parent
+                scale: Math.min(home.width / width, home.height / height)
+                focus: true
+                onContinued: {   // back to the splash, which finishes starting up
+                    bootSplash.showRecovery = false
+                    bootSplash.forceActiveFocus()
+                    if (bootSplash.ready) bootSplash.finish()
+                }
+            }
+        }
+        onLoaded: forceActiveFocus()
+    }
 
     // ---- Guide overlay: gamescope draws this window above the game ----------
     Window {

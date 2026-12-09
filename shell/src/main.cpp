@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "boot.h"
 #include "gamepad.h"
 #include "gamescope.h"
 #include "qrprovider.h"
@@ -39,6 +40,10 @@ int main(int argc, char *argv[]) {
     qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--enable-spatial-navigation");
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
+    // --recovery: only the recovery menu, straight on the screen (no gamescope,
+    // no console service), for when the console itself cannot start.
+    const bool recovery = app.arguments().contains(QStringLiteral("--recovery"));
+    Boot boot(recovery);
 
     // One instance of each; QML gets these through their create() factories.
     Backend backend(nullptr);
@@ -53,7 +58,7 @@ int main(int argc, char *argv[]) {
     engine.setNetworkAccessManagerFactory(&namFactory);
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.loadFromModule("Mudos", "Main");
+                     [] { QCoreApplication::exit(3); }, Qt::QueuedConnection);   // 3: the QML did not load
+    engine.loadFromModule("Mudos", recovery ? "RecoveryMain" : "Main");
     return app.exec();
 }

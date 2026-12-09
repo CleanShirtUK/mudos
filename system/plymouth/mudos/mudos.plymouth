@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Mudos
+Description=The console's boot splash; the shell continues it (BootSplash.qml)
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/mudos
+ScriptFile=/usr/share/plymouth/themes/mudos/mudos.script

@@ -101,6 +101,9 @@ cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
+install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+install -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
+install -d -m755 /var/lib/mudos
 install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
 
 log "installing system integration"
@@ -125,16 +128,37 @@ runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub 
     https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --- boot into the console -----------------------------------------------------
-# A console has no keyboard at the boot menu: Limine must count down to its
-# default entry. A default_entry that names nothing (e.g. "+CachyOS/...": the
-# "+" only marks an expanded menu folder) silently disables autoboot, and
-# "timeout: no" does too. Kernel entries themselves are left to Limine's tools.
+# No visible boot loader: Limine starts its default entry at once and shows
+# nothing (quiet). The way to other kernels and snapshots is the console's own
+# recovery menu, with the controller (it sets Limine's one-shot entry), which
+# can also ask for Limine's menu once. A default_entry that names nothing (e.g.
+# "+CachyOS/...": the "+" only marks an expanded menu folder) silently
+# disables autoboot. Kernel entries themselves are left to Limine's tools.
 for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf; do
     [[ -f "$conf" ]] || continue
-    log "making $conf boot its default entry on its own"
-    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:[[:space:]]*no[[:space:]]*$|timeout: 3|' "$conf"
-    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 3' "$conf"
+    log "making $conf start its default entry at once, quietly"
+    cp -n "$conf" "$conf.pre-mudos-boot" 2>/dev/null || true
+    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:.*$|timeout: 0|; s|^quiet:.*$|quiet: yes|' "$conf"
+    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 0' "$conf"
+    grep -q '^quiet:' "$conf" || sed -i '/^timeout:/a quiet: yes' "$conf"
 done
+
+# The boot splash (Plymouth, in the initramfs): the same frame the shell's
+# BootSplash starts with. The initramfs is rebuilt only when it changed.
+theme=/usr/share/plymouth/themes/mudos
+if ! cmp -s "$SRC/shell/assets/boot-logo.png" "$theme/logo.png" \
+   || ! cmp -s "$SRC/system/plymouth/mudos/mudos.script" "$theme/mudos.script" \
+   || ! cmp -s "$SRC/system/plymouth/mudos/mudos.plymouth" "$theme/mudos.plymouth"; then
+    log "installing the boot splash"
+    install -Dm644 -t "$theme" "$SRC"/system/plymouth/mudos/mudos.plymouth "$SRC"/system/plymouth/mudos/mudos.script
+    install -Dm644 "$SRC/shell/assets/boot-logo.png" "$theme/logo.png"
+    rm -f "$theme/mudos-wordmark.png"
+    plymouth-set-default-theme mudos
+    # With Limine's hook the images live on the ESP, named with their hashes in
+    # limine.conf: only its own tool may rebuild them.
+    if command -v limine-mkinitcpio >/dev/null; then limine-mkinitcpio >/dev/null
+    else mkinitcpio -P >/dev/null; fi
+fi
 # With config enrollment on, Limine refuses an edited config until re-enrolled.
 if grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine && command -v limine-enroll-config >/dev/null; then
     limine-enroll-config

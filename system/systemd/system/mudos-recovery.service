@@ -1,0 +1,29 @@
+[Unit]
+Description=Mudos recovery menu (the console session keeps failing)
+Documentation=file:///usr/share/doc/mudos/architecture.md
+# The recovery menu alone, straight on the screen: no gamescope, no console
+# service. If even this fails, the text console on tty2 (mudos-session-failed).
+Conflicts=getty@tty1.service mudos-session.service plymouth-quit.service
+After=systemd-user-sessions.service systemd-logind.service mudos-session.service
+OnFailure=mudos-session-failed.service
+
+[Service]
+User=mudos
+PAMName=mudos-session
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_ALWAYS_SET_MODE=1 MUDOS_RECOVERY=crashed
+ExecStartPre=+/usr/bin/chvt 1
+ExecStartPre=-/usr/bin/plymouth quit --retain-splash
+ExecStart=/usr/bin/mudos-shell --recovery
+Restart=no
+# Stopped (the console started in its place), eglfs exits 1: not a failure.
+# The menu not loading at all exits 3, and does fall back to tty2.
+SuccessExitStatus=1

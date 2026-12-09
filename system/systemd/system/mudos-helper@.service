@@ -1,0 +1,10 @@
+[Unit]
+Description=Mudos start-up and recovery action (%I)
+Documentation=file:///usr/lib/mudos/mudos-helper
+# The console user starts these (polkit, 50-mudos.rules); mudos-helper allows
+# only its own few actions.
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/mudos-helper %I

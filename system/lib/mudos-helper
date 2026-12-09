@@ -1,0 +1,78 @@
+#!/bin/bash
+# Root's part of starting up and recovering, for the console user: polkit lets
+# it start mudos-helper@<action>.service and nothing else (50-mudos.rules).
+# Only these actions exist; anything else is refused.
+#
+#   boot:<entry>  start that loader entry once (Limine's one-shot), restarting now
+#   bootmenu      show Limine's menu once, on the next start, restarting now
+#   splash        let go of the boot splash, leaving its frame on screen for
+#                 the shell (mudos-session, just before the compositor starts)
+#   console       a text console on tty2
+#   arm-trial     (pacman hook, after a kernel update) the next start is a trial:
+#                 it boots the new kernel once; if it never finishes, the start
+#                 after uses the standard kernel and the console shows recovery
+#   trial-ok      the trial start finished: back to the normal default
+set -euo pipefail
+
+GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+TRIAL=/var/lib/mudos/update-trial
+action=${1:-}
+
+# The loader's entries, as it reported them at this boot.
+entries() {
+    tail -c +5 "/sys/firmware/efi/efivars/LoaderEntries-$GUID" 2>/dev/null \
+        | iconv -f utf-16le -t utf-8 | tr '\0' '\n'
+}
+# The normal start: limine.conf's default_entry, as a loader id ("A/B" -> "A.B").
+main_entry() {
+    local conf
+    for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf; do
+        [[ -f $conf ]] || continue
+        sed -nE 's|^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$|\1|p' "$conf" | head -1 | tr '/' '.'
+        return
+    done
+}
+
+case "$action" in
+boot:*)
+    id=${action#boot:}
+    entries | grep -qxF -- "$id" || { echo "no such boot entry: $id" >&2; exit 2; }
+    bootctl set-oneshot "$id"
+    systemctl reboot
+    ;;
+bootmenu)
+    bootctl set-timeout-oneshot 30
+    systemctl reboot
+    ;;
+splash)
+    plymouth quit --retain-splash 2>/dev/null || true
+    ;;
+console)
+    systemctl start getty@tty2.service
+    chvt 2
+    ;;
+arm-trial)
+    main=$(main_entry)
+    fallback=""
+    for candidate in CachyOS.linux-cachyos CachyOS.linux-cachyos-lts; do
+        [[ $candidate != "$main" ]] && entries | grep -qxF "$candidate" && { fallback=$candidate; break; }
+    done
+    [[ -n $main && -n $fallback ]] || { echo "no fallback kernel to arm a trial with" >&2; exit 0; }
+    mkdir -p "$(dirname "$TRIAL")"
+    echo "$main" > "$TRIAL"
+    bootctl set-default "$fallback"     # if the new kernel's start fails...
+    bootctl set-oneshot "$main"         # ...but try it first
+    ;;
+trial-ok)
+    [[ -e $TRIAL ]] || exit 0
+    # Only a start of the new kernel itself proves it.
+    selected=$(tail -c +5 "/sys/firmware/efi/efivars/LoaderEntrySelected-$GUID" 2>/dev/null | iconv -f utf-16le -t utf-8 | tr -d '\0')
+    [[ $selected == "$(cat "$TRIAL")" ]] || exit 0
+    bootctl set-default ""              # limine.conf's default_entry again
+    rm -f "$TRIAL"
+    ;;
+*)
+    echo "unknown action: $action" >&2
+    exit 2
+    ;;
+esac

@@ -17,5 +17,37 @@ if [ -r /run/mudos/virtual-display ]; then
     done
     prefer="--prefer-output $prefer$virtual"
 fi
+
+# --- recovery: does this start show it? ---------------------------------------
+# boot-pending holds the boot id of a start that has not reached home yet; the
+# shell removes it when the boot splash finishes. Still there from an earlier
+# boot: that start never finished. recovery-next: the player asked for it.
+# update-trial: the first start after a kernel update (mudos-helper); if the
+# loader fell back to another kernel, that start failed.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/mudos"
+mkdir -p "$state"
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+MUDOS_RECOVERY=""
+selected=$(tail -c +5 /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f 2>/dev/null \
+           | tr -d '\000') || selected=""
+if [ -e "$state/recovery-next" ]; then
+    MUDOS_RECOVERY=requested
+    rm -f "$state/recovery-next"
+elif [ -e /var/lib/mudos/update-trial ] && [ -n "$selected" ] \
+     && [ "$selected" != "$(cat /var/lib/mudos/update-trial)" ]; then
+    MUDOS_RECOVERY=update
+elif [ -e "$state/boot-pending" ] && [ "$(cat "$state/boot-pending")" != "$boot_id" ]; then
+    MUDOS_RECOVERY=unfinished
+fi
+echo "$boot_id" > "$state/boot-pending"
+export MUDOS_RECOVERY
+
+# --- the splash: Plymouth hands its last frame to the shell -------------------
+# It shows the splash from the start of the boot and keeps it until here; it
+# lets go of the screen leaving that frame up, and the shell's first frame is
+# the same picture (BootSplash.qml), so nothing in between shows.
+# Plymouth takes that only from root: mudos-helper does it (polkit allows it).
+systemctl start mudos-helper@splash.service 2>/dev/null || true
+
 # shellcheck disable=SC2086
 exec gamescope -e --backend drm --xwayland-count 1 $prefer -- /usr/bin/mudos-shell

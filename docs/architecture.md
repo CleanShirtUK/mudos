@@ -53,6 +53,52 @@ There is no root daemon. Privileged actions go through existing system services
 (NetworkManager, BlueZ, logind) using polkit rules scoped to the `mudos` user,
 plus two narrowly allow-listed system units (system update, factory reset).
 
+## Starting up and recovery
+
+One picture from power-on to home. Limine starts its default entry at once
+and shows nothing (`timeout: 0`, `quiet: yes`). Plymouth's `mudos` theme draws
+the boot splash from the first kernel frame. `mudos-session` stops Plymouth
+through `mudos-helper@splash` with `--retain-splash`, just before gamescope
+starts. Plymouth's own quit, which would blank the screen, is a `Conflicts=` of
+the session. Gamescope puts nothing on screen until the shell's first frame.
+That frame is `BootSplash.qml`, the same picture: the logo at 11% of the
+screen's height, on `#0b0d12`. The logo is `shell/assets/boot-logo.png`, and
+install.sh copies it into the Plymouth theme and rebuilds the initramfs with
+`limine-mkinitcpio`. The splash holds while home is built behind it. It lets
+go once the network is up and every provider's first pass has finished, with
+sign-in checked and library read, and at most after 30 s. Then it fades into
+home.
+
+Recovery is a controller menu, `RecoveryMenu.qml`, and does not use the theme.
+It shows in four cases:
+
+- **Requested:** System › Power › Restart to recovery writes `recovery-next`.
+- **Held:** View + Menu was held for a second at the splash.
+- **Unfinished:** the last start never reached home. The session writes
+  `~/.local/state/mudos/boot-pending` with the boot id, and the splash removes
+  it.
+- **Update:** after a kernel update the pacman hook runs
+  `mudos-helper arm-trial`. That sets Limine's default entry to the standard
+  kernel and its one-shot entry to the BC250 kernel. If the new kernel reaches
+  home, `trial-ok` clears both. If it does not, the next start uses the
+  standard kernel and shows recovery.
+
+If the session keeps failing, `mudos-recovery.service` runs
+`mudos-shell --recovery` straight on KMS (eglfs). If that fails too, tty2
+gets a text console.
+
+From the menu, the player can:
+
+- start any kernel or btrfs snapshot Limine lists, once, through its one-shot
+  entry
+- show Limine's own menu once (keyboard)
+- reset the theme
+- restart the console
+- open the text console on tty2
+
+Root's part is `mudos-helper`, which the console user may start only as
+`mudos-helper@<action>.service` (polkit). It knows a fixed set of actions.
+
 ## IPC
 
 The shell talks to mudosd over a Unix socket (`$XDG_RUNTIME_DIR/mudos.sock`) using

@@ -57,6 +57,7 @@ FocusScope {
                 items: [
                     { text: "Sleep", action: () => root.power("system.sleep") },
                     { text: "Restart", action: () => root.power("system.restart") },
+                    { text: "Restart to recovery", action: () => Boot.restartToRecovery() },
                     { text: "Power off", action: () => root.power("system.powerOff") },
                     { text: "Cancel", action: () => root.close() },
                 ]
