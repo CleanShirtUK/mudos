@@ -13,15 +13,23 @@ FocusScope {
     property real strip: 58
     readonly property int count: blades.length
     readonly property real wide: width - (count - 1) * strip
-    readonly property Item currentContent: repeater.itemAt(current) ? repeater.itemAt(current).content : null
+    // Looked up when asked: itemAt() does not notify as the panels are made.
+    function contentAt(i) { const b = repeater.itemAt(i); return b ? b.content : null }
     clip: true
 
     function flip(i) {
         current = Math.max(0, Math.min(count - 1, i))
         Qt.callLater(focusCurrent)
     }
-    function focusCurrent() { if (currentContent && stack.activeFocus) currentContent.forceActiveFocus() }
+    function focusCurrent() {
+        // Also when the panels were just rebuilt (a name changed) and the
+        // focus went with the old ones: the scope round the stack still has it.
+        const held = stack.activeFocus || (stack.focus && stack.parent && stack.parent.activeFocus)
+        const c = contentAt(current)
+        if (c && held) c.forceActiveFocus()
+    }
     onActiveFocusChanged: if (activeFocus) focusCurrent()
+    onBladesChanged: Qt.callLater(focusCurrent)
 
     Repeater {
         id: repeater

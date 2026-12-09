@@ -231,6 +231,11 @@ Window {
             sourceComponent: GuideMenu { shell: home; game: home.runningGame.title ? home.runningGame : ({ title: "A game" }); focus: true }
             onLoaded: item.forceActiveFocus()
         }
+        Shortcut {   // previewing the first-run pages, likewise
+            sequence: "F11"
+            enabled: !Gamescope.available
+            onActivated: home.push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
+        }
         Shortcut {
             sequence: "F12"
             enabled: !Gamescope.available

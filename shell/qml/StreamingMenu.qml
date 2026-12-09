@@ -42,6 +42,7 @@ FocusScope {
         id: menu
         anchors { left: parent.left; top: parent.top }
         width: parent.width
+        height: Math.min(implicitHeight, parent.height)   // scrolls when given less room
         rowHeight: 96
         focus: true
         items: {
