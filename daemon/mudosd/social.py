@@ -111,6 +111,9 @@ class Network:
         p = self.provider()
         return bool(p and p.has_credentials())
 
+    def connecting(self) -> bool:
+        return False
+
     async def friends(self) -> list[dict]:
         return []
 
@@ -356,6 +359,9 @@ class DiscordNetwork(Network):
     def signed_in(self) -> bool:
         return self.bridge.signed_in()
 
+    def connecting(self) -> bool:
+        return self.bridge.connecting()
+
     async def friends(self) -> list[dict]:
         return await self.bridge.friends()
 
@@ -432,7 +438,9 @@ class Social:
             found: dict[str, dict] = {}
             for net in self.networks.values():
                 if not net.signed_in():
-                    if net.state != "setup":
+                    if net.connecting():
+                        net.state, net.message = "checking", ""
+                    elif net.state != "setup":
                         net.state, net.message = "signedOut", ""
                     # keep nothing from a network we are no longer signed in to
                     continue

@@ -604,6 +604,13 @@ class SteamProvider(Provider):
                 return   # while Steam is turning logons away, not one more
             if not await asyncio.to_thread(self._client_signed_in) or await asyncio.to_thread(_steam_running):
                 return
+            # Aurelia leaves presence to any running Valve client and then never
+            # announces the console online, so friends' statuses and incoming
+            # chat never arrive. Let it announce first (it holds for its session).
+            try:
+                await self._json("friends", "list", timeout=60)
+            except ProviderError as err:
+                log.info("Steam: friends not primed before the client starts: %s", err)
             await asyncio.to_thread(_quiet_client, self.client_root)
             await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
                                 "steam", "-silent"], timeout=30)

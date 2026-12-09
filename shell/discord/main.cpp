@@ -18,6 +18,7 @@
 #include "discordpp.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -25,6 +26,7 @@
 #include <QSocketNotifier>
 #include <QTimer>
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <unistd.h>
@@ -37,6 +39,9 @@ QString stateDir;
 bool ready = false;
 QByteArray inbuf;
 QTimer *friendsDebounce = nullptr;
+qint64 retryAt = 0;          // when to reconnect after a failed connection (no network yet, Discord down)
+int retryDelay = 5000;
+bool stopped = false;        // signed out or token refused: stay disconnected
 
 void emitLine(const QJsonObject &o) {
     const QByteArray line = QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
@@ -90,7 +95,11 @@ bool loadToken() {
     client->UpdateToken(discordpp::AuthorizationTokenType::Bearer, token.toStdString(),
                         [](discordpp::ClientResult r) {
         if (r.Successful()) client->Connect();
-        else { fprintf(stderr, "token not accepted: %s\n", r.Error().c_str()); event("signedOut"); }
+        else {
+            fprintf(stderr, "token not accepted: %s\n", r.Error().c_str());
+            stopped = true;
+            event("signedOut");
+        }
     });
     return true;
 }
@@ -102,10 +111,14 @@ void handle(const QJsonObject &req) {
 
     if (op == "reload") {
         ready = false;
+        stopped = false;
+        retryAt = 0;
         client->Disconnect();
         if (loadToken()) answer(id, true); else { answer(id, false); event("signedOut"); }
     } else if (op == "signOut") {
         ready = false;
+        stopped = true;
+        retryAt = 0;
         client->ClearRichPresence();
         client->Disconnect();
         answer(id, true);
@@ -202,12 +215,20 @@ int main(int argc, char **argv) {
                 discordpp::Client::ErrorToString(error).c_str(), detail);
         if (status == discordpp::Client::Status::Ready) {
             ready = true;
+            retryDelay = 5000;
+            retryAt = 0;
             event("ready");
-        } else if (status == discordpp::Client::Status::Disconnected && ready) {
+        } else if (status == discordpp::Client::Status::Disconnected) {
             ready = false;
+            if (error == discordpp::Client::Error::UnexpectedClose && detail == 4004) {
+                stopped = true;
+                event("signedOut");   // the token was refused
+            } else if (!stopped && error != discordpp::Client::Error::None && !retryAt) {
+                fprintf(stderr, "reconnecting in %d s\n", retryDelay / 1000);
+                retryAt = QDateTime::currentMSecsSinceEpoch() + retryDelay;
+                retryDelay = std::min(retryDelay * 2, 300000);
+            }
         }
-        if (error == discordpp::Client::Error::UnexpectedClose && detail == 4004)
-            event("signedOut");   // the token was refused
     });
     client->SetRelationshipCreatedCallback([friendsChanged](uint64_t, bool) { friendsChanged(); });
     client->SetRelationshipDeletedCallback([friendsChanged](uint64_t, bool) { friendsChanged(); });
@@ -231,7 +252,16 @@ int main(int argc, char **argv) {
     QSocketNotifier input(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&input, &QSocketNotifier::activated, readInput);
     QTimer pump;
-    QObject::connect(&pump, &QTimer::timeout, [] { discordpp::RunCallbacks(); });
+    QObject::connect(&pump, &QTimer::timeout, [] {
+        discordpp::RunCallbacks();
+        if (retryAt && QDateTime::currentMSecsSinceEpoch() >= retryAt) {   // see the status callback
+            retryAt = 0;
+            if (stopped || ready) return;
+            fprintf(stderr, "reconnecting\n");
+            client->Disconnect();
+            if (!loadToken()) { stopped = true; event("signedOut"); }
+        }
+    });
     pump.start(16);
 
     if (!loadToken()) event("signedOut");

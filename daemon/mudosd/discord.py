@@ -130,6 +130,10 @@ class DiscordBridge:
             return {"state": "signedOut", "message": ""}
         return {}
 
+    def connecting(self) -> bool:
+        """Signed in here but not connected yet (or retrying): no reason to offer a sign-in."""
+        return self.configured() and self.token_saved() and not self._signed_in
+
     def signed_in(self) -> bool:
         if not self.configured():
             self.network.state = "setup"

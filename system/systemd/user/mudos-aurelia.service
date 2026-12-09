@@ -4,7 +4,8 @@ ConditionPathExists=/usr/bin/aurelia
 # Steam turned this console's logon away: stay down (each start logs on
 # again) until the player signs in, which removes the file.
 ConditionPathExists=!%h/.local/share/mudos/steam-rejected.json
-PartOf=mudosd.service
+# Not PartOf mudosd: every start is a Steam logon, and Steam rate-limits them.
+# The daemon restarts it itself when the console's display changes.
 
 [Service]
 ExecStart=/usr/bin/aurelia daemon
