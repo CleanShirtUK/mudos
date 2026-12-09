@@ -119,7 +119,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
     static const QStringList looks{"framegen.status", "framegen.game", "streaming.status", "system.storage",
                                    "system.info", "system.onboarding", "metadata.status", "metadata.artOptions",
-                                   "companion.status"};
+                                   "companion.status", "store.home", "store.search", "store.game"};
     if (readOnly && !looks.contains(method)) {
         if (callback.isCallable())
             callback.call({QJSValue(), QJSValue(QStringLiteral("Preview: %1 is not sent").arg(method))});

@@ -22,6 +22,9 @@ FocusScope {
             tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                 shell: tab.shell, title: "Everything available", settingsKey: "available-all", view: "groups" })
             event.accepted = true
+        } else if (event.key === Buttons.select) {   // View: every store's shop at once
+            tab.shell.push(Qt.resolvedUrl("StorePage.qml"), { shell: tab.shell })
+            event.accepted = true
         }
     }
 
@@ -190,12 +193,12 @@ FocusScope {
             if (g && g.id) {
                 const list = [{ button: "a", text: "Open" }]
                 if (!g.blocked && !tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
-                list.push({ button: "y", text: "See all" }, { button: "start", text: "Browse by…" })
+                list.push({ button: "y", text: "See all" }, { button: "start", text: "Browse by…" }, { button: "select", text: "Store" })
                 return list
             }
             if (sh && sh.signedOut && sh.provider.available)
-                return [{ button: "a", text: "Sign in" }, { button: "start", text: "Browse by…" }]
-            return [{ button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Sign in" }, { button: "start", text: "Browse by…" }, { button: "select", text: "Store" }]
+            return [{ button: "start", text: "Browse by…" }, { button: "select", text: "Store" }]
         }
     }
 }

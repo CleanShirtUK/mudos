@@ -15,6 +15,7 @@ from .launcher import Launcher
 from .library import Library
 from .metadata import Metadata
 from .paths import Paths
+from .store import Store
 from .companion import Companion
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
@@ -63,6 +64,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("system", System(ctx))
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
+    ctx.rpc.register_object("store", Store(ctx))
     companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     streaming = ctx.streaming = Streaming(ctx)

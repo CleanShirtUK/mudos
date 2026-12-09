@@ -55,7 +55,9 @@ FocusScope {
     }
     readonly property var storeEntries: {
         Backend.providers
-        return Sources.available().map(s => {
+        const shop = { title: "Shop all stores", subtitle: "Steam, Epic and GOG in one place", icon: "bag",
+                       action: () => home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }) }
+        return [shop].concat(Sources.available().map(s => {
             const signedOut = s.provider.needsAccount && !s.provider.account
             return signedOut
                 ? { title: Sources.shelfName(s), subtitle: "Sign in to " + s.provider.name, icon: "key",
@@ -65,7 +67,7 @@ FocusScope {
                     folder: folderOf({ provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                        kind: s.kind || "", notInstalledOnly: true, sort: "title" },
                                      Sources.shelfName(s), "bag") }
-        })
+        }))
     }
     function power(method) {
         Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") })
