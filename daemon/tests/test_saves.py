@@ -32,7 +32,7 @@ class SnapshotTest(unittest.TestCase):
             saves = tmp / "save"
             saves.mkdir()
             (saves / "slot1").write_text("progress")
-            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=tmp / "Games")))
+            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=tmp / "Games", config=tmp / "config")))
             import mudosd.saves as mod
             stamps = iter(f"2026010{i}-000000" for i in range(9))
             real = mod.time.strftime
@@ -48,10 +48,26 @@ class SnapshotTest(unittest.TestCase):
 
     def test_nothing_to_keep(self):
         with tempfile.TemporaryDirectory() as tmp:
-            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=Path(tmp))))
+            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=Path(tmp), config=Path(tmp))))
             cloud.snapshot("g", [Path(tmp) / "none"])
             self.assertFalse((Path(tmp) / "saves").exists())
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HomeServerTest(unittest.TestCase):
+    def test_host_and_folder(self):
+        from mudosd.homesaves import check_folder, check_host
+        from mudosd.rpc import RpcError
+        self.assertEqual(check_host("192.168.0.197"), ("192.168.0.197", 22))
+        self.assertEqual(check_host(" nas.local:2222 "), ("nas.local", 2222))
+        for bad in ("-oProxyCommand=x", "a b", "host;rm", ""):
+            with self.assertRaises(RpcError):
+                check_host(bad)
+        self.assertEqual(check_folder("mudos-saves/"), "mudos-saves")
+        self.assertEqual(check_folder("/srv/backups/saves"), "/srv/backups/saves")
+        for bad in ("../etc", "a/$(x)", "", 'x"y'):
+            with self.assertRaises(RpcError):
+                check_folder(bad)

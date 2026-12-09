@@ -1,0 +1,93 @@
+import QtQuick
+import Mudos
+
+// Saves of games no store's cloud keeps (Epic and GOG games without cloud
+// saves), backed up with Ludusavi to a computer at home over SSH. The
+// password is used once, to add the console's own key there; it is not kept.
+SubPage {
+    id: page
+    title: "Saves on your home server"
+    property var status: ({})
+    property bool editing: false
+    property bool working: false
+    property string error: ""
+    // Opened from first-start setup: done goes back there.
+    property bool fromSetup: false
+    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+
+    function refresh() { Backend.call("saves.homeStatus", {}, (r, err) => { if (!err) page.status = r }) }
+    Component.onCompleted: refresh()
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "saves.homeChanged") page.status = params }
+    }
+    Keys.onPressed: (event) => {
+        if (editing && !working && Buttons.is(event, Buttons.b)) { editing = false; menu.forceActiveFocus(); event.accepted = true }
+    }
+
+    function setUp(values) {
+        page.error = ""
+        page.working = true
+        Backend.call("saves.homeSetUp", { host: values.host, user: values.user, password: values.password || "",
+                                           folder: values.folder || "mudos-saves" }, (r, err) => {
+            page.working = false
+            if (err) { page.error = err; return }
+            page.status = r
+            page.editing = false
+            menu.forceActiveFocus()
+            page.shell.toast("Saves back up to " + r.host, "good")
+            if (page.fromSetup) page.shell.pop()
+        })
+    }
+
+    aside: page.editing ? null : {
+        title: "Saves no store keeps",
+        about: "Steam, and most Epic and GOG games, keep your saves in their own cloud, and emulated games keep "
+             + "theirs in RomM. For the rest, the console backs saves up to a computer at home after you play, "
+             + "and brings them back before you play, with Ludusavi. Your password is used once, to let the "
+             + "console in with its own key; it is not kept.",
+        facts: [
+            { label: "Status", value: page.status.on ? "On" : page.status.host ? "Off" : "Not set up",
+              tone: page.status.on ? "good" : "" },
+            { label: "Server", value: page.status.host ? page.status.user + "@" + page.status.host : "—" },
+            { label: "Folder", value: page.status.host ? page.status.folder : "—" },
+        ].concat(page.status.hostKey ? [{ label: "Server's key", value: page.status.hostKey.replace("SHA256:", "").slice(0, 16) + "…" }] : []),
+        note: "Your server needs SSH turned on. Backups also stay on the console, in Games › saves › home." }
+    asideMinHeight: 520
+
+    MenuList {
+        id: menu
+        visible: !page.editing
+        width: page.listWidth
+        rowHeight: 96
+        focus: !page.editing
+        items: [{ text: page.status.host ? "Change server" : "Set up", action: () => page.editing = true }]
+               .concat(page.status.host && !page.status.on ? [{ text: "Turn back on", action: () =>
+                   page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }] : [])
+               .concat(page.status.on ? [{ text: "Turn off", danger: true,
+                   action: () => Backend.call("saves.homeTurnOff", {}, (r, err) => {
+                       if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Home server backups off", "good") }
+                   }) }] : [])
+    }
+
+    FormSignIn {
+        id: form
+        visible: page.editing
+        focus: page.editing
+        anchors.fill: parent
+        submitText: page.working ? "Connecting…" : "Connect"
+        requireAll: false
+        message: page.error || (page.working ? "Connecting to the server and adding the console's key…"
+                 : "The server's name or address, your user name and password there, and a folder in your home for the saves.")
+        error: !!page.error
+        fields: [{ id: "host", label: "Server", value: page.status.host ? page.status.host + (page.status.port && page.status.port !== 22 ? ":" + page.status.port : "") : "" },
+                 { id: "user", label: "User name", value: page.status.user || "" },
+                 { id: "password", label: "Password", kind: "secret", saved: !!page.status.on, savedText: "Key added" },
+                 { id: "folder", label: "Folder", value: page.status.folder || "mudos-saves" }]
+        onSubmitted: (values) => {
+            if (page.working) return
+            if (!(values.host || "").trim() || !(values.user || "").trim()) { page.error = "Enter the server and your user name there."; return }
+            page.setUp({ host: values.host.trim(), user: values.user.trim(), password: values.password || "", folder: (values.folder || "").trim() })
+        }
+    }
+}

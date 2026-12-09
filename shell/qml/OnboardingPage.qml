@@ -9,6 +9,13 @@ FocusScope {
     id: page
     property var shell
     property int step: 0
+    property var homeSaves: ({})
+    Component.onCompleted: refreshSaves()
+    function refreshSaves() { Backend.call("saves.homeStatus", {}, (r, err) => { if (!err) page.homeSaves = r }) }
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "saves.homeChanged") page.homeSaves = params }
+    }
 
     function finish() {
         Backend.call("system.finishOnboarding", {})
@@ -19,12 +26,13 @@ FocusScope {
         if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
     }
     onStepChanged: Qt.callLater(() => (step === 1 ? accounts : step === 2 ? streaming : buttons).forceActiveFocus())
+    onActiveFocusChanged: if (activeFocus && step === 3) refreshSaves()
 
     // The theme's page frame round it, as for every settings page (SubPage).
     readonly property string title: "Setup"
     readonly property var hints: step === 1 || step === 2
         ? [{ button: "a", text: "Select" }, { button: "start", text: "Continue" }, { button: "b", text: "Back" }]
-        : step === 3 ? [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+        : step >= 3 ? [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
                      : [{ button: "a", text: "Select" }]
     readonly property rect area: frame.item ? frame.item.area : Qt.rect(Theme.margin, 120, width - 2 * Theme.margin, height - 280)
     layer.enabled: Theme.pixelate > 1
@@ -48,6 +56,15 @@ FocusScope {
           note: "Every game starts from this screen. No store launcher ever opens." },
         null,   // the selected store, from the accounts list
         null,   // streaming, from its list
+        { title: "Your saves",
+          facts: [
+              { label: "Steam games", value: "Steam Cloud" },
+              { label: "Epic and GOG games", value: "Their store's cloud" },
+              { label: "Emulated games", value: "RomM" },
+              { label: "Everything else", value: page.homeSaves.on ? "Your home server · on" : "Your home server, if set up",
+                tone: page.homeSaves.on ? "good" : "" },
+          ],
+          note: "Saves come down before you play and go up after. Nothing is overwritten without a copy kept aside." },
         { title: "Good to know",
           facts: [
               { label: "Guide during a game", value: "Resume, home, quit" },
@@ -55,6 +72,7 @@ FocusScope {
               { label: "Your own files", value: "Tools › Files from your phone" },
               { label: "Accounts later", value: "System › Accounts" },
               { label: "Streaming later", value: "System › Streaming" },
+              { label: "Saves later", value: "System › Saves" },
           ],
           note: "Saves stay with the console when a game is uninstalled." },
     ]
@@ -71,14 +89,14 @@ FocusScope {
             width: Theme.hubListWidth
             spacing: 28
             Text {
-                text: "Step " + (page.step + 1) + " of 4"
+                text: "Step " + (page.step + 1) + " of 5"
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold
             }
             Text {
-                text: ["Welcome", "Your stores", "Other screens", "Ready to play"][page.step]
+                text: ["Welcome", "Your stores", "Other screens", "Your saves", "Ready to play"][page.step]
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -103,6 +121,9 @@ FocusScope {
                     "Play the console on a phone, tablet, TV or computer at home with the free "
                     + "Moonlight app. Turn streaming on to let your devices find it, then pair each "
                     + "one once with the PIN it shows. You can skip this and do it later.",
+                    "Most saves follow you by themselves, through each store's cloud and RomM. Some Epic "
+                    + "and GOG games have no cloud saves: those can back up to a computer at home with "
+                    + "Ludusavi. All it needs is SSH on that computer and your password there, once.",
                     "Everything is set. Your library fills in as each store answers, and game "
                     + "artwork and details follow by themselves."
                 ][page.step]
@@ -144,10 +165,15 @@ FocusScope {
             id: buttons
             anchors { left: column.left; top: column.bottom; topMargin: 48 }
             width: 520
-            visible: page.step === 0 || page.step === 3
-            focus: page.step === 0 || page.step === 3
+            visible: page.step === 0 || page.step >= 3
+            focus: page.step === 0 || page.step >= 3
             items: page.step === 0
                 ? [{ text: "Get started", action: () => page.step = 1 }]
+                : page.step === 3
+                ? [{ text: page.homeSaves.on ? "Backing up to " + page.homeSaves.host : "Back up to my home server",
+                     detail: page.homeSaves.on ? "Change" : "",
+                     action: () => page.shell.push(Qt.resolvedUrl("HomeSavesPage.qml"), { shell: page.shell, fromSetup: true }) },
+                   { text: page.homeSaves.on ? "Continue" : "Not now", action: () => page.step = 4 }]
                 : [{ text: "Start playing", action: () => page.finish() }]
         }
 

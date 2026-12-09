@@ -1,0 +1,229 @@
+"""Save backups to the player's home server, for games no store's cloud keeps.
+
+Ludusavi knows where some 20,000 PC games keep their saves (PCGamingWiki's
+manifest): it backs a game's saves up into a local folder and restores them,
+and with rclone mirrors that folder to a server. Here the server is the
+player's own machine at home, reached over SFTP with the console's own SSH
+key; the player's password is typed once, to add that key, and not kept.
+
+Everything lives in ~/.config/mudos/home-saves (0700): the key, the server's
+host key as first seen, rclone's remote "home" and Ludusavi's configuration.
+The local backups are in Games/saves/home.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shlex
+import shutil
+import socket
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from . import procutil
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+
+log = logging.getLogger("mudosd.homesaves")
+
+LUDUSAVI = "/usr/lib/mudos/bin/ludusavi"
+RCLONE = shutil.which("rclone") or "/usr/bin/rclone"
+SSH_OPTIONS = ["-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10"]
+ASKPASS = '#!/bin/sh\nprintf "%s\\n" "$MUDOS_SSH_SECRET"\n'
+
+
+def check_host(host: str) -> tuple[str, int]:
+    """"margaret", "192.168.0.197" or "nas.local:2222" -> (host, port)."""
+    host = host.strip()
+    port = 22
+    match = re.fullmatch(r"(.+):(\d{1,5})", host)
+    if match and ":" not in match.group(1):
+        host, port = match.group(1), int(match.group(2))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\]|[0-9A-Fa-f:]+", host) or host.startswith("-"):
+        raise RpcError("Enter the server's name or address, like 192.168.0.10.")
+    return host.strip("[]"), port
+
+
+def check_folder(folder: str) -> str:
+    folder = folder.strip().strip("/") if not folder.strip().startswith("/") else folder.strip().rstrip("/")
+    if not folder or not re.fullmatch(r"[A-Za-z0-9._/ -]+", folder) or ".." in folder.split("/"):
+        raise RpcError("The folder can have letters, numbers, spaces, dots, dashes and slashes.")
+    return folder
+
+
+class HomeSaves:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self.dir = ctx.paths.config / "home-saves"
+        self.key = self.dir / "id_ed25519"
+        self.known_hosts = self.dir / "known_hosts"
+        self.rclone_conf = self.dir / "rclone.conf"
+        self.config = self.dir / "ludusavi"
+        self.local = ctx.paths.games / "saves" / "home"
+        self._lock = asyncio.Lock()
+
+    # ---- what is set up ---------------------------------------------------------------
+    def settings(self) -> dict:
+        try:
+            return json.loads((self.dir / "settings.json").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    @property
+    def on(self) -> bool:
+        s = self.settings()
+        return bool(s.get("host") and s.get("on")) and Path(LUDUSAVI).exists()
+
+    def status(self) -> dict:
+        s = self.settings()
+        return {"on": self.on, "host": s.get("host", ""), "port": s.get("port", 22), "user": s.get("user", ""),
+                "folder": s.get("folder", "mudos-saves"), "hostKey": s.get("hostKey", ""),
+                "available": Path(LUDUSAVI).exists() and Path(RCLONE).exists(),
+                "publicKey": self.key.with_suffix(".pub").read_text().strip() if self.key.with_suffix(".pub").exists() else ""}
+
+    # ---- setting up -------------------------------------------------------------------
+    async def set_up(self, host: str, user: str, password: str, folder: str) -> dict:
+        host, port = check_host(host)
+        user = user.strip()
+        if not re.fullmatch(r"[a-z_][a-z0-9_.-]*\$?", user, re.I):
+            raise RpcError("Enter your user name on the server.")
+        folder = check_folder(folder or "mudos-saves")
+        if not self.status()["available"]:
+            raise RpcError("Ludusavi or rclone is missing: reinstall the console's software.")
+        async with self._lock:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.dir.chmod(0o700)
+            if not self.key.exists():
+                await procutil.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
+                                    f"mudos@{socket.gethostname()}", "-f", str(self.key)], timeout=30)
+            # The server as first met: remembered, and any other later refused.
+            try:
+                scan = await procutil.run(["ssh-keyscan", "-T", "8", "-p", str(port), "-t", "ed25519,ecdsa,rsa", host],
+                                          timeout=20)
+            except procutil.CommandError:
+                scan = ""
+            if not scan.strip():
+                raise RpcError(f"Nothing answered at {host}. Check the address and that the server is on.")
+            self.known_hosts.write_text(scan)
+            fingerprint = (await procutil.run(["ssh-keygen", "-l", "-f", str(self.known_hosts)], timeout=10)).split()
+            fingerprint = fingerprint[1] if len(fingerprint) > 1 else ""
+            target = [*SSH_OPTIONS, "-o", f"UserKnownHostsFile={self.known_hosts}", "-o", "StrictHostKeyChecking=yes",
+                      "-p", str(port), f"{user}@{host}"]
+            if password:
+                await self._add_key(target, password)
+            # From here on the key alone; and the folder made.
+            try:
+                await procutil.run(["ssh", "-i", str(self.key), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", *target,
+                                    "sh -c " + shlex.quote(f'mkdir -p "{self._remote_folder(folder)}"')], timeout=40)
+            except procutil.CommandError as err:
+                log.info("home server: %s", err)
+                if "Permission denied" in str(err):
+                    raise RpcError("The server did not accept the console's key. Check the password, or add the "
+                                   "key shown here to ~/.ssh/authorized_keys on the server.") from None
+                raise RpcError(f"Could not reach {host}: {str(err)[-160:]}") from None
+            # The local backups are what was last synced with the server: for
+            # another server (or folder) they mean nothing, so they go aside
+            # and the first sync with it starts as on a new console.
+            before = self.settings()
+            if before and (before.get("host"), before.get("folder")) != (host, folder) and self.local.is_dir() \
+                    and any(self.local.iterdir()):
+                self.local.rename(self.local.with_name(f"home-{before.get('host', 'old')}-{int(time.time())}"))
+            self._write_config(host, port, user, folder)
+            settings = {"on": True, "host": host, "port": port, "user": user, "folder": folder, "hostKey": fingerprint}
+            (self.dir / "settings.json").write_text(json.dumps(settings))
+        try:
+            await self.ludusavi("manifest", "update", timeout=300)
+        except procutil.CommandError as err:
+            log.warning("ludusavi manifest: %s", err)
+        return self.status()
+
+    def _remote_folder(self, folder: str) -> str:
+        return folder if folder.startswith("/") else "$HOME/" + folder
+
+    async def _add_key(self, target: list[str], password: str) -> None:
+        """The console's key into the server's authorized_keys, signed in this
+        once with the player's password (given to ssh by an askpass helper,
+        from the environment; never written down)."""
+        askpass = self.dir / "askpass"
+        askpass.write_text(ASKPASS)
+        askpass.chmod(0o700)
+        public = self.key.with_suffix(".pub").read_text().strip()
+        body = public.split()[1]
+        script = ('umask 077; mkdir -p "$HOME/.ssh" && touch "$HOME/.ssh/authorized_keys" && '
+                  f'{{ grep -qF "{body}" "$HOME/.ssh/authorized_keys" || '
+                  f'printf "%s\\n" "restrict {public}" >> "$HOME/.ssh/authorized_keys"; }}')
+        env = {"SSH_ASKPASS": str(askpass), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": os.environ.get("DISPLAY", ":0"),
+               "MUDOS_SSH_SECRET": password}
+        try:
+            await procutil.run(["setsid", "-w", "ssh", "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
+                                "-o", "PreferredAuthentications=password,keyboard-interactive", *target,
+                                "sh -c " + shlex.quote(script)], env=env, timeout=40)
+        except procutil.CommandError as err:
+            if "Permission denied" in str(err):
+                raise RpcError("The server did not accept that user name and password.") from None
+            raise RpcError(f"Could not sign in to the server: {str(err)[-160:]}") from None
+
+    def _write_config(self, host: str, port: int, user: str, folder: str) -> None:
+        self.rclone_conf.write_text(
+            "[home]\ntype = sftp\n"
+            f"host = {host}\nuser = {user}\nport = {port}\n"
+            f"key_file = {self.key}\nknown_hosts_file = {self.known_hosts}\n"
+            # No shell commands on the server (its login shell may be anything):
+            # files compare by size and time.
+            "shell_type = none\n")
+        self.rclone_conf.chmod(0o600)
+        self.config.mkdir(parents=True, exist_ok=True)
+        self.local.mkdir(parents=True, exist_ok=True)
+        q = json.dumps   # YAML reads JSON strings
+        (self.config / "config.yaml").write_text(
+            f"backup:\n  path: {q(str(self.local))}\n"
+            f"restore:\n  path: {q(str(self.local))}\n"
+            "cloud:\n  remote:\n    Custom:\n      id: home\n"
+            f"  path: {q(folder)}\n  synchronize: false\n"
+            f"apps:\n  rclone:\n    path: {q(RCLONE)}\n"
+            f"    arguments: {q('--config ' + str(self.rclone_conf) + ' --fast-list --ignore-checksum --contimeout 15s')}\n")
+
+    def turn_off(self) -> dict:
+        s = self.settings()
+        if s:
+            s["on"] = False
+            (self.dir / "settings.json").write_text(json.dumps(s))
+        return self.status()
+
+    # ---- Ludusavi ----------------------------------------------------------------------
+    async def ludusavi(self, *args: str, timeout: float = 300) -> str:
+        return await procutil.run([LUDUSAVI, "--config", str(self.config), "--try-manifest-update", *args],
+                                  timeout=timeout)
+
+    async def api(self, *args: str, timeout: float = 300) -> dict:
+        """Ludusavi's JSON answer, which it gives even when something failed
+        (a game it does not know): stdout whatever the exit code."""
+        proc = await asyncio.create_subprocess_exec(
+            LUDUSAVI, "--config", str(self.config), "--try-manifest-update", *args, "--api",
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise procutil.CommandError([LUDUSAVI, *args], -1, "timed out") from None
+        def json_in(data: bytes) -> str:
+            text = data.decode(errors="replace")
+            # Cloud commands may draw a progress line (terminal codes) first.
+            return text[text.find("{"):].strip() if "{" in text else ""
+        # Ludusavi 0.31's cloud commands answer on stderr, the rest on stdout.
+        text = json_in(out) or json_in(err)
+        if not text and proc.returncode == 0:
+            return {}
+        if not text:
+            raise procutil.CommandError([LUDUSAVI, *args], proc.returncode, err.decode(errors="replace"))
+        if out.strip() and err.strip():
+            log.info("ludusavi %s: %s", args[0], err.decode(errors="replace").strip()[-300:])
+        return json.loads(text)

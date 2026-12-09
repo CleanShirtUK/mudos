@@ -9,6 +9,9 @@
   RomM    RetroArch's save files, through RomM's device sync (5.4+): the
           console is a device; saves pair on (game, slot) with the player's
           other devices, the "autosave" slot as theirs do.
+  Home    Epic and GOG games with no cloud saves in their store: Ludusavi
+          backs them up to the player's own server, when they have set one
+          up (homesaves.py).
 
 Before a game starts its saves come down; after it ends they go up. Before
 anything comes down the save folder is copied aside (the last few are kept):
@@ -39,6 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import procutil
+from .homesaves import HomeSaves
 from .providers import windows
 from .providers.base import ProviderError
 from .rpc import RpcError
@@ -52,11 +56,16 @@ KEEP_SNAPSHOTS = 5
 GOG_BUILDS = "https://content-system.gog.com/products/{}/os/{}/builds?generation=2"
 GOG_REMOTE_CONFIG = "https://remote-config.gog.com/components/galaxy_client/clients/{}?component_version=2.0.45"
 RETRO_SAVES = {".srm", ".sav", ".mcr", ".eep", ".fla", ".sra", ".mpk", ".rtc", ".dsv"}
-SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "romm": "RomM"}
+SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "romm": "RomM",
+                 "home": "your home server"}
 
 
 class NoCloud(ProviderError):
     """The game has no cloud saves with its store: nothing to sync, nothing to say."""
+
+
+class NotKnown(ProviderError):
+    """Ludusavi does not know where the game keeps its saves."""
 
 
 class SyncConflict(Exception):
@@ -137,9 +146,20 @@ class CloudSaves:
         self.ctx = ctx
         self._locks: dict[str, asyncio.Lock] = {}
         self._gog_cache: dict[str, list[dict]] = {}
+        self.home = HomeSaves(ctx)
 
     # ---- what a game's saves are -------------------------------------------------
     def service(self, game: dict) -> str:
+        """Where the game's saves go: its store's cloud, RomM, or (a store
+        game with no cloud saves there) the player's home server."""
+        store = self._store(game)
+        if store in ("epic", "gog"):
+            state = self._state(game["id"])
+            if state.get("nocloud") or state.get("state") == "none" and "homeName" not in state:
+                return "home" if self.home.on else ""
+        return store
+
+    def _store(self, game: dict) -> str:
         provider = game["provider"]
         if provider in ("steam", "epic", "gog"):
             return provider
@@ -165,7 +185,11 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         service = self.service(game) if game else ""
         state = self._state(game_id) if state is None else state
-        if state.get("state") == "none":
+        if service == "home" and state.get("homeName") == "":
+            service = ""          # Ludusavi does not know the game
+        elif service == "home" and state.get("state") == "none":
+            state = {**state, "state": "never", "message": ""}
+        elif state.get("state") == "none":
             service = ""          # found out: this game has no cloud saves
         return {"supported": bool(service), "service": service, "serviceName": SERVICE_NAMES.get(service, ""),
                 "state": state.get("state", "never" if service else "off"), "syncedAt": state.get("at", 0.0),
@@ -192,8 +216,28 @@ class CloudSaves:
                 log.info("cloud saves of %s: %r", game_id, err)
                 has = True
             if not has:
-                self._set_state(game_id, state="none", message="")
+                self._set_state(game_id, nocloud=True, state="none", message="")
+        if self.service(game) == "home" and "homeName" not in self._state(game_id):
+            try:
+                await self._home_name(game)
+            except Exception as err:  # noqa: BLE001 - asked again at the first sync
+                log.info("ludusavi find %s: %r", game_id, err)
         return self._public(game_id)
+
+    async def rpc_home_status(self) -> dict:
+        return self.home.status()
+
+    async def rpc_home_set_up(self, host: str, user: str, password: str = "", folder: str = "mudos-saves") -> dict:
+        """The player's home server for saves no store keeps: their password,
+        once, adds the console's key there (and is not kept)."""
+        status = await self.home.set_up(host, user, password, folder)
+        self.ctx.rpc.notify("saves.homeChanged", status)
+        return status
+
+    async def rpc_home_turn_off(self) -> dict:
+        status = self.home.turn_off()
+        self.ctx.rpc.notify("saves.homeChanged", status)
+        return status
 
     async def rpc_sync(self, game_id: str) -> dict:
         """Both ways, now (a conflict is reported, not settled)."""
@@ -238,29 +282,38 @@ class CloudSaves:
     async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
         lock = self._locks.setdefault(game["id"], asyncio.Lock())
         async with lock:
-            service = self.service(game)
-            self._set_state(game["id"], state="syncing", message="")
-            try:
-                run = {"epic": self._epic, "gog": self._gog, "romm": self._romm}[service]
-                files = await run(game, direction, force)
-            except NoCloud as err:
-                self._set_state(game["id"], state="none", message=str(err))
+            # Twice at most: a store that turns out to have no cloud saves for
+            # the game hands it to the home server, if there is one.
+            for _ in range(2):
+                service = self.service(game)
+                if not service:
+                    return
+                self._set_state(game["id"], state="syncing", message="")
+                try:
+                    run = {"epic": self._epic, "gog": self._gog, "romm": self._romm, "home": self._home}[service]
+                    files = await run(game, direction, force)
+                except NotKnown as err:
+                    self._set_state(game["id"], state="none", homeName="", message=str(err))
+                    return
+                except NoCloud as err:
+                    self._set_state(game["id"], nocloud=True, state="none", message=str(err))
+                    continue
+                except SyncConflict as err:
+                    self._set_state(game["id"], state="conflict", message=str(err))
+                    self.ctx.rpc.notify("saves.conflict", {"gameId": game["id"], "title": game["title"],
+                                                           "service": SERVICE_NAMES[service], "message": str(err)})
+                    return
+                except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
+                    log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
+                    message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service].capitalize()} did not answer."
+                    self._set_state(game["id"], state="error", message=message)
+                    if not quiet:
+                        self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
+                                                       "text": message + " The game's saves on this console are as they were."})
+                    return
+                self._set_state(game["id"], state="synced", at=time.time(), message="",
+                                **({"files": files} if files is not None else {}))
                 return
-            except SyncConflict as err:
-                self._set_state(game["id"], state="conflict", message=str(err))
-                self.ctx.rpc.notify("saves.conflict", {"gameId": game["id"], "title": game["title"],
-                                                       "service": SERVICE_NAMES[service], "message": str(err)})
-                return
-            except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
-                log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
-                message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service]} did not answer."
-                self._set_state(game["id"], state="error", message=message)
-                if not quiet:
-                    self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
-                                                   "text": message + " The game's saves on this console are as they were."})
-                return
-            self._set_state(game["id"], state="synced", at=time.time(), message="",
-                            **({"files": files} if files is not None else {}))
 
     # ---- safety -------------------------------------------------------------------------
     def snapshot(self, game_id: str, folders: list[Path]) -> None:
@@ -378,6 +431,72 @@ class CloudSaves:
             files += sum(1 for p in path.rglob("*") if p.is_file())
         self._set_state(game["id"], gogTs=stamps)
         return files
+
+    # ---- home server (Ludusavi) ------------------------------------------------------------
+    async def _home_name(self, game: dict) -> str:
+        """The game's name in Ludusavi's manifest ("" when it is not there)."""
+        state = self._state(game["id"])
+        if "homeName" in state:
+            return state["homeName"]
+        names: list[str] = []
+        if game["provider"] == "gog" and game["extra"].get("gogId"):
+            names = list((await self.home.api("find", "--gog-id", str(game["extra"]["gogId"]))).get("games") or {})
+        if not names:
+            names = list((await self.home.api("find", "--normalized", game["title"])).get("games") or {})
+        name = names[0] if len(names) == 1 else ""
+        self._set_state(game["id"], homeName=name)
+        return name
+
+    def _home_prefix(self, game: dict) -> list[str]:
+        if game["provider"] == "gog" and game["extra"].get("platform", "windows") != "windows":
+            return []           # a Linux game: its saves are in the home folder
+        key = str(game["extra"]["gogId"]) if game["provider"] == "gog" else game["extra"]["appName"]
+        return ["--wine-prefix", str(_drive_c(windows.prefix_for(self.ctx.paths.games, game["provider"], key)).parent)]
+
+    async def _home(self, game: dict, direction: str, force: bool) -> int | None:
+        """Ludusavi's backup of the game, and its copy on the home server.
+
+        The local backup is what was last synced: the game's saves differing
+        from it changed here; the server's copy differing from it changed
+        elsewhere (unless an upload is still owed). Both is a conflict."""
+        name = await self._home_name(game)
+        if not name:
+            raise NotKnown("Ludusavi does not know where this game keeps its saves.")
+        home = self.home
+
+        def check(out: dict) -> dict:
+            errors = out.get("errors") or {}
+            if errors.get("cloudSyncFailed") or errors.get("cloudConflict") or errors.get("unknownGames") is None and errors:
+                log.info("ludusavi %s: %s", name, errors)
+                raise ProviderError("Your home server did not answer.")
+            return out
+
+        prefix = self._home_prefix(game)
+        live = check(await home.api("backup", "--preview", *prefix, name)).get("games", {}).get(name, {})
+        files = [Path(f) for f in live.get("files") or {}]
+        pending = self._state(game["id"]).get("homePending", False)
+        if force:
+            action = "pull" if direction == "down" else "push"
+        else:
+            here = live.get("change") in ("New", "Different")
+            there = bool(check(await home.api("cloud", "upload", "--preview", name)).get("cloud")) and not pending
+            if here and there:
+                raise SyncConflict("Saves changed both on this console and on your home server.")
+            action = "pull" if there else "push" if here or pending else ""
+            log.info("home saves of %s: changed here %s, there %s, upload owed %s: %s",
+                     game["id"], here, there, pending, action or "nothing to do")
+        if action == "pull":
+            await asyncio.to_thread(self.snapshot, game["id"], files)
+            check(await home.api("cloud", "download", "--force", name))
+            out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
+            files = [Path(f) for f in ((out.get("games") or {}).get(name) or {}).get("files") or {}] or files
+            self._set_state(game["id"], homePending=False)
+        elif action == "push":
+            check(await home.api("backup", "--force", *prefix, name))
+            self._set_state(game["id"], homePending=True)
+            check(await home.api("cloud", "upload", "--force", name))
+            self._set_state(game["id"], homePending=False)
+        return len(files)
 
     # ---- RomM ------------------------------------------------------------------------------------------
     def _romm_auth(self) -> dict:

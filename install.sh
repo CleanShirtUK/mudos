@@ -41,6 +41,7 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
 DEPS+=(xorg-server-xvfb gcc)   # PC ports: first-run setup off-screen; the file-dialog stand-in
+DEPS+=(rclone)   # Ludusavi's cloud: save backups to the home server over SFTP
 DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 BUILD_DEPS=(cmake ninja gcc)
@@ -96,6 +97,20 @@ fetch_tool gogdl \
 fetch_tool comet \
     https://github.com/imLinguin/comet/releases/download/v0.4.1/comet-x86_64-unknown-linux-gnu \
     868dd0b510f2c1c63a524b8e0466dd92bb2aecdb697217a690bf9effd04d3a5a
+# Ludusavi: where PC games keep their saves (PCGamingWiki's manifest), for
+# backups to the player's home server of saves no store's cloud keeps.
+LUDUSAVI=$TOOLS_DIR/ludusavi
+if ! { [[ -x $LUDUSAVI ]] && "$LUDUSAVI" --version 2>/dev/null | grep -q "0.31.0"; }; then
+    log "fetching ludusavi"
+    tmp=$(mktemp -d)
+    curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
+    if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
+        tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$LUDUSAVI"
+    else
+        echo "error: ludusavi checksum mismatch; not installed" >&2
+    fi
+    rm -rf "$tmp"
+fi
 GALAXY=$PREFIX/lib/mudos/comet/GalaxyCommunication.exe
 if [[ ! -f $GALAXY ]]; then
     log "fetching comet's Galaxy service"

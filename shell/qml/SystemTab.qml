@@ -15,6 +15,7 @@ FocusScope {
     property var storage: ({})
     property var metadata: ({})
     property var streaming: ({})
+    property var homeSaves: ({})
 
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
@@ -23,6 +24,7 @@ FocusScope {
         Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
+        Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
     }
     onActiveFocusChanged: if (activeFocus) refresh()
 
@@ -90,6 +92,15 @@ FocusScope {
                        { label: "Used", value: Format.bytes(storage.used) },
                        { label: "Drive size", value: Format.bytes(storage.total) },
                    ] : [] } },
+        { text: "Saves", icon: "folder",
+          detail: homeSaves.on ? "Home server" : "",
+          action: () => tab.open("HomeSavesPage.qml"),
+          panel: { title: "Saves",
+                   about: "Store games sync with their store's cloud and emulated games with RomM. "
+                        + "Games no store keeps saves for can back up to a computer at home.",
+                   facts: [{ label: "Home server", value: homeSaves.on ? homeSaves.user + "@" + homeSaves.host
+                                                        : homeSaves.host ? "Off" : "Not set up",
+                             tone: homeSaves.on ? "good" : "" }] } },
         { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: "Power", about: "Sleep, restart or turn off the console.",
