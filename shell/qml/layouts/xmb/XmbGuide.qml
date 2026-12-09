@@ -28,6 +28,10 @@ FocusScope {
         categories: [
             { name: root.game.title || "Game", icon: "gamepad", model: [
                 { title: "Resume", icon: "play", action: () => root.shell.resumeGame() },
+                { title: "Friends", icon: "people",
+                  subtitle: root.shell && root.shell.social.unread ? root.shell.social.unread + " new messages"
+                          : root.shell && root.shell.friendsOnline ? root.shell.friendsOnline + " online" : "Chat, invite, join",
+                  action: () => root.shell.openSocial() },
                 root.frameGen ? { title: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                                   subtitle: "A changes it, live", icon: "sparkle", action: () => root.nextMultiplier() } : null,
                 Gamepad.mouseMode

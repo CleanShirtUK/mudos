@@ -40,6 +40,7 @@ FocusScope {
     readonly property var blades: [
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [
             { text: "Resume", action: () => root.shell.resumeGame() },
+            { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
             root.frameGen ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                               subtitle: "A changes it, live", action: () => root.nextMultiplier() } : null,
             Gamepad.mouseMode

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .metadata import Metadata
     from .paths import Paths
     from .rpc import RpcServer
+    from .social import Social
     from .streaming import Streaming
 
 
@@ -28,3 +29,4 @@ class Context:
     metadata: "Metadata" = field(init=False)
     framegen: "FrameGen" = field(init=False)
     streaming: "Streaming" = field(init=False)
+    social: "Social" = field(init=False)

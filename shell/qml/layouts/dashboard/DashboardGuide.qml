@@ -20,6 +20,7 @@ FocusScope {
     }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
+        { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
         root.frameGen ? { text: "Frame gen " + root.frameGen.running.settings.multiplier + "×", action: () => root.nextMultiplier() } : null,
         Gamepad.mouseMode ? { text: "Mouse: on", action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
                           : { text: "Mouse", action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },

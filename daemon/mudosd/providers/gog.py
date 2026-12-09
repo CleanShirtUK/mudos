@@ -76,6 +76,15 @@ class GogProvider(Provider):
             raise ProviderError("GOG sign-in has expired; sign in again.")
         return str(creds["access_token"])
 
+    def user_id(self) -> str:
+        """The signed-in account's GOG user id, from gogdl's auth file."""
+        try:
+            data = json.loads(self.auth_file.read_text())
+        except (OSError, ValueError):
+            return ""
+        creds = next(iter(data.values()), {}) if data and all(isinstance(v, dict) for v in data.values()) else data
+        return str(creds.get("user_id") or "")
+
     async def _get(self, url: str, token: str | None = None) -> Any:
         def fetch() -> Any:
             headers = {"User-Agent": "mudos"}

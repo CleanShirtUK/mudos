@@ -16,6 +16,7 @@ from .library import Library
 from .metadata import Metadata
 from .paths import Paths
 from .store import Store
+from .social import Social
 from .companion import Companion
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
@@ -65,6 +66,8 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("store", Store(ctx))
+    ctx.social = Social(ctx)
+    ctx.rpc.register_object("social", ctx.social)
     companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     streaming = ctx.streaming = Streaming(ctx)
@@ -78,6 +81,7 @@ async def main_async(args: argparse.Namespace) -> None:
     await companion.start()
     ctx.jobs.start()
     ctx.library.refresh()
+    ctx.social.start()
     steam = ctx.library.providers.get("steam")
     if steam is not None and hasattr(steam, "warm_client"):
         asyncio.get_running_loop().create_task(steam.warm_client())

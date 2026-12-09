@@ -38,6 +38,7 @@ Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     m_root = it.data->root;
     m_steamGame = atom("STEAM_GAME");
     m_steamOverlay = atom("STEAM_OVERLAY");
+    m_externalOverlay = atom("GAMESCOPE_EXTERNAL_OVERLAY");
     m_baseLayer = atom("GAMESCOPECTRL_BASELAYER_APPID");
     m_opacity = atom("_NET_WM_WINDOW_OPACITY");
     m_focusedApp = atom("GAMESCOPE_FOCUSED_APP");
@@ -96,6 +97,13 @@ void Gamescope::registerOverlay(QQuickWindow *window) {
     m_ours.insert(id);
     setCardinal(id, m_steamOverlay, {1});
     setCardinal(id, m_opacity, {0});
+}
+
+void Gamescope::registerNotifier(QQuickWindow *window) {
+    if (!m_conn || !window) return;
+    const auto id = xcb_window_t(window->winId());
+    m_ours.insert(id);
+    setCardinal(id, m_externalOverlay, {1});
 }
 
 void Gamescope::setOverlayShown(QQuickWindow *window, bool shown) {

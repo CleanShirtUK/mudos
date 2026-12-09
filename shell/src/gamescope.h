@@ -55,6 +55,9 @@ public:
 
     Q_INVOKABLE void registerHome(QQuickWindow *window);
     Q_INVOKABLE void registerOverlay(QQuickWindow *window);
+    // A window gamescope draws over everything, games included, that never
+    // takes input (as performance overlays are): notices during a game.
+    Q_INVOKABLE void registerNotifier(QQuickWindow *window);
     // Gamescope keeps painting an overlay's last frame after it unmaps, so the
     // overlay stays mapped and is shown/hidden through its opacity (as Steam does).
     Q_INVOKABLE void setOverlayShown(QQuickWindow *window, bool shown);
@@ -88,6 +91,7 @@ private:
     QSocketNotifier *m_notifier = nullptr;
     _XCBKeySymbols *m_keysyms = nullptr;
     xcb_atom_t m_steamGame = 0, m_steamOverlay = 0, m_baseLayer = 0, m_opacity = 0;
+    xcb_atom_t m_externalOverlay = 0;
     xcb_atom_t m_focusedApp = 0, m_focusedWindow = 0, m_netWmName = 0, m_utf8 = 0;
     QSet<xcb_window_t> m_ours;
     QString m_game;

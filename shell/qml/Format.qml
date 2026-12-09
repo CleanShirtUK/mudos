@@ -6,7 +6,7 @@ import QtQuick
 QtObject {
     function providerName(id) {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ports: "Ports & Free Games",
-                  emulation: "Retro Systems", romm: "RomM" })[id] || id
+                  emulation: "Retro Systems", romm: "RomM", discord: "Discord" })[id] || id
     }
     // Ways to browse grouped (Menu › Group by), and what each row is called.
     readonly property var groupings: [

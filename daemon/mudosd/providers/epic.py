@@ -186,12 +186,18 @@ class EpicProvider(Provider):
             return None
         return WEB_EXCHANGE.format(code=urllib.parse.quote(code), url=urllib.parse.quote(url, safe=""))
 
-    async def _exchange_code(self) -> str:
+    async def session(self) -> dict:
+        """legendary's session ({access_token, account_id, ...}), refreshed
+        when close to expiry. Empty when not signed in."""
         user = self.ctx.paths.provider_config(self.id) / "user.json"
         token = json.loads(user.read_text()) if user.exists() else {}
-        if time.time() > _epoch(token.get("expires_at", "")) - 120:
+        if token and time.time() > _epoch(token.get("expires_at", "")) - 120:
             await self._run("status", timeout=120)     # legendary refreshes its session
             token = json.loads(user.read_text())
+        return token
+
+    async def _exchange_code(self) -> str:
+        token = await self.session()
 
         def fetch() -> str:
             req = urllib.request.Request(EXCHANGE_API, headers={

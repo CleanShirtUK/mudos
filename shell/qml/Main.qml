@@ -33,6 +33,23 @@ Window {
         return null
     }
     function toast(text, kind) { toasts.show(text, kind || "info") }
+    // Friends on every network (social.overview), kept current for Tools and the Guide.
+    property var social: ({ networks: [], friends: [], unread: 0, ready: false })
+    readonly property int friendsOnline: (social.friends || []).filter(f => f.state === "ingame" || f.state === "online").length
+    function loadSocial() { Backend.call("social.overview", {}, (r, err) => { if (!err) home.social = r }) }
+    function openSocial() {
+        if (runningId && (guideOpen || Gamescope.gameInFront)) goHome()
+        push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
+    }
+    // A friend's news: over the game while one is in front, else on the console.
+    function socialToast(p) {
+        const inGame = runningId !== "" && Gamescope.gameInFront && Gamescope.available
+        let text = p.text
+        if (inGame && (p.kind === "message" || p.kind === "invite")) text += "  ·  Guide › Friends"
+        const kind = p.kind === "invite" ? "good" : "info"
+        if (inGame) gameToasts.show(text, kind)
+        else toasts.show(text, kind)
+    }
     // A failure the player can act on: in full, until dismissed (not a toast that fades).
     function notice(title, body) { notices.show(title, body) }
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
@@ -141,7 +158,7 @@ Window {
     }
     Connections {
         target: Backend
-        function onConnectedChanged() { home.checkOnboarding() }
+        function onConnectedChanged() { home.checkOnboarding(); if (Backend.connected) home.loadSocial() }
     }
 
     property var homePage: null
@@ -182,6 +199,8 @@ Window {
         target: Backend
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
+            if (method === "social.changed") home.social = params
+            else if (method === "social.toast") home.socialToast(params)
             if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
@@ -322,6 +341,26 @@ Window {
             }
         }
         onLoaded: forceActiveFocus()
+    }
+
+    // ---- Notices over a game: drawn by gamescope above everything, no input ----
+    Window {
+        id: notifier
+        flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+               | Qt.WindowTransparentForInput
+        color: "transparent"
+        x: 0; y: 0
+        width: home.width
+        height: home.height
+        visible: Gamescope.available
+        Component.onCompleted: Gamescope.registerNotifier(notifier)
+        Item {
+            width: 1920
+            height: 1080
+            anchors.centerIn: parent
+            scale: Math.min(notifier.width / width, notifier.height / height)
+            Toasts { id: gameToasts; anchors.fill: parent }
+        }
     }
 
     // ---- Guide overlay: gamescope draws this window above the game ----------
