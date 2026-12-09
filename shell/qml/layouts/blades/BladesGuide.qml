@@ -30,8 +30,9 @@ FocusScope {
     BladeStack {
         id: stack
         focus: true
-        x: -6; y: 60
-        width: 820; height: parent.height - 120
+        x: 0; y: 0
+        width: 900; height: parent.height
+        strip: 58; bulge: 18; labelSize: 28; header: 100; footer: 84; margin: 26
         blades: [
             { name: root.game.title || "Game", color: root.colors[0], component: gameBlade },
             { name: "Power", color: root.colors[4], component: powerBlade },
@@ -42,7 +43,7 @@ FocusScope {
         FocusScope {
             MenuList {
                 focus: true
-                x: 52; y: 130; width: parent.width - 104
+                x: 0; y: 10; width: parent.width
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
                     root.frameGen ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
@@ -57,7 +58,7 @@ FocusScope {
                 ].filter(x => x)
             }
             HintBar {
-                anchors { left: parent.left; bottom: parent.bottom; margins: 48 }
+                anchors { left: parent.left; bottom: parent.bottom; bottomMargin: 20; leftMargin: 6 }
                 hints: [{ button: "a", text: "Select" }, { button: "b", text: "Resume" }]
             }
         }
@@ -67,7 +68,7 @@ FocusScope {
         FocusScope {
             MenuList {
                 focus: true
-                x: 52; y: 130; width: parent.width - 104
+                x: 0; y: 10; width: parent.width
                 items: [
                     { text: "Sleep", action: () => root.power("system.sleep") },
                     { text: "Restart", action: () => root.power("system.restart") },

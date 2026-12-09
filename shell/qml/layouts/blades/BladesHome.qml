@@ -2,7 +2,7 @@ import QtQuick
 import Mudos
 
 // The top level as blades: Home, Library, Available, Tools, System, flipped
-// with the bumpers. Above them the console's name and the time.
+// with the bumpers.
 FocusScope {
     id: home
     property var shell
@@ -14,41 +14,32 @@ FocusScope {
         else if (event.key === Buttons.start) { blades.flip(4); event.accepted = true }
     }
 
-    readonly property var colors: (Theme.t.blades || {}).colors || ["#6cae2a", "#1d97c4", "#ee8f17", "#8657cc", "#7f8a96"]
-
-    Text {
-        x: 90; y: 44
-        text: "Mudos"
-        color: Theme.t.blades ? Theme.t.blades.ink : "#2a3138"
-        font.family: Theme.displayFont
-        font.pixelSize: Theme.textTitle
-        font.weight: Font.Bold
-    }
-    BladesClock { anchors { right: parent.right; rightMargin: 90; top: parent.top; topMargin: 52 } }
-    Row {
-        anchors { right: parent.right; rightMargin: 90; bottom: parent.bottom; bottomMargin: 26 }
-        spacing: 16
-        ButtonHint { button: "lb" }
-        ButtonHint { button: "rb" }
-    }
+    readonly property var colors: (Theme.t.blades || {}).colors || ["#5cb31b", "#1c8fd6", "#f08c12", "#8b4fcf", "#5f7f99"]
 
     BladeStack {
         id: blades
         focus: true
-        x: 48; y: 130
-        width: parent.width - 96
-        height: parent.height - 130 - 90
+        anchors.fill: parent
+        headerRight: Component { BladesBrand {} }
         blades: [
-            { name: "Home", color: home.colors[0], component: homeBlade },
-            { name: "Library", color: home.colors[1], component: libraryBlade },
-            { name: "Available", color: home.colors[2], component: availableBlade },
+            { name: "Home", title: "Recently played", color: home.colors[0], component: homeBlade },
+            { name: "Library", title: "Your games", color: home.colors[1], component: libraryBlade },
+            { name: "Available", title: "Get games", color: home.colors[2], component: availableBlade },
             { name: "Tools", color: home.colors[3], component: toolsBlade },
             { name: "System", color: home.colors[4], component: systemBlade },
         ]
     }
+    Row {   // flipping, at the left of the footer
+        z: 400
+        x: blades.page.x + 36
+        y: blades.page.y + blades.page.height - 10 - blades.footer / 2 - height / 2
+        spacing: 12
+        ButtonHint { button: "lb" }
+        ButtonHint { button: "rb" }
+    }
     Component { id: homeBlade; BladesRecent { shell: home.shell } }
-    Component { id: libraryBlade; LibraryTab { shell: home.shell; topInset: 100 } }
-    Component { id: availableBlade; AvailableTab { shell: home.shell; topInset: 100 } }
-    Component { id: toolsBlade; ToolsTab { shell: home.shell; topInset: 130; showTitle: false } }
-    Component { id: systemBlade; SystemTab { shell: home.shell; topInset: 130; showTitle: false } }
+    Component { id: libraryBlade; LibraryTab { shell: home.shell; topInset: 0; footer: blades.footer } }
+    Component { id: availableBlade; AvailableTab { shell: home.shell; topInset: 0; footer: blades.footer } }
+    Component { id: toolsBlade; ToolsTab { shell: home.shell; topInset: 10; showTitle: false; footer: blades.footer } }
+    Component { id: systemBlade; SystemTab { shell: home.shell; topInset: 10; showTitle: false; footer: blades.footer } }
 }

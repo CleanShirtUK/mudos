@@ -16,18 +16,26 @@ FocusScope {
         onCountChanged: if (count && (list.currentIndex < 0 || list.currentIndex >= count)) list.currentIndex = 0
     }
 
+    Rectangle {   // the list sits in a shallow tray
+        x: list.x - 8; y: list.y - 8
+        width: list.width + 16; height: list.height + 16
+        radius: 16
+        color: Qt.rgba(0, 0, 0, 0.10)
+        border.color: Qt.rgba(1, 1, 1, 0.32)
+        border.width: 2
+    }
     ListView {
         id: list
         focus: true
-        x: 52; y: 130
-        width: 600
-        height: parent.height - y - 110
+        x: 10; y: 10
+        width: 640
+        height: parent.height - y - 118
         model: games
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
-        preferredHighlightEnd: height - 78
+        preferredHighlightEnd: height - 90
         highlightMoveDuration: Theme.fast
         spacing: 4
         delegate: Item {
@@ -36,7 +44,7 @@ FocusScope {
             readonly property var game: model.game
             readonly property bool chosen: ListView.isCurrentItem && list.activeFocus
             width: list.width
-            height: 74
+            height: 86
             Rectangle {
                 anchors.fill: parent
                 radius: 4
@@ -51,22 +59,32 @@ FocusScope {
                 anchors.fill: parent
                 radius: 4
                 visible: !row.chosen
-                color: Qt.rgba(0, 0, 0, 0.12)
+                color: Qt.rgba(1, 1, 1, 0.07)
             }
             GameArt {
                 id: thumb
                 x: 8; anchors.verticalCenter: parent.verticalCenter
-                width: 39; height: 58
+                width: 48; height: 70
                 art: row.game.art; title: ""; provider: row.game.provider
             }
-            Text {
+            Column {
                 anchors { left: thumb.right; leftMargin: 20; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                text: row.game.title
-                color: row.chosen ? "#1d2328" : "white"
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                font.weight: row.chosen ? Font.DemiBold : Font.Normal
-                elide: Text.ElideRight
+                Text {
+                    width: parent.width
+                    text: row.game.title
+                    color: row.chosen ? "#1d2328" : "white"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    text: Format.sourceName(row.game)
+                    color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    elide: Text.ElideRight
+                }
             }
         }
         Keys.onPressed: (event) => {
@@ -86,8 +104,8 @@ FocusScope {
     Rectangle {
         id: tile
         visible: !!blade.current
-        x: 700; y: 130
-        width: Math.min(parent.width - x - 60, 900)
+        x: 690; y: 10
+        width: Math.min(parent.width - x - 10, 900)
         height: width * 9 / 16
         color: "white"
         radius: 6
@@ -138,7 +156,7 @@ FocusScope {
                color: Qt.rgba(1, 1, 1, 0.85); font.family: Theme.font; font.pixelSize: Theme.textBody }
     }
     HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: 48 }
+        anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: (96 - height) / 2 }
         hints: !blade.current ? [{ button: "a", text: "Open Available" }]
              : blade.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" }, { button: "x", text: "Details" }]
              : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]

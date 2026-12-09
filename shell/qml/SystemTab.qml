@@ -7,6 +7,9 @@ FocusScope {
     id: tab
     property var shell
     property real topInset: 150      // room for the layout's own bar
+    // A footer band the layout draws at the bottom of this space (Blades):
+    // the content stops above it and the hints sit in it, with no fade.
+    property real footer: 0
     property bool showTitle: true    // off where the layout names the space itself
     property var storage: ({})
     property var metadata: ({})
@@ -133,7 +136,8 @@ FocusScope {
         detail: (tab.items[menu.currentIndex] || {}).panel || {}
     }
     HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
+                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 56 }
         hints: [{ button: "a", text: "Open" }]
     }
 }

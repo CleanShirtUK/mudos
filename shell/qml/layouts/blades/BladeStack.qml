@@ -1,20 +1,34 @@
 import QtQuick
 import Mudos
 
-// Panels stacked edge to edge: the open one wide, the rest showing only their
-// edge with their name up it. The bumpers flip them; a flip slides the next
-// panel over the last, like turning a page.
-// blades: [{ name, color, component }]; a blade's content is made the first
-// time it opens and kept, so coming back finds it as it was left.
+// Blades: the open one fills the screen in its colour, its page laid on it;
+// the ones already passed stand on the left as curved metal edges, the ones
+// still to come on the right, each with its name down its edge. The bumpers
+// flip them, sweeping an edge across from one side to the other.
+// blades: [{ name, title?, color, component? }]; a blade's content is made the
+// first time it opens and kept, so coming back finds it as it was left.
 FocusScope {
     id: stack
     property var blades: []
     property int current: 0
-    property real strip: 58
+    property real strip: 72
+    property real bulge: 26
+    property real labelSize: 34
+    property real margin: 34                   // round the page
+    property real header: 118
+    property real footer: 96
+    property Component headerRight: null
     readonly property int count: blades.length
-    readonly property real wide: width - (count - 1) * strip
+    readonly property int rightCount: count - current - 1
+    readonly property color colour: blades[current] ? blades[current].color : Theme.accent
+    // The page between the edges, and where a blade's content goes on it.
+    readonly property real leftInner: (current + 1) * strip + bulge
+    readonly property real rightInner: width - rightCount * strip - (rightCount > 0 ? bulge : 0)
+    readonly property rect page: Qt.rect(leftInner + margin * 0.7, margin,
+                                         rightInner - leftInner - margin * (rightCount > 0 ? 1.4 : 1.7), height - 2 * margin)
+    readonly property rect area: Qt.rect(page.x + 30, page.y + header + 8, page.width - 60, page.height - header - 18)
     // Looked up when asked: itemAt() does not notify as the panels are made.
-    function contentAt(i) { const b = repeater.itemAt(i); return b ? b.content : null }
+    function contentAt(i) { const b = contents.itemAt(i); return b ? b.content : null }
     clip: true
 
     function flip(i) {
@@ -31,8 +45,99 @@ FocusScope {
     onActiveFocusChanged: if (activeFocus) focusCurrent()
     onBladesChanged: Qt.callLater(focusCurrent)
 
+    property color face: colour
+    Behavior on face { ColorAnimation { duration: Theme.normal + 80 } }
+    ShaderEffect {   // the open blade's face
+        anchors.fill: parent
+        readonly property color tint: stack.face
+        readonly property real w: width
+        readonly property real h: height
+        property real time: 0
+        NumberAnimation on time { from: 0; to: 600; duration: 600000; loops: Animation.Infinite; running: !Gamescope.gameInFront }
+        fragmentShader: "qrc:/shaders/bladesurface.frag.qsb"
+    }
+
     Repeater {
-        id: repeater
+        model: stack.blades
+        BladeEdge {
+            required property var modelData
+            required property int index
+            readonly property bool passed: index <= stack.current
+            rightSide: !passed
+            // left: the first blade outermost; right: the last
+            inner: passed ? (index + 1) * stack.strip + stack.bulge
+                          : stack.width - (stack.count - index) * stack.strip - stack.bulge
+            Behavior on inner { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
+            height: stack.height
+            z: passed ? 100 - index : 100 + index
+            strip: stack.strip
+            bulge: stack.bulge
+            labelSize: stack.labelSize
+            grooveTop: stack.height * 0.07 + Math.abs(passed ? stack.current - index : index - stack.current - 1) * stack.height * 0.025
+            coloured: index === stack.current
+            tint: coloured ? modelData.color : "#d3d9dd"
+            label: modelData.name
+        }
+    }
+
+    Item {   // the page
+        id: page
+        z: 300
+        x: stack.page.x; y: stack.page.y
+        width: stack.page.width; height: stack.page.height
+        Behavior on x { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
+        Behavior on width { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
+        Rectangle {
+            anchors.fill: parent
+            radius: 30
+            color: Qt.rgba(1, 1, 1, 0.09)
+            border.color: Qt.rgba(1, 1, 1, 0.38)
+            border.width: 2
+        }
+        Item {   // the header band: a raised, glossy strip
+            width: parent.width; height: stack.header
+            clip: true
+            Rectangle {
+                width: parent.width; height: parent.height + 40
+                radius: 30
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.42) }
+                    GradientStop { position: 0.45; color: Qt.rgba(1, 1, 1, 0.22) }
+                    GradientStop { position: 0.75; color: Qt.rgba(1, 1, 1, 0.12) }
+                }
+                border.color: Qt.rgba(1, 1, 1, 0.5)
+                border.width: 2
+            }
+            Rectangle { y: parent.height - 2; x: 18; width: parent.width - 36; height: 2; color: Qt.rgba(0, 0, 0, 0.12) }
+        }
+        Rectangle {   // the footer band, sunk a little
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 10 }
+            height: stack.footer
+            radius: 24
+            gradient: Gradient {
+                GradientStop { position: 0; color: Theme.fade(Qt.darker(stack.face, 1.35), 0.75) }
+                GradientStop { position: 1; color: Theme.fade(Qt.darker(stack.face, 1.15), 0.6) }
+            }
+            border.color: Qt.rgba(1, 1, 1, 0.22)
+        }
+        Text {
+            x: 40
+            height: stack.header
+            verticalAlignment: Text.AlignVCenter
+            text: stack.blades[stack.current] ? (stack.blades[stack.current].title || stack.blades[stack.current].name) : ""
+            color: "white"
+            font.family: Theme.displayFont
+            font.pixelSize: stack.header * 0.38
+            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+        }
+        Loader {
+            anchors { right: parent.right; rightMargin: 40; verticalCenter: parent.top; verticalCenterOffset: stack.header / 2 }
+            sourceComponent: stack.headerRight
+        }
+    }
+
+    Repeater {
+        id: contents
         model: stack.blades
         Item {
             id: blade
@@ -42,74 +147,17 @@ FocusScope {
             property bool made: open
             onOpenChanged: if (open) made = true
             readonly property Item content: loader.item
-            x: index <= stack.current ? index * stack.strip : stack.width - (stack.count - index) * stack.strip
-            Behavior on x { NumberAnimation { duration: Theme.normal + 80; easing.type: Easing.OutCubic } }
-            width: stack.wide
-            height: stack.height
-            z: index
-
-            Rectangle {   // the panel
-                anchors.fill: parent
-                radius: 6
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.lighter(blade.modelData.color, 1.22) }
-                    GradientStop { position: 0.35; color: blade.modelData.color }
-                    GradientStop { position: 1.0; color: Qt.darker(blade.modelData.color, 1.35) }
-                }
-                Rectangle {   // a sheen across the top, as on lacquered plastic
-                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 2 }
-                    height: parent.height * 0.22
-                    radius: 6
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: Qt.rgba(1, 1, 1, 0.28) }
-                        GradientStop { position: 1; color: Qt.rgba(1, 1, 1, 0) }
-                    }
-                }
-                Rectangle {   // the edge, shaded where it lies on the panel before it
-                    width: 10; height: parent.height
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.35) }
-                        GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0) }
-                    }
-                }
-                Rectangle { x: 1; width: 1; height: parent.height; color: Qt.rgba(1, 1, 1, 0.45) }
-            }
-            Text {   // the name up the edge
-                visible: !blade.open
-                width: stack.height - 80
-                // Turned up the edge about its top left corner: it then runs
-                // from y upwards, so y is where its foot goes.
-                x: stack.strip / 2 - height / 2
-                y: 40 + width
-                rotation: -90
-                transformOrigin: Item.TopLeft
-                horizontalAlignment: Text.AlignRight
-                text: blade.modelData.name
-                color: "white"
-                font.family: Theme.displayFont
-                font.pixelSize: 30
-                font.weight: Font.DemiBold
-                style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
-            }
-            Text {   // the name across the top of the open blade
-                visible: blade.open
-                x: 52; y: 26
-                text: blade.modelData.name
-                color: "white"
-                font.family: Theme.displayFont
-                font.pixelSize: Theme.textTitle
-                font.weight: Font.Bold
-                style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
-            }
+            z: 301
+            x: stack.area.x; y: stack.area.y
+            width: stack.area.width; height: stack.area.height
             Loader {
                 id: loader
                 anchors.fill: parent
-                active: blade.made
-                visible: blade.open
+                active: blade.made && !!blade.modelData.component
+                visible: opacity > 0
                 opacity: blade.open ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.normal } }
-                sourceComponent: blade.modelData.component
+                sourceComponent: blade.modelData.component || null
                 onLoaded: if (blade.open) Qt.callLater(stack.focusCurrent)
             }
         }

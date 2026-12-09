@@ -34,6 +34,9 @@ FocusScope {
     }
     readonly property Item active: grouped ? shelves : grid
     property real topInset: 150
+    // A footer band the layout draws at the bottom of this space (Blades):
+    // the content stops above it and the hints sit in it, with no fade.
+    property real footer: 0
 
     // The chosen chip by key, so it survives chips coming and going.
     property string chipKey: ""
@@ -251,7 +254,7 @@ FocusScope {
         id: shelves
         visible: browser.grouped
         focus: browser.grouped
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: browser.footer
                   top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
                   topMargin: 20 }
         topInset: 0
@@ -267,14 +270,14 @@ FocusScope {
         genre: browser.genre
     }
 
-    EdgeFade { id: gridFade; target: grid; fadeHeight: 200 }
+    EdgeFade { id: gridFade; target: grid; fadeHeight: browser.footer > 0 ? 40 : 200 }
 
     GridView {
         id: grid
         visible: !browser.grouped
         focus: !browser.grouped
         anchors { left: parent.left; right: parent.right; top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-                  bottom: parent.bottom; topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
+                  bottom: parent.bottom; bottomMargin: browser.footer + (browser.footer > 0 ? 8 : 0); topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
         cellWidth: width / Math.max(1, Math.floor(width / 268))
         cellHeight: 408
@@ -290,7 +293,7 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
         topMargin: 16
-        bottomMargin: 140
+        bottomMargin: browser.footer > 0 ? 30 : 140
         delegate: Item {
             id: cell
             required property var game
@@ -340,6 +343,7 @@ FocusScope {
     }
 
     Rectangle {   // keeps the hints readable over the grid
+        visible: browser.footer <= 0
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 220
         gradient: Gradient {
@@ -349,7 +353,8 @@ FocusScope {
     }
     HintBar {
         visible: !keyboard.visible
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
+                  rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 56 }
         // X is a game's second action everywhere (Details here, Install in
         // Available); only what applies to the focused game is shown.
         hints: browser.grouped

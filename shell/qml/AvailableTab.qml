@@ -11,6 +11,9 @@ FocusScope {
     id: tab
     property var shell
     property real topInset: 150      // room for the layout's own bar
+    // A footer band the layout draws at the bottom of this space (Blades):
+    // the content stops above it and the hints sit in it, with no fade.
+    property real footer: 0
     readonly property var shelfList: { Backend.providers; return Sources.available() }
 
     // Start: everything to install at once, in rows by platform, genre, series...
@@ -28,7 +31,7 @@ FocusScope {
         // Dissolves under the button hints instead of running behind them.
         layer.enabled: true
         layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
-        anchors { fill: parent; topMargin: tab.topInset }
+        anchors { fill: parent; topMargin: tab.topInset; bottomMargin: tab.footer > 0 ? tab.footer + 8 : 0 }
         model: tab.shelfList
         spacing: 36
         clip: true
@@ -37,7 +40,7 @@ FocusScope {
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - 520
         highlightMoveDuration: Theme.normal
-        bottomMargin: 160
+        bottomMargin: tab.footer > 0 ? 30 : 160
         cacheBuffer: 1600
 
         delegate: FocusScope {
@@ -176,10 +179,11 @@ FocusScope {
         }
     }
 
-    EdgeFade { id: shelvesFade; target: shelves }
+    EdgeFade { id: shelvesFade; target: shelves; fadeHeight: tab.footer > 0 ? 40 : 240 }
 
     HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
+                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 56 }
         readonly property var shelf: shelves.currentItem
         hints: {
             const sh = shelf, g = sh ? sh.focusGame : null, jobs = Backend.jobs   // re-evaluates as downloads start

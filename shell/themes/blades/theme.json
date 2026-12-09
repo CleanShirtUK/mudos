@@ -1,12 +1,12 @@
 {
     "name": "Blades",
     "author": "Mudos",
-    "description": "Bright lacquered panels that flip like pages with the bumpers.",
+    "description": "Curved metal blades that flip with the bumpers, each opening a glossy coloured page.",
     "schema": 1,
     "layout": "blades",
     "blades": {
-        "colors": ["#62a823", "#1b93c2", "#ec8a12", "#8452c8", "#7c8793"],
-        "page": "#5f6b77",
+        "colors": ["#5cb31b", "#1c8fd6", "#f08c12", "#8b4fcf", "#4f86b3"],
+        "page": "#4f86b3",
         "ink": "#2a3138"
     },
     "flavours": [
