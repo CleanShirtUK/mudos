@@ -11,7 +11,7 @@ FocusScope {
     property int section: -1          // the open space, -1 for the buttons
     property int chosen: 0
 
-    function showTab(i) { section = -1; chosen = i; menu.forceActiveFocus() }
+    function showTab(i) { if (i > 0) { chosen = i; open(i) } else { section = -1; chosen = 0; menu.forceActiveFocus() } }
     function open(i) {
         sections.itemAt(i).made = true
         section = i
@@ -26,8 +26,11 @@ FocusScope {
         { name: "Play", detail: home.lastGame ? home.lastGame.title : "", tab: 0 },
         { name: "Library", detail: "", tab: 1 },
         { name: "Available", detail: "", tab: 2 },
-        { name: "Tools", detail: "", tab: 3 },
-        { name: "System", detail: "", tab: 4 },
+        { name: "Store", detail: "", tab: 3 },
+        { name: "Friends", detail: home.shell && home.shell.social.unread ? home.shell.social.unread + " new"
+                                 : home.shell && home.shell.friendsOnline ? home.shell.friendsOnline + " online" : "", tab: 4 },
+        { name: "Tools", detail: "", tab: 5 },
+        { name: "System", detail: "", tab: 6 },
     ]
 
     // ---- the buttons ---------------------------------------------------------
@@ -62,7 +65,7 @@ FocusScope {
                 if (event.key === Qt.Key_Up) { home.chosen = Math.max(0, home.chosen - 1); event.accepted = true }
                 else if (event.key === Qt.Key_Down) { home.chosen = Math.min(home.entries.length - 1, home.chosen + 1); event.accepted = true }
                 else if (Buttons.is(event, Buttons.a)) { home.open(home.chosen); event.accepted = true }
-                else if (event.key === Buttons.start) { home.open(4); event.accepted = true }
+                else if (event.key === Buttons.start) { home.open(6); event.accepted = true }
             }
         }
         Repeater {
@@ -71,9 +74,9 @@ FocusScope {
                 required property var modelData
                 required property int index
                 // Along a gentle arc around the core.
-                readonly property real d: index - 2
-                x: 900 - Math.abs(d) * Math.abs(d) * 26
-                y: 540 - height / 2 + d * 128
+                readonly property real d: index - (home.entries.length - 1) / 2
+                x: 900 - Math.abs(d) * Math.abs(d) * 18
+                y: 540 - height / 2 + d * 112
                 text: modelData.name
                 detail: modelData.detail
                 chosen: home.chosen === index && menu.activeFocus
@@ -95,7 +98,7 @@ FocusScope {
     }
     Repeater {
         id: sections
-        model: [homeTab, libraryTab, availableTab, toolsTab, systemTab]
+        model: [homeTab, libraryTab, availableTab, storeTab, friendsTab, toolsTab, systemTab]
         Loader {
             required property var modelData
             required property int index
@@ -108,8 +111,8 @@ FocusScope {
             sourceComponent: modelData
             Keys.onPressed: (event) => {
                 if (Buttons.is(event, Buttons.b)) { home.close(); event.accepted = true }
-                else if (event.key === Buttons.lb) { home.open((home.section + 4) % 5); event.accepted = true }
-                else if (event.key === Buttons.rb) { home.open((home.section + 1) % 5); event.accepted = true }
+                else if (event.key === Buttons.lb) { home.open((home.section + 6) % 7); event.accepted = true }
+                else if (event.key === Buttons.rb) { home.open((home.section + 1) % 7); event.accepted = true }
             }
         }
     }
@@ -120,6 +123,8 @@ FocusScope {
     Component { id: homeTab; HomeTab { shell: home.shell; topInset: 170 } }
     Component { id: libraryTab; LibraryTab { shell: home.shell; topInset: 170 } }
     Component { id: availableTab; AvailableTab { shell: home.shell; topInset: 170 } }
+    Component { id: storeTab; StoreTab { shell: home.shell; topInset: 170 } }
+    Component { id: friendsTab; FriendsTab { shell: home.shell; topInset: 190 } }
     Component { id: toolsTab; ToolsTab { shell: home.shell; topInset: 200; showTitle: false } }
     Component { id: systemTab; SystemTab { shell: home.shell; topInset: 200; showTitle: false } }
 }

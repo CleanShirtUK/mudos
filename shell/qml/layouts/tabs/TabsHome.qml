@@ -7,7 +7,7 @@ FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Available", "Tools", "System"]
+    readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "Tools", "System"]
 
     function showTab(i) {
         tab = (i + tabs.length) % tabs.length
@@ -18,7 +18,7 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
-        else if (event.key === Buttons.start) { showTab(4); event.accepted = true }
+        else if (event.key === Buttons.start) { showTab(6); event.accepted = true }
     }
 
     // ---- top bar ----------------------------------------------------------
@@ -76,6 +76,8 @@ FocusScope {
         HomeTab { shell: page.shell }
         LibraryTab { shell: page.shell }
         AvailableTab { shell: page.shell }
+        StoreTab { shell: page.shell }
+        FriendsTab { shell: page.shell }
         ToolsTab { shell: page.shell }
         SystemTab { shell: page.shell }
     }

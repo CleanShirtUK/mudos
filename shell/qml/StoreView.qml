@@ -1,0 +1,242 @@
+import QtQuick
+import Mudos
+
+// Every store at once: Steam, Epic and GOG as one shop. Shelves of what is
+// free, on sale, selling and new; Y searches every store together and the
+// results fill a grid that fits whatever room the view has. A game that
+// several stores sell is one card, with a dot per store; its page shows each
+// store's price, and buying happens on the phone (a QR code).
+// Used by the Store space (StoreTab) and the Store page (StorePage).
+FocusScope {
+    id: view
+    property var shell
+    property real sideMargin: Theme.margin    // between the edge and the first card
+    property var sections: []
+    property string query: ""
+    property var results: null       // null: not searching
+    property bool loading: false
+    property bool loaded: false
+    property string error: ""
+    property string typed: ""
+    readonly property bool searching: results !== null
+    readonly property bool typing: keyboard.visible
+    readonly property var current: searching
+        ? (grid.currentIndex >= 0 && results.length ? results[grid.currentIndex] : null)
+        : (shelves.currentItem ? shelves.currentItem.focusItem : null)
+    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: "Buy options" }] : [])
+        .concat([{ button: "y", text: "Search" }])
+        .concat(searching ? [{ button: "b", text: "Clear search" }] : [])
+
+    function load() {
+        loading = true
+        error = ""
+        Backend.call("store.home", {}, (r, err) => {
+            loading = false
+            loaded = true
+            if (err) { error = err; return }
+            sections = r.sections || []
+        })
+    }
+    function search(text) {
+        query = text.trim()
+        if (!query) { clearSearch(); return }
+        loading = true
+        Backend.call("store.search", { query: query }, (r, err) => {
+            loading = false
+            if (err) { view.shell.toast(err, "bad"); return }
+            results = r.items || []
+            grid.currentIndex = 0
+            grid.positionViewAtBeginning()
+            grid.forceActiveFocus()
+        })
+    }
+    function clearSearch() {
+        results = null
+        query = ""
+        shelves.forceActiveFocus()
+    }
+    function openKeyboard() {
+        typed = query
+        keyboard.visible = true
+        keyboard.forceActiveFocus()
+    }
+    function open(game) {
+        if (game) view.shell.push(Qt.resolvedUrl("StoreGamePage.qml"), { shell: view.shell, game: game })
+    }
+    // The shops are visited the first time the view is shown, not at start-up.
+    onVisibleChanged: if (visible && !loaded && !loading) load()
+    Component.onCompleted: if (visible) load()
+
+    Keys.onPressed: (event) => {
+        if (keyboard.visible) return
+        if (event.key === Buttons.y) { openKeyboard(); event.accepted = true }
+        else if (searching && (event.key === Buttons.x || Buttons.is(event, Buttons.b))) { clearSearch(); event.accepted = true }
+    }
+
+    // ---- shelves ---------------------------------------------------------------
+    ListView {
+        id: shelves
+        anchors.fill: parent
+        visible: !view.searching
+        focus: !view.searching
+        clip: true
+        model: view.sections
+        spacing: 30
+        keyNavigationEnabled: true
+        highlightRangeMode: ListView.ApplyRange
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: Math.max(0, height - 420)
+        highlightMoveDuration: Theme.normal
+        cacheBuffer: 1400
+
+        delegate: FocusScope {
+            id: shelf
+            required property var modelData
+            required property int index
+            readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
+            width: shelves.width
+            height: 56 + 370
+            focus: ListView.isCurrentItem
+
+            Text {
+                x: view.sideMargin
+                width: parent.width - 2 * view.sideMargin
+                height: 48
+                verticalAlignment: Text.AlignVCenter
+                text: shelf.modelData.title
+                color: Theme.text
+                elide: Text.ElideRight
+                font.family: Theme.font
+                font.pixelSize: Theme.textLarge
+                font.weight: Font.DemiBold
+            }
+            ListView {
+                id: row
+                y: 56
+                width: parent.width
+                height: 370
+                orientation: ListView.Horizontal
+                focus: true
+                clip: true
+                model: shelf.modelData.items
+                spacing: 24
+                // room for the chosen card to grow without being cut
+                leftMargin: Math.max(view.sideMargin, 14)
+                rightMargin: Math.max(view.sideMargin, 14)
+                keyNavigationEnabled: true
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: leftMargin
+                preferredHighlightEnd: width - rightMargin - 220
+                highlightMoveDuration: Theme.normal
+                cacheBuffer: 1200
+                delegate: StoreCard {
+                    required property var modelData
+                    required property int index
+                    y: 20
+                    game: modelData
+                    selected: shelf.activeFocus && ListView.isCurrentItem
+                }
+                Keys.onPressed: (event) => {
+                    if (Buttons.is(event, Buttons.a)) { view.open(shelf.focusItem); event.accepted = true }
+                }
+            }
+        }
+    }
+
+    // ---- search results: a grid that fits the view -----------------------------
+    GridView {
+        id: grid
+        anchors { fill: parent; leftMargin: view.sideMargin; rightMargin: view.sideMargin }
+        visible: view.searching
+        focus: view.searching
+        clip: true
+        model: view.results || []
+        readonly property int columns: Math.max(1, Math.floor(width / 250))
+        cellWidth: Math.floor(width / columns)
+        cellHeight: 380
+        keyNavigationEnabled: true
+        highlightRangeMode: GridView.ApplyRange
+        preferredHighlightBegin: 56
+        preferredHighlightEnd: Math.max(56 + cellHeight, height - 20)
+        highlightMoveDuration: Theme.normal
+        cacheBuffer: 1200
+        header: Text {
+            width: grid.width
+            height: 56
+            verticalAlignment: Text.AlignVCenter
+            text: view.results && view.results.length ? "Results for “" + view.query + "”" : "Nothing found for “" + view.query + "”"
+            color: Theme.text
+            elide: Text.ElideRight
+            font.family: Theme.font
+            font.pixelSize: Theme.textLarge
+            font.weight: Font.DemiBold
+        }
+        delegate: Item {
+            required property var modelData
+            required property int index
+            width: grid.cellWidth
+            height: grid.cellHeight
+            StoreCard {
+                anchors.centerIn: parent
+                game: parent.modelData
+                selected: grid.activeFocus && parent.index === grid.currentIndex
+            }
+        }
+        Keys.onPressed: (event) => {
+            if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
+        }
+    }
+
+    Column {   // loading, failed, or nothing at all
+        anchors.centerIn: parent
+        spacing: 24
+        visible: !view.searching && (view.sections.length === 0 || view.loading && view.sections.length === 0)
+        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.loading }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached." : "Nothing in the stores right now."
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+    }
+    BusyDots {   // a search on its way, over what is shown
+        anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
+        visible: view.loading && (view.searching || view.sections.length > 0)
+    }
+
+    Rectangle {   // what is being typed
+        visible: keyboard.visible
+        z: 5
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 24 - keyboard.height * (1 - keyboard.scale) }
+        width: Math.min(parent.width - 2 * view.sideMargin, 1100)
+        height: 84
+        radius: Theme.pill(84)
+        color: Theme.background
+        border.color: Theme.accent
+        border.width: 2
+        Text {
+            anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
+            verticalAlignment: Text.AlignVCenter
+            text: view.typed ? view.typed + "▏" : "Search Steam, Epic and GOG"
+            color: view.typed ? Theme.text : Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textLarge
+            elide: Text.ElideLeft
+        }
+    }
+    OnScreenKeyboard {
+        id: keyboard
+        visible: false
+        z: 5
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
+        // never wider than the room it is in
+        scale: Math.min(1, view.width / width)
+        transformOrigin: Item.Bottom
+        function close() { visible = false; (view.searching ? grid : shelves).forceActiveFocus() }
+        onTyped: (text) => view.typed = view.typed + text
+        onBackspace: view.typed = view.typed.slice(0, -1)
+        onEnter: { close(); view.search(view.typed) }
+        onClosed: close()
+    }
+}

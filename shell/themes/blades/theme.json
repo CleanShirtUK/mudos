@@ -5,7 +5,7 @@
     "schema": 1,
     "layout": "blades",
     "blades": {
-        "colors": ["#5cb31b", "#1c8fd6", "#f08c12", "#8b4fcf", "#4f86b3"],
+        "colors": ["#5cb31b", "#1c8fd6", "#f08c12", "#d6383a", "#17a398", "#8b4fcf", "#4f86b3"],
         "page": "#4f86b3",
         "ink": "#2a3138"
     },

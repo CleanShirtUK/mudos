@@ -1,9 +1,10 @@
 import QtQuick
 import Mudos
 
-// The top level as a cross bar: Power, Settings, Tools, Game, Store across.
-// Game lists installed games, most recent first, after a Library folder (one
-// folder per source); Store has a folder per store or system to install from.
+// The top level as a cross bar: Power, Settings, Tools, Game, Available,
+// Store, Friends across. Game lists installed games, most recent first, after
+// a Library folder (one folder per source); Available has a folder per store
+// or system to install from; Store shops every store; Friends lists them.
 // A plays or opens, Y shows what else can be done with the selected entry.
 FocusScope {
     id: home
@@ -13,7 +14,7 @@ FocusScope {
     function showTab(i) {
         options.close()
         bar.closeAll()
-        bar.choose([3, 3, 4, 2, 1][i] ?? 3)
+        bar.choose([3, 3, 4, 5, 6, 2, 1][i] ?? 3)
         if (i === 1 && gameEntries.length) bar.openFolder(gameEntries[0].folder)
         bar.forceActiveFocus()
     }
@@ -55,9 +56,7 @@ FocusScope {
     }
     readonly property var storeEntries: {
         Backend.providers
-        const shop = { title: "Shop all stores", subtitle: "Steam, Epic and GOG in one place", icon: "bag",
-                       action: () => home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }) }
-        return [shop].concat(Sources.available().map(s => {
+        return Sources.available().map(s => {
             const signedOut = s.provider.needsAccount && !s.provider.account
             return signedOut
                 ? { title: Sources.shelfName(s), subtitle: "Sign in to " + s.provider.name, icon: "key",
@@ -67,7 +66,30 @@ FocusScope {
                     folder: folderOf({ provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                        kind: s.kind || "", notInstalledOnly: true, sort: "title" },
                                      Sources.shelfName(s), "bag") }
-        }))
+        })
+    }
+    readonly property var shopEntries: [
+        { title: "Shop every store", subtitle: "Steam, Epic and GOG in one place", icon: "cart",
+          action: () => home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }) },
+        { title: "Search every store", subtitle: "One search, every store's price", icon: "search",
+          action: () => home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell, startSearch: true }) },
+    ]
+    readonly property var friendEntries: {
+        const social = home.shell ? home.shell.social : {}
+        const state = f => f.state === "ingame" ? "Playing " + (f.game || "a game")
+                         : f.state === "online" ? "Online" : f.state === "away" ? "Away"
+                         : f.lastSeen ? "Last seen " + Format.ago(f.lastSeen) : "Offline"
+        const signIn = (social.networks || []).filter(n => n.state === "signedOut" || n.state === "setup").map(n => ({
+            title: "Sign in to " + Format.providerName(n.id), subtitle: "See your friends there", icon: "key",
+            action: () => home.shell.push(Qt.resolvedUrl(n.id === "discord" ? "../../DiscordSignInPage.qml" : "../../AccountsPage.qml"),
+                                          { shell: home.shell, network: n }) }))
+        const friends = (social.friends || []).map(f => ({
+            title: f.name + (f.unread ? "  (" + f.unread + " new)" : ""), icon: "user",
+            subtitle: state(f) + " · " + Format.providerName(f.network),
+            action: () => home.shell.push(Qt.resolvedUrl("../../FriendPage.qml"), { shell: home.shell, friend: f }) }))
+        const all = { title: "All friends", subtitle: "Every network, with who's online", icon: "people",
+                      action: () => home.shell.push(Qt.resolvedUrl("../../SocialPage.qml"), { shell: home.shell }) }
+        return [all].concat(signIn).concat(friends)
     }
     function power(method) {
         Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") })
@@ -87,7 +109,9 @@ FocusScope {
             { name: "Settings", icon: "gear", model: system.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Tools", icon: "tools", model: tools.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Game", icon: "gamepad", model: home.gameEntries },
-            { name: "Store", icon: "bag", model: home.storeEntries },
+            { name: "Available", icon: "bag", model: home.storeEntries },
+            { name: "Store", icon: "cart", model: home.shopEntries },
+            { name: "Friends", icon: "people", model: home.friendEntries },
         ]
         onActivated: (e) => {
             if (e.game) {

@@ -1,7 +1,7 @@
 import QtQuick
 import Mudos
 
-// The dock: the five spaces, a divider, then recently played games. The
+// The dock: the seven spaces, a divider, then recently played games. The
 // selected tile swells and its neighbours with it, its name floats above,
 // and a running game has a small triangle under it. A opens a space or plays
 // a game; up goes to the open window.
@@ -17,8 +17,10 @@ FocusScope {
         { name: "Games", icon: "gamepad", color: "#2f7fe0", space: 0 },
         { name: "Library", icon: "library", color: "#b8762a", space: 1 },
         { name: "Available", icon: "bag", color: "#3fa63a", space: 2 },
-        { name: "Tools", icon: "tools", color: "#6d7883", space: 3 },
-        { name: "System", icon: "gear", color: "#8c949c", space: 4 },
+        { name: "Store", icon: "cart", color: "#d0453a", space: 3 },
+        { name: "Friends", icon: "people", color: "#2aa3a0", space: 4 },
+        { name: "Tools", icon: "tools", color: "#6d7883", space: 5 },
+        { name: "System", icon: "gear", color: "#8c949c", space: 6 },
     ]
     GameFilter { id: recent; installedOnly: true; playedOnly: true; sort: "recent" }
     // (Built in a function: as a binding body this crashes qmlcachegen 6.12.)

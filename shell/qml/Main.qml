@@ -39,7 +39,9 @@ Window {
     function loadSocial() { Backend.call("social.overview", {}, (r, err) => { if (!err) home.social = r }) }
     function openSocial() {
         if (runningId && (guideOpen || Gamescope.gameInFront)) goHome()
-        push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
+        stack.pop(null)
+        if (homePage) homePage.showTab(4)     // the Friends space
+        else push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
     }
     // A friend's news: over the game while one is in front, else on the console.
     function socialToast(p) {

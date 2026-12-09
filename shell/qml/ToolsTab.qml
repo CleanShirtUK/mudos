@@ -24,22 +24,7 @@ FocusScope {
     readonly property var finished: Backend.jobs.filter(j => j.state === "done" || j.state === "failed")
     readonly property var fgSettings: frameGen.settings || {}
 
-    readonly property var social: tab.shell ? tab.shell.social : ({})
-    readonly property var friendsList: social.friends || []
-    readonly property var friendsPlaying: friendsList.filter(f => f.state === "ingame")
     readonly property var items: [
-        { text: "Friends", icon: "people", subtitle: "Steam, Discord, Epic, GOG",
-          detail: social.unread ? social.unread + " new" : tab.shell && tab.shell.friendsOnline ? tab.shell.friendsOnline + " online" : "",
-          action: () => tab.shell.openSocial(),
-          panel: { title: "Friends",
-                   about: "Your friends from every network in one list: who's online and what they're playing. "
-                        + "Chat, invite them into your game, or join theirs.",
-                   facts: [{ label: "Online", value: String(tab.shell ? tab.shell.friendsOnline : 0) }]
-                          .concat(social.unread ? [{ label: "New messages", value: String(social.unread), tone: "good" }] : [])
-                          .concat(friendsPlaying.slice(0, 4).map(f => ({ label: f.name, value: f.game }))),
-                   note: (social.networks || []).filter(n => n.state !== "ready").map(n => Format.providerName(n.id)).join(", ")
-                         ? "Not signed in: " + (social.networks || []).filter(n => n.state !== "ready" && n.state !== "error")
-                                                .map(n => Format.providerName(n.id)).join(", ") : "" } },
         { text: "Frame generation", icon: "sparkle", subtitle: "Lossless Scaling",
           detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : fgSettings.enabled ? "On" : "Per game",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),

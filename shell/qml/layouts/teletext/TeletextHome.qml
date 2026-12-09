@@ -40,7 +40,8 @@ FocusScope {
     function showTab(i) {
         history = []
         const pages = [{ num: 101, kind: "recent" }, { num: 200, kind: "sources" }, { num: 300, kind: "stores" },
-                       { num: 400, kind: "tools" }, { num: 500, kind: "system" }]
+                       { num: 400, kind: "shop" }, { num: 500, kind: "friends" }, { num: 600, kind: "tools" },
+                       { num: 700, kind: "system" }]
         current = { num: 100, kind: "index" }
         if (i > 0) go(pages[i]); else arrive(current, 0, 0)
     }
@@ -54,6 +55,10 @@ FocusScope {
     Item { visible: false; SystemTab { id: system; shell: home.shell } ToolsTab { id: tools; shell: home.shell } }
 
     // The lines of the current page: [{ text, num?, fg?, open: page | action }]
+    readonly property string friendsDetail: {
+        const s = home.shell ? home.shell.social : null
+        return !s ? "" : s.unread ? s.unread + " NEW" : home.shell.friendsOnline ? home.shell.friendsOnline + " ON" : ""
+    }
     readonly property var lines: {
         const p = current
         Backend.games.revision
@@ -61,9 +66,11 @@ FocusScope {
             { text: "Recently played", num: 101, open: { num: 101, kind: "recent" } },
             { text: "Library", num: 200, open: { num: 200, kind: "sources" } },
             { text: "Available to install", num: 300, open: { num: 300, kind: "stores" } },
-            { text: "Tools", num: 400, open: { num: 400, kind: "tools" } },
-            { text: "System", num: 500, open: { num: 500, kind: "system" } },
-            { text: "Power", num: 600, open: { num: 600, kind: "power" } },
+            { text: "Store", num: 400, open: { num: 400, kind: "shop" } },
+            { text: "Friends", num: 500, detail: home.friendsDetail, open: { num: 500, kind: "friends" } },
+            { text: "Tools", num: 600, open: { num: 600, kind: "tools" } },
+            { text: "System", num: 700, open: { num: 700, kind: "system" } },
+            { text: "Power", num: 800, open: { num: 800, kind: "power" } },
         ]
         if (p.kind === "recent") { recent.revision; return listGames(recent, 110) }
         if (p.kind === "games") { p.made.revision; return listGames(p.made, p.num + 1) }
@@ -72,11 +79,26 @@ FocusScope {
                 text: s.name === "All" ? "All games" : s.name, num: 201 + i,
                 open: () => gamesPage(201 + i, s.name === "All" ? "All games" : s.name,
                                       { provider: s.id, platform: s.platform, kind: s.kind || "", installedOnly: true, sort: "title" }) }))
+        if (p.kind === "shop") return [
+            { text: "Shop every store", num: 401, detail: "BUY",
+              open: () => { home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }); return null } },
+            { text: "Search every store", num: 402,
+              open: () => { home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell, startSearch: true }); return null } },
+        ]
+        if (p.kind === "friends") {
+            const social = home.shell ? home.shell.social : {}
+            const friends = (social.friends || []).map((f, i) => ({
+                text: f.name, num: 501 + i, fg: f.state === "ingame" ? "#00ff00" : f.state === "offline" ? "" : "#ffff00",
+                detail: f.unread ? f.unread + " NEW" : f.state === "ingame" ? "PLAYING" : f.state === "offline" ? "" : f.state.toUpperCase(),
+                open: () => { home.shell.push(Qt.resolvedUrl("../../FriendPage.qml"), { shell: home.shell, friend: f }); return null } }))
+            const signIn = (social.networks || []).filter(n => n.state === "signedOut" || n.state === "setup").map(n => ({
+                text: "Sign in to " + Format.providerName(n.id), fg: "#ff0000", detail: "SIGN IN",
+                open: () => { home.shell.push(Qt.resolvedUrl(n.id === "discord" ? "../../DiscordSignInPage.qml" : "../../AccountsPage.qml"),
+                                              { shell: home.shell, network: n }); return null } }))
+            return signIn.concat(friends)
+        }
         if (p.kind === "stores")
-            return [{ text: "Shop all stores", num: 301, detail: "BUY",
-                      open: () => { home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }); return null } }]
-                .concat(Sources.available().map((s, i) => {
-                i = i + 1
+            return Sources.available().map((s, i) => {
                 const signedOut = s.provider.needsAccount && !s.provider.account
                 return { text: Sources.shelfName(s), num: 301 + i, fg: signedOut ? "#ff0000" : "",
                          detail: signedOut ? "SIGN IN" : "",
@@ -84,13 +106,13 @@ FocusScope {
                                          : () => gamesPage(301 + i, Sources.shelfName(s),
                                                { provider: s.provider.id, platform: s.platform ? s.platform.id : "", kind: s.kind || "",
                                                  notInstalledOnly: true, sort: "title" }) }
-            }))
-        if (p.kind === "tools") return tools.items.map((x, i) => ({ text: x.text, num: 401 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
-        if (p.kind === "system") return system.items.map((x, i) => ({ text: x.text, num: 501 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
+            })
+        if (p.kind === "tools") return tools.items.map((x, i) => ({ text: x.text, num: 601 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
+        if (p.kind === "system") return system.items.map((x, i) => ({ text: x.text, num: 701 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
         if (p.kind === "power") return [
-            { text: "Sleep", num: 601, open: () => { home.power("system.sleep"); return null } },
-            { text: "Restart", num: 602, open: () => { home.power("system.restart"); return null } },
-            { text: "Turn off", num: 603, open: () => { home.power("system.powerOff"); return null } },
+            { text: "Sleep", num: 801, open: () => { home.power("system.sleep"); return null } },
+            { text: "Restart", num: 802, open: () => { home.power("system.restart"); return null } },
+            { text: "Turn off", num: 803, open: () => { home.power("system.powerOff"); return null } },
         ]
         return []
     }
@@ -136,7 +158,7 @@ FocusScope {
         else if (Buttons.is(event, Buttons.b)) back()
         else if (k === Buttons.y) { if (sub + 1 < pages) { sub++; sel = 0 } }
         else if (k === Buttons.x) showTab(0)
-        else if (k === Buttons.start) showTab(4)
+        else if (k === Buttons.start) showTab(6)
         else return
         event.accepted = true
     }
@@ -202,7 +224,7 @@ FocusScope {
             TT {
                 visible: home.current.kind !== "index" && !home.game
                 col: 2; row: 2; big: true; fg: "#ffff00"
-                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "AVAILABLE", tools: "TOOLS",
+                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "AVAILABLE", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
                          system: "SYSTEM", power: "POWER" })[home.current.kind] || (home.current.title || "").toUpperCase().slice(0, 40)
             }
             TT {
