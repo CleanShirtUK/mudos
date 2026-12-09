@@ -153,6 +153,14 @@ class SteamProvider(Provider):
     async def sign_in_start(self) -> SignIn:
         await self._ensure_ready()
         await self._cancel_login()
+        # A saved session Steam no longer accepts (revoked, expired) makes the
+        # login try it first and stop at "invalid credentials": clear it, as
+        # the player is signing in afresh anyway.
+        if self.has_credentials():
+            self._forget_account()
+            if not await self.account():
+                log.info("clearing a Steam session Steam no longer accepts before signing in")
+                await self._json("logout", timeout=30)
         self._login = await asyncio.create_subprocess_exec(
             self.exe, "--json", "login", "--qr", env={**os.environ, **self._env()},
             # Aurelia writes its events to stderr; read everything as one stream.
