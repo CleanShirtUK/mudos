@@ -353,9 +353,22 @@ class SteamProvider(Provider):
     async def install(self, game: dict, job: "Job") -> None:
         app_id = game["extra"]["appId"]
         await self._ensure_ready()
+        try:
+            await self._install(app_id, job)
+        except ProviderError as err:
+            # Aurelia picked the Windows build of a game that has a Linux one,
+            # and Valve's client, running, would swap it for that: installing
+            # it as is needs Steam closed and restarted, which is a sign-in.
+            # The Linux build is what Steam expects, and plays natively.
+            if "would swap" not in str(err):
+                raise
+            log.info("steam %s: Steam expects the Linux build; installing that", app_id)
+            await self._install(app_id, job, "--platform", "linux")
+
+    async def _install(self, app_id: str, job: "Job", *options: str) -> None:
         job.update(stage="Preparing", progress=-1, force=True)
         proc = await asyncio.create_subprocess_exec(
-            self.exe, "--json", "install", app_id, env={**os.environ, **self._env()},
+            self.exe, "--json", "install", *options, app_id, env={**os.environ, **self._env()},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE)
         assert proc.stdout is not None and proc.stderr is not None

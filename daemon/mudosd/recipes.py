@@ -79,11 +79,19 @@ def load_port_adapters() -> dict[str, dict]:
 
         slug = "<the port's slug in Quiver's catalogue>"
         exe = ["relive"]                 # its program, as file-name globs
+        asset = "^Amnesia-linux"         # which Linux download, when several (a regex)
+        layout = "overlay"               # optional: see below
         [[games]]                        # each game it plays: a library entry
         id = "ao"
         title = "Oddworld: Abe's Oddysee"   # as the stores name it
-        files = ["s1.lvl", "r1.lvl"]     # in the folder it is started in
-        args = ["AO"]
+        ids = ["steam:15700"]            # optional: only these store entries
+        files = ["s1.lvl", "r1.lvl"]     # in the game's folder (files or folders)
+        args = ["AO"]                    # "{data}": the game's folder
+
+    It is started in the game's folder. With layout "overlay", a port meant
+    to be copied into the game's install is started in a folder of its own
+    instead, where the game's files are linked and the port's lie over
+    them: the store's install is never changed.
     """
     adapters: dict[str, dict] = {}
     for base in recipe_dirs():
@@ -91,8 +99,9 @@ def load_port_adapters() -> dict[str, dict]:
             try:
                 data = tomllib.loads(path.read_text())
                 games = [{"id": g["id"], "title": g["title"], "files": list(g.get("files", [])),
-                          "args": list(g.get("args", []))} for g in data["games"]]
-                adapter = {"slug": data["slug"], "exe": list(data.get("exe", [])), "games": games}
+                          "args": list(g.get("args", [])), "ids": list(g.get("ids", []))} for g in data["games"]]
+                adapter = {"slug": data["slug"], "exe": list(data.get("exe", [])), "games": games,
+                           "asset": data.get("asset", ""), "layout": data.get("layout", "")}
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad recipe %s: %s", path, err)
                 continue

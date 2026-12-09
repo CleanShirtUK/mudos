@@ -34,6 +34,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import tarfile
 import time
 import urllib.parse
@@ -82,6 +83,13 @@ NOT_CONSOLES = {"pc", "mobile", "ami", "dos"}
 CARTRIDGES = {
     "n64": ["z64", "n64", "v64"], "snes": ["sfc", "smc"], "nes": ["nes"], "gb": ["gb"], "gbc": ["gbc", "gb"],
     "gba": ["gba"], "gen": ["md", "gen", "bin", "smd"], "sms": ["sms"], "nds": ["nds"], "32x": ["32x"], "vb": ["vb"],
+}
+# Disc systems, and the forms a port that asks for the game may take: a
+# disc as its sheet (.cue/.gdi, tracks beside it) or one image.
+DISCS = {
+    "ps1": ["cue", "bin", "chd", "iso"], "ps2": ["iso", "chd"], "psp": ["iso", "cso"],
+    "gcn": ["iso", "gcm", "rvz", "ciso"], "wii": ["iso", "wbfs", "rvz"], "dreamcast": ["gdi", "cdi", "chd"],
+    "saturn": ["cue", "chd"], "segacd": ["cue", "chd"],
 }
 # Where the file-dialog stand-ins are installed (install.sh).
 PICK_DIR = Path(os.environ.get("MUDOS_PICK_DIR") or "/usr/lib/mudos/pick")
@@ -237,7 +245,9 @@ class PortsProvider(Provider):
         if sha1s or crcs:
             return None          # the server has no copy it takes (perhaps another revision)
         slugs = set().union(*(ROMM_PLATFORMS.get(c, set()) for c in entry.get("consoles") or []))
-        candidates = [r for r in index if r["platform"] in slugs and _right_kind(setup, r["file"])]
+        sheets = {"cue", "gdi"} & {e.lower() for e in setup.get("extensions") or []}
+        candidates = [r for r in index if r["platform"] in slugs
+                      and (_right_kind(setup, r["file"]) or (sheets and r.get("folder")))]
         if not candidates:
             return None
         for game in entry.get("games") or []:
@@ -251,6 +261,9 @@ class PortsProvider(Provider):
     def _owned(self, spec: dict) -> dict | None:
         """The player's copy of a PC game on a PC store, installed first."""
         rows = [g for p in PC_STORES for g in self.ctx.db.games(p)]
+        if spec.get("ids"):
+            rows = [g for g in rows if g["id"] in spec["ids"]]
+            return min(rows, key=lambda g: (not g["installed"], PC_STORES.index(g["provider"])), default=None)
         want = norm(spec["title"])
         hits = [g for g in rows if norm(g["title"]) == want]
         if not hits and (close := best_match(spec["title"], rows, key="title")):
@@ -675,7 +688,18 @@ class PortsProvider(Provider):
             release, _, exe = await self._fetch(entry, job, release)
             state = {**state, "slug": entry["slug"], "version": release.get("version", ""),
                      "exe": str(exe.relative_to(folder))}
-        state["games"] = {**(state.get("games") or {}), spec["id"]: {"cwd": str(data), "args": spec["args"]}}
+        cwd = data
+        if self.adapters[entry["slug"]].get("layout") == "overlay":
+            cwd = await asyncio.to_thread(_overlay, data, folder, folder / ".mudos-play" / spec["id"])
+        args = [a.replace("{data}", str(data)) for a in spec["args"]]
+        exe = (cwd if cwd != data else folder) / state["exe"]
+        if shutil.which("Xvfb"):
+            job.update(stage="Checking it runs here", progress=-1, force=True)
+            if await _crashes_at_start([str(exe), *args], cwd) == signal.SIGILL:
+                raise ProviderError(f"{entry.get('projectName') or entry['name']} {state.get('version', '')} is built for "
+                                    "newer processors than this console's (it uses AVX-512): it cannot run here. "
+                                    "A later release may.")
+        state["games"] = {**(state.get("games") or {}), spec["id"]: {"cwd": str(cwd), "args": args, "data": str(data)}}
         _write_state(folder, state)
 
     async def _fetch(self, entry: dict, job, release: dict | None = None) -> tuple[dict, dict, Path]:
@@ -686,7 +710,8 @@ class PortsProvider(Provider):
         release = release or await asyncio.to_thread(self._release, entry)
         settings = release.get("installationOverride") or entry["launcher"]
         if adapter := self.adapters.get(entry["slug"]):
-            settings = {**settings, "preferredExecutables": {"linux": adapter["exe"]}}
+            settings = {**settings, "preferredExecutables": {"linux": adapter["exe"]},
+                        "releaseAssetFilter": adapter.get("asset") or settings.get("releaseAssetFilter") or ""}
         asset = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
         if not asset:
             raise ProviderError(f"{entry['name']} {release.get('version', '')} has no Linux download.")
@@ -729,9 +754,10 @@ class PortsProvider(Provider):
         off-screen, and kept means taken. Any other port is answered when it
         asks (see launch). Whether it was one."""
         ids = await asyncio.to_thread(recomp_ids, exe)
-        if not ids or not launch:
+        picked = [i for i in launch if i.get("pick")]
+        if not ids or not picked:
             return False
-        rom = Path(launch[0]["path"])
+        rom = Path(picked[0]["path"])
         config = _root({"root": "config"}, exe.parent) / exe.stem
         config.mkdir(parents=True, exist_ok=True)
         placed = []
@@ -856,7 +882,7 @@ class PortsProvider(Provider):
             shutil.rmtree(temp, ignore_errors=True)
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
-                "pick": bool(setup.get("pick"))}
+                "pick": bool(setup.get("pick")) or not deliverable(setup)}
 
     async def uninstall(self, game: dict) -> None:
         """Removes the port's folder (a port on PC games: once none of its
@@ -890,8 +916,10 @@ class PortsProvider(Provider):
             raise ProviderError(f"{game['title']} is damaged; reinstall it")
         exe.chmod(exe.stat().st_mode | 0o111)
         if played:
-            if not Path(played["cwd"]).is_dir():
+            if not Path(played.get("data") or played["cwd"]).is_dir():
                 raise ProviderError(f"{game['title']} is not installed in its store any more; install it there.")
+            if Path(played["cwd"]) != Path(played.get("data") or played["cwd"]):   # an overlay: the port's own copy
+                exe = Path(played["cwd"]) / state["exe"]
             return LaunchSpec([str(exe), *played["args"]], {}, cwd=played["cwd"])
         pick = next((i["path"] for i in state.get("launch") or [] if i.get("pick")), "")
         argv, env = [str(exe)], pick_env(pick)
@@ -936,8 +964,19 @@ def how(entry: dict, adapters: dict | None = None) -> str | None:
         return None
     files = needed(entry)
     if files:
-        return "auto" if all(deliverable(s) for s in files) else None
-    return "pick" if len(consoles) == 1 and consoles <= set(CARTRIDGES) else None
+        loose = [s for s in files if not deliverable(s)]
+        if not loose:
+            return "auto"
+        # One file it asks for itself (named, with the dumps it takes): the
+        # file-dialog stand-ins answer with it.
+        one = loose[0]
+        return "pick" if len(loose) == 1 and _askable(one) else None
+    return "pick" if len(consoles) == 1 and consoles <= set(CARTRIDGES) | set(DISCS) else None
+
+
+def _askable(setup: dict) -> bool:
+    return (setup.get("kind", "file") == "file" and not setup.get("portInput") and not setup.get("asGiven")
+            and setup.get("root", "app") in ("app", "data", "config", "localData"))
 
 
 def suitable(entry: dict) -> bool:
@@ -954,7 +993,7 @@ def wants(entry: dict, settings: dict | None = None) -> list[dict]:
     console = entry["consoles"][0]
     games = entry.get("games") or []
     return [{"id": "game", "label": games[0]["title"] if games else entry["name"], "kind": "file",
-             "extensions": CARTRIDGES[console], "pick": True,
+             "extensions": CARTRIDGES.get(console) or DISCS[console], "pick": True,
              "prompt": "The port asks for the game in its own menu; the console answers with this copy."}]
 
 
@@ -984,8 +1023,47 @@ def pick_env(path: str) -> dict[str, str]:
             "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": str(Path(path).parent)}
 
 
+def _overlay(data: Path, port: Path, dest: Path) -> Path:
+    """A folder to start a port in that expects to be copied into the game's
+    install: links to the game's files, the port's own files over them
+    (each folder merged the same way). The store's install is untouched."""
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+
+    def lay(src: Path, into: Path, over: bool) -> None:
+        for item in src.iterdir():
+            if item.name in (STATE, ".mudos-play") or item.name.startswith(".mudos"):
+                continue
+            target = into / item.name
+            if target.is_symlink() and target.is_dir() and item.is_dir() and over:
+                # A game folder the port adds to: made real, both merged in.
+                linked = target.resolve()
+                target.unlink()
+                target.mkdir()
+                lay(linked, target, False)
+                lay(item, target, True)
+            elif target.is_dir() and not target.is_symlink() and item.is_dir():
+                lay(item, target, over)
+            else:
+                if target.is_symlink() or target.exists():
+                    if not over:
+                        continue
+                    target.unlink()
+                if over and item.is_file() and _is_elf(item) and item.stat().st_mode & 0o111:
+                    # Its programs are copies: one that finds its files beside
+                    # itself (/proc/self/exe) must find the game's.
+                    shutil.copy2(item, target)
+                else:
+                    target.symlink_to(item)
+
+    lay(data, dest, False)
+    lay(port, dest, True)
+    return dest
+
+
 def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:
-    """The folder in a PC game's install holding all of ``files`` (any case)."""
+    """The folder in a PC game's install holding all of ``files`` (any case;
+    files or folders)."""
     want = {f.lower() for f in files}
     level = [root]
     for _ in range(depth + 1):
@@ -995,11 +1073,42 @@ def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:
                 children = list(folder.iterdir())
             except OSError:
                 continue
-            if want <= {c.name.lower() for c in children if c.is_file()}:
+            if want <= {c.name.lower() for c in children}:
                 return folder
             nxt += [c for c in children if c.is_dir() and not c.name.startswith(".")]
         level = nxt
     return None
+
+
+async def _crashes_at_start(argv: list[str], cwd: Path, seconds: float = 6) -> int:
+    """Start a program off-screen for a few seconds: the signal that ended
+    it (SIGILL: built for instructions this processor lacks), or 0."""
+    display = f":{_free_display()}"
+    xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
+                                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    env = {**os.environ, "DISPLAY": display, "SDL_AUDIODRIVER": "dummy"}
+    env.pop("WAYLAND_DISPLAY", None)
+    proc = None
+    try:
+        await asyncio.sleep(1)
+        proc = await asyncio.create_subprocess_exec(*argv, cwd=str(cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                                                    start_new_session=True)
+        try:
+            code = await asyncio.wait_for(proc.wait(), seconds)
+            return -code if code < 0 else 0
+        except asyncio.TimeoutError:
+            return 0
+    finally:
+        if proc and proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)    # some ignore a polite stop (R.E.L.I.V.E.)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if xvfb.returncode is None:
+            xvfb.kill()
+            await xvfb.wait()
 
 
 async def _offscreen(argv: list[str], cwd: Path, seconds: float) -> None:
@@ -1288,7 +1397,9 @@ def _unpack(archive: Path, dest: Path) -> None:
     entries = list(dest.iterdir())
     # Flatten a single top-level directory, the common release layout.
     if len(entries) == 1 and entries[0].is_dir():
-        inner = entries[0]
+        # Out of the way first: it may hold a file of its own name
+        # (opengorky/opengorky).
+        inner = entries[0].rename(entries[0].with_name(entries[0].name + ".mudos-flatten"))
         for child in inner.iterdir():
             child.rename(dest / child.name)
         inner.rmdir()

@@ -261,8 +261,11 @@ class RommProvider(Provider):
                    total=rom.get("size") or 0, force=True)
         path = f"/api/roms/{rom['id']}/content/{urllib.parse.quote(rom['file'])}"
         got = await asyncio.to_thread(self._download, path, folder / rom["file"], job)
-        if unpack and got.suffix.lower() == ".zip":
+        # A folder game (a disc's .cue and tracks) arrives as a zip under the
+        # folder's name: known by what it is, not what it is called.
+        if unpack and (got.suffix.lower() == ".zip" or zipfile.is_zipfile(got)):
             await asyncio.to_thread(_unzip, got, folder)
+            got.unlink(missing_ok=True)
         return [p for p in folder.rglob("*") if p.is_file()]
 
     # ---- lifecycle ---------------------------------------------------------
@@ -581,6 +584,7 @@ def _served_name(disposition: str) -> str:
 def _index_entry(rom: dict, platform: str) -> dict:
     return {"id": rom["id"], "name": rom.get("name") or "", "file": rom.get("fs_name") or "",
             "platform": platform, "size": rom.get("fs_size_bytes") or 0,
+            "folder": not rom.get("has_simple_single_file", True),
             **{k: str(rom.get(f"{k}_hash") or "").lower() for k in ("sha1", "md5", "crc")}}
 
 

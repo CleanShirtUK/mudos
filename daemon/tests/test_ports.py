@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import io  # noqa: E402
 import tarfile  # noqa: E402
 
-from mudosd.providers.ports import (_as_wanted, _data_dir, _unpack, check_dump,  # noqa: E402
+from mudosd.providers.ports import (_as_wanted, _data_dir, _overlay, _unpack, check_dump,  # noqa: E402
                                     find_executable, how, pick_asset, pick_dump, pick_env,
                                     recomp_ids, suitable, wants)
 
@@ -128,10 +128,21 @@ class KindsTest(unittest.TestCase):
         self.assertEqual(rom["label"], "Banjo-Kazooie")
 
     def test_discs_and_pc_data_need_more(self):
-        self.assertIsNone(how(entry(launcher={}, consoles=["ps2"])))
+        self.assertEqual(how(entry(launcher={}, consoles=["ps2"])), "pick")
+        self.assertIn("cue", wants(entry(launcher={}, consoles=["ps1"]))[0]["extensions"])
+        self.assertIsNone(how(entry(launcher={}, consoles=["x360"])))
         self.assertIsNone(how(entry(launcher={}, consoles=["pc"])))
         self.assertEqual(how(entry(consoles=["pc"]), {"x": {}}), "pc")
         self.assertEqual(how(entry()), "auto")
+
+    def test_one_file_it_asks_for(self):
+        named = {"id": "rom", "label": "Banjo-Tooie ROM", "extensions": ["z64"],
+                 "accepted": [{"algo": "sha1", "value": SHA1}]}
+        self.assertEqual(how(entry(launcher={"setupFiles": [named]})), "pick")
+        self.assertEqual(wants(entry(launcher={"setupFiles": [named]})), [named])   # its hashes are kept
+        self.assertIsNone(how(entry(launcher={"setupFiles": [named, {**named, "id": "two"}]})))
+        self.assertIsNone(how(entry(launcher={"setupFiles": [{**named, "kind": "folder"}]})))
+        self.assertIsNone(how(entry(launcher={"setupFiles": [{**named, "portInput": "disc1"}]})))
 
     def test_n64recomp_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,6 +166,38 @@ class PcGameTest(unittest.TestCase):
                 (game / "Data" / name).touch()
             self.assertEqual(_data_dir(game, ["s1.lvl", "r1.lvl"]), game / "Data")
             self.assertIsNone(_data_dir(game, ["st.lvl"]))
+
+    def test_overlay_leaves_the_game_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game, port = Path(tmp) / "game", Path(tmp) / "port"
+            (game / "maps").mkdir(parents=True)
+            (game / "maps" / "a.map").write_text("game")
+            (game / "Amnesia").write_text("old program")
+            (port / "maps").mkdir(parents=True)
+            (port / "maps" / "b.map").write_text("port")
+            exe = port / "Amnesia"
+            exe.write_bytes(b"\x7fELF" + b"\0" * 60)
+            exe.chmod(0o755)
+            dest = _overlay(game, port, port / ".mudos-play" / "tdd")
+            self.assertEqual((dest / "maps" / "a.map").read_text(), "game")
+            self.assertEqual((dest / "maps" / "b.map").read_text(), "port")
+            self.assertFalse((dest / "Amnesia").is_symlink())          # the port's program, copied
+            self.assertEqual((game / "Amnesia").read_text(), "old program")
+            self.assertEqual(sorted(p.name for p in (game / "maps").iterdir()), ["a.map"])
+
+    def test_folder_holding_a_file_of_its_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "opengorky-linux-x86_64.tar.xz"
+            with tarfile.open(archive, "w:xz") as tf:
+                for name in ("opengorky/opengorky", "opengorky/README.md"):
+                    info = tarfile.TarInfo(name)
+                    info.size = 2
+                    tf.addfile(info, io.BytesIO(b"hi"))
+            dest = Path(tmp) / "out"
+            dest.mkdir()
+            _unpack(archive, dest)
+            self.assertEqual(sorted(p.name for p in dest.iterdir()), ["README.md", "opengorky"])
+            self.assertTrue((dest / "opengorky").is_file())
 
     def test_debian_package_in_a_zip(self):
         with tempfile.TemporaryDirectory() as tmp:

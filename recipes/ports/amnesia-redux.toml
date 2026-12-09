@@ -1,0 +1,13 @@
+# Amnesia: The Dark Descent Redux (OSS-Cosmic/AmnesiaTheDarkDescent): the
+# HPL2 engine with a Vulkan renderer. Meant to be copied into the game's
+# install and started there, so it is laid over a linked copy of it.
+slug = "amnesia-the-dark-descent-amnesia-the-dark-descent-redux"
+exe = ["Amnesia"]
+asset = "^Amnesia-linux"
+layout = "overlay"
+
+[[games]]
+id = "tdd"
+title = "Amnesia: The Dark Descent"
+ids = ["steam:57300"]
+files = ["config", "maps", "resources.cfg"]

@@ -1,0 +1,13 @@
+# OpenGorky (m1ome/opengorky): Gorky 17 rebuilt natively from the original
+# game, played on its files (dat/, and adjust.kdt when there). The game's
+# folder on its command line skips its launcher window.
+slug = "gorky-17-opengorky"
+exe = ["opengorky"]
+asset = "^opengorky-linux-x86_64"
+
+[[games]]
+id = "gorky17"
+title = "Gorky 17"
+ids = ["steam:253920"]
+files = ["dat"]
+args = ["{data}"]
