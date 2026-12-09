@@ -1,5 +1,6 @@
 id = "genesis"
 title = "Mega Drive / Genesis"
+released = "1988-10-29"   # first launch anywhere: newest systems are listed first
 libretro = "Sega - Mega Drive - Genesis"   # libretro database/thumbnail set
 extensions = ["md", "gen", "smd"]
 aliases = ["megadrive", "md"]

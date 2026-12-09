@@ -73,7 +73,27 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        self._retire_ports()
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def _retire_ports(self) -> None:
+        """The "ports" provider is gone: its Flathub games are the "flatpak"
+        provider's now (keeping their play history and the player's choices),
+        the GitHub ports and recompilations are dropped."""
+        flatpak = "(SELECT key FROM games WHERE provider = 'ports' AND json_extract(extra, '$.flatpak') <> '')"
+        self.conn.executescript(f"""
+            BEGIN;
+            UPDATE OR REPLACE user_game SET id = 'flatpak:' || substr(id, 7)
+                WHERE id LIKE 'ports:%' AND substr(id, 7) IN {flatpak};
+            UPDATE OR REPLACE metadata SET id = 'flatpak:' || substr(id, 7)
+                WHERE id LIKE 'ports:%' AND substr(id, 7) IN {flatpak};
+            UPDATE OR REPLACE games SET id = 'flatpak:' || key, provider = 'flatpak'
+                WHERE provider = 'ports' AND key IN {flatpak};
+            DELETE FROM games WHERE provider = 'ports';
+            DELETE FROM user_game WHERE id LIKE 'ports:%';
+            DELETE FROM metadata WHERE id LIKE 'ports:%';
+            COMMIT;
+        """)
 
     # ---- games -------------------------------------------------------------
     _SELECT = ("SELECT g.*, u.favourite AS u_favourite, u.hidden AS u_hidden, u.art AS u_art,"

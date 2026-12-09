@@ -42,7 +42,7 @@ FocusScope {
           facts: [
               { label: "Stores", value: "Steam, Epic Games, GOG" },
               { label: "Your collection", value: "RomM, played in its emulators" },
-              { label: "Ports and recompilations", value: "Native PC versions of classics" },
+              { label: "Flatpak", value: "Free games from Flathub" },
               { label: "Controls", value: "Only the controller, always" },
           ],
           note: "Every game starts from this screen. No store launcher ever opens." },

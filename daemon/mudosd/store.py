@@ -138,7 +138,7 @@ class Store:
         for it in items:
             owned = {o["store"] for o in it["offers"] if o["id"] in ids.get(o["store"], set())}
             owned |= titles.get(it["key"], set()) & set(STORES)
-            # RomM, ports and the rest count too: the game is already here.
+            # RomM, Flatpak and the rest count too: the game is already here.
             it["owned"] = sorted(owned)
             it["inLibrary"] = bool(owned) or bool(titles.get(it["key"]))
             priced = [o for o in it["offers"] if o["cents"] >= 0]

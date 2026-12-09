@@ -10,7 +10,6 @@ Item {
     // The focused card names its game (artwork often shows another title, or
     // none). Off where the screen already shows the name large.
     property bool caption: true
-    readonly property bool blocked: !!card.game.blocked && !card.game.installed
     signal activated()
 
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
@@ -23,9 +22,6 @@ Item {
     Rounded {
         id: frame
         anchors.fill: parent
-        // Cannot be installed yet (a base ROM is missing): greyed out.
-        saturation: card.blocked ? -1.0 : 0
-        brightness: card.blocked ? -0.2 : 0
         Rectangle { anchors.fill: parent; color: Theme.surface }
         GameArt {
             anchors.fill: parent
@@ -35,7 +31,7 @@ Item {
         }
         Rectangle {   // not installed: dim, with a download badge
             anchors.fill: parent
-            visible: card.game.installed === false && card.progress < -1 && !card.blocked
+            visible: card.game.installed === false && card.progress < -1
             color: Theme.dim
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 12 }
@@ -80,26 +76,6 @@ Item {
             maximumLineCount: 2
             elide: Text.ElideRight
             horizontalAlignment: Text.AlignHCenter
-        }
-    }
-    Rectangle {   // what is missing, along the top (the title stays readable below)
-        visible: card.blocked
-        anchors { left: frame.left; right: frame.right; top: frame.top }
-        height: 48
-        // Outside the greyed frame, so it keeps its colour; rounded to match.
-        topLeftRadius: frame.chamfer ? 0 : Theme.radius
-        topRightRadius: frame.chamfer ? 0 : Theme.radius
-        color: Theme.scrim
-        Text {
-            anchors { fill: parent; leftMargin: 14; rightMargin: 14 }
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignHCenter
-            text: "Needs base ROM"
-            color: Theme.warn
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
         }
     }
     FocusRing {

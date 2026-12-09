@@ -1,5 +1,6 @@
 id = "psp"
 title = "PSP"
+released = "2004-12-12"   # first launch anywhere: newest systems are listed first
 libretro = "Sony - PlayStation Portable"   # libretro database/thumbnail set
 extensions = ["cso"]
 

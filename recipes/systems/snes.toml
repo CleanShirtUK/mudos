@@ -1,5 +1,6 @@
 id = "snes"
 title = "Super Nintendo"
+released = "1990-11-21"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Super Nintendo Entertainment System"   # libretro database/thumbnail set
 extensions = ["sfc", "smc"]
 aliases = ["sfc", "superfamicom"]

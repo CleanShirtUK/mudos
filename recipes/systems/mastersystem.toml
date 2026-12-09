@@ -1,5 +1,6 @@
 id = "mastersystem"
 title = "Master System"
+released = "1985-10-20"   # first launch anywhere: newest systems are listed first
 libretro = "Sega - Master System - Mark III"   # libretro database/thumbnail set
 extensions = ["sms"]
 aliases = ["sms"]

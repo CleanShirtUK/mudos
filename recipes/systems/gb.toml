@@ -1,5 +1,6 @@
 id = "gb"
 title = "Game Boy"
+released = "1989-04-21"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Game Boy"   # libretro database/thumbnail set
 extensions = ["gb"]
 

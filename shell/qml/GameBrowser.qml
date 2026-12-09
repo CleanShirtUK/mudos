@@ -14,7 +14,6 @@ FocusScope {
     property var chips: []
     property string provider: ""          // fixed scope when there are no chips
     property string platform: ""
-    property string kind: ""               // ports: recomp | port | game
     property bool availableMode: false    // games you can install, not installed ones
     property string settingsKey: "library"
     // One row of a grouped view, shown in full (BrowsePage from "See all").
@@ -41,7 +40,7 @@ FocusScope {
     // The chosen chip by key, so it survives chips coming and going.
     property string chipKey: ""
     readonly property int chip: Math.max(0, chips.findIndex(c => browser.keyOf(c) === chipKey))
-    function keyOf(c) { return (c.id || "") + "/" + (c.platform || "") + "/" + (c.kind || "") }
+    function keyOf(c) { return (c.id || "") + "/" + (c.platform || "") + "/" }
     function moveChip(step) { chipKey = keyOf(chips[(chip + step + chips.length) % chips.length]) }
     property string show: "all"            // all | favourites | hidden
     property string sort: "title"
@@ -78,7 +77,6 @@ FocusScope {
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
         provider: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).id || "" : browser.provider
         platform: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).platform || "" : browser.platform
-        kind: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).kind || "" : browser.kind
         groupBy: browser.fixedGroupBy
         groupKey: browser.fixedGroupKey
         installedOnly: !browser.availableMode
@@ -261,7 +259,6 @@ FocusScope {
         shell: browser.shell
         provider: browser.provider
         platform: browser.platform
-        kind: browser.kind
         availableMode: browser.availableMode
         groupBy: browser.groupBy
         show: browser.show
@@ -316,8 +313,7 @@ FocusScope {
                 else browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
                 event.accepted = true
             } else if (event.key === Buttons.x && browser.availableMode) {
-                if (g.blocked) browser.shell.toast(g.blocked, "warn")
-                else if (!g.installed && !g.unsupported) browser.shell.install(g.id)
+                if (!g.installed && !g.unsupported) browser.shell.install(g.id)
                 event.accepted = true
             } else if (event.key === Buttons.x) {
                 browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
@@ -368,7 +364,7 @@ FocusScope {
         if (g && g.id) {
             h.push({ button: "a", text: browser.availableMode ? "Details" : "Play" })
             if (!browser.availableMode) h.push({ button: "x", text: "Details" })
-            else if (!g.blocked && !g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
+            else if (!g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
                 h.push({ button: "x", text: "Install" })
         }
         h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })

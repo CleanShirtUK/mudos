@@ -1,5 +1,6 @@
 id = "ps2"
 title = "PlayStation 2"
+released = "2000-03-04"   # first launch anywhere: newest systems are listed first
 libretro = "Sony - PlayStation 2"
 extensions = []
 aliases = ["playstation2"]

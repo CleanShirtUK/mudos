@@ -1,5 +1,6 @@
 id = "pcengine"
 title = "PC Engine / TurboGrafx-16"
+released = "1987-10-30"   # first launch anywhere: newest systems are listed first
 libretro = "NEC - PC Engine - TurboGrafx 16"   # libretro database/thumbnail set
 extensions = ["pce"]
 aliases = ["tg16", "turbografx"]

@@ -1,5 +1,6 @@
 id = "segacd"
 title = "Mega-CD / Sega CD"
+released = "1991-12-12"   # first launch anywhere: newest systems are listed first
 libretro = "Sega - Mega-CD - Sega CD"   # libretro database/thumbnail set
 extensions = []
 aliases = ["megacd"]

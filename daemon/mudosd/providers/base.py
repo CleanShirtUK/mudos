@@ -1,4 +1,4 @@
-"""The single interface every provider implements: stores, emulation and ports alike."""
+"""The single interface every provider implements: stores and emulation alike."""
 
 from __future__ import annotations
 
@@ -24,11 +24,6 @@ class LaunchSpec:
     # Start with the controller driving the mouse (a game's own first-run
     # setup or sign-in that has no controller support).
     pointer: bool = False
-    # ...until this file exists (the setup created it); then normal controls.
-    pointer_until: str = ""
-    # This game's own mouse-only setup windows, answered like the launcher's
-    # SETUP_WINDOWS: [(title pattern, steps, process to end afterwards)].
-    answers: list = field(default_factory=list)
     # A quick exit (RETRY_SECONDS) means a dependency was still starting, not
     # that the game failed: start it once more (Steam games while Valve's
     # client was cold-starting for them).
@@ -72,7 +67,7 @@ class Provider:
     id: str = ""
     #: name shown to the player
     name: str = ""
-    #: "store" (accounts, downloads), "system" (emulated platform family) or "ports"
+    #: "store" (PC games: accounts, downloads) or "system" (emulated platforms)
     kind: str = "store"
     #: whether this provider uses accounts
     needs_account: bool = False

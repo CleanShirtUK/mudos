@@ -1,5 +1,6 @@
 id = "switch"
 title = "Nintendo Switch"
+released = "2017-03-03"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Nintendo Switch"
 extensions = ["nsp", "xci", "nca", "nro"]
 aliases = ["ns", "nintendo-switch"]

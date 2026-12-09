@@ -1,5 +1,6 @@
 id = "nes"
 title = "NES"
+released = "1983-07-15"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Nintendo Entertainment System"   # libretro database/thumbnail set
 extensions = ["nes", "fds", "unf", "unif"]
 aliases = ["famicom", "fc"]

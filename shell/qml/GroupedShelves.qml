@@ -22,7 +22,6 @@ FocusScope {
     // A fixed source, when the browser has one (a store's "See all").
     property string provider: ""
     property string platform: ""
-    property string kind: ""
 
     // System ids to names, from every provider's systems.
     readonly property var platformNames: {
@@ -36,7 +35,6 @@ FocusScope {
         id: scope
         provider: view.provider
         platform: view.platform
-        kind: view.kind
         installedOnly: !view.availableMode
         notInstalledOnly: view.availableMode
         favouritesOnly: view.show === "favourites"
@@ -90,7 +88,6 @@ FocusScope {
                 id: games
                 provider: view.provider
                 platform: view.platform
-                kind: view.kind
                 installedOnly: !view.availableMode
                 notInstalledOnly: view.availableMode
                 favouritesOnly: view.show === "favourites"
@@ -161,13 +158,12 @@ FocusScope {
                     } else if (event.key === Buttons.x) {
                         if (!view.availableMode)
                             view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: g.id })
-                        else if (g.blocked) view.shell.toast(g.blocked, "warn")
                         else if (!g.unsupported) view.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
                         view.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                             shell: view.shell, title: shelf.name, groupBy: view.groupBy, groupKey: shelf.key,
-                            provider: view.provider, platform: view.platform, kind: view.kind,
+                            provider: view.provider, platform: view.platform,
                             availableMode: view.availableMode })
                         event.accepted = true
                     }
@@ -194,7 +190,7 @@ FocusScope {
         if (!g || !g.id) return []
         const h = [{ button: "a", text: view.availableMode ? "Details" : "Play" }]
         if (!view.availableMode) h.push({ button: "x", text: "Details" })
-        else if (!g.blocked && !g.installed && !g.unsupported && !view.shell.jobFor(g.id))
+        else if (!g.installed && !g.unsupported && !view.shell.jobFor(g.id))
             h.push({ button: "x", text: "Install" })
         h.push({ button: "y", text: "See all" })
         return h

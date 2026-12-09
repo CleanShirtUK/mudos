@@ -78,7 +78,7 @@ FocusScope {
             return Sources.library().map((s, i) => ({
                 text: s.name === "All" ? "All games" : s.name, num: 201 + i,
                 open: () => gamesPage(201 + i, s.name === "All" ? "All games" : s.name,
-                                      { provider: s.id, platform: s.platform, kind: s.kind || "", installedOnly: true, sort: "title" }) }))
+                                      { provider: s.id, platform: s.platform, installedOnly: true, sort: "title" }) }))
         if (p.kind === "shop") return [
             { text: "Shop every store", num: 401, detail: "BUY",
               open: () => { home.shell.push(Qt.resolvedUrl("../../StorePage.qml"), { shell: home.shell }); return null } },
@@ -104,7 +104,7 @@ FocusScope {
                          detail: signedOut ? "SIGN IN" : "",
                          open: signedOut ? (() => { home.shell.push(Qt.resolvedUrl("../../SignInPage.qml"), { shell: home.shell, provider: s.provider }); return null })
                                          : () => gamesPage(301 + i, Sources.shelfName(s),
-                                               { provider: s.provider.id, platform: s.platform ? s.platform.id : "", kind: s.kind || "",
+                                               { provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                                  notInstalledOnly: true, sort: "title" }) }
             })
         if (p.kind === "tools") return tools.items.map((x, i) => ({ text: x.text, num: 601 + i, detail: x.detail || "", open: () => { x.action(); return null } }))

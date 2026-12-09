@@ -31,7 +31,7 @@ from typing import Any
 from .. import integrity
 from ..integrity import bytes_text
 from .base import Provider, ProviderError, SignIn
-from .emulation import (_Disc, _digests, _games_in, _thumbnails, disc_key_problem,
+from .emulation import (_Disc, _games_in, _thumbnails, disc_key_problem,
                         ps3_key_check, ps3_key_message)
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,6 @@ class RommProvider(Provider):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self._me: tuple[str, str] | None = None   # (url, account name)
-        self._hashes: set[str] | None = None      # sha1/md5 of every ROM on the server
 
     # ---- credentials -------------------------------------------------------
     @property
@@ -163,10 +162,6 @@ class RommProvider(Provider):
     async def sign_out(self) -> None:
         self._auth_file.unlink(missing_ok=True)
         self._me = None
-        self._hashes = None
-        self._hash_file.unlink(missing_ok=True)
-        if "ports" in self.ctx.library.providers:
-            self.ctx.library.refresh("ports")
 
     # ---- catalogue ---------------------------------------------------------
     @property
@@ -187,16 +182,12 @@ class RommProvider(Provider):
             if system and p.get("rom_count"):
                 systems[p["id"]] = system
         entries = []
-        hashes: set[str] = set()
         offset = 0
         while True:
             query = urllib.parse.urlencode({"limit": PAGE, "offset": offset, "order_by": "name"})
             page = await asyncio.to_thread(self._get_json, f"/api/roms?{query}")
             items = page.get("items", []) if isinstance(page, dict) else []
             for rom in items:
-                # Every ROM, emulated here or not: ports and recompilations
-                # take their base ROM from the server by hash.
-                hashes.update(str(rom.get(k) or "").lower() for k in ("sha1_hash", "md5_hash"))
                 system = systems.get(rom.get("platform_id"))
                 if not system or rom.get("missing_from_fs"):
                     continue
@@ -204,67 +195,7 @@ class RommProvider(Provider):
             offset += len(items)
             if not items or offset >= int(page.get("total") or 0):
                 break
-        hashes.discard("")
-        if hashes != self.known_hashes():
-            self._hashes = hashes
-            await asyncio.to_thread(self._save_hashes, hashes)
-            # Which recompilations can be installed may have changed.
-            if "ports" in self.ctx.library.providers:
-                self.ctx.library.refresh("ports")
         return entries
-
-    # ---- ROMs by hash ------------------------------------------------------
-    @property
-    def _hash_file(self) -> Path:
-        return self.ctx.paths.data / "romm-hashes.json"
-
-    def known_hashes(self) -> set[str]:
-        """sha1 and md5 of every ROM on the server, as of the last refresh
-        (kept on disk, so a server that is briefly away does not grey out
-        what it has)."""
-        if not self._auth():
-            return set()
-        if self._hashes is None:
-            try:
-                self._hashes = set(json.loads(self._hash_file.read_text()))
-            except (OSError, ValueError):
-                self._hashes = set()
-        return self._hashes
-
-    def _save_hashes(self, hashes: set[str]) -> None:
-        try:
-            tmp = self._hash_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(sorted(hashes)))
-            tmp.replace(self._hash_file)
-        except OSError as err:
-            log.warning("could not save RomM hashes: %s", err)
-
-    def _entry(self, rom: dict, system) -> dict:
-        folder = self._folder(system.id, rom["id"])
-        installed = (folder / COMPLETE).is_file()
-        stem = rom.get("fs_name_no_ext") or Path(rom.get("fs_name", "")).stem
-        art = _thumbnails(system, stem)
-        if str(rom.get("url_cover") or "").startswith("https://"):
-            art = {**art, "cover": rom["url_cover"]}
-        return {
-            "key": str(rom["id"]),
-            "title": rom.get("name") or stem,
-            "platform": system.id,
-            "installed": installed,
-            "install_path": str(folder) if installed else "",
-            "install_size": int(rom.get("fs_size_bytes") or 0) if installed else 0,
-            "download_size": int(rom.get("fs_size_bytes") or 0),
-            "art": art,
-            "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
-                      "platform_id": rom.get("platform_id"),
-                      # A folder on the server: RomM sends its one file, or a zip of several.
-                      "folder": not rom.get("has_simple_single_file", True),
-                      # RomM's checksum of the file, when it made one (it skips big files).
-                      "sha1": (rom.get("sha1_hash") or "") if rom.get("has_simple_single_file", True) else "",
-                      "source": f"RomM · {system.title}",
-                      "description": rom.get("summary") or "",
-                      "info": _info(rom)},
-        }
 
     # ---- lifecycle ---------------------------------------------------------
     def _system(self, game: dict):
@@ -460,52 +391,6 @@ class RommProvider(Provider):
         finally:
             archive.unlink(missing_ok=True)
 
-    # ---- files for other providers (ports needing a ROM) -------------------
-    async def fetch_by_hash(self, sha1s: list[str], md5s: list[str], dest: Path, job=None) -> bool:
-        """Find a ROM with one of these hashes on the server and put it at
-        ``dest`` (unpacked from its zip if need be). True if placed."""
-        if not self._auth():
-            return False
-        wanted_sha1, wanted_md5 = {h.lower() for h in sha1s}, {h.lower() for h in md5s}
-        rom = None
-        for kind, values in (("sha1_hash", wanted_sha1), ("md5_hash", wanted_md5)):
-            for value in sorted(values):
-                try:
-                    found = await asyncio.to_thread(self._get_json, f"/api/roms/by-hash?{kind}={value}")
-                except ProviderError:
-                    continue
-                if isinstance(found, dict) and found.get("id"):
-                    rom = found
-                    break
-            if rom:
-                break
-        if not rom:
-            return False
-        job = job or _QuietJob()
-        job.update(stage=f"Fetching {rom.get('name') or rom['fs_name']} from RomM", progress=0.0,
-                   total=rom.get("fs_size_bytes") or 0, force=True)
-        staging = dest.parent / (".romm-" + str(rom["id"]))
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
-        try:
-            path = f"/api/roms/{rom['id']}/content/{urllib.parse.quote(rom['fs_name'])}"
-            got = await asyncio.to_thread(self._download, path, staging / rom["fs_name"], job)
-            candidates = [got]
-            if got.suffix.lower() == ".zip":
-                await asyncio.to_thread(_unzip, got, staging)
-                candidates = [p for p in staging.rglob("*") if p.is_file()]
-            for candidate in candidates:
-                md5, sha1 = await asyncio.to_thread(_digests, candidate)
-                if sha1 in wanted_sha1 or md5 in wanted_md5:
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    candidate.replace(dest)
-                    log.info("placed %s from RomM rom %s", dest.name, rom["id"])
-                    return True
-            log.warning("RomM rom %s did not contain a file with the wanted hash", rom["id"])
-            return False
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
-
     async def uninstall(self, game: dict) -> None:
         folder = self._folder(game["extra"]["system"], game["extra"]["rom_id"])
         await asyncio.to_thread(shutil.rmtree, folder, True)
@@ -569,14 +454,6 @@ class _RangeSource:
 
     def close(self) -> None:
         self.blocks.clear()
-
-
-class _QuietJob:
-    """Stands in for a Job when a download has no progress to show."""
-    total = 0
-
-    def update(self, **_: Any) -> None:
-        pass
 
 
 def pick_boot(system, roms: list[Path]) -> Path | None:

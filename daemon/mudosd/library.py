@@ -64,14 +64,8 @@ def public_game(game: dict) -> dict:
         "series": info["series"] or "", "modes": info["modes"],
         "favourite": bool(user.get("favourite")), "hidden": bool(user.get("hidden")),
         "customArt": sorted(k for k, v in (user.get("art") or {}).items() if v),
+        # BIOS files an emulated game still needs.
         "needs": game["extra"].get("missing", []),
-        # Ports and recompilations: recomp | port | game.
-        "kind": game["extra"].get("kind", "") if game["provider"] == "ports" else "",
-        # Base files a port needs and where each would come from:
-        # [{name, state: ready | console | romm | missing}].
-        "requires": game["extra"].get("needs", []),
-        # Why it cannot be installed yet (a base ROM nowhere to be found), or "".
-        "blocked": game["extra"].get("blocked", ""),
         # Why it can never run here (anti-cheat), or "".
         "unsupported": game["extra"].get("unsupported", ""),
         "warning": game["extra"].get("warning", ""),
@@ -337,8 +331,6 @@ class Library:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
-        if game["extra"].get("blocked"):
-            raise RpcError(game["extra"]["blocked"], code=412)
         provider = self.provider(game["provider"])
 
         async def work(job):
@@ -367,7 +359,8 @@ class Library:
 
 def _platforms(games: list[dict]) -> list[dict]:
     """The emulated systems among a provider's games, for per-system shelves
-    and filters: [{id, name, games, installed}], in name order."""
+    and filters: [{id, name, released, games, installed}], newest system
+    first (by first launch; unknown dates last, by name)."""
     from .providers.emulation import load_systems
     systems = load_systems()
     counts: dict[str, list[int]] = {}
@@ -376,5 +369,7 @@ def _platforms(games: list[dict]) -> list[dict]:
             c = counts.setdefault(game["platform"], [0, 0])
             c[0] += 1
             c[1] += bool(game.get("installed"))
-    return sorted(({"id": sid, "name": systems[sid].title, "games": n, "installed": i}
-                   for sid, (n, i) in counts.items()), key=lambda p: p["name"].lower())
+    found = sorted(({"id": sid, "name": systems[sid].title, "released": systems[sid].released,
+                     "games": n, "installed": i} for sid, (n, i) in counts.items()),
+                   key=lambda p: p["name"].lower())
+    return sorted(found, key=lambda p: p["released"] or "0000", reverse=True)

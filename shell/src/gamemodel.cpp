@@ -100,19 +100,6 @@ QVariantMap GameModel::installedCounts() const {
     return out;
 }
 
-QVariantMap GameModel::kindCounts() const {
-    QVariantMap out;
-    for (const auto &g : m_games) {
-        const QString kind = g.value("kind").toString();
-        if (kind.isEmpty() || g.value("hidden").toBool()) continue;
-        QVariantMap c = out.value(kind).toMap();
-        c["all"] = c.value("all").toInt() + 1;
-        if (g.value("installed").toBool()) c["installed"] = c.value("installed").toInt() + 1;
-        out.insert(kind, c);
-    }
-    return out;
-}
-
 void GameModel::reindex() {
     m_index.clear();
     for (int i = 0; i < m_games.size(); ++i) m_index.insert(m_games[i].value("id").toString(), i);
@@ -148,7 +135,6 @@ GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
 
 void GameFilter::setProvider(const QString &p) { if (p != m_provider) { m_provider = p; refilter(); } }
 void GameFilter::setPlatform(const QString &p) { if (p != m_platform) { m_platform = p; refilter(); } }
-void GameFilter::setKind(const QString &k) { if (k != m_kind) { m_kind = k; refilter(); } }
 void GameFilter::setInstalledOnly(bool v) { if (v != m_installedOnly) { m_installedOnly = v; refilter(); } }
 void GameFilter::setPlayedOnly(bool v) { if (v != m_playedOnly) { m_playedOnly = v; refilter(); } }
 void GameFilter::setNotInstalledOnly(bool v) { if (v != m_notInstalledOnly) { m_notInstalledOnly = v; refilter(); } }
@@ -161,15 +147,12 @@ void GameFilter::setGroupKey(const QString &v) { if (v != m_groupKey) { m_groupK
 
 
 QStringList GameFilter::groupKeys(const QVariantMap &g, const QString &by) {
-    if (by == QLatin1String("source")) {
-        const QString kind = g.value("kind").toString();   // ports: by kind
-        return {g.value("provider").toString() + (kind.isEmpty() ? QString() : QLatin1Char(':') + kind)};
-    }
+    if (by == QLatin1String("source")) return {g.value("provider").toString()};
     if (by == QLatin1String("platform")) {
-        // Store games and ports are all simply "PC".
+        // Store games (Flatpak's too) are all simply "PC".
         const QString p = g.value("platform").toString();
         const bool pc = p.isEmpty() || p == QLatin1String("windows") || p == QLatin1String("linux")
-                        || p == QLatin1String("mac") || g.value("provider").toString() == QLatin1String("ports");
+                        || p == QLatin1String("mac");
         return {pc ? QStringLiteral("pc") : p};
     }
     if (by == QLatin1String("genre")) return g.value("genres").toStringList();
@@ -276,7 +259,6 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
 bool GameFilter::accepts(const QVariantMap &g, bool ignoreGenre, bool ignoreGroup) const {
     if (!m_provider.isEmpty() && g.value("provider").toString() != m_provider) return false;
     if (!m_platform.isEmpty() && g.value("platform").toString() != m_platform) return false;
-    if (!m_kind.isEmpty() && g.value("kind").toString() != m_kind) return false;
     if (g.value("tool").toBool()) return false;   // e.g. Lossless Scaling: used by the console, not played
     if (g.value("hidden").toBool() != m_hiddenOnly) return false;
     const bool installed = g.value("installed").toBool();

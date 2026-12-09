@@ -1,5 +1,6 @@
 id = "psx"
 title = "PlayStation"
+released = "1994-12-03"   # first launch anywhere: newest systems are listed first
 libretro = "Sony - PlayStation"   # libretro database/thumbnail set
 extensions = ["pbp"]
 aliases = ["ps1", "playstation"]

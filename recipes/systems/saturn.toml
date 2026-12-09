@@ -1,5 +1,6 @@
 id = "saturn"
 title = "Saturn"
+released = "1994-11-22"   # first launch anywhere: newest systems are listed first
 libretro = "Sega - Saturn"   # libretro database/thumbnail set
 extensions = []
 aliases = ["ss"]

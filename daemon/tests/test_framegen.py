@@ -9,7 +9,6 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mudosd import framegen  # noqa: E402
-from mudosd.providers.ports import _blocked  # noqa: E402
 
 
 class FakeDb:
@@ -106,22 +105,6 @@ class FrameGenTest(unittest.TestCase):
             fg.rpc_set(multiplier=7)
         with self.assertRaises(Exception):
             fg.rpc_set(flow_scale=2.0)
-
-
-class BlockedTest(unittest.TestCase):
-    def test_found_somewhere_is_not_blocked(self):
-        self.assertEqual(_blocked([{"name": "A", "state": "romm"}, {"name": "B", "state": "console"}], True), "")
-
-    def test_missing_names_romm_when_signed_in(self):
-        text = _blocked([{"name": "Banjo-Kazooie (US 1.0 N64 ROM)", "state": "missing"}], True)
-        self.assertIn("RomM server does not have Banjo-Kazooie", text)
-
-    def test_missing_points_at_sign_in_otherwise(self):
-        self.assertIn("Sign in to RomM", _blocked([{"name": "X", "state": "missing"}], False))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class WantBranchTest(unittest.TestCase):

@@ -1,5 +1,6 @@
 id = "gbc"
 title = "Game Boy Color"
+released = "1998-10-21"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Game Boy Color"   # libretro database/thumbnail set
 extensions = ["gbc"]
 

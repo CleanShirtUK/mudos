@@ -5,8 +5,7 @@ import Mudos
 // Everything you own that is not on the console yet, ready to install: one
 // shelf per provider, with its account state. Every provider gets the same
 // treatment. A ROM library (RomM) spans many systems: one shelf per system.
-// Ports get one shelf per kind; a recompilation whose base ROM is nowhere to
-// be found is greyed out and says what is missing.
+// Order: the PC stores, then the systems newest first (see Sources).
 FocusScope {
     id: tab
     property var shell
@@ -49,7 +48,6 @@ FocusScope {
             required property int index
             readonly property var provider: modelData.provider
             readonly property var platform: modelData.platform
-            readonly property string kind: modelData.kind || ""
             readonly property bool signedOut: provider.needsAccount && !provider.account
             // What the shelf's focus is on, for the hints: a game, or its one action.
             readonly property var focusGame: row.visible && row.currentIndex >= 0 && games.count
@@ -62,7 +60,6 @@ FocusScope {
                 id: games
                 provider: shelf.provider.id
                 platform: shelf.platform ? shelf.platform.id : ""
-                kind: shelf.kind
                 notInstalledOnly: true
                 onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
             }
@@ -74,7 +71,7 @@ FocusScope {
                 height: 56
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name
+                    text: Sources.shelfName(shelf)
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
@@ -83,9 +80,7 @@ FocusScope {
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: shelf.platform ? shelf.provider.name + " · " + shelf.platform.games + " games"
-                        : shelf.kind === "recomp" ? "Native PC versions built from the original game: base ROMs come from RomM"
-                        : shelf.kind === "port" ? "Rebuilt for PC from the original game: base ROMs come from RomM"
-                        : shelf.kind === "game" ? "Free and open-source games"
+                        : shelf.provider.id === "flatpak" ? "Free games from Flathub"
                         : !shelf.provider.available ? shelf.provider.reason
                         : (shelf.provider.account ? "Signed in as " + shelf.provider.account.name : "")
                           + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
@@ -117,7 +112,7 @@ FocusScope {
                     text: !shelf.provider.available ? "Not available on this console yet"
                         : shelf.signedOut ? "Sign in to " + shelf.provider.name
                         : shelf.provider.refreshing ? "Checking your library…"
-                        : shelf.kind ? "All of these are installed"
+                        : !shelf.provider.needsAccount ? "All of these are installed"
                         : "Everything you own here is installed"
                     color: Theme.text
                     font.family: Theme.font
@@ -164,14 +159,13 @@ FocusScope {
                         tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: g.id })
                         event.accepted = true
                     } else if (event.key === Buttons.x) {   // a game's second action, as in the browse page
-                        if (g.blocked) tab.shell.toast(g.blocked, "warn")
-                        else tab.shell.install(g.id)
+                        tab.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
                         tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                             shell: tab.shell,
-                            title: shelf.platform ? shelf.platform.name : shelf.kind ? Format.kindName(shelf.kind) : shelf.provider.name,
-                            provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "", kind: shelf.kind })
+                            title: Sources.shelfName(shelf),
+                            provider: shelf.provider.id, platform: shelf.platform ? shelf.platform.id : "" })
                         event.accepted = true
                     }
                 }
@@ -189,7 +183,7 @@ FocusScope {
             const sh = shelf, g = sh ? sh.focusGame : null, jobs = Backend.jobs   // re-evaluates as downloads start
             if (g && g.id) {
                 const list = [{ button: "a", text: "Open" }]
-                if (!g.blocked && !tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
+                if (!tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
                 list.push({ button: "y", text: "See all" }, { button: "start", text: "Browse by…" })
                 return list
             }

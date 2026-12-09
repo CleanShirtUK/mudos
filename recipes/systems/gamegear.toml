@@ -1,5 +1,6 @@
 id = "gamegear"
 title = "Game Gear"
+released = "1990-10-06"   # first launch anywhere: newest systems are listed first
 libretro = "Sega - Game Gear"   # libretro database/thumbnail set
 extensions = ["gg"]
 aliases = ["gg"]

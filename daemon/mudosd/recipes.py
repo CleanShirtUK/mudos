@@ -1,19 +1,16 @@
-"""Recipes: declarative descriptions of ports, recompilations, free games and emulators.
+"""Recipes: declarative descriptions of what the console can install.
 
-A recipe is a TOML file. Adding a port is adding a file; no code changes.
+``recipes/flatpak/*.toml`` are games from Flathub; ``recipes/systems/*.toml``
+are emulated systems (see providers/emulation.py). Adding a Flatpak game is
+adding a file; no code changes.
 
     id = "supertux"
     title = "SuperTux"
     description = "..."
-    kind = "game"                         # game | port | recomp | emulator
     [source]
-    flatpak = "org.supertuxproject.SuperTux"   # or: github = "owner/repo", asset = "<regex>"
+    flatpak = "org.supertuxproject.SuperTux"
     [launch]
-    args = ["--fullscreen"]               # appended to the flatpak/binary command
-    [[requires]]                          # files the player supplies (ROMs, data)
-    name = "Ocarina of Time (N64 ROM)"
-    dest = "oot.z64"                      # where it must end up, relative to the data dir
-    sha1 = ["cee6bc3c2a634b41728f2af8da54d9bf8cc14099"]
+    args = ["--fullscreen"]               # appended to ``flatpak run <app>``
 """
 
 from __future__ import annotations
@@ -29,6 +26,7 @@ log = logging.getLogger("mudosd.recipes")
 
 @dataclass
 class Requirement:
+    """A file the player supplies (an emulator's BIOS)."""
     name: str
     dest: str
     sha1: list[str] = field(default_factory=list)
@@ -42,24 +40,11 @@ class Requirement:
 class Recipe:
     id: str
     title: str
-    kind: str
     description: str
-    source: dict
-    launch: dict
-    requires: list[Requirement]
+    flatpak: str
+    args: list[str]
     art: dict
     path: Path
-    # Title to look artwork up under, when the port's own name finds nothing
-    # (Starship is filed as Star Fox 64).
-    lookup: str = ""
-
-    @property
-    def flatpak(self) -> str:
-        return self.source.get("flatpak", "")
-
-    @property
-    def github(self) -> str:
-        return self.source.get("github", "")
 
 
 def recipe_dirs() -> list[Path]:
@@ -70,18 +55,16 @@ def recipe_dirs() -> list[Path]:
     return [d for d in dirs if d.is_dir()]
 
 
-def load(kind_dir: str) -> dict[str, Recipe]:
+def load_flatpaks() -> dict[str, Recipe]:
     recipes: dict[str, Recipe] = {}
     for base in recipe_dirs():
-        for path in sorted((base / kind_dir).glob("*.toml")):
+        for path in sorted((base / "flatpak").glob("*.toml")):
             try:
                 data = tomllib.loads(path.read_text())
                 recipe = Recipe(
-                    id=data["id"], title=data["title"], kind=data.get("kind", "game"),
-                    description=data.get("description", ""), source=data.get("source", {}),
-                    launch=data.get("launch", {}), art=data.get("art", {}), path=path,
-                    lookup=data.get("lookup", ""),
-                    requires=[Requirement(**r) for r in data.get("requires", [])])
+                    id=data["id"], title=data["title"], description=data.get("description", ""),
+                    flatpak=data["source"]["flatpak"], args=list(data.get("launch", {}).get("args", [])),
+                    art=data.get("art", {}), path=path)
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad recipe %s: %s", path, err)
                 continue

@@ -1,5 +1,6 @@
 id = "atari2600"
 title = "Atari 2600"
+released = "1977-09-11"   # first launch anywhere: newest systems are listed first
 libretro = "Atari - 2600"   # libretro database/thumbnail set
 extensions = ["a26"]
 aliases = ["2600", "a2600", "vcs"]

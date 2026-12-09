@@ -1,6 +1,5 @@
 id = "supertux"
 title = "SuperTux"
-kind = "game"
 description = "Classic 2D jump'n'run sidescroller with Tux the penguin."
 
 [source]

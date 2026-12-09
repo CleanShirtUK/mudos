@@ -1,6 +1,5 @@
 id = "supertuxkart"
 title = "SuperTuxKart"
-kind = "game"
 description = "Free 3D kart racer with a single-player story mode and online play."
 
 [source]

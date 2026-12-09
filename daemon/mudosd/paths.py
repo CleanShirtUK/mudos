@@ -35,10 +35,6 @@ class Paths:
         return self.games / "bios"
 
     @property
-    def ports(self) -> Path:
-        return self.games / "ports"
-
-    @property
     def prefixes(self) -> Path:
         return self.games / "prefixes"
 
@@ -87,7 +83,7 @@ class Paths:
         return self.runtime / "mudos.sock"
 
     def ensure(self) -> None:
-        for path in (self.inbox, self.roms, self.bios, self.ports, self.prefixes, self.artwork):
+        for path in (self.inbox, self.roms, self.bios, self.prefixes, self.artwork):
             path.mkdir(parents=True, exist_ok=True)
         # Store sign-ins and keys live here: readable by the console user only,
         # whatever mode the tools that write them choose for their files.

@@ -1,5 +1,6 @@
 id = "nds"
 title = "Nintendo DS"
+released = "2004-11-21"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Nintendo DS"   # libretro database/thumbnail set
 extensions = ["nds"]
 aliases = ["ds"]

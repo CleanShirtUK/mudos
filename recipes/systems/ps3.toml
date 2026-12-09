@@ -1,5 +1,6 @@
 id = "ps3"
 title = "PlayStation 3"
+released = "2006-11-11"   # first launch anywhere: newest systems are listed first
 libretro = "Sony - PlayStation 3"
 extensions = ["iso", "pkg"]
 aliases = ["playstation3", "playstation-3"]

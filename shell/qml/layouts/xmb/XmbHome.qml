@@ -50,7 +50,7 @@ FocusScope {
     function libraryFolders() {
         return Sources.library().map(s => ({
             title: s.name === "All" ? "All games" : s.name, icon: "folder",
-            folder: folderOf({ provider: s.id, platform: s.platform, kind: s.kind || "", installedOnly: true, sort: "title" },
+            folder: folderOf({ provider: s.id, platform: s.platform, installedOnly: true, sort: "title" },
                              s.name === "All" ? "All games" : s.name, "folder")
         }))
     }
@@ -64,7 +64,7 @@ FocusScope {
                 : { title: Sources.shelfName(s), icon: "bag",
                     subtitle: s.platform ? s.provider.name + " · " + s.platform.games + " games" : s.provider.name,
                     folder: folderOf({ provider: s.provider.id, platform: s.platform ? s.platform.id : "",
-                                       kind: s.kind || "", notInstalledOnly: true, sort: "title" },
+                                       notInstalledOnly: true, sort: "title" },
                                      Sources.shelfName(s), "bag") }
         })
     }

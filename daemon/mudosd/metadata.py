@@ -514,7 +514,7 @@ class Metadata:
                 continue
             own = game["extra"].get("info") or {}
             gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (game.get("meta") or {}).get("igdbId") or 0
-            if not gid and igdb and game["provider"] != "ports":
+            if not gid and igdb:
                 gid = igdb.search(game["title"], IGDB_PLATFORMS.get(game["platform"], ()))
             if gid:
                 ids[game["id"]] = int(gid)

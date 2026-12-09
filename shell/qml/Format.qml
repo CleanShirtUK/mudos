@@ -5,12 +5,12 @@ import QtQuick
 // about the look (that is Theme), so themes never need to touch it.
 QtObject {
     function providerName(id) {
-        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ports: "Ports & Free Games",
-                  emulation: "Retro Systems", romm: "RomM", discord: "Discord" })[id] || id
+        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", flatpak: "Flatpak",
+                  emulation: "This console", romm: "RomM", discord: "Discord" })[id] || id
     }
     // Ways to browse grouped (Menu › Group by), and what each row is called.
     readonly property var groupings: [
-        { value: "source", text: "Source", detail: "Store, RomM, ports" },
+        { value: "source", text: "Source", detail: "Store or RomM" },
         { value: "platform", text: "Platform", detail: "PC and each console" },
         { value: "genre", text: "Genre" }, { value: "series", text: "Series" },
         { value: "players", text: "Players", detail: "Single player, multiplayer, co-op" },
@@ -22,21 +22,12 @@ QtObject {
             return ({ source: "Other", platform: "Other systems", genre: "No genre listed",
                       series: "Not part of a series", players: "Players not listed",
                       developer: "Other developers", decade: "Release year unknown" })[by] || "Other"
-        if (by === "source") {
-            const [provider, kind] = key.split(":")
-            return kind ? kindName(kind) : providerName(provider)
-        }
+        if (by === "source") return providerName(key)
         if (by === "platform") return key === "pc" ? "PC" : (platformNames && platformNames[key]) || key
         return key
     }
-    // Ports & free games, by kind, in the order they are listed.
-    readonly property var portKinds: ["recomp", "port", "game"]
-    function kindName(kind) {
-        return ({ recomp: "Recompilations", port: "PC Ports", game: "Free Games" })[kind] || kind
-    }
     // Where a game comes from, as the player thinks of it.
     function sourceName(game) {
-        if (game && game.kind) return ({ recomp: "Recompilation", port: "PC port", game: "Free game" })[game.kind] || ""
         return (game && game.source) || providerName((game && game.provider) || "")
     }
     function bytes(n) {

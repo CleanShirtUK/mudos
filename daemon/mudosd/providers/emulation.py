@@ -55,6 +55,7 @@ class System:
     #: where in the BIOS folder this system's emulator looks for firmware
     firmware_dir: str = ""
     firmware_zip: bool = False   # firmware comes as a zip to unpack (Switch)
+    released: str = ""           # first launch, YYYY-MM-DD: systems are listed newest first
 
     def firmware_path(self, bios_root: Path, file_name: str) -> Path:
         """Where a firmware file for this system belongs: a known BIOS entry's
@@ -93,7 +94,8 @@ def load_systems() -> dict[str, System]:
                     aliases=[a.lower() for a in data.get("aliases", [])],
                     emulator=data.get("emulator", {}), bios=bios,
                     firmware_dir=data.get("firmware_dir", ""),
-                    firmware_zip=bool(data.get("firmware_zip", False))))
+                    firmware_zip=bool(data.get("firmware_zip", False)),
+                    released=str(data.get("released", ""))))
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad system %s: %s", path, err)
     return systems
@@ -101,7 +103,7 @@ def load_systems() -> dict[str, System]:
 
 class EmulationProvider(Provider):
     id = "emulation"
-    name = "Emulation"
+    name = "This console"   # ROMs already here (from the Inbox)
     kind = "system"
 
     def __init__(self, ctx) -> None:

@@ -34,7 +34,7 @@ log = logging.getLogger("mudosd.launcher")
 # "click:X,Y" step clicks there, as fractions of the window's size (or
 # "center:DX,DY", pixels from the window's centre),
 # "type:TEXT" types the text and "wait:S" waits (dialogs drawn inside the
-# game's own window, one after another). A game can bring its own (LaunchSpec.answers).
+# game's own window, one after another).
 SETUP_WINDOWS: list[tuple[str, list[str], str]] = [
     # Older Unity games: the largest resolution (last in the focused list), Play.
     (r" Configuration$", ["End", "Return"], ""),
@@ -168,30 +168,18 @@ class Launcher:
                         "pointer": spec.pointer,
                         # Window titles the console answers or that only report
                         # progress (see QUIET_WINDOWS): kept out of sight.
-                        "quiet": [p for p, _, _ in (*SETUP_WINDOWS, *map(tuple, spec.answers))] + QUIET_WINDOWS}
+                        "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS}
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
         asyncio.create_task(self._watch_links(game["id"]))
-        asyncio.create_task(self._pass_setup_dialogs(game["id"], [tuple(a) for a in spec.answers]))
+        asyncio.create_task(self._pass_setup_dialogs(game["id"]))
         if spec.fatal_log:
             asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))
-        if spec.pointer and spec.pointer_until:
-            asyncio.create_task(self._pointer_until(game["id"], Path(spec.pointer_until)))
         return self.state()  # type: ignore[return-value]
 
-    async def _pointer_until(self, game_id: str, marker: Path) -> None:
-        """Hand the controller back to the game once its setup is done."""
-        while self.current and self.current["gameId"] == game_id and self.current.get("pointer"):
-            if marker.exists():
-                self.current["pointer"] = False
-                log.info("%s: setup done, controller back to normal", game_id)
-                self._push()
-                return
-            await asyncio.sleep(2)
-
-    async def _pass_setup_dialogs(self, game_id: str, own: list | None = None) -> None:
-        """Answer SETUP_WINDOWS (and the game's own) for the player, in a
+    async def _pass_setup_dialogs(self, game_id: str) -> None:
+        """Answer SETUP_WINDOWS for the player, in a
         game's first minutes."""
         if not shutil.which("xdotool"):
             return
@@ -200,7 +188,7 @@ class Launcher:
         deadline = time.monotonic() + 300
         while self.current and self.current["gameId"] == game_id and time.monotonic() < deadline:
             await asyncio.sleep(2)
-            for pattern, keys, end in [*(own or []), *SETUP_WINDOWS]:
+            for pattern, keys, end in SETUP_WINDOWS:
                 try:
                     found = await procutil.run(["xdotool", "search", "--onlyvisible", "--name", pattern],
                                                env=env, timeout=10)

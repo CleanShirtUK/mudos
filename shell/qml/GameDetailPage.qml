@@ -42,13 +42,6 @@ FocusScope {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
             items.push({ text: "Play", action: () => shell.launch(g.id) })
-        } else if (g.blocked) {
-            // A base ROM is nowhere to be found: look again once it is added.
-            items.push({ text: "Check RomM again", action: () => {
-                Backend.call("library.refresh", { provider: "romm" })
-                Backend.call("library.refresh", { provider: "ports" })
-                shell.toast("Looking on your RomM server…")
-            } })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
@@ -199,62 +192,6 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 wrapMode: Text.WordWrap
-            }
-        }
-        Rectangle {   // base files a port needs, and where each comes from
-            readonly property var reqs: (page.game.requires || []).filter(r => r.state !== "ready" || !page.game.installed)
-            visible: reqs.length > 0
-            width: parent.width
-            height: reqList.implicitHeight + 40
-            radius: Theme.radius
-            readonly property color edge: page.game.blocked ? Theme.warn : Theme.glassRim
-            color: page.game.blocked ? Theme.fade(Theme.warn, 0.2) : Theme.glass
-            border.color: edge
-            Column {
-                id: reqList
-                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20 }
-                spacing: 10
-                Repeater {
-                    model: parent.parent.reqs
-                    Row {
-                        required property var modelData
-                        width: reqList.width
-                        spacing: 16
-                        Text {
-                            id: mark
-                            text: modelData.state === "missing" ? "✕" : "✓"
-                            color: modelData.state === "missing" ? Theme.warn : Theme.good
-                            font.family: Theme.font
-                            font.pixelSize: Theme.textSmall
-                            font.weight: Font.Bold
-                        }
-                        Text {
-                            width: parent.width - mark.width - 16
-                            text: modelData.name + "  ·  " + ({
-                                ready: "in place",
-                                console: "on the console",
-                                romm: "on your RomM server, fetched when you install",
-                                missing: "not found on your RomM server"
-                            })[modelData.state]
-                            color: Theme.text
-                            font.family: Theme.font
-                            font.pixelSize: Theme.textSmall
-                            wrapMode: Text.WordWrap
-                        }
-                    }
-                }
-                Text {
-                    visible: !!page.game.blocked
-                    width: reqList.width
-                    // The name is on the line above: say only what to do.
-                    text: (Backend.providers.find(p => p.id === "romm") || {}).account
-                          ? "Add it to your RomM server (the exact dump: other revisions are refused), then check again."
-                          : "Sign in to RomM in System › Accounts, or copy it to the console with Tools › Files from your phone."
-                    color: Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    wrapMode: Text.WordWrap
-                }
             }
         }
         Column {   // install progress

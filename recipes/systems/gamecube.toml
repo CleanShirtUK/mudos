@@ -1,5 +1,6 @@
 id = "gamecube"
 title = "GameCube"
+released = "2001-09-14"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - GameCube"   # libretro database/thumbnail set
 extensions = ["gcm", "gcz", "rvz"]
 aliases = ["gc", "ngc"]

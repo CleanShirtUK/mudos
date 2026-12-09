@@ -1,5 +1,6 @@
 id = "arcade"
 title = "Arcade"
+released = "1971-11-01"   # first launch anywhere: newest systems are listed first
 libretro = "FBNeo - Arcade Games"   # libretro database/thumbnail set
 extensions = []
 aliases = ["fbneo", "mame"]

@@ -2,12 +2,11 @@ import QtQuick
 import Mudos
 
 // One shelf's games in full, as a searchable, sortable grid: an Available
-// shelf (a store, a system, a kind of port) or a row of a grouped view.
+// shelf (a store or a system) or a row of a grouped view.
 SubPage {
     id: page
     property string provider: ""
     property string platform: ""
-    property string kind: ""
     property string groupBy: ""
     property string groupKey: ""
     property bool availableMode: true   // games to install; false: installed ones
@@ -25,7 +24,6 @@ SubPage {
         shell: page.shell
         provider: page.provider
         platform: page.platform
-        kind: page.kind
         fixedGroupBy: page.groupBy
         fixedGroupKey: page.groupKey
         availableMode: page.availableMode

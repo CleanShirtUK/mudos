@@ -1,5 +1,6 @@
 id = "wii"
 title = "Wii"
+released = "2006-11-19"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Wii"   # libretro database/thumbnail set
 extensions = ["wbfs", "wad"]
 

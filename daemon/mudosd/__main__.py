@@ -20,8 +20,8 @@ from .social import Social
 from .companion import Companion
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
+from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
-from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .rpc import RpcServer
@@ -32,9 +32,9 @@ log = logging.getLogger("mudosd")
 
 
 def build_providers(ctx: Context) -> list:
-    # Stores first, in no particular order of preference: every store is equal.
-    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), RommProvider(ctx),
-            EmulationProvider(ctx), PortsProvider(ctx)]
+    # PC stores first (the order the Library lists them), then the ROM sources.
+    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx),
+            RommProvider(ctx), EmulationProvider(ctx)]
 
 
 class Session:

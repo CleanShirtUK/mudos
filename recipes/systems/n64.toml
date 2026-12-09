@@ -1,5 +1,6 @@
 id = "n64"
 title = "Nintendo 64"
+released = "1996-06-23"   # first launch anywhere: newest systems are listed first
 libretro = "Nintendo - Nintendo 64"   # libretro database/thumbnail set
 extensions = ["z64", "n64", "v64"]
 
