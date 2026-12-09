@@ -1,0 +1,506 @@
+"""Cloud saves: each game's own store cloud, RomM for emulated games.
+
+  Steam   Steam Cloud, synced by Aurelia (or Valve's client) around every
+          play. Nothing to do here but say what is in the cloud.
+  Epic    legendary's sync-saves, on the game's cloud save folder (its
+          Windows path, found inside the game's Wine prefix).
+  GOG     gogdl's save-sync, on each location the game's GOG configuration
+          names (only games with GOG cloud saves turned on).
+  RomM    RetroArch's save files, through RomM's device sync (5.4+): the
+          console is a device; saves pair on (game, slot) with the player's
+          other devices, the "autosave" slot as theirs do.
+
+Before a game starts its saves come down; after it ends they go up. Before
+anything comes down the save folder is copied aside (the last few are kept):
+a sync can delete and overwrite, and a save is never worth losing to one.
+A conflict (changed here and in the cloud since the last sync) is not
+settled by guessing: the player picks a side (rpc_resolve).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import zipfile
+import zlib
+from glob import escape as glob_escape
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import procutil
+from .providers import windows
+from .providers.base import ProviderError
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+
+log = logging.getLogger("mudosd.saves")
+
+KEEP_SNAPSHOTS = 5
+GOG_BUILDS = "https://content-system.gog.com/products/{}/os/{}/builds?generation=2"
+GOG_REMOTE_CONFIG = "https://remote-config.gog.com/components/galaxy_client/clients/{}?component_version=2.0.45"
+RETRO_SAVES = {".srm", ".sav", ".mcr", ".eep", ".fla", ".sra", ".mpk", ".rtc", ".dsv"}
+SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "romm": "RomM"}
+
+
+class NoCloud(ProviderError):
+    """The game has no cloud saves with its store: nothing to sync, nothing to say."""
+
+
+class SyncConflict(Exception):
+    """Saves changed both here and in the cloud since the last sync."""
+
+
+def _http(url: str, data: bytes | None = None, headers: dict | None = None, method: str | None = None,
+          raw: bool = False, timeout: float = 60) -> Any:
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": "mudos", **(headers or {})},
+                                     method=method)
+    with urllib.request.urlopen(request, timeout=timeout) as r:
+        body = r.read()
+    return body if raw else (json.loads(body) if body else None)
+
+
+def _md5(path: Path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def _when(text: str | None) -> float:
+    if not text:
+        return 0.0
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def windows_dirs(drive_c: Path) -> dict[str, Path]:
+    """The Windows folders saves live in, inside a prefix's drive C."""
+    user = drive_c / "users" / "steamuser"
+    return {"user": user, "documents": user / "Documents", "saved_games": user / "Saved Games",
+            "roaming": user / "AppData" / "Roaming", "local": user / "AppData" / "Local",
+            "locallow": user / "AppData" / "LocalLow", "public": drive_c / "users" / "Public",
+            "programdata": drive_c / "ProgramData"}
+
+
+def epic_save_path(folder: str, drive_c: Path, install: str, account: str) -> Path | None:
+    """An Epic cloud save folder ({AppData}/../LocalLow/Maker/Game) in a prefix."""
+    d = windows_dirs(drive_c)
+    values = {"{appdata}": d["roaming"], "{localappdata}": d["local"], "{userdir}": d["documents"],
+              "{userprofile}": d["user"], "{usersavedgames}": d["saved_games"], "{installdir}": Path(install),
+              "{epicid}": account}
+    path = folder.replace("\\", "/")
+    for key, real in values.items():
+        path = re.sub(re.escape(key), str(real).replace("\\", "\\\\"), path, flags=re.I)
+    if "{" in path or not path.startswith("/"):
+        return None
+    return Path(os.path.normpath(path))
+
+
+def gog_save_path(location: str, drive_c: Path, install: str) -> Path | None:
+    """A GOG cloud save location (<?APPLICATION_DATA_LOCAL_LOW?>/Maker/Game)."""
+    d = windows_dirs(drive_c)
+    values = {"INSTALL": Path(install), "DOCUMENTS": d["documents"], "SAVED_GAMES": d["saved_games"],
+              "APPLICATION_DATA_ROAMING": d["roaming"], "APPLICATION_DATA_LOCAL": d["local"],
+              "APPLICATION_DATA_LOCAL_LOW": d["locallow"], "USER": d["user"]}
+    path = re.sub(r"<\?(\w+)\?>", lambda m: str(values.get(m.group(1), m.group(0))), location.replace("\\", "/"))
+    if "<?" in path or not path.startswith("/"):
+        return None
+    return Path(os.path.normpath(path))
+
+
+def _drive_c(prefix: Path) -> Path:
+    return (prefix / "pfx" if (prefix / "pfx").is_dir() else prefix) / "drive_c"
+
+
+class CloudSaves:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._gog_cache: dict[str, list[dict]] = {}
+
+    # ---- what a game's saves are -------------------------------------------------
+    def service(self, game: dict) -> str:
+        provider = game["provider"]
+        if provider in ("steam", "epic", "gog"):
+            return provider
+        if provider == "romm" and game["extra"].get("rom_id") and self._retroarch(game):
+            return "romm"
+        return ""
+
+    def _retroarch(self, game: dict) -> bool:
+        emulation = self.ctx.library.providers.get("emulation")
+        system = getattr(emulation, "systems", {}).get(game["extra"].get("system", ""))
+        return bool(system) and not getattr(system, "flatpak", "")
+
+    def _state(self, game_id: str) -> dict:
+        return self.ctx.db.setting(f"saves:{game_id}", {}) or {}
+
+    def _set_state(self, game_id: str, **fields: Any) -> dict:
+        state = {**self._state(game_id), **fields}
+        self.ctx.db.set_setting(f"saves:{game_id}", state)
+        self.ctx.rpc.notify("saves.changed", {"gameId": game_id, **self._public(game_id, state)})
+        return state
+
+    def _public(self, game_id: str, state: dict | None = None) -> dict:
+        game = self.ctx.db.game(game_id)
+        service = self.service(game) if game else ""
+        state = self._state(game_id) if state is None else state
+        if state.get("state") == "none":
+            service = ""          # found out: this game has no cloud saves
+        return {"supported": bool(service), "service": service, "serviceName": SERVICE_NAMES.get(service, ""),
+                "state": state.get("state", "never" if service else "off"), "syncedAt": state.get("at", 0.0),
+                "message": state.get("message", ""), "files": state.get("files", 0)}
+
+    # ---- RPC -----------------------------------------------------------------------
+    async def rpc_status(self, game_id: str) -> dict:
+        game = self.ctx.db.game(game_id)
+        if not game:
+            raise RpcError(f"unknown game {game_id}", code=404)
+        service = self.service(game)
+        if service == "steam" and not self._state(game_id):
+            await self._steam_status(game)
+        elif (service == "gog" or (service == "epic" and game["installed"])) and not self._state(game_id):
+            # Whether it has cloud saves at all, before the first sync says so.
+            try:
+                if service == "gog":
+                    has = game["extra"].get("platform", "windows") == "windows" and bool(await self._gog_locations(game))
+                else:
+                    info = await self.ctx.library.providers["epic"]._json(
+                        "info", game["extra"]["appName"], "--json", "--offline", timeout=60)
+                    has = bool(((info or {}).get("game") or {}).get("cloud_save_folder"))
+            except Exception as err:  # noqa: BLE001 - unknown yet: found out at the first sync
+                log.info("cloud saves of %s: %r", game_id, err)
+                has = True
+            if not has:
+                self._set_state(game_id, state="none", message="")
+        return self._public(game_id)
+
+    async def rpc_sync(self, game_id: str) -> dict:
+        """Both ways, now (a conflict is reported, not settled)."""
+        game = self.ctx.db.game(game_id)
+        if not game:
+            raise RpcError(f"unknown game {game_id}", code=404)
+        if self.ctx.launcher.state() and (self.ctx.launcher.state() or {}).get("gameId") == game_id:
+            raise RpcError("Quit the game first: its saves sync when it ends.")
+        await self.before(game_id, quiet=True)
+        await self.after(game_id)
+        return self._public(game_id)
+
+    async def rpc_resolve(self, game_id: str, keep: str) -> dict:
+        """A conflict settled by the player: "local" sends this console's
+        saves up over the cloud's, "cloud" brings the cloud's down over these
+        (the console's copy is kept aside first, as always)."""
+        if keep not in ("local", "cloud"):
+            raise RpcError("keep is local or cloud")
+        game = self.ctx.db.game(game_id)
+        if not game:
+            raise RpcError(f"unknown game {game_id}", code=404)
+        await self._run(game, "up" if keep == "local" else "down", force=True)
+        return self._public(game_id)
+
+    # ---- around play ------------------------------------------------------------------
+    async def before(self, game_id: str, quiet: bool = False) -> None:
+        """The cloud's saves, down, before the game starts. A failure is told
+        and the game starts with what is here."""
+        game = self.ctx.db.game(game_id)
+        if game and self.service(game) and self.service(game) != "steam":
+            await self._run(game, "down", quiet=quiet)
+
+    async def after(self, game_id: str) -> None:
+        game = self.ctx.db.game(game_id)
+        if not game or not self.service(game):
+            return
+        if self.service(game) == "steam":
+            await self._steam_status(game)       # Aurelia synced it as the game ended
+        else:
+            await self._run(game, "up")
+
+    async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
+        lock = self._locks.setdefault(game["id"], asyncio.Lock())
+        async with lock:
+            service = self.service(game)
+            self._set_state(game["id"], state="syncing", message="")
+            try:
+                run = {"epic": self._epic, "gog": self._gog, "romm": self._romm}[service]
+                files = await run(game, direction, force)
+            except NoCloud as err:
+                self._set_state(game["id"], state="none", message=str(err))
+                return
+            except SyncConflict as err:
+                self._set_state(game["id"], state="conflict", message=str(err))
+                self.ctx.rpc.notify("saves.conflict", {"gameId": game["id"], "title": game["title"],
+                                                       "service": SERVICE_NAMES[service], "message": str(err)})
+                return
+            except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
+                log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
+                message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service]} did not answer."
+                self._set_state(game["id"], state="error", message=message)
+                if not quiet:
+                    self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
+                                                   "text": message + " The game's saves on this console are as they were."})
+                return
+            self._set_state(game["id"], state="synced", at=time.time(), message="",
+                            **({"files": files} if files is not None else {}))
+
+    # ---- safety -------------------------------------------------------------------------
+    def snapshot(self, game_id: str, folders: list[Path]) -> None:
+        """The save folders as they are, copied aside before the cloud's come
+        down; the last few kept (Games/saves/snapshots/<game>/<time>)."""
+        present = [f for f in folders if f.exists() and (f.is_file() or any(f.rglob("*")))]
+        if not present:
+            return
+        root = self.ctx.paths.games / "saves" / "snapshots" / re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
+        dest = root / time.strftime("%Y%m%d-%H%M%S")
+        for i, folder in enumerate(present):
+            target = dest / f"{i}-{folder.name}"
+            if folder.is_dir():
+                shutil.copytree(folder, target, symlinks=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(folder, target)
+        (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
+        for old in sorted(root.iterdir())[:-KEEP_SNAPSHOTS]:
+            shutil.rmtree(old, ignore_errors=True)
+
+    # ---- Steam -------------------------------------------------------------------------------
+    async def _steam_status(self, game: dict) -> None:
+        try:
+            out = await self.ctx.library.providers["steam"]._json("cloud", "list", game["key"], timeout=60)
+        except ProviderError as err:
+            self._set_state(game["id"], state="error", message=str(err))
+            return
+        files = (out or {}).get("files") or []
+        newest = max((float(f.get("timestamp") or 0) for f in files), default=0.0)
+        if files:
+            self._set_state(game["id"], state="synced", at=newest, files=len(files), message="")
+        else:
+            self._set_state(game["id"], state="empty", files=0,
+                            message="Nothing in Steam Cloud for this game: it may keep its saves only here.")
+
+    # ---- Epic ----------------------------------------------------------------------------------
+    async def _epic(self, game: dict, direction: str, force: bool) -> int | None:
+        epic = self.ctx.library.providers["epic"]
+        app = game["extra"]["appName"]
+        info = await epic._json("info", app, "--json", "--offline", timeout=60)
+        folder = ((info or {}).get("game") or {}).get("cloud_save_folder") or ""
+        if not folder:
+            raise NoCloud("This game has no Epic cloud saves.")
+        account = (await epic.session()).get("account_id") or ""
+        prefix = windows.prefix_for(self.ctx.paths.games, "epic", app)
+        path = epic_save_path(folder, _drive_c(prefix), game["install_path"], account)
+        if not path:
+            raise ProviderError("Could not work out where this game keeps its saves.")
+        path.mkdir(parents=True, exist_ok=True)
+        if direction == "down":
+            await asyncio.to_thread(self.snapshot, game["id"], [path])
+            flags = ["--skip-upload"] + (["--force-download"] if force else [])
+        else:
+            flags = ["--skip-download"] + (["--force-upload"] if force else [])
+        out = await epic._run("-y", "sync-saves", app, "--save-path", str(path), *flags, timeout=600)
+        if re.search(r"conflict|both .* changed", out, re.I) and not force:
+            raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
+        return sum(1 for p in path.rglob("*") if p.is_file())
+
+    # ---- GOG ---------------------------------------------------------------------------------------
+    async def _gog_locations(self, game: dict) -> list[dict]:
+        gid = str(game["extra"]["gogId"])
+        if gid in self._gog_cache:
+            return self._gog_cache[gid]
+
+        def read() -> list[dict]:
+            builds = _http(GOG_BUILDS.format(gid, "windows"))
+            item = (builds.get("items") or [None])[0]
+            if not item:
+                return []
+            meta = json.loads(zlib.decompress(_http(item["link"], raw=True)))
+            client = meta.get("clientId")
+            if not client:
+                return []
+            config = _http(GOG_REMOTE_CONFIG.format(client))
+            storage = ((config.get("content") or {}).get("Windows") or {}).get("cloudStorage") or {}
+            if not storage.get("enabled"):
+                return []
+            return storage.get("locations") or [{
+                "name": "__default",
+                "location": f"<?APPLICATION_DATA_LOCAL?>/GOG.com/Galaxy/Applications/{client}/Storage/Shared/Files"}]
+        self._gog_cache[gid] = await asyncio.to_thread(read)
+        return self._gog_cache[gid]
+
+    async def _gog(self, game: dict, direction: str, force: bool) -> int | None:
+        if game["extra"].get("platform", "windows") != "windows":
+            raise NoCloud("Cloud saves for GOG's Linux games are not handled yet.")
+        locations = await self._gog_locations(game)
+        if not locations:
+            raise NoCloud("This game has no GOG cloud saves.")
+        gid = str(game["extra"]["gogId"])
+        drive_c = _drive_c(windows.prefix_for(self.ctx.paths.games, "gog", gid))
+        paths = [(loc["name"], gog_save_path(loc["location"], drive_c, game["install_path"])) for loc in locations]
+        if any(p is None for _, p in paths):
+            raise ProviderError("Could not work out where this game keeps its saves.")
+        if direction == "down":
+            await asyncio.to_thread(self.snapshot, game["id"], [p for _, p in paths])
+        stamps = self._state(game["id"]).get("gogTs", {})
+        gog = self.ctx.library.providers["gog"]
+        files = 0
+        for name, path in paths:
+            path.mkdir(parents=True, exist_ok=True)
+            flags = ["--skip-upload"] if direction == "down" else ["--skip-download"]
+            if force:
+                flags.append("--force-download" if direction == "down" else "--force-upload")
+            out = await procutil.run(gog._cli("save-sync", str(path), gid, "--os", "windows",
+                                              "--ts", str(stamps.get(name, 0)), "--name", name, *flags),
+                                     timeout=600)
+            if "in conflict" in out and not force:
+                raise SyncConflict("Saves changed both on this console and in GOG's cloud.")
+            last = out.strip().splitlines()[-1] if out.strip() else ""
+            if re.fullmatch(r"\d+(\.\d+)?", last):
+                stamps[name] = last
+            files += sum(1 for p in path.rglob("*") if p.is_file())
+        self._set_state(game["id"], gogTs=stamps)
+        return files
+
+    # ---- RomM ------------------------------------------------------------------------------------------
+    def _romm_auth(self) -> dict:
+        auth = self.ctx.library.providers["romm"]._auth()
+        if not auth:
+            raise ProviderError("Sign in to RomM first.")
+        return auth
+
+    def _romm_call(self, method: str, path: str, body: Any = None, raw: bool = False,
+                   data: bytes | None = None, headers: dict | None = None) -> Any:
+        auth = self._romm_auth()
+        head = {"Authorization": f"Bearer {auth['token']}", "Accept": "application/json", **(headers or {})}
+        if body is not None:
+            data = json.dumps(body).encode()
+            head["Content-Type"] = "application/json"
+        try:
+            return _http(auth["url"].rstrip("/") + path, data=data, headers=head, method=method, raw=raw)
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                raise ProviderError("RomM's token does not allow syncing saves. In RomM, make the console a "
+                                    "token with the assets and devices permissions, and sign in again.") from err
+            raise ProviderError(f"RomM error {err.code}.") from err
+        except urllib.error.URLError as err:
+            raise ProviderError("Could not reach the RomM server.") from err
+
+    async def _device(self) -> str:
+        """This console as a RomM device (registered once)."""
+        device = self.ctx.db.setting("romm.device", "")
+        if device:
+            return device
+        answer = await asyncio.to_thread(self._romm_call, "POST", "/api/devices", {
+            "name": "Mudos", "platform": "linux", "client": "mudos", "client_version": "1",
+            "hostname": os.uname().nodename, "sync_mode": "api", "allow_existing": True})
+        device = answer["device_id"]
+        self.ctx.db.set_setting("romm.device", device)
+        return device
+
+    def _retro_files(self, game: dict) -> tuple[Path, dict[str, Path]]:
+        """Where RetroArch keeps this game's saves, and those there are now:
+        {slot: file}. The main save is the "autosave" slot (as the player's
+        other devices name it); others (a clock) are "autosave.<ext>"."""
+        folder = Path(game["install_path"])
+        roms = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")] if folder.is_dir() else []
+        if not roms:
+            raise ProviderError("Install it first.")
+        rom = max(roms, key=lambda p: p.stat().st_size)
+        name = rom.stem
+        if zipfile.is_zipfile(rom):      # RetroArch names it after the game inside the zip
+            with zipfile.ZipFile(rom) as z:
+                inner = [i for i in z.infolist() if not i.is_dir()]
+                if inner:
+                    name = Path(max(inner, key=lambda i: i.file_size).filename).stem
+        # RetroArch: saves/<the content's folder name>/<content name>.<ext>
+        where = self.ctx.paths.games / "saves" / folder.name
+        found = {}
+        for path in sorted(where.glob(glob_escape(name) + ".*")) if where.is_dir() else []:
+            if path.suffix.lower() in RETRO_SAVES:
+                slot = "autosave" if path.suffix.lower() in (".srm", ".sav", ".mcr", ".dsv") else "autosave" + path.suffix.lower()
+                found.setdefault(slot, path)
+        return where / name, found
+
+    async def _romm(self, game: dict, direction: str, force: bool) -> int | None:
+        device = await self._device()
+        return await asyncio.to_thread(self._romm_sync, game, device, direction, force)
+
+    def _romm_sync(self, game: dict, device: str, direction: str, force: bool) -> int:
+        """In a worker thread: no database here."""
+        rom_id = int(game["extra"]["rom_id"])
+        stem, local = self._retro_files(game)
+        mine = [{"rom_id": rom_id, "file_name": p.name, "slot": slot, "emulator": "retroarch",
+                 "content_hash": _md5(p), "updated_at": _iso(p.stat().st_mtime), "file_size_bytes": p.stat().st_size}
+                for slot, p in local.items()]
+        # Coming down, saves only the server has are wanted too (a new
+        # console, or after a reinstall): RomM lists those only if asked.
+        plan = self._romm_call("POST", "/api/sync/negotiate", {"device_id": device, "saves": mine, "rom_ids": [rom_id],
+                                                               "restore_unlisted": direction == "down"})
+        done = failed = 0
+        conflicts = [op for op in plan["operations"] if op["action"] == "conflict"]
+        if conflicts and not force:
+            self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
+                            {"operations_completed": 0, "operations_failed": 0})
+            raise SyncConflict("Saves changed both on this console and on RomM.")
+        for op in plan["operations"]:
+            action = op["action"]
+            if action == "conflict":
+                action = "download" if direction == "down" else "upload"
+            slot = op.get("slot") or "autosave"
+            try:
+                if action == "download" and direction == "down" and op.get("save_id"):
+                    ext = Path(op["file_name"]).suffix.lower()
+                    if ext not in RETRO_SAVES:
+                        continue        # another emulator's save (a zip of a folder): not RetroArch's
+                    target = local.get(slot) or stem.with_suffix(ext)
+                    self.snapshot(game["id"], [p for p in local.values()])
+                    content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = target.with_suffix(target.suffix + ".part")
+                    tmp.write_bytes(content)
+                    tmp.replace(target)
+                    when = _when(op.get("server_updated_at"))
+                    if when:
+                        os.utime(target, (when, when))
+                    self._romm_call("POST", f"/api/saves/{op['save_id']}/downloaded?device_id={device}")
+                    done += 1
+                elif action == "upload" and direction == "up" and slot in local:
+                    path = local[slot]
+                    boundary = uuid.uuid4().hex
+                    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"saveFile\"; "
+                            f"filename=\"{path.name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+                        + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+                    query = urllib.parse.urlencode({"rom_id": rom_id, "emulator": "retroarch", "slot": slot,
+                                                    "device_id": device, "content_hash": _md5(path),
+                                                    "session_id": plan["session_id"], "overwrite": "true",
+                                                    # RomM keeps the last few of each slot: history there too.
+                                                    "autocleanup": "true", "autocleanup_limit": KEEP_SNAPSHOTS})
+                    self._romm_call("POST", f"/api/saves?{query}", data=body,
+                                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+                    done += 1
+            except ProviderError:
+                failed += 1
+                self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
+                                {"operations_completed": done, "operations_failed": failed})
+                raise
+        self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
+                        {"operations_completed": done, "operations_failed": failed})
+        return len(self._retro_files(game)[1])

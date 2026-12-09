@@ -73,6 +73,9 @@ async def main_async(args: argparse.Namespace) -> None:
     from .achievements import Achievements
     ctx.achievements = Achievements(ctx)
     ctx.rpc.register_object("achievements", ctx.achievements)
+    from .saves import CloudSaves
+    ctx.saves = CloudSaves(ctx)
+    ctx.rpc.register_object("saves", ctx.saves)
     companion = ctx.companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     streaming = ctx.streaming = Streaming(ctx)

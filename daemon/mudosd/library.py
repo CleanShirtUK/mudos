@@ -394,8 +394,17 @@ class Library:
             spec = await self.provider(port["provider"] if port else game["provider"]).launch(port or game)
         except ProviderError as err:
             raise RpcError(str(err)) from err
+        if not port and not self.ctx.launcher.state():
+            # The cloud's saves first (a port keeps its own saves).
+            try:
+                await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
+            except asyncio.TimeoutError:
+                log.warning("saves of %s took too long to come down; starting anyway", game_id)
         spec.env.update(self.ctx.framegen.env_for(game))
-        return await self.ctx.launcher.launch(game, spec)
+        result = await self.ctx.launcher.launch(game, spec)
+        if port and self.ctx.launcher.current:
+            self.ctx.launcher.current["via"] = port["id"]    # its saves are the port's own
+        return result
 
     async def rpc_quit(self) -> None:
         await self.ctx.launcher.quit()

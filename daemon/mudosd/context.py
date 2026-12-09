@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .achievements import Achievements
+    from .saves import CloudSaves
     from .companion import Companion
     from .db import Database
     from .framegen import FrameGen
@@ -34,3 +35,4 @@ class Context:
     social: "Social" = field(init=False)
     companion: "Companion" = field(init=False)
     achievements: "Achievements" = field(init=False)
+    saves: "CloudSaves" = field(init=False)

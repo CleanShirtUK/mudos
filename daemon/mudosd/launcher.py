@@ -332,6 +332,8 @@ class Launcher:
             else:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
+                    if not current.get("via"):
+                        asyncio.get_running_loop().create_task(self.ctx.saves.after(game_id))
             self.current = None
             self.ctx.framegen.game_ended()
             self._proc = None

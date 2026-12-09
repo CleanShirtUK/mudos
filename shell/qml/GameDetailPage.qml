@@ -19,6 +19,39 @@ FocusScope {
         loadFrameGen()
         loadPorts()
         loadAchievements()
+        loadSaves()
+    }
+    // Where its saves are kept (saves.status): Steam Cloud, Epic, GOG, RomM.
+    property var saves: null
+    function loadSaves() {
+        Backend.call("saves.status", { gameId: gameId }, (r, err) => { if (!err) page.saves = r })
+    }
+    function savesLine(s) {
+        if (s.state === "conflict") return "Changed here and on " + s.serviceName + ": choose which to keep"
+        if (s.state === "error") return s.message || "Could not sync"
+        if (s.state === "syncing") return "Syncing with " + s.serviceName + "…"
+        if (s.state === "empty") return "Nothing in " + s.serviceName + " yet"
+        if (s.syncedAt) return (s.service === "steam" ? "In Steam Cloud, updated " : "Synced with " + s.serviceName + " ")
+                               + Format.ago(s.syncedAt)
+        return "Synced with " + s.serviceName + " each time you play"
+    }
+    function openSaves() {
+        const s = page.saves, g = page.game
+        const sync = () => Backend.call("saves.sync", { gameId: g.id }, (r, err) => {
+            if (err) shell.toast(err, "bad"); else { page.saves = r; shell.toast(page.savesLine(r), r.state === "synced" ? "good" : "info") }
+        })
+        const resolve = (keep) => Backend.call("saves.resolve", { gameId: g.id, keep: keep }, (r, err) => {
+            if (err) shell.toast(err, "bad"); else { page.saves = r; shell.toast("Saves synced", "good") }
+        })
+        savesSheet.title = "Cloud saves"
+        savesSheet.rows = s.state === "conflict" ? [
+            { label: "Keep this console's saves", value: "Replaces " + s.serviceName + "'s",
+              action: () => resolve("local") },
+            { label: "Use " + s.serviceName + "'s saves", value: "This console's kept aside",
+              action: () => resolve("cloud") }]
+        : s.service === "steam" ? [{ label: "Steam syncs these itself", value: "As each game starts and ends" }]
+        : [{ label: "Sync now", value: "Both ways", action: sync }]
+        savesSheet.show()
     }
     // Its achievements, where it has them (achievements.forGame): progress
     // here, every one on AchievementsPage.
@@ -37,6 +70,8 @@ FocusScope {
         function onNotification(method, params) {
             if (method === "job.changed" && params.state === "done" && (params.gameId || "").startsWith("ports:"))
                 page.loadPorts()
+            if (method === "saves.changed" && params.gameId === page.gameId)
+                page.saves = params
             if (method === "achievements.changed" && params.gameId === page.gameId)
                 page.achievements = Object.assign({}, page.achievements || {}, params)
         }
@@ -92,6 +127,11 @@ FocusScope {
                                    : a.unlocked + " of " + a.total + " unlocked  ·  " + a.sourceName,
                          detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
                          action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) })
+        const sv = page.saves
+        if (sv && sv.supported && (g.installed || sv.syncedAt))
+            items.push({ text: "Cloud saves", subtitle: page.savesLine(sv),
+                         detail: sv.state === "conflict" ? "Choose" : "",
+                         action: () => page.openSaves() })
         if (g.installed && !running && !job && page.hasOwnInstall)
             items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
                          action: () => confirm.ask("Uninstall " + g.title + "?",
@@ -173,6 +213,7 @@ FocusScope {
     }
 
     Column {
+        id: info
         anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: 140 }
         width: 860
         spacing: 22
@@ -271,17 +312,21 @@ FocusScope {
             }
             ProgressStrip { width: parent.width; height: 10; value: page.job ? page.job.progress : 0 }
         }
-        Item { width: 1; height: 12 }
-        MenuList {
-            id: actions
-            width: 620
-            focus: true
-            items: page.actionItems
-        }
+    }
+    // Below the facts, as far down as the screen allows: past that it scrolls.
+    MenuList {
+        id: actions
+        anchors { left: info.left; top: info.bottom; topMargin: 34 }
+        width: 620
+        height: Math.min(implicitHeight, page.height - y - 110)
+        clip: true
+        focus: true
+        items: page.actionItems
     }
 
     ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: actions }
     OptionsSheet { id: more; anchors.fill: parent; title: page.game.title || ""; returnFocus: actions }
+    OptionsSheet { id: savesSheet; anchors.fill: parent; returnFocus: actions }
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }

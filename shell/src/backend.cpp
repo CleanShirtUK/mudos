@@ -121,7 +121,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
                                    "system.info", "system.onboarding", "metadata.status", "metadata.artOptions",
                                    "companion.status", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
                                    "social.overview", "social.watch", "social.open", "social.close",
-                                   "achievements.forGame", "achievements.summary", "achievements.retroStatus"};
+                                   "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status"};
     if (readOnly && !looks.contains(method)) {
         if (callback.isCallable())
             callback.call({QJSValue(), QJSValue(QStringLiteral("Preview: %1 is not sent").arg(method))});

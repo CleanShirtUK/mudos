@@ -234,6 +234,9 @@ Window {
             else if (method === "achievements.unlocked")
                 home.socialToast({ kind: "achievement", text: "Achievement unlocked  ·  " + params.name })
             if (method === "notice") home.notice(params.title || "", params.text || "")
+            if (method === "saves.conflict")
+                home.notice(params.title + ": saves changed in two places",
+                            params.message + " Nothing was overwritten. Choose which to keep on the game's page, under Cloud saves.")
             if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
