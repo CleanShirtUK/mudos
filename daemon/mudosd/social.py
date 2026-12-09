@@ -393,12 +393,27 @@ class Social:
                 for f in rows:
                     found[f["key"]] = f
             self._match_games(found)
+            await self._share_playing()
             for key, f in found.items():
                 f["unread"] = int(self._state["unread"].get(key, 0))
             if self._known:
                 self._announce(self._friends, found)
             self._friends, self._known = found, True
         self.ctx.rpc.notify("social.changed", self.overview())
+
+    async def _share_playing(self) -> None:
+        """Show Discord friends what is being played here (rich presence)."""
+        net = self.networks.get("discord")
+        if not isinstance(net, DiscordNetwork) or not net.bridge._signed_in:
+            return
+        current = self.ctx.launcher.current if self.ctx.launcher else None
+        title = ""
+        if current:
+            try:
+                title = self.ctx.library.game(current["gameId"]).get("title", "")
+            except Exception:  # noqa: BLE001 - a game gone from the library mid-play
+                title = ""
+        await net.bridge.set_playing(title)
 
     def _match_games(self, friends: dict[str, dict]) -> None:
         """A friend's game, when it is in the player's library: id and whether installed."""

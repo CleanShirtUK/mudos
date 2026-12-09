@@ -63,6 +63,10 @@ if [[ $BUILD == 1 ]]; then
 fi
 [[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+# Discord in Friends: built only where Discord's SDK is installed (see shell/CMakeLists.txt).
+if [[ -x $SRC/shell/build/mudos-discord ]]; then
+    install -Dm755 "$SRC/shell/build/mudos-discord" "$PREFIX/bin/mudos-discord"
+fi
 
 # --- store tools --------------------------------------------------------------
 # Pinned upstream releases, verified against the SHA-256 GitHub publishes for
