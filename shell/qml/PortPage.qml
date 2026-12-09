@@ -77,6 +77,7 @@ SubPage {
         if (n.state === "owned")
             return n.ready ? "Installed from " + n.source : "You own it on " + n.source + ": installed with the port"
         return ({ console: "On the console", romm: "On your RomM server: fetched when you install",
+                  supplied: "Already on the console: the one its emulator uses",
                   missing: "Not found yet: send it from your phone",
                   unowned: "Not in your Steam, GOG or Epic library" })[n.state] || ""
     }

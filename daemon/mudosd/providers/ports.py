@@ -237,6 +237,29 @@ class PortsProvider(Provider):
         romm = self.ctx.library.providers.get("romm")
         return romm if romm is not None and romm._auth() else None
 
+    def supplied(self, entry: dict, setup: dict) -> Path | None:
+        """The console's own copy of what the port asks for, when it is one
+        the emulators use (Switch keys and firmware, PS3 firmware): from the
+        BIOS folder, never asked for again."""
+        for console in entry.get("consoles") or []:
+            if kind := supply_kind(console, setup):
+                path = self.ctx.paths.bios / SUPPLIES[kind]
+                if path.is_file() or (path.is_dir() and any(path.iterdir())):
+                    return path
+        return None
+
+    def _supply_env(self, entry: dict) -> dict[str, str]:
+        """The console's keys and firmware for the file-dialog stand-ins: a
+        dialog asking for keys (or firmware) is answered with them."""
+        out = {}
+        for console in entry.get("consoles") or []:
+            for word, kind in (("keys", "switch-keys"), ("firmware", "switch-firmware")) if console in ("switch", "switch2") \
+                    else (("firmware", "ps3-firmware"), ("pup", "ps3-firmware")) if console == "ps3" else ():
+                path = self.ctx.paths.bios / SUPPLIES[kind]
+                if path.exists():
+                    out[word] = str(path)
+        return out
+
     def held_for(self, entry: dict, setup: dict) -> Path | None:
         """The copy the player sent for this file, if any: its main file (a
         disc's .cue, whose tracks sit beside it)."""
@@ -307,6 +330,10 @@ class PortsProvider(Provider):
         index = self._romm().rom_index() if index is None and self._romm() else (index or [])
         out = []
         for setup in wants(entry):
+            if self.supplied(entry, setup):
+                out.append({"id": setup["id"], "label": setup.get("label") or "Keys", "state": "supplied",
+                            "prompt": "", "versions": [], "extensions": []})
+                continue
             state = ("console" if self.held_for(entry, setup)
                      else "romm" if self.romm_match(entry, setup, index) else "missing")
             out.append({"id": setup["id"], "label": setup.get("label") or "The game", "state": state,
@@ -440,7 +467,7 @@ class PortsProvider(Provider):
         entry = next((e for e in (self._catalogue or []) if e["slug"] == slug), None) or self._chosen().get(slug)
         if not entry:
             raise ValueError("That port is no longer listed.")
-        waiting = [s for s in wants(entry) if not self.held_for(entry, s)]
+        waiting = [s for s in wants(entry) if not self.held_for(entry, s) and not self.supplied(entry, s)]
         if not waiting:
             raise ValueError("This port has everything it needs.")
         if any(s.get("kind") in ("folder", "any") for s in waiting):
@@ -754,8 +781,17 @@ class PortsProvider(Provider):
         launch = []
         for setup in wants(entry, settings):
             launch.append(await self._provide(entry, setup, folder, job))
-        _write_state(folder, {"slug": entry["slug"], "version": release.get("version", ""),
-                              "exe": str(exe.relative_to(folder)), "launch": launch})
+        state = {"slug": entry["slug"], "version": release.get("version", ""),
+                 "exe": str(exe.relative_to(folder)), "launch": launch}
+        manifest = await asyncio.to_thread(self._manifest, release, settings)
+        if manifest:
+            # The port says itself how it is set up and started
+            # (RecompLauncher's recomplauncher.json): that, with the inputs
+            # filled in, the console's own keys and firmware among them.
+            state["start"] = await self._recomp_launcher(entry, manifest, folder, exe, launch, job)
+            _write_state(folder, state)
+            return
+        _write_state(folder, state)
         if not (self._how(entry) == "pick" and await self._settle_pick(entry, exe, launch, job)):
             await self._prepare(entry, folder, exe, launch, job)
 
@@ -842,6 +878,75 @@ class PortsProvider(Provider):
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
+    def _manifest(self, release: dict, settings: dict) -> dict | None:
+        """The port's recomplauncher.json, at the release's own tag (its repo
+        and tag are in the download's address), if it has one."""
+        asset = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/", (asset or {}).get("url") or "")
+        if not m:
+            return None
+        for ref in (m.group(2), "HEAD"):
+            url = f"https://raw.githubusercontent.com/{m.group(1)}/{urllib.parse.quote(ref)}/recomplauncher.json"
+            try:
+                data = self._http.call(url, headers={})
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("format") == 1 and (data.get("start") or data.get("prepare")):
+                return data
+        return None
+
+    async def _recomp_launcher(self, entry: dict, manifest: dict, folder: Path, exe: Path,
+                               launch: list[dict], job) -> dict:
+        """Set a port up as its recomplauncher.json says: each input filled
+        (what was fetched or sent; the console's keys and firmware for the
+        rest), its prepare step run off-screen with its progress shown, its
+        "done" files checked. How to start it: {argv, env}."""
+        data = self.ctx.paths.data / "port-data" / entry["slug"]     # saves live here: kept on uninstall
+        data.mkdir(parents=True, exist_ok=True)
+        inputs = {i["input"]: i["path"] for i in launch if i.get("input")}
+        game = next((i["path"] for i in launch if i.get("pick") or not i.get("supply")), "")
+        for item in manifest.get("inputs") or []:
+            if item.get("id") in inputs:
+                continue
+            exts = [e for f in item.get("formats") or [] for e in f.get("extensions") or []]
+            own = self.supplied(entry, {"id": item.get("id"), "label": item.get("label"), "role": item.get("role"),
+                                        "extensions": exts})
+            if own:
+                inputs[item["id"]] = str(own)
+            elif item.get("role") == "game" and game:
+                inputs[item["id"]] = game
+
+        def fill(text: str) -> str | None:
+            text = text.replace("{data}", str(data)).replace("{install}", str(folder))
+            for key, value in inputs.items():
+                text = text.replace("{input:" + key + "}", value)
+            return None if "{input:" in text else text      # an input nobody has: left out
+
+        def command(part: dict) -> tuple[list[str], dict[str, str]]:
+            program = _program(folder, part.get("program") or [])
+            if program is None:
+                raise ProviderError(f"Could not find {entry.get('projectName') or entry['name']}'s program "
+                                    "its setup names.")
+            program.chmod(program.stat().st_mode | 0o111)
+            argv = [str(program)] + [a for a in map(fill, part.get("args") or []) if a is not None]
+            env = {k: v for k, v in ((k, fill(str(v))) for k, v in (part.get("env") or {}).items()) if v is not None}
+            if program.suffix.lower() == ".appimage":
+                env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+            return argv, env
+
+        if prepare := manifest.get("prepare"):
+            argv, env = command(prepare)
+            job.update(stage=prepare.get("label") or "Setting up the game", progress=-1, force=True)
+            code, tail = await _run_prepare(argv, Path(argv[0]).parent, env, job)
+            missing = [p for p in (fill(d) for d in prepare.get("done") or []) if p and not Path(p).exists()]
+            if code != 0 or missing:
+                why = tail[-1] if tail else f"it stopped ({code})"
+                raise ProviderError(f"{entry.get('projectName') or entry['name']} could not set the game up: {why}")
+        if not manifest.get("start"):
+            return {"argv": [str(exe)], "env": {}}
+        argv, env = command(manifest["start"])
+        return {"argv": argv, "env": env}
+
     async def _settle_pick(self, entry: dict, exe: Path, launch: list[dict], job) -> bool:
         """A port that asks for the game in its own window. One built on
         N64Recomp keeps the game it was given as ~/.config/<program>/<id>.z64
@@ -891,7 +996,8 @@ class PortsProvider(Provider):
         xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
                                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         pick = next((i for i in launch if i.get("pick")), {})
-        env = {**os.environ, **pick_env(pick.get("path", ""), pick.get("folder", "")), "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
+        env = {**os.environ, **pick_env(pick.get("path", ""), pick.get("folder", ""), self._supply_env(entry)),
+               "DISPLAY": display, "APPIMAGE_EXTRACT_AND_RUN": "1",
                "SDL_AUDIODRIVER": "dummy"}
         env.pop("WAYLAND_DISPLAY", None)
         proc = None
@@ -944,6 +1050,8 @@ class PortsProvider(Provider):
         temp = folder / ".mudos-fetch"
         shutil.rmtree(temp, ignore_errors=True)
         try:
+            if own := self.supplied(entry, setup):
+                return await asyncio.to_thread(self._place_supplied, setup, own, folder)
             held = self.held_for(entry, setup)
             if setup.get("kind") in ("folder", "any"):
                 if held is None:
@@ -983,7 +1091,22 @@ class PortsProvider(Provider):
             shutil.rmtree(temp, ignore_errors=True)
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                "input": setup.get("portInput") or "",
                 "pick": bool(setup.get("pick")) or not deliverable(setup)}
+
+    def _place_supplied(self, setup: dict, own: Path, folder: Path) -> dict:
+        """The console's keys or firmware for a port: linked where the
+        catalogue puts it, else given by their own path."""
+        target = own
+        if setup.get("destination"):
+            target = _root(setup, folder) / setup["destination"]
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(own)
+        return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
+                "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                "input": setup.get("portInput") or "", "supply": True, "pick": False}
 
     def _place_sent(self, entry: dict, setup: dict, held: Path, folder: Path) -> dict:
         """What the player sent, where the port wants it: linked (dumps are
@@ -1005,6 +1128,7 @@ class PortsProvider(Provider):
         return {"path": str(main), "folder": str(target if target.is_dir() else target.parent),
                 "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
+                "input": setup.get("portInput") or "",
                 "pick": bool(setup.get("pick")) or not (deliverable(setup) or _folder_deliverable(setup))}
 
     async def uninstall(self, game: dict) -> None:
@@ -1045,7 +1169,13 @@ class PortsProvider(Provider):
                 exe = Path(played["cwd"]) / state["exe"]
             return LaunchSpec([str(exe), *played["args"]], {}, cwd=played["cwd"])
         pick = next((i for i in state.get("launch") or [] if i.get("pick")), {})
-        argv, env = [str(exe)], pick_env(pick.get("path", ""), pick.get("folder", ""))
+        extra = self._supply_env(entry)
+        if start := state.get("start"):
+            env = {**pick_env(pick.get("path", ""), pick.get("folder", ""), extra), **start["env"]}
+            if "APPIMAGE_EXTRACT_AND_RUN" in env:
+                await asyncio.to_thread(_clear_appimage_extractions)
+            return LaunchSpec(list(start["argv"]), env, cwd=str(Path(start["argv"][0]).parent))
+        argv, env = [str(exe)], pick_env(pick.get("path", ""), pick.get("folder", ""), extra)
         for item in state.get("launch") or []:
             if item.get("positional"):
                 argv.insert(1, item["path"])
@@ -1092,11 +1222,12 @@ def how(entry: dict, adapters: dict | None = None) -> str | None:
         # all, whatever the player sends, given when the port asks.
         if not files:
             return "send"
-        loose = [s for s in files if not (deliverable(s) or _folder_deliverable(s))]
+        loose = [s for s in files if not _handled(s, consoles)]
         return "send" if len(loose) <= 1 and all(_askable(s) or s.get("kind") == "folder" for s in loose) \
             and not any(s.get("kind") == "folder" and not _folder_deliverable(s) for s in loose) else None
     if files:
-        loose = [s for s in files if not deliverable(s)]
+        # (Folders only for the consoles whose games are sent, above.)
+        loose = [s for s in files if s.get("kind") == "folder" or not _handled(s, consoles)]
         if not loose:
             return "auto"
         # One file it asks for itself (named, with the dumps it takes): the
@@ -1104,6 +1235,34 @@ def how(entry: dict, adapters: dict | None = None) -> str | None:
         one = loose[0]
         return "pick" if len(loose) == 1 and _askable(one) else None
     return "pick" if len(consoles) == 1 and consoles <= set(CARTRIDGES) | set(DISCS) else None
+
+
+def _handled(setup: dict, consoles: set[str]) -> bool:
+    """A file the console gets to the port without asking anyone: put where
+    the catalogue says, given through the port's own RecompLauncher setup
+    (portInput), or the console's own keys or firmware."""
+    return (deliverable(setup) or _folder_deliverable(setup) or bool(setup.get("portInput"))
+            or any(supply_kind(c, setup) for c in consoles))
+
+
+def supply_kind(console: str, setup: dict) -> str:
+    """Whether a file a port asks for is one the console already has for its
+    emulators: "switch-keys", "switch-title-keys", "switch-firmware",
+    "ps3-firmware", or ""."""
+    text = " ".join(str(setup.get(k) or "") for k in ("id", "label", "prompt", "portInput", "role")).lower()
+    exts = {e.lower().lstrip(".") for e in setup.get("extensions") or []}
+    if console in ("switch", "switch2"):
+        if "keys" in exts or "prod.keys" in text or "title.keys" in text or setup.get("role") == "key":
+            return "switch-title-keys" if "title.keys" in text and "prod.keys" not in text else "switch-keys"
+        if "firmware" in text:
+            return "switch-firmware"
+    if console == "ps3" and ("pup" in exts or "ps3updat" in text or "firmware" in text):
+        return "ps3-firmware"
+    return ""
+
+
+SUPPLIES = {"switch-keys": "switch/keys/prod.keys", "switch-title-keys": "switch/keys/title.keys",
+            "switch-firmware": "switch/firmware", "ps3-firmware": "ps3/PS3UPDAT.PUP"}
 
 
 def _folder_deliverable(setup: dict) -> bool:
@@ -1157,16 +1316,19 @@ def recomp_ids(exe: Path) -> list[str]:
     return sorted({m.decode() for m in _RECOMP_ID.findall(data)})
 
 
-def pick_env(path: str, folder: str = "") -> dict[str, str]:
+def pick_env(path: str, folder: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
     """What a port runs with so its own file dialogs are answered with the
     game (system/pick), never shown: GTK's through a preloaded library,
     zenity's and kdialog's by stand-ins first on PATH."""
     lib = PICK_DIR / "libmudos-pick.so"
-    if not path or not lib.is_file():
+    if not (path or extra) or not lib.is_file():
         return {}
     preload = " ".join(p for p in (str(lib), os.environ.get("LD_PRELOAD", "")) if p)
     return {"LD_PRELOAD": preload, "PATH": f"{PICK_DIR / 'bin'}:{os.environ.get('PATH', '/usr/bin')}",
-            "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": folder or str(Path(path).parent)}
+            "MUDOS_PICK_FILE": path, "MUDOS_PICK_FOLDER": folder or (str(Path(path).parent) if path else ""),
+            # A dialog whose title or filter names one of these gets it:
+            # "keys=/…/prod.keys;firmware=/…/firmware".
+            "MUDOS_PICK_EXTRA": ";".join(f"{k}={v}" for k, v in (extra or {}).items())}
 
 
 def _overlay(data: Path, port: Path, dest: Path) -> Path:
@@ -1271,6 +1433,68 @@ def _data_dir(root: Path, files: list[str], depth: int = 3) -> Path | None:
             nxt += [c for c in children if c.is_dir() and not c.name.startswith(".")]
         level = nxt
     return None
+
+
+def _program(folder: Path, names: list[str]) -> Path | None:
+    """The program a recomplauncher.json names (one per system): this
+    console's, a Linux one, found anywhere in the port's folder."""
+    wanted = [n.lower() for n in names if not n.lower().endswith(".exe")]
+    files = sorted((p for p in folder.rglob("*") if p.is_file() and ".mudos" not in p.parts[len(folder.parts):][0]),
+                   key=lambda p: len(p.parts))
+    for name in wanted:
+        for p in files:
+            if p.name.lower() == name:
+                return p
+    return None
+
+
+async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
+                       limit: float = 3600) -> tuple[int, list[str]]:
+    """A port's own setup step, off-screen, with its "progress <0..1> <step>"
+    lines shown on the install. (exit code, its last lines)."""
+    display = f":{_free_display()}"
+    xvfb = await asyncio.create_subprocess_exec("Xvfb", display, "-screen", "0", "1280x720x24", "-nolisten", "tcp",
+                                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL) \
+        if shutil.which("Xvfb") else None
+    full = {**os.environ, **env, "SDL_AUDIODRIVER": "dummy"}
+    if xvfb:
+        full["DISPLAY"] = display
+        full.pop("WAYLAND_DISPLAY", None)
+    tail: list[str] = []
+    proc = None
+    try:
+        await asyncio.sleep(1)
+        proc = await asyncio.create_subprocess_exec(*argv, cwd=str(cwd), env=full, stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                    start_new_session=True)
+        assert proc.stdout is not None
+
+        async def read() -> None:
+            while line := await proc.stdout.readline():
+                text = line.decode(errors="replace").strip()
+                m = re.match(r"progress\s+([0-9.]+)\s*(.*)", text)
+                if m:
+                    job.update(progress=min(1.0, float(m.group(1))), **({"stage": m.group(2)} if m.group(2) else {}))
+                elif text:
+                    tail[:] = (tail + [text])[-5:]
+            await proc.wait()
+
+        try:
+            await asyncio.wait_for(read(), limit)
+        except asyncio.TimeoutError:
+            tail.append("it took too long")
+            return -1, tail
+        return proc.returncode or 0, tail
+    finally:
+        if proc and proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        if xvfb and xvfb.returncode is None:
+            xvfb.kill()
+            await xvfb.wait()
 
 
 async def _crashes_at_start(argv: list[str], cwd: Path, seconds: float = 6) -> int:

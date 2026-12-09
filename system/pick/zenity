@@ -1,14 +1,24 @@
 #!/bin/sh
 # Stands in for zenity while a PC port runs: a port's script that asks for
 # the game's file or folder gets the one the console already has
-# (MUDOS_PICK_FILE / MUDOS_PICK_FOLDER); messages have nobody to read them.
+# (MUDOS_PICK_FILE / MUDOS_PICK_FOLDER); one whose title or file filter
+# names a word in MUDOS_PICK_EXTRA ("keys=/…/prod.keys;firmware=/…") gets
+# that instead. Messages have nobody to read them.
 args=" $* "
+# The console's own keys or firmware, when that is what is asked for.
+extra() {
+    about=$(printf '%s' "$args" | tr '[:upper:]' '[:lower:]')
+    printf '%s\n' "$MUDOS_PICK_EXTRA" | tr ';' '\n' | while IFS='=' read -r word path; do
+        [ -n "$word" ] || continue
+        case $about in *"$word"*) [ "$1" "$path" ] && { printf '%s\n' "$path"; break; } ;; esac
+    done
+}
 case $args in
 *" --file-selection"*)
     case $args in
     *" --save"*) exit 1 ;;
-    *" --directory"*) pick=$MUDOS_PICK_FOLDER ;;
-    *) pick=$MUDOS_PICK_FILE ;;
+    *" --directory"*) pick=$(extra -d); pick=${pick:-$MUDOS_PICK_FOLDER} ;;
+    *) pick=$(extra -f); pick=${pick:-$MUDOS_PICK_FILE} ;;
     esac
     [ -n "$pick" ] || exit 1
     printf '%s\n' "$pick" ;;

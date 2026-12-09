@@ -13,7 +13,7 @@ import io  # noqa: E402
 import tarfile  # noqa: E402
 
 from mudosd.providers.ports import (_as_wanted, _data_dir, _holding, _main_file, _overlay, _unpack, check_dump,  # noqa: E402
-                                    find_executable, how, pick_asset, pick_dump, pick_env,
+                                    find_executable, how, pick_asset, pick_dump, pick_env, supply_kind,
                                     recomp_ids, suitable, wants)
 
 ROM = bytes(range(256)) * 64     # 16 KiB, big-endian ("z64")
@@ -142,7 +142,8 @@ class KindsTest(unittest.TestCase):
         self.assertEqual(wants(entry(launcher={"setupFiles": [named]})), [named])   # its hashes are kept
         self.assertIsNone(how(entry(launcher={"setupFiles": [named, {**named, "id": "two"}]})))
         self.assertIsNone(how(entry(launcher={"setupFiles": [{**named, "kind": "folder"}]})))
-        self.assertIsNone(how(entry(launcher={"setupFiles": [{**named, "portInput": "disc1"}]})))
+        # Given through the port's own setup (recomplauncher.json).
+        self.assertEqual(how(entry(launcher={"setupFiles": [{**named, "portInput": "disc1"}]})), "auto")
 
     def test_n64recomp_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,6 +186,39 @@ class SentTest(unittest.TestCase):
         self.assertEqual(_safe_relpath("Game/media/a.bin"), "Game/media/a.bin")
         self.assertEqual(_safe_relpath("../etc/passwd"), "")
         self.assertEqual(_safe_relpath("/abs/x"), "abs/x")
+
+
+class SupplyTest(unittest.TestCase):
+    """The console's own keys and firmware (for its emulators) go to ports."""
+
+    def test_kinds(self):
+        keys = {"id": "prod", "label": "prod.keys", "extensions": ["keys"], "portInput": "keys"}
+        self.assertEqual(supply_kind("switch", keys), "switch-keys")
+        self.assertEqual(supply_kind("switch", {"label": "title.keys", "extensions": ["keys"]}), "switch-title-keys")
+        self.assertEqual(supply_kind("switch", {"role": "key", "label": "Your Switch's keys"}), "switch-keys")
+        self.assertEqual(supply_kind("ps3", {"label": "PS3 firmware", "extensions": ["pup"]}), "ps3-firmware")
+        self.assertEqual(supply_kind("switch", {"label": "The game", "extensions": ["nsp"]}), "")
+        self.assertEqual(supply_kind("x360", keys), "")
+
+    def test_a_port_needing_keys_and_the_game_is_listed(self):
+        game = {"id": "game", "label": "Skyward Sword HD", "extensions": ["nsp"], "portInput": "game"}
+        keys = {"id": "prod", "label": "prod.keys", "extensions": ["keys"], "portInput": "keys"}
+        self.assertEqual(how(entry(consoles=["switch"], launcher={"setupFiles": [game, keys]})), "send")
+        flagged = {"id": "prod-keys", "label": "prod.keys", "extensions": ["keys"], "flag": "--keys"}
+        self.assertEqual(how(entry(consoles=["switch"], launcher={"setupFiles": [flagged]})), "send")
+
+    def test_pick_env_carries_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            import mudosd.providers.ports as ports
+            lib = Path(tmp) / "libmudos-pick.so"
+            lib.touch()
+            old, ports.PICK_DIR = ports.PICK_DIR, Path(tmp)
+            try:
+                env = pick_env("/g/game.nsp", "", {"keys": "/b/prod.keys"})
+            finally:
+                ports.PICK_DIR = old
+            self.assertEqual(env["MUDOS_PICK_EXTRA"], "keys=/b/prod.keys")
+            self.assertEqual(env["MUDOS_PICK_FOLDER"], "/g")
 
 
 class PcGameTest(unittest.TestCase):
