@@ -13,7 +13,9 @@ QtObject {
     function newestFirst(a, b) {
         return (b.released || "").localeCompare(a.released || "") || a.name.localeCompare(b.name)
     }
-    function isStore(p) { return p.kind === "store" && p.id !== "romm" }
+    // PC ports are not a source of games: each is a way to play one (Store,
+    // and the game's own page).
+    function isStore(p) { return p.kind === "store" && p.id !== "romm" && p.id !== "ports" }
 
     // Installed games by source: all, each PC store, then one per system.
     // Only sources with something installed. [{id, platform, name}]

@@ -17,7 +17,29 @@ FocusScope {
     Component.onCompleted: {
         actions.forceActiveFocus()
         loadFrameGen()
+        loadPorts()
     }
+    // PC ports and recompilations that play this game: [{slug, project, how,
+    // gameId (the port's), installed}]. They are only ever shown here.
+    property var ports: []
+    function loadPorts() {
+        Backend.call("ports.forGame", { gameId: gameId }, (r, err) => { if (!err) page.ports = r || [] })
+    }
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "job.changed" && params.state === "done" && (params.gameId || "").startsWith("ports:"))
+                page.loadPorts()
+        }
+    }
+    readonly property bool emulated: ["romm", "emulation"].includes((game || {}).provider)
+    // Installed itself, not only through a port.
+    readonly property bool hasOwnInstall: !!game && !!game.installedOwn
+    // The game's own files are at hand: installed, on the console, or in RomM.
+    readonly property bool filesReady: hasOwnInstall || emulated
+    function portName(id) { const p = ports.find(p => p.gameId === id); return p ? p.project : "" }
+    // How Play starts it now: a port's name, or "" for the game itself.
+    readonly property string playingWith: (game || {}).playVia ? portName(game.playVia) : ""
     // Frame generation for this game: default (the console setting), on or off.
     property var frameGen: null
     function loadFrameGen() {
@@ -41,11 +63,20 @@ FocusScope {
         } else if (g.unsupported) {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
-            items.push({ text: "Play", action: () => shell.launch(g.id) })
+            items.push({ text: "Play", subtitle: page.ports.some(p => p.installed)
+                                                 ? "With " + (page.playingWith || (page.emulated ? "the emulator" : "the game itself"))
+                                                 : "", action: () => shell.launch(g.id) })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
-        if (g.installed && !running && !job)
+        // A port that plays it, built on its files already at hand: one press.
+        if (!running && !job && page.filesReady)
+            for (const p of page.ports.filter(p => !p.installed))
+                items.push({ text: "Play with " + p.project,
+                             subtitle: (p.how === "pc" ? "PC port" : page.emulated ? "Recompilation / PC port" : "PC port")
+                                       + ": installs it, using your copy of the game",
+                             action: () => shell.installPort(g.id, p.slug) })
+        if (g.installed && !running && !job && page.hasOwnInstall)
             items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
@@ -56,7 +87,24 @@ FocusScope {
 
     function openMore() {
         const g = game
-        more.rows = [
+        const installedPorts = page.ports.filter(p => p.installed)
+        const portRows = installedPorts.length ? [
+            { label: "Play with", value: page.playingWith || (page.emulated ? "The emulator" : "The game itself"),
+              current: g.playVia || "game",
+              choices: [{ value: "game", text: page.emulated ? "The emulator" : "The game itself",
+                          detail: page.hasOwnInstall ? "" : "Installs it" }]
+                       .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
+              pick: (v) => {
+                  if (v === "game" && !page.hasOwnInstall)
+                      Backend.call("library.setPlayWith", { gameId: g.id, via: "game" }, () => shell.installGame(g.id))
+                  else Backend.call("library.setPlayWith", { gameId: g.id, via: v }, (r, err) => { if (err) shell.toast(err, "bad") })
+              } }]
+            .concat(installedPorts.map(p => ({
+                label: "Uninstall " + p.project,
+                action: () => confirm.ask("Uninstall " + p.project + "?", "The game itself stays.", "Uninstall",
+                                          () => Backend.call("library.uninstall", { gameId: p.gameId }))
+            }))) : []
+        more.rows = portRows.concat([
             { label: g.favourite ? "Remove from favourites" : "Add to favourites",
               action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {
                   if (err) shell.toast(err, "bad")
@@ -87,7 +135,7 @@ FocusScope {
                   if (err) shell.toast(err, "bad")
                   else shell.toast(g.hidden ? g.title + " is back in the library"
                                             : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
-              }) }]
+              }) }])
         more.show()
     }
 

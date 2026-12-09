@@ -34,6 +34,14 @@ SubPage {
     function load() {
         Backend.call("ports.detail", { slug: page.port.slug || page.game.port.slug }, (r, err) => {
             if (err) { page.shell.toast(err, "bad"); return }
+            // A port is a way to play a game: when the game is in the library
+            // (RomM, the console, a PC store), its page is where the port is.
+            if (r.baseGameId && Backend.games.get(r.baseGameId).id) {
+                const shell = page.shell
+                shell.pop()
+                shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: shell, gameId: r.baseGameId })
+                return
+            }
             page.info = r
             if (page.missing.length && !page.request) page.askPhone()
         })

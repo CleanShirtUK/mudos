@@ -45,6 +45,27 @@ def merged_art(game: dict) -> dict:
 
 TOOLS = {"steam:993090"}   # Lossless Scaling (see framegen.py)
 
+# Ports that play a game in the library (R.E.L.I.V.E. on Steam's Oddworld
+# games, a recompilation of a RomM ROM): the game is shown once, playable
+# when either it or one of its ports is installed, and played the way the
+# player chose (Library.play_with). Kept here for public_game; see
+# Library.update_via.
+PLAYS: dict[str, str] = {}             # port game id → the game it plays
+VIA: dict[str, list[str]] = {}         # game id → its installed ports' game ids
+PLAY_WITH: dict[str, str] = {}         # game id → "game" or a port's game id
+
+
+def play_via(game: dict) -> str:
+    """The port Play starts for this game, or "" for the game itself: the
+    player's choice when it is installed; else a port, when only that is."""
+    ports = VIA.get(game["id"], [])
+    choice = PLAY_WITH.get(game["id"], "")
+    if choice in ports:
+        return choice
+    if choice == "game" and game["installed"]:
+        return ""
+    return ports[0] if ports and (choice or not game["installed"]) else ""
+
 
 def public_game(game: dict) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
@@ -53,7 +74,13 @@ def public_game(game: dict) -> dict:
     return {
         "id": game["id"], "provider": game["provider"], "title": game["title"],
         "sortTitle": game.get("sort_title") or game["title"].casefold(),
-        "platform": game["platform"], "installed": game["installed"],
+        "platform": game["platform"], "installed": game["installed"] or bool(VIA.get(game["id"])),
+        # Installed ports that play it, and which way Play goes ("game" or a
+        # port's id; "" not chosen: see Library.play_with).
+        "ports": VIA.get(game["id"], []), "playWith": PLAY_WITH.get(game["id"], ""),
+        "playVia": play_via(game), "installedOwn": game["installed"],
+        # A port's entry for a game in the library: shown as that game.
+        "playsFor": PLAYS.get(game["id"], ""),
         "installSize": game["install_size"], "downloadSize": game["download_size"],
         "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
         "addedAt": game["added_at"],
@@ -178,6 +205,7 @@ class Library:
             else:
                 entries = []  # signed out (no sign-in saved): its games leave the library
             changed, removed = self.ctx.db.sync_provider(provider.id, entries)
+            changed = sorted(set(changed) | self.update_via())
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
                 self.ctx.rpc.notify("library.changed", {
@@ -226,7 +254,45 @@ class Library:
     # ---- RPC: library ------------------------------------------------------
     def rpc_list(self) -> list[dict]:
         # Hidden games too: the shell leaves them out unless asked to show them.
+        self.update_via()
         return [public_game(g) for g in self.ctx.db.games()]
+
+    # ---- ports that play a library game ----------------------------------------
+    def update_via(self) -> set[str]:
+        """Read which ports play which games again; the ids whose view changed."""
+        before = (dict(PLAYS), {k: list(v) for k, v in VIA.items()}, dict(PLAY_WITH))
+        PLAYS.clear()
+        VIA.clear()
+        for g in self.ctx.db.games("ports"):
+            base = g["extra"].get("plays") or ""
+            if base and base != g["id"] and self.ctx.db.game(base):
+                PLAYS[g["id"]] = base
+                if g["installed"]:
+                    VIA.setdefault(base, []).append(g["id"])
+        PLAY_WITH.clear()
+        PLAY_WITH.update(self.ctx.db.setting("playWith", {}) or {})
+        changed = {k for k in set(PLAYS) | set(before[0]) if PLAYS.get(k) != before[0].get(k)}
+        changed |= {k for k in set(VIA) | set(before[1]) if VIA.get(k) != before[1].get(k)}
+        changed |= {k for k in set(PLAY_WITH) | set(before[2]) if PLAY_WITH.get(k) != before[2].get(k)}
+        return {k for k in changed if self.ctx.db.game(k)}
+
+    def play_with(self, game: dict) -> str:
+        return play_via(game)
+
+    def set_play_with(self, game_id: str, via: str) -> None:
+        choices = dict(self.ctx.db.setting("playWith", {}) or {})
+        choices[game_id] = via
+        self.ctx.db.set_setting("playWith", choices)
+        for changed in self.update_via() | {game_id}:
+            self.touch(changed)
+
+    def rpc_set_play_with(self, game_id: str, via: str) -> None:
+        """How Play starts the game: "game" (itself: its emulator, or the PC
+        game) or one of its ports' game ids."""
+        self.game(game_id)
+        if via != "game" and PLAYS.get(via) != game_id:
+            raise RpcError("That port does not play this game.")
+        self.set_play_with(game_id, via)
 
     def rpc_refresh(self, provider: str | None = None) -> None:
         self.refresh(provider)
@@ -318,10 +384,14 @@ class Library:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
-        if not game["installed"]:
+        via = self.play_with(game)
+        if not game["installed"] and not via:
             raise RpcError(f"{game['title']} is not installed", code=412)
         try:
-            spec = await self.provider(game["provider"]).launch(game)
+            # Played through a port, it is still this game that is running
+            # (its play time, the shell's Resume).
+            port = self.game(via) if via else None
+            spec = await self.provider(port["provider"] if port else game["provider"]).launch(port or game)
         except ProviderError as err:
             raise RpcError(str(err)) from err
         spec.env.update(self.ctx.framegen.env_for(game))
@@ -354,6 +424,10 @@ class Library:
 
     def rpc_uninstall(self, game_id: str) -> dict:
         game = self.game(game_id)
+        if not game["installed"] and VIA.get(game_id):
+            # Only played through ports: uninstalling it is uninstalling them.
+            jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
+            return jobs[-1]
         provider = self.provider(game["provider"])
 
         async def work(job):

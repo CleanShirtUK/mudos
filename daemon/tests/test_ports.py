@@ -179,5 +179,29 @@ class PcGameTest(unittest.TestCase):
             self.assertEqual(exe.relative_to(dest).as_posix(), "bin/relive")
 
 
+class PlayWithTest(unittest.TestCase):
+    def setUp(self):
+        from mudosd import library
+        self.lib = library
+        library.VIA.clear(); library.PLAY_WITH.clear()
+        self.addCleanup(library.VIA.clear)
+        self.addCleanup(library.PLAY_WITH.clear)
+
+    def test_choice(self):
+        play_via, VIA, PLAY_WITH = self.lib.play_via, self.lib.VIA, self.lib.PLAY_WITH
+        game = {"id": "steam:15700", "installed": True}
+        self.assertEqual(play_via(game), "")                       # no port
+        VIA["steam:15700"] = ["ports:relive~ao"]
+        self.assertEqual(play_via(game), "")                       # not chosen: the game itself
+        PLAY_WITH["steam:15700"] = "ports:relive~ao"
+        self.assertEqual(play_via(game), "ports:relive~ao")
+        PLAY_WITH["steam:15700"] = "game"
+        self.assertEqual(play_via(game), "")
+        rom = {"id": "romm:1", "installed": False}                 # only the port is installed
+        VIA["romm:1"] = ["ports:zelda"]
+        PLAY_WITH["romm:1"] = "game"
+        self.assertEqual(play_via(rom), "ports:zelda")
+
+
 if __name__ == "__main__":
     unittest.main()

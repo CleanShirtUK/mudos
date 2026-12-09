@@ -91,6 +91,15 @@ _RECOMP_ID = re.compile(rb"(?<![\w.])([a-z0-9_]{2,40}\.n64\.[a-z]{2}(?:\.[0-9]+)
 _REGIONS = {"us": "the USA release", "jp": "the Japanese release", "eu": "the European release",
             "pal": "the European release"}
 PC_STORES = ("steam", "gog", "epic")
+# Quiver's console ids → this console's systems (recipes/systems): where a
+# copy sent from the phone is filed, so it is a game in the library (on
+# "This console") that the port plays.
+SYSTEMS = {
+    "n64": "n64", "snes": "snes", "nes": "nes", "gb": "gb", "gbc": "gbc", "gba": "gba", "nds": "nds",
+    "gen": "genesis", "sms": "mastersystem", "ps1": "psx", "ps2": "ps2", "psp": "psp", "gcn": "gamecube",
+    "wii": "wii", "dreamcast": "dreamcast", "arcade": "arcade", "segacd": "segacd", "saturn": "saturn",
+    "switch": "switch", "ps3": "ps3",
+}
 
 _N64_MAGIC = {bytes.fromhex("37804012"): 2,   # .v64: 16-bit byte-swapped
               bytes.fromhex("40123780"): 4}   # .n64: 32-bit little-endian
@@ -336,11 +345,16 @@ class PortsProvider(Provider):
         verified = entry.get("verified") or {}
         return {**card, "description": entry.get("description") or "", "needs": needs,
                 "gameId": self._game_ids(entry)[0], "gameIds": self._game_ids(entry),
-                "how": self._how(entry) or "", "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
+                "how": self._how(entry) or "", "baseGameId": self._base(entry), "version": verified.get("version") or entry.get("lastReleaseVersion") or "",
                 "developer": (entry.get("developer") or {}).get("name") or "",
                 "liked": entry.get("recommended") or 0,
                 "reports": (entry.get("recommended") or 0) + (entry.get("reportIssues") or 0) + (entry.get("reportBroken") or 0),
                 "rommSignedIn": self._romm() is not None}
+
+    def _base(self, entry: dict) -> str:
+        """The library game this port is shown under, if it is there."""
+        base = self._plays(entry)
+        return base if base and self.ctx.db.game(base) else ""
 
     def _game_ids(self, entry: dict) -> list[str]:
         """Its library entries: one, or one per PC game it plays that the
@@ -350,17 +364,18 @@ class PortsProvider(Provider):
             return ids or [f"{self.id}:{entry['slug']}~{adapter['games'][0]['id']}"]
         return [f"{self.id}:{entry['slug']}"]
 
-    async def choose(self, slug: str) -> str:
-        """Put a port in the library (not yet installed); returns its game id."""
+    async def choose(self, slug: str, plays: str = "") -> str:
+        """Put a port in the library (not yet installed); returns its game id.
+        ``plays``: the library game it is installed for (else, found)."""
         entry = await self.entry(slug)
         needs = self.rom_state(entry)
         missing = [n["label"] for n in needs if n["state"] == "missing"]
-        if missing:
+        if missing and not plays:              # (a game in the library brings its own copy)
             raise ProviderError("Needs " + " and ".join(missing) + " first.")
         if needs and all(n["state"] == "unowned" for n in needs):
             raise ProviderError("Needs " + " or ".join(n["label"] for n in needs) + " from Steam, GOG or Epic.")
         chosen = self._chosen()
-        chosen[slug] = entry
+        chosen[slug] = {**entry, "_plays": plays or (self._plays(entry) if slug not in self.adapters else "")}
         self._save_chosen(chosen)
         await self.ctx.library.refresh_now(self.id)
         return f"{self.id}:{slug}"
@@ -400,9 +415,64 @@ class PortsProvider(Provider):
             for f in [main, *extras]:
                 shutil.copyfile(f, dest / (f.name if f is not main or main.suffix.lower() in DISC_SHEETS
                                            else setup["id"] + _suffix(main, setup)))
+            self._file_as_game(entry, dest, main.name if main.suffix.lower() in DISC_SHEETS
+                               else setup["id"] + _suffix(main, setup))
             self.ctx.rpc.notify("ports.changed", {"slug": slug})
             return setup.get("label") or "the game"
         raise ValueError(reasons[0] if reasons else "That is not a file this port takes.")
+
+    def _console_copy(self, entry: dict, held: Path) -> tuple[str, Path]:
+        """Where the copy sent for a port is filed among the console's ROMs:
+        (its system, the main file's path there)."""
+        system = SYSTEMS.get((entry.get("consoles") or [""])[0], "")
+        games = entry.get("games") or []
+        stem = re.sub(r'[\\/:*?"<>|]+', "", games[0]["title"] if games else entry["name"]).strip() or entry["slug"]
+        return system, self.ctx.paths.roms / system / (stem + held.suffix.lower())
+
+    def _file_as_game(self, entry: dict, held_dir: Path, main_name: str) -> None:
+        """A copy sent from the phone is a game in the library: linked (or
+        copied) into ~/Games/roms/<system>/ under the game's name, with a
+        disc's tracks beside it, for "This console" to list. The port is
+        one way to play it, the system's emulator the other."""
+        main = held_dir / main_name
+        system, target = self._console_copy(entry, main)
+        if not system:
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for f in sorted(held_dir.iterdir()):
+            to = target if f == main else target.parent / f.name
+            if to.exists():
+                continue
+            try:
+                os.link(f, to)
+            except OSError:
+                shutil.copyfile(f, to)
+        self.ctx.library.refresh("emulation")
+
+    def _emulation_id(self, entry: dict, setup: dict) -> str:
+        held = self.held_for(entry, setup)
+        if not held:
+            return ""
+        system, target = self._console_copy(entry, held)
+        if not system or not target.is_file():
+            return ""
+        from .emulation import _short_hash
+        return f"emulation:{system}/{_short_hash(target.name)}"
+
+    def _plays(self, entry: dict) -> str:
+        """The library game a port plays: for a port on PC games, the first
+        one the player owns; else the copy sent for it (filed on "This
+        console") or the RomM ROM it is built on."""
+        if adapter := self.adapters.get(entry["slug"]):
+            return next((s["id"] for g in adapter["games"] if (s := self._owned(g))), "")
+        setups = wants(entry)
+        if not setups:
+            return ""
+        if sent := self._emulation_id(entry, setups[0]):
+            return sent
+        romm = self._romm()
+        rom = self.romm_match(entry, setups[0], romm.rom_index()) if romm else None
+        return f"romm:{rom['id']}" if rom else ""
 
     # ---- for the shell ------------------------------------------------------------------
     async def rpc_detail(self, slug: str) -> dict:
@@ -415,16 +485,92 @@ class PortsProvider(Provider):
         game_id = await self.choose(slug)
         adapter = self.adapters.get(slug)
         if not adapter:
+            if plays := self._chosen()[slug].get("_plays"):
+                self.ctx.library.set_play_with(plays, game_id)
             return self.ctx.library.rpc_install(game_id)
         job = None
         for spec in adapter["games"]:
-            store = self._owned(spec)
-            if not store:
-                continue
-            if not store["installed"]:
-                self.ctx.library.rpc_install(store["id"])
-            job = self.ctx.library.rpc_install(f"{self.id}:{slug}~{spec['id']}")
+            if (store := self._owned(spec)):
+                job = self._install_pc_game(slug, spec, store)
         return job
+
+    def _install_pc_game(self, slug: str, spec: dict, store: dict) -> dict:
+        """The store's game first when it is not installed, then the port
+        for it; Play on the game goes through the port."""
+        if not store["installed"]:
+            self.ctx.library.rpc_install(store["id"])
+        port_id = f"{self.id}:{slug}~{spec['id']}"
+        self.ctx.library.set_play_with(store["id"], port_id)
+        return self.ctx.library.rpc_install(port_id)
+
+    async def rpc_for_game(self, game_id: str) -> list[dict]:
+        """The ports that play a library game, best liked first:
+        [{slug, project, how, gameId (the port's), installed, version}].
+        A PC game: the ports a recipe says play it. A RomM ROM: the ports
+        built on it (one of the dumps they accept, or by title and system
+        when they name none)."""
+        game = self.ctx.db.game(game_id)
+        if not game:
+            return []
+        found: list[tuple[dict, str]] = []
+        if game["provider"] in PC_STORES:
+            for slug, adapter in self.adapters.items():
+                for spec in adapter["games"]:
+                    if (store := self._owned(spec)) and store["id"] == game_id:
+                        try:
+                            found.append((await self.entry(slug), f"{self.id}:{slug}~{spec['id']}"))
+                        except ProviderError:
+                            pass
+        elif game["provider"] in ("romm", "emulation"):
+            rom = await asyncio.to_thread(self._as_rom, game)
+            consoles = {c for c, slugs in ROMM_PLATFORMS.items() if rom and rom["platform"] in slugs}
+            for entry in await self.catalogue_entries():
+                if not consoles & set(entry.get("consoles") or []) or self._how(entry) not in ("auto", "pick"):
+                    continue
+                setups = wants(entry)
+                if setups and all(self.romm_match(entry, s, [rom]) for s in setups):
+                    found.append((entry, f"{self.id}:{entry['slug']}"))
+        out = []
+        for entry, port_id in sorted(found, key=lambda f: _liked(f[0])):
+            row = self.ctx.db.game(port_id)
+            out.append({"slug": entry["slug"], "project": entry.get("projectName") or entry["name"],
+                        "how": self._how(entry), "gameId": port_id, "installed": bool(row and row["installed"]),
+                        "version": (entry.get("verified") or {}).get("version") or ""})
+        return out
+
+    def _as_rom(self, game: dict) -> dict | None:
+        """A RomM ROM's index entry; a ROM on the console, as one (hashed)."""
+        if game["provider"] == "romm":
+            romm = self._romm()
+            return next((r for r in romm.rom_index() if str(r["id"]) == game["key"]), None) if romm else None
+        system = game["extra"].get("system", "")
+        path = Path(game.get("install_path") or "")
+        console = next((c for c, sysid in SYSTEMS.items() if sysid == system), "")
+        if not console or not path.is_file() or path.stat().st_size > (512 << 20):
+            return None
+        sha1, crc = hashlib.sha1(), 0
+        with open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                sha1.update(chunk)
+                crc = zlib.crc32(chunk, crc)
+        return {"id": game["key"], "name": game["title"], "file": path.name, "sha1": sha1.hexdigest(),
+                "crc": f"{crc:08x}", "platform": next(iter(ROMM_PLATFORMS[console]))}
+
+    async def rpc_install_for(self, game_id: str, slug: str) -> dict:
+        """Install a port to play a library game (from its own files: RomM's
+        ROM, or the PC game, installed from its store first if need be).
+        Play on the game goes through the port from then on."""
+        choice = next((c for c in await self.rpc_for_game(game_id) if c["slug"] == slug), None)
+        if choice is None:
+            raise ProviderError("That port does not play this game.")
+        if adapter := self.adapters.get(slug):
+            await self.choose(slug)
+            part = choice["gameId"].partition("~")[2]
+            spec = next(g for g in adapter["games"] if g["id"] == part)
+            return self._install_pc_game(slug, spec, self.ctx.db.game(game_id))
+        port_id = await self.choose(slug, plays=game_id)
+        self.ctx.library.set_play_with(game_id, port_id)
+        return self.ctx.library.rpc_install(port_id)
 
     async def rpc_request_rom(self, slug: str) -> dict:
         """A one-time link for the player's phone to send the game the port
@@ -463,7 +609,8 @@ class PortsProvider(Provider):
                                           "icon": entry.get("artwork")}.items() if v},
                 "extra": {"description": entry.get("description") or "", "project": entry.get("projectName") or "",
                           "version": (state or {}).get("version", ""),
-                          "source": entry.get("projectName") or ""},
+                          "source": entry.get("projectName") or "",
+                          "plays": entry.get("_plays") or self._plays(entry)},
             })
         return entries
 
@@ -676,8 +823,13 @@ class PortsProvider(Provider):
         shutil.rmtree(temp, ignore_errors=True)
         try:
             held = self.held_for(entry, setup)
+            base = self.ctx.db.game(entry.get("_plays") or "") if (entry.get("_plays") or "").startswith("emulation:") else None
             if held is not None:
                 files, source = [p for p in held.parent.iterdir() if p.is_file()], "The copy you sent"
+            elif base and Path(base.get("install_path") or "").is_file():
+                rom = Path(base["install_path"])
+                files = [rom, *_tracks(rom)] if rom.suffix.lower() in DISC_SHEETS else [rom]
+                source = "Your copy on the console"
             else:
                 romm = self._romm()
                 rom = self.romm_match(entry, setup, romm.rom_index()) if romm else None

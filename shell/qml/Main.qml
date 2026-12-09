@@ -65,8 +65,36 @@ Window {
             if (error) notice(gameTitle(gameId) + " did not start", error)
         })
     }
+    // Installing a game that a PC port or recompilation also plays asks which:
+    // the game itself (its emulator, or the PC game) or one of the ports.
     function install(gameId) {
+        Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
+            if (error || !ports || !ports.length) { installGame(gameId); return }
+            const g = Backend.games.get(gameId) || {}
+            const pc = !["romm", "emulation"].includes(g.provider)
+            installChoice.title = g.title || ""
+            installChoice.returnFocus = home.activeFocusItem
+            installChoice.choose({
+                label: "Install", current: "",
+                choices: [{ value: "", text: pc ? "The game itself" : "The game, in its emulator",
+                            detail: Format.bytes(g.downloadSize) }]
+                         .concat(ports.map(p => ({ value: p.slug, text: p.project, detail: portKind(p, pc) }))),
+                pick: (slug) => { if (slug) installPort(gameId, slug); else installGame(gameId) }
+            })
+        })
+    }
+    function portKind(port, pc) {
+        return port.installed ? "Installed" : pc ? "PC port" : port.how === "pick" ? "Recompilation" : "PC port"
+    }
+    function installGame(gameId) {
         Backend.call("library.install", { gameId: gameId }, function (result, error) {
+            if (error) notice(gameTitle(gameId) + " cannot be installed", error)
+            else toast("Added to downloads")
+        })
+    }
+    // A port to play the game with, built on its files; Play uses it from then on.
+    function installPort(gameId, slug) {
+        Backend.call("ports.installFor", { gameId: gameId, slug: slug }, function (result, error) {
             if (error) notice(gameTitle(gameId) + " cannot be installed", error)
             else toast("Added to downloads")
         })
@@ -288,6 +316,7 @@ Window {
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
+        OptionsSheet { id: installChoice; anchors.fill: parent }
         Toasts { id: toasts; anchors.fill: parent }
 
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
