@@ -34,8 +34,53 @@ FocusScope {
     function contentAt(i) { const b = contents.itemAt(i); return b ? b.content : null }
     clip: true
 
+    // Where blade i's edge stands, at the middle, when blade c is open.
+    function innerOf(i, c) {
+        return i <= c ? (i + 1) * strip + bulge : width - (count - i) * strip - bulge
+    }
+
+    // A flip, as on the original (measured from footage at 60 fps): the
+    // page's content goes at once; the blade being opened sweeps across over
+    // the open one, leading with its metal edge, its face pale and shaded as
+    // if turned away and filling with colour as it lands: from the right in
+    // about 11 frames easing out (forward), from the left in about 10 at an
+    // even pace (back). On landing the page's bands appear, then its content
+    // fades in over about 5 frames.
+    property bool sweeping: false
+    property bool forward: true
+    property int sweepOld: 0
+    property real sweepP: 0
+    property real sweepFrom: 0
+    property real sweepTo: 0
+    readonly property real sweepX: sweepFrom + (sweepTo - sweepFrom) * sweepP
+    property real reveal: 1
+    NumberAnimation {
+        id: sweepAnim
+        target: stack; property: "sweepP"; from: 0; to: 1
+        onFinished: stack.land()
+    }
+    NumberAnimation { id: revealAnim; target: stack; property: "reveal"; from: 0; to: 1; duration: 90 }
+    function land() {
+        sweeping = false
+        focusCurrent()
+        reveal = 0
+        revealAnim.restart()
+    }
     function flip(i) {
-        current = Math.max(0, Math.min(count - 1, i))
+        i = Math.max(0, Math.min(count - 1, i))
+        if (i === current) return
+        if (sweeping) { sweepAnim.stop(); land() }
+        const old = current
+        forward = i > old
+        sweepOld = old
+        sweepFrom = innerOf(i, old)
+        sweepTo = forward ? innerOf(i, i) : innerOf(old, i)
+        sweepP = 0
+        sweeping = true
+        current = i
+        sweepAnim.duration = forward ? 183 : 167
+        sweepAnim.easing.type = forward ? Easing.OutSine : Easing.Linear
+        sweepAnim.restart()
         Qt.callLater(focusCurrent)
     }
     function focusCurrent() {
@@ -48,8 +93,7 @@ FocusScope {
     onActiveFocusChanged: if (activeFocus) focusCurrent()
     onBladesChanged: Qt.callLater(focusCurrent)
 
-    property color face: colour
-    Behavior on face { ColorAnimation { duration: Theme.normal + 80 } }
+    readonly property color face: sweeping && blades[sweepOld] ? blades[sweepOld].color : colour
     ShaderEffect {   // the open blade's face
         anchors.fill: parent
         readonly property color tint: stack.face
@@ -68,19 +112,62 @@ FocusScope {
             readonly property bool passed: index <= stack.current
             rightSide: !passed
             // left: the first blade outermost; right: the last
-            inner: passed ? (index + 1) * stack.strip + stack.bulge
-                          : stack.width - (stack.count - index) * stack.strip - stack.bulge
-            Behavior on inner { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
+            inner: stack.innerOf(index, stack.current)
+            // the one sweeping across (forward), or the one it covers (back)
+            visible: !(stack.sweeping && (stack.forward ? index === stack.current : index === stack.sweepOld))
             height: stack.height
             z: passed ? 100 - index : 100 + index
             strip: stack.strip
             bulge: stack.bulge
             labelSize: stack.labelSize
             grooveTop: stack.height * 0.07 + Math.abs(passed ? stack.current - index : index - stack.current - 1) * stack.height * 0.025
-            coloured: index === stack.current
+            coloured: index === (stack.sweeping && stack.forward ? stack.sweepOld : stack.current)
             tint: coloured && !stack.metal ? modelData.color : coloured ? "#e9edf0" : "#c6cdd2"
             label: modelData.name
         }
+    }
+
+    Item {   // the blade sweeping across: its face, then its leading edge
+        id: sheet
+        visible: stack.sweeping
+        z: 90
+        readonly property real far: stack.forward
+            ? (stack.current < stack.count - 1 ? stack.innerOf(stack.current + 1, stack.current) + stack.bulge : stack.width)
+            : stack.innerOf(stack.current, stack.current) - stack.bulge
+        x: stack.forward ? stack.sweepX : far
+        width: Math.max(0, stack.forward ? far - stack.sweepX : stack.sweepX - far)
+        height: stack.height
+        ShaderEffect {
+            anchors.fill: parent
+            readonly property color tint: stack.colour
+            readonly property real w: width
+            readonly property real h: height
+            readonly property real time: 0
+            fragmentShader: stack.metal ? "qrc:/shaders/bladesmetal.frag.qsb" : "qrc:/shaders/bladesurface.frag.qsb"
+        }
+        Rectangle {   // turned away from the light: pale, shaded below
+            anchors.fill: parent
+            // turned furthest at the start; flat (and in full colour) on landing
+            opacity: Math.pow(1 - stack.sweepP, 0.6)
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(1, 0.97, 0.92, 0.62) }
+                GradientStop { position: 0.5; color: Qt.rgba(1, 0.97, 0.92, 0.42) }
+                GradientStop { position: 0.8; color: Qt.rgba(0.35, 0.3, 0.25, 0.30) }
+                GradientStop { position: 1.0; color: Qt.rgba(0.1, 0.08, 0.05, 0.65) }
+            }
+        }
+    }
+    BladeEdge {
+        visible: stack.sweeping
+        z: 91
+        rightSide: stack.forward
+        inner: stack.sweepX
+        reach: stack.strip * 0.8 + shadowW
+        height: stack.height
+        strip: stack.strip
+        bulge: stack.bulge
+        grooveTop: stack.height * 2
+        tint: "#d3d9dd"
     }
 
     Item {   // the page
@@ -88,8 +175,7 @@ FocusScope {
         z: 300
         x: stack.page.x; y: stack.page.y
         width: stack.page.width; height: stack.page.height
-        Behavior on x { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
-        Behavior on width { NumberAnimation { duration: Theme.normal + 120; easing.type: Easing.OutCubic } }
+        visible: !stack.sweeping
         Rectangle {
             anchors.fill: parent
             radius: 30
@@ -157,9 +243,9 @@ FocusScope {
                 id: loader
                 anchors.fill: parent
                 active: blade.made && !!blade.modelData.component
-                visible: opacity > 0
-                opacity: blade.open ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+                // hidden by opacity, not visibility: that would take its focus
+                visible: blade.open
+                opacity: stack.sweeping ? 0 : stack.reveal
                 sourceComponent: blade.modelData.component || null
                 onLoaded: if (blade.open) Qt.callLater(stack.focusCurrent)
             }

@@ -17,10 +17,9 @@ Item {
     property string label: ""
     property real labelSize: 34
     readonly property real shadowW: 22
-    readonly property real reach: 640
+    property real reach: 640
     x: rightSide ? inner - shadowW : inner + shadowW - reach
     width: reach
-    Behavior on tint { ColorAnimation { duration: Theme.normal } }
 
     ShaderEffect {
         anchors.fill: parent

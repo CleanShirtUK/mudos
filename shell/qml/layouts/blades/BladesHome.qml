@@ -31,6 +31,8 @@ FocusScope {
     }
     Row {   // flipping, at the left of the footer
         z: 400
+        visible: !blades.sweeping
+        opacity: blades.reveal
         x: blades.page.x + 36
         y: blades.page.y + blades.page.height - 10 - blades.footer / 2 - height / 2
         spacing: 12
