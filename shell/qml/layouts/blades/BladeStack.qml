@@ -18,6 +18,9 @@ FocusScope {
     property real header: 118
     property real footer: 96
     property Component headerRight: null
+    // Brushed metal instead of the open blade's colour (the Guide): the face
+    // and the edges are metal, the page smoked glass on it.
+    property bool metal: false
     readonly property int count: blades.length
     readonly property int rightCount: count - current - 1
     readonly property color colour: blades[current] ? blades[current].color : Theme.accent
@@ -54,7 +57,7 @@ FocusScope {
         readonly property real h: height
         property real time: 0
         NumberAnimation on time { from: 0; to: 600; duration: 600000; loops: Animation.Infinite; running: !Gamescope.gameInFront }
-        fragmentShader: "qrc:/shaders/bladesurface.frag.qsb"
+        fragmentShader: stack.metal ? "qrc:/shaders/bladesmetal.frag.qsb" : "qrc:/shaders/bladesurface.frag.qsb"
     }
 
     Repeater {
@@ -75,7 +78,7 @@ FocusScope {
             labelSize: stack.labelSize
             grooveTop: stack.height * 0.07 + Math.abs(passed ? stack.current - index : index - stack.current - 1) * stack.height * 0.025
             coloured: index === stack.current
-            tint: coloured ? modelData.color : "#d3d9dd"
+            tint: coloured && !stack.metal ? modelData.color : coloured ? "#e9edf0" : "#c6cdd2"
             label: modelData.name
         }
     }
@@ -90,7 +93,7 @@ FocusScope {
         Rectangle {
             anchors.fill: parent
             radius: 30
-            color: Qt.rgba(1, 1, 1, 0.09)
+            color: stack.metal ? Qt.rgba(0.05, 0.07, 0.09, 0.78) : Qt.rgba(1, 1, 1, 0.09)
             border.color: Qt.rgba(1, 1, 1, 0.38)
             border.width: 2
         }
@@ -115,8 +118,8 @@ FocusScope {
             height: stack.footer
             radius: 24
             gradient: Gradient {
-                GradientStop { position: 0; color: Theme.fade(Qt.darker(stack.face, 1.35), 0.75) }
-                GradientStop { position: 1; color: Theme.fade(Qt.darker(stack.face, 1.15), 0.6) }
+                GradientStop { position: 0; color: stack.metal ? Qt.rgba(0, 0, 0, 0.45) : Theme.fade(Qt.darker(stack.face, 1.35), 0.75) }
+                GradientStop { position: 1; color: stack.metal ? Qt.rgba(0, 0, 0, 0.3) : Theme.fade(Qt.darker(stack.face, 1.15), 0.6) }
             }
             border.color: Qt.rgba(1, 1, 1, 0.22)
         }

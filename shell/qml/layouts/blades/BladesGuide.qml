@@ -33,6 +33,7 @@ FocusScope {
         x: 0; y: 0
         width: 900; height: parent.height
         strip: 58; bulge: 18; labelSize: 28; header: 100; footer: 84; margin: 26
+        metal: true
         blades: [
             { name: root.game.title || "Game", color: root.colors[0], component: gameBlade },
             { name: "Power", color: root.colors[4], component: powerBlade },
