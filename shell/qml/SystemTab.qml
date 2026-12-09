@@ -10,7 +10,8 @@ FocusScope {
     // A footer band the layout draws at the bottom of this space (Blades):
     // the content stops above it and the hints sit in it, with no fade.
     property real footer: 0
-    property bool showTitle: true    // off where the layout names the space itself
+    property bool showTitle: true
+    readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
     property var storage: ({})
     property var metadata: ({})
     property var streaming: ({})
@@ -105,7 +106,7 @@ FocusScope {
 
     Text {
         visible: tab.showTitle
-        x: Theme.margin
+        x: tab.side
         y: tab.topInset
         text: "System"
         color: Theme.text
@@ -118,9 +119,10 @@ FocusScope {
     MenuList {
         id: menu
         focus: true
-        x: Theme.margin
+        x: tab.side
         y: tab.topInset + (tab.showTitle ? 90 : 0)
-        width: Theme.hubListWidth
+        // Narrower where the layout leaves less room (Blades), so the panel keeps some.
+        width: Math.min(Theme.hubListWidth, Math.round((tab.width - 2 * tab.side - 48) * 0.6))
         rowHeight: 88
         height: parent.height - y - 150
         highlightRangeMode: ListView.ApplyRange
@@ -130,7 +132,7 @@ FocusScope {
     }
     DetailPanel {
         id: panel
-        anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: Theme.margin; top: menu.top }
+        anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
         // As tall as what it says, at least as tall as the list, never past the hints.
         height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
         detail: (tab.items[menu.currentIndex] || {}).panel || {}

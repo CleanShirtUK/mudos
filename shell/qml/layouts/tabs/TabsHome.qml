@@ -13,7 +13,9 @@ FocusScope {
         tab = (i + tabs.length) % tabs.length
         content.children[tab].forceActiveFocus()
     }
-    Component.onCompleted: showTab(0)
+    // Starts on Home without taking the controller: a theme switched from a
+    // page leaves that page on top, and it keeps the controller.
+    Component.onCompleted: content.children[0].focus = true
 
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
