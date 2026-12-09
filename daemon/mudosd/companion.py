@@ -28,7 +28,7 @@ import socket
 import time
 import urllib.parse
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from .rpc import RpcError
 
@@ -41,6 +41,7 @@ log = logging.getLogger("mudosd.companion")
 
 PORT = 8090
 PAIR_TTL = 300.0
+REQUEST_TTL = 1800.0
 COOKIE = "mudos_device"
 MAX_HEADER = 16 * 1024
 # Folder hints a player may pick for files the console cannot identify itself.
@@ -55,6 +56,8 @@ class Companion:
         self._pair_code = ""
         self._pair_until = 0.0
         self._refresh_handle: asyncio.TimerHandle | None = None
+        # One-time links asking for one file: {token: {key, title, ask, note, extensions, accept, until}}
+        self._requests: dict[str, dict] = {}
 
     # ---- lifecycle -------------------------------------------------------------
     async def start(self) -> None:
@@ -109,6 +112,87 @@ class Companion:
         self._pair_until = time.monotonic() + PAIR_TTL
         return self.rpc_status()
 
+    def request_file(self, *, key: str, title: str, ask: str, note: str, extensions: list[str],
+                     accept: Callable[[Path], str]) -> dict:
+        """A one-time link that asks for one file, for a QR code: no pairing,
+        and good for nothing else. ``accept(path)`` (run in a thread) takes the
+        file and returns what it was taken as, or raises ValueError saying why
+        not, which the phone shows so the player can send another. The link
+        works until a file is taken or REQUEST_TTL passes; asking again for
+        the same key gives the same link. {url, expires}."""
+        now = time.monotonic()
+        self._requests = {t: r for t, r in self._requests.items() if r["until"] > now}
+        token = next((t for t, r in self._requests.items() if r["key"] == key), "") or secrets.token_urlsafe(12)
+        self._requests[token] = {"key": key, "title": title, "ask": ask, "note": note,
+                                 "extensions": [e.lower().lstrip(".") for e in extensions],
+                                 "accept": accept, "until": now + REQUEST_TTL}
+        return {"url": f"http://{_lan_address()}:{self.port}/send/{token}", "expires": int(REQUEST_TTL)}
+
+    def _request(self, token: str) -> dict | None:
+        req = self._requests.get(token)
+        if req and req["until"] > time.monotonic():
+            return req
+        self._requests.pop(token, None)
+        return None
+
+    async def _send_page(self, token: str, writer) -> None:
+        req = self._request(token)
+        if not req:
+            await _respond(writer, 404, "text/html; charset=utf-8", PAGE_REQUEST_GONE.encode())
+            return
+        data = json.dumps({"title": req["title"], "ask": req["ask"], "note": req["note"],
+                           "accept": ",".join("." + e for e in req["extensions"])}).replace("<", "\\u003c")
+        await _respond(writer, 200, "text/html; charset=utf-8", PAGE_SEND.replace("__DATA__", data).encode())
+
+    async def _send_file(self, token: str, query, headers, reader, writer) -> None:
+        req = self._request(token)
+        if not req:
+            await _respond(writer, 404, "application/json", json.dumps({"message": "This link has expired. Ask the console for a new one."}).encode())
+            return
+        name = safe_filename(urllib.parse.unquote((query.get("name") or [""])[0])) or "file"
+        folder = self.ctx.paths.games / ".incoming" / token
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        try:
+            path = await self._receive(folder, name, headers, reader, writer)
+            if path is None:
+                return
+            try:
+                taken = await asyncio.to_thread(req["accept"], path)
+            except ValueError as err:
+                await _respond(writer, 409, "application/json", json.dumps({"message": str(err)}).encode())
+                return
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self._requests.pop(token, None)
+        log.info("companion: %s received for %s", taken, req["key"])
+        self.ctx.rpc.notify("companion.fulfilled", {"key": req["key"], "name": taken})
+        await _json(writer, {"message": f"Done: {taken} is on the console."})
+
+    async def _receive(self, folder: Path, name: str, headers, reader, writer) -> Path | None:
+        """Stream a request body into ``folder/name``; None after answering an error."""
+        try:
+            length = int(headers.get("content-length", ""))
+        except ValueError:
+            await _respond(writer, 411, "text/plain", b"Content-Length required")
+            return None
+        if length > shutil.disk_usage(self.ctx.paths.games).free - (1 << 30):
+            await _respond(writer, 507, "application/json", json.dumps({"message": "Not enough space on the console."}).encode())
+            return None
+        if headers.get("expect", "").lower() == "100-continue":
+            writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            await writer.drain()
+        target = folder / name
+        received = 0
+        with open(target, "wb") as out:
+            while received < length:
+                chunk = await asyncio.wait_for(reader.read(min(1 << 20, length - received)), 60)
+                if not chunk:
+                    raise ConnectionError("upload interrupted")
+                out.write(chunk)
+                received += len(chunk)
+        return target
+
     def rpc_stop_pairing(self) -> None:
         self._pair_code, self._pair_until = "", 0.0
 
@@ -157,6 +241,15 @@ class Companion:
     async def _route(self, method, path, query, headers, reader, writer) -> None:
         if method == "GET" and path == "/pair":
             await self._pair(query, headers, writer)
+            return
+        if path.startswith("/send/"):           # a one-time link: its token is the only key
+            token = path[len("/send/"):]
+            if method == "GET":
+                await self._send_page(token, writer)
+            elif method == "PUT":
+                await self._send_file(token, query, headers, reader, writer)
+            else:
+                await _respond(writer, 404, "text/plain", b"Not found")
             return
         device = self._device_for(_cookie(headers.get("cookie", ""), COOKIE))
         if not device:
@@ -498,3 +591,37 @@ PAGE_EXPIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 
 PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>The companion page is missing</h1><p>Reinstall the console software.</p>"""
+
+
+PAGE_REQUEST_GONE = f"""<!doctype html><title>Mudos</title>{_STYLE}
+<h1>This link has expired</h1>
+<p>Ask the console for a new one: it shows a fresh code where it asked for the file.</p>"""
+
+PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
+<h1 id="title"></h1><p id="ask" style="color:#eef0f5"></p><p id="note"></p>
+<label class="drop" id="drop">Choose the file<input id="file" type="file" hidden></label>
+<p id="name"></p><div class="bar" id="bar" hidden><i id="fill" style="width:0"></i></div>
+<p id="result"></p>
+<script>
+const d = __DATA__;
+for (const k of ["title", "ask", "note"]) document.getElementById(k).textContent = d[k];
+const file = document.getElementById("file"), result = document.getElementById("result");
+if (d.accept) file.accept = d.accept + ",.zip";
+file.onchange = () => {{
+  const f = file.files[0]; if (!f) return;
+  document.getElementById("name").textContent = f.name;
+  result.textContent = ""; result.className = "";
+  const bar = document.getElementById("bar"), fill = document.getElementById("fill");
+  bar.hidden = false;
+  const x = new XMLHttpRequest();
+  x.open("PUT", location.pathname + "?name=" + encodeURIComponent(f.name));
+  x.upload.onprogress = e => fill.style.width = (e.loaded / e.total * 100) + "%";
+  x.onload = () => {{
+    let m = ""; try {{ m = JSON.parse(x.responseText).message }} catch (e) {{ m = x.responseText }}
+    if (x.status < 300) {{ result.className = "ok"; result.textContent = m; document.getElementById("drop").hidden = true }}
+    else {{ result.className = "err"; result.textContent = m + " Choose another file to try again."; fill.style.width = "0" }}
+  }};
+  x.onerror = () => {{ result.className = "err"; result.textContent = "The upload stopped. Try again." }};
+  x.send(f);
+}};
+</script>"""

@@ -10,6 +10,7 @@ Item {
     readonly property var offers: game.offers || []
     readonly property var best: offers.find(o => o.store === game.best) || offers[0] || {}
     readonly property bool owned: (game.owned || []).length > 0
+    readonly property var port: game.port || null
 
     width: 220
     height: 330
@@ -72,16 +73,36 @@ Item {
             }
             Text {
                 anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: 6 }
-                text: card.owned ? "Owned" : card.best.price || ""
-                color: card.owned ? Theme.good : card.best.free ? Theme.good : "white"
+                text: card.port ? (card.port.installed ? "Installed" : card.port.rom === "missing" ? "Needs your copy"
+                                   : card.port.rom === "romm" ? "Game in RomM" : "Ready")
+                    : card.owned ? "Owned" : card.best.price || ""
+                color: card.port ? (card.port.installed || card.port.rom !== "missing" ? Theme.good : Theme.warn)
+                    : card.owned ? Theme.good : card.best.free ? Theme.good : "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.Bold
             }
         }
     }
+    Rectangle {   // a port: the console its game comes from
+        visible: !!card.port
+        anchors { left: frame.left; top: frame.top; margins: 12 }
+        width: system.implicitWidth + 20
+        height: 34
+        radius: Theme.pill(34)
+        color: Theme.fade(Theme.scrim, 0.85)
+        Text {
+            id: system
+            anchors.centerIn: parent
+            text: card.port ? (card.port.consoles || []).join(" · ") : ""
+            color: "white"
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.Bold
+        }
+    }
     Rectangle {   // the biggest discount, or a game free to keep
-        visible: !card.owned && (card.game.discount > 0 || !!card.game.freeFrom)
+        visible: !card.owned && !card.port && (card.game.discount > 0 || !!card.game.freeFrom)
         anchors { left: frame.left; top: frame.top; margins: 12 }
         width: tag.implicitWidth + 20
         height: 34

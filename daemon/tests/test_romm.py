@@ -84,3 +84,39 @@ class Boot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Catalogue(unittest.TestCase):
+    """A whole catalogue pass against a fake server: games for emulated
+    systems, and every ROM (emulated or not) in the index ports look in."""
+
+    def test_entries_and_index(self):
+        import asyncio
+        import json
+        from types import SimpleNamespace
+        from mudosd.providers.romm import RommProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            emu = EmulationProvider.__new__(EmulationProvider)
+            emu.systems = {}
+            notes = []
+            ctx = SimpleNamespace(
+                paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
+                                      provider_config=lambda pid: root / "cfg" / pid),
+                library=SimpleNamespace(provider=lambda pid: emu, providers={}),
+                rpc=SimpleNamespace(notify=lambda m, p: notes.append(m)))
+            romm = RommProvider(ctx)
+            romm._auth = lambda: {"url": "https://romm.test", "token": "t"}
+            rom = {"id": 7, "name": "Banjo-Kazooie", "fs_name": "Banjo-Kazooie.zip", "platform_id": 1,
+                   "fs_size_bytes": 100, "sha1_hash": "DED6EE", "md5_hash": "", "crc_hash": "fb7ffb10"}
+            other = {**rom, "id": 8, "name": "Some PS4 Game", "platform_id": 2}
+            answers = {"/api/platforms": [{"id": 1, "slug": "n64", "fs_slug": "n64", "rom_count": 1},
+                                          {"id": 2, "slug": "ps4", "fs_slug": "ps4", "rom_count": 1}]}
+            romm._get_json = lambda path, auth=None: answers.get(path) or {"items": [rom, other], "total": 2}
+            entries = asyncio.run(romm.catalogue())
+            self.assertEqual([e["title"] for e in entries], ["Banjo-Kazooie"])
+            index = romm.rom_index()
+            self.assertEqual([(r["platform"], r["sha1"]) for r in index], [("n64", "ded6ee"), ("ps4", "ded6ee")])
+            self.assertEqual(json.loads((root / "romm-index.json").read_text()), index)
+            self.assertIn("romm.indexChanged", notes)

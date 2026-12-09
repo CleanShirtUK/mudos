@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .companion import Companion
     from .db import Database
     from .framegen import FrameGen
     from .jobs import JobQueue
@@ -30,3 +31,4 @@ class Context:
     framegen: "FrameGen" = field(init=False)
     streaming: "Streaming" = field(init=False)
     social: "Social" = field(init=False)
+    companion: "Companion" = field(init=False)

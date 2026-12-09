@@ -50,6 +50,7 @@ class RommProvider(Provider):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self._me: tuple[str, str] | None = None   # (url, account name)
+        self._index: list[dict] | None = None     # every ROM on the server (see rom_index)
 
     # ---- credentials -------------------------------------------------------
     @property
@@ -142,6 +143,8 @@ class RommProvider(Provider):
             raise ProviderError("That server did not answer like RomM.")
         self._save_auth(url, token)
         self._me = None
+        self._index = None
+        self._index_file.unlink(missing_ok=True)
 
     def _exchange(self, url: str, code: str) -> str:
         body = json.dumps({"code": code}).encode()
@@ -176,18 +179,21 @@ class RommProvider(Provider):
             return []
         emulation = self._emulation
         platforms = await asyncio.to_thread(self._get_json, "/api/platforms")
-        systems = {}
+        systems, slugs = {}, {}
         for p in platforms:
+            slugs[p["id"]] = p.get("slug", "")
             system = emulation.system_for(p.get("slug", ""), p.get("fs_slug", ""))
             if system and p.get("rom_count"):
                 systems[p["id"]] = system
-        entries = []
+        entries, index = [], []
         offset = 0
         while True:
             query = urllib.parse.urlencode({"limit": PAGE, "offset": offset, "order_by": "name"})
             page = await asyncio.to_thread(self._get_json, f"/api/roms?{query}")
             items = page.get("items", []) if isinstance(page, dict) else []
             for rom in items:
+                if not rom.get("missing_from_fs"):
+                    index.append(_index_entry(rom, slugs.get(rom.get("platform_id"), "")))
                 system = systems.get(rom.get("platform_id"))
                 if not system or rom.get("missing_from_fs"):
                     continue
@@ -195,7 +201,69 @@ class RommProvider(Provider):
             offset += len(items)
             if not items or offset >= int(page.get("total") or 0):
                 break
+        if index != self._index:
+            self._index = index
+            await asyncio.to_thread(_write_json, self._index_file, index)
+            self.ctx.rpc.notify("romm.indexChanged", {})
         return entries
+
+    def _entry(self, rom: dict, system) -> dict:
+        folder = self._folder(system.id, rom["id"])
+        installed = (folder / COMPLETE).is_file()
+        stem = rom.get("fs_name_no_ext") or Path(rom.get("fs_name", "")).stem
+        art = _thumbnails(system, stem)
+        if str(rom.get("url_cover") or "").startswith("https://"):
+            art = {**art, "cover": rom["url_cover"]}
+        return {
+            "key": str(rom["id"]),
+            "title": rom.get("name") or stem,
+            "platform": system.id,
+            "installed": installed,
+            "install_path": str(folder) if installed else "",
+            "install_size": int(rom.get("fs_size_bytes") or 0) if installed else 0,
+            "download_size": int(rom.get("fs_size_bytes") or 0),
+            "art": art,
+            "extra": {"system": system.id, "rom_id": rom["id"], "fs_name": rom.get("fs_name", ""),
+                      "platform_id": rom.get("platform_id"),
+                      # A folder on the server: RomM sends its one file, or a zip of several.
+                      "folder": not rom.get("has_simple_single_file", True),
+                      # RomM's checksum of the file, when it made one (it skips big files).
+                      "sha1": (rom.get("sha1_hash") or "") if rom.get("has_simple_single_file", True) else "",
+                      "source": f"RomM · {system.title}",
+                      "description": rom.get("summary") or "",
+                      "info": _info(rom)},
+        }
+
+    # ---- every ROM on the server, for PC ports that need one --------------
+    @property
+    def _index_file(self) -> Path:
+        return self.ctx.paths.data / "romm-index.json"
+
+    def rom_index(self) -> list[dict]:
+        """Every ROM on the server, emulated here or not, as of the last
+        refresh: [{id, name, file, platform (RomM's slug), size, sha1, md5,
+        crc}]. Kept on disk, so a server that is briefly away still counts."""
+        if not self._auth():
+            return []
+        if self._index is None:
+            try:
+                self._index = json.loads(self._index_file.read_text())
+            except (OSError, ValueError):
+                self._index = []
+        return self._index
+
+    async def fetch_rom(self, rom: dict, folder: Path, job, unpack: bool = True) -> list[Path]:
+        """Download one ROM of the index into ``folder`` (unpacked if it came
+        zipped, unless ``unpack`` is off: arcade sets stay zips). Returns the
+        files it gave."""
+        folder.mkdir(parents=True, exist_ok=True)
+        job.update(stage=f"Fetching {rom['name'] or rom['file']} from RomM", progress=0.0,
+                   total=rom.get("size") or 0, force=True)
+        path = f"/api/roms/{rom['id']}/content/{urllib.parse.quote(rom['file'])}"
+        got = await asyncio.to_thread(self._download, path, folder / rom["file"], job)
+        if unpack and got.suffix.lower() == ".zip":
+            await asyncio.to_thread(_unzip, got, folder)
+        return [p for p in folder.rglob("*") if p.is_file()]
 
     # ---- lifecycle ---------------------------------------------------------
     def _system(self, game: dict):
@@ -508,6 +576,18 @@ def _served_name(disposition: str) -> str:
     name = urllib.parse.unquote(name)
     name = Path(name.replace("\\", "/")).name
     return "" if name in ("", ".", "..") or name.startswith(".") else name
+
+
+def _index_entry(rom: dict, platform: str) -> dict:
+    return {"id": rom["id"], "name": rom.get("name") or "", "file": rom.get("fs_name") or "",
+            "platform": platform, "size": rom.get("fs_size_bytes") or 0,
+            **{k: str(rom.get(f"{k}_hash") or "").lower() for k in ("sha1", "md5", "crc")}}
+
+
+def _write_json(path: Path, data: Any) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
 
 
 def _unzip(archive: Path, folder: Path) -> None:

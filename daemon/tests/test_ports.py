@@ -1,0 +1,118 @@
+"""PC ports from Quiver's catalogue: which are listed, where their game
+comes from, and checking the copy the player sends."""
+import hashlib
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mudosd.providers.ports import (_as_wanted, check_dump, find_executable,  # noqa: E402
+                                    pick_asset, pick_dump, suitable)
+
+ROM = bytes(range(256)) * 64     # 16 KiB, big-endian ("z64")
+ROM = bytes.fromhex("80371240") + ROM[4:]
+SHA1 = hashlib.sha1(ROM).hexdigest()
+
+
+def entry(**over):
+    e = {"slug": "x", "name": "X", "projectType": "port", "supportedOS": ["linux"], "consoles": ["n64"],
+         "verified": {"version": "1", "pinned": True}, "games": [{"title": "Banjo-Kazooie"}],
+         "launcher": {"setupFiles": [{"id": "rom", "label": "Banjo ROM", "destination": "bk.z64",
+                                      "extensions": ["z64"], "accepted": [{"algo": "sha1", "value": SHA1}]}]}}
+    e.update(over)
+    return e
+
+
+class SuitableTest(unittest.TestCase):
+    def test_listed(self):
+        self.assertTrue(suitable(entry()))
+
+    def test_pc_data_and_folders_and_unpinned_are_not(self):
+        self.assertFalse(suitable(entry(consoles=["pc"])))
+        self.assertFalse(suitable(entry(verified={"version": "1", "pinned": False})))
+        folder = entry()
+        folder["launcher"]["setupFiles"][0]["kind"] = "folder"
+        self.assertFalse(suitable(folder))
+        nowhere = entry()
+        del nowhere["launcher"]["setupFiles"][0]["destination"]
+        self.assertFalse(suitable(nowhere))
+
+
+class DumpTest(unittest.TestCase):
+    def test_byte_swapped_dump_is_put_in_order_and_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            swapped = bytearray(ROM)
+            swapped[0::2], swapped[1::2] = ROM[1::2], ROM[0::2]
+            path = Path(tmp) / "bk.v64"
+            path.write_bytes(bytes(swapped))
+            fixed = _as_wanted(path, entry()["launcher"]["setupFiles"][0])
+            self.assertEqual(fixed.read_bytes(), ROM)
+            self.assertEqual(check_dump(fixed, entry()["launcher"]["setupFiles"][0]), (True, ""))
+
+    def test_other_version_is_refused_by_name(self):
+        setup = {"id": "rom", "accepted": [{"algo": "sha1", "value": "00" * 20, "label": "USA 1.0"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.z64"
+            path.write_bytes(ROM)
+            ok, why = check_dump(path, setup)
+            self.assertFalse(ok)
+            self.assertIn("USA 1.0", why)
+
+    def test_crc32_verifies(self):
+        setup = {"id": "rom", "accepted": [], "crc32": [{"value": f"{zlib.crc32(ROM):08x}"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.z64"
+            path.write_bytes(ROM)
+            self.assertTrue(check_dump(path, setup)[0])
+
+
+class DiscAndArcadeTest(unittest.TestCase):
+    def test_cue_comes_with_its_tracks_when_a_track_is_the_dump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Game (Track 1).bin").write_bytes(ROM)
+            (root / "Game (Track 2).bin").write_bytes(b"audio")
+            (root / "Game.cue").write_text('FILE "Game (Track 1).bin" BINARY\n  TRACK 01 MODE2/2352\n'
+                                           'FILE "Game (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n')
+            setup = {"id": "disc", "extensions": ["cue"], "accepted": [{"algo": "sha1", "value": SHA1}]}
+            main, extras, why = pick_dump(sorted(root.iterdir()), setup)
+            self.assertEqual(main.name, "Game.cue", why)
+            self.assertEqual(sorted(t.name for t in extras), ["Game (Track 1).bin", "Game (Track 2).bin"])
+
+    def test_arcade_zip_is_taken_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sonic.zip"
+            path.write_bytes(ROM)
+            setup = {"id": "set", "extensions": ["zip"], "accepted": [{"algo": "sha1", "value": SHA1}]}
+            self.assertEqual(pick_dump([path], setup)[0], path)
+
+    def test_wrong_kind_says_what_it_takes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.txt"
+            path.write_text("hi")
+            self.assertIn(".cue", pick_dump([path], {"id": "d", "extensions": ["cue"], "accepted": []})[2])
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_linux_appimage_first(self):
+        assets = [{"filename": "x-win.zip", "os": "windows", "architecture": "x64", "format": "zip"},
+                  {"filename": "x-linux.zip", "os": "linux", "architecture": "x64", "format": "zip"},
+                  {"filename": "x.AppImage", "os": "linux", "architecture": "unknown", "format": "appimage"},
+                  {"filename": "x-aarch64.AppImage", "os": "linux", "architecture": "unknown", "format": "appimage"}]
+        self.assertEqual(pick_asset(assets, "")["filename"], "x.AppImage")
+
+    def test_executable_by_glob(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "soh.appimage").write_bytes(b"\x7fELF")
+            (root / "readme.txt").write_text("")
+            self.assertEqual(find_executable(root, {"preferredExecutables": {"linux": ["soh.appimage"]}}).name,
+                             "soh.appimage")
+            self.assertEqual(find_executable(root, {}).name, "soh.appimage")
+
+
+if __name__ == "__main__":
+    unittest.main()

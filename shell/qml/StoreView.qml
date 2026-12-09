@@ -1,8 +1,9 @@
 import QtQuick
 import Mudos
 
-// Every store at once: Steam, Epic and GOG as one shop. Shelves of what is
-// free, on sale, selling and new; Y searches every store together and the
+// Every store at once: Steam, Epic and GOG as one shop, with PC ports and
+// recompilations first (Quiver's catalogue: those whose game is at hand, then
+// those still waiting for it). Shelves of what is free, on sale, selling and new; Y searches every store together and the
 // results fill a grid that fits whatever room the view has. A game that
 // several stores sell is one card, with a dot per store; its page shows each
 // store's price, and buying happens on the phone (a QR code).
@@ -23,7 +24,7 @@ FocusScope {
     readonly property var current: searching
         ? (grid.currentIndex >= 0 && results.length ? results[grid.currentIndex] : null)
         : (shelves.currentItem ? shelves.currentItem.focusItem : null)
-    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: "Buy options" }] : [])
+    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? "Open" : "Buy options" }] : [])
         .concat([{ button: "y", text: "Search" }])
         .concat(searching ? [{ button: "b", text: "Clear search" }] : [])
 
@@ -61,7 +62,16 @@ FocusScope {
         keyboard.forceActiveFocus()
     }
     function open(game) {
-        if (game) view.shell.push(Qt.resolvedUrl("StoreGamePage.qml"), { shell: view.shell, game: game })
+        if (!game) return
+        view.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), { shell: view.shell, game: game })
+    }
+    // Which ports' games are at hand changed: their shelves again.
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (view.loaded && !view.loading && (method === "romm.indexChanged" || method === "ports.changed"
+                                                 || method === "companion.fulfilled")) view.load()
+        }
     }
     // The shops are visited the first time the view is shown, not at start-up.
     onVisibleChanged: if (visible && !loaded && !loading) load()
@@ -218,7 +228,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: view.typed ? view.typed + "▏" : "Search Steam, Epic and GOG"
+            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and PC ports"
             color: view.typed ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

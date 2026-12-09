@@ -148,6 +148,15 @@ class Library:
             else:
                 self._refreshing[provider.id] = asyncio.create_task(self._refresh(provider))
 
+    async def refresh_now(self, provider_id: str) -> None:
+        """Re-read one provider's catalogue and wait for it (after a change
+        the caller needs to see, such as a game just added)."""
+        if task := self._refreshing.get(provider_id):
+            await asyncio.shield(task)
+        self.refresh(provider_id)
+        if task := self._refreshing.get(provider_id):
+            await asyncio.shield(task)
+
     async def _refresh(self, provider: Provider) -> None:
         error = ""
         try:

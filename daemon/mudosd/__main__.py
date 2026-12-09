@@ -22,6 +22,7 @@ from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
+from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .rpc import RpcServer
@@ -33,7 +34,7 @@ log = logging.getLogger("mudosd")
 
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
-    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx),
+    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx), PortsProvider(ctx),
             RommProvider(ctx), EmulationProvider(ctx)]
 
 
@@ -66,9 +67,10 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("store", Store(ctx))
+    ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.social = Social(ctx)
     ctx.rpc.register_object("social", ctx.social)
-    companion = Companion(ctx)
+    companion = ctx.companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     streaming = ctx.streaming = Streaming(ctx)
     ctx.rpc.register_object("streaming", streaming)

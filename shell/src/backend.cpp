@@ -119,7 +119,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
     static const QStringList looks{"framegen.status", "framegen.game", "streaming.status", "system.storage",
                                    "system.info", "system.onboarding", "metadata.status", "metadata.artOptions",
-                                   "companion.status", "store.home", "store.search", "store.game",
+                                   "companion.status", "store.home", "store.search", "store.game", "ports.detail",
                                    "social.overview", "social.watch", "social.open", "social.close"};
     if (readOnly && !looks.contains(method)) {
         if (callback.isCallable())

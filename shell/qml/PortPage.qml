@@ -1,0 +1,162 @@
+import QtQuick
+import Mudos
+
+// A PC port or recompilation from the Store. It installs by itself once the
+// copy of the original game it is built on is at hand: from RomM, or sent
+// from the player's phone with the QR code shown here (a one-time link; the
+// console checks the copy is one the port takes). Installed, it is in the
+// Library under PC Ports.
+SubPage {
+    id: page
+    property var game: ({})          // the Store card: title, art, port
+    property var info: null          // ports.detail
+    property var request: null       // {url, expires}: the phone link, when the game is still needed
+    readonly property var full: info || game
+    readonly property var port: full.port || {}
+    readonly property var needs: (info || {}).needs || []
+    readonly property var missing: needs.filter(n => n.state === "missing")
+    readonly property string gameId: (info || {}).gameId || ""
+    readonly property var job: { Backend.jobs; return gameId ? page.shell.jobFor(gameId) : null }
+    readonly property bool installed: { Backend.games.revision; return !!(gameId && (Backend.games.get(gameId) || {}).installed) }
+    title: game.title || "PC port"
+    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+
+    function load() {
+        Backend.call("ports.detail", { slug: page.port.slug || page.game.port.slug }, (r, err) => {
+            if (err) { page.shell.toast(err, "bad"); return }
+            page.info = r
+            if (page.missing.length && !page.request) page.askPhone()
+        })
+    }
+    function askPhone() {
+        Backend.call("ports.requestRom", { slug: page.port.slug }, (r, err) => {
+            if (err) page.shell.toast(err, "bad")
+            else page.request = r
+        })
+    }
+    function install() {
+        Backend.call("ports.install", { slug: page.port.slug }, (r, err) => {
+            if (err) page.shell.toast(err, "bad")
+            else page.shell.toast("Installing " + page.title, "info")
+        })
+    }
+    Component.onCompleted: load()
+
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "companion.fulfilled" && params.key === "port:" + page.port.slug) {
+                page.shell.toast("Received " + params.name, "good")
+                page.request = null
+                page.load()
+            } else if (method === "ports.changed" && params.slug === page.port.slug) {
+                page.load()
+            }
+        }
+    }
+
+    function stateText(n) {
+        return ({ console: "On the console", romm: "On your RomM server: fetched when you install",
+                  missing: "Not found yet: send it from your phone" })[n.state] || ""
+    }
+
+    aside: page.info === null ? null : page.missing.length ? {
+        title: "Send your copy",
+        about: "Scan with your phone's camera and choose the file. Zipped is fine. "
+               + "The console checks it is a copy this port takes before it is used.",
+        facts: page.missing.map(n => ({ label: "Needs", value: n.label }))
+               .concat(page.missing[0].versions.length ? [{ label: "Versions", value: page.missing[0].versions.join(", ") }] : [])
+               .concat([{ label: "Or", value: page.info.rommSignedIn ? "Add it to your RomM server" : "Sign in to RomM" }]),
+        qr: page.request ? page.request.url : "",
+        qrCaption: page.request ? "The link works for 30 minutes, for this file only." : ""
+    } : {
+        title: page.port.project || page.title,
+        about: page.info.description,
+        facts: [{ label: "Original", value: (page.port.consoles || []).join(", ") }]
+               .concat(page.info.version ? [{ label: "Version", value: page.info.version }] : [])
+               .concat(page.info.developer ? [{ label: "Made by", value: page.info.developer }] : [])
+               .concat(page.info.reports ? [{ label: "Players", value: page.info.liked + " of " + page.info.reports + " say it runs well" }] : [])
+    }
+    asideMinHeight: 640
+
+    Item {   // the hero art, faint behind everything
+        anchors.fill: parent
+        clip: true
+        z: -1
+        opacity: hero.status === Image.Ready ? 0.22 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+        Image {
+            id: hero
+            anchors.fill: parent
+            source: (page.full.art || {}).hero || (page.full.art || {}).wide || ""
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+        }
+    }
+
+    MenuList {
+        id: menu
+        focus: true
+        width: page.listWidth
+        items: {
+            const list = []
+            if (page.info === null) return list
+            if (page.job)
+                list.push({ text: page.job.kind === "uninstall" ? "Removing…" : "Installing…",
+                            subtitle: page.job.stage || "", detail: page.job.progress >= 0 ? Math.round(page.job.progress * 100) + "%" : "",
+                            action: () => {} })
+            else if (page.installed) {
+                list.push({ text: "Play", action: () => page.shell.launch(page.gameId) })
+                list.push({ text: "Open in the Library", subtitle: "Artwork, uninstall and more",
+                            action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.gameId }) })
+            } else if (page.missing.length) {
+                list.push({ text: "Send it from your phone", subtitle: "Scan the code beside this list",
+                            action: () => page.askPhone() })
+                list.push({ text: "Check again", subtitle: "After adding it to RomM",
+                            action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
+            } else
+                list.push({ text: "Install", subtitle: "Downloads the port and puts your game in place",
+                            action: () => page.install() })
+            return list
+        }
+    }
+
+    Column {   // what the port is built on, and where each file comes from
+        anchors { top: menu.bottom; topMargin: 36; left: menu.left; leftMargin: 28 }
+        width: page.listWidth - 56
+        spacing: 14
+        visible: page.needs.length > 0
+        Text {
+            text: "Built on your copy of the original game"
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
+        Repeater {
+            model: page.needs
+            Row {
+                required property var modelData
+                spacing: 16
+                width: parent.width
+                Text {
+                    id: mark
+                    text: modelData.state === "missing" ? "✕" : "✓"
+                    color: modelData.state === "missing" ? Theme.warn : Theme.good
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    font.weight: Font.Bold
+                }
+                Text {
+                    width: parent.width - mark.width - 16
+                    text: modelData.label + "\n" + page.stateText(modelData)
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.15
+                }
+            }
+        }
+    }
+    BusyDots { anchors.centerIn: parent; visible: page.info === null }
+}

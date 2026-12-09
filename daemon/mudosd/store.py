@@ -308,10 +308,20 @@ class Store:
                 {"id": "f2p", "title": "Free to play", "items": gog_free},
             ]
             return {"sections": [s for s in sections if s["items"]]}
-        home = await self._cached("home", self.country, make)
+        ports, home = await asyncio.gather(self._ports(), self._cached("home", self.country, make),
+                                           return_exceptions=True)
+        if isinstance(home, BaseException):
+            if isinstance(ports, BaseException) or not ports:
+                raise home
+            home = {"sections": []}
         for s in home["sections"]:
             self._mark_owned(s["items"])
-        return home
+        # PC ports and recompilations first: the Store is where they are found.
+        return {"sections": (ports if isinstance(ports, list) else []) + home["sections"]}
+
+    async def _ports(self) -> list[dict]:
+        ports = self.ctx.library.providers.get("ports")
+        return await ports.sections() if ports else []
 
     async def rpc_search(self, query: str) -> dict:
         query = query.strip()
@@ -322,8 +332,16 @@ class Store:
             steam, gog = await asyncio.gather(self._steam_search(query),
                                               self._gog(query=f"like:{query}", order="desc:score"))
             return merge(steam + gog)
-        items = await self._cached("search", f"{self.country}:{query.lower()}", make)
-        return {"items": self._mark_owned([dict(i) for i in items])}
+        ports = self.ctx.library.providers.get("ports")
+        port_hits, items = await asyncio.gather(ports.search(query) if ports else asyncio.sleep(0, []),
+                                                self._cached("search", f"{self.country}:{query.lower()}", make),
+                                                return_exceptions=True)
+        port_hits = port_hits if isinstance(port_hits, list) else []
+        if isinstance(items, BaseException):
+            if not port_hits:
+                raise items
+            items = []
+        return {"items": port_hits + self._mark_owned([dict(i) for i in items])}
 
     async def rpc_game(self, title: str, offers: list | None = None, art: dict | None = None) -> dict:
         """A game's page: every store that sells it, with its price, and what it is."""
