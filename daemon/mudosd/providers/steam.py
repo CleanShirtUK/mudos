@@ -40,6 +40,13 @@ CLIENT_UNIT = "mudos-steam-client"   # Valve's client, started early at boot
 ACCOUNT_TTL = 30.0
 
 
+
+def _redact(text: str) -> str:
+    """Blank JWTs and other long opaque strings (tokens, challenge URLs)."""
+    text = re.sub(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", "<token>", text)
+    return re.sub(r"[A-Za-z0-9_\-+/=%]{32,}", "<redacted>", text)
+
+
 class SteamProvider(Provider):
     id = "steam"
     name = "Steam"
@@ -211,6 +218,9 @@ class SteamProvider(Provider):
         else:
             message = str(last.get("message") or last.get("error") or _aurelia_error("\n".join(text))
                           or "Steam sign-in was not completed.")
+            # Why, for the journal: Aurelia's last words, anything token-like blanked.
+            log.warning("Steam sign-in failed (exit %s): %s | %s", code, _redact(message),
+                        _redact(" / ".join(text)))
             self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": message})
 
     async def _cancel_login(self) -> None:
