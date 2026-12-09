@@ -91,6 +91,23 @@ fetch_tool legendary \
 fetch_tool gogdl \
     https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_linux_x86_64 \
     685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c
+# Comet: GOG Galaxy's communication service for games' achievements and
+# stats (see mudos-with-comet), and its stand-in Windows service.
+fetch_tool comet \
+    https://github.com/imLinguin/comet/releases/download/v0.4.1/comet-x86_64-unknown-linux-gnu \
+    868dd0b510f2c1c63a524b8e0466dd92bb2aecdb697217a690bf9effd04d3a5a
+GALAXY=$PREFIX/lib/mudos/comet/GalaxyCommunication.exe
+if [[ ! -f $GALAXY ]]; then
+    log "fetching comet's Galaxy service"
+    tmp=$(mktemp -d)
+    curl -fsSL --retry 3 -o "$tmp/d.zip" https://github.com/imLinguin/comet/releases/download/v0.4.1/dummy-service.zip
+    if echo "e89e837fb33d11e4757fe4ff46255ea35d95e1ed32750ef804a28bee8ef7de53  $tmp/d.zip" | sha256sum -c --status; then
+        bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe && install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY"
+    else
+        echo "error: comet's Galaxy service checksum mismatch; not installed" >&2
+    fi
+    rm -rf "$tmp"
+fi
 fi
 
 # --- daemon, recipes, session ------------------------------------------------
@@ -105,6 +122,7 @@ install -d "$PREFIX/share/mudos"
 cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
+install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
 # What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).

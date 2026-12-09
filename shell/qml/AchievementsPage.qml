@@ -1,0 +1,179 @@
+import QtQuick
+import Mudos
+
+// A game's achievements, from wherever it keeps them (Steam, Epic, GOG,
+// RetroAchievements): how far along, then each one; the selected one in full
+// beside the list.
+SubPage {
+    id: page
+    property string gameId: ""
+    property var info: null          // achievements.forGame
+    property string show: "all"      // all, unlocked, locked
+    readonly property var game: Backend.games.get(gameId)
+    title: (game && game.title ? game.title + "  ·  " : "") + "Achievements"
+
+    function load(refresh) {
+        Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {
+            if (err) shell.toast(err, "bad")
+            else page.info = r
+        })
+    }
+    Component.onCompleted: load(false)
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "achievements.changed" && params.gameId === page.gameId)
+                page.info = Object.assign({}, page.info || {}, params)
+        }
+    }
+
+    readonly property var shown: {
+        const items = (info && info.items) || []
+        return show === "unlocked" ? items.filter(i => i.unlocked)
+             : show === "locked" ? items.filter(i => !i.unlocked) : items
+    }
+    readonly property var selected: shown[list.currentIndex] || null
+    function secret(a) { return a.hidden && !a.unlocked }
+    function day(t) { return new Date(t * 1000).toLocaleDateString(Qt.locale(), "d MMM yyyy") }
+
+    hints: [{ button: "x", text: show === "all" ? "Unlocked only" : show === "unlocked" ? "Locked only" : "Show all" },
+            { button: "y", text: "Check again" }, { button: "b", text: "Back" }]
+    aside: selected ? {
+        title: secret(selected) ? "Hidden achievement" : selected.name,
+        about: secret(selected) ? "Keep playing to find out what it is." : selected.description,
+        facts: [{ label: "Status", value: selected.unlocked ? (selected.unlockedAt ? "Unlocked " + day(selected.unlockedAt) : "Unlocked")
+                                                            : "Locked",
+                  tone: selected.unlocked ? "good" : "" }]
+               .concat(selected.rarity >= 0 ? [{ label: "Players who have it", value: selected.rarity.toFixed(1) + "%" }] : [])
+               .concat(selected.points ? [{ label: page.info.source === "epic" ? "XP" : "Points", value: String(selected.points) }] : []),
+        note: page.info ? "From " + page.info.sourceName : ""
+    } : null
+    asideMinHeight: list.height
+
+    Column {
+        id: summary
+        width: page.listWidth
+        spacing: 14
+        visible: !!page.info
+        Text {
+            width: parent.width
+            text: !page.info ? ""
+                : page.info.signIn || page.info.error
+                  || (page.info.total ? page.info.unlocked + " of " + page.info.total + " unlocked  ·  "
+                                        + Math.floor(100 * page.info.unlocked / page.info.total) + "%"
+                                        + (page.info.points ? "  ·  " + page.info.points + (page.info.source === "epic" ? " XP" : " points") : "")
+                                      : "This game has no achievements on " + page.info.sourceName + ".")
+            color: page.info && (page.info.signIn || page.info.error) ? Theme.warn : Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+            wrapMode: Text.WordWrap
+        }
+        ProgressStrip {
+            width: parent.width
+            height: 10
+            visible: !!page.info && page.info.total > 0
+            value: page.info && page.info.total ? page.info.unlocked / page.info.total : 0
+        }
+    }
+
+    ListView {
+        id: list
+        y: summary.visible ? summary.height + 28 : 0
+        width: page.listWidth
+        height: parent.height - y
+        focus: true
+        clip: true
+        spacing: 10
+        keyNavigationEnabled: true
+        model: page.shown
+        Keys.onPressed: (event) => {
+            if (event.key === Buttons.x) {
+                page.show = page.show === "all" ? "unlocked" : page.show === "unlocked" ? "locked" : "all"
+                list.currentIndex = 0
+                event.accepted = true
+            } else if (event.key === Buttons.y) {
+                page.load(true)
+                shell.toast("Checking " + (page.info ? page.info.sourceName : "") + "…", "info")
+                event.accepted = true
+            }
+        }
+        delegate: Rectangle {
+            required property var modelData
+            readonly property bool current: ListView.isCurrentItem && list.activeFocus
+            readonly property bool hiddenOne: page.secret(modelData)
+            width: list.width
+            height: 112
+            radius: Theme.radius
+            color: current ? Theme.surfaceHigh : Theme.surface
+            border.width: current ? 3 : 0
+            border.color: Theme.accent
+            Rectangle {   // the icon (or a blank tile for a hidden one)
+                id: tile
+                anchors { left: parent.left; leftMargin: 20; verticalCenter: parent.verticalCenter }
+                width: 80
+                height: 80
+                radius: Theme.radius / 2
+                color: Theme.fade(Theme.text, 0.08)
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    visible: !hiddenOne
+                    source: modelData.unlocked ? modelData.icon : modelData.iconLocked
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: true
+                    sourceSize: Qt.size(160, 160)
+                    opacity: modelData.unlocked ? 1 : 0.5
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: hiddenOne
+                    text: "?"
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                }
+            }
+            Column {
+                anchors { left: tile.right; leftMargin: 24; right: status.left; rightMargin: 20
+                          verticalCenter: parent.verticalCenter }
+                spacing: 6
+                Text {
+                    width: parent.width
+                    text: hiddenOne ? "Hidden achievement" : modelData.name
+                    color: modelData.unlocked ? Theme.text : Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    visible: text !== ""
+                    text: hiddenOne ? "" : modelData.description
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    elide: Text.ElideRight
+                }
+            }
+            Text {
+                id: status
+                anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+                text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
+                    : modelData.rarity >= 0 ? modelData.rarity.toFixed(1) + "%" : ""
+                color: modelData.unlocked ? Theme.good : Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
+        }
+    }
+    Text {
+        visible: !page.info
+        anchors.centerIn: parent
+        text: "Looking up achievements…"
+        color: Theme.textDim
+        font.family: Theme.font
+        font.pixelSize: Theme.textBody
+    }
+}

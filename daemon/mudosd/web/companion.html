@@ -79,6 +79,14 @@
  <label for="igdbClientSecret">Client secret</label><input id="igdbClientSecret" autocomplete="off" spellcheck="false">
  <div class="row"><button id="saveKeys">Check and save</button></div>
  <p id="keysMsg"></p>
+ <h2>RetroAchievements <span class="badge" id="raState"></span></h2>
+ <p>Achievements for games played in the console's emulators. Your password only signs the emulators in once and is not kept.
+ The web API key (retroachievements.org › Settings › Authentication) shows your progress on each game's page.</p>
+ <label for="raUser">User name</label><input id="raUser" autocomplete="username" spellcheck="false">
+ <label for="raPass">Password</label><input id="raPass" type="password" autocomplete="current-password">
+ <label for="raKey">Web API key</label><input id="raKey" autocomplete="off" spellcheck="false">
+ <div class="row"><button id="saveRetro">Sign in</button></div>
+ <p id="raMsg"></p>
 </section>
 
 <script>
@@ -201,7 +209,24 @@ function badges(s) {
     $(id).textContent = on ? 'set' : 'not set'; $(id).className = 'badge' + (on ? ' ok' : '');
   }
 }
-async function loadKeys() { try { badges(await call('GET', '/api/keys')); } catch (e) {} }
+async function loadKeys() {
+  try { badges(await call('GET', '/api/keys')); } catch (e) {}
+  try { raBadge(await call('GET', '/api/retro')); } catch (e) {}
+}
+function raBadge(s) {
+  $('raState').textContent = s.signedIn ? 'signed in as ' + s.username : s.username ? s.username + ': no API key' : 'not signed in';
+  $('raState').className = 'badge' + (s.signedIn ? ' ok' : '');
+  if (s.username && !$('raUser').value) $('raUser').value = s.username;
+}
+$('saveRetro').onclick = async () => {
+  const body = { username: $('raUser').value.trim(), password: $('raPass').value, apiKey: $('raKey').value.trim() };
+  $('raMsg').className = ''; $('raMsg').textContent = 'Checking…';
+  try {
+    raBadge(await call('POST', '/api/retro', body));
+    $('raPass').value = ''; $('raKey').value = '';
+    $('raMsg').className = 'ok'; $('raMsg').textContent = 'Signed in.';
+  } catch (e) { $('raMsg').className = 'err'; $('raMsg').textContent = e.message; }
+};
 $('saveKeys').onclick = async () => {
   const body = {};
   for (const id of ['sgdbKey', 'igdbClientId', 'igdbClientSecret']) if ($(id).value.trim()) body[id] = $(id).value.trim();

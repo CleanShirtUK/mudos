@@ -31,6 +31,7 @@ from pathlib import Path
 
 from .. import integrity, procutil, recipes
 from ..recipes import Requirement
+from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
 
 log = logging.getLogger("mudosd.emulation")
@@ -403,6 +404,15 @@ class EmulationProvider(Provider):
             "network_cmd_port": "55355",
         }
         settings.update(_retropad_binds())
+        # RetroAchievements, signed in once (System › Accounts): every core
+        # that supports it earns them. Softcore, so save states still work;
+        # RetroArch's own pop-ups stay off (the console shows unlocks).
+        if ra := ra_login(self.ctx.paths.config):
+            settings.update({"cheevos_enable": "true", "cheevos_username": ra["username"],
+                             "cheevos_token": ra["token"], "cheevos_hardcore_mode_enable": "false",
+                             "cheevos_auto_screenshot": "false", "cheevos_richpresence_enable": "true"})
+        else:
+            settings["cheevos_enable"] = "false"
         path = self.ctx.paths.provider_config(self.id) / "retroarch.cfg"
         path.parent.mkdir(parents=True, exist_ok=True)
         for key in ("savefile_directory", "savestate_directory", "screenshot_directory"):
@@ -410,6 +420,7 @@ class EmulationProvider(Provider):
         text = "".join(f'{k} = "{v}"\n' for k, v in settings.items())
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
+        path.chmod(0o600)     # it may hold the RetroAchievements token
         return path
 
     def _pick_bios(self, rule: dict) -> str:
@@ -474,6 +485,12 @@ class EmulationProvider(Provider):
             parser.read(path, encoding="utf-8")
         values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games),
                   "{bios_file}": self._pick_bios(system.emulator.get("bios_file", {}))}
+        sections = {k: dict(v) for k, v in sections.items()}
+        if system.flatpak == "net.pcsx2.PCSX2":     # RetroAchievements (see _retroarch_config)
+            ra = ra_login(self.ctx.paths.config)
+            sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],
+                                         "ChallengeMode": "false", "Notifications": "false"}
+                                        if ra else {"Enabled": "false"})
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):

@@ -18,6 +18,13 @@ FocusScope {
         actions.forceActiveFocus()
         loadFrameGen()
         loadPorts()
+        loadAchievements()
+    }
+    // Its achievements, where it has them (achievements.forGame): progress
+    // here, every one on AchievementsPage.
+    property var achievements: null
+    function loadAchievements() {
+        Backend.call("achievements.forGame", { gameId: gameId }, (r, err) => { if (!err) page.achievements = r })
     }
     // PC ports and recompilations that play this game: [{slug, project, how,
     // gameId (the port's), installed}]. They are only ever shown here.
@@ -30,6 +37,8 @@ FocusScope {
         function onNotification(method, params) {
             if (method === "job.changed" && params.state === "done" && (params.gameId || "").startsWith("ports:"))
                 page.loadPorts()
+            if (method === "achievements.changed" && params.gameId === page.gameId)
+                page.achievements = Object.assign({}, page.achievements || {}, params)
         }
     }
     readonly property bool emulated: ["romm", "emulation"].includes((game || {}).provider)
@@ -76,6 +85,13 @@ FocusScope {
                              subtitle: (p.how === "pc" ? "PC port" : page.emulated ? "Recompilation / PC port" : "PC port")
                                        + ": installs it, using your copy of the game",
                              action: () => shell.installPort(g.id, p.slug) })
+        const a = page.achievements
+        if (a && a.supported && (a.total > 0 || a.signIn))
+            items.push({ text: "Achievements",
+                         subtitle: a.signIn ? a.signIn
+                                   : a.unlocked + " of " + a.total + " unlocked  ·  " + a.sourceName,
+                         detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
+                         action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) })
         if (g.installed && !running && !job && page.hasOwnInstall)
             items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
                          action: () => confirm.ask("Uninstall " + g.title + "?",

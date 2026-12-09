@@ -1,0 +1,23 @@
+#!/bin/bash
+# Runs a GOG game with Comet beside it: the stand-in for GOG Galaxy's
+# communication service, so the game can read and unlock its achievements
+# (and stats) on the player's GOG account. Without Galaxy, they are lost.
+#
+#   MUDOS_COMET_AUTH   gogdl's auth file (the console's GOG sign-in); Comet
+#                      reads it as Heroic's, so no token is on a command line
+#   MUDOS_COMET_USER   the GOG user name
+# Comet ends with the game.
+COMET=/usr/lib/mudos/bin/comet
+comet=
+if [[ -x $COMET && -r ${MUDOS_COMET_AUTH:-} ]]; then
+    dir=${XDG_RUNTIME_DIR:-/tmp}/mudos-comet
+    mkdir -p "$dir/heroic/gog_store"
+    ln -sfn "$MUDOS_COMET_AUTH" "$dir/heroic/gog_store/auth.json"
+    XDG_CONFIG_PATH=$dir "$COMET" --from-heroic --username "${MUDOS_COMET_USER:-player}" \
+        >"$dir/comet.log" 2>&1 </dev/null &
+    comet=$!
+fi
+"$@"
+code=$?
+[[ -n $comet ]] && kill "$comet" 2>/dev/null
+exit $code

@@ -48,7 +48,7 @@ Window {
         const inGame = runningId !== "" && Gamescope.gameInFront && Gamescope.available
         let text = p.text
         if (inGame && (p.kind === "message" || p.kind === "invite")) text += "  ·  Guide › Friends"
-        const kind = p.kind === "invite" ? "good" : "info"
+        const kind = p.kind === "invite" || p.kind === "achievement" ? "good" : "info"
         if (inGame) gameToasts.show(text, kind)
         else toasts.show(text, kind)
     }
@@ -231,6 +231,8 @@ Window {
         function onNotification(method, params) {
             if (method === "social.changed") home.social = params
             else if (method === "social.toast") home.socialToast(params)
+            else if (method === "achievements.unlocked")
+                home.socialToast({ kind: "achievement", text: "Achievement unlocked  ·  " + params.name })
             if (method === "notice") home.notice(params.title || "", params.text || "")
             if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).

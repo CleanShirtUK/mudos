@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .achievements import Achievements
     from .companion import Companion
     from .db import Database
     from .framegen import FrameGen
@@ -32,3 +33,4 @@ class Context:
     streaming: "Streaming" = field(init=False)
     social: "Social" = field(init=False)
     companion: "Companion" = field(init=False)
+    achievements: "Achievements" = field(init=False)

@@ -62,8 +62,27 @@ FocusScope {
                         }), false),
                 })
             }
+            // Achievements for emulated games: an account, not a store.
+            const ra = root.retro
+            rows.push({
+                text: "RetroAchievements",
+                subtitle: ra.signedIn ? "Signed in as " + ra.username
+                          : ra.username ? "Signed in as " + ra.username + ": add your web API key" : "Achievements for emulated games",
+                detail: ra.username ? "Manage" : "Sign in",
+                panel: { title: "RetroAchievements",
+                         about: "Games played in the console's emulators earn achievements, and each game's page shows your progress.",
+                         facts: [{ label: "Account", value: ra.username || "Not signed in", tone: ra.username ? "" : "warn" }] },
+                action: () => root.shell.push(Qt.resolvedUrl("RetroAchievementsPage.qml"), { shell: root.shell }),
+            })
             return rows
         }
+    }
+    property var retro: ({})
+    function loadRetro() { Backend.call("achievements.retroStatus", {}, (r, err) => { if (!err) root.retro = r }) }
+    Component.onCompleted: loadRetro()
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "achievements.retroChanged") root.retro = params }
     }
     ConfirmDialog { id: confirm; parent: root.dialogParent; anchors.fill: parent; returnFocus: menu }
 }

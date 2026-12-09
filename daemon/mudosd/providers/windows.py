@@ -176,3 +176,37 @@ async def prepare_prefix(home: Path, prefix: Path, env: dict[str, str]) -> None:
         marker.touch()
     else:
         log.warning("could not set the link handler in %s", prefix)
+
+
+GALAXY_SERVICE = Path("/usr/lib/mudos/comet/GalaxyCommunication.exe")
+
+
+async def prepare_galaxy(prefix: Path, env: dict[str, str]) -> None:
+    """GOG Galaxy's service, registered in the prefix as Comet's stand-in:
+    some games' Galaxy library only talks to Comet once that service exists
+    (as ``sc create GalaxyCommunication`` would). Once per prefix."""
+    marker = prefix / ".mudos-galaxy"
+    if marker.exists() or not umu_run() or not GALAXY_SERVICE.is_file():
+        return
+    drive = (prefix / "pfx" if (prefix / "pfx").is_dir() else prefix) / "drive_c"
+    target = drive / "ProgramData/GOG.com/Galaxy/redists/GalaxyCommunication.exe"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(GALAXY_SERVICE, target)
+    reg = prefix / "mudos-galaxy.reg"
+    reg.write_text("REGEDIT4\n\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\GalaxyCommunication]\n"
+                   '"DisplayName"="GalaxyCommunication"\n'
+                   '"ImagePath"="C:\\\\ProgramData\\\\GOG.com\\\\Galaxy\\\\redists\\\\GalaxyCommunication.exe"\n'
+                   '"ObjectName"="LocalSystem"\n"Type"=dword:00000010\n"Start"=dword:00000003\n"ErrorControl"=dword:00000001\n')
+    proc = await asyncio.create_subprocess_exec(
+        umu_run(), "regedit", "Z:" + str(reg).replace("/", "\\"),
+        env={**os.environ, **env, "WINEPREFIX": str(prefix), "PROTON_VERB": "run"},
+        cwd=str(prefix), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), 900)
+    except asyncio.TimeoutError:
+        proc.kill()
+    system_reg = drive.parent / "system.reg"
+    if system_reg.exists() and "GalaxyCommunication" in system_reg.read_text(errors="replace"):
+        marker.touch()
+    else:
+        log.warning("could not register GOG Galaxy's service in %s", prefix)

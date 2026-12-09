@@ -320,6 +320,17 @@ class Companion:
                 await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
                 return
             await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
+        elif method == "GET" and path == "/api/retro":
+            await _json(writer, self.ctx.achievements.rpc_retro_status())
+        elif method == "POST" and path == "/api/retro":
+            body = await _read_json(reader, headers)
+            try:
+                status = await self.ctx.achievements.rpc_retro_sign_in(
+                    str(body.get("username") or ""), str(body.get("password") or ""), str(body.get("apiKey") or ""))
+            except RpcError as err:
+                await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
+                return
+            await _json(writer, status)
         else:
             await _respond(writer, 404, "text/plain", b"Not found")
 

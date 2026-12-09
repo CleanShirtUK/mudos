@@ -70,6 +70,9 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.social = Social(ctx)
     ctx.rpc.register_object("social", ctx.social)
+    from .achievements import Achievements
+    ctx.achievements = Achievements(ctx)
+    ctx.rpc.register_object("achievements", ctx.achievements)
     companion = ctx.companion = Companion(ctx)
     ctx.rpc.register_object("companion", companion)
     streaming = ctx.streaming = Streaming(ctx)
@@ -81,6 +84,7 @@ async def main_async(args: argparse.Namespace) -> None:
     await ctx.launcher.stop_orphans()
     await ctx.rpc.start()
     await companion.start()
+    ctx.achievements.start()
     ctx.jobs.start()
     ctx.library.refresh()
     ctx.social.start()

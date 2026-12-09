@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS metadata (
     fetched  REAL NOT NULL DEFAULT 0,         -- last lookup (a miss is recorded too)
     data     TEXT NOT NULL DEFAULT '{}'       -- {"summary", "genres", "year", "developer", "art": {...}, ...}
 );
+-- A game's achievements as last fetched (see achievements.py).
+CREATE TABLE IF NOT EXISTS achievements (
+    id       TEXT PRIMARY KEY,                -- games.id
+    fetched  REAL NOT NULL DEFAULT 0,
+    data     TEXT NOT NULL DEFAULT '{}'       -- {"items": [...], "total", "unlocked", "points"}
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -186,6 +192,21 @@ class Database:
             for game_id in removed:
                 self.conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
         return changed, removed
+
+    # ---- achievements --------------------------------------------------------------
+    def achievements(self, game_id: str) -> dict | None:
+        row = self.conn.execute("SELECT fetched, data FROM achievements WHERE id = ?", (game_id,)).fetchone()
+        return {**json.loads(row[1]), "fetched": row[0]} if row else None
+
+    def all_achievements(self) -> dict[str, dict]:
+        return {r[0]: {**json.loads(r[2]), "fetched": r[1]}
+                for r in self.conn.execute("SELECT id, fetched, data FROM achievements")}
+
+    def set_achievements(self, game_id: str, data: dict) -> None:
+        body = {k: v for k, v in data.items() if k != "fetched"}
+        self.conn.execute("INSERT INTO achievements (id, fetched, data) VALUES (?, ?, ?)"
+                          " ON CONFLICT(id) DO UPDATE SET fetched = excluded.fetched, data = excluded.data",
+                          (game_id, data.get("fetched") or time.time(), json.dumps(body)))
 
     def update_game(self, game_id: str, **fields: Any) -> None:
         if not fields:

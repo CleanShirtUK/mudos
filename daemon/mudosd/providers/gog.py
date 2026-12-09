@@ -36,6 +36,7 @@ PRODUCTS = "https://embed.gog.com/account/getFilteredProducts?mediaType=1&sortBy
 USER = "https://embed.gog.com/userData.json"
 GAMESDB = "https://gamesdb.gog.com/platforms/gog/external_releases/{}"
 ACCOUNT_TTL = 120.0
+COMET = Path("/usr/lib/mudos/mudos-with-comet")
 FAILED_TTL = 10.0
 
 
@@ -260,13 +261,17 @@ class GogProvider(Provider):
         inst = self._installed().get(gid)
         if not inst:
             raise ProviderError(f"{game['title']} is not installed")
-        args = self._cli("launch", inst["path"], gid, "--platform", inst["platform"])
+        # Comet beside it: GOG Galaxy's service, for achievements.
+        comet = {"MUDOS_COMET_AUTH": str(self.auth_file),
+                 "MUDOS_COMET_USER": ((await self.account()) or {}).get("name", "")}
+        args = [str(COMET), *self._cli("launch", inst["path"], gid, "--platform", inst["platform"])]
         if inst["platform"] == "linux":
-            return LaunchSpec(argv=[*args, "--no-wine"])
+            return LaunchSpec(argv=[*args, "--no-wine"], env=comet)
         if not windows.umu_run():
             raise ProviderError("umu-launcher is needed to run Windows games")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, gid)
         env = await windows.umu_env("gog", gid, prefix)
         await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
+        await windows.prepare_galaxy(prefix, env)
         return LaunchSpec(argv=[*args, "--wine", windows.umu_run(), "--wine-prefix", str(prefix)],
-                          env=env)
+                          env={**env, **comet})
