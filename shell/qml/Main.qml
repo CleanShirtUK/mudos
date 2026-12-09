@@ -203,6 +203,7 @@ Window {
         function onNotification(method, params) {
             if (method === "social.changed") home.social = params
             else if (method === "social.toast") home.socialToast(params)
+            if (method === "notice") home.notice(params.title || "", params.text || "")
             if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)

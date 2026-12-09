@@ -445,7 +445,40 @@ class SteamProvider(Provider):
             users = (self.client_root / "config/loginusers.vdf").read_text(errors="replace")
         except OSError:
             return False
+        # After a sign-in it can no longer use, the client keeps the account
+        # but turns automatic sign-in off; started then, it asks "Who's
+        # playing?" in its own big-screen interface. That is not signed in.
+        if re.search(r'"(?:Allow)?AutoLogin"\s+"0"', users, re.I):
+            return False
         return bool(re.search(r'"RememberPassword"\s+"1"', users))
+
+    def _client_logged_on(self) -> bool:
+        """Whether the running client signed in, from its connection log
+        (since it last started): a session with a real account id."""
+        try:
+            with open(self.client_root / "logs/connection_log.txt", "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 65536))
+                text = f.read().decode(errors="replace")
+        except OSError:
+            return False
+        text = text[text.rfind("Client version:"):]
+        return bool(re.search(r"\[U:1:[1-9]\d*\]", text))
+
+    async def _watch_client_sign_in(self, wait: float = 45) -> None:
+        """A client started for a game that does not sign in by itself would
+        sit on its own sign-in screen: close it and say what to do."""
+        await asyncio.sleep(wait)
+        try:
+            if not await asyncio.to_thread(_steam_running) or await asyncio.to_thread(self._client_logged_on):
+                return
+            log.warning("Steam client did not sign in by itself; closing it")
+            await self.client_close()
+            self.ctx.rpc.notify("notice", {
+                "title": "Valve's Steam client is signed out",
+                "text": "Some Steam games need it running. Sign in to it once in System › Accounts."})
+        except Exception as err:  # noqa: BLE001 - best effort
+            log.info("Steam client sign-in watch: %s", err)
 
     async def client(self) -> dict | None:
         if not await self.account() or not shutil.which("steam"):
@@ -592,6 +625,7 @@ class SteamProvider(Provider):
             if not await asyncio.to_thread(_steam_running):
                 await asyncio.to_thread(_quiet_client, self.client_root)
                 cold = True
+                asyncio.get_running_loop().create_task(self._watch_client_sign_in())
         # Started together with a cold client, a game can run before the
         # client has signed in and end at once; then it is started again.
         return LaunchSpec(argv=argv, env=env, retry_quick_exit=cold)
@@ -615,6 +649,7 @@ class SteamProvider(Provider):
             await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
                                 "steam", "-silent"], timeout=30)
             log.info("started Valve's Steam client in the background")
+            asyncio.get_running_loop().create_task(self._watch_client_sign_in(90))
         except Exception as err:  # noqa: BLE001 - a game will start it later anyway
             log.warning("could not start the Steam client early: %s", err)
 
