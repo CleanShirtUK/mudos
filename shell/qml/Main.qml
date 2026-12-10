@@ -58,10 +58,16 @@ Window {
     // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
     function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
 
+    // Asked to start and not answered yet (saves coming down, a prefix made):
+    // a second press must not ask again.
+    property string startingId: ""
     function launch(gameId) {
         if (runningId === gameId) { resumeGame(); return }
         if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
+        if (startingId) return
+        startingId = gameId
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
+            home.startingId = ""
             if (error) notice(gameTitle(gameId) + " did not start", error)
         })
     }
@@ -196,6 +202,33 @@ Window {
     function buildHome() {
         homePage = stack.replace(null, homeComponent, {}, StackView.Immediate)
         bootSplash.homeReady = true
+        if (Backend.previewValue("TAB") || Backend.previewValue("OPEN") || Backend.previewValue("SEQ")) previewOpen.start()
+    }
+    // Preview shell only: a tab or page to show at start, or a sequence of
+    // them (MUDOS_PREVIEW_SEQ: [{tab, open, props}], one every 5 s, each step
+    // logged), for screenshots of every view.
+    property var previewSteps: []
+    property int previewStep: -1
+    Timer {
+        id: previewOpen
+        interval: 3500
+        repeat: true
+        onTriggered: {
+            if (home.previewStep < 0) {
+                const seq = Backend.previewValue("SEQ")
+                home.previewSteps = seq ? JSON.parse(seq)
+                    : [{ tab: Backend.previewValue("TAB"), open: Backend.previewValue("OPEN"),
+                         props: JSON.parse(Backend.previewValue("PROPS") || "{}") }]
+                interval = 5000
+            }
+            home.previewStep++
+            const step = home.previewSteps[home.previewStep]
+            if (!step) { stop(); console.info("preview: done"); return }
+            stack.pop(null, StackView.Immediate)
+            if (step.tab !== undefined && step.tab !== "") home.showTab(parseInt(step.tab))
+            if (step.open) home.push(Qt.resolvedUrl(step.open), Object.assign({ shell: home }, step.props || {}))
+            console.info("preview: step", home.previewStep)
+        }
     }
     property bool built: false
     onFrameSwapped: if (!built) {
@@ -262,6 +295,7 @@ Window {
             id: stack
             anchors.fill: parent
             focus: true
+            onDepthChanged: Ui.pagesOpen = Math.max(0, depth - 1)
             // Home is built after the first frame, which is the boot splash:
             // the splash is on screen at once, home is ready behind it.
             initialItem: Item {}

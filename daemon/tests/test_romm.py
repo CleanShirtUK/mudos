@@ -75,6 +75,7 @@ class Boot(unittest.TestCase):
     def test_playlist_first(self):
         with tempfile.TemporaryDirectory() as root:
             roms = self.make(root, {"G (Disc 1).chd": 5, "G.m3u": 1})
+            next(r for r in roms if r.suffix == ".m3u").write_text("G (Disc 1).chd\n")
             self.assertEqual(pick_boot(self.systems().system_for("psx"), roms).name, "G.m3u")
 
     def test_firmware_versions_order(self):

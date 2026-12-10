@@ -17,7 +17,14 @@ SubPage {
         id: list
         anchors.fill: parent
         focus: true
-        model: Backend.jobs.slice().reverse()
+        // What is downloading, then what waits in the order it will go, then
+        // what finished, newest first.
+        model: {
+            const jobs = Backend.jobs
+            return jobs.filter(j => j.state === "running")
+                .concat(jobs.filter(j => j.state === "queued"))
+                .concat(jobs.filter(j => j.state !== "running" && j.state !== "queued").reverse())
+        }
         spacing: 12
         clip: true
         keyNavigationEnabled: true
@@ -33,7 +40,7 @@ SubPage {
             required property var modelData
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             width: list.width
-            height: 120
+            height: 140
             radius: Theme.radius
             color: current ? Theme.surfaceHigh : Theme.surface
             border.width: current ? 3 : 0
@@ -65,6 +72,25 @@ SubPage {
                         width: Math.min(implicitWidth, 900)
                         elide: Text.ElideRight
                     }
+                }
+                Text {   // where it comes from, how big, and its place in line
+                    width: parent.width
+                    text: {
+                        const j = modelData
+                        const source = ({ steam: "Steam", epic: "Epic Games", gog: "GOG", romm: "RomM",
+                                          flatpak: "Flathub", ports: "Port" })[j.gameId.split(":")[0]] || ""
+                        const size = j.state === "running" && j.downloaded > 0 && j.total > 0
+                            ? Format.bytes(j.downloaded) + " of " + Format.bytes(j.total)
+                            : j.total > 0 ? Format.bytes(j.total) : ""
+                        const queued = Backend.jobs.filter(x => x.state === "queued")
+                        const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
+                        return [source, size, place === 1 ? "next" : place > 1 ? place + " in line" : ""]
+                            .filter(x => x).join("  ·  ")
+                    }
+                    color: Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    elide: Text.ElideRight
                 }
                 ProgressStrip {
                     width: parent.width

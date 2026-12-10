@@ -322,13 +322,16 @@ class Launcher:
                 return
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
-            elif code and ended - current["started"] < FAILED_START_SECONDS:
-                # Died straight away: tell the player rather than silently
-                # dropping back home, and do not count it as play.
+            elif ended - current["started"] < FAILED_START_SECONDS and current["state"] != "stopping":
+                # Gone straight away (an error, or a launcher that "finished"
+                # without starting anything): tell the player rather than
+                # silently dropping back home, and do not count it as play.
+                name = current.get("title") or "The game"
                 self.ctx.rpc.notify("game.failed", {
                     "gameId": game_id, "title": current.get("title", ""),
-                    "error": f"{current.get('title') or 'The game'} could not start "
-                             f"(exit code {code})."})
+                    "error": f"{name} could not start (exit code {code})." if code else
+                             f"{name} closed as soon as it started. Its files may be incomplete: "
+                             f"reinstalling it may help."})
             else:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
@@ -359,7 +362,10 @@ class Launcher:
         extra = self.current.setdefault("extraUnits", [])
         if self._proc and self._proc.returncode is None:
             unit = _unit_of(self._proc.pid)
-            if unit and unit != self.current["unit"] + ".scope" and unit not in extra:
+            # Until systemd-run has moved into the game's scope it is still in
+            # the daemon's own unit: never take that for the game's.
+            if unit and unit != self.current["unit"] + ".scope" and unit not in extra \
+                    and unit != _unit_of(os.getpid()) and unit.startswith(("mudos-game-", "app-", "flatpak-")):
                 extra.append(unit)
         return [self.current["unit"] + ".scope", *extra]
 

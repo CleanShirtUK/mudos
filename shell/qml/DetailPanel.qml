@@ -105,9 +105,10 @@ Glass {
             }
         }
     }
-    Text {   // a closing remark, kept to the bottom
+    Text {   // a closing remark, kept to the bottom, but never over the facts
         id: noteText
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 48 }
+        anchors { left: parent.left; right: parent.right; leftMargin: 48; rightMargin: 48 }
+        y: Math.max(body.y + body.height + 28, panel.height - 48 - height)
         visible: text !== ""
         text: panel.detail.note || ""
         color: Theme.textDim

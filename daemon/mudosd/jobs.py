@@ -114,6 +114,7 @@ class JobQueue:
                 job.update(state="cancelled", force=True)
                 return True
             if job.state == "running" and job._task:
+                job.cancelled_by_player = True   # type: ignore[attr-defined]
                 job._task.cancel()
                 return True
         return False
@@ -138,6 +139,10 @@ class JobQueue:
                 await job._task
                 job.update(state="done", stage="Done", progress=1.0, rate=0.0, force=True)
             except asyncio.CancelledError:
+                if not getattr(job, "cancelled_by_player", False):
+                    # The daemon stopping (an update, a restart): the install
+                    # stays written down as still to do, and resumes on start.
+                    raise
                 job.update(state="cancelled", stage="Cancelled", rate=0.0, force=True)
             except Exception as error:  # noqa: BLE001 - a failed job must not stop the queue
                 log.exception("job %s (%s %s) failed", job.id, job.kind, job.game_id)

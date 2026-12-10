@@ -533,17 +533,31 @@ def _retropad_binds(players: int = 4) -> dict[str, str]:
 def _games_in(folder: Path) -> list[Path]:
     """Playable entries: files not referenced by a .cue/.gdi/.m3u next to them."""
     files = [p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".")]
+    # RomM writes an .m3u for any multi-file download, listing everything in
+    # it (scripts, audio, tools): only a playlist of discs is a game.
+    bundles = {p for p in files if p.suffix.lower() == ".m3u" and not disc_playlist(p)}
     referenced = set()
     for path in files:
-        if path.suffix.lower().lstrip(".") in PLAYLISTS:
+        if path.suffix.lower().lstrip(".") in PLAYLISTS and path not in bundles:
             referenced.update(_referenced(path))
     games = []
     for path in files:
         ext = path.suffix.lower().lstrip(".")
-        if path in referenced or ext in ("sav", "srm", "state", "txt", "nfo", "jpg", "png"):
+        if path in referenced or path in bundles or ext in ("sav", "srm", "state", "txt", "nfo", "jpg", "png"):
             continue
         games.append(path)
     return sorted(games, key=lambda p: p.name.lower())
+
+
+def disc_playlist(m3u: Path, exts: set[str] = frozenset()) -> bool:
+    """Whether every entry of an .m3u is a disc image (or the system's own file)."""
+    discs = set(exts) | DISC_EXTENSIONS | {"pbp", "ccd", "mds", "rvz", "wbfs", "chd"}
+    try:
+        lines = [l.strip() for l in m3u.read_text(errors="replace").splitlines()]
+    except OSError:
+        return False
+    entries = [l for l in lines if l and not l.startswith("#")]
+    return bool(entries) and all(Path(e).suffix.lower().lstrip(".") in discs for e in entries)
 
 
 def _referenced(path: Path) -> list[Path]:

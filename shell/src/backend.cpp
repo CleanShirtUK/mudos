@@ -62,14 +62,19 @@ void Backend::connectToDaemon() {
 
 void Backend::onConnected() {
     qCInfo(lcBackend) << "connected to" << m_socket.serverName();
+    // A preview shell (MUDOS_READONLY) must not hand over its own display:
+    // games would open there, not on the console.
+    const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
     QVariantMap env;
     const auto sys = QProcessEnvironment::systemEnvironment();
-    for (const auto &key : sys.keys()) env.insert(key, sys.value(key));
-    callNative("session.hello", {{"env", env}, {"version", QCoreApplication::applicationVersion()}},
+    if (!readOnly)
+        for (const auto &key : sys.keys()) env.insert(key, sys.value(key));
+    callNative("session.hello", {{"env", env}, {"version", QCoreApplication::applicationVersion()},
+                                 {"readonly", readOnly}},
                [this](const QJsonValue &result, const QString &err) {
                    if (!err.isEmpty()) return;
                    m_ready = true;
-                   m_running = result.toObject().value("running").toVariant();
+                   m_running = previewValue("IDLE").isEmpty() ? result.toObject().value("running").toVariant() : QVariant();
                    m_jobs.clear();
                    m_jobOrder.clear();
                    for (const auto &job : result.toObject().value("jobs").toArray()) {
@@ -128,7 +133,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
         return;
     }
     const int id = m_nextId++;
-    m_pending.insert(id, {callback, {}});
+    m_pending.insert(id, {callback, {}, method});
     const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},
                               {"params", QJsonObject::fromVariantMap(params)}};
     if (m_socket.state() != QLocalSocket::ConnectedState) {
@@ -143,7 +148,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
 void Backend::callNative(const QString &method, const QVariantMap &params,
                          std::function<void(const QJsonValue &, const QString &)> done) {
     const int id = m_nextId++;
-    m_pending.insert(id, {QJSValue(), std::move(done)});
+    m_pending.insert(id, {QJSValue(), std::move(done), method});
     const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},
                               {"params", QJsonObject::fromVariantMap(params)}};
     m_socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
@@ -170,7 +175,7 @@ void Backend::onReadyRead() {
             QJSEngine *engine = qjsEngine(this);
             QJSValue jsResult = engine ? engine->toScriptValue(result.toVariant()) : QJSValue();
             QJSValue out = pending.callback.call({jsResult, err.isEmpty() ? QJSValue() : QJSValue(err)});
-            if (out.isError()) qCWarning(lcBackend) << "callback error:" << out.toString();
+            if (out.isError()) qCWarning(lcBackend) << "callback error in" << pending.method << ":" << out.toString();
         }
         if (!err.isEmpty() && !pending.callback.isCallable() && !pending.native)
             emit error(err);
@@ -182,7 +187,7 @@ void Backend::handleNotification(const QString &method, const QJsonValue &params
         const auto obj = params.toObject();
         m_games->apply(obj.value("games").toArray(), obj.value("removed").toArray());
     } else if (method == "game.state") {
-        m_running = params.toVariant();
+        m_running = previewValue("IDLE").isEmpty() ? params.toVariant() : QVariant();
         emit runningChanged();
     } else if (method == "job.changed") {
         const auto map = params.toObject().toVariantMap();

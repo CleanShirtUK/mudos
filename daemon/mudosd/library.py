@@ -110,6 +110,7 @@ QUIET_TRIES = 2                      # unreachable this many times (~1 min) befo
 
 class Library:
     def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
+        self._launching = ""
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
         self._refreshing: dict[str, asyncio.Task] = {}
@@ -381,6 +382,17 @@ class Library:
 
     # ---- RPC: games --------------------------------------------------------
     async def rpc_launch(self, game_id: str) -> dict:
+        # One at a time: a second request while the first is still getting
+        # ready (saves, prefixes) would otherwise start the game twice over.
+        if self._launching or self.ctx.launcher.current:
+            raise RpcError("A game is already starting.", code=409)
+        self._launching = game_id
+        try:
+            return await self._launch(game_id)
+        finally:
+            self._launching = ""
+
+    async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
@@ -429,7 +441,10 @@ class Library:
             self.touch(game_id)
             self.refresh(provider.id)
 
-        return self.ctx.jobs.submit(game_id, game["title"], "install", work).public()
+        job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
+        if not job.total:   # the size known before it starts, for the Downloads list
+            job.update(total=game.get("download_size") or game.get("install_size") or 0, force=True)
+        return job.public()
 
     def rpc_uninstall(self, game_id: str) -> dict:
         game = self.game(game_id)

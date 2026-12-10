@@ -33,10 +33,13 @@ FocusScope {
         SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 6 }
     }
     LiquidTabs {
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 40 }
+        // Centred, unless the status row (downloads, pads, clock) has grown
+        // into it: then it moves left to keep clear.
+        anchors { top: parent.top; topMargin: 40 }
+        x: Math.max(Theme.margin, Math.min((parent.width - width) / 2, status.x - width - 32))
         tabs: page.tabs
         current: page.tab
         opacity: Ui.sheetsOpen > 0 ? 0 : 1
     }
-    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 } }
+    StatusRow { id: status; anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 } }
 }

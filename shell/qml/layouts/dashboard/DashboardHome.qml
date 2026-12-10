@@ -11,7 +11,7 @@ FocusScope {
     property int section: -1          // the open space, -1 for the buttons
     property int chosen: 0
 
-    function showTab(i) { if (i > 0) { chosen = i; open(i) } else { section = -1; chosen = 0; menu.forceActiveFocus() } }
+    function showTab(i) { if (i > 0 && sections.itemAt(i)) { chosen = i; open(i) } else { section = -1; chosen = 0; menu.forceActiveFocus() } }
     function open(i) {
         sections.itemAt(i).made = true
         section = i

@@ -32,10 +32,10 @@ FocusScope {
         loading = true
         error = ""
         Backend.call("store.home", {}, (r, err) => {
-            loading = false
-            loaded = true
-            if (err) { error = err; return }
-            sections = r.sections || []
+            view.loading = false
+            view.loaded = true
+            if (err) { view.error = err; return }
+            view.sections = r.sections || []
         })
     }
     function search(text) {
@@ -43,9 +43,9 @@ FocusScope {
         if (!query) { clearSearch(); return }
         loading = true
         Backend.call("store.search", { query: query }, (r, err) => {
-            loading = false
+            view.loading = false
             if (err) { view.shell.toast(err, "bad"); return }
-            results = r.items || []
+            view.results = r.items || []
             grid.currentIndex = 0
             grid.positionViewAtBeginning()
             grid.forceActiveFocus()

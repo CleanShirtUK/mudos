@@ -42,8 +42,12 @@ class Session:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
-    def rpc_hello(self, env: dict[str, str] | None = None, version: str = "") -> dict:
-        """Called by the shell on connect: hands over the compositor environment."""
+    def rpc_hello(self, env: dict[str, str] | None = None, version: str = "", readonly: bool = False) -> dict:
+        """Called by the shell on connect: hands over the compositor environment.
+        A read-only shell (a preview beside the console's own) only looks: its
+        display is not where games go, and streaming is left alone."""
+        if readonly:
+            return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active()}
         if env:
             self.ctx.launcher.set_session_env(env)
         # The screen is up now (the shell runs inside it): what Sunshine captures.

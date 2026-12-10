@@ -43,7 +43,7 @@ FocusScope {
                        { num: 400, kind: "shop" }, { num: 500, kind: "friends" }, { num: 600, kind: "tools" },
                        { num: 700, kind: "system" }]
         current = { num: 100, kind: "index" }
-        if (i > 0) go(pages[i]); else arrive(current, 0, 0)
+        if (i > 0 && pages[i]) go(pages[i]); else arrive(current, 0, 0)
     }
 
     Component { id: filterMaker; GameFilter {} }

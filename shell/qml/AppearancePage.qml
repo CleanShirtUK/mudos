@@ -23,7 +23,10 @@ SubPage {
             id: themes
             focus: true
             width: Theme.listWidth
-            height: Math.min(contentHeight, 3 * (rowHeight + spacing))
+            // Three rows, and half of a fourth when there are more: a cut row
+            // says the list goes on (six themes, and the player's own).
+            height: Math.min(contentHeight, 3.5 * (rowHeight + spacing))
+            clip: true
             interactive: true
             items: Themes.available.map(t => ({
                 text: t.name,

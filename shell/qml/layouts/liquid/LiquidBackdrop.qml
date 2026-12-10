@@ -42,7 +42,9 @@ Item {
             art: Ui.liquidHero ? Ui.liquidHero.art : ({})
             title: ""
             provider: Ui.liquidHero ? Ui.liquidHero.provider : ""
-            opacity: visible ? 1 : 0
+            // Pages over home sit on their own glass panels: the art steps
+            // back so a busy picture does not show through the text.
+            opacity: !visible ? 0 : Ui.pagesOpen > 0 ? 0.3 : 1
             Behavior on opacity { NumberAnimation { duration: 400 } }
         }
         Rectangle {

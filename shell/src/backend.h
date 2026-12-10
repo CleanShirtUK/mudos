@@ -36,6 +36,12 @@ public:
     QVariantList providers() const;
 
     // call("library.launch", {gameId: id}, function(result, error) {...})
+    // The preview shell only (MUDOS_READONLY): MUDOS_PREVIEW_<name>, e.g. a
+    // page to open at start, for screenshots of every view. Empty otherwise.
+    Q_INVOKABLE QString previewValue(const QString &name) const {
+        return qEnvironmentVariableIsSet("MUDOS_READONLY") ? qEnvironmentVariable(("MUDOS_PREVIEW_" + name).toUtf8().constData())
+                                                           : QString();
+    }
     Q_INVOKABLE void call(const QString &method, const QVariantMap &params = {},
                           const QJSValue &callback = QJSValue());
     void callNative(const QString &method, const QVariantMap &params,
@@ -64,6 +70,7 @@ private:
     struct Pending {
         QJSValue callback;
         std::function<void(const QJsonValue &, const QString &)> native;
+        QString method;   // for the log, when a callback throws
     };
     QHash<int, Pending> m_pending;
     GameModel *m_games;

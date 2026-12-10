@@ -15,7 +15,12 @@ FocusScope {
     z: 140
 
     function show(title, body) {
-        if (visible) { queue = queue.concat([{ title: title, body: body }]); return }
+        if (visible) {
+            // The same news again (a sync failing each time) is said once: the latest.
+            if (title === dialog.title) { dialog.body = body; return }
+            queue = queue.filter(n => n.title !== title).concat([{ title: title, body: body }])
+            return
+        }
         returnFocus = dialog.Window.activeFocusItem
         dialog.title = title
         dialog.body = body

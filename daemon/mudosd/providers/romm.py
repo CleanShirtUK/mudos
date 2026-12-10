@@ -31,7 +31,7 @@ from typing import Any
 from .. import integrity
 from ..integrity import bytes_text
 from .base import Provider, ProviderError, SignIn
-from .emulation import (_Disc, _games_in, _thumbnails, disc_key_problem,
+from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_problem,
                         ps3_key_check, ps3_key_message)
 
 log = logging.getLogger(__name__)
@@ -287,9 +287,15 @@ class RommProvider(Provider):
         await self._firmware(extra["platform_id"], system, job)
 
         folder = self._folder(system.id, extra["rom_id"])
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
         name = extra["fs_name"]
+        # A download the console stopped (a restart, a reboot) carries on from
+        # its .part; anything else left in the folder goes.
+        keep = folder / (name + ".part")
+        if folder.is_dir():
+            for item in folder.iterdir():
+                if item != keep:
+                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         path = f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}"
         job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
         try:
@@ -300,6 +306,17 @@ class RommProvider(Provider):
                 await asyncio.to_thread(_unzip, dest, folder)
             job.update(stage="Checking", progress=-1, force=True)
             await asyncio.to_thread(self._check_after, game, system, folder)
+        except asyncio.CancelledError:
+            # Stopped by the console shutting down: the .part stays to resume.
+            if getattr(job, "cancelled_by_player", False):
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        except _Interrupted:
+            # What arrived stays for the next try; the rest of the folder goes.
+            for item in folder.iterdir():
+                if not item.name.endswith(".part"):
+                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
+            raise
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
@@ -310,34 +327,50 @@ class RommProvider(Provider):
         A transfer that ends short of its length, or whose checksum is not RomM's, fails."""
         part = dest.with_name(dest.name + ".part")
         digest = hashlib.sha1() if sha1 else None
+        have = part.stat().st_size if part.is_file() else 0
+        request = self._request(path)
+        if have:
+            request.add_header("Range", f"bytes={have}-")
         try:
-            with urllib.request.urlopen(self._request(path), timeout=60) as resp, open(part, "wb") as out:
+            with urllib.request.urlopen(request, timeout=60) as resp:
+                resumed = have > 0 and resp.status == 206
+                if digest and resumed:   # the checksum covers the whole file
+                    with open(part, "rb") as old:
+                        while block := old.read(1 << 20):
+                            digest.update(block)
                 if served := _served_name(resp.headers.get("Content-Disposition", "")):
                     dest = dest.with_name(served)
-                length = int(resp.headers.get("Content-Length") or 0)
+                done = have if resumed else 0
+                sent = int(resp.headers.get("Content-Length") or 0)
+                length = sent + done if sent else 0
                 total = length or job.total or 0
-                done = 0
-                while chunk := resp.read(1 << 20):
-                    out.write(chunk)
-                    if digest:
-                        digest.update(chunk)
-                    done += len(chunk)
-                    job.update(downloaded=done, total=total, progress=done / total if total else -1)
+                if resumed:
+                    log.info("resuming %s at %s", dest.name, bytes_text(done))
+                with open(part, "ab" if resumed else "wb") as out:
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                        if digest:
+                            digest.update(chunk)
+                        done += len(chunk)
+                        job.update(downloaded=done, total=total, progress=done / total if total else -1)
             if length and done != length:
                 part.unlink(missing_ok=True)
                 raise ProviderError(f"The download stopped early ({bytes_text(done)} of {bytes_text(length)}). "
                                     "Install it again.")
-            if digest and digest.hexdigest().lower() != sha1.lower():
+            if digest and digest.hexdigest().lower() != sha1.lower() and not _zip_holds(part, sha1):
                 part.unlink(missing_ok=True)
                 raise ProviderError("The download does not match RomM's copy (its checksum differs). "
                                     "Install it again. If it happens again, the network or the RomM "
                                     "server's disk may be at fault.")
         except urllib.error.HTTPError as err:
             part.unlink(missing_ok=True)
+            if err.code == 416 and have:   # what was kept is no use: from the start
+                return self._download(path, dest, job, sha1)
             raise ProviderError(f"RomM could not send the game (error {err.code}).") from err
-        except (urllib.error.URLError, TimeoutError) as err:
-            part.unlink(missing_ok=True)
-            raise ProviderError("Lost the connection to the RomM server.") from err
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
+            # What arrived stays: installing again carries on from it.
+            raise _Interrupted("Lost the connection to the RomM server. Install it again "
+                                "to carry on where it stopped.") from err
         part.replace(dest)
         return dest
 
@@ -477,6 +510,10 @@ class RommProvider(Provider):
         return self._emulation.launch_rom(system, rom, game["title"])
 
 
+class _Interrupted(ProviderError):
+    """A download cut off part way: its .part is kept to carry on from."""
+
+
 class _NoRange(Exception):
     """The server sent the whole file instead of the part asked for."""
 
@@ -536,8 +573,12 @@ def pick_boot(system, roms: list[Path]) -> Path | None:
             if rom.match(pattern) or rom.name.lower() == pattern.lower():
                 return rom
     exts = {e.lower() for e in system.extensions}
-    playable = [r for r in roms if r.suffix.lower().lstrip(".") in exts] or roms
-    if m3u := next((r for r in roms if r.suffix.lower() == ".m3u"), None):
+    # Shallowest first: a bundle's tools/ or extras/ can hold more ROMs.
+    playable = sorted((r for r in roms if r.suffix.lower().lstrip(".") in exts),
+                      key=lambda r: len(r.parts)) or roms
+    # RomM writes an .m3u for any multi-file game, listing everything in it
+    # (scripts, audio): only a playlist of discs is one to start from.
+    if (m3u := next((r for r in roms if r.suffix.lower() == ".m3u"), None)) and disc_playlist(m3u, exts):
         return m3u
     if system.emulator.get("boot_largest"):
         return max(playable, key=lambda r: r.stat().st_size, default=None)
@@ -568,6 +609,26 @@ def _find_token(data: Any) -> str:
             if found := _find_token(value):
                 return found
     return ""
+
+
+def _zip_holds(path: Path, sha1: str) -> bool:
+    """A zipped ROM: RomM's checksum is the ROM's inside it, not the zip's."""
+    try:
+        if not zipfile.is_zipfile(path):
+            return False
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if info.is_dir():
+                    continue
+                h = hashlib.sha1()
+                with z.open(info) as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(chunk)
+                if h.hexdigest().lower() == sha1.lower():
+                    return True
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return False
 
 
 def _served_name(disposition: str) -> str:

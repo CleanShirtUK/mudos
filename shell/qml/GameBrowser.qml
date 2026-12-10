@@ -338,9 +338,9 @@ FocusScope {
         font.pixelSize: Theme.textBody
     }
 
-    Rectangle {   // keeps the hints readable over the grid
+    Rectangle {   // keeps the hints readable over the grid (within it: a framed page is narrower than the screen)
         visible: browser.footer <= 0
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors { left: grid.left; right: grid.right; bottom: parent.bottom }
         height: 220
         gradient: Gradient {
             GradientStop { position: 0.0; color: "transparent" }
