@@ -1,0 +1,6 @@
+id = "xonotic"
+title = "Xonotic"
+description = "Fast arena first-person shooter, with bots for single-player and online matches."
+
+[source]
+flatpak = "org.xonotic.Xonotic"

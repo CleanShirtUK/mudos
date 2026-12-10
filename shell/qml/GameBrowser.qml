@@ -110,6 +110,9 @@ FocusScope {
         if (search || genre)
             rows.push({ label: "Clear search and genre", action: () => { browser.search = ""; browser.genre = "" } })
         options.rows = rows
+        // The sheet may rise over the page's heading: a grid that starts low
+        // (Crossbar) would leave it room for only a few rows.
+        options.anchors.topMargin = -Math.max(0, browser.mapToItem(null, 0, 0).y - 40)
         options.show()
     }
     function openSearch() {

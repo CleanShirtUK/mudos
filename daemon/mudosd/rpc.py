@@ -45,6 +45,7 @@ class RpcServer:
                 self.register(f"{prefix}.{camel}", getattr(obj, attr))
 
     async def start(self) -> None:
+        self._loop = asyncio.get_running_loop()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.path.unlink()
@@ -68,7 +69,18 @@ class RpcServer:
                 log.warning("clients still connected at shutdown")
 
     def notify(self, method: str, params: Any = None) -> None:
-        """Push a notification to every connected client. Never blocks."""
+        """Push a notification to every connected client. Never blocks.
+        Safe from worker threads (a download reporting progress): the write
+        happens on the event loop."""
+        loop = getattr(self, "_loop", None)
+        if loop is not None and not loop.is_closed():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not loop:
+                loop.call_soon_threadsafe(self.notify, method, params)
+                return
         if not self._clients:
             return
         line = _encode({"jsonrpc": "2.0", "method": method, "params": params})

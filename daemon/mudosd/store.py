@@ -30,6 +30,7 @@ GOG_CATALOG = "https://catalog.gog.com/v1/catalog"
 GOG_PRODUCT = "https://api.gog.com/products/{}?expand=description,screenshots&locale=en-GB"
 EPIC_FREE = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-GB&country={c}&allowCountries={c}"
 EPIC_PAGE = "https://store.epicgames.com/en-GB/p/{}"
+EPIC_FREE_PAGE = "https://store.epicgames.com/en-GB/free-games"
 EPIC_SOURCE = 26          # IGDB external_game_source: Epic Games Store
 IGDB_SOURCES = {"steam": 1, "gog": 5}
 SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "JPY": "¥", "CAD": "CA$", "AUD": "A$"}
@@ -242,7 +243,11 @@ class Store:
         for e in els:
             slug = e.get("productSlug") or ((e.get("offerMappings") or [{}])[0] or {}).get("pageSlug") or ""
             slug = slug.removesuffix("/home")
-            if not slug or e.get("offerType") not in (None, "BASE_GAME", "BUNDLE", "OTHERS"):
+            # A mystery game is listed before it is named, with "[]" for a page.
+            page = EPIC_PAGE.format(slug) if re.fullmatch(r"[\w-]+", slug or "") else EPIC_FREE_PAGE
+            if not re.fullmatch(r"[\w-]+", slug or ""):
+                slug = ""
+            if not page or e.get("offerType") not in (None, "BASE_GAME", "BUNDLE", "OTHERS"):
                 continue
             promos = e.get("promotions") or {}
             cur = [o for g in promos.get("promotionalOffers") or [] for o in g.get("promotionalOffers") or []]
@@ -256,11 +261,11 @@ class Store:
             free_now = any(o["discountSetting"]["discountPercentage"] == 0 and o["startDate"] <= today <= o["endDate"] for o in cur)
             if free_now:
                 end = max(o["endDate"] for o in cur)[:10]
-                now_list.append(item(e["title"], [offer("epic", slug, EPIC_PAGE.format(slug), cents=0, original=original,
+                now_list.append(item(e["title"], [offer("epic", slug, page, cents=0, original=original,
                                                         currency=cur_code, until=end, free_now=True)], art))
             elif any(o["discountSetting"]["discountPercentage"] == 0 for o in up):
                 start = min(o["startDate"] for o in up)[:10]
-                soon_list.append(item(e["title"], [offer("epic", slug, EPIC_PAGE.format(slug), cents=original,
+                soon_list.append(item(e["title"], [offer("epic", slug, page, cents=original,
                                                          original=original, currency=cur_code)], art, freeFrom=start))
         return now_list, soon_list
 

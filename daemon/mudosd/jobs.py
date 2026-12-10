@@ -126,27 +126,48 @@ class JobQueue:
     def active(self) -> list[dict]:
         return [job.public() for job in self.jobs]
 
+    @staticmethod
+    def _lane(job: Job) -> str:
+        """Jobs of one store go one at a time; different stores side by side
+        (a big RomM download does not hold up a GOG one)."""
+        return job.game_id.split(":", 1)[0]
+
     async def _run(self) -> None:
-        while True:
-            job = next((j for j in self.jobs if j.state == "queued"), None)
-            if job is None:
+        busy: dict[str, asyncio.Task] = {}
+        try:
+            while True:
+                for job in [j for j in self.jobs if j.state == "queued"]:
+                    lane = self._lane(job)
+                    if lane not in busy:
+                        busy[lane] = asyncio.create_task(self._execute(job, lane, busy))
                 self._wakeup.clear()
                 await self._wakeup.wait()
-                continue
-            job.update(state="running", stage="Preparing", progress=-1, force=True)
-            job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
-            try:
-                await job._task
-                job.update(state="done", stage="Done", progress=1.0, rate=0.0, force=True)
-            except asyncio.CancelledError:
-                if not getattr(job, "cancelled_by_player", False):
-                    # The daemon stopping (an update, a restart): the install
-                    # stays written down as still to do, and resumes on start.
-                    raise
-                job.update(state="cancelled", stage="Cancelled", rate=0.0, force=True)
-            except Exception as error:  # noqa: BLE001 - a failed job must not stop the queue
-                log.exception("job %s (%s %s) failed", job.id, job.kind, job.game_id)
-                job.update(state="failed", stage="Failed", error=str(error) or type(error).__name__,
-                           rate=0.0, force=True)
-            finally:
-                job._task = None
+        finally:
+            # The daemon stopping: running jobs stop too, and stay to resume.
+            for task in busy.values():
+                task.cancel()
+            await asyncio.gather(*busy.values(), return_exceptions=True)
+
+    async def _execute(self, job: Job, lane: str, busy: dict) -> None:
+        job.update(state="running", stage="Preparing", progress=-1, force=True)
+        job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
+        try:
+            await job._task
+            job.update(state="done", stage="Done", progress=1.0, rate=0.0, force=True)
+        except asyncio.CancelledError:
+            if not getattr(job, "cancelled_by_player", False):
+                # The daemon stopping (an update, a restart): the install
+                # stays written down as still to do, and resumes on start.
+                if not job._task.done():
+                    job._task.cancel()
+                raise
+            job.update(state="cancelled", stage="Cancelled", rate=0.0, force=True)
+        except Exception as error:  # noqa: BLE001 - a failed job must not stop the queue
+            log.exception("job %s (%s %s) failed", job.id, job.kind, job.game_id)
+            job.update(state="failed", stage="Failed", error=str(error) or type(error).__name__,
+                       rate=0.0, force=True)
+        finally:
+            job._task = None
+            if busy.get(lane) is asyncio.current_task():
+                del busy[lane]
+            self._wakeup.set()

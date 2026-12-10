@@ -265,6 +265,8 @@ class GogProvider(Provider):
         comet = {"MUDOS_COMET_AUTH": str(self.auth_file),
                  "MUDOS_COMET_USER": ((await self.account()) or {}).get("name", "")}
         args = [str(COMET), *self._cli("launch", inst["path"], gid, "--platform", inst["platform"])]
+        if (task := skip_launcher(Path(inst["path"]), gid)) is not None:
+            args += ["--prefer-task", str(task)]
         if inst["platform"] == "linux":
             return LaunchSpec(argv=[*args, "--no-wine"], env=comet)
         if not windows.umu_run():
@@ -275,3 +277,24 @@ class GogProvider(Provider):
         await windows.prepare_galaxy(prefix, env)
         return LaunchSpec(argv=[*args, "--wine", windows.umu_run(), "--wine-prefix", str(prefix)],
                           env={**env, **comet})
+
+
+def skip_launcher(path: Path, gid: str) -> int | None:
+    """The play task to start instead of the primary one, when the primary is a
+    settings launcher (a mouse-only window: resolution, controls, PLAY) and
+    the game's own executable is listed beside it. None: the primary."""
+    try:
+        info = json.loads((path / f"goggame-{gid}.info").read_text())
+    except (OSError, ValueError):
+        return None
+    tasks = info.get("playTasks") or []
+    def is_launcher(task: dict) -> bool:
+        return "launcher" in (task.get("path") or "").lower() or "launcher" in (task.get("name") or "").lower()
+    primary = next((t for t in tasks if t.get("isPrimary")), None)
+    if not primary or not is_launcher(primary):
+        return None
+    for index, task in enumerate(tasks):
+        if (task is not primary and task.get("category", "game") == "game" and task.get("type", "FileTask") == "FileTask"
+                and (task.get("path") or "").lower().endswith(".exe") and not is_launcher(task)):
+            return index
+    return None

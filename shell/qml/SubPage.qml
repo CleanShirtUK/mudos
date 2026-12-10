@@ -32,20 +32,31 @@ FocusScope {
         source: Theme.part("Frame")
         onLoaded: item.page = page
     }
-    FocusScope {
-        id: body
-        focus: true
-        x: page.area.x
-        y: page.area.y
-        width: page.area.width
-        height: page.area.height
+    // A frame drawn as a window (Aqua) gives its bounds: what a page draws past
+    // its area (a grid to the edge, an options sheet's dimming) stops there.
+    Item {
+        id: clipper
+        readonly property var bounds: frame.item && frame.item.bounds !== undefined ? frame.item.bounds : null
+        x: bounds ? bounds.x : 0
+        y: bounds ? bounds.y : 0
+        width: bounds ? bounds.width : page.width
+        height: bounds ? bounds.height : page.height
+        clip: !!bounds
+        FocusScope {
+            id: body
+            focus: true
+            x: page.area.x - clipper.x
+            y: page.area.y - clipper.y
+            width: page.area.width
+            height: page.area.height
+        }
     }
     DetailPanel {
         visible: !!page.aside
-        x: body.x + page.listWidth + 48
-        y: body.y
-        width: body.width - page.listWidth - 48
-        height: Math.min(body.height, Math.max(implicitHeight, page.asideMinHeight))
+        x: page.area.x + page.listWidth + 48
+        y: page.area.y
+        width: page.area.width - page.listWidth - 48
+        height: Math.min(page.area.height, Math.max(implicitHeight, page.asideMinHeight))
         detail: page.aside || {}
     }
 }

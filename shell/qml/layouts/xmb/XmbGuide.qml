@@ -20,7 +20,9 @@ FocusScope {
     }
     function power(method) { Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") }) }
 
-    Rectangle { anchors.fill: parent; color: Theme.fade(Qt.darker(Theme.accent, 3), 0.82) }
+    // Over a bright game the menu needs a near-solid backing: the labels sit
+    // without boxes of their own.
+    Rectangle { anchors.fill: parent; color: Theme.fade(Qt.darker(Theme.accent, 5), 0.93) }
     XmbBar {
         id: bar
         anchors.fill: parent

@@ -219,14 +219,29 @@ Window {
                 home.previewSteps = seq ? JSON.parse(seq)
                     : [{ tab: Backend.previewValue("TAB"), open: Backend.previewValue("OPEN"),
                          props: JSON.parse(Backend.previewValue("PROPS") || "{}") }]
-                interval = 5000
+                interval = parseInt(Backend.previewValue("STEP_MS")) || 5000
             }
             home.previewStep++
             const step = home.previewSteps[home.previewStep]
             if (!step) { stop(); console.info("preview: done"); return }
             stack.pop(null, StackView.Immediate)
+            guidePreview.active = false
+            if (powerMenu.visible) powerMenu.close()
             if (step.tab !== undefined && step.tab !== "") home.showTab(parseInt(step.tab))
             if (step.open) home.push(Qt.resolvedUrl(step.open), Object.assign({ shell: home }, step.props || {}))
+            if (step.guide) guidePreview.active = true
+            if (step.power) powerMenu.open()
+            // A function of the page or something in it (its search keyboard, its options)
+            if (step.call) Qt.callLater(() => {
+                const find = (item) => {
+                    if (!item) return null
+                    if (typeof item[step.call] === "function") return item
+                    for (const child of item.children || []) { const hit = find(child); if (hit) return hit }
+                    return null
+                }
+                const target = find(stack.currentItem)
+                if (target) target[step.call](); else console.warn("preview: no", step.call)
+            })
             console.info("preview: step", home.previewStep)
         }
     }
@@ -327,6 +342,12 @@ Window {
         }
 
         // Development (no gamescope): F12 shows the Guide here, to see the theme's.
+        Image {   // previews: a game's screenshot under the Guide, as on the console
+            anchors.fill: parent
+            visible: guidePreview.active && source != ""
+            source: Backend.previewValue("BACKDROP") ? "file://" + Backend.previewValue("BACKDROP") : ""
+            fillMode: Image.PreserveAspectCrop
+        }
         Loader {
             id: guidePreview
             anchors.fill: parent

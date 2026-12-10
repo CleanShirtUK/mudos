@@ -57,7 +57,7 @@ Row {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
-            readonly property var job: parent.active[0]
+            readonly property var job: parent.active.find(j => j.state === "running") || parent.active[0]
             text: job ? (job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "…")
                         + (parent.active.length > 1 ? "  +" + (parent.active.length - 1) : "") : ""
             color: Theme.textDim

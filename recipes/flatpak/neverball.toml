@@ -1,0 +1,6 @@
+id = "neverball"
+title = "Neverball"
+description = "Tilt the floor to roll a ball through obstacle courses, collecting coins before time runs out."
+
+[source]
+flatpak = "org.neverball.Neverball"

@@ -1,0 +1,6 @@
+id = "extremetuxracer"
+title = "Extreme Tux Racer"
+description = "Race Tux down snowy mountain slopes, collecting herring against the clock."
+
+[source]
+flatpak = "net.sourceforge.ExtremeTuxRacer"

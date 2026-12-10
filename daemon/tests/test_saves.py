@@ -133,39 +133,96 @@ class PickBootTest(unittest.TestCase):
 
 
 class ResumeDownloadTest(unittest.TestCase):
-    """A RomM download stopped part way carries on from its .part."""
+    """A RomM download stopped part way carries on from its .part, but only
+    while the server's file is the same one (If-Range on its ETag)."""
 
-    def test_resumes_from_part(self):
-        import hashlib, tempfile, threading, urllib.request
+    def _serve(self, body, etag, seen):
+        import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        from pathlib import Path
-        from types import SimpleNamespace
-        from mudosd.providers.romm import RommProvider
-        body = bytes(range(256)) * 4096
-        seen = []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def do_GET(self):
-                rng = self.headers.get("Range")
-                seen.append(rng)
-                start = int(rng[6:-1]) if rng else 0
-                self.send_response(206 if rng else 200)
+                rng, cond = self.headers.get("Range"), self.headers.get("If-Range")
+                seen.append((rng, cond))
+                start = int(rng[6:-1]) if rng and cond == etag else 0
+                self.send_response(206 if start else 200)
+                self.send_header("ETag", etag)
                 self.send_header("Content-Length", str(len(body) - start))
                 self.end_headers()
                 self.wfile.write(body[start:])
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+
+    def _fetch(self, server, d, sha1=""):
+        import urllib.request
+        from pathlib import Path
+        from types import SimpleNamespace
+        from mudosd.providers.romm import RommProvider
+        url = f"http://127.0.0.1:{server.server_port}"
+        fake = SimpleNamespace(_request=lambda path: urllib.request.Request(url + path))
+        job = SimpleNamespace(total=0, update=lambda **k: None)
+        return RommProvider._download(fake, "/f", Path(d) / "game.bin", job, sha1)
+
+    def test_resumes_same_file(self):
+        import hashlib, tempfile
+        from pathlib import Path
+        body, seen = bytes(range(256)) * 4096, []
+        server = self._serve(body, '"v1"', seen)
         try:
-            url = f"http://127.0.0.1:{server.server_port}"
-            fake = SimpleNamespace(_request=lambda path: urllib.request.Request(url + path))
-            job = SimpleNamespace(total=0, update=lambda **k: None)
             with tempfile.TemporaryDirectory() as d:
-                dest = Path(d) / "game.bin"
                 Path(d, "game.bin.part").write_bytes(body[:300000])
-                got = RommProvider._download(fake, "/f", dest, job, hashlib.sha1(body).hexdigest())
+                Path(d, "game.bin.part.tag").write_text('"v1"')
+                got = self._fetch(server, d, hashlib.sha1(body).hexdigest())
                 self.assertEqual(got.read_bytes(), body)
-            self.assertEqual(seen, ["bytes=300000-"])
+                self.assertFalse(Path(d, "game.bin.part.tag").exists())
+            self.assertEqual(seen, [("bytes=300000-", '"v1"')])
         finally:
             server.shutdown()
+
+    def test_changed_file_starts_over(self):
+        import tempfile
+        from pathlib import Path
+        body, seen = bytes(reversed(range(256))) * 4096, []
+        server = self._serve(body, '"v2"', seen)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "game.bin.part").write_bytes(b"x" * 300000)
+                Path(d, "game.bin.part.tag").write_text('"v1"')
+                self.assertEqual(self._fetch(server, d).read_bytes(), body)
+        finally:
+            server.shutdown()
+
+    def test_no_tag_no_resume(self):
+        import tempfile
+        from pathlib import Path
+        body, seen = b"abc" * 100000, []
+        server = self._serve(body, '"v1"', seen)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "game.bin.part").write_bytes(b"x" * 1000)
+                self.assertEqual(self._fetch(server, d).read_bytes(), body)
+            self.assertEqual(seen, [(None, None)])
+        finally:
+            server.shutdown()
+
+
+class GogLauncherTest(unittest.TestCase):
+    """A GOG game whose primary task is a settings launcher starts its own exe."""
+
+    def test_skips_launcher(self):
+        import json, tempfile
+        from pathlib import Path
+        from mudosd.providers.gog import skip_launcher
+        with tempfile.TemporaryDirectory() as d:
+            info = {"playTasks": [
+                {"isPrimary": True, "name": "Game", "path": "launcher.EXE", "category": "game", "type": "FileTask"},
+                {"name": "Game", "path": "bin/game.exe", "category": "game", "type": "FileTask"},
+                {"name": "Readme", "path": "readme.txt", "category": "document", "type": "FileTask"}]}
+            Path(d, "goggame-1.info").write_text(json.dumps(info))
+            self.assertEqual(skip_launcher(Path(d), "1"), 1)
+            info["playTasks"][0]["path"] = "game.exe"
+            Path(d, "goggame-1.info").write_text(json.dumps(info))
+            self.assertIsNone(skip_launcher(Path(d), "1"))

@@ -290,10 +290,10 @@ class RommProvider(Provider):
         name = extra["fs_name"]
         # A download the console stopped (a restart, a reboot) carries on from
         # its .part; anything else left in the folder goes.
-        keep = folder / (name + ".part")
+        keep = {folder / (name + ".part"), folder / (name + ".part.tag")}
         if folder.is_dir():
             for item in folder.iterdir():
-                if item != keep:
+                if item not in keep:
                     shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
         folder.mkdir(parents=True, exist_ok=True)
         path = f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}"
@@ -314,7 +314,7 @@ class RommProvider(Provider):
         except _Interrupted:
             # What arrived stays for the next try; the rest of the folder goes.
             for item in folder.iterdir():
-                if not item.name.endswith(".part"):
+                if not item.name.endswith((".part", ".part.tag")):
                     shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
             raise
         except BaseException:
@@ -327,10 +327,16 @@ class RommProvider(Provider):
         A transfer that ends short of its length, or whose checksum is not RomM's, fails."""
         part = dest.with_name(dest.name + ".part")
         digest = hashlib.sha1() if sha1 else None
-        have = part.stat().st_size if part.is_file() else 0
+        # Carrying on needs proof the server's file is the one begun: its ETag
+        # (or date), sent back with If-Range. RomM builds a multi-file game's
+        # zip on demand and may build it again; a changed file comes whole.
+        tag = part.with_name(part.name + ".tag")
+        validator = tag.read_text().strip() if tag.is_file() else ""
+        have = part.stat().st_size if part.is_file() and validator else 0
         request = self._request(path)
         if have:
             request.add_header("Range", f"bytes={have}-")
+            request.add_header("If-Range", validator)
         try:
             with urllib.request.urlopen(request, timeout=60) as resp:
                 resumed = have > 0 and resp.status == 206
@@ -341,6 +347,12 @@ class RommProvider(Provider):
                 if served := _served_name(resp.headers.get("Content-Disposition", "")):
                     dest = dest.with_name(served)
                 done = have if resumed else 0
+                if not resumed:
+                    stamp = resp.headers.get("ETag") or resp.headers.get("Last-Modified") or ""
+                    if stamp and not stamp.startswith("W/"):
+                        tag.write_text(stamp)
+                    else:
+                        tag.unlink(missing_ok=True)
                 sent = int(resp.headers.get("Content-Length") or 0)
                 length = sent + done if sent else 0
                 total = length or job.total or 0
@@ -372,6 +384,7 @@ class RommProvider(Provider):
             raise _Interrupted("Lost the connection to the RomM server. Install it again "
                                 "to carry on where it stopped.") from err
         part.replace(dest)
+        tag.unlink(missing_ok=True)
         return dest
 
     # ---- is it whole, can it play -------------------------------------------
