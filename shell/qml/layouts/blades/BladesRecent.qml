@@ -34,7 +34,7 @@ FocusScope {
         model: feed.items
         clip: true
         layer.enabled: !atYBeginning || !atYEnd
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0

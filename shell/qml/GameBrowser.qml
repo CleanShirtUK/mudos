@@ -157,7 +157,7 @@ FocusScope {
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: chipFade
-                maskThresholdMin: 0.0
+                maskThresholdMin: 0.5
                 maskSpreadAtMin: 1.0
             }
             interactive: false
@@ -290,8 +290,8 @@ FocusScope {
     EdgeFade {
         id: gridFade
         target: grid
-        topFadeHeight: grid.atYBeginning ? 0 : 48
-        fadeHeight: grid.atYEnd ? 0 : (browser.footer > 0 ? 72 : 110)
+        topFadeHeight: grid.atYBeginning ? 0 : 72
+        fadeHeight: grid.atYEnd ? 0 : (browser.footer > 0 ? 115 : 140)
     }
 
     GridView {
@@ -313,7 +313,7 @@ FocusScope {
         clip: true
         // Softly dissolves at top & bottom without hard-clipping artwork.
         layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 40
@@ -321,7 +321,7 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
         topMargin: 24
-        bottomMargin: browser.footer > 0 ? 84 : 140
+        bottomMargin: browser.footer > 0 ? 116 : 148
         delegate: Item {
             id: cell
             required property var game

@@ -66,7 +66,7 @@ FocusScope {
         model: feed.items
         clip: true
         layer.enabled: !atXBeginning || !atXEnd
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
         preferredHighlightEnd: width - Theme.margin - 260
@@ -106,8 +106,8 @@ FocusScope {
         id: rowFade
         target: row
         fadeHeight: 0
-        leftFadeWidth: row.atXBeginning ? 0 : 56
-        rightFadeWidth: row.atXEnd ? 0 : 56
+        leftFadeWidth: row.atXBeginning ? 0 : 96
+        rightFadeWidth: row.atXEnd ? 0 : 96
     }
 
     Text {

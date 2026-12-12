@@ -83,7 +83,7 @@ FocusScope {
         orientation: ListView.Horizontal
         clip: true
         layer.enabled: !atXBeginning || !atXEnd
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         spacing: Theme.gap
@@ -127,8 +127,8 @@ FocusScope {
         id: rowFade
         target: row
         fadeHeight: 0
-        leftFadeWidth: row.atXBeginning ? 0 : 56
-        rightFadeWidth: row.atXEnd ? 0 : 56
+        leftFadeWidth: row.atXBeginning ? 0 : 96
+        rightFadeWidth: row.atXEnd ? 0 : 96
     }
 
     // Selected game details.

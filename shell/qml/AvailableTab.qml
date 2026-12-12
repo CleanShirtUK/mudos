@@ -81,7 +81,7 @@ FocusScope {
         id: shelves
         focus: true
         layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors {
             fill: parent
             topMargin: tab.topInset + 72
@@ -98,7 +98,7 @@ FocusScope {
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
-        bottomMargin: tab.footer > 0 ? 84 : 120
+        bottomMargin: tab.footer > 0 ? 116 : 140
         cacheBuffer: 1600
         Keys.onUpPressed: (event) => {
             if (currentIndex <= 0) {
@@ -213,7 +213,7 @@ FocusScope {
                 orientation: ListView.Horizontal
                 clip: true
                 layer.enabled: visible && (!atXBeginning || !atXEnd)
-                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 leftMargin: tab.side
                 rightMargin: tab.side
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
@@ -278,8 +278,8 @@ FocusScope {
                 id: rowFade
                 target: row
                 fadeHeight: 0
-                leftFadeWidth: row.atXBeginning ? 0 : 48
-                rightFadeWidth: row.atXEnd ? 0 : 48
+                leftFadeWidth: row.atXBeginning ? 0 : 96
+                rightFadeWidth: row.atXEnd ? 0 : 96
             }
         }
     }
@@ -287,8 +287,8 @@ FocusScope {
     EdgeFade {
         id: shelvesFade
         target: shelves
-        topFadeHeight: shelves.atYBeginning ? 0 : 48
-        fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 72 : 105)
+        topFadeHeight: shelves.atYBeginning ? 0 : 72
+        fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 115 : 140)
     }
 
     HintBar {

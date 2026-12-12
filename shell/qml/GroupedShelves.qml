@@ -48,7 +48,7 @@ FocusScope {
         id: rows
         focus: true
         layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
         spacing: 32
@@ -59,7 +59,7 @@ FocusScope {
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
-        bottomMargin: view.footer > 0 ? 84 : 120
+        bottomMargin: view.footer > 0 ? 116 : 140
         cacheBuffer: 1200
         Connections {
             target: view
@@ -131,7 +131,7 @@ FocusScope {
                 orientation: ListView.Horizontal
                 clip: true
                 layer.enabled: !atXBeginning || !atXEnd
-                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 leftMargin: view.sideMargin
                 rightMargin: view.sideMargin
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
@@ -212,8 +212,8 @@ FocusScope {
                 id: rowFade
                 target: row
                 fadeHeight: 0
-                leftFadeWidth: row.atXBeginning ? 0 : 48
-                rightFadeWidth: row.atXEnd ? 0 : 48
+                leftFadeWidth: row.atXBeginning ? 0 : 96
+                rightFadeWidth: row.atXEnd ? 0 : 96
             }
         }
     }
@@ -221,8 +221,8 @@ FocusScope {
     EdgeFade {
         id: rowsFade
         target: rows
-        topFadeHeight: rows.atYBeginning ? 0 : 48
-        fadeHeight: rows.atYEnd ? 0 : (view.footer > 0 ? 72 : 105)
+        topFadeHeight: rows.atYBeginning ? 0 : 72
+        fadeHeight: rows.atYEnd ? 0 : (view.footer > 0 ? 115 : 140)
     }
 
     Text {

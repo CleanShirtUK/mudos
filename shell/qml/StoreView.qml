@@ -93,7 +93,7 @@ FocusScope {
         focus: !view.searching
         clip: true
         layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         model: view.sections
         spacing: 28
         topMargin: 8
@@ -148,7 +148,7 @@ FocusScope {
                 focus: true
                 clip: true
                 layer.enabled: !atXBeginning || !atXEnd
-                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 model: shelf.modelData.items
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // room for the chosen card to grow without being cut
@@ -180,15 +180,15 @@ FocusScope {
                 id: rowFade
                 target: row
                 fadeHeight: 0
-                leftFadeWidth: row.atXBeginning ? 0 : 48
-                rightFadeWidth: row.atXEnd ? 0 : 48
+                leftFadeWidth: row.atXBeginning ? 0 : 96
+                rightFadeWidth: row.atXEnd ? 0 : 96
             }
         }
     }
     EdgeFade {
         id: shelvesFade
         target: shelves
-        topFadeHeight: shelves.atYBeginning ? 0 : 48
+        topFadeHeight: shelves.atYBeginning ? 0 : 72
         fadeHeight: shelves.atYEnd ? 0 : view.bottomFade
     }
 
@@ -200,7 +200,7 @@ FocusScope {
         focus: view.searching
         clip: true
         layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         topMargin: 12
         bottomMargin: view.bottomFade + 20
         model: view.results || []
@@ -243,7 +243,7 @@ FocusScope {
     EdgeFade {
         id: gridFade
         target: grid
-        topFadeHeight: grid.atYBeginning ? 0 : 48
+        topFadeHeight: grid.atYBeginning ? 0 : 72
         fadeHeight: grid.atYEnd ? 0 : view.bottomFade
     }
 

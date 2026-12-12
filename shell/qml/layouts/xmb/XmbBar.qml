@@ -182,7 +182,7 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         cacheBuffer: 600
         layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         onModelChanged: {
             if (currentIndex >= count) currentIndex = Math.max(0, count - 1)
             Qt.callLater(bar.snapSelection)

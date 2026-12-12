@@ -35,10 +35,12 @@ Item {
         layer.enabled: root.hasH && root.hasV
         gradient: Gradient {
             GradientStop { position: 0.0; color: root.tFrac > 0.001 ? "transparent" : "white" }
-            GradientStop { position: Math.max(0.0, root.tFrac * 0.38); color: root.tFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.45) : "white" }
+            GradientStop { position: Math.max(0.0, root.tFrac * 0.28); color: root.tFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.22) : "white" }
+            GradientStop { position: Math.max(0.0, root.tFrac * 0.62); color: root.tFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.68) : "white" }
             GradientStop { position: Math.max(0.0, root.tFrac); color: "white" }
             GradientStop { position: Math.min(1.0, Math.max(root.tFrac, 1.0 - root.bFrac)); color: "white" }
-            GradientStop { position: Math.min(1.0, Math.max(root.tFrac, 1.0 - root.bFrac * 0.38)); color: root.bFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.45) : "white" }
+            GradientStop { position: Math.min(1.0, Math.max(root.tFrac, 1.0 - root.bFrac * 0.62)); color: root.bFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.68) : "white" }
+            GradientStop { position: Math.min(1.0, Math.max(root.tFrac, 1.0 - root.bFrac * 0.28)); color: root.bFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.22) : "white" }
             GradientStop { position: 1.0; color: root.bFrac > 0.001 ? "transparent" : "white" }
         }
     }
@@ -51,10 +53,12 @@ Item {
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0.0; color: root.lFrac > 0.001 ? "transparent" : "white" }
-            GradientStop { position: Math.max(0.0, root.lFrac * 0.38); color: root.lFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.45) : "white" }
+            GradientStop { position: Math.max(0.0, root.lFrac * 0.28); color: root.lFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.22) : "white" }
+            GradientStop { position: Math.max(0.0, root.lFrac * 0.62); color: root.lFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.68) : "white" }
             GradientStop { position: Math.max(0.0, root.lFrac); color: "white" }
             GradientStop { position: Math.min(1.0, Math.max(root.lFrac, 1.0 - root.rFrac)); color: "white" }
-            GradientStop { position: Math.min(1.0, Math.max(root.lFrac, 1.0 - root.rFrac * 0.38)); color: root.rFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.45) : "white" }
+            GradientStop { position: Math.min(1.0, Math.max(root.lFrac, 1.0 - root.rFrac * 0.62)); color: root.rFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.68) : "white" }
+            GradientStop { position: Math.min(1.0, Math.max(root.lFrac, 1.0 - root.rFrac * 0.28)); color: root.rFrac > 0.001 ? Qt.rgba(1, 1, 1, 0.22) : "white" }
             GradientStop { position: 1.0; color: root.rFrac > 0.001 ? "transparent" : "white" }
         }
     }
@@ -65,7 +69,7 @@ Item {
         source: vMask
         maskEnabled: true
         maskSource: hMask
-        maskThresholdMin: 0.0
+        maskThresholdMin: 0.5
         maskSpreadAtMin: 1.0
     }
 }
