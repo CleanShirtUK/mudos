@@ -584,7 +584,7 @@ Window {
         else stack.forceActiveFocus()
     }
     function push(component, props) { return stack.push(component, props || {}) }
-    function pop() { if (stack.depth > 1) stack.pop() }
+    function pop(expected) { if (stack.depth > 1 && (!expected || stack.currentItem === expected)) stack.pop() }
 
     // Grace timer after boot before showing the "No controller connected" auto-pair overlay
     // (gives USB/BT controllers a couple seconds to enumerate cleanly).

@@ -37,7 +37,7 @@ SubPage {
                          if (err) { page.error = err; page.finishing = false; return }
                          page.finished = true
                          page.shell.toast("Signed in to " + page.provider.name, "good")
-                         page.shell.pop()
+                         page.shell.pop(page)
                      })
     }
 
@@ -56,12 +56,12 @@ SubPage {
                 page.error = params.message
         }
         function onProvidersChanged() {
-            if (!page.request || page.request.method !== "qr") return
+            if (page.finished || !page.request || page.request.method !== "qr") return
             const p = Backend.providers.find(x => x.id === page.provider.id)
             if (p && p.account) {
                 page.finished = true
                 page.shell.toast("Signed in to " + p.name, "good")
-                page.shell.pop()
+                page.shell.pop(page)
             }
         }
     }
