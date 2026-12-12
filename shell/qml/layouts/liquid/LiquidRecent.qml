@@ -80,7 +80,6 @@ FocusScope {
             progress: job ? job.progress : -2
             selected: ListView.isCurrentItem && row.activeFocus
             caption: false
-            glassFrame: true
         }
         Keys.onPressed: (event) => {
             if (!tab.current) {

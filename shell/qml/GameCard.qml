@@ -15,8 +15,6 @@ Item {
     property string badge: ""       // e.g. "New", "Installed", "Playing"
     property string badgeTone: "accent"  // "accent" | "good" | "warn"
     property string subheading: ""
-    // Subtle liquid glass frame option (kept strictly inside card spacing, never overlapping)
-    property bool glassFrame: false
     signal activated()
 
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
@@ -27,7 +25,7 @@ Item {
     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
     LiquidGlass {
-        visible: card.glassFrame && Theme.surfaceStyle.material === "liquid"
+        visible: Theme.surfaceStyle.material === "liquid"
         anchors { fill: parent; margins: -8 }
         radius: Theme.radius + 8
         bevel: 18

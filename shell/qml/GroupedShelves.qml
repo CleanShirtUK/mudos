@@ -72,7 +72,7 @@ FocusScope {
             readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
             readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
             width: rows.width
-            height: 64 + 420
+            height: 64 + 440
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -124,11 +124,11 @@ FocusScope {
                 id: row
                 focus: true
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 400
+                height: 424
                 orientation: ListView.Horizontal
                 leftMargin: Theme.margin
                 rightMargin: Theme.margin
-                spacing: Theme.gap
+                spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // Index 0 is "View All", indices 1..count are games.
                 model: games.count > 0 ? games.count + 1 : 0
                 keyNavigationEnabled: true

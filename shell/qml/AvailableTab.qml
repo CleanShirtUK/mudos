@@ -113,7 +113,7 @@ FocusScope {
             readonly property var focusGame: row.visible && row.currentIndex > 0 && games.count
                                              ? games.get(row.currentIndex - 1) : null
             width: shelves.width
-            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 420)
+            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 440)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -201,11 +201,11 @@ FocusScope {
                 visible: !action.visible
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 400
+                height: 424
                 orientation: ListView.Horizontal
                 leftMargin: Theme.margin
                 rightMargin: Theme.margin
-                spacing: Theme.gap
+                spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // Index 0 is the "View All" card; indices 1..count are the games.
                 model: games.count > 0 ? games.count + 1 : 0
                 keyNavigationEnabled: true

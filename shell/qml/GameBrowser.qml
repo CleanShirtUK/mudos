@@ -283,8 +283,8 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
                   bottom: parent.bottom; bottomMargin: browser.footer + (browser.footer > 0 ? 8 : 0); topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
-        cellWidth: width / Math.max(1, Math.floor(width / 268))
-        cellHeight: 408
+        cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
+        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 408
         model: games
         clip: true
         // Softly dissolves above the button hints without an ugly solid bottom slab.
@@ -296,7 +296,7 @@ FocusScope {
         preferredHighlightEnd: height - 120
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
-        topMargin: 16
+        topMargin: 24
         bottomMargin: browser.footer > 0 ? 30 : 140
         delegate: Item {
             id: cell

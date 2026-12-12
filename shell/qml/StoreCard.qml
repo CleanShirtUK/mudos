@@ -19,6 +19,18 @@ Item {
     z: selected ? 2 : 1
     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
+    LiquidGlass {
+        visible: Theme.surfaceStyle.material === "liquid"
+        anchors { fill: parent; margins: -8 }
+        radius: Theme.radius + 8
+        bevel: 18
+        refraction: card.selected ? 64 : 36
+        aberration: card.selected ? 1.1 : 0.6
+        frost: 2
+        shine: card.selected ? 1.3 : 0.8
+        tint: card.selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
+    }
+
     Rounded {
         id: frame
         anchors.fill: parent

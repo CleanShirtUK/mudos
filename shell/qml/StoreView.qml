@@ -106,7 +106,7 @@ FocusScope {
             readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
             readonly property bool hasSub: !!(modelData && modelData.subtitle)
             width: shelves.width
-            height: (hasSub ? 76 : 56) + 400
+            height: (hasSub ? 76 : 56) + 424
             focus: ListView.isCurrentItem
 
             Column {
@@ -137,12 +137,12 @@ FocusScope {
                 id: row
                 y: shelf.hasSub ? 76 : 56
                 width: parent.width
-                height: 400
+                height: 424
                 orientation: ListView.Horizontal
                 focus: true
-                clip: true
+                clip: false
                 model: shelf.modelData.items
-                spacing: Theme.gap
+                spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // room for the chosen card to grow without being cut
                 leftMargin: Math.max(view.sideMargin, 14)
                 rightMargin: Math.max(view.sideMargin, 14)
@@ -155,7 +155,7 @@ FocusScope {
                 delegate: StoreCard {
                     required property var modelData
                     required property int index
-                    y: 20
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                     game: modelData
                     selected: shelf.activeFocus && ListView.isCurrentItem
                 }
@@ -174,9 +174,9 @@ FocusScope {
         focus: view.searching
         clip: true
         model: view.results || []
-        readonly property int columns: Math.max(1, Math.floor(width / 270))
+        readonly property int columns: Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 270)))
         cellWidth: Math.floor(width / columns)
-        cellHeight: 400
+        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 400
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 56
