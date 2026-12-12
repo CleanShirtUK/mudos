@@ -68,7 +68,7 @@ def play_via(game: dict) -> str:
     return ports[0] if ports and (choice or not game["installed"]) else ""
 
 
-def public_game(game: dict, storage=None) -> dict:
+def public_game(game: dict, storage=None, compat=None) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
     info = merged_info(game)
     user = game.get("user") or {}
@@ -78,6 +78,7 @@ def public_game(game: dict, storage=None) -> dict:
         and storage is not None and not storage.is_mounted(storage_id)
     )
     storage_name = storage.drive_name(storage_id) if storage is not None else ("Internal Storage" if storage_id == "internal" else storage_id)
+    compat_badge = compat.cached_for(game) if compat is not None else {}
     return {
         "id": game["id"], "provider": game["provider"], "title": game["title"],
         "sortTitle": game.get("sort_title") or game["title"].casefold(),
@@ -93,6 +94,7 @@ def public_game(game: dict, storage=None) -> dict:
         "storageId": storage_id,
         "storageName": storage_name,
         "driveDisconnected": drive_disconnected,
+        "compat": compat_badge,
         "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
         "addedAt": game["added_at"], "installedAt": game.get("installed_at", 0.0),
         "description": info["description"],
@@ -219,6 +221,7 @@ class Library:
             else:
                 entries = []  # signed out (no sign-in saved): its games leave the library
             storage = getattr(self.ctx, "storage", None)
+            compat = getattr(self.ctx, "compat", None)
             changed, removed = self.ctx.db.sync_provider(
                 provider.id, entries,
                 mounted_storage_ids=storage.mounted_ids() if storage else None,
@@ -228,10 +231,12 @@ class Library:
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
                 self.ctx.rpc.notify("library.changed", {
-                    "games": [public_game(g, storage) for g in map(self.ctx.db.game, changed) if g],
+                    "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
                     "removed": sorted(removed)})
                 if changed:
                     self.ctx.metadata.schedule()     # look the new games up
+                    if compat is not None:
+                        compat.schedule()
         except ProviderError as err:
             error = str(err)
             log.warning("%s refresh failed: %s", provider.id, err)
@@ -263,7 +268,8 @@ class Library:
         game = self.ctx.db.game(game_id)
         if game:
             storage = getattr(self.ctx, "storage", None)
-            self.ctx.rpc.notify("library.changed", {"games": [public_game(game, storage)], "removed": []})
+            compat = getattr(self.ctx, "compat", None)
+            self.ctx.rpc.notify("library.changed", {"games": [public_game(game, storage, compat)], "removed": []})
 
     def game(self, game_id: str) -> dict:
         game = self.ctx.db.game(game_id)
@@ -276,7 +282,8 @@ class Library:
         # Hidden games too: the shell leaves them out unless asked to show them.
         self.update_via()
         storage = getattr(self.ctx, "storage", None)
-        return [public_game(g, storage) for g in self.ctx.db.games()]
+        compat = getattr(self.ctx, "compat", None)
+        return [public_game(g, storage, compat) for g in self.ctx.db.games()]
 
     # ---- ports that play a library game ----------------------------------------
     def update_via(self) -> set[str]:

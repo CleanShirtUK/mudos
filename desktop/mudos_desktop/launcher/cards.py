@@ -13,10 +13,12 @@ PROVIDER_NAMES = {
     "steam": "Steam",
     "epic": "Epic Games",
     "gog": "GOG",
+    "xodus": "Xbox / Game Pass",
     "flatpak": "Flathub",
     "ports": "PC Port",
     "romm": "RomM",
     "emulation": "Emulated",
+    "kyty_ps5": "PS5 (Native)",
 }
 
 CARD_CSS = """
@@ -44,6 +46,9 @@ CARD_CSS = """
 .mudos-badge-warn {
     background-color: #e5a50a;
     color: #1c1c1c;
+}
+.mudos-badge-bad {
+    background-color: #c01c28;
 }
 .mudos-card-caption {
     background: linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.52) 60%, rgba(0,0,0,0.0) 100%);
@@ -183,15 +188,25 @@ class GameCardWidget(Gtk.Button):
                 return False
             load_texture(url, _apply_tex)
 
-        # Top-left status badge ("Installed", "New", "Playing", "Native Port", "Recomp")
-        if badge:
-            lbl = Gtk.Label(label=badge, halign=Gtk.Align.START, valign=Gtk.Align.START,
+        # Top-left status badge ("Installed", "New", "Playing", "Drive unplugged", or Compatibility)
+        compat = game.get("compat") or {}
+        eff_badge = badge
+        eff_tone = badge_tone
+        if not eff_badge and game.get("driveDisconnected"):
+            eff_badge, eff_tone = "Unplugged", "warn"
+        elif not eff_badge and compat.get("label"):
+            eff_badge = "Deck ✓" if compat.get("deckStatus") == "verified" else str(compat["label"])
+            eff_tone = str(compat.get("tone") or "accent")
+        if eff_badge:
+            lbl = Gtk.Label(label=eff_badge, halign=Gtk.Align.START, valign=Gtk.Align.START,
                             margin_top=8, margin_start=8)
             lbl.add_css_class("mudos-badge")
-            if badge_tone == "good":
+            if eff_tone == "good":
                 lbl.add_css_class("mudos-badge-good")
-            elif badge_tone == "warn":
+            elif eff_tone == "warn":
                 lbl.add_css_class("mudos-badge-warn")
+            elif eff_tone == "bad":
+                lbl.add_css_class("mudos-badge-bad")
             overlay.add_overlay(lbl)
 
         # Top-right download indicator when not installed (library/available games)

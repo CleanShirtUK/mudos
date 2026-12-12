@@ -75,6 +75,12 @@ class GameDetailDialog(Adw.Dialog):
             meta_parts.append(", ".join(self.game["genres"][:3]))
         if self.game.get("developer"):
             meta_parts.append(str(self.game["developer"]))
+        compat = self.game.get("compat") or {}
+        if compat.get("label"):
+            clbl = str(compat["label"])
+            if compat.get("deckLabel"):
+                clbl += f" · {compat['deckLabel']}"
+            meta_parts.append(clbl)
         if self.game.get("installSize"):
             meta_parts.append(format_bytes(self.game["installSize"]))
         if self.game.get("installed") and self.game.get("storageName") and self.game.get("storageId") not in ("", "internal", None):

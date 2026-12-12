@@ -21,6 +21,7 @@ FocusScope {
         loadGamepadMode()
         loadPorts()
         loadStorage()
+        loadCompat()
         loadAchievements()
         loadSaves()
     }
@@ -79,6 +80,10 @@ FocusScope {
     property var storageInfo: ({ drives: [] })
     function loadStorage() {
         Backend.call("storage.list", {}, (r, err) => { if (!err && r) page.storageInfo = r })
+    }
+    function loadCompat() {
+        if (!page.game || !(page.game.compat && page.game.compat.label))
+            Backend.call("compat.forGame", { gameId: gameId }, () => {})
     }
     Connections {
         target: Backend
@@ -342,6 +347,11 @@ FocusScope {
                 if ((g.genres || []).length) parts.push(g.genres.slice(0, 3).join(", "))
                 if (g.developer) parts.push(g.developer)
                 if (g.rating) parts.push("Rated " + g.rating)
+                if (g.compat && g.compat.label) {
+                    let c = g.compat.label
+                    if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
+                    parts.push(c)
+                }
                 return parts.join("  ·  ")
             }
             color: Theme.text

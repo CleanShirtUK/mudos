@@ -53,6 +53,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.lib_fav_only = False
         self.avail_source_filter = ""
         self.avail_platform_filter = ""
+        self.avail_compat_filter = ""
         self.avail_sort = "title"
         self.avail_limit = 80
         self._avail_sources: list[str] = [""]
@@ -191,10 +192,15 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_source_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_platform_dd = Gtk.DropDown.new_from_strings(["All Platforms"])
         self.avail_platform_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
+        self.avail_compat_dd = Gtk.DropDown.new_from_strings(
+            ["All Compatibility", "Native / Platinum", "Gold & Better", "Deck Verified", "Playable+"]
+        )
+        self.avail_compat_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_sort_dd = Gtk.DropDown.new_from_strings(["Title", "Recently Added", "Release Year", "Size"])
         self.avail_sort_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=False))
         avail_bar.append(self.avail_source_dd)
         avail_bar.append(self.avail_platform_dd)
+        avail_bar.append(self.avail_compat_dd)
         avail_bar.append(self.avail_sort_dd)
         avail_outer.append(avail_bar)
         avail_scroll_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -432,6 +438,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self._rebuild_avail_platforms()
         sel_p = self.avail_platform_dd.get_selected()
         self.avail_platform_filter = self._avail_platforms[sel_p] if 0 <= sel_p < len(self._avail_platforms) else ""
+        self.avail_compat_filter = ("", "top", "gold", "deck", "playable")[self.avail_compat_dd.get_selected()]
         self.avail_sort = ("title", "added", "year", "size")[self.avail_sort_dd.get_selected()]
         if reset_limit:
             self.avail_limit = 80
@@ -585,6 +592,14 @@ class LauncherWindow(Adw.ApplicationWindow):
             avail = [g for g in avail if g.get("provider") == self.avail_source_filter]
         if self.avail_platform_filter:
             avail = [g for g in avail if str(g.get("platform") or "") == self.avail_platform_filter]
+        if self.avail_compat_filter == "top":
+            avail = [g for g in avail if (g.get("compat") or {}).get("tier") in ("native", "platinum", "verified_core")]
+        elif self.avail_compat_filter == "gold":
+            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 80]
+        elif self.avail_compat_filter == "deck":
+            avail = [g for g in avail if (g.get("compat") or {}).get("deckStatus") == "verified"]
+        elif self.avail_compat_filter == "playable":
+            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 60]
         if q:
             avail = [
                 g for g in avail

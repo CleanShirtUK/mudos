@@ -9,6 +9,7 @@ import signal
 from pathlib import Path
 
 from .context import Context
+from .compat import CompatibilityService
 from .db import Database
 from .framegen import FrameGen
 from .gamepad_profiles import GamepadProfiles
@@ -89,6 +90,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.system = System(ctx)
     ctx.storage = StorageManager(ctx)
     ctx.runners = RunnerManager(ctx)
+    ctx.compat = CompatibilityService(ctx)
     ctx.network = NetworkService(ctx)
     ctx.seed = SeedService(ctx)
 
@@ -103,6 +105,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("seed", ctx.seed)
     ctx.rpc.register_object("storage", ctx.storage)
     ctx.rpc.register_object("runners", ctx.runners)
+    ctx.rpc.register_object("compat", ctx.compat)
     ctx.rpc.register_object("network", ctx.network)
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
@@ -155,6 +158,7 @@ async def main_async(args: argparse.Namespace) -> None:
         except Exception as err:  # noqa: BLE001 - a game that went away is not fatal
             log.info("could not resume the install of %s: %s", game_id, err)
     ctx.metadata.schedule()
+    ctx.compat.schedule()
     _notify_ready()
 
     stop = asyncio.Event()
@@ -164,6 +168,7 @@ async def main_async(args: argparse.Namespace) -> None:
     await stop.wait()
     log.info("stopping")
     await ctx.storage.close()
+    ctx.compat.close()
     if companion:
         await companion.close()
     if streaming:

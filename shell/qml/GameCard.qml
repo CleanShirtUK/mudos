@@ -91,6 +91,41 @@ Item {
         }
     }
 
+    // Compact compatibility badge pill (bottom-right when caption isn't covering it)
+    readonly property var compatInfo: (card.game && card.game.compat && card.game.compat.label) ? card.game.compat : null
+    Rectangle {
+        visible: !!card.compatInfo && !(card.caption && card.selected) && card.progress < -1
+        anchors { right: frame.right; bottom: frame.bottom; margins: 10 }
+        width: compatRow.implicitWidth + 18
+        height: 26
+        radius: 13
+        color: Theme.fade(Theme.background, 0.84)
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.16)
+        Row {
+            id: compatRow
+            anchors.centerIn: parent
+            spacing: 6
+            Rectangle {
+                width: 8; height: 8; radius: 4
+                anchors.verticalCenter: parent.verticalCenter
+                color: !card.compatInfo ? Theme.accent
+                     : card.compatInfo.tone === "good" ? Theme.good
+                     : card.compatInfo.tone === "warn" ? Theme.warn
+                     : card.compatInfo.tone === "bad" ? Theme.bad
+                     : Theme.accent
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: card.compatInfo ? (card.compatInfo.deckStatus === "verified" ? "Deck ✓" : card.compatInfo.label) : ""
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall - 5
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
     Rectangle {   // the focused card's title, over the foot of its artwork
         anchors { left: frame.left; right: frame.right; bottom: frame.bottom
                   bottomMargin: card.progress > -2 ? 10 : 0 }   // above a download's progress strip

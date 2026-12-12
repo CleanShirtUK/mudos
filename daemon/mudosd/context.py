@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .achievements import Achievements
+    from .compat import CompatibilityService
     from .saves import CloudSaves
     from .companion import Companion
     from .db import Database
@@ -50,3 +51,4 @@ class Context:
     seed: "SeedService" = field(init=False)
     storage: "StorageManager" = field(init=False)
     runners: "RunnerManager" = field(init=False)
+    compat: "CompatibilityService" = field(init=False)
