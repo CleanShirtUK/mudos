@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .storage import StorageManager
     from .streaming import Streaming
     from .system import System
+    from .tuning_db import TuningDatabase
 
 
 @dataclass
@@ -52,3 +53,4 @@ class Context:
     storage: "StorageManager" = field(init=False)
     runners: "RunnerManager" = field(init=False)
     compat: "CompatibilityService" = field(init=False)
+    tuning: "TuningDatabase" = field(init=False)

@@ -37,6 +37,7 @@ from .seed import SeedService
 from .storage import StorageManager
 from .streaming import Streaming
 from .system import System
+from .tuning_db import TuningDatabase
 
 log = logging.getLogger("mudosd")
 
@@ -91,6 +92,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.storage = StorageManager(ctx)
     ctx.runners = RunnerManager(ctx)
     ctx.compat = CompatibilityService(ctx)
+    ctx.tuning = TuningDatabase(ctx)
     ctx.network = NetworkService(ctx)
     ctx.seed = SeedService(ctx)
 
@@ -106,6 +108,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("storage", ctx.storage)
     ctx.rpc.register_object("runners", ctx.runners)
     ctx.rpc.register_object("compat", ctx.compat)
+    ctx.rpc.register_object("tuning", ctx.tuning)
     ctx.rpc.register_object("network", ctx.network)
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
