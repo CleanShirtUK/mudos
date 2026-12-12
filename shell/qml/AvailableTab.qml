@@ -287,7 +287,7 @@ FocusScope {
     EdgeFade {
         id: shelvesFade
         target: shelves
-        topFadeHeight: shelves.atYBeginning ? 0 : 72
+        topFadeHeight: shelves.contentY > shelves.originY + shelves.topMargin + 4 ? 72 : 0
         fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 115 : 140)
     }
 

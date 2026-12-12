@@ -188,7 +188,7 @@ FocusScope {
     EdgeFade {
         id: shelvesFade
         target: shelves
-        topFadeHeight: shelves.atYBeginning ? 0 : 72
+        topFadeHeight: shelves.contentY > shelves.originY + shelves.topMargin + 4 ? 72 : 0
         fadeHeight: shelves.atYEnd ? 0 : view.bottomFade
     }
 
@@ -243,7 +243,7 @@ FocusScope {
     EdgeFade {
         id: gridFade
         target: grid
-        topFadeHeight: grid.atYBeginning ? 0 : 72
+        topFadeHeight: grid.contentY > grid.originY + grid.topMargin + 4 ? 72 : 0
         fadeHeight: grid.atYEnd ? 0 : view.bottomFade
     }
 

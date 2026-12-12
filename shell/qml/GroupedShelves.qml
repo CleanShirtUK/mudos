@@ -221,7 +221,7 @@ FocusScope {
     EdgeFade {
         id: rowsFade
         target: rows
-        topFadeHeight: rows.atYBeginning ? 0 : 72
+        topFadeHeight: rows.contentY > rows.originY + rows.topMargin + 4 ? 72 : 0
         fadeHeight: rows.atYEnd ? 0 : (view.footer > 0 ? 115 : 140)
     }
 

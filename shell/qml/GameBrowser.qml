@@ -290,7 +290,7 @@ FocusScope {
     EdgeFade {
         id: gridFade
         target: grid
-        topFadeHeight: grid.atYBeginning ? 0 : 72
+        topFadeHeight: grid.contentY > grid.originY + grid.topMargin + 4 ? 72 : 0
         fadeHeight: grid.atYEnd ? 0 : (browser.footer > 0 ? 115 : 140)
     }
 
