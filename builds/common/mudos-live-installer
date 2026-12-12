@@ -87,6 +87,7 @@ def list_install_disks() -> list[dict]:
 
 def partition_and_format(disk: str) -> tuple[str, str]:
     """Create GPT (4 GiB ESP + Btrfs root) and return (efi_part, root_part)."""
+    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     run(["wipefs", "-af", disk])
     run(["sgdisk", "--zap-all", disk])
     run(["sgdisk", "-n", "1:0:+4G", "-t", "1:ef00", "-c", "1:MUDOS-ESP", disk])
@@ -123,7 +124,8 @@ def partition_and_format(disk: str) -> tuple[str, str]:
 
 def read_profile_packages(profile: str) -> list[str]:
     base = [
-        "base", "linux-firmware", "amd-ucode", "intel-ucode", "btrfs-progs", "dosfstools",
+        "base", "cachyos-keyring", "cachyos-mirrorlist",
+        "linux-firmware", "amd-ucode", "intel-ucode", "btrfs-progs", "dosfstools",
         "snapper", "limine", "limine-mkinitcpio-hook", "limine-snapper-sync",
         "networkmanager", "bluez", "bluez-utils", "pipewire", "pipewire-alsa", "pipewire-pulse",
         "wireplumber", "sudo", "python", "git", "curl", "plymouth", "openssh", "ufw",
@@ -163,13 +165,40 @@ def copy_seed_if_present() -> bool:
             pass
 
 
+def ensure_pacman_ready() -> None:
+    """Ensure active mirrorlist and initialized Arch + CachyOS GPG keyring before pacstrap."""
+    ml = Path("/etc/pacman.d/mirrorlist")
+    if ml.is_file():
+        lines = ml.read_text(encoding="utf-8", errors="replace").splitlines()
+        if not any(l.strip().startswith("Server") for l in lines):
+            # Fallback: uncomment GeoMirror / worldwide Arch mirrors if mirrorlist is all comments
+            ml.write_text(
+                "Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch\n"
+                "Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch\n",
+                encoding="utf-8",
+            )
+    if not Path("/etc/pacman.d/gnupg/trustdb.gpg").is_file():
+        run(["pacman-key", "--init"])
+        run(["pacman-key", "--populate", "archlinux", "cachyos"])
+
+
 def install_system(disk: str, profile: str, hostname: str) -> None:
+    emit("Preparing package mirrors & keys…", 0.04, "Initializing Arch & CachyOS keyring")
+    ensure_pacman_ready()
+
     emit("Partitioning & formatting drive…", 0.08, f"{disk} (GPT + Btrfs subvolumes)")
     _efi, root_part = partition_and_format(disk)
 
     pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
-    run(["pacstrap", "-K", str(MOUNT_ROOT), *pkgs])
+    run(["pacstrap", "-K", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs])
+
+    # Preserve CachyOS repos & active mirrors inside the installed target so install.sh can install
+    # CachyOS packages (umu-launcher, lsfg-vk, etc.) cleanly inside arch-chroot.
+    shutil.copy2("/etc/pacman.conf", MOUNT_ROOT / "etc/pacman.conf")
+    for ml in Path("/etc/pacman.d").glob("*mirrorlist"):
+        shutil.copy2(ml, MOUNT_ROOT / "etc/pacman.d" / ml.name)
+    run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--populate", "archlinux", "cachyos"], check=False)
 
     emit("Configuring system, locale & networking…", 0.58, hostname)
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)

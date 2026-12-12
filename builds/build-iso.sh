@@ -177,7 +177,7 @@ printf 'KEYMAP=us\n' > "$STAGED/airootfs/etc/vconsole.conf"
 ln -sf /usr/share/zoneinfo/UTC "$STAGED/airootfs/etc/localtime"
 ln -sf /dev/null "$STAGED/airootfs/etc/systemd/system/systemd-firstboot.service"
 cp "$STAGED/pacman.conf" "$STAGED/airootfs/etc/pacman.conf"
-for ml in /etc/pacman.d/cachyos*mirrorlist; do
+for ml in /etc/pacman.d/mirrorlist /etc/pacman.d/cachyos*mirrorlist; do
     [[ -f "$ml" ]] && cp "$ml" "$STAGED/airootfs/etc/pacman.d/"
 done
 
