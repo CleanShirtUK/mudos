@@ -94,11 +94,36 @@ async def umu_id(store: str, codename: str) -> str:
     return _umu_ids[key]
 
 
+def _lookup_local_csv(store: str, codename: str) -> str:
+    """Check GE-Proton's bundled umu-database.csv first (instant, works offline)."""
+    import csv
+    pdir = proton_dir(Path.home())
+    if not pdir:
+        return ""
+    csv_path = pdir / "protonfixes" / "umu-database.csv"
+    if not csv_path.is_file():
+        return ""
+    want_store = store.lower()
+    want_code = codename.lower()
+    try:
+        with csv_path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if (row.get("STORE") or "").strip().lower() == want_store and (row.get("CODENAME") or "").strip().lower() == want_code:
+                    uid = (row.get("UMU_ID") or "").strip()
+                    if uid:
+                        return uid
+    except OSError:
+        pass
+    return ""
+
+
 def _lookup(store: str, codename: str) -> str:
+    if local := _lookup_local_csv(store, codename):
+        return local
     url = UMU_API.format(store=urllib.parse.quote(store), codename=urllib.parse.quote(codename))
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "mudos"}),
-                                    timeout=5) as resp:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Mudos/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
             rows = json.load(resp)
     except Exception as err:  # noqa: BLE001 - offline or API down: run without fixes
         log.info("umu lookup for %s/%s failed: %s", store, codename, err)
