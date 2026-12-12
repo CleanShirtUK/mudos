@@ -47,9 +47,19 @@ log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 PROFILE_SRC="$SRC/builds/$PROFILE"
 [[ -d "$PROFILE_SRC" ]] || { echo "error: missing profile directory $PROFILE_SRC" >&2; exit 1; }
 
+AUTO_CLEAN=0
 if [[ -z "$WORK_DIR" ]]; then
-    WORK_DIR=$(mktemp -d -t "mudos-iso-${PROFILE}-XXXXXX")
+    WORK_BASE="/var/tmp"
+    [[ -d "$WORK_BASE" && -w "$WORK_BASE" ]] || WORK_BASE="/tmp"
+    WORK_DIR=$(mktemp -d -p "$WORK_BASE" "mudos-iso-${PROFILE}-XXXXXX")
+    [[ $PREPARE_ONLY -eq 0 ]] && AUTO_CLEAN=1
 fi
+cleanup() {
+    if [[ $AUTO_CLEAN -eq 1 && -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
+        rm -rf "$WORK_DIR"
+    fi
+}
+trap cleanup EXIT
 STAGED="$WORK_DIR/profile"
 BUILD_WORK="$WORK_DIR/work"
 mkdir -p "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants" \
