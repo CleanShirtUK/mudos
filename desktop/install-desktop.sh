@@ -13,9 +13,9 @@ USER_MODE=0
 if [[ $USER_MODE -eq 1 ]]; then
     PREFIX="$HOME/.local"
     LIB="$PREFIX/lib/mudos"
-    mkdir -p "$PREFIX/bin" "$LIB" "$PREFIX/share/applications" "$PREFIX/share/mudos"
-    rm -rf "$LIB/daemon" "$LIB/desktop" "$PREFIX/share/mudos/recipes"
-    cp -r "$SRC/daemon" "$LIB/daemon"
+    mkdir -p "$PREFIX/bin" "$LIB/daemon" "$LIB/desktop" "$PREFIX/share/applications" "$PREFIX/share/mudos"
+    rm -rf "$LIB/daemon/mudosd" "$LIB/desktop/mudos_desktop" "$PREFIX/share/mudos/recipes"
+    cp -r "$SRC/daemon/mudosd" "$LIB/daemon/mudosd"
     cp -r "$SRC/desktop/mudos_desktop" "$LIB/desktop/mudos_desktop"
     cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
     install -Dm755 "$SRC/desktop/bin/mudos-desktop" "$PREFIX/bin/mudos-desktop"
