@@ -24,56 +24,9 @@ FocusScope {
             tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                 shell: tab.shell, title: "Everything available", settingsKey: "available-all", view: "groups" })
             event.accepted = true
-        } else if (event.key === Buttons.select) {
+        } else if (event.key === Buttons.x) {
             refreshAll()
             event.accepted = true
-        }
-    }
-
-    // Focusable Refresh button at the top of Available (Up from shelf 0 reaches it, or press Select anywhere)
-    Item {
-        id: topActions
-        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: tab.topInset }
-        height: 64
-
-        FocusScope {
-            id: refreshBtn
-            x: tab.footer > 0 ? 10 : Theme.margin
-            width: Math.max(300, refreshRow.implicitWidth + 44)
-            height: 52
-            anchors.verticalCenter: parent.verticalCenter
-            Rectangle {
-                anchors.fill: parent
-                radius: Theme.pill(height)
-                color: refreshBtn.activeFocus ? Theme.surfaceHigh : Theme.surface
-                border.color: refreshBtn.activeFocus ? Theme.accent : Theme.line
-                border.width: refreshBtn.activeFocus ? Theme.focusWidth : 1
-            }
-            Row {
-                id: refreshRow
-                anchors.centerIn: parent
-                spacing: 12
-                Text {
-                    text: tab.anyRefreshing ? "↻" : "⟳"
-                    color: refreshBtn.activeFocus ? Theme.accent : Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textBody
-                    font.bold: true
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-                Text {
-                    text: tab.anyRefreshing ? "Refreshing stores…" : "Refresh stores"
-                    color: Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    font.weight: Font.DemiBold
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-            Keys.onPressed: (event) => {
-                if (Buttons.is(event, Buttons.a)) { tab.refreshAll(); event.accepted = true }
-                else if (event.key === Qt.Key_Down) { shelves.forceActiveFocus(); event.accepted = true }
-            }
         }
     }
 
@@ -84,7 +37,7 @@ FocusScope {
         layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors {
             fill: parent
-            topMargin: tab.topInset + 72
+            topMargin: tab.topInset
             leftMargin: tab.footer > 0 ? -28 : 0
             rightMargin: tab.footer > 0 ? -28 : 0
             bottomMargin: tab.footer > 0 ? tab.footer + 4 : 0
@@ -100,15 +53,6 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         bottomMargin: tab.footer > 0 ? 116 : 140
         cacheBuffer: 1600
-        Keys.onUpPressed: (event) => {
-            if (currentIndex <= 0) {
-                refreshBtn.forceActiveFocus()
-                event.accepted = true
-            } else {
-                decrementCurrentIndex()
-                event.accepted = true
-            }
-        }
 
         delegate: FocusScope {
             id: shelf
@@ -265,9 +209,6 @@ FocusScope {
                     if (Buttons.is(event, Buttons.a)) {
                         tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: g.id })
                         event.accepted = true
-                    } else if (event.key === Buttons.x) {
-                        tab.shell.install(g.id)
-                        event.accepted = true
                     } else if (event.key === Buttons.y) {
                         shelf.openAll()
                         event.accepted = true
@@ -297,20 +238,15 @@ FocusScope {
                   rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
         readonly property var shelf: shelves.currentItem
         hints: {
-            if (refreshBtn.activeFocus)
-                return [{ button: "a", text: "Refresh stores" }, { button: "start", text: "Browse by…" }]
-            const sh = shelf, g = sh ? sh.focusGame : null, jobs = Backend.jobs
+            const sh = shelf, g = sh ? sh.focusGame : null
+            const refreshHint = { button: "x", text: tab.anyRefreshing ? "Refreshing…" : "Refresh" }
             if (sh && sh.onViewAll)
-                return [{ button: "a", text: "View all" }, { button: "select", text: "Refresh" }, { button: "start", text: "Browse by…" }]
-            if (g && g.id) {
-                const list = [{ button: "a", text: "Open" }]
-                if (!tab.shell.jobFor(g.id)) list.push({ button: "x", text: "Install" })
-                list.push({ button: "y", text: "See all" }, { button: "select", text: "Refresh" }, { button: "start", text: "Browse by…" })
-                return list
-            }
+                return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
+            if (g && g.id)
+                return [{ button: "a", text: "Open" }, refreshHint, { button: "y", text: "See all" }, { button: "start", text: "Browse by…" }]
             if (sh && sh.signedOut && sh.provider.available)
-                return [{ button: "a", text: "Sign in" }, { button: "select", text: "Refresh" }, { button: "start", text: "Browse by…" }]
-            return [{ button: "select", text: "Refresh" }, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Sign in" }, refreshHint, { button: "start", text: "Browse by…" }]
+            return [refreshHint, { button: "start", text: "Browse by…" }]
         }
     }
 }
