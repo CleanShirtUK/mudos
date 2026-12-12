@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import signal
+from pathlib import Path
 
 from .context import Context
 from .db import Database
@@ -72,7 +73,8 @@ async def main_async(args: argparse.Namespace) -> None:
     mode = getattr(args, "mode", "console") or "console"
     profile = getattr(args, "profile", "") or ("desktop" if mode == "desktop" else "pc")
     default_sock = paths.runtime / ("mudos-desktop.sock" if mode == "desktop" else "mudos.sock")
-    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(args.socket or default_sock),
+    sock_path = Path(args.socket) if args.socket else default_sock
+    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(sock_path),
                   mode=mode, profile=profile)
     ctx.jobs = JobQueue(ctx)
     ctx.launcher = Launcher(ctx)
