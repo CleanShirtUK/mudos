@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mudos
+Comment=Unified Linux game launcher, PC ports/recomps, LSFG-VK & OS USB creator
+Exec=mudos-desktop
+Icon=applications-games
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=true
+Keywords=games;steam;epic;gog;romm;lsfg;mudos;

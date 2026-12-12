@@ -770,6 +770,18 @@ class PortsProvider(Provider):
             note=need["prompt"] or "The console checks it is a copy this port takes before using it.",
             extensions=need["extensions"], accept=lambda path: self.accept_sent(slug, path))
 
+    async def rpc_supply_file(self, slug: str, path: str) -> dict:
+        """Desktop mode: accept a local ROM/dump file or folder directly without a phone QR upload."""
+        src = Path(path).expanduser()
+        if not src.exists():
+            raise ProviderError(f"File or folder not found: {path}")
+        try:
+            taken = await asyncio.to_thread(self.accept_sent, slug, src)
+        except ValueError as err:
+            raise ProviderError(str(err)) from err
+        self.ctx.rpc.notify("ports.changed", {"slug": slug})
+        return {"ok": True, "name": taken}
+
     def rpc_refresh(self) -> None:
         if not self._loading or self._loading.done():
             self._loading = asyncio.create_task(self._reload())

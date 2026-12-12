@@ -167,8 +167,28 @@ class Launcher:
     async def launch(self, game: dict, spec: "LaunchSpec") -> dict:
         if self.current and not (self.current.get("gameId") == game["id"] and self.current.get("state") == "starting"):
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
-        if not self.session_env.get("DISPLAY"):
+        desktop = getattr(self.ctx, "mode", "console") == "desktop"
+        if not desktop and not self.session_env.get("DISPLAY"):
             raise RpcError("the console display is not ready")
+        if desktop and not self.session_env:
+            self.session_env = {k: os.environ[k] for k in SESSION_ENV_KEYS if os.environ.get(k)}
+
+        # Detached desktop handoff (e.g. desktop Steam steam://rungameid/<appid>):
+        # fire-and-forget to the host's running Steam client without holding a scope.
+        if spec.detached:
+            env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
+            log.info("launch detached %s: %s", game["id"], spec.argv)
+            await asyncio.create_subprocess_exec(
+                *spec.argv, env=env_full, cwd=spec.cwd or None,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            now = time.time()
+            self.ctx.db.record_play(game["id"], now, now)
+            self.ctx.library.touch(game["id"])
+            self.current = None
+            self._push()
+            return {"gameId": game["id"], "state": "detached", "started": now}
+
         unit = unit_name(game["id"])
         # A scope by this name still running (an untracked earlier start) would
         # make systemd-run fail: end it first.
@@ -203,8 +223,9 @@ class Launcher:
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
-        asyncio.create_task(self._watch_links(game["id"]))
-        asyncio.create_task(self._pass_setup_dialogs(game["id"]))
+        if not desktop:
+            asyncio.create_task(self._watch_links(game["id"]))
+            asyncio.create_task(self._pass_setup_dialogs(game["id"]))
         asyncio.create_task(self._watch_launch_progress(game["id"]))
         if spec.fatal_log:
             asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))

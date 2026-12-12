@@ -1,0 +1,425 @@
+"""Mudos OS Bootable USB Stick Creator view (works embedded in Launcher AND standalone)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+from gi.repository import Adw, Gio, GLib, Gtk
+
+from ..daemon import DaemonClient
+from .disks import UsbDrive, list_usb_drives
+from .releases import BUILDS, download_iso, fetch_latest_iso_asset
+
+THEMES = [
+    ("Keep build default", ""),
+    ("Liquid", "liquid"),
+    ("Aqua", "aqua-glass"),
+    ("Blades", "blades"),
+    ("Crossbar (XMB)", "crossbar"),
+    ("Metalheart", "metalheart"),
+    ("Teletext", "teletext"),
+]
+
+
+def _seed_builder():
+    """Import shared `mudosd.seed.build_seed_payload` directly from the monorepo or installed daemon."""
+    for p in (Path(__file__).resolve().parents[3] / "daemon", Path.home() / ".local/lib/mudos/daemon", Path("/usr/lib/mudos/daemon")):
+        if (p / "mudosd" / "seed.py").is_file() and str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+            break
+    from mudosd.seed import build_seed_payload
+    return build_seed_payload
+
+
+def _find_usb_writer() -> Path | None:
+    for p in (
+        Path(__file__).resolve().parents[2] / "bin" / "mudos-usb-writer",
+        Path.home() / ".local/lib/mudos/mudos-usb-writer",
+        Path("/usr/lib/mudos/mudos-usb-writer"),
+        Path("/usr/bin/mudos-usb-writer"),
+    ):
+        if p.is_file():
+            return p
+    return None
+
+
+class UsbCreatorView(Gtk.ScrolledWindow):
+    def __init__(
+        self,
+        parent_win: Gtk.Window,
+        daemon: DaemonClient | None,
+        on_toast: Callable[[str], None],
+    ) -> None:
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.parent_win = parent_win
+        self.daemon = daemon
+        self.on_toast = on_toast
+        self.selected_build: str = "pc"
+        self.local_iso: Path | None = None
+        self.drives: list[UsbDrive] = []
+        self._flashing = False
+
+        page = Adw.PreferencesPage()
+        self.set_child(page)
+
+        # ---- 1. Build Selection -------------------------------------------
+        build_grp = Adw.PreferencesGroup(
+            title="1. Choose Mudos OS Build",
+            description="Select the hardware target for the bootable CachyOS-based Mudos installer USB.",
+        )
+        self._build_checks: dict[str, Gtk.CheckButton] = {}
+        first_check: Gtk.CheckButton | None = None
+        for spec in BUILDS:
+            row = Adw.ActionRow(title=spec.name, subtitle=f"{spec.tagline}\n{spec.description}")
+            chk = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            if first_check is None:
+                first_check = chk
+                chk.set_active(True)
+            else:
+                chk.set_group(first_check)
+            chk.connect("toggled", self._on_build_toggled, spec.id)
+            row.add_prefix(chk)
+            row.set_activatable_widget(chk)
+            self._build_checks[spec.id] = chk
+            build_grp.add(row)
+
+        # ISO source row (Auto download vs local .iso)
+        self.iso_row = Adw.ActionRow(
+            title="OS Image Source",
+            subtitle="Auto-download latest official GitHub Release ISO for the selected build",
+        )
+        pick_iso_btn = Gtk.Button(label="Choose Local .iso…", valign=Gtk.Align.CENTER)
+        pick_iso_btn.connect("clicked", lambda *_: self._pick_iso())
+        clear_iso_btn = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
+                                   tooltip_text="Use latest GitHub Release ISO")
+        clear_iso_btn.connect("clicked", lambda *_: self._clear_iso())
+        self.iso_row.add_suffix(pick_iso_btn)
+        self.iso_row.add_suffix(clear_iso_btn)
+        build_grp.add(self.iso_row)
+        page.add(build_grp)
+
+        # ---- 2. Portable Setup Keys & Seed Config -------------------------
+        seed_grp = Adw.PreferencesGroup(
+            title="2. Pre-Seed Keys & Setup Info (Optional)",
+            description="Only portable, non-live-token keys and preferences are written to the USB's "
+                        "MUDOS-SEED partition (Steam/Epic/GOG OAuth sign-ins stay on the target device).",
+        )
+        if self.daemon is not None:
+            import_row = Adw.ActionRow(
+                title="Import from Mudos Desktop",
+                subtitle="Pre-fill IGDB, SteamGridDB, RomM, RetroAchievements, Home Saves, and defaults from this PC",
+            )
+            imp_btn = Gtk.Button(label="Import Keys", valign=Gtk.Align.CENTER)
+            imp_btn.add_css_class("suggested-action")
+            imp_btn.connect("clicked", lambda *_: self._import_from_daemon())
+            import_row.add_suffix(imp_btn)
+            seed_grp.add(import_row)
+
+        self.e_igdb_id = Adw.EntryRow(title="IGDB Client ID")
+        self.e_igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret")
+        self.e_sgdb = Adw.PasswordEntryRow(title="SteamGridDB API Key")
+        self.e_romm_url = Adw.EntryRow(title="RomM Server URL (e.g. http://192.168.0.10:8080)")
+        self.e_romm_user = Adw.EntryRow(title="RomM Username")
+        self.e_romm_pass = Adw.PasswordEntryRow(title="RomM Password")
+        self.e_ra_user = Adw.EntryRow(title="RetroAchievements Username")
+        self.e_ra_key = Adw.PasswordEntryRow(title="RetroAchievements Web API Key")
+        self.e_hs_host = Adw.EntryRow(title="Home Save Backup Host (SFTP)")
+        self.e_hs_user = Adw.EntryRow(title="Home Save Backup Username")
+        self.e_hs_path = Adw.EntryRow(title="Home Save Backup Remote Path")
+        self.e_wifi_ssid = Adw.EntryRow(title="Wi-Fi Network Name (SSID, optional)")
+        self.e_wifi_psk = Adw.PasswordEntryRow(title="Wi-Fi Passphrase (optional)")
+
+        self.c_theme = Adw.ComboRow(
+            title="Default Theme",
+            model=Gtk.StringList.new([t[0] for t in THEMES]),
+        )
+        self.c_perf = Adw.ComboRow(
+            title="Default Performance Overlay",
+            model=Gtk.StringList.new(["Off", "FPS", "Compact", "Detailed", "Full"]),
+        )
+        self.s_fg = Adw.SwitchRow(title="Enable Frame Generation (LSFG-VK) by default")
+
+        for w in (
+            self.e_igdb_id, self.e_igdb_secret, self.e_sgdb,
+            self.e_romm_url, self.e_romm_user, self.e_romm_pass,
+            self.e_ra_user, self.e_ra_key,
+            self.e_hs_host, self.e_hs_user, self.e_hs_path,
+            self.e_wifi_ssid, self.e_wifi_psk,
+            self.c_theme, self.c_perf, self.s_fg,
+        ):
+            seed_grp.add(w)
+
+        export_row = Adw.ActionRow(
+            title="Export Seed File Only",
+            subtitle="Save mudos-seed.json to disk (for testing or manual copying onto a MUDOS-SEED USB partition)",
+        )
+        exp_btn = Gtk.Button(label="Save mudos-seed.json…", valign=Gtk.Align.CENTER)
+        exp_btn.connect("clicked", lambda *_: self._save_seed_only())
+        export_row.add_suffix(exp_btn)
+        seed_grp.add(export_row)
+        page.add(seed_grp)
+
+        # ---- 3. Target USB Stick & Flash ----------------------------------
+        usb_grp = Adw.PreferencesGroup(
+            title="3. Select USB Stick & Write",
+            description="Only removable USB drives are shown. System/internal disks are automatically excluded.",
+        )
+        self.drive_combo = Adw.ComboRow(title="Target USB Drive")
+        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
+                                 tooltip_text="Rescan USB drives")
+        refresh_btn.connect("clicked", lambda *_: self.refresh_drives())
+        self.drive_combo.add_suffix(refresh_btn)
+        usb_grp.add(self.drive_combo)
+
+        self.progress_row = Adw.ActionRow(
+            title="Ready to create bootable Mudos USB",
+            subtitle="Choose a USB drive and click Create Bootable USB.",
+        )
+        self.flash_btn = Gtk.Button(label="Create Bootable USB", valign=Gtk.Align.CENTER)
+        self.flash_btn.add_css_class("suggested-action")
+        self.flash_btn.add_css_class("pill")
+        self.flash_btn.connect("clicked", lambda *_: self._confirm_flash())
+        self.progress_row.add_suffix(self.flash_btn)
+        usb_grp.add(self.progress_row)
+
+        self.progress_bar = Gtk.ProgressBar(show_text=True, visible=False, margin_top=6, margin_bottom=6)
+        usb_grp.add(self.progress_bar)
+        page.add(usb_grp)
+
+        self.refresh_drives()
+
+    def _on_build_toggled(self, btn: Gtk.CheckButton, build_id: str) -> None:
+        if btn.get_active():
+            self.selected_build = build_id
+
+    def _pick_iso(self) -> None:
+        dlg = Gtk.FileDialog(title="Select Mudos OS .iso Image")
+        f = Gtk.FileFilter()
+        f.set_name("ISO Disk Images (*.iso)")
+        f.add_pattern("*.iso")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(f)
+        dlg.set_filters(store)
+
+        def done(d, res) -> None:
+            try:
+                gf = d.open_finish(res)
+            except Exception:  # noqa: BLE001
+                return
+            if gf and gf.get_path():
+                self.local_iso = Path(gf.get_path())
+                self.iso_row.set_subtitle(f"Local ISO: {self.local_iso}")
+
+        dlg.open(self.parent_win, None, done)
+
+    def _clear_iso(self) -> None:
+        self.local_iso = None
+        self.iso_row.set_subtitle("Auto-download latest official GitHub Release ISO for the selected build")
+
+    def refresh_drives(self) -> None:
+        self.drives = list_usb_drives()
+        if self.drives:
+            self.drive_combo.set_model(Gtk.StringList.new([d.label for d in self.drives]))
+            self.drive_combo.set_sensitive(True)
+            self.flash_btn.set_sensitive(not self._flashing)
+        else:
+            self.drive_combo.set_model(Gtk.StringList.new(["No removable USB drives detected — plug one in and refresh"]))
+            self.drive_combo.set_sensitive(False)
+            self.flash_btn.set_sensitive(False)
+
+    def _import_from_daemon(self) -> None:
+        if not self.daemon:
+            return
+        self.daemon.call("seed.export", {}, self._apply_imported_seed)
+
+    def _apply_imported_seed(self, r: dict | None, err: str | None) -> None:
+        if err or not r:
+            self.on_toast(err or "Could not import keys from Mudos Desktop")
+            return
+        meta = r.get("metadata") or {}
+        romm = r.get("romm") or {}
+        ra = r.get("retroachievements") or {}
+        hs = r.get("homesaves") or {}
+        defs = r.get("defaults") or {}
+        self.e_igdb_id.set_text(str(meta.get("igdbClientId") or ""))
+        self.e_igdb_secret.set_text(str(meta.get("igdbClientSecret") or ""))
+        self.e_sgdb.set_text(str(meta.get("sgdbKey") or ""))
+        self.e_romm_url.set_text(str(romm.get("url") or ""))
+        self.e_romm_user.set_text(str(romm.get("username") or ""))
+        self.e_romm_pass.set_text(str(romm.get("password") or ""))
+        self.e_ra_user.set_text(str(ra.get("username") or ""))
+        self.e_ra_key.set_text(str(ra.get("apiKey") or ""))
+        self.e_hs_host.set_text(str(hs.get("host") or ""))
+        self.e_hs_user.set_text(str(hs.get("user") or ""))
+        self.e_hs_path.set_text(str(hs.get("path") or ""))
+        self.c_perf.set_selected(max(0, min(4, int(defs.get("perfOverlayLevel") or 0))))
+        self.s_fg.set_active(bool(defs.get("frameGenEnabled")))
+        self.on_toast("Imported portable keys & defaults from Mudos Desktop")
+
+    def build_seed(self) -> dict[str, Any]:
+        fn = _seed_builder()
+        theme_id = THEMES[self.c_theme.get_selected()][1]
+        return fn(
+            build=self.selected_build,
+            igdb_client_id=self.e_igdb_id.get_text(),
+            igdb_client_secret=self.e_igdb_secret.get_text(),
+            sgdb_key=self.e_sgdb.get_text(),
+            romm_url=self.e_romm_url.get_text(),
+            romm_username=self.e_romm_user.get_text(),
+            romm_password=self.e_romm_pass.get_text(),
+            ra_username=self.e_ra_user.get_text(),
+            ra_api_key=self.e_ra_key.get_text(),
+            homesaves_host=self.e_hs_host.get_text(),
+            homesaves_user=self.e_hs_user.get_text(),
+            homesaves_path=self.e_hs_path.get_text(),
+            wifi_ssid=self.e_wifi_ssid.get_text(),
+            wifi_psk=self.e_wifi_psk.get_text(),
+            theme=theme_id,
+            perf_overlay_level=self.c_perf.get_selected(),
+            framegen_enabled=self.s_fg.get_active(),
+        )
+
+    def _save_seed_only(self) -> None:
+        dlg = Gtk.FileDialog(title="Save mudos-seed.json", initial_name="mudos-seed.json")
+
+        def done(d, res) -> None:
+            try:
+                gf = d.save_finish(res)
+            except Exception:  # noqa: BLE001
+                return
+            if not gf or not gf.get_path():
+                return
+            dst = Path(gf.get_path())
+            payload = self.build_seed()
+            dst.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.chmod(dst, 0o600)
+            self.on_toast(f"Saved seed config to {dst.name}")
+
+        dlg.save(self.parent_win, None, done)
+
+    def _confirm_flash(self) -> None:
+        if self._flashing or not self.drives:
+            return
+        idx = self.drive_combo.get_selected()
+        if idx < 0 or idx >= len(self.drives):
+            return
+        drive = self.drives[idx]
+        spec = next(b for b in BUILDS if b.id == self.selected_build)
+        dlg = Adw.AlertDialog(
+            heading=f"Erase {drive.path} and flash {spec.name}?",
+            body=f"ALL DATA on {drive.label} will be permanently erased and replaced with a bootable "
+                 f"Mudos ({spec.name}) installer + your MUDOS-SEED configuration.",
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("flash", "Erase & Flash USB")
+        dlg.set_response_appearance("flash", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+        dlg.connect("response", lambda _d, resp: self._start_flash(drive) if resp == "flash" else None)
+        dlg.present(self.parent_win)
+
+    def _set_progress(self, frac: float, title: str, subtitle: str = "") -> None:
+        def apply() -> bool:
+            self.progress_bar.set_visible(True)
+            if frac < 0:
+                self.progress_bar.pulse()
+            else:
+                self.progress_bar.set_fraction(max(0.0, min(1.0, frac)))
+                self.progress_bar.set_text(f"{int(frac * 100)}%")
+            self.progress_row.set_title(title)
+            if subtitle:
+                self.progress_row.set_subtitle(subtitle)
+            return False
+        GLib.idle_add(apply)
+
+    def _finish_flash(self, ok: bool, message: str) -> None:
+        def apply() -> bool:
+            self._flashing = False
+            self.flash_btn.set_sensitive(bool(self.drives))
+            self.progress_row.set_title("USB Stick Ready!" if ok else "USB Creation Failed")
+            self.progress_row.set_subtitle(message)
+            if ok:
+                self.progress_bar.set_fraction(1.0)
+                self.progress_bar.set_text("100%")
+            self.on_toast(message)
+            return False
+        GLib.idle_add(apply)
+
+    def _start_flash(self, drive: UsbDrive) -> None:
+        writer = _find_usb_writer()
+        if not writer:
+            self.on_toast("mudos-usb-writer helper not found.")
+            return
+        self._flashing = True
+        self.flash_btn.set_sensitive(False)
+        seed_payload = self.build_seed()
+        build_id = self.selected_build
+        local_iso = self.local_iso
+
+        def worker() -> None:
+            seed_file = None
+            try:
+                # Step 1: Locate or download ISO
+                if local_iso is not None:
+                    iso_path = local_iso
+                    self._set_progress(0.05, "Preparing local ISO…", str(iso_path))
+                else:
+                    self._set_progress(-1.0, "Checking GitHub Releases…", f"Looking up latest {build_id} ISO")
+                    asset = fetch_latest_iso_asset(build_id)
+                    if not asset:
+                        raise RuntimeError(
+                            f"No published '{build_id}' ISO release found on GitHub yet. "
+                            "Select a local .iso built with builds/build-iso.sh or export mudos-seed.json."
+                        )
+                    iso_path = download_iso(
+                        asset,
+                        lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
+                    )
+
+                # Step 2: Write temporary restricted seed file
+                fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
+                seed_file = Path(tmp_name)
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(seed_payload, fh, indent=2)
+
+                # Step 3: Invoke privileged polkit writer
+                self._set_progress(0.48, "Waiting for administrator authorization…", f"Target: {drive.path}")
+                pkexec = shutil.which("pkexec")
+                cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
+                    str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file)
+                ]
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                assert proc.stdout is not None
+                last_err = ""
+                for line in proc.stdout:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        ev = json.loads(line)
+                        frac = 0.50 + 0.50 * float(ev.get("progress", 0.0))
+                        self._set_progress(frac, str(ev.get("stage") or "Writing USB…"), str(ev.get("detail") or ""))
+                    except ValueError:
+                        last_err = line
+                rc = proc.wait()
+                if rc != 0:
+                    raise RuntimeError(last_err or f"USB writer exited with status {rc}")
+                self._finish_flash(True, f"Bootable Mudos ({build_id}) USB stick created on {drive.path}!")
+            except Exception as err:  # noqa: BLE001
+                self._finish_flash(False, str(err))
+            finally:
+                if seed_file:
+                    try:
+                        seed_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=worker, name="mudos-usb-flash", daemon=True).start()

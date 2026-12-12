@@ -49,12 +49,22 @@ class FrameGen:
         return any(p.is_file() for p in LAYER_FILES)
 
     def lossless_dirs(self) -> list[Path]:
-        """Where Lossless Scaling may be: the "lsfg-vk" branch in Valve's
-        client's library (how the console gets it), or a copy in either
-        library under its usual folder."""
-        roots = (self.ctx.paths.home / ".local/share/Steam", self.ctx.paths.install_root("steam"))
-        return [root / "steamapps/common" / name for name in (BRANCH_FOLDER, "Lossless Scaling")
-                for root in roots if (root / "steamapps/common" / name).is_dir()]
+        """Where Lossless Scaling may be: any Steam library folder (including
+        secondary drives from libraryfolders.vdf), or the console's own library."""
+        from .providers.steam_desktop import steam_library_folders
+        roots: list[Path] = [self.ctx.paths.home / ".local/share/Steam", self.ctx.paths.install_root("steam")]
+        for extra in steam_library_folders(self.ctx.paths.home):
+            if extra not in roots:
+                roots.append(extra)
+        out: list[Path] = []
+        seen: set[Path] = set()
+        for name in (BRANCH_FOLDER, "Lossless Scaling"):
+            for root in roots:
+                d = root / "steamapps/common" / name
+                if d.is_dir() and d.resolve() not in seen:
+                    seen.add(d.resolve())
+                    out.append(d)
+        return out
 
     def dll(self) -> Path | None:
         """lsfg-vk.dll, which only Lossless Scaling's "lsfg-vk" Steam branch

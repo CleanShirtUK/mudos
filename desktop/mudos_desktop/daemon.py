@@ -1,0 +1,192 @@
+"""GLib-integrated JSON-RPC client and lifecycle manager for `mudosd --mode desktop`."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from gi.repository import GLib
+
+log = logging.getLogger("mudos_desktop.daemon")
+
+
+def default_socket_path() -> Path:
+    if env := os.environ.get("MUDOS_DESKTOP_SOCKET"):
+        return Path(env)
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return runtime / "mudos-desktop.sock"
+
+
+def _daemon_pythonpath() -> str:
+    """Locate the shared `daemon/` directory (works from repo checkout or /usr/lib/mudos/daemon)."""
+    candidates = [
+        Path(__file__).resolve().parents[2] / "daemon",
+        Path.home() / ".local/lib/mudos/daemon",
+        Path("/usr/lib/mudos/daemon"),
+    ]
+    parts = [str(p) for p in candidates if (p / "mudosd").is_dir()]
+    if existing := os.environ.get("PYTHONPATH"):
+        parts.append(existing)
+    return ":".join(parts)
+
+
+class DaemonClient:
+    """Thread-safe async JSON-RPC client dispatching callbacks on the GTK main thread."""
+
+    def __init__(self, sock_path: Path | None = None) -> None:
+        self.sock_path = sock_path or default_socket_path()
+        self._proc: subprocess.Popen | None = None
+        self._sock: socket.socket | None = None
+        self._lock = threading.Lock()
+        self._next_id = 1
+        self._pending: dict[int, Callable[[Any, str | None], None]] = {}
+        self._listeners: list[Callable[[str, Any], None]] = []
+        self._connected_cbs: list[Callable[[bool], None]] = []
+        self._connected = False
+        self._closing = False
+        self._thread: threading.Thread | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
+    def on_notification(self, cb: Callable[[str, Any], None]) -> None:
+        self._listeners.append(cb)
+
+    def on_connected(self, cb: Callable[[bool], None]) -> None:
+        self._connected_cbs.append(cb)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._closing = False
+        self._thread = threading.Thread(target=self._run, name="mudos-rpc", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._closing = True
+        with self._lock:
+            sock, self._sock = self._sock, None
+        if sock:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+            self._proc = None
+
+    def _spawn_daemon(self) -> None:
+        if self._proc and self._proc.poll() is None:
+            return
+        env = {**os.environ, "PYTHONPATH": _daemon_pythonpath()}
+        cmd = [sys.executable, "-m", "mudosd", "--mode", "desktop", "--socket", str(self.sock_path)]
+        log.info("starting desktop daemon: %s", " ".join(cmd))
+        self._proc = subprocess.Popen(cmd, env=env)
+
+    def _set_connected(self, value: bool) -> None:
+        if self._connected != value:
+            self._connected = value
+            for cb in list(self._connected_cbs):
+                GLib.idle_add(cb, value)
+
+    def _run(self) -> None:
+        spawned_once = False
+        while not self._closing:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                sock.connect(str(self.sock_path))
+            except OSError:
+                sock.close()
+                if not spawned_once:
+                    spawned_once = True
+                    self._spawn_daemon()
+                time.sleep(0.35)
+                continue
+
+            with self._lock:
+                self._sock = sock
+            self._set_connected(True)
+            # Hand over desktop display env
+            env = {k: os.environ[k] for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                                              "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
+                                              "PULSE_SERVER", "PIPEWIRE_REMOTE") if os.environ.get(k)}
+            self.call("session.hello", {"env": env, "version": "0.2.0"})
+
+            try:
+                rf = sock.makefile("r", encoding="utf-8", errors="replace")
+                for line in rf:
+                    if self._closing:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if "method" in msg:
+                        method, params = msg["method"], msg.get("params")
+                        for cb in list(self._listeners):
+                            GLib.idle_add(cb, method, params)
+                    elif "id" in msg:
+                        rid = msg["id"]
+                        with self._lock:
+                            cb = self._pending.pop(rid, None)
+                        if cb:
+                            err = (msg.get("error") or {}).get("message") if "error" in msg else None
+                            GLib.idle_add(cb, msg.get("result"), err)
+            except OSError:
+                pass
+            finally:
+                with self._lock:
+                    if self._sock is sock:
+                        self._sock = None
+                    pending = dict(self._pending)
+                    self._pending.clear()
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                for cb in pending.values():
+                    GLib.idle_add(cb, None, "Lost connection to mudosd")
+                self._set_connected(False)
+                if not self._closing:
+                    time.sleep(1.0)
+
+    def call(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        callback: Callable[[Any, str | None], None] | None = None,
+    ) -> None:
+        with self._lock:
+            sock = self._sock
+            if not sock:
+                if callback:
+                    GLib.idle_add(callback, None, "Mudos service is starting…")
+                return
+            rid = self._next_id
+            self._next_id += 1
+            if callback:
+                self._pending[rid] = callback
+            payload = (json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}) + "\n").encode()
+        try:
+            sock.sendall(payload)
+        except OSError as err:
+            with self._lock:
+                self._pending.pop(rid, None)
+            if callback:
+                GLib.idle_add(callback, None, str(err))

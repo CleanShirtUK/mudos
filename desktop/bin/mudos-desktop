@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Mudos Desktop Application entry point (Launcher + USB Stick Creator)."""
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for cand in (ROOT, Path.home() / ".local/lib/mudos/desktop", Path("/usr/lib/mudos/desktop")):
+    if (cand / "mudos_desktop").is_dir() and str(cand) not in sys.path:
+        sys.path.insert(0, str(cand))
+
+from mudos_desktop.app import main
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -27,7 +27,9 @@ from .providers.gog import GogProvider
 from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
+from .providers.steam_desktop import DesktopSteamProvider
 from .rpc import RpcServer
+from .seed import SeedService
 from .streaming import Streaming
 from .system import System
 
@@ -36,7 +38,8 @@ log = logging.getLogger("mudosd")
 
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
-    return [SteamProvider(ctx), EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx), PortsProvider(ctx),
+    steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
+    return [steam, EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx), PortsProvider(ctx),
             RommProvider(ctx), EmulationProvider(ctx)]
 
 
@@ -44,23 +47,33 @@ class Session:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
+    def rpc_info(self) -> dict:
+        return {"mode": self.ctx.mode, "profile": self.ctx.profile}
+
     def rpc_hello(self, env: dict[str, str] | None = None, version: str = "", readonly: bool = False) -> dict:
         """Called by the shell on connect: hands over the compositor environment.
         A read-only shell (a preview beside the console's own) only looks: its
         display is not where games go, and streaming is left alone."""
         if readonly:
-            return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active()}
+            return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active(),
+                    "mode": self.ctx.mode, "profile": self.ctx.profile}
         if env:
             self.ctx.launcher.set_session_env(env)
-        # The screen is up now (the shell runs inside it): what Sunshine captures.
-        asyncio.get_running_loop().create_task(self.ctx.streaming.start(restart=True))
-        return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active()}
+        # The screen is up now (the shell runs inside it): what Sunshine captures (console mode only).
+        if self.ctx.mode == "console" and hasattr(self.ctx, "streaming"):
+            asyncio.get_running_loop().create_task(self.ctx.streaming.start(restart=True))
+        return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active(),
+                "mode": self.ctx.mode, "profile": self.ctx.profile}
 
 
 async def main_async(args: argparse.Namespace) -> None:
     paths = Paths.from_env()
     paths.ensure()
-    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(args.socket or paths.socket))
+    mode = getattr(args, "mode", "console") or "console"
+    profile = getattr(args, "profile", "") or ("desktop" if mode == "desktop" else "pc")
+    default_sock = paths.runtime / ("mudos-desktop.sock" if mode == "desktop" else "mudos.sock")
+    ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(args.socket or default_sock),
+                  mode=mode, profile=profile)
     ctx.jobs = JobQueue(ctx)
     ctx.launcher = Launcher(ctx)
     ctx.library = Library(ctx, build_providers(ctx))
@@ -69,16 +82,23 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.perfoverlay = PerfOverlay(ctx)
     ctx.gamepad = GamepadProfiles(ctx)
     ctx.system = System(ctx)
+    ctx.seed = SeedService(ctx)
 
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
-    ctx.rpc.register_object("system", ctx.system)
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)
     ctx.rpc.register_object("gamepad", ctx.gamepad)
     ctx.rpc.register_object("store", Store(ctx))
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
+    ctx.rpc.register_object("seed", ctx.seed)
+    if mode == "desktop":
+        ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
+        ctx.rpc.register("system.info", ctx.system.rpc_info)
+        ctx.rpc.register("system.storage", ctx.system.rpc_storage)
+    else:
+        ctx.rpc.register_object("system", ctx.system)
     ctx.social = Social(ctx)
     ctx.rpc.register_object("social", ctx.social)
     from .achievements import Achievements
@@ -87,24 +107,29 @@ async def main_async(args: argparse.Namespace) -> None:
     from .saves import CloudSaves
     ctx.saves = CloudSaves(ctx)
     ctx.rpc.register_object("saves", ctx.saves)
-    companion = ctx.companion = Companion(ctx)
-    ctx.rpc.register_object("companion", companion)
-    streaming = ctx.streaming = Streaming(ctx)
-    ctx.rpc.register_object("streaming", streaming)
+    companion = None
+    streaming = None
+    if mode == "console":
+        companion = ctx.companion = Companion(ctx)
+        ctx.rpc.register_object("companion", companion)
+        streaming = ctx.streaming = Streaming(ctx)
+        ctx.rpc.register_object("streaming", streaming)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
     ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
     ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
 
     await ctx.launcher.stop_orphans()
     await ctx.rpc.start()
-    await companion.start()
+    if companion:
+        await companion.start()
     ctx.achievements.start()
     ctx.jobs.start()
     ctx.library.refresh()
-    ctx.social.start()
-    steam = ctx.library.providers.get("steam")
-    if steam is not None and hasattr(steam, "warm_client"):
-        asyncio.get_running_loop().create_task(steam.warm_client())
+    if mode == "console":
+        ctx.social.start()
+        steam = ctx.library.providers.get("steam")
+        if steam is not None and hasattr(steam, "warm_client"):
+            asyncio.get_running_loop().create_task(steam.warm_client())
     for game_id in ctx.jobs.saved_installs():
         try:
             ctx.library.rpc_install(game_id)
@@ -120,8 +145,10 @@ async def main_async(args: argparse.Namespace) -> None:
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
     log.info("stopping")
-    await companion.close()
-    await streaming.close()
+    if companion:
+        await companion.close()
+    if streaming:
+        await streaming.close()
     await ctx.rpc.close()
 
 
@@ -140,6 +167,10 @@ def _notify_ready() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="mudosd")
     parser.add_argument("--socket", help="override the RPC socket path")
+    parser.add_argument("--mode", choices=("console", "desktop"), default="console",
+                        help="runtime mode: console appliance or GTK desktop app")
+    parser.add_argument("--profile", choices=("pc", "bc250", "handheld", "desktop"), default="",
+                        help="hardware profile (defaults to pc for console, desktop for desktop)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

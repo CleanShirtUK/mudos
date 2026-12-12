@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply pre-seeded Mudos USB configuration on first boot
+After=network-online.target NetworkManager.service
+ConditionPathExists=!/var/lib/mudos/seed-applied
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/mudos-seed-apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

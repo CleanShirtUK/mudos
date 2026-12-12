@@ -1,0 +1,288 @@
+"""Game detail dialog: launch, install/uninstall, PC ports, LSFG-VK, MangoHud, saves & metadata."""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from gi.repository import Adw, Gtk
+
+from ..artwork import load_texture
+from ..daemon import DaemonClient
+from .cards import format_ago, format_bytes, format_duration, format_source
+
+PERF_LEVELS = ["Use default", "Off", "FPS", "Compact", "Detailed", "Full"]
+PERF_VALUES = ["default", 0, 1, 2, 3, 4]
+
+
+class GameDetailDialog(Adw.Dialog):
+    def __init__(
+        self,
+        daemon: DaemonClient,
+        game: dict[str, Any],
+        on_toast: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self.daemon = daemon
+        self.game = dict(game)
+        self.game_id = str(game.get("id") or "")
+        self.on_toast = on_toast
+        self.ports: list[dict[str, Any]] = []
+        self.set_title(str(game.get("title") or "Game"))
+        self.set_content_width(720)
+        self.set_content_height(660)
+
+        root = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        self.fav_btn = Gtk.ToggleButton(
+            icon_name="starred-symbolic" if self.game.get("favourite") else "non-starred-symbolic",
+            active=bool(self.game.get("favourite")),
+            tooltip_text="Toggle favourite",
+        )
+        self.fav_btn.connect("toggled", self._on_fav_toggled)
+        header.pack_end(self.fav_btn)
+        root.add_top_bar(header)
+
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                       margin_bottom=24)
+
+        # Hero banner
+        hero_ov = Gtk.Overlay()
+        hero_ov.set_size_request(-1, 220)
+        hero_pic = Gtk.Picture(content_fit=Gtk.ContentFit.COVER, can_shrink=True)
+        hero_pic.set_size_request(-1, 220)
+        hero_ov.set_child(hero_pic)
+        scrim = Gtk.Box(hexpand=True, vexpand=True)
+        scrim.add_css_class("mudos-hero-scrim")
+        hero_ov.add_overlay(scrim)
+
+        art = self.game.get("art") or {}
+        hero_url = art.get("hero") or art.get("landscape") or art.get("cover") or ""
+        if hero_url:
+            load_texture(hero_url, lambda t: (hero_pic.set_paintable(t) if t else None) or False)
+
+        hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                            valign=Gtk.Align.END, margin_start=24, margin_end=24, margin_bottom=14)
+        src_lbl = Gtk.Label(label=format_source(self.game).upper(), xalign=0)
+        src_lbl.add_css_class("caption-heading")
+        src_lbl.add_css_class("accent")
+        title_lbl = Gtk.Label(label=str(self.game.get("title") or ""), xalign=0, wrap=True)
+        title_lbl.add_css_class("title-1")
+        meta_parts = []
+        if self.game.get("year"):
+            meta_parts.append(str(self.game["year"]))
+        if self.game.get("genres"):
+            meta_parts.append(", ".join(self.game["genres"][:3]))
+        if self.game.get("developer"):
+            meta_parts.append(str(self.game["developer"]))
+        if self.game.get("installSize"):
+            meta_parts.append(format_bytes(self.game["installSize"]))
+        if (self.game.get("playtime") or 0) >= 60:
+            meta_parts.append(format_duration(self.game["playtime"]) + " played")
+        if self.game.get("lastPlayed"):
+            meta_parts.append("Played " + format_ago(self.game["lastPlayed"]))
+        meta_lbl = Gtk.Label(label=" · ".join(meta_parts), xalign=0, wrap=True)
+        meta_lbl.add_css_class("dim-label")
+        hero_text.append(src_lbl)
+        hero_text.append(title_lbl)
+        if meta_parts:
+            hero_text.append(meta_lbl)
+        hero_ov.add_overlay(hero_text)
+        body.append(hero_ov)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
+                        margin_start=24, margin_end=24)
+
+        # Primary action buttons
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        installed = bool(self.game.get("installed"))
+        if installed:
+            play_btn = Gtk.Button(label="Play")
+            play_btn.add_css_class("suggested-action")
+            play_btn.add_css_class("pill")
+            play_btn.connect("clicked", lambda *_: self._launch())
+            actions.append(play_btn)
+
+            uninst_btn = Gtk.Button(label="Uninstall")
+            uninst_btn.add_css_class("destructive-action")
+            uninst_btn.add_css_class("pill")
+            uninst_btn.connect("clicked", lambda *_: self._uninstall())
+            actions.append(uninst_btn)
+        else:
+            inst_lbl = "Install"
+            if sz := format_bytes(self.game.get("downloadSize") or 0):
+                inst_lbl = f"Install ({sz})"
+            inst_btn = Gtk.Button(label=inst_lbl)
+            inst_btn.add_css_class("suggested-action")
+            inst_btn.add_css_class("pill")
+            inst_btn.connect("clicked", lambda *_: self._install())
+            actions.append(inst_btn)
+
+        refresh_meta = Gtk.Button(label="Refresh Info")
+        refresh_meta.add_css_class("pill")
+        refresh_meta.connect("clicked", lambda *_: self._refresh_meta())
+        actions.append(refresh_meta)
+        inner.append(actions)
+
+        # Description
+        if desc := str(self.game.get("description") or "").strip():
+            desc_lbl = Gtk.Label(label=desc, xalign=0, wrap=True)
+            desc_lbl.add_css_class("body")
+            inner.append(desc_lbl)
+
+        # Per-game tuning group (LSFG-VK, Perf Overlay, Cloud Saves, Ports)
+        self.tuning_group = Adw.PreferencesGroup(title="Game Options & Enhancements")
+
+        # LSFG-VK per-game selector
+        self.fg_row = Adw.ComboRow(
+            title="Frame Generation (LSFG-VK)",
+            subtitle="Lossless Scaling Vulkan frame generation",
+            model=Gtk.StringList.new(["Use default", "On", "Off"]),
+        )
+        self._fg_guard = True
+        self.fg_row.connect("notify::selected", self._on_fg_changed)
+        self.tuning_group.add(self.fg_row)
+
+        # MangoHud per-game selector
+        self.perf_row = Adw.ComboRow(
+            title="Performance Overlay (MangoHud)",
+            subtitle="Override overlay detail view for this game",
+            model=Gtk.StringList.new(PERF_LEVELS),
+        )
+        self._perf_guard = True
+        self.perf_row.connect("notify::selected", self._on_perf_changed)
+        self.tuning_group.add(self.perf_row)
+
+        # Saves row
+        self.saves_row = Adw.ActionRow(title="Cloud / Home Saves", subtitle="Checking…")
+        self.sync_btn = Gtk.Button(label="Sync Now", valign=Gtk.Align.CENTER, sensitive=False)
+        self.sync_btn.connect("clicked", lambda *_: self._sync_saves())
+        self.saves_row.add_suffix(self.sync_btn)
+        self.tuning_group.add(self.saves_row)
+
+        inner.append(self.tuning_group)
+
+        # Ports / Recomps group (populated asynchronously if any apply)
+        self.ports_group = Adw.PreferencesGroup(title="Native Ports & Recompilations", visible=False)
+        inner.append(self.ports_group)
+
+        body.append(inner)
+        scroll.set_child(body)
+        root.set_content(scroll)
+        self.set_child(root)
+
+        self._load_extras()
+
+    def _load_extras(self) -> None:
+        self.daemon.call("framegen.game", {"gameId": self.game_id}, self._on_fg_loaded)
+        self.daemon.call("perfoverlay.game", {"gameId": self.game_id}, self._on_perf_loaded)
+        self.daemon.call("saves.status", {"gameId": self.game_id}, self._on_saves_loaded)
+        self.daemon.call("ports.forGame", {"gameId": self.game_id}, self._on_ports_loaded)
+
+    def _on_fg_loaded(self, r, err) -> None:
+        if err or not r:
+            return
+        self._fg_guard = True
+        mode = r.get("mode", "default")
+        idx = {"default": 0, "on": 1, "off": 2}.get(mode, 0)
+        self.fg_row.set_selected(idx)
+        if r.get("reason"):
+            self.fg_row.set_subtitle(r["reason"])
+        self._fg_guard = False
+
+    def _on_fg_changed(self, row, _pspec) -> None:
+        if self._fg_guard:
+            return
+        mode = ("default", "on", "off")[row.get_selected()]
+        self.daemon.call("framegen.setGame", {"gameId": self.game_id, "mode": mode},
+                         lambda r, err: self.on_toast(err or f"Frame generation: {mode}"))
+
+    def _on_perf_loaded(self, r, err) -> None:
+        if err or not r:
+            return
+        self._perf_guard = True
+        lvl = r.get("level", "default")
+        idx = PERF_VALUES.index(lvl) if lvl in PERF_VALUES else 0
+        self.perf_row.set_selected(idx)
+        self._perf_guard = False
+
+    def _on_perf_changed(self, row, _pspec) -> None:
+        if self._perf_guard:
+            return
+        val = PERF_VALUES[row.get_selected()]
+        self.daemon.call("perfoverlay.setGame", {"gameId": self.game_id, "level": val},
+                         lambda r, err: self.on_toast(err or f"Performance overlay updated"))
+
+    def _on_saves_loaded(self, r, err) -> None:
+        if err or not r or not r.get("supported"):
+            self.saves_row.set_subtitle("Not configured for this game")
+            return
+        svc = r.get("serviceName") or "Cloud"
+        st = r.get("state") or ""
+        if r.get("syncedAt"):
+            self.saves_row.set_subtitle(f"{svc} · Synced {format_ago(r['syncedAt'])}")
+        elif st == "conflict":
+            self.saves_row.set_subtitle(f"Conflict with {svc}")
+        else:
+            self.saves_row.set_subtitle(f"Synced with {svc}")
+        self.sync_btn.set_sensitive(r.get("service") != "steam")
+
+    def _sync_saves(self) -> None:
+        self.sync_btn.set_sensitive(False)
+        self.daemon.call("saves.sync", {"gameId": self.game_id}, lambda r, err: (
+            self.sync_btn.set_sensitive(True),
+            self.on_toast(err or "Saves synced"),
+            self._on_saves_loaded(r, err),
+        ))
+
+    def _on_ports_loaded(self, r, err) -> None:
+        if err or not r:
+            return
+        self.ports = r
+        self.ports_group.set_visible(True)
+        for p in r:
+            row = Adw.ActionRow(
+                title=str(p.get("project") or p.get("slug")),
+                subtitle="Installed — playable natively" if p.get("installed") else "Install native port/recomp using your copy",
+            )
+            btn = Gtk.Button(
+                label="Use for Play" if p.get("installed") else "Install Port",
+                valign=Gtk.Align.CENTER,
+            )
+            if p.get("installed"):
+                gid = p["gameId"]
+                btn.connect("clicked", lambda *_, g=gid: self.daemon.call(
+                    "library.setPlayWith", {"gameId": self.game_id, "via": g},
+                    lambda _r, e: self.on_toast(e or "Play target updated")))
+            else:
+                slug = p["slug"]
+                btn.add_css_class("suggested-action")
+                btn.connect("clicked", lambda *_, s=slug: self.daemon.call(
+                    "ports.installFor", {"gameId": self.game_id, "slug": s},
+                    lambda _r, e: self.on_toast(e or "Port install queued")))
+            row.add_suffix(btn)
+            self.ports_group.add(row)
+
+    def _on_fav_toggled(self, btn: Gtk.ToggleButton) -> None:
+        fav = btn.get_active()
+        btn.set_icon_name("starred-symbolic" if fav else "non-starred-symbolic")
+        self.daemon.call("library.setFavourite", {"gameId": self.game_id, "favourite": fav})
+
+    def _launch(self) -> None:
+        self.daemon.call("library.launch", {"gameId": self.game_id},
+                         lambda r, err: self.on_toast(err or f"Launching {self.game.get('title')}…"))
+        self.close()
+
+    def _install(self) -> None:
+        self.daemon.call("library.install", {"gameId": self.game_id},
+                         lambda r, err: self.on_toast(err or f"Installing {self.game.get('title')}…"))
+        self.close()
+
+    def _uninstall(self) -> None:
+        self.daemon.call("library.uninstall", {"gameId": self.game_id},
+                         lambda r, err: self.on_toast(err or f"Removing {self.game.get('title')}…"))
+        self.close()
+
+    def _refresh_meta(self) -> None:
+        self.daemon.call("metadata.refresh", {"gameId": self.game_id},
+                         lambda r, err: self.on_toast(err or "Refreshing metadata & artwork…"))

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .paths import Paths
     from .perfoverlay import PerfOverlay
     from .rpc import RpcServer
+    from .seed import SeedService
     from .social import Social
     from .streaming import Streaming
     from .system import System
@@ -29,6 +30,8 @@ class Context:
     paths: "Paths"
     db: "Database"
     rpc: "RpcServer"
+    mode: str = "console"       # "console" | "desktop"
+    profile: str = "pc"         # "pc" | "bc250" | "handheld" | "desktop"
     jobs: "JobQueue" = field(init=False)
     launcher: "Launcher" = field(init=False)
     library: "Library" = field(init=False)
@@ -42,3 +45,4 @@ class Context:
     companion: "Companion" = field(init=False)
     achievements: "Achievements" = field(init=False)
     saves: "CloudSaves" = field(init=False)
+    seed: "SeedService" = field(init=False)
