@@ -329,6 +329,9 @@ class RommProvider(Provider):
             shutil.rmtree(folder, ignore_errors=True)
             raise
         (folder / COMPLETE).touch()
+        # Populate install_path immediately so saves & launch work before async catalogue refresh finishes.
+        if game.get("id"):
+            self.ctx.db.update_game(game["id"], install_path=str(folder))
 
     def _download(self, path: str, dest: Path, job, sha1: str = "") -> Path:
         """Download to ``dest``, renamed to the file name the server gives. Returns the file.

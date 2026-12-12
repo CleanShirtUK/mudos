@@ -539,6 +539,13 @@ class CloudSaves:
         {slot: file}. The main save is the "autosave" slot (as the player's
         other devices name it); others (a clock) are "autosave.<ext>"."""
         install_path = game.get("install_path") or ""
+        if not install_path and game.get("provider") == "romm":
+            extra = game.get("extra") or {}
+            if extra.get("system") and extra.get("rom_id") is not None:
+                try:
+                    install_path = str(self.ctx.library.provider("romm")._folder(extra["system"], extra["rom_id"]))
+                except Exception:  # noqa: BLE001
+                    install_path = ""
         target = Path(install_path) if install_path else Path()
         if target.is_file():
             folder, rom = target.parent, target
