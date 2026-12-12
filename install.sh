@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install (or update) Mudos on an Arch-based system. Idempotent.
 #
-#   sudo ./install.sh                 build the shell and install everything
+#   sudo ./install.sh [--profile pc|bc250|handheld|desktop]
 #   sudo ./install.sh --no-build      install a shell already built in shell/build
 #   sudo ./install.sh --no-deps       skip package installation (report what is missing)
 #   sudo ./install.sh --no-tools      do not download the store tools (legendary, gogdl)
@@ -16,16 +16,41 @@ PREFIX=/usr
 BUILD=1
 DEPS_OK=1
 TOOLS=1
-for arg in "$@"; do
-    case $arg in
-        --no-build) BUILD=0 ;;
-        --no-deps) DEPS_OK=0 ;;
-        --no-tools) TOOLS=0 ;;
-        *) echo "unknown option: $arg" >&2; exit 2 ;;
+PROFILE=""
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --no-build) BUILD=0; shift ;;
+        --no-deps) DEPS_OK=0; shift ;;
+        --no-tools) TOOLS=0; shift ;;
+        --profile) PROFILE=${2:?}; shift 2 ;;
+        --profile=*) PROFILE=${1#--profile=}; shift ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
+
+# Auto-detect hardware profile when not explicitly passed
+if [[ -z "$PROFILE" ]]; then
+    board=$(cat /sys/class/dmi/id/board_name 2>/dev/null || true)
+    prod=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
+    if [[ "$board" == *BC-250* || "$prod" == *BC-250* ]] || lspci -nn 2>/dev/null | grep -qi '1002:13fe'; then
+        PROFILE="bc250"
+    elif [[ "$board" == *Jupiter* || "$board" == *Galileo* || "$prod" == *Jupiter* || "$prod" == *Galileo* ]]; then
+        PROFILE="handheld"
+    else
+        PROFILE="pc"
+    fi
+fi
+
+case "$PROFILE" in
+    desktop)
+        exec "$SRC/desktop/install-desktop.sh"
+        ;;
+    pc|bc250|handheld) ;;
+    *) echo "unknown profile: $PROFILE (expected pc, bc250, handheld, or desktop)" >&2; exit 2 ;;
+esac
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+log "installing Mudos console profile: $PROFILE"
 
 # --- packages ---------------------------------------------------------------
 # Runtime dependencies only. Installed together with a full upgrade so the
@@ -152,6 +177,11 @@ install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture
 log "installing system integration"
 install -Dm644 -t /etc/systemd/system "$SRC"/system/systemd/system/*.service
 install -Dm644 -t "$PREFIX/lib/systemd/user" "$SRC"/system/systemd/user/*.service
+# First-boot MUDOS-SEED applier and active hardware profile config
+install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$PREFIX/lib/mudos/mudos-seed-apply"
+install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" /etc/systemd/system/mudos-seed-apply.service
+install -d -m755 /etc/mudos
+printf 'MUDOS_PROFILE=%s\n' "$PROFILE" > /etc/mudos/profile
 install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
@@ -211,10 +241,17 @@ log "enabling the console session"
 systemctl daemon-reload
 udevadm control --reload
 udevadm trigger --subsystem-match=hidraw --action=change || true
-# InputPlumber would hide controllers behind virtual devices; the shell reads
-# them directly with SDL.
-if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
+# On PC/BC-250, InputPlumber would hide controllers behind virtual devices; the
+# shell reads them directly with SDL. On Steam Deck (handheld), InputPlumber is
+# required to claim the Deck HID controller and prevent Lizard Mode!
+if [[ "$PROFILE" != "handheld" ]] && systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl disable --now inputplumber.service 2>/dev/null || true
+fi
+# Profile-specific hardware setup (PC NVIDIA/Mesa, BC-250 tuning stack, Steam Deck Jupiter/InputPlumber)
+PROFILE_SCRIPT="$SRC/builds/$PROFILE/setup-$PROFILE.sh"
+if [[ -x "$PROFILE_SCRIPT" ]]; then
+    log "applying $PROFILE hardware profile ($PROFILE_SCRIPT)"
+    "$PROFILE_SCRIPT"
 fi
 # The companion page (files from a phone) listens on 8090: reachable from the
 # home network only, never the internet.
@@ -236,7 +273,7 @@ elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1;
     firewall-cmd --reload >/dev/null
 fi
 systemctl set-default graphical.target >/dev/null
-systemctl enable mudos-session.service mudos-virtual-display.service
+systemctl enable mudos-session.service mudos-virtual-display.service mudos-seed-apply.service
 # Pick up new daemon code in a running console (the session itself is left alone).
 if systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/null; then
     systemctl --user -M "$CONSOLE_USER@" daemon-reload

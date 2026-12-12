@@ -101,6 +101,12 @@ async def main_async(args: argparse.Namespace) -> None:
         ctx.rpc.register("system.storage", ctx.system.rpc_storage)
     else:
         ctx.rpc.register_object("system", ctx.system)
+        from .hardware.bc250 import Bc250Hardware
+        from .hardware.handheld import HandheldHardware
+        ctx.bc250 = Bc250Hardware(ctx)
+        ctx.handheld = HandheldHardware(ctx)
+        ctx.rpc.register_object("bc250", ctx.bc250)
+        ctx.rpc.register_object("handheld", ctx.handheld)
     ctx.social = Social(ctx)
     ctx.rpc.register_object("social", ctx.social)
     from .achievements import Achievements

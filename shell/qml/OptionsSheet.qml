@@ -55,7 +55,17 @@ FocusScope {
         }
     }
 
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.scrim
+        TapHandler {
+            onTapped: {
+                Ui.touchMode = true
+                if (sheet.open >= 0 && !sheet.single) { const was = sheet.open; sheet.open = -1; list.currentIndex = was }
+                else sheet.hide()
+            }
+        }
+    }
     Glass {
         anchors { top: parent.top; right: parent.right; margins: 24 }
         width: 720

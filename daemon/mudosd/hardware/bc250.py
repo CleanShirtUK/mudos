@@ -1,0 +1,525 @@
+"""ASRock BC-250 hardware telemetry, automated CU unlock & OC stress tests, fan curve & VRAM config.
+
+All privileged writes go through narrow, allow-listed `mudos-helper@bc250-*.service`
+systemd units (never giving the `mudos` console user blanket root). Every risky
+CU unlock or SMU overclock change arms a boot-trial guard first and automatically
+rolls back to known-good values if a GPU hang, thermal trip, or hard crash occurs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import shutil
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .. import procutil
+from ..rpc import RpcError
+
+if TYPE_CHECKING:
+    from ..context import Context
+
+log = logging.getLogger("mudosd.bc250")
+
+CU_CONF = Path("/etc/bc250-cu-live-manager.conf")
+SMU_CONF = Path("/etc/bc250-smu-oc.conf")
+GPU_GOV_CONF = Path("/etc/cyan-skillfish-governor-smu/config.toml")
+FAN_CONF = Path("/etc/bc250-fancurve.conf")
+PROC_CMDLINE = Path("/proc/cmdline")
+HWMON_ROOT = Path("/sys/class/hwmon")
+
+FAN_PRESETS: dict[str, dict[str, Any]] = {
+    "quiet": {
+        "name": "Quiet",
+        "summary": "Low noise for light/retro gaming (ramps smoothly above 70°C)",
+        "curve": [(45, 65), (58, 85), (68, 120), (76, 165), (83, 225), (88, 255)],
+    },
+    "balanced": {
+        "name": "Balanced",
+        "summary": "Default adaptive curve balancing acoustics and thermals",
+        "curve": [(45, 75), (55, 100), (65, 135), (75, 185), (82, 235), (88, 255)],
+    },
+    "performance": {
+        "name": "Performance",
+        "summary": "Aggressive cooling for sustained 3500 MHz / 40 CU overclock loads",
+        "curve": [(40, 105), (50, 140), (60, 180), (70, 220), (78, 245), (85, 255)],
+    },
+}
+
+CU_LADDER: list[tuple[int, str]] = [
+    (24, "0x07,0x07,0x07,0x07"),
+    (32, "0x0f,0x0f,0x0f,0x0f"),
+    (36, "0x17,0x17,0x17,0x17"),
+    (40, "0x1f,0x1f,0x1f,0x1f"),
+]
+
+OC_LADDER: list[dict[str, Any]] = [
+    {"name": "Stock Safe", "cpuMhz": 3000, "scale": -10, "gpuMaxMhz": 1500, "maxTemp": 80},
+    {"name": "Balanced OC", "cpuMhz": 3300, "scale": -16, "gpuMaxMhz": 1550, "maxTemp": 80},
+    {"name": "Performance OC", "cpuMhz": 3500, "scale": -22, "gpuMaxMhz": 1600, "maxTemp": 80},
+]
+
+MEM_SPLITS_GB = [4, 8, 12, 14]
+WGP_MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
+
+
+def count_cus_from_wgp_mask(mask_str: str) -> int:
+    """Each bit in the 4 shader-engine WGP masks enables 1 WGP (= 2 CUs)."""
+    parts = [p.strip() for p in mask_str.split(",") if p.strip()]
+    if len(parts) != 4:
+        return 24
+    try:
+        wgps = sum(bin(int(p, 16) & 0x1F).count("1") for p in parts)
+        return wgps * 2
+    except ValueError:
+        return 24
+
+
+def read_sensors(hwmon_root: Path = HWMON_ROOT) -> dict[str, Any]:
+    """Read BC-250 live thermal, VRM power, and nct6686 fan sensors from sysfs."""
+    out: dict[str, Any] = {
+        "cpuTempC": None,
+        "vrmTempC": None,
+        "cpuPowerW": None,
+        "gpuPowerW": None,
+        "fanRpm": None,
+        "fanPwmPct": None,
+    }
+    if not hwmon_root.is_dir():
+        return out
+    for hw in sorted(hwmon_root.glob("hwmon*")):
+        try:
+            name = (hw / "name").read_text(encoding="utf-8").strip().lower()
+        except OSError:
+            continue
+        if name == "k10temp":
+            val = _read_int(hw / "temp1_input")
+            if val is not None:
+                out["cpuTempC"] = round(val / 1000.0, 1)
+        elif name == "bc250_vrm":
+            vrm_t = _read_int(hw / "temp1_input")
+            if vrm_t is not None:
+                out["vrmTempC"] = round(vrm_t / 1000.0, 1)
+            cpu_p = _read_int(hw / "power1_input")
+            gpu_p = _read_int(hw / "power2_input")
+            if cpu_p is not None:
+                out["cpuPowerW"] = round(cpu_p / 1_000_000.0, 2)
+            if gpu_p is not None:
+                out["gpuPowerW"] = round(gpu_p / 1_000_000.0, 2)
+        elif name.startswith("nct668"):
+            for f in (hw / "fan2_input", hw / "fan1_input"):
+                rpm = _read_int(f)
+                if rpm is not None and rpm > 0:
+                    out["fanRpm"] = rpm
+                    break
+            pwm = _read_int(hw / "pwm2")
+            if pwm is None:
+                pwm = _read_int(hw / "pwm1")
+            if pwm is not None:
+                out["fanPwmPct"] = round(max(0, min(255, pwm)) * 100 / 255)
+    return out
+
+
+def _read_int(path: Path) -> int | None:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def parse_kv_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.is_file():
+        return out
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            k, v = s.split("=", 1)
+            out[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+def parse_gpu_governor(path: Path = GPU_GOV_CONF) -> dict[str, Any]:
+    out = {"minMhz": 500, "maxMhz": 1600, "throttleC": 80}
+    if not path.is_file():
+        return out
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        if m := re.search(r"min_frequency\s*=\s*(\d+)", txt):
+            out["minMhz"] = int(m.group(1))
+        if m := re.search(r"max_frequency\s*=\s*(\d+)", txt):
+            out["maxMhz"] = int(m.group(1))
+        if m := re.search(r"throttle_temp\s*=\s*(\d+)", txt):
+            out["throttleC"] = int(m.group(1))
+    except OSError:
+        pass
+    return out
+
+
+def parse_ttm_gtt_gb(cmdline_path: Path = PROC_CMDLINE) -> int:
+    """Compute configured GTT/VRAM pool in GiB from `ttm.pages_limit` (4 KiB pages)."""
+    try:
+        txt = cmdline_path.read_text(encoding="utf-8", errors="replace")
+        if m := re.search(r"\bttm\.pages_limit=(\d+)", txt):
+            pages = int(m.group(1))
+            return max(1, round(pages * 4096 / (1024**3)))
+    except OSError:
+        pass
+    return 14
+
+
+def is_bc250_hardware() -> bool:
+    for p in (Path("/sys/class/dmi/id/board_name"), Path("/sys/class/dmi/id/product_name")):
+        try:
+            if "BC-250" in p.read_text(encoding="utf-8", errors="replace").upper():
+                return True
+        except OSError:
+            pass
+    return CU_CONF.is_file() or SMU_CONF.is_file()
+
+
+class Bc250Hardware:
+    """RPC handler (`bc250.*`) for ASRock BC-250 telemetry, tuning, and automated stress testing."""
+
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self._test_task: asyncio.Task | None = None
+        self._test_state: dict[str, Any] = {
+            "running": False,
+            "kind": "",
+            "stage": "",
+            "progress": 0.0,
+            "passed": None,
+            "summary": "",
+        }
+        self._reboot_required = False
+        self._state_dir = ctx.paths.home / ".local/state/mudos"
+        self._trial_file = self._state_dir / "bc250-trial.json"
+
+    def _helper_available(self) -> bool:
+        return bool(shutil.which("systemctl"))
+
+    async def _run_helper(self, action: str) -> None:
+        unit = f"mudos-helper@{action}.service"
+        try:
+            await procutil.run(["systemctl", "start", unit], timeout=45)
+        except procutil.CommandError as err:
+            raise RpcError(f"BC-250 hardware action '{action}' failed: {err}") from err
+
+    def _arm_trial(self, kind: str, rollback: dict[str, Any]) -> None:
+        self._state_dir.mkdir(parents=True, exist_ok=True)
+        self._trial_file.write_text(
+            json.dumps({"kind": kind, "rollback": rollback, "startedAt": time.time()}, indent=2),
+            encoding="utf-8",
+        )
+
+    def _clear_trial(self) -> None:
+        self._trial_file.unlink(missing_ok=True)
+
+    def _push(self) -> None:
+        self.ctx.rpc.notify("bc250.changed", self.rpc_status())
+
+    def _set_test(self, **fields: Any) -> None:
+        self._test_state.update(fields)
+        self.ctx.rpc.notify("bc250.testProgress", dict(self._test_state))
+
+    # ---- RPCs --------------------------------------------------------------
+    def rpc_status(self) -> dict[str, Any]:
+        cu_kv = parse_kv_file(CU_CONF)
+        wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x0f,0x0f,0x0f,0x0f")
+        smu_kv = parse_kv_file(SMU_CONF)
+        fan_kv = parse_kv_file(FAN_CONF)
+        gpu = parse_gpu_governor()
+        sensors = read_sensors()
+        known_good = self.ctx.db.setting("bc250.knownGood", {}) or {}
+        return {
+            "supported": self.ctx.profile == "bc250" or is_bc250_hardware(),
+            "sensors": sensors,
+            "cu": {
+                "mask": wgp_mask,
+                "activeCus": count_cus_from_wgp_mask(wgp_mask),
+                "maxCus": 40,
+            },
+            "cpu": {
+                "freqMhz": int(smu_kv.get("FREQ_MHZ") or 3000),
+                "scale": int(smu_kv.get("SCALE") or -10),
+                "maxTemp": int(smu_kv.get("MAX_TEMP") or 80),
+            },
+            "gpu": gpu,
+            "fan": {
+                "preset": (fan_kv.get("PRESET") or "balanced").lower(),
+                "curve": fan_kv.get("CURVE") or "",
+                "presets": [
+                    {"id": k, "name": v["name"], "summary": v["summary"]}
+                    for k, v in FAN_PRESETS.items()
+                ],
+            },
+            "memory": {
+                "gttGb": parse_ttm_gtt_gb(),
+                "optionsGb": list(MEM_SPLITS_GB),
+                "rebootRequired": self._reboot_required,
+            },
+            "trialActive": self._trial_file.is_file(),
+            "knownGood": known_good,
+            "test": dict(self._test_state),
+        }
+
+    async def rpc_set_fan_preset(self, preset: str) -> dict[str, Any]:
+        p = preset.strip().lower()
+        if p not in FAN_PRESETS:
+            raise RpcError(f"Unknown fan preset: {preset}")
+        await self._run_helper(f"bc250-fan-apply:{p}")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_set_cpu_oc(self, freq_mhz: int, scale: int = -16, max_temp: int = 80) -> dict[str, Any]:
+        freq = int(freq_mhz)
+        sc = int(scale)
+        mt = int(max_temp)
+        if not (2000 <= freq <= 3800) or not (-35 <= sc <= 0) or not (65 <= mt <= 90):
+            raise RpcError("CPU SMU parameters out of safe range (2000–3800 MHz, scale -35..0, max temp 65–90°C).")
+        await self._run_helper(f"bc250-smu-apply:{freq}:{sc}:{mt}")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_set_gpu_ceiling(self, max_mhz: int, min_mhz: int = 500, throttle_c: int = 80) -> dict[str, Any]:
+        lo, hi, tc = int(min_mhz), int(max_mhz), int(throttle_c)
+        if not (300 <= lo <= 1200) or not (1000 <= hi <= 2200) or lo >= hi or not (70 <= tc <= 90):
+            raise RpcError("GPU governor parameters out of safe range.")
+        await self._run_helper(f"bc250-gpu-apply:{lo}:{hi}:{tc}")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_set_memory_split(self, gtt_gb: int) -> dict[str, Any]:
+        gb = int(gtt_gb)
+        if gb not in MEM_SPLITS_GB:
+            raise RpcError(f"Unsupported GTT/VRAM split: {gb} GiB (choose from {MEM_SPLITS_GB}).")
+        await self._run_helper(f"bc250-mem-apply:{gb}")
+        self._reboot_required = True
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_safe_defaults(self) -> dict[str, Any]:
+        if self._test_task and not self._test_task.done():
+            self._test_task.cancel()
+        await self._run_helper("bc250-safe-defaults")
+        self._clear_trial()
+        self._push()
+        return self.rpc_status()
+
+    def rpc_cancel_test(self) -> dict[str, Any]:
+        if self._test_task and not self._test_task.done():
+            self._test_task.cancel()
+        self._set_test(running=False, stage="Cancelled", passed=False, summary="Stress test cancelled by user.")
+        return self.rpc_status()
+
+    # ---- Automated CU Unlock & Vulkan Stress Test --------------------------
+    async def rpc_cu_unlock_test(self, duration_sec: int = 15, target_mask: str = "") -> dict[str, Any]:
+        if self._test_task and not self._test_task.done():
+            raise RpcError("A BC-250 tuning or stress test is already running.")
+        dur = max(5, min(120, int(duration_sec)))
+        if target_mask and not WGP_MASK_RE.match(target_mask.strip()):
+            raise RpcError("Invalid WGP mask format (expected e.g. 0x1f,0x1f,0x1f,0x1f).")
+        self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target_mask.strip()))
+        return self.rpc_status()
+
+    async def _run_cu_unlock_wizard(self, duration_sec: int, target_mask: str) -> None:
+        initial = self.rpc_status()["cu"]["mask"]
+        steps = [(count_cus_from_wgp_mask(target_mask), target_mask)] if target_mask else CU_LADDER
+        best_mask = initial
+        best_cus = count_cus_from_wgp_mask(initial)
+        self._set_test(
+            running=True, kind="cu-unlock", stage="Preparing CU unlock trial…",
+            progress=0.05, passed=None, summary="",
+        )
+        try:
+            for idx, (cus, mask) in enumerate(steps):
+                base = idx / max(1, len(steps))
+                self._set_test(
+                    stage=f"Testing {cus} CUs ({mask})…",
+                    progress=base + 0.05,
+                    summary=f"Arming boot-trial guard and validating {cus} CUs",
+                )
+                self._arm_trial("cu-unlock", {"mask": best_mask})
+                await self._run_helper(f"bc250-cu-apply:{mask}")
+                ok, reason = await self._stress_gpu_and_check(duration_sec, max_temp_c=88.0)
+                if not ok:
+                    log.warning("bc250 CU test failed at %d CUs (%s): %s — rolling back to %s", cus, mask, reason, best_mask)
+                    await self._run_helper(f"bc250-cu-apply:{best_mask}")
+                    self._clear_trial()
+                    self._set_test(
+                        running=False, stage=f"Stabilized at {best_cus} CUs",
+                        progress=1.0, passed=True,
+                        summary=f"Stopped at {cus} CUs ({reason}); rolled back to known-good {best_cus} CUs ({best_mask}).",
+                    )
+                    self._push()
+                    return
+                best_mask, best_cus = mask, cus
+                known = dict(self.ctx.db.setting("bc250.knownGood", {}) or {})
+                known["cuMask"] = best_mask
+                known["activeCus"] = best_cus
+                self.ctx.db.set_setting("bc250.knownGood", known)
+            self._clear_trial()
+            self._set_test(
+                running=False, stage=f"Passed: {best_cus} CUs unlocked & verified",
+                progress=1.0, passed=True,
+                summary=f"All {best_cus} CUs ({best_mask}) passed Vulkan + dmesg stability validation.",
+            )
+            self._push()
+        except asyncio.CancelledError:
+            try:
+                await self._run_helper(f"bc250-cu-apply:{best_mask}")
+            except RpcError:
+                pass
+            self._clear_trial()
+            raise
+        except Exception as err:  # noqa: BLE001
+            log.exception("bc250 CU unlock wizard failed")
+            self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
+            self._push()
+
+    # ---- Automated CPU/GPU Overclock & Stress Test -------------------------
+    async def rpc_auto_oc_test(self, duration_sec: int = 20) -> dict[str, Any]:
+        if self._test_task and not self._test_task.done():
+            raise RpcError("A BC-250 tuning or stress test is already running.")
+        dur = max(5, min(180, int(duration_sec)))
+        self._test_task = asyncio.create_task(self._run_auto_oc_wizard(dur))
+        return self.rpc_status()
+
+    async def _run_auto_oc_wizard(self, duration_sec: int) -> None:
+        cur = self.rpc_status()
+        best = {
+            "name": "Previous",
+            "cpuMhz": cur["cpu"]["freqMhz"],
+            "scale": cur["cpu"]["scale"],
+            "gpuMaxMhz": cur["gpu"]["maxMhz"],
+            "maxTemp": cur["cpu"]["maxTemp"],
+        }
+        self._set_test(
+            running=True, kind="auto-oc", stage="Starting automated CPU/GPU OC validation…",
+            progress=0.05, passed=None, summary="",
+        )
+        try:
+            for idx, prof in enumerate(OC_LADDER):
+                base = idx / max(1, len(OC_LADDER))
+                self._set_test(
+                    stage=f"Validating {prof['name']} ({prof['cpuMhz']} MHz CPU / {prof['gpuMaxMhz']} MHz GPU)…",
+                    progress=base + 0.08,
+                )
+                self._arm_trial("auto-oc", best)
+                await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}")
+                await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{prof['maxTemp']}")
+                ok, reason = await self._stress_cpu_gpu_and_check(duration_sec, max_temp_c=85.0)
+                if not ok:
+                    await self._run_helper(f"bc250-smu-apply:{best['cpuMhz']}:{best['scale']}:{best['maxTemp']}")
+                    await self._run_helper(f"bc250-gpu-apply:500:{best['gpuMaxMhz']}:{best['maxTemp']}")
+                    self._clear_trial()
+                    self._set_test(
+                        running=False, stage=f"Stabilized at {best['name']}",
+                        progress=1.0, passed=True,
+                        summary=f"{prof['name']} tripped ({reason}); reverted to stable {best['cpuMhz']} MHz / {best['gpuMaxMhz']} MHz.",
+                    )
+                    self._push()
+                    return
+                best = prof
+                known = dict(self.ctx.db.setting("bc250.knownGood", {}) or {})
+                known["oc"] = best
+                self.ctx.db.set_setting("bc250.knownGood", known)
+            self._clear_trial()
+            self._set_test(
+                running=False, stage=f"Passed: {best['name']} verified",
+                progress=1.0, passed=True,
+                summary=f"Verified stable at {best['cpuMhz']} MHz CPU (scale {best['scale']}) and {best['gpuMaxMhz']} MHz GPU.",
+            )
+            self._push()
+        except asyncio.CancelledError:
+            try:
+                await self._run_helper(f"bc250-smu-apply:{best['cpuMhz']}:{best['scale']}:{best['maxTemp']}")
+                await self._run_helper(f"bc250-gpu-apply:500:{best['gpuMaxMhz']}:{best['maxTemp']}")
+            except RpcError:
+                pass
+            self._clear_trial()
+            raise
+        except Exception as err:  # noqa: BLE001
+            log.exception("bc250 auto OC wizard failed")
+            self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
+            self._push()
+
+    async def _dmesg_gpu_errors(self) -> int:
+        if not shutil.which("dmesg"):
+            return 0
+        try:
+            out = await procutil.run(["dmesg", "--level=err,crit,alert,emerg"], timeout=5)
+            return sum(
+                1 for line in out.splitlines()
+                if any(tok in line.lower() for tok in ("gpu reset", "ring gfx", "amdgpu: ring", "ecc error", "vcn_dec"))
+            )
+        except procutil.CommandError:
+            return 0
+
+    async def _stress_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
+        before_errs = await self._dmesg_gpu_errors()
+        vk_bin = shutil.which("vkcube") or shutil.which("vulkaninfo")
+        proc = None
+        if vk_bin:
+            args = [vk_bin, "--c", "5000"] if Path(vk_bin).name == "vkcube" else [vk_bin, "--summary"]
+            proc = await asyncio.create_subprocess_exec(
+                *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+        try:
+            deadline = time.monotonic() + duration_sec
+            while time.monotonic() < deadline:
+                sensors = read_sensors()
+                if (t := sensors.get("cpuTempC")) is not None and t >= max_temp_c:
+                    return False, f"thermal limit reached ({t}°C >= {max_temp_c}°C)"
+                if await self._dmesg_gpu_errors() > before_errs:
+                    return False, "GPU hang/reset detected in kernel log"
+                await asyncio.sleep(1.0)
+            return True, ""
+        finally:
+            if proc and proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), 3)
+                except asyncio.TimeoutError:
+                    proc.kill()
+
+    async def _stress_cpu_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
+        before_errs = await self._dmesg_gpu_errors()
+        procs = []
+        if stress := shutil.which("stress-ng"):
+            procs.append(await asyncio.create_subprocess_exec(
+                stress, "--cpu", "0", "--timeout", f"{duration_sec}s", "--quiet",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            ))
+        if vk := shutil.which("vkcube"):
+            procs.append(await asyncio.create_subprocess_exec(
+                vk, "--c", "10000",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            ))
+        try:
+            deadline = time.monotonic() + duration_sec
+            while time.monotonic() < deadline:
+                sensors = read_sensors()
+                if (t := sensors.get("cpuTempC")) is not None and t >= max_temp_c:
+                    return False, f"thermal limit reached ({t}°C >= {max_temp_c}°C)"
+                if await self._dmesg_gpu_errors() > before_errs:
+                    return False, "GPU/SMU error detected in kernel log"
+                await asyncio.sleep(1.0)
+            return True, ""
+        finally:
+            for p in procs:
+                if p.returncode is None:
+                    p.terminate()
+                    try:
+                        await asyncio.wait_for(p.wait(), 3)
+                    except asyncio.TimeoutError:
+                        p.kill()

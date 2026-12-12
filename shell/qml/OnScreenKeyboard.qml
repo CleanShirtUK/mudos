@@ -106,6 +106,14 @@ FocusScope {
                             font.pixelSize: parent.wide ? Theme.textSmall : Theme.textLarge
                             font.weight: Font.DemiBold
                         }
+                        TapHandler {
+                            onTapped: {
+                                Ui.touchMode = true
+                                kb.row = keyRow.index
+                                kb.col = parent.index
+                                kb.press(parent.modelData)
+                            }
+                        }
                     }
                 }
             }

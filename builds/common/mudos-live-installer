@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Mudos OS Live Installer (runs on tty1 of bootable Mudos PC / BC-250 / Handheld ISOs).
+
+Installs CachyOS + Mudos onto the selected internal drive with:
+  - GPT layout: 4 GiB FAT32 /boot (ESP) + Btrfs root (@, @home, @log, @cache, @tmp)
+  - Limine bootloader + Btrfs Snapper rollback snapshots + Plymouth mudos splash
+  - Profile-specific kernel & hardware setup (pc | bc250 | handheld)
+  - Automatic detection & copy of MUDOS-SEED/mudos-seed.json (mode 0600) so first
+    boot applies Wi-Fi, theme, metadata keys, RomM, RetroAchievements, and Home Saves.
+
+Supports unattended installation for VMs/automation:
+  mudos-live-installer --target /dev/vda --yes
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+PROFILE_FILE = Path("/etc/mudos-iso-profile")
+BUNDLED_SRC = Path("/opt/mudos-src")
+MOUNT_ROOT = Path("/mnt")
+
+
+def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
+    print(f"==> {' '.join(cmd)}", flush=True)
+    return subprocess.run(cmd, check=check, text=True, input=input_text)
+
+
+def iso_profile() -> str:
+    if PROFILE_FILE.is_file():
+        val = PROFILE_FILE.read_text(encoding="utf-8").strip().lower()
+        if val in ("pc", "bc250", "handheld"):
+            return val
+    return "pc"
+
+
+def list_install_disks() -> list[dict]:
+    """List non-removable / internal target disks (plus virtual disks in VMs), excluding live boot media."""
+    r = subprocess.run(
+        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG"],
+        capture_output=True, text=True, check=True,
+    )
+    data = json.loads(r.stdout)
+    # Identify which parent disk backs /run/archiso/bootmnt so we never offer the installer USB itself.
+    boot_src = ""
+    mp = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/run/archiso/bootmnt"], capture_output=True, text=True)
+    if mp.returncode == 0:
+        boot_src = mp.stdout.strip()
+
+    disks = []
+    for dev in data.get("blockdevices") or []:
+        if dev.get("type") != "disk":
+            continue
+        path = str(dev.get("path") or "")
+        size = int(dev.get("size") or 0)
+        if not path or size < 16 * 1024**3:
+            continue
+        if boot_src and boot_src.startswith(path):
+            continue
+        tran = str(dev.get("tran") or "").lower()
+        if tran == "usb" and dev.get("rm"):
+            continue
+        disks.append({
+            "path": path,
+            "size_gb": round(size / (1024**3), 1),
+            "model": (dev.get("model") or "Disk").strip(),
+            "tran": tran or "virt",
+        })
+    return disks
+
+
+def partition_and_format(disk: str) -> tuple[str, str]:
+    """Create GPT (4 GiB ESP + Btrfs root) and return (efi_part, root_part)."""
+    run(["wipefs", "-af", disk])
+    run(["sgdisk", "--zap-all", disk])
+    run(["sgdisk", "-n", "1:0:+4G", "-t", "1:ef00", "-c", "1:MUDOS-ESP", disk])
+    run(["sgdisk", "-n", "2:0:0", "-t", "2:8300", "-c", "2:MUDOS-ROOT", disk])
+    run(["partprobe", disk], check=False)
+    run(["udevadm", "settle"], check=False)
+    time.sleep(1.5)
+
+    sep = "p" if disk[-1].isdigit() else ""
+    efi_part = f"{disk}{sep}1"
+    root_part = f"{disk}{sep}2"
+
+    run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+    run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", root_part])
+
+    MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
+    run(["mount", root_part, str(MOUNT_ROOT)])
+    for sub in ("@", "@home", "@log", "@cache", "@tmp"):
+        run(["btrfs", "subvolume", "create", str(MOUNT_ROOT / sub)])
+    run(["umount", str(MOUNT_ROOT)])
+
+    btrfs_opts = "noatime,compress=zstd:1,space_cache=v2"
+    run(["mount", "-o", f"{btrfs_opts},subvol=@", root_part, str(MOUNT_ROOT)])
+    for sub, mnt in (("@home", "home"), ("@log", "var/log"), ("@cache", "var/cache"), ("@tmp", "var/tmp")):
+        target = MOUNT_ROOT / mnt
+        target.mkdir(parents=True, exist_ok=True)
+        run(["mount", "-o", f"{btrfs_opts},subvol={sub}", root_part, str(target)])
+
+    boot_dir = MOUNT_ROOT / "boot"
+    boot_dir.mkdir(parents=True, exist_ok=True)
+    run(["mount", efi_part, str(boot_dir)])
+    return efi_part, root_part
+
+
+def read_profile_packages(profile: str) -> list[str]:
+    base = [
+        "base", "linux-firmware", "amd-ucode", "intel-ucode", "btrfs-progs", "dosfstools",
+        "snapper", "limine", "limine-mkinitcpio-hook", "limine-snapper-sync",
+        "networkmanager", "bluez", "bluez-utils", "pipewire", "pipewire-alsa", "pipewire-pulse",
+        "wireplumber", "sudo", "python", "git", "curl", "plymouth", "openssh", "ufw",
+    ]
+    pkg_file = BUNDLED_SRC / "builds" / profile / "packages.x86_64"
+    if pkg_file.is_file():
+        for line in pkg_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and line not in base:
+                base.append(line)
+    return base
+
+
+def copy_seed_if_present() -> bool:
+    dev = Path("/dev/disk/by-label/MUDOS-SEED")
+    if not dev.exists():
+        return False
+    mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
+    try:
+        r = subprocess.run(["mount", "-o", "ro", str(dev), str(mnt)], capture_output=True)
+        if r.returncode != 0:
+            return False
+        src = mnt / "mudos-seed.json"
+        if not src.is_file():
+            return False
+        dst = MOUNT_ROOT / "etc/mudos/seed.json"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        os.chmod(dst, 0o600)
+        print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
+        return True
+    finally:
+        subprocess.run(["umount", str(mnt)], check=False)
+        try:
+            mnt.rmdir()
+        except OSError:
+            pass
+
+
+def install_system(disk: str, profile: str, hostname: str) -> None:
+    print(f"\n==> Installing Mudos OS ({profile}) onto {disk} (hostname: {hostname})\n", flush=True)
+    _efi, root_part = partition_and_format(disk)
+
+    pkgs = read_profile_packages(profile)
+    run(["pacstrap", "-K", str(MOUNT_ROOT), *pkgs])
+
+    fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
+    (MOUNT_ROOT / "etc/fstab").write_text(fstab, encoding="utf-8")
+
+    # Hostname, locale, timezone, NetworkManager
+    (MOUNT_ROOT / "etc/hostname").write_text(hostname + "\n", encoding="utf-8")
+    (MOUNT_ROOT / "etc/locale.conf").write_text("LANG=en_US.UTF-8\n", encoding="utf-8")
+    locale_gen = MOUNT_ROOT / "etc/locale.gen"
+    if locale_gen.is_file():
+        txt = locale_gen.read_text(encoding="utf-8").replace("#en_US.UTF-8 UTF-8", "en_US.UTF-8 UTF-8")
+        locale_gen.write_text(txt, encoding="utf-8")
+    run(["arch-chroot", str(MOUNT_ROOT), "locale-gen"])
+    run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "sshd"])
+
+    # Configure Limine + kernel cmdline
+    uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", root_part], text=True).strip()
+    limine_default = MOUNT_ROOT / "etc/default/limine"
+    limine_default.parent.mkdir(parents=True, exist_ok=True)
+    cmdline = f"quiet nowatchdog splash rw rootflags=subvol=/@ root=UUID={uuid}"
+    if profile == "bc250":
+        cmdline += (
+            " systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4"
+            " loglevel=0 ttm.pages_limit=3670016"
+            " amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"
+        )
+    limine_default.write_text(
+        f'ESP_PATH="/boot"\n'
+        f'KERNEL_CMDLINE[default]="{cmdline}"\n'
+        f'BOOT_ORDER="*, *lts, *fallback, Snapshots"\n',
+        encoding="utf-8",
+    )
+    run(["arch-chroot", str(MOUNT_ROOT), "limine-install"], check=False)
+
+    # Copy bundled Mudos sources into installed system and run unified install.sh --profile <profile>
+    target_src = MOUNT_ROOT / "opt/mudos"
+    if BUNDLED_SRC.is_dir():
+        if target_src.exists():
+            shutil.rmtree(target_src)
+        shutil.copytree(BUNDLED_SRC, target_src)
+        run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/install.sh", "--profile", profile])
+
+    # Copy MUDOS-SEED from installer USB if present
+    copy_seed_if_present()
+
+    # Final bootloader sync
+    run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
+    run(["sync"])
+    print("\n==> Mudos OS installation complete! You can remove the USB drive and reboot.\n", flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="mudos-live-installer")
+    parser.add_argument("--target", help="Target block device (e.g. /dev/nvme0n1 or /dev/vda)")
+    parser.add_argument("--profile", choices=("pc", "bc250", "handheld"), default=iso_profile())
+    parser.add_argument("--hostname", default="")
+    parser.add_argument("--yes", action="store_true", help="Skip interactive confirmation (unattended install)")
+    args = parser.parse_args(argv)
+
+    profile = args.profile
+    hostname = args.hostname or f"mudos-{profile}"
+    disks = list_install_disks()
+
+    target = args.target
+    if not target:
+        print(f"=== Mudos OS Installer ({profile.upper()} Build) ===")
+        if not disks:
+            print("No suitable internal disk (>= 16 GiB) found.", file=sys.stderr)
+            return 1
+        for i, d in enumerate(disks, 1):
+            print(f"  [{i}] {d['path']}  ({d['size_gb']} GiB · {d['tran']} · {d['model']})")
+        choice = input("\nSelect disk number to erase and install Mudos OS (or 'q' to quit): ").strip()
+        if choice.lower() == "q" or not choice.isdigit() or not (1 <= int(choice) <= len(disks)):
+            print("Cancelled.")
+            return 0
+        target = disks[int(choice) - 1]["path"]
+
+    if not args.yes:
+        ans = input(f"\nALL DATA on {target} will be erased and replaced with Mudos OS ({profile}). Type YES to continue: ").strip()
+        if ans != "YES":
+            print("Cancelled.")
+            return 0
+
+    install_system(target, profile, hostname)
+    if not args.yes:
+        input("Press Enter to reboot…")
+        run(["systemctl", "reboot"], check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

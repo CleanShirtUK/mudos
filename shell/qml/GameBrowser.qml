@@ -200,6 +200,12 @@ FocusScope {
                     font.pixelSize: Theme.textSmall
                     font.weight: Font.DemiBold
                 }
+                TapHandler {
+                    onTapped: {
+                        Ui.touchMode = true
+                        browser.chip = browser.chips.indexOf(modelData)
+                    }
+                }
             }
         }
         Rectangle {   // the fade: opaque in the middle, clear at an end with more chips past it
@@ -301,6 +307,7 @@ FocusScope {
         delegate: Item {
             id: cell
             required property var game
+            required property int index
             width: grid.cellWidth
             height: grid.cellHeight
             GameCard {
@@ -310,6 +317,12 @@ FocusScope {
                 progress: job ? job.progress : -2
                 // The view's attached properties live on the delegate's root.
                 selected: cell.GridView.isCurrentItem && grid.activeFocus
+                onActivated: {
+                    grid.currentIndex = cell.index
+                    grid.forceActiveFocus()
+                    if (!cell.game || !cell.game.id) return
+                    browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: cell.game.id })
+                }
             }
         }
         Keys.onPressed: (event) => {

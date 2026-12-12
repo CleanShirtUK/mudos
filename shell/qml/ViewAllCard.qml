@@ -88,4 +88,10 @@ Item {
         anchors.fill: parent
         visible: card.selected
     }
+    TapHandler {
+        onTapped: {
+            Ui.touchMode = true
+            card.activated()
+        }
+    }
 }

@@ -16,6 +16,8 @@ FocusScope {
     property var bt: ({ available: false, powered: false, discovering: false, devices: [] })
     property var streaming: ({ installed: false, enabled: false })
     property var frameGen: null
+    property var handheld: ({ supported: false, battery: { present: false }, brightness: { available: false, percent: 100 }, tdp: { available: false, watts: 15, minW: 3, maxW: 15 }, display: { refreshHz: 60, optionsHz: [40, 45, 50, 60] } })
+    property var bc250: null
     property bool busy: false
     property string statusNote: ""
     // Inline Wi-Fi password entry
@@ -36,7 +38,46 @@ FocusScope {
         Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e && r) root.streaming = r })
         Backend.call("framegen.status", {}, (r, e) => { root.frameGen = !e && r && r.running && r.running.active ? r : null })
+        Backend.call("handheld.status", {}, (r, e) => {
+            if (!e && r) { root.handheld = r; Ui.handheldStatus = r }
+        })
+        if (Ui.hardwareProfile === "bc250")
+            Backend.call("bc250.status", {}, (r, e) => { if (!e && r) root.bc250 = r })
         if (root.shell && root.shell.loadPerfOverlay) root.shell.loadPerfOverlay()
+    }
+    function stepBrightness(delta) {
+        if (!handheld.brightness || !handheld.brightness.available) return
+        const next = Math.max(5, Math.min(100, (handheld.brightness.percent || 100) + delta))
+        Backend.call("handheld.setBrightness", { percent: next }, (r, e) => {
+            if (e) root.shell.toast(e, "bad")
+            else if (r) { root.handheld = r; Ui.handheldStatus = r }
+        })
+    }
+    function stepTdp(delta) {
+        const t = handheld.tdp || {}
+        const next = Math.max(t.minW || 3, Math.min(t.maxW || 15, (t.watts || 15) + delta))
+        Backend.call("handheld.setTdp", { watts: next }, (r, e) => {
+            if (e) root.shell.toast(e, "bad")
+            else if (r) { root.handheld = r; Ui.handheldStatus = r }
+        })
+    }
+    function cycleRefresh() {
+        const opts = (handheld.display && handheld.display.optionsHz) || [40, 45, 50, 60]
+        const cur = (handheld.display && handheld.display.refreshHz) || 60
+        const nxt = opts[(opts.indexOf(cur) + 1) % opts.length]
+        Backend.call("handheld.setRefreshRate", { hz: nxt }, (r, e) => {
+            if (e) root.shell.toast(e, "bad")
+            else if (r) { root.handheld = r; Ui.handheldStatus = r; root.shell.toast("Refresh target: " + nxt + " Hz", "info") }
+        })
+    }
+    function cycleBc250Fan() {
+        const order = ["quiet", "balanced", "performance"]
+        const cur = (bc250 && bc250.fan && bc250.fan.preset) || "balanced"
+        const nxt = order[(order.indexOf(cur) + 1) % order.length]
+        Backend.call("bc250.setFanPreset", { preset: nxt }, (r, e) => {
+            if (e) root.shell.toast(e, "bad")
+            else if (r) { root.bc250 = r; root.shell.toast("BC-250 fan: " + nxt, "good") }
+        })
     }
     function stepVolume(delta) {
         if (!audio.available) return
@@ -93,6 +134,33 @@ FocusScope {
         (audio.sinks || []).length > 1
             ? { text: "Audio output", subtitle: audio.defaultSink || "Default",
                 action: () => root.cycleSink() } : null,
+        (handheld.supported && handheld.brightness && handheld.brightness.available)
+            ? { text: "Brightness: " + handheld.brightness.percent + "%",
+                subtitle: "Left/Right adjusts · A steps +15%",
+                step: (d) => root.stepBrightness(d * 10),
+                action: () => root.stepBrightness(handheld.brightness.percent >= 95 ? -75 : 15) } : null,
+        handheld.supported
+            ? { text: "TDP Power Limit: " + ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
+                subtitle: "Left/Right adjusts (" + ((handheld.tdp && handheld.tdp.minW) || 3) + "–" + ((handheld.tdp && handheld.tdp.maxW) || 15) + " W)",
+                step: (d) => root.stepTdp(d),
+                action: () => root.stepTdp(1) } : null,
+        handheld.supported
+            ? { text: "Refresh Rate: " + ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
+                subtitle: "A cycles panel refresh rate",
+                action: () => root.cycleRefresh() } : null,
+        (handheld.battery && handheld.battery.present)
+            ? { text: "Battery: " + handheld.battery.percent + "% (" + handheld.battery.status + ")",
+                subtitle: (handheld.battery.watts > 0 ? handheld.battery.watts.toFixed(1) + " W" : "")
+                          + (handheld.battery.minutesRemaining > 0
+                             ? " · ~" + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
+                             : ""),
+                enabled: false } : null,
+        bc250
+            ? { text: "BC-250 Fan: " + ((bc250.fan && bc250.fan.preset) || "balanced").toUpperCase(),
+                subtitle: (bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + "°C" : "")
+                          + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "")
+                          + " · A cycles Quiet / Balanced / Performance",
+                action: () => root.cycleBc250Fan() } : null,
         { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
           subtitle: "Left/Right or A changes detail level live",
           step: (d) => {

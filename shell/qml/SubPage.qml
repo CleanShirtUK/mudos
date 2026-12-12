@@ -67,4 +67,30 @@ FocusScope {
         height: Math.min(page.area.height, Math.max(implicitHeight, page.asideMinHeight))
         detail: page.aside || {}
     }
+    // Touch-accessible Back pill (shown on handhelds or once touch input is used).
+    Rectangle {
+        visible: Ui.touchMode && !page.bare
+        z: 50
+        x: Theme.margin
+        y: 36
+        width: backRow.implicitWidth + 32
+        height: 48
+        radius: Theme.pill(48)
+        color: Theme.fade(Theme.surfaceHigh, 0.88)
+        border.color: Theme.glassRim
+        border.width: 1
+        Row {
+            id: backRow
+            anchors.centerIn: parent
+            spacing: 8
+            Text { text: "←"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textBody; font.bold: true }
+            Text { text: "Back"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textSmall; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+        }
+        TapHandler {
+            onTapped: {
+                if (page.onBack && page.onBack()) return
+                if (page.shell) page.shell.pop()
+            }
+        }
+    }
 }

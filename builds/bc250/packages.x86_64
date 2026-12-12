@@ -1,0 +1,22 @@
+# ASRock BC-250 Build packages (layered on top of Standard PC / common)
+linux-cachyos-bc250
+linux-cachyos-bc250-headers
+linux-cachyos-lts
+mesa
+lib32-mesa
+vulkan-radeon
+lib32-vulkan-radeon
+vulkan-mesa-layers
+lib32-vulkan-mesa-layers
+vulkan-icd-loader
+lib32-vulkan-icd-loader
+vulkan-tools
+mesa-utils
+lm_sensors
+stress-ng
+umr
+ananicy-cpp
+bc250-cu-live-manager
+cyan-skillfish-governor-smu
+bc250-fancurve
+bc250memcfg

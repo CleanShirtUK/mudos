@@ -49,5 +49,12 @@ export MUDOS_RECOVERY
 # Plymouth takes that only from root: mudos-helper does it (polkit allows it).
 systemctl start mudos-helper@splash.service 2>/dev/null || true
 
+# Load profile-specific Gamescope flags (e.g. Steam Deck resolution, orientation, touch gestures)
+MUDOS_GAMESCOPE_EXTRA_ARGS=""
+if [ -r /etc/mudos/gamescope.env ]; then
+    # shellcheck disable=SC1091
+    . /etc/mudos/gamescope.env
+fi
+
 # shellcheck disable=SC2086
-exec gamescope -e --backend drm --xwayland-count 1 $prefer -- /usr/bin/mudos-shell
+exec gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell

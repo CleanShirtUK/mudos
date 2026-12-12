@@ -328,10 +328,28 @@ Window {
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
                 Backend.call("system.info", {}, (r, err) => {
-                    if (!err && r && r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
+                    if (!err && r) {
+                        if (r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
+                        if (r.profile) {
+                            Ui.hardwareProfile = r.profile
+                            if (r.profile === "handheld") Ui.touchMode = true
+                        }
+                        home.loadHandheldStatus()
+                    }
                 })
             }
         }
+    }
+    function loadHandheldStatus() {
+        Backend.call("handheld.status", {}, (r, err) => {
+            if (!err && r) Ui.handheldStatus = r
+        })
+    }
+    Timer {
+        interval: 30000
+        running: Backend.connected && (Ui.hardwareProfile === "handheld" || (Ui.handheldStatus && Ui.handheldStatus.battery && Ui.handheldStatus.battery.present))
+        repeat: true
+        onTriggered: home.loadHandheldStatus()
     }
 
     property var homePage: null

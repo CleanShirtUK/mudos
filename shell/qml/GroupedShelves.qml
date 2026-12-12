@@ -154,10 +154,21 @@ FocusScope {
                         title: "View All"
                         count: games.count
                         selected: slot.isSel
+                        onActivated: {
+                            rows.currentIndex = shelf.index
+                            row.currentIndex = 0
+                            shelf.openAll()
+                        }
                     }
                     GameCard {
                         anchors.fill: parent
                         visible: !slot.isViewAll
+                        onActivated: {
+                            rows.currentIndex = shelf.index
+                            row.currentIndex = slot.index
+                            if (slot.itemGame && slot.itemGame.id)
+                                view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: slot.itemGame.id })
+                        }
                         game: slot.itemGame
                         readonly property var job: slot.itemGame && slot.itemGame.id ? view.shell.jobFor(slot.itemGame.id) : null
                         progress: job ? job.progress : -2

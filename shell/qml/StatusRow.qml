@@ -23,6 +23,27 @@ Row {
         font.pixelSize: Theme.textBody
         font.weight: Font.DemiBold
     }
+    Row {
+        readonly property var bat: (Ui.handheldStatus && Ui.handheldStatus.battery) || ({ present: false })
+        visible: !!bat.present && bat.percent >= 0
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 6
+        Text {
+            text: parent.bat.charging ? "⚡" : "🔋"
+            font.pixelSize: Theme.textSmall
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+            text: parent.bat.percent + "%"
+                  + (parent.bat.watts > 0 ? " · " + parent.bat.watts.toFixed(0) + "W" : "")
+            color: !parent.bat.charging && parent.bat.percent <= 15 ? Theme.bad
+                 : parent.bat.charging ? Theme.good : Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
+            anchors.verticalCenter: parent.verticalCenter
+        }
+    }
     Repeater {
         model: Gamepad.controllers
         Row {

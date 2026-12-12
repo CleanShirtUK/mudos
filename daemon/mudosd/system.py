@@ -63,7 +63,7 @@ class System:
         return {"hostname": socket.gethostname(), "address": _address(), "os": _os_name(),
                 "kernel": platform.release(), "cpu": _cpu(), "gpu": _gpu(),
                 "memory": _meminfo("MemTotal"), "uptime": _uptime(),
-                "canSuspend": _can_suspend()}
+                "canSuspend": _can_suspend(), "profile": self.ctx.profile}
 
     # ---- audio (PipeWire / WirePlumber via wpctl) --------------------------
     async def rpc_audio_status(self) -> dict:

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Build bootable CachyOS-based Mudos OS installer ISO images for any profile:
+#
+#   sudo ./builds/build-iso.sh pc        [--version v0.1.0] [--out ./dist]
+#   sudo ./builds/build-iso.sh bc250     [--version v0.1.0] [--out ./dist]
+#   sudo ./builds/build-iso.sh handheld  [--version v0.1.0] [--out ./dist]
+#
+# Use --prepare-only to assemble and validate the archiso profile directory
+# without invoking mkarchiso (useful for CI/local dry runs without root).
+set -euo pipefail
+
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+PROFILE=""
+VERSION="v$(date -u +%Y.%m.%d)"
+OUT_DIR="$SRC/dist"
+WORK_DIR=""
+PREPARE_ONLY=0
+
+usage() {
+    cat <<EOF
+Usage: $0 <pc|bc250|handheld> [--version vX.Y.Z] [--out DIR] [--work DIR] [--prepare-only]
+EOF
+    exit 2
+}
+
+[[ $# -ge 1 ]] || usage
+PROFILE=$1
+shift
+case "$PROFILE" in
+    pc|bc250|handheld) ;;
+    *) echo "error: invalid profile '$PROFILE' (expected pc, bc250, or handheld)" >&2; usage ;;
+esac
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --version) VERSION=${2:?}; shift 2 ;;
+        --out) OUT_DIR=${2:?}; shift 2 ;;
+        --work) WORK_DIR=${2:?}; shift 2 ;;
+        --prepare-only) PREPARE_ONLY=1; shift ;;
+        -h|--help) usage ;;
+        *) echo "unknown option: $1" >&2; usage ;;
+    esac
+done
+
+log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+
+PROFILE_SRC="$SRC/builds/$PROFILE"
+[[ -d "$PROFILE_SRC" ]] || { echo "error: missing profile directory $PROFILE_SRC" >&2; exit 1; }
+
+if [[ -z "$WORK_DIR" ]]; then
+    WORK_DIR=$(mktemp -d -t "mudos-iso-${PROFILE}-XXXXXX")
+fi
+STAGED="$WORK_DIR/profile"
+BUILD_WORK="$WORK_DIR/work"
+mkdir -p "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants" \
+         "$STAGED/airootfs/usr/local/bin" \
+         "$STAGED/airootfs/usr/lib/mudos" \
+         "$STAGED/airootfs/opt/mudos-src" \
+         "$STAGED/efiboot/loader/entries" \
+         "$STAGED/syslinux" \
+         "$OUT_DIR"
+
+log "assembling archiso profile for Mudos '$PROFILE' ($VERSION) in $STAGED"
+
+# 1. profiledef.sh (expanded for target profile/version)
+LABEL_UP=$(echo "$PROFILE" | tr '[:lower:]' '[:upper:]')
+sed -e "s/@PROFILE@/$PROFILE/g" \
+    -e "s/@LABEL@/$LABEL_UP/g" \
+    -e "s/@VERSION@/$VERSION/g" \
+    "$SRC/builds/common/profiledef.sh" > "$STAGED/profiledef.sh"
+
+# 2. pacman.conf (base CachyOS repos + optional profile repo snippet)
+cp "$SRC/builds/common/pacman.conf" "$STAGED/pacman.conf"
+if [[ -f "$PROFILE_SRC/pacman.extra.conf" ]]; then
+    printf '\n' >> "$STAGED/pacman.conf"
+    cat "$PROFILE_SRC/pacman.extra.conf" >> "$STAGED/pacman.conf"
+fi
+
+# 3. Merged package list (common live packages + profile packages)
+{
+    cat "$SRC/builds/common/packages.x86_64"
+    printf '\n# --- Profile: %s ---\n' "$PROFILE"
+    if [[ -f "$PROFILE_SRC/packages.x86_64" ]]; then
+        cat "$PROFILE_SRC/packages.x86_64"
+    fi
+} | awk '!/^[[:space:]]*#/ && NF && !seen[$0]++' > "$STAGED/packages.x86_64"
+
+# 4. Bootloader configs (UEFI systemd-boot + BIOS syslinux)
+KERNEL_NAME="vmlinuz-linux-cachyos"
+INITRD_NAME="initramfs-linux-cachyos.img"
+EXTRA_CMDLINE=""
+case "$PROFILE" in
+    bc250)
+        KERNEL_NAME="vmlinuz-linux-cachyos-bc250"
+        INITRD_NAME="initramfs-linux-cachyos-bc250.img"
+        EXTRA_CMDLINE="ttm.pages_limit=3670016 amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"
+        ;;
+    handheld)
+        KERNEL_NAME="vmlinuz-linux-cachyos-deckify"
+        INITRD_NAME="initramfs-linux-cachyos-deckify.img"
+        EXTRA_CMDLINE="fbcon=rotate:1"
+        ;;
+esac
+
+cat > "$STAGED/efiboot/loader/loader.conf" <<'EOF'
+timeout 5
+default 01-mudos.conf
+EOF
+
+cat > "$STAGED/efiboot/loader/entries/01-mudos.conf" <<EOF
+title   Install Mudos OS (${PROFILE} ${VERSION})
+linux   /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
+initrd  /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
+options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G ${EXTRA_CMDLINE}
+EOF
+
+cat > "$STAGED/syslinux/syslinux.cfg" <<EOF
+DEFAULT mudos
+TIMEOUT 50
+PROMPT 0
+
+LABEL mudos
+    MENU LABEL Install Mudos OS (${PROFILE} ${VERSION})
+    LINUX /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
+    INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
+    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G ${EXTRA_CMDLINE}
+EOF
+
+# 5. Live airootfs: installer, seed applier, profile marker, and clean Mudos source bundle
+printf '%s\n' "$PROFILE" > "$STAGED/airootfs/etc/mudos-iso-profile"
+install -Dm755 "$SRC/builds/common/mudos-live-installer" "$STAGED/airootfs/usr/local/bin/mudos-live-installer"
+install -Dm644 "$SRC/builds/common/mudos-live-installer.service" \
+    "$STAGED/airootfs/etc/systemd/system/mudos-live-installer.service"
+ln -sf /etc/systemd/system/mudos-live-installer.service \
+    "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/mudos-live-installer.service"
+install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$STAGED/airootfs/usr/lib/mudos/mudos-seed-apply"
+install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" \
+    "$STAGED/airootfs/etc/systemd/system/mudos-seed-apply.service"
+
+# Copy clean source tree into airootfs/opt/mudos-src (excluding build dirs, .git, caches)
+rsync -a \
+    --exclude='.git' \
+    --exclude='shell/build' \
+    --exclude='dist' \
+    --exclude='__pycache__' \
+    --exclude='*.pyc' \
+    "$SRC/" "$STAGED/airootfs/opt/mudos-src/"
+
+if [[ $PREPARE_ONLY -eq 1 ]]; then
+    log "prepare-only complete: $STAGED"
+    exit 0
+fi
+
+[[ $EUID -eq 0 ]] || { echo "error: run with sudo to invoke mkarchiso (or use --prepare-only)" >&2; exit 1; }
+command -v mkarchiso >/dev/null 2>&1 || {
+    echo "error: mkarchiso not found — install with: sudo pacman -S archiso" >&2
+    exit 1
+}
+
+log "running mkarchiso for mudos-${PROFILE}-${VERSION}.iso"
+mkarchiso -v -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
+
+# Normalize output filename & emit SHA-256 checksum sidecar (matching USB Creator releases.py)
+BUILT=$(find "$OUT_DIR" -maxdepth 1 -name "mudos-${PROFILE}-*.iso" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
+TARGET="$OUT_DIR/mudos-${PROFILE}-${VERSION}.iso"
+if [[ -n "$BUILT" && "$BUILT" != "$TARGET" ]]; then
+    mv -f "$BUILT" "$TARGET"
+fi
+if [[ -f "$TARGET" ]]; then
+    (cd "$OUT_DIR" && sha256sum "$(basename "$TARGET")" > "$(basename "$TARGET").sha256")
+    log "built ISO: $TARGET"
+    log "checksum:  ${TARGET}.sha256"
+fi

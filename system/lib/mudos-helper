@@ -71,6 +71,98 @@ trial-ok)
     bootctl set-default ""              # limine.conf's default_entry again
     rm -f "$TRIAL"
     ;;
+# ---- ASRock BC-250 allow-listed hardware tuning actions ----------------------
+bc250-cu-apply:*)
+    mask=${action#bc250-cu-apply:}
+    [[ "$mask" =~ ^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$ ]] || { echo "invalid WGP mask" >&2; exit 2; }
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=%s\n' "$mask" > /etc/bc250-cu-live-manager.conf
+    systemctl restart bc250-cu-live-manager.service 2>/dev/null || true
+    ;;
+bc250-smu-apply:*)
+    spec=${action#bc250-smu-apply:}
+    IFS=: read -r freq scale temp <<< "$spec"
+    [[ "$freq" =~ ^[0-9]+$ && "$scale" =~ ^-?[0-9]+$ && "$temp" =~ ^[0-9]+$ ]] || { echo "invalid SMU params" >&2; exit 2; }
+    (( freq >= 2000 && freq <= 3800 && scale >= -35 && scale <= 0 && temp >= 65 && temp <= 90 )) || { echo "SMU params out of range" >&2; exit 2; }
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nFREQ_MHZ=%s\nSCALE=%s\nMAX_TEMP=%s\n' "$freq" "$scale" "$temp" > /etc/bc250-smu-oc.conf
+    systemctl restart bc250-smu-oc.service 2>/dev/null || true
+    ;;
+bc250-gpu-apply:*)
+    spec=${action#bc250-gpu-apply:}
+    IFS=: read -r lo hi tc <<< "$spec"
+    [[ "$lo" =~ ^[0-9]+$ && "$hi" =~ ^[0-9]+$ && "$tc" =~ ^[0-9]+$ ]] || { echo "invalid GPU params" >&2; exit 2; }
+    (( lo >= 300 && lo <= 1200 && hi >= 1000 && hi <= 2200 && lo < hi && tc >= 70 && tc <= 90 )) || { echo "GPU params out of range" >&2; exit 2; }
+    conf=/etc/cyan-skillfish-governor-smu/config.toml
+    if [[ -f "$conf" ]]; then
+        sed -i -E "s|^min_frequency[[:space:]]*=.*|min_frequency = $lo|; s|^max_frequency[[:space:]]*=.*|max_frequency = $hi|; s|^throttle_temp[[:space:]]*=.*|throttle_temp = $tc|" "$conf"
+        systemctl restart cyan-skillfish-governor-smu.service 2>/dev/null || true
+    fi
+    ;;
+bc250-fan-apply:*)
+    preset=${action#bc250-fan-apply:}
+    case "$preset" in
+        quiet)       curve="45:65,58:85,68:120,76:165,83:225,88:255" ;;
+        balanced)    curve="45:75,55:100,65:135,75:185,82:235,88:255" ;;
+        performance) curve="40:105,50:140,60:180,70:220,78:245,85:255" ;;
+        *) echo "invalid fan preset: $preset" >&2; exit 2 ;;
+    esac
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nPRESET=%s\nCURVE=%s\nHYSTERESIS_SEC=15\nEMERGENCY_TEMP=88\n' "$preset" "$curve" > /etc/bc250-fancurve.conf
+    systemctl restart bc250-fancurve.service 2>/dev/null || true
+    ;;
+bc250-mem-apply:*)
+    gb=${action#bc250-mem-apply:}
+    [[ "$gb" =~ ^(4|8|12|14)$ ]] || { echo "invalid GTT size: $gb" >&2; exit 2; }
+    pages=$(( gb * 262144 ))
+    if command -v bc250memcfg >/dev/null 2>&1; then
+        bc250memcfg --gtt "$gb" 2>/dev/null || true
+    fi
+    if [[ -f /etc/default/limine ]]; then
+        if grep -q 'ttm\.pages_limit=' /etc/default/limine; then
+            sed -i -E "s|ttm\.pages_limit=[0-9]+|ttm.pages_limit=$pages|g" /etc/default/limine
+        else
+            sed -i -E "s|^(KERNEL_CMDLINE\[default\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
+        fi
+        command -v limine-update >/dev/null 2>&1 && limine-update || true
+    fi
+    ;;
+bc250-safe-defaults)
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=0x0f,0x0f,0x0f,0x0f\n' > /etc/bc250-cu-live-manager.conf
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nFREQ_MHZ=3000\nSCALE=-10\nMAX_TEMP=80\n' > /etc/bc250-smu-oc.conf
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nPRESET=balanced\nCURVE=45:75,55:100,65:135,75:185,82:235,88:255\nHYSTERESIS_SEC=15\nEMERGENCY_TEMP=88\n' > /etc/bc250-fancurve.conf
+    conf=/etc/cyan-skillfish-governor-smu/config.toml
+    [[ -f "$conf" ]] && sed -i -E 's|^max_frequency[[:space:]]*=.*|max_frequency = 1500|' "$conf"
+    for svc in bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service; do
+        systemctl restart "$svc" 2>/dev/null || true
+    done
+    ;;
+# ---- Handheld / Steam Deck allow-listed hardware actions ---------------------
+handheld-brightness:*)
+    pct=${action#handheld-brightness:}
+    [[ "$pct" =~ ^[0-9]+$ ]] && (( pct >= 5 && pct <= 100 )) || { echo "invalid brightness: $pct" >&2; exit 2; }
+    for dev in /sys/class/backlight/*; do
+        [[ -r "$dev/max_brightness" && -w "$dev/brightness" ]] || continue
+        mx=$(cat "$dev/max_brightness")
+        val=$(( (mx * pct + 50) / 100 ))
+        (( val < 1 )) && val=1
+        printf '%d\n' "$val" > "$dev/brightness"
+        break
+    done
+    ;;
+handheld-tdp:*)
+    watts=${action#handheld-tdp:}
+    [[ "$watts" =~ ^[0-9]+$ ]] && (( watts >= 3 && watts <= 30 )) || { echo "invalid TDP: $watts" >&2; exit 2; }
+    uw=$(( watts * 1000000 ))
+    mw=$(( watts * 1000 ))
+    applied=0
+    for hw in /sys/class/hwmon/hwmon*; do
+        if [[ "$(cat "$hw/name" 2>/dev/null || true)" == "amdgpu" && -w "$hw/power1_cap" ]]; then
+            printf '%d\n' "$uw" > "$hw/power1_cap" && applied=1
+            break
+        fi
+    done
+    if [[ $applied -eq 0 ]] && command -v ryzenadj >/dev/null 2>&1; then
+        ryzenadj --stapm-limit="$mw" --fast-limit="$mw" --slow-limit="$mw" >/dev/null
+    fi
+    ;;
 *)
     echo "unknown action: $action" >&2
     exit 2

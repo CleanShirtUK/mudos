@@ -16,7 +16,8 @@ ListView {
     }
     Component.onCompleted: model = items
     implicitHeight: contentHeight
-    interactive: false
+    interactive: true
+    boundsBehavior: Flickable.StopAtBounds
     spacing: 6
     currentIndex: 0
     keyNavigationEnabled: true
@@ -81,6 +82,14 @@ ListView {
             color: row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
+        }
+        TapHandler {
+            onTapped: {
+                Ui.touchMode = true
+                list.currentIndex = row.index
+                list.forceActiveFocus()
+                if (row.modelData.enabled !== false && row.modelData.action) row.modelData.action()
+            }
         }
     }
 }

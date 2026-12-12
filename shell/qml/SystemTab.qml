@@ -17,6 +17,7 @@ FocusScope {
     property var streaming: ({})
     property var homeSaves: ({})
     property var perfOverlay: ({ level: 0, installed: false })
+    property var bc250: ({ sensors: {}, cu: { activeCus: 24 }, fan: { preset: "balanced" } })
 
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
@@ -27,6 +28,8 @@ FocusScope {
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
         Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r })
+        if (Ui.hardwareProfile === "bc250")
+            Backend.call("bc250.status", {}, (r, e) => { if (!e && r) tab.bc250 = r })
     }
     onActiveFocusChanged: if (activeFocus) refresh()
 
@@ -115,6 +118,19 @@ FocusScope {
                    facts: [{ label: "Home server", value: homeSaves.on ? homeSaves.user + "@" + homeSaves.host
                                                         : homeSaves.host ? "Off" : "Not set up",
                              tone: homeSaves.on ? "good" : "" }] } },
+        Ui.hardwareProfile === "bc250"
+            ? { text: "BC-250 Hardware", icon: "sparkle",
+                detail: (bc250.cu ? bc250.cu.activeCus + " CUs" : "")
+                        + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + bc250.sensors.cpuTempC + "°C" : ""),
+                action: () => tab.open("Bc250TuningPage.qml"),
+                panel: { title: "BC-250 Hardware",
+                         about: "Automated GPU CU unlock & Vulkan stress test, CPU/GPU SMU overclocking, adaptive nct6686 fan curves, and unified VRAM/GTT memory split.",
+                         facts: [
+                             { label: "Active GPU CUs", value: (bc250.cu ? bc250.cu.activeCus : 24) + " / 40" },
+                             { label: "CPU Temp", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
+                             { label: "Fan", value: (bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
+                                                    + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
+                         ] } } : null,
         { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: "Power", about: tab.shell && tab.shell.canSuspend ? "Sleep, restart or turn off the console."
@@ -125,10 +141,11 @@ FocusScope {
           panel: { title: "About this console",
                    facts: [
                        { label: "Software", value: "Mudos " + Qt.application.version },
+                       { label: "Profile", value: Ui.hardwareProfile.toUpperCase() },
                        { label: "Console service", value: Backend.connected ? "Running" : "Not running",
                          tone: Backend.connected ? "good" : "bad" },
                    ] } },
-    ]
+    ].filter(x => x)
 
     Text {
         visible: tab.showTitle

@@ -12,6 +12,7 @@ Item {
     readonly property var best: offers.find(o => o.store === game.best) || offers[0] || {}
     readonly property bool owned: (game.owned || []).length > 0
     readonly property var port: game.port || null
+    signal activated()
 
     width: 240
     height: 360
@@ -158,5 +159,11 @@ Item {
     FocusRing {
         anchors.fill: parent
         visible: card.selected
+    }
+    TapHandler {
+        onTapped: {
+            Ui.touchMode = true
+            card.activated()
+        }
     }
 }

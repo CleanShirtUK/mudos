@@ -158,6 +158,11 @@ FocusScope {
                     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                     game: modelData
                     selected: shelf.activeFocus && ListView.isCurrentItem
+                    onActivated: {
+                        shelves.currentIndex = shelf.index
+                        row.currentIndex = index
+                        view.openItem(modelData)
+                    }
                 }
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a)) { view.open(shelf.focusItem); event.accepted = true }
