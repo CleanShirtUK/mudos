@@ -53,6 +53,8 @@ fi
 STAGED="$WORK_DIR/profile"
 BUILD_WORK="$WORK_DIR/work"
 mkdir -p "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants" \
+         "$STAGED/airootfs/etc/mkinitcpio.conf.d" \
+         "$STAGED/airootfs/etc/pacman.d" \
          "$STAGED/airootfs/usr/local/bin" \
          "$STAGED/airootfs/usr/lib/mudos" \
          "$STAGED/airootfs/opt/mudos-src" \
@@ -62,8 +64,12 @@ mkdir -p "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants" \
 
 log "assembling archiso profile for Mudos '$PROFILE' ($VERSION) in $STAGED"
 
-# 1. profiledef.sh (expanded for target profile/version)
-LABEL_UP=$(echo "$PROFILE" | tr '[:lower:]' '[:upper:]')
+# 1. profiledef.sh (expanded for target profile/version; keep ISO label <= 11 chars)
+case "$PROFILE" in
+    pc)       LABEL_UP="PC" ;;
+    bc250)    LABEL_UP="BC250" ;;
+    handheld) LABEL_UP="DECK" ;;
+esac
 sed -e "s/@PROFILE@/$PROFILE/g" \
     -e "s/@LABEL@/$LABEL_UP/g" \
     -e "s/@VERSION@/$VERSION/g" \
@@ -125,6 +131,26 @@ LABEL mudos
     INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
     APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G ${EXTRA_CMDLINE}
 EOF
+
+# Required live-ISO initramfs hooks (so the live kernel can mount the squashfs root)
+cat > "$STAGED/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'EOF'
+HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
+COMPRESSION="zstd"
+EOF
+
+# Seed base live root account & CachyOS pacman config inside airootfs so pacstrap works out of the box
+if [[ -f /usr/share/archiso/configs/releng/airootfs/etc/passwd ]]; then
+    cp /usr/share/archiso/configs/releng/airootfs/etc/passwd "$STAGED/airootfs/etc/passwd"
+    cp /usr/share/archiso/configs/releng/airootfs/etc/shadow "$STAGED/airootfs/etc/shadow"
+fi
+cp "$STAGED/pacman.conf" "$STAGED/airootfs/etc/pacman.conf"
+for ml in /etc/pacman.d/cachyos*mirrorlist; do
+    [[ -f "$ml" ]] && cp "$ml" "$STAGED/airootfs/etc/pacman.d/"
+done
+
+# Enable NetworkManager in live installer ISO
+ln -sf /usr/lib/systemd/system/NetworkManager.service \
+    "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 
 # 5. Live airootfs: installer, seed applier, profile marker, and clean Mudos source bundle
 printf '%s\n' "$PROFILE" > "$STAGED/airootfs/etc/mudos-iso-profile"

@@ -1,5 +1,7 @@
 # Shared packages for the Mudos OS live installer ISO (all profiles)
 base
+cachyos-keyring
+cachyos-mirrorlist
 mkinitcpio
 mkinitcpio-archiso
 syslinux
