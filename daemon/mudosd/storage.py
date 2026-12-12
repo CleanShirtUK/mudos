@@ -125,6 +125,7 @@ class StorageManager:
         self._watch_task: asyncio.Task | None = None
         self._drives_cache: list[dict[str, Any]] = []
         self._last_ids: tuple[tuple[str, bool, str], ...] = ()
+        self._ejected_ids: set[str] = set()
 
     # ---- settings ----------------------------------------------------------
     def _cfg(self) -> dict[str, Any]:
@@ -473,11 +474,15 @@ class StorageManager:
         if self.ctx.mode != "console":
             return
         known = self._cfg()["knownDrives"]
+        present_ids = {d["id"] for d in self.drives()}
+        self._ejected_ids &= present_ids
         for d in self.drives():
+            if d["id"] in self._ejected_ids:
+                continue
             if d.get("needsMount") and d.get("partName"):
                 if d["id"] in known or d["name"].upper().startswith("MUDOS"):
                     try:
-                        await self._run_helper(f"storage-mount:{d['partName']}")
+                        await self._run_helper(f"storage_mount:{d['partName']}")
                         log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
                     except Exception as err:  # noqa: BLE001
                         log.debug("auto-mount %s skipped: %s", d["partName"], err)
@@ -544,15 +549,15 @@ class StorageManager:
         self.ctx.rpc.notify("storage.changed", out)
         return out
 
-    async def rpc_format(self, device: str, label: str = "MUDOS-GAMES") -> dict[str, Any]:
+    async def rpc_format(self, device: str, label: str = "MUDOS_GAMES") -> dict[str, Any]:
         dev = Path(device).name if device.startswith("/dev/") else device.strip()
         if not DEV_RE.fullmatch(dev):
             raise RpcError(f"Unsupported block device: {device}")
-        clean_label = re.sub(r"[^A-Za-z0-9_-]", "", (label or "MUDOS-GAMES"))[:16] or "MUDOS-GAMES"
+        clean_label = re.sub(r"[^A-Za-z0-9_]", "_", (label or "MUDOS_GAMES"))[:16].strip("_") or "MUDOS_GAMES"
         if not LABEL_RE.fullmatch(clean_label):
-            clean_label = "MUDOS-GAMES"
+            clean_label = "MUDOS_GAMES"
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
-        await self._run_helper(f"storage-format:{dev}:{clean_label}")
+        await self._run_helper(f"storage_format:{dev}:{clean_label}")
         await asyncio.sleep(1.0)
         out = self.rpc_list()
         self._last_ids = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in out["drives"])
@@ -563,8 +568,11 @@ class StorageManager:
         part = Path(device).name if device.startswith("/dev/") else device.strip()
         if not PART_RE.fullmatch(part):
             raise RpcError(f"Unsupported partition: {device}")
-        await self._run_helper(f"storage-mount:{part}")
+        await self._run_helper(f"storage_mount:{part}")
         await asyncio.sleep(0.5)
+        for d in self.drives():
+            if d.get("partName") == part:
+                self._ejected_ids.discard(d["id"])
         self._snapshot_and_notify(force=True)
         return self.rpc_list()
 
@@ -574,7 +582,8 @@ class StorageManager:
             raise RpcError("Drive not found.", code=404)
         if not d.get("removable") or not d.get("devName"):
             raise RpcError("Only removable drives can be ejected.")
-        await self._run_helper(f"storage-eject:{d['devName']}")
+        self._ejected_ids.add(storage_id)
+        await self._run_helper(f"storage_eject:{d['devName']}")
         await asyncio.sleep(0.5)
         self._snapshot_and_notify(force=True)
         return self.rpc_list()

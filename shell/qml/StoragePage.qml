@@ -221,7 +221,7 @@ SubPage {
                         () => {
                             page.busy = true
                             page.shell.toast("Formatting " + d.name + "…", "info")
-                            Backend.call("storage.format", { device: d.devName, label: "MUDOS-GAMES" }, (r, err) => {
+                            Backend.call("storage.format", { device: d.devName, label: "MUDOS_GAMES" }, (r, err) => {
                                 page.busy = false
                                 if (err) page.shell.notice("Format failed", err)
                                 else {

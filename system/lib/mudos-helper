@@ -164,11 +164,11 @@ handheld-tdp:*)
     fi
     ;;
 # ---- Multi-storage / microSD / USB drive actions -----------------------------
-storage-format:*)
-    spec=${action#storage-format:}
+storage_format:*|storage-format:*)
+    spec=${action#*:}
     dev=${spec%%:*}
     label=${spec#*:}
-    [[ "$label" == "$spec" || -z "$label" ]] && label="MUDOS-GAMES"
+    [[ "$label" == "$spec" || -z "$label" ]] && label="MUDOS_GAMES"
     [[ "$dev" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || { echo "invalid block device: $dev" >&2; exit 2; }
     [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
     devpath="/dev/$dev"
@@ -202,8 +202,8 @@ storage-format:*)
     fi
     [[ -b "$part" ]] || { sleep 2; partprobe "$devpath" 2>/dev/null || true; udevadm settle --timeout=10 || true; }
     [[ -b "$part" ]] || { echo "partition not created: $part" >&2; exit 2; }
-    if ! mkfs.ext4 -F -O casefold -L "$label" "$part" 2>/dev/null; then
-        mkfs.ext4 -F -L "$label" "$part"
+    if ! mkfs.ext4 -F -O casefold -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part" 2>/dev/null; then
+        mkfs.ext4 -F -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part"
     fi
     udevadm settle --timeout=10 || sleep 1
     mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
@@ -217,8 +217,8 @@ storage-format:*)
     printf '{"managedBy":"mudos","label":"%s"}\n' "$label" > "$mnt/MudosLibrary/.mudos-storage.json"
     chown "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary/.mudos-storage.json"
     ;;
-storage-mount:*)
-    part=${action#storage-mount:}
+storage_mount:*|storage-mount:*)
+    part=${action#*:}
     [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
     partpath="/dev/$part"
     [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
@@ -238,8 +238,8 @@ storage-mount:*)
     chown "$mudos_uid:$mudos_gid" "$mnt" "$mnt/MudosLibrary"
     chown -R "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary"
     ;;
-storage-eject:*)
-    dev=${action#storage-eject:}
+storage_eject:*|storage-eject:*)
+    dev=${action#*:}
     [[ "$dev" =~ ^(mmcblk[0-9]+(p[0-9]+)?|sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$ ]] || { echo "invalid device: $dev" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || exit 0
@@ -247,8 +247,8 @@ storage-eject:*)
         echo "refusing to eject system disk: $devpath" >&2; exit 2
     fi
     sync
-    for p in $(lsblk -nr -o PATH "$devpath"); do
-        umount "$p" 2>/dev/null || true
+    for m in $(lsblk -nr -o MOUNTPOINT "$devpath" | grep -v '^$'); do
+        umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
     done
     ;;
 *)
