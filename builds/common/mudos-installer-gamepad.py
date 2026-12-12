@@ -39,11 +39,17 @@ REPEAT_RATE = 0.13
 
 
 class GamepadListener:
-    def __init__(self, on_action: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        on_action: Callable[[str], None],
+        on_style: Callable[[str], None] | None = None,
+    ) -> None:
         self._on_action = on_action
+        self._on_style = on_style
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._sdl = None
+        self._last_style = "xbox"
 
     def start(self) -> bool:
         libname = ctypes.util.find_library("SDL3") or "libSDL3.so.0"
@@ -68,6 +74,11 @@ class GamepadListener:
         sdl.SDL_GetGamepadButton.restype = ctypes.c_bool
         sdl.SDL_GetGamepadAxis.argtypes = [ctypes.c_void_p, ctypes.c_int]
         sdl.SDL_GetGamepadAxis.restype = ctypes.c_int16
+        try:
+            sdl.SDL_GetGamepadType.argtypes = [ctypes.c_void_p]
+            sdl.SDL_GetGamepadType.restype = ctypes.c_int
+        except AttributeError:
+            pass
 
         if not sdl.SDL_Init(SDL_INIT_GAMEPAD):
             return False
@@ -127,6 +138,7 @@ class GamepadListener:
                                 handle = sdl.SDL_OpenGamepad(jid)
                                 if handle:
                                     opened[jid] = handle
+                                    self._check_style(handle)
                         sdl.SDL_free(ptr)
                     for dead in [jid for jid, h in opened.items() if jid not in current_ids or not sdl.SDL_GamepadConnected(h)]:
                         sdl.SDL_CloseGamepad(opened.pop(dead))
@@ -167,3 +179,21 @@ class GamepadListener:
             for h in opened.values():
                 sdl.SDL_CloseGamepad(h)
             sdl.SDL_Quit()
+
+    def _check_style(self, handle: int) -> None:
+        if not self._sdl or not self._on_style or not hasattr(self._sdl, "SDL_GetGamepadType"):
+            return
+        try:
+            gtype = int(self._sdl.SDL_GetGamepadType(handle))
+        except Exception:  # noqa: BLE001
+            return
+        # SDL3 SDL_GamepadType: 3=PS3, 4=PS4, 5=PS5, 6..9=Nintendo Switch
+        if gtype in (3, 4, 5):
+            style = "playstation"
+        elif gtype in (6, 7, 8, 9):
+            style = "nintendo"
+        else:
+            style = "xbox"
+        if style != self._last_style:
+            self._last_style = style
+            GLib.idle_add(self._on_style, style)

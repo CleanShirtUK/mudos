@@ -43,7 +43,11 @@ Item {
         ShaderEffect {
             id: lines
             anchors.fill: parent
-            property color accent: Theme.accent
+            property color accent: Theme.palettePrimary
+            property color accent2: Theme.paletteAnalogous
+            property color accent3: Theme.paletteComplementary
+            property color highlight: Theme.paletteHighlight
+            property color baseTint: Theme.paletteDeep
             property real t: 0
             property real aspect: Math.max(0.5, width / Math.max(1, height))
             fragmentShader: "qrc:/shaders/liquidlines.frag.qsb"

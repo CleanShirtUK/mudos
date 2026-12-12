@@ -118,6 +118,8 @@ public:
 
 signals:
     void button(int button, bool pressed, const QString &style);
+    // kind: 0 = move, 1 = tap/click, 2 = scroll
+    void touchpad(int touchpad, int kind, float dx, float dy);
     void controllers(const QVariantList &list);
     void ready();
 
@@ -160,6 +162,8 @@ public slots:
 private:
     QHash<SDL_JoystickID, SDL_Gamepad *> pads;
     QHash<SDL_JoystickID, QHash<int, bool>> axisDown;  // virtual buttons held by axes
+    struct TouchState { bool down = false; float lastX = 0, lastY = 0, startX = 0, startY = 0; quint64 downMs = 0; bool moved = false; };
+    QHash<quint64, TouchState> touchState;
     QHash<SDL_JoystickID, int> lastBattery;
     quint64 lastBatteryPoll = 0;
 
@@ -186,6 +190,38 @@ private:
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
             axis(e.gaxis.which, e.gaxis.axis, e.gaxis.value);
             break;
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+        case SDL_EVENT_GAMEPAD_TOUCHPAD_UP: {
+            const int tp = e.gtouchpad.touchpad;
+            const quint64 key = (quint64(e.gtouchpad.which) << 16) | quint64(tp & 0xffff);
+            auto &st = touchState[key];
+            if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN) {
+                st = {true, e.gtouchpad.x, e.gtouchpad.y, e.gtouchpad.x, e.gtouchpad.y, SDL_GetTicks(), false};
+            } else if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION && st.down) {
+                const float dx = e.gtouchpad.x - st.lastX;
+                const float dy = e.gtouchpad.y - st.lastY;
+                st.lastX = e.gtouchpad.x;
+                st.lastY = e.gtouchpad.y;
+                if (std::abs(e.gtouchpad.x - st.startX) > 0.03f || std::abs(e.gtouchpad.y - st.startY) > 0.03f)
+                    st.moved = true;
+                if (std::abs(dx) > 0.0005f || std::abs(dy) > 0.0005f) {
+                    const int numPads = pads.value(e.gtouchpad.which)
+                                            ? SDL_GetNumGamepadTouchpads(pads.value(e.gtouchpad.which)) : 1;
+                    // On dual-trackpad handhelds (Steam Deck): touchpad 0 = left scroll, touchpad 1 = right pointer.
+                    // On single-trackpad controllers (DualSense): touchpad 0 = pointer.
+                    const int kind = (numPads >= 2 && tp == 0) ? 2 : 0;
+                    emit touchpad(tp, kind, dx, dy);
+                }
+            } else if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP) {
+                const quint64 elapsed = SDL_GetTicks() - st.downMs;
+                if (st.down && !st.moved && elapsed < 260) {
+                    emit touchpad(tp, 1, 0.0f, 0.0f);
+                }
+                st.down = false;
+            }
+            break;
+        }
         default:
             break;
         }
@@ -281,6 +317,7 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(&m_thread, &QThread::started, worker, &SdlWorker::run);
     connect(&m_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &SdlWorker::button, this, &Gamepad::onButton, Qt::QueuedConnection);
+    connect(worker, &SdlWorker::touchpad, this, &Gamepad::onTouchpad, Qt::QueuedConnection);
     connect(worker, &SdlWorker::controllers, this, &Gamepad::onControllers, Qt::QueuedConnection);
     connect(worker, &SdlWorker::ready, this, &Gamepad::onWorkerReady, Qt::QueuedConnection);
     m_thread.setObjectName("sdl-gamepad");
@@ -600,6 +637,50 @@ void Gamepad::onWorkerReady() {
     if (m_ready) return;
     m_ready = true;
     emit readyChanged();
+}
+
+void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
+    emit anyInput();
+    if (m_passthrough) {
+        if (m_mouseMode) {
+            if (kind == 0) {
+                emit pointerMotion(int(dx * 1200.0f), int(dy * 900.0f), true);
+            } else if (kind == 1) {
+                emit pointerButton(1, true);
+                emit pointerButton(1, false);
+            } else if (kind == 2 && std::abs(dy) > 0.015f) {
+                const int btn = dy < 0 ? 4 : 5;
+                emit pointerButton(btn, true);
+                emit pointerButton(btn, false);
+            }
+        }
+        return;
+    }
+    if (kind == 0) {
+        emit touchpadPointerUsed();
+        if (itemPointer()) {
+            const double nx = std::clamp(m_pointerPos.x() + double(dx) * m_pointerItem->width() * 0.9,
+                                         0.0, m_pointerItem->width() - 1.0);
+            const double ny = std::clamp(m_pointerPos.y() + double(dy) * m_pointerItem->height() * 0.9,
+                                         0.0, m_pointerItem->height() - 1.0);
+            const QPointF p(nx, ny);
+            if (p != m_pointerPos) {
+                m_pointerPos = p;
+                emit pointerPosChanged();
+                sendMouse(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
+            }
+        }
+    } else if (kind == 1) {
+        emit touchpadClicked();
+    } else if (kind == 2 && itemPointer()) {
+        QQuickWindow *window = m_pointerItem->window();
+        const QPointF local = m_pointerItem->mapToScene(m_pointerPos);
+        const int step = int(-dy * 900.0f);
+        if (step != 0) {
+            QWindowSystemInterface::handleWheelEvent(window, local, window->mapToGlobal(local),
+                                                     QPoint(0, step), QPoint(0, step));
+        }
+    }
 }
 
 void Gamepad::onButton(int button, bool pressed, const QString &style) {

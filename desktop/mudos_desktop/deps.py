@@ -106,7 +106,7 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         description="Native Linux Steam client for discovering and launching Steam games",
         pacman="steam",
         dnf="steam",
-        apt="steam",
+        apt="steam-installer",
         check_bins=("steam",),
         check_files=(
             "~/.local/share/Steam/steamapps",
@@ -121,7 +121,7 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         description="Runs Windows games from Epic Games & GOG with GE-Proton & protonfixes",
         pacman="umu-launcher",
         dnf="umu-launcher",
-        apt="umu-launcher",
+        apt="",
         check_bins=("umu-run",),
     ),
     "retroarch": SystemPackage(
@@ -139,12 +139,22 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         name="lsfg-vk",
         description="Lossless Scaling Vulkan frame generation implicit layer",
         pacman="lsfg-vk",
-        dnf="lsfg-vk",
-        apt="lsfg-vk",
+        dnf="",
+        apt="",
         check_files=(
             "/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json",
             "/etc/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json",
+            "~/.local/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json",
         ),
+    ),
+    "archiso": SystemPackage(
+        id="archiso",
+        name="archiso",
+        description="Builds local bootable Mudos OS ISOs (PC, BC-250, Handheld) on Arch/CachyOS",
+        pacman="archiso",
+        dnf="",
+        apt="",
+        check_bins=("mkarchiso",),
     ),
     "mangohud": SystemPackage(
         id="mangohud",
@@ -218,6 +228,13 @@ FEATURES: tuple[FeatureSpec, ...] = (
         default_enabled=False,
         bundled=("ludusavi",),
         packages=("rclone",),
+    ),
+    FeatureSpec(
+        id="iso_builder",
+        title="Local OS ISO Builder",
+        subtitle="Build bootable Mudos OS (PC, BC-250, Handheld) ISOs locally on Arch/CachyOS",
+        default_enabled=False,
+        packages=("archiso",),
     ),
 )
 
@@ -307,29 +324,44 @@ def feature_missing_names(feat_id: str) -> list[str]:
 
 
 def detect_package_manager() -> str:
-    """Detect host package manager: 'pacman', 'dnf', 'apt', or ''."""
-    if shutil.which("pacman"):
-        return "pacman"
-    if shutil.which("dnf"):
-        return "dnf"
-    if shutil.which("apt-get"):
-        return "apt"
+    """Detect host package manager: 'pacman', 'dnf', 'apt', 'zypper', 'rpm-ostree', or ''."""
+    for pm, exe in (
+        ("pacman", "pacman"),
+        ("rpm-ostree", "rpm-ostree"),
+        ("dnf", "dnf"),
+        ("apt", "apt-get"),
+        ("zypper", "zypper"),
+    ):
+        if shutil.which(exe):
+            return pm
     return ""
 
 
 def package_install_command(package_ids: list[str], *, for_pkexec: bool = False) -> tuple[list[str], str]:
-    """Return `(argv, shell_display_cmd)` to install the given system package IDs."""
+    """Return `(argv, shell_display_cmd)` to install the given system package IDs across Linux distros."""
     pm = detect_package_manager()
     names: list[str] = []
+    manual_notes: list[str] = []
     for pid in package_ids:
         spec = SYSTEM_PACKAGES[pid]
-        pkg = getattr(spec, pm or "pacman", spec.pacman)
-        if pkg and pkg not in names:
-            names.append(pkg)
-            if pm == "pacman" and pid == "mangohud":
-                names.append("lib32-mangohud")
+        attr = "dnf" if pm in ("dnf", "rpm-ostree", "zypper") else (pm or "pacman")
+        pkg = getattr(spec, attr, "")
+        if pkg:
+            if pkg not in names:
+                names.append(pkg)
+                if pm == "pacman" and pid == "mangohud":
+                    names.append("lib32-mangohud")
+        else:
+            if pid == "umu-launcher":
+                manual_notes.append("umu-launcher (install latest release from github.com/Open-Wine-Components/umu-launcher)")
+            elif pid == "lsfg-vk":
+                manual_notes.append("lsfg-vk (install latest release from github.com/PancakeTAS/lsfg-vk)")
+            elif pid == "archiso":
+                manual_notes.append("archiso (Arch/CachyOS only)")
+
     if not names:
-        return [], ""
+        note = "; ".join(manual_notes) if manual_notes else "no native packages required"
+        return [], f"# Manual install needed on this distro: {note}"
 
     if pm == "pacman":
         base = ["pacman", "-S", "--needed", "--noconfirm", *names]
@@ -337,17 +369,29 @@ def package_install_command(package_ids: list[str], *, for_pkexec: bool = False)
     elif pm == "dnf":
         base = ["dnf", "install", "-y", *names]
         pretty = "sudo dnf install -y " + " ".join(names)
+        if "steam" in names:
+            pretty += "  # (requires RPM Fusion nonfree repo)"
+    elif pm == "rpm-ostree":
+        base = ["rpm-ostree", "install", "--idempotent", *names]
+        pretty = "rpm-ostree install " + " ".join(names)
+    elif pm == "zypper":
+        base = ["zypper", "--non-interactive", "install", *names]
+        pretty = "sudo zypper install -y " + " ".join(names)
     elif pm == "apt":
-        base = ["apt-get", "install", "-y", *names]
-        pretty = "sudo apt install -y " + " ".join(names)
+        base = ["env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c",
+                "apt-get update && apt-get install -y " + " ".join(names)]
+        pretty = "sudo apt-get update && sudo apt-get install -y " + " ".join(names)
     else:
-        return [], "# Install via your distribution's package manager: " + " ".join(names)
+        return [], "# Install via your distribution's package manager or Flatpak: " + " ".join(names)
+
+    if manual_notes:
+        pretty += "  # Also install manually: " + "; ".join(manual_notes)
 
     if for_pkexec:
         pkexec = shutil.which("pkexec")
         argv = ([pkexec] if pkexec and os.geteuid() != 0 else []) + base
         return argv, pretty
-    return ["sudo", *base], pretty
+    return (["sudo", *base] if pm != "rpm-ostree" else base), pretty
 
 
 def install_bundled_tool(

@@ -26,8 +26,18 @@ QtObject {
                                           || (t.defaultFlavour === "month" && flavours.length === 12 ? flavours[new Date().getMonth()] : null)
                                           || flavours[0]
     readonly property color accent: currentFlavour.color
-    // The flavour two along, for the backdrop's second light: colour, not monotone.
-    readonly property color accent2: flavours[(flavours.indexOf(currentFlavour) + 2) % flavours.length].color
+    // Dynamic harmonious colour palette derived from the chosen Appearance core colour (#26).
+    function _wrapHue(h) { let x = h % 1.0; return x < 0 ? x + 1.0 : x }
+    readonly property real _hue: accent.hslHue >= 0 ? accent.hslHue : 0.08
+    readonly property real _sat: Math.max(0.58, accent.hslSaturation)
+    readonly property color palettePrimary: Qt.hsla(_hue, Math.min(0.95, _sat), Math.max(0.48, Math.min(0.64, accent.hslLightness)), 1.0)
+    readonly property color paletteAnalogous: Qt.hsla(_wrapHue(_hue + 0.075), Math.min(0.95, _sat * 0.96), 0.62, 1.0)
+    readonly property color paletteComplementary: Qt.hsla(_wrapHue(_hue - 0.085), Math.min(0.92, _sat * 0.92), 0.50, 1.0)
+    readonly property color paletteHighlight: Qt.hsla(_hue, Math.min(0.85, _sat * 0.72), 0.86, 1.0)
+    readonly property color paletteDeep: Qt.hsla(_hue, Math.min(0.62, _sat * 0.55), 0.055, 1.0)
+    readonly property color lineHighContrast: Qt.hsla(_hue, Math.min(0.90, _sat * 0.88), 0.78, 0.92)
+    // Secondary backdrop light harmonised with the chosen core colour.
+    readonly property color accent2: paletteAnalogous
 
     function fade(col, a) { return Qt.rgba(col.r, col.g, col.b, a) }
     function lean(base, amount) { return Qt.tint(base, fade(accent, t.tint * amount)) }
@@ -39,7 +49,7 @@ QtObject {
     readonly property color backgroundRaised: lean(c.backgroundRaised, 1)
     readonly property color surface: lean(c.surface, 1.25)
     readonly property color surfaceHigh: lean(c.surfaceHigh, 1.75)
-    readonly property color line: c.line
+    readonly property color line: Qt.tint(c.line, fade(lineHighContrast, 0.55))
     readonly property color text: c.text
     readonly property color textDim: c.textDim
     readonly property color textFaint: c.textFaint
@@ -58,7 +68,7 @@ QtObject {
     readonly property var surfaceStyle: t.surface
     readonly property color glass: surfaceStyle.fill        // legible over anything
     readonly property color glassLight: surfaceStyle.fillLight
-    readonly property color glassRim: surfaceStyle.rim
+    readonly property color glassRim: Qt.tint(surfaceStyle.rim, fade(lineHighContrast, 0.42))
     readonly property color glassShine: surfaceStyle.shine
     readonly property var gel: t.gel
     readonly property var focus: t.focus

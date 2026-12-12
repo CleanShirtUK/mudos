@@ -20,8 +20,7 @@ from .disks import UsbDrive, list_usb_drives
 from .releases import BUILDS, download_iso, fetch_latest_iso_asset
 
 THEMES = [
-    ("Keep build default", ""),
-    ("Liquid", "liquid"),
+    ("Liquid (Default)", "liquid"),
     ("Aqua", "aqua-glass"),
     ("Blades", "blades"),
     ("Crossbar (XMB)", "crossbar"),
@@ -30,11 +29,23 @@ THEMES = [
 ]
 
 
+def _find_iso_builder() -> Path | None:
+    for p in (
+        Path(__file__).resolve().parents[3] / "builds" / "build-iso.sh",
+        Path("/opt/mudos/builds/build-iso.sh"),
+        Path("/usr/lib/mudos/builds/build-iso.sh"),
+    ):
+        if p.is_file():
+            return p
+    return None
+
+
 def _seed_builder():
     """Import shared `mudosd.seed.build_seed_payload` directly from the monorepo or installed daemon."""
     for p in (Path(__file__).resolve().parents[3] / "daemon", Path.home() / ".local/lib/mudos/daemon", Path("/usr/lib/mudos/daemon")):
-        if (p / "mudosd" / "seed.py").is_file() and str(p) not in sys.path:
-            sys.path.insert(0, str(p))
+        if (p / "mudosd" / "seed.py").is_file():
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
             break
     from mudosd.seed import build_seed_payload
     return build_seed_payload
@@ -67,6 +78,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
         self._flashing = False
+        self._ra_token: str = ""
+        self._hs_port: int = 22
+        self._auto_imported = False
 
         page = Adw.PreferencesPage()
         self.set_child(page)
@@ -105,8 +119,15 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         clear_iso_btn = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
                                    tooltip_text="Use latest GitHub Release ISO")
         clear_iso_btn.connect("clicked", lambda *_: self._clear_iso())
-        self.iso_row.add_suffix(pick_iso_btn)
-        self.iso_row.add_suffix(clear_iso_btn)
+        iso_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        if shutil.which("mkarchiso") and _find_iso_builder() is not None:
+            self.build_iso_btn = Gtk.Button(label="Build Local ISO", valign=Gtk.Align.CENTER,
+                                            tooltip_text="Build a fresh ISO for the selected edition locally via archiso")
+            self.build_iso_btn.connect("clicked", lambda *_: self._build_local_iso())
+            iso_btns.append(self.build_iso_btn)
+        iso_btns.append(pick_iso_btn)
+        iso_btns.append(clear_iso_btn)
+        self.iso_row.add_suffix(iso_btns)
         build_grp.add(self.iso_row)
         page.add(build_grp)
 
@@ -139,16 +160,15 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         seed_grp.add(links_row)
 
         self.e_igdb_id = Adw.EntryRow(title="IGDB Client ID")
-        self.e_igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret")
+        self.e_igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret (reused across all USBs)")
         self.e_sgdb = Adw.PasswordEntryRow(title="SteamGridDB API Key")
         self.e_romm_url = Adw.EntryRow(title="RomM Server URL (e.g. http://192.168.0.10:8080)")
-        self.e_romm_user = Adw.EntryRow(title="RomM Username")
-        self.e_romm_pass = Adw.PasswordEntryRow(title="RomM Password")
+        self.e_romm_token = Adw.PasswordEntryRow(title="RomM Client API Token (rmm_…)")
         self.e_ra_user = Adw.EntryRow(title="RetroAchievements Username")
         self.e_ra_key = Adw.PasswordEntryRow(title="RetroAchievements Web API Key")
         self.e_hs_host = Adw.EntryRow(title="Home Save Backup Host (SFTP)")
         self.e_hs_user = Adw.EntryRow(title="Home Save Backup Username")
-        self.e_hs_path = Adw.EntryRow(title="Home Save Backup Remote Path")
+        self.e_hs_path = Adw.EntryRow(title="Home Save Backup Remote Folder")
         self.e_wifi_ssid = Adw.EntryRow(title="Wi-Fi Network Name (SSID, optional)")
         self.e_wifi_psk = Adw.PasswordEntryRow(title="Wi-Fi Passphrase (optional)")
 
@@ -164,7 +184,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         for w in (
             self.e_igdb_id, self.e_igdb_secret, self.e_sgdb,
-            self.e_romm_url, self.e_romm_user, self.e_romm_pass,
+            self.e_romm_url, self.e_romm_token,
             self.e_ra_user, self.e_ra_key,
             self.e_hs_host, self.e_hs_user, self.e_hs_path,
             self.e_wifi_ssid, self.e_wifi_psk,
@@ -187,11 +207,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             title="3. Select USB Stick &amp; Write",
             description="Only removable USB drives are shown. System/internal disks are automatically excluded.",
         )
-        self.drive_combo = Adw.ComboRow(title="Target USB Drive")
-        refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
-                                 tooltip_text="Rescan USB drives")
+        # Keep Refresh button in group header_suffix so it NEVER disables when no drive is attached (#8)
+        refresh_btn = Gtk.Button(label="Refresh Drives", icon_name="view-refresh-symbolic",
+                                 valign=Gtk.Align.CENTER, tooltip_text="Rescan USB drives")
         refresh_btn.connect("clicked", lambda *_: self.refresh_drives())
-        self.drive_combo.add_suffix(refresh_btn)
+        usb_grp.set_header_suffix(refresh_btn)
+
+        self.drive_combo = Adw.ComboRow(title="Target USB Drive")
         usb_grp.add(self.drive_combo)
 
         self.progress_row = Adw.ActionRow(
@@ -209,7 +231,80 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         usb_grp.add(self.progress_bar)
         page.add(usb_grp)
 
+        # Auto-refresh drive list on live USB hotplug (#8)
+        self._vol_monitor = Gio.VolumeMonitor.get()
+        for sig in ("drive-connected", "drive-disconnected", "volume-added", "volume-removed"):
+            self._vol_monitor.connect(sig, lambda *_: GLib.timeout_add(600, self._hotplug_refresh))
+
         self.refresh_drives()
+        if self.daemon is not None and self.daemon.connected:
+            self._import_from_daemon(silent=True)
+
+    def _hotplug_refresh(self) -> bool:
+        self.refresh_drives()
+        return False
+
+    def _build_local_iso(self) -> None:
+        builder = _find_iso_builder()
+        if not builder or self._flashing:
+            return
+        build_id = self.selected_build
+        self._flashing = True
+        self.flash_btn.set_sensitive(False)
+        if hasattr(self, "build_iso_btn"):
+            self.build_iso_btn.set_sensitive(False)
+
+        def worker() -> None:
+            try:
+                self._set_progress(-1.0, f"Building local Mudos ({build_id}) ISO…", "Waiting for administrator authorization")
+                pkexec = shutil.which("pkexec")
+                out_dir = builder.parents[1] / "dist"
+                cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
+                    str(builder), build_id, "--out", str(out_dir)
+                ]
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                assert proc.stdout is not None
+                last = ""
+                for line in proc.stdout:
+                    s = line.strip()
+                    if s:
+                        last = s
+                        self._set_progress(-1.0, f"Building local Mudos ({build_id}) ISO…", s[-100:])
+                rc = proc.wait()
+                if rc != 0:
+                    raise RuntimeError(last or f"build-iso.sh exited with code {rc}")
+                isos = sorted(out_dir.glob(f"mudos-{build_id}-*.iso"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if not isos:
+                    raise RuntimeError(f"Build finished but no ISO found in {out_dir}")
+                built = isos[0]
+
+                def done() -> bool:
+                    self._flashing = False
+                    self.local_iso = built
+                    self.iso_row.set_subtitle(f"Local ISO: {built}")
+                    if hasattr(self, "build_iso_btn"):
+                        self.build_iso_btn.set_sensitive(True)
+                    self.flash_btn.set_sensitive(bool(self.drives))
+                    self.progress_bar.set_fraction(1.0)
+                    self.progress_bar.set_text("100%")
+                    self.progress_row.set_title("Local ISO Built &amp; Selected!")
+                    self.progress_row.set_subtitle(GLib.markup_escape_text(str(built)))
+                    self.on_toast(f"Built {built.name}")
+                    return False
+
+                GLib.idle_add(done)
+            except Exception as err:  # noqa: BLE001
+                def fail() -> bool:
+                    self._flashing = False
+                    if hasattr(self, "build_iso_btn"):
+                        self.build_iso_btn.set_sensitive(True)
+                    self.flash_btn.set_sensitive(bool(self.drives))
+                    self._finish_flash(False, str(err))
+                    return False
+
+                GLib.idle_add(fail)
+
+        threading.Thread(target=worker, name="mudos-local-iso", daemon=True).start()
 
     def _on_build_toggled(self, btn: Gtk.CheckButton, build_id: str) -> None:
         if btn.get_active():
@@ -250,14 +345,20 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self.drive_combo.set_sensitive(False)
             self.flash_btn.set_sensitive(False)
 
-    def _import_from_daemon(self) -> None:
+    def _import_from_daemon(self, *, silent: bool = False) -> None:
         if not self.daemon:
             return
-        self.daemon.call("seed.export", {}, self._apply_imported_seed)
+        self.daemon.call("seed.export", {}, lambda r, err: self._apply_imported_seed(r, err, silent=silent))
 
-    def _apply_imported_seed(self, r: dict | None, err: str | None) -> None:
+    def ensure_auto_imported(self) -> None:
+        if self.daemon and not self._auto_imported:
+            self._auto_imported = True
+            self._import_from_daemon(silent=True)
+
+    def _apply_imported_seed(self, r: dict | None, err: str | None, *, silent: bool = False) -> None:
         if err or not r:
-            self.on_toast(err or "Could not import keys from Mudos Desktop")
+            if not silent:
+                self.on_toast(err or "Could not import keys from Mudos Desktop")
             return
         meta = r.get("metadata") or {}
         romm = r.get("romm") or {}
@@ -268,16 +369,19 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.e_igdb_secret.set_text(str(meta.get("igdbClientSecret") or ""))
         self.e_sgdb.set_text(str(meta.get("sgdbKey") or ""))
         self.e_romm_url.set_text(str(romm.get("url") or ""))
-        self.e_romm_user.set_text(str(romm.get("username") or ""))
-        self.e_romm_pass.set_text(str(romm.get("password") or ""))
+        self.e_romm_token.set_text(str(romm.get("token") or ""))
         self.e_ra_user.set_text(str(ra.get("username") or ""))
         self.e_ra_key.set_text(str(ra.get("apiKey") or ""))
+        self._ra_token = str(ra.get("token") or "")
         self.e_hs_host.set_text(str(hs.get("host") or ""))
+        self._hs_port = int(hs.get("port") or 22)
         self.e_hs_user.set_text(str(hs.get("user") or ""))
-        self.e_hs_path.set_text(str(hs.get("path") or ""))
+        self.e_hs_path.set_text(str(hs.get("path") or hs.get("folder") or ""))
         self.c_perf.set_selected(max(0, min(4, int(defs.get("perfOverlayLevel") or 0))))
         self.s_fg.set_active(bool(defs.get("frameGenEnabled")))
-        self.on_toast("Imported portable keys & defaults from Mudos Desktop")
+        self._auto_imported = True
+        if not silent:
+            self.on_toast("Imported portable keys & defaults from Mudos Desktop")
 
     def build_seed(self) -> dict[str, Any]:
         fn = _seed_builder()
@@ -288,11 +392,12 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             igdb_client_secret=self.e_igdb_secret.get_text(),
             sgdb_key=self.e_sgdb.get_text(),
             romm_url=self.e_romm_url.get_text(),
-            romm_username=self.e_romm_user.get_text(),
-            romm_password=self.e_romm_pass.get_text(),
+            romm_token=self.e_romm_token.get_text(),
             ra_username=self.e_ra_user.get_text(),
             ra_api_key=self.e_ra_key.get_text(),
+            ra_token=self._ra_token,
             homesaves_host=self.e_hs_host.get_text(),
+            homesaves_port=self._hs_port,
             homesaves_user=self.e_hs_user.get_text(),
             homesaves_path=self.e_hs_path.get_text(),
             wifi_ssid=self.e_wifi_ssid.get_text(),

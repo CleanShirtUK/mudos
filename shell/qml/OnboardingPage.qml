@@ -10,8 +10,10 @@ FocusScope {
     property var shell
     property int step: 0
     property var homeSaves: ({})
-    Component.onCompleted: refreshSaves()
+    property var frameGen: ({})
+    Component.onCompleted: { refreshSaves(); refreshFrameGen() }
     function refreshSaves() { Backend.call("saves.homeStatus", {}, (r, err) => { if (!err) page.homeSaves = r }) }
+    function refreshFrameGen() { Backend.call("framegen.status", {}, (r, err) => { if (!err && r) page.frameGen = r }) }
     Connections {
         target: Backend
         function onNotification(method, params) { if (method === "saves.homeChanged") page.homeSaves = params }
@@ -26,7 +28,10 @@ FocusScope {
         if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
     }
     onStepChanged: Qt.callLater(() => (step === 1 ? accounts : step === 2 ? streaming : buttons).forceActiveFocus())
-    onActiveFocusChanged: if (activeFocus && step === 3) refreshSaves()
+    onActiveFocusChanged: {
+        if (activeFocus && step === 3) refreshFrameGen()
+        if (activeFocus && step === 4) refreshSaves()
+    }
 
     // The theme's page frame round it, as for every settings page (SubPage).
     readonly property string title: "Setup"
@@ -56,6 +61,14 @@ FocusScope {
           note: "Every game starts from this screen. No store launcher ever opens." },
         null,   // the selected store, from the accounts list
         null,   // streaming, from its list
+        { title: "Frame generation (LSFG-VK)",
+          facts: [
+              { label: "Status", value: page.frameGen.available ? "Ready" : (page.frameGen.reason || "Needs Lossless Scaling"),
+                tone: page.frameGen.available ? "good" : "warn" },
+              { label: "Default", value: page.frameGen.settings && page.frameGen.settings.enabled
+                                         ? (page.frameGen.settings.multiplier || 2) + "× on" : "Per-game" },
+          ],
+          note: "Lossless Scaling multiplies frame rates (2× / 3× / 4×) via Vulkan across Proton games, native ports, and emulators." },
         { title: "Your saves",
           facts: [
               { label: "Steam games", value: "Steam Cloud" },
@@ -70,6 +83,7 @@ FocusScope {
               { label: "Guide during a game", value: "Resume, quick settings, quit" },
               { label: "Hold Guide", value: page.shell && page.shell.canSuspend ? "Sleep, restart, power off" : "Restart, power off" },
               { label: "Your own files", value: "Tools › Files from your phone" },
+              { label: "Wi-Fi & Network", value: "System › Network & Wi-Fi" },
               { label: "Accounts later", value: "System › Accounts" },
               { label: "Streaming later", value: "System › Streaming" },
               { label: "Saves later", value: "System › Saves" },
@@ -89,14 +103,14 @@ FocusScope {
             width: Theme.hubListWidth
             spacing: 28
             Text {
-                text: "Step " + (page.step + 1) + " of 5"
+                text: "Step " + (page.step + 1) + " of 6"
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold
             }
             Text {
-                text: ["Welcome", "Your stores", "Other screens", "Your saves", "Ready to play"][page.step]
+                text: ["Welcome", "Your accounts", "Other screens", "Frame generation", "Your saves", "Ready to play"][page.step]
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -115,12 +129,15 @@ FocusScope {
                     "This console is run entirely with the controller. Your Steam, Epic Games and GOG "
                     + "libraries, your RomM collection and ports sit side by side in one library; "
                     + "games start straight from here, with no store launchers.",
-                    "Sign in to each store you use, once: the console stays signed in. Steam asks "
-                    + "twice, also once only: for your library and downloads, then for Valve's own "
-                    + "Steam client, which some games need. The console keeps it out of sight.",
+                    "Sign in to each store you use, plus RetroAchievements and Discord — once each. "
+                    + "Steam asks twice, also once only: for your library and downloads, then for Valve's "
+                    + "own Steam client, which some games need. The console keeps it out of sight.",
                     "Play the console on a phone, tablet, TV or computer at home with the free "
                     + "Moonlight app. Turn streaming on to let your devices find it, then pair each "
                     + "one once with the PIN it shows. You can skip this and do it later.",
+                    "Lossless Scaling (lsfg-vk) adds smooth 2×, 3× or 4× frame generation to Proton "
+                    + "games, ports, and emulators. If you own Lossless Scaling on Steam, you can "
+                    + "install it right here or configure it anytime later in Tools › Frame generation.",
                     "Most saves follow you by themselves, through each store's cloud and RomM. Some Epic "
                     + "and GOG games have no cloud saves: those can back up to a computer at home with "
                     + "Ludusavi. All it needs is SSH on that computer and your password there, once.",
@@ -168,12 +185,20 @@ FocusScope {
             visible: page.step === 0 || page.step >= 3
             focus: page.step === 0 || page.step >= 3
             items: page.step === 0
-                ? [{ text: "Get started", action: () => page.step = 1 }]
+                ? (!Boot.online
+                    ? [{ text: "Connect to Wi-Fi", detail: "Offline", action: () => page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }) },
+                       { text: "Get started", action: () => page.step = 1 }]
+                    : [{ text: "Get started", action: () => page.step = 1 }])
                 : page.step === 3
+                ? [{ text: page.frameGen.available ? "Configure Frame generation" : "Set up Lossless Scaling",
+                     detail: page.frameGen.available ? "Ready" : "Install",
+                     action: () => page.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: page.shell }) },
+                   { text: page.frameGen.available ? "Continue" : "Skip for now", action: () => page.step = 4 }]
+                : page.step === 4
                 ? [{ text: page.homeSaves.on ? "Backing up to " + page.homeSaves.host : "Back up to my home server",
                      detail: page.homeSaves.on ? "Change" : "",
                      action: () => page.shell.push(Qt.resolvedUrl("HomeSavesPage.qml"), { shell: page.shell, fromSetup: true }) },
-                   { text: page.homeSaves.on ? "Continue" : "Not now", action: () => page.step = 4 }]
+                   { text: page.homeSaves.on ? "Continue" : "Not now", action: () => page.step = 5 }]
                 : [{ text: "Start playing", action: () => page.finish() }]
         }
 

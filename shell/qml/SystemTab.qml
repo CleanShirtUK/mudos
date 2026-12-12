@@ -17,6 +17,7 @@ FocusScope {
     property var streaming: ({})
     property var homeSaves: ({})
     property var perfOverlay: ({ level: 0, installed: false })
+    property var netStatus: ({ online: false, connection: "", address: "", kind: "", signal: 0 })
     property var bc250: ({ sensors: {}, cu: { activeCus: 24 }, fan: { preset: "balanced" } })
 
     function open(file, props) {
@@ -28,6 +29,7 @@ FocusScope {
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
         Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r })
+        Backend.call("network.status", {}, (r, e) => { if (!e && r) tab.netStatus = r })
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) tab.bc250 = r })
     }
@@ -37,6 +39,16 @@ FocusScope {
     readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")
 
     readonly property var items: [
+        { text: "Network & Wi-Fi", icon: "wifi",
+          detail: netStatus.online ? (netStatus.connection || "Online") : "Offline",
+          action: () => tab.open("NetworkPage.qml"),
+          panel: { title: "Network & Wi-Fi",
+                   about: "Connect to Wi-Fi networks, check signal strength, or view your console's IP address.",
+                   facts: [
+                       { label: "Status", value: netStatus.online ? "Online" : "Not connected", tone: netStatus.online ? "good" : "warn" },
+                       { label: "Connection", value: netStatus.connection || "—" },
+                       { label: "IP address", value: netStatus.address || "—" },
+                   ] } },
         { text: "Game info & artwork", icon: "picture",
           detail: metadata.igdb && metadata.sgdb ? "" : "Needs keys",
           action: () => tab.open("MetadataPage.qml"),

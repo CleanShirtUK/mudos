@@ -16,6 +16,7 @@ from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
 from .metadata import Metadata
+from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
 from .store import Store
@@ -84,6 +85,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.perfoverlay = PerfOverlay(ctx)
     ctx.gamepad = GamepadProfiles(ctx)
     ctx.system = System(ctx)
+    ctx.network = NetworkService(ctx)
     ctx.seed = SeedService(ctx)
 
     ctx.rpc.register_object("session", Session(ctx))
@@ -95,6 +97,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("store", Store(ctx))
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("seed", ctx.seed)
+    ctx.rpc.register_object("network", ctx.network)
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
         ctx.rpc.register("system.info", ctx.system.rpc_info)

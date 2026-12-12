@@ -187,6 +187,11 @@ class Launcher:
             self.ctx.library.touch(game["id"])
             self.current = None
             self._push()
+            # Watch detached desktop Steam game exit in background so non-Steam-Cloud
+            # titles still back up saves to the Home Server once the game closes.
+            if game["id"].startswith("steam:") and hasattr(self.ctx, "saves"):
+                appid = str((game.get("extra") or {}).get("appId") or game["id"].split(":", 1)[-1])
+                asyncio.create_task(self._watch_detached_steam_saves(game["id"], appid))
             return {"gameId": game["id"], "state": "detached", "started": now}
 
         unit = unit_name(game["id"])
@@ -235,16 +240,42 @@ class Launcher:
         """Inspect active child/helper processes during the first 120s of a
         launch and surface human-readable status (shader compilation, Proton
         setup, redistributables) on the start screen."""
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 300
         uid = str(os.getuid())
+        home = self.ctx.paths.home
         while (self.current and self.current.get("gameId") == game_id
                and self.current.get("state") == "running" and time.monotonic() < deadline):
             await asyncio.sleep(1.5)
             if not self.current or self.current.get("gameId") != game_id or self.current.get("state") != "running":
                 return
-            stage, detail = await asyncio.to_thread(_detect_launch_activity, uid, self.current.get("title", ""))
+            stage, detail = await asyncio.to_thread(_detect_launch_activity, uid, self.current.get("title", ""), home)
             if stage:
                 self.set_stage(stage, detail)
+
+    async def _watch_detached_steam_saves(self, game_id: str, appid: str) -> None:
+        """Poll for a detached Desktop Steam AppID's reaper/game process and trigger
+        Home Server save upload when it exits."""
+        if not appid.isdigit():
+            return
+        uid = str(os.getuid())
+        needle = f"appid={appid}"
+        # Wait up to 90s for Steam to spawn the game's reaper process
+        seen = False
+        for _ in range(45):
+            await asyncio.sleep(2.0)
+            if await asyncio.to_thread(_proc_has_needle, uid, needle):
+                seen = True
+                break
+        if not seen:
+            return
+        # Wait until the game closes (poll every 5s)
+        while await asyncio.to_thread(_proc_has_needle, uid, needle):
+            await asyncio.sleep(5.0)
+        try:
+            await self.ctx.saves.after(game_id)
+            self.ctx.rpc.notify("saves.synced", {"gameId": game_id, "ok": True})
+        except Exception as err:  # noqa: BLE001
+            log.warning("detached save sync for %s failed: %s", game_id, err)
 
     async def _pass_setup_dialogs(self, game_id: str) -> None:
         """Answer SETUP_WINDOWS for the player, in a
@@ -408,8 +439,7 @@ class Launcher:
             else:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
-                    if not current.get("via"):
-                        asyncio.get_running_loop().create_task(self.ctx.saves.after(game_id))
+                    asyncio.get_running_loop().create_task(self._sync_saves_after(game_id))
             self.current = None
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):
@@ -476,6 +506,14 @@ class Launcher:
         for unit in units:
             await _systemctl("stop", unit, check=False)
 
+    async def _sync_saves_after(self, game_id: str) -> None:
+        try:
+            await self.ctx.saves.after(game_id)
+            self.ctx.rpc.notify("saves.synced", {"gameId": game_id, "ok": True})
+        except Exception as err:  # noqa: BLE001
+            log.warning("save sync after %s failed: %s", game_id, err)
+            self.ctx.rpc.notify("saves.synced", {"gameId": game_id, "ok": False, "error": str(err)})
+
     async def set_frozen(self, frozen: bool) -> None:
         if not self.current or self.current["frozen"] == frozen:
             return
@@ -488,9 +526,53 @@ class Launcher:
                 asyncio.create_task(self.ctx.perfoverlay.on_game_thawed())
 
 
-def _detect_launch_activity(uid: str, title: str) -> tuple[str, str]:
+def _proc_has_needle(uid: str, needle: str) -> bool:
+    needle_l = needle.lower()
+    try:
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                if str(os.stat(entry.path).st_uid) != uid:
+                    continue
+                raw = Path(entry.path, "cmdline").read_bytes()
+                if raw and needle_l in raw.replace(b"\x00", b" ").decode(errors="replace").lower():
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
+def _read_steam_update_progress(home: Path) -> tuple[str, str]:
+    """Tail Steam's console-linux.txt for active first-run update download/extract lines."""
+    log_path = home / ".local/share/Steam/logs/console-linux.txt"
+    try:
+        if not log_path.is_file() or (time.time() - log_path.stat().st_mtime) > 15:
+            return "", ""
+        with open(log_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - 4096))
+            tail = fh.read().decode(errors="replace").splitlines()
+    except OSError:
+        return "", ""
+    for line in reversed(tail):
+        m = re.search(r"Downloading update\s*\(([^)]+)\)", line, re.I)
+        if m:
+            pct = re.search(r"\[\s*(\d+%)\s*\]", line)
+            p_str = f" ({pct.group(1)})" if pct else ""
+            return f"Downloading Steam Client update{p_str}…", m.group(1)
+        if "Extracting package" in line or "Installing update" in line:
+            return "Installing Steam Client update…", "Extracting runtime files"
+        if "Verifying installation" in line:
+            return "Verifying Steam Client…", "Checking local runtime files"
+    return "", ""
+
+
+def _detect_launch_activity(uid: str, title: str, home: Path | None = None) -> tuple[str, str]:
     """Scan /proc for this user's active pre-launch helpers (shader compilation,
-    Proton/Wine setup, Steam runtime) to surface on the launch splash."""
+    Proton/Wine setup, Steam runtime, umu GE-Proton download) to surface on the launch splash."""
     cmds = []
     try:
         for entry in os.scandir("/proc"):
@@ -507,7 +589,12 @@ def _detect_launch_activity(uid: str, title: str) -> tuple[str, str]:
     except OSError:
         return "", ""
     joined = "\n".join(cmds)
-    if "fossilize_replay" in joined or "shader" in joined and "steam" in joined:
+    if "-child-update-ui" in joined and home is not None:
+        st, det = _read_steam_update_progress(home)
+        if st:
+            return st, det
+        return "Updating Steam Client…", "Downloading initial Steam runtime — please wait"
+    if "fossilize_replay" in joined or ("shader" in joined and "steam" in joined):
         return "Compiling Vulkan shaders…", "Steam is processing shaders — first launch may take a minute"
     if "protonfixes" in joined:
         return "Applying compatibility fixes…", "Preparing Proton configuration for " + (title or "this game")
@@ -515,6 +602,10 @@ def _detect_launch_activity(uid: str, title: str) -> tuple[str, str]:
         return "Installing game prerequisites…", "First-run DirectX / runtime components"
     if "wineboot" in joined:
         return "Preparing Windows compatibility layer…", "Setting up Wine / Proton prefix"
+    if "umu-run" in joined and ("tar" in joined or "curl" in joined or "ge-proton" in joined):
+        return "Downloading GE-Proton runtime…", "First-time compatibility layer download — may take a couple of minutes"
+    if "umu-run" in joined:
+        return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
     if "pressure-vessel" in joined or "srt-bwrap" in joined:
         return "Starting Steam Linux Runtime…", "Initializing container and graphics layers"
     if "rpcs3 --installfw" in joined:

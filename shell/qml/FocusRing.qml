@@ -32,7 +32,7 @@ Item {
         anchors.fill: parent
         size: Math.min(36, Math.min(ring.width, ring.height) / 4)
         thickness: ring.style.width
-        color: Qt.lighter(ring.tint, 1.15)
+        color: Theme.lineHighContrast
     }
     Rectangle {   // ring
         visible: ring.style.shape !== "brackets"
@@ -40,7 +40,7 @@ Item {
         radius: ring.radius + ring.style.gap
         color: "transparent"
         border.width: ring.style.width
-        border.color: Qt.lighter(ring.tint, 1.15)
+        border.color: Theme.lineHighContrast
     }
     Rectangle {   // shine along the top of the ring
         visible: ring.style.shine > 0 && ring.style.shape !== "brackets"

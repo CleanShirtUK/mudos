@@ -47,7 +47,9 @@ KEY_GUIDES: dict[str, KeyGuide] = {
         url="https://dev.twitch.tv/console/apps",
         button_label="Open Twitch Dev Console",
         steps="Sign in with Twitch › Register Your Application (any name, OAuth Redirect URL http://localhost, "
-              "Category: Application Integration) › open Manage › copy the Client ID and click New Secret.",
+              "Category: Application Integration) › open Manage › copy Client ID and Secret. "
+              "Important: save your Client Secret once and reuse the exact same secret across all Mudos devices "
+              "— clicking 'New Secret' in Twitch revokes the previous one!",
     ),
     "retroachievements": KeyGuide(
         id="retroachievements",
@@ -69,11 +71,43 @@ KEY_GUIDES: dict[str, KeyGuide] = {
         id="lossless_scaling",
         title="Lossless Scaling (LSFG-VK)",
         url="https://store.steampowered.com/app/993090/Lossless_Scaling/",
-        button_label="Open on Steam Store",
+        button_label="Open in Steam",
         steps="Install Lossless Scaling in Steam, then right-click it › Properties › Betas and select the 'lsfg-vk' branch. "
               "Mudos automatically finds lsfg-vk.dll across all your Steam library drives.",
     ),
 }
+
+
+def open_steam_app(app_id: str, web_fallback: str, parent: Gtk.Window | None = None) -> None:
+    """Open a Steam Store page directly in the local Steam client, falling back to web if absent."""
+    import shutil
+    import subprocess
+    uri = f"steam://store/{app_id}"
+    if shutil.which("steam"):
+        try:
+            subprocess.Popen(
+                ["steam", uri],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return
+        except OSError:
+            pass
+    if shutil.which("flatpak"):
+        r = subprocess.run(["flatpak", "info", "com.valvesoftware.Steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode == 0:
+            try:
+                subprocess.Popen(
+                    ["flatpak", "run", "com.valvesoftware.Steam", uri],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return
+            except OSError:
+                pass
+    open_url(web_fallback, parent)
 
 
 def open_url(url: str, parent: Gtk.Window | None = None) -> None:
@@ -88,12 +122,15 @@ def open_url(url: str, parent: Gtk.Window | None = None) -> None:
 
 
 def make_link_button(guide_id: str, parent: Gtk.Window | None = None, *, label: str = "") -> Gtk.Button:
-    """Create a compact flat/pill button that opens the key/account page in the browser."""
+    """Create a compact flat/pill button that opens the key/account page in the browser or Steam app."""
     guide = KEY_GUIDES[guide_id]
     btn = Gtk.Button(valign=Gtk.Align.CENTER, tooltip_text=guide.url)
     box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
     box.append(Gtk.Label(label=label or guide.button_label))
     box.append(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
     btn.set_child(box)
-    btn.connect("clicked", lambda *_: open_url(guide.url, parent))
+    if guide_id == "lossless_scaling":
+        btn.connect("clicked", lambda *_: open_steam_app("993090", guide.url, parent))
+    else:
+        btn.connect("clicked", lambda *_: open_url(guide.url, parent))
     return btn

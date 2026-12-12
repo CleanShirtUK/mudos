@@ -74,15 +74,41 @@ FocusScope {
                          facts: [{ label: "Account", value: ra.username || "Not signed in", tone: ra.username ? "" : "warn" }] },
                 action: () => root.shell.push(Qt.resolvedUrl("RetroAchievementsPage.qml"), { shell: root.shell }),
             })
+            // Social: Discord friends & rich presence (#33)
+            const disc = root.discordNet
+            if (disc) {
+                const ready = disc.state === "ready"
+                rows.push({
+                    text: "Discord",
+                    subtitle: ready ? "Signed in · Friends & presence active"
+                              : disc.state === "setup" ? "Finish Discord sign-in" : "Friends & activity on Discord",
+                    detail: ready ? "Connected" : "Sign in",
+                    panel: { title: "Discord",
+                             about: "See your Discord friends online, read messages, and share what you're playing.",
+                             facts: [{ label: "Status", value: ready ? "Connected" : "Not signed in", tone: ready ? "good" : "warn" }] },
+                    action: () => root.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: root.shell, network: disc }),
+                })
+            }
             return rows
         }
     }
     property var retro: ({})
+    property var discordNet: null
     function loadRetro() { Backend.call("achievements.retroStatus", {}, (r, err) => { if (!err) root.retro = r }) }
-    Component.onCompleted: loadRetro()
+    function loadSocial() {
+        Backend.call("social.overview", {}, (r, err) => {
+            if (!err && r && Array.isArray(r.networks))
+                root.discordNet = r.networks.find(n => n.id === "discord") || { id: "discord", name: "Discord", state: "signedOut" }
+        })
+    }
+    Component.onCompleted: { loadRetro(); loadSocial() }
     Connections {
         target: Backend
-        function onNotification(method, params) { if (method === "achievements.retroChanged") root.retro = params }
+        function onNotification(method, params) {
+            if (method === "achievements.retroChanged") root.retro = params
+            else if (method === "social.changed" && params && Array.isArray(params.networks))
+                root.discordNet = params.networks.find(n => n.id === "discord") || root.discordNet
+        }
     }
     ConfirmDialog { id: confirm; parent: root.dialogParent; anchors.fill: parent; returnFocus: menu }
 }

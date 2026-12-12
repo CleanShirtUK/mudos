@@ -462,13 +462,14 @@ Window {
         }
     }
 
-    // ---- the console UI, authored at 1920x1080 and scaled to the output ----
+    // ---- responsive console UI canvas: scales to fill 16:9, 16:10, 21:9, and 4:3 edge-to-edge (#22) ----
+    readonly property real uiScale: Math.max(0.25, Math.min(home.width / 1920.0, home.height / 1080.0))
     Item {
         id: stage
-        width: 1920
-        height: 1080
+        width: Math.max(1920, Math.round(home.width / home.uiScale))
+        height: Math.max(1080, Math.round(home.height / home.uiScale))
         anchors.centerIn: parent
-        scale: Math.min(home.width / width, home.height / height)
+        scale: home.uiScale
 
         Backdrop { anchors.fill: parent }
         StackView {
@@ -670,10 +671,10 @@ Window {
 
         LaunchScreen {
             visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
-            width: 1920
-            height: 1080
+            width: stage.width
+            height: stage.height
             anchors.centerIn: parent
-            scale: Math.min(overlay.width / width, overlay.height / height)
+            scale: home.uiScale
             game: home.runningGame
             mode: home.stopCover ? "stopping" : "starting"
             stage: home.running && home.running.stage ? home.running.stage : ""
@@ -681,10 +682,10 @@ Window {
         }
         Item {
             visible: home.guideOpen   // nothing to render while hidden
-            width: 1920
-            height: 1080
+            width: stage.width
+            height: stage.height
             anchors.centerIn: parent
-            scale: Math.min(overlay.width / width, overlay.height / height)
+            scale: home.uiScale
             GuideMenu {
                 id: guideMenu
                 anchors.fill: parent
@@ -694,10 +695,10 @@ Window {
         }
         Item {
             visible: home.overlayPowerOpen
-            width: 1920
-            height: 1080
+            width: stage.width
+            height: stage.height
             anchors.centerIn: parent
-            scale: Math.min(overlay.width / width, overlay.height / height)
+            scale: home.uiScale
             PowerMenu {
                 id: overlayPowerMenu
                 anchors.fill: parent
@@ -710,10 +711,10 @@ Window {
             id: overlayLinkLoader
             active: !!home.overlayGameLink
             visible: active
-            width: 1920
-            height: 1080
+            width: stage.width
+            height: stage.height
             anchors.centerIn: parent
-            scale: Math.min(overlay.width / width, overlay.height / height)
+            scale: home.uiScale
             sourceComponent: Component {
                 GameLinkPage {
                     shell: home

@@ -39,6 +39,7 @@ from .dialogs import open_homesaves_dialog, open_provider_signin_dialog
 from .guides import KEY_GUIDES, make_link_button, open_url
 
 PERF_NAMES = ["Off", "FPS", "Compact", "Detailed", "Full"]
+MASK_SENTINEL = "••••••••••••••••"
 
 
 def _esc(text: str) -> str:
@@ -58,6 +59,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._on_finish = on_finish
         self._step_idx = 0
         self._guard = False
+        self._dirty_keys: set[str] = set()
         self._installing_bundled = False
         self._installing_pkgs = False
 
@@ -180,6 +182,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.daemon.call("framegen.status", {}, self._on_fg_status)
         self.daemon.call("perfoverlay.status", {}, self._on_po_status)
         self.daemon.call("saves.homeStatus", {}, self._on_hs_status)
+        self.daemon.call("social.overview", {}, self._on_social_status)
 
     def _wrap_page(self, page: Adw.PreferencesPage) -> Gtk.ScrolledWindow:
         return Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=page)
@@ -530,9 +533,14 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.steam_grp.add(self.steam_id_row)
 
         self.steam_key_row = Adw.PasswordEntryRow(title="Steam Web API Key (optional)")
+        self.steam_key_row.connect("changed", lambda *_: self._mark_dirty("steam_key"))
+        clear_steam_btn = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
+                                     tooltip_text="Clear saved Steam Web API key")
+        clear_steam_btn.connect("clicked", lambda *_: self._clear_steam_key())
         save_steam_btn = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
         save_steam_btn.add_css_class("suggested-action")
         save_steam_btn.connect("clicked", lambda *_: self._save_steam())
+        self.steam_key_row.add_suffix(clear_steam_btn)
         self.steam_key_row.add_suffix(save_steam_btn)
         self.steam_grp.add(self.steam_key_row)
         page.add(self.steam_grp)
@@ -540,7 +548,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         # Epic & GOG
         self.other_stores_grp = Adw.PreferencesGroup(
             title="Other PC Game Stores (Optional)",
-            description="Sign in once via your web browser to browse, install, and launch your Epic Games and GOG libraries.",
+            description="Sign in once to browse, install, and launch your Epic Games and GOG libraries.",
         )
         self._prov_rows: dict[str, Adw.ActionRow] = {}
         self._prov_btns: dict[str, Gtk.Button] = {}
@@ -562,6 +570,18 @@ class OnboardingWindow(Adw.ApplicationWindow):
             self.other_stores_grp.add(row)
         page.add(self.other_stores_grp)
 
+        # Social (Discord) (#33)
+        social_grp = Adw.PreferencesGroup(
+            title="Friends &amp; Social (Optional)",
+            description="Connect Discord to see friends online and show rich presence while playing.",
+        )
+        self.discord_row = Adw.ActionRow(title="Discord", subtitle="Checking…")
+        self.discord_btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
+        self.discord_btn.connect("clicked", lambda *_: self._connect_discord())
+        self.discord_row.add_suffix(self.discord_btn)
+        social_grp.add(self.discord_row)
+        page.add(social_grp)
+
         return self._wrap_page(page)
 
     # ======================================================================
@@ -581,6 +601,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         sgdb_grp.add(sgdb_help)
 
         self.sgdb_key_row = Adw.PasswordEntryRow(title="SteamGridDB API Key")
+        self.sgdb_key_row.connect("changed", lambda *_: self._mark_dirty("sgdb"))
         sgdb_grp.add(self.sgdb_key_row)
         page.add(sgdb_grp)
 
@@ -594,7 +615,9 @@ class OnboardingWindow(Adw.ApplicationWindow):
         igdb_grp.add(igdb_help)
 
         self.igdb_id_row = Adw.EntryRow(title="IGDB Client ID")
+        self.igdb_id_row.connect("changed", lambda *_: self._mark_dirty("igdb_id"))
         self.igdb_secret_row = Adw.PasswordEntryRow(title="IGDB Client Secret")
+        self.igdb_secret_row.connect("changed", lambda *_: self._mark_dirty("igdb_secret"))
         igdb_grp.add(self.igdb_id_row)
         igdb_grp.add(self.igdb_secret_row)
 
@@ -659,6 +682,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.ra_user_row = Adw.EntryRow(title="RetroAchievements Username")
         self.ra_pass_row = Adw.PasswordEntryRow(title="Password (optional — signs emulators in once, not stored)")
         self.ra_key_row = Adw.PasswordEntryRow(title="Web API Key")
+        self.ra_key_row.connect("changed", lambda *_: self._mark_dirty("ra_key"))
         ra_grp.add(self.ra_user_row)
         ra_grp.add(self.ra_pass_row)
         ra_grp.add(self.ra_key_row)
@@ -853,10 +877,72 @@ class OnboardingWindow(Adw.ApplicationWindow):
         d.mkdir(parents=True, exist_ok=True)
         open_url(d.as_uri(), self)
 
-    def _save_steam(self) -> None:
+    def _mark_dirty(self, field: str) -> None:
+        if not self._guard:
+            self._dirty_keys.add(field)
+
+    def _set_masked_if_saved(self, row: Adw.EntryRow, saved: bool, field: str, base_title: str) -> None:
+        self._guard = True
+        row.set_title(f"{base_title} (Saved ✓)" if saved else base_title)
+        if saved and field not in self._dirty_keys:
+            row.set_text(MASK_SENTINEL)
+        elif not saved and row.get_text() == MASK_SENTINEL:
+            row.set_text("")
+        self._guard = False
+
+    def _connect_discord(self) -> None:
+        def started(r, err):
+            if err:
+                self.toast(err)
+                return
+            if isinstance(r, dict) and r.get("url"):
+                open_url(str(r["url"]), self)
+                self.toast("Complete Discord authorization in your browser")
+            else:
+                self.toast("Discord sign-in started")
+            self.daemon.call("social.overview", {}, self._on_social_status)
+
+        self.daemon.call("social.signIn", {"network": "discord"}, started)
+
+    def _on_social_status(self, r, err) -> None:
+        if err or not isinstance(r, dict) or not hasattr(self, "discord_row"):
+            return
+        nets = r.get("networks") or []
+        d = next((n for n in nets if n.get("id") == "discord"), None)
+        if not d:
+            self.discord_row.set_subtitle("Discord SDK not installed on this machine (optional)")
+            self.discord_btn.set_sensitive(False)
+            return
+        st = str(d.get("state") or "")
+        if st == "ready":
+            self.discord_row.set_subtitle("Connected ✓")
+            self.discord_btn.set_label("Connected")
+            self.discord_btn.set_sensitive(False)
+        else:
+            self.discord_row.set_subtitle("Sign in to show friends &amp; activity")
+            self.discord_btn.set_label("Sign In")
+            self.discord_btn.set_sensitive(True)
+
+    def _clear_steam_key(self) -> None:
+        self._dirty_keys.discard("steam_key")
+        self._guard = True
+        self.steam_key_row.set_text("")
+        self._guard = False
         self.daemon.call(
             "steamDesktop.configure",
-            {"apiKey": self.steam_key_row.get_text().strip(), "steamId": self.steam_id_row.get_text().strip()},
+            {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()},
+            lambda r, err: (self.toast(err or "Cleared Steam Web API key"), self._on_steam_status(r, err)),
+        )
+
+    def _save_steam(self) -> None:
+        raw_key = self.steam_key_row.get_text().strip()
+        params: dict[str, str] = {"steamId": self.steam_id_row.get_text().strip()}
+        if raw_key != MASK_SENTINEL:
+            params["apiKey"] = raw_key
+        self._dirty_keys.discard("steam_key")
+        self.daemon.call(
+            "steamDesktop.configure",
+            params,
             lambda r, err: (
                 self.toast(err or "Desktop Steam settings saved"),
                 self._on_steam_status(r, err),
@@ -865,14 +951,17 @@ class OnboardingWindow(Adw.ApplicationWindow):
 
     def _save_metadata(self) -> None:
         params: dict[str, str] = {}
-        if v := self.igdb_id_row.get_text().strip():
-            params["igdbClientId"] = v
-        if v := self.igdb_secret_row.get_text().strip():
-            params["igdbClientSecret"] = v
-        if v := self.sgdb_key_row.get_text().strip():
-            params["sgdbKey"] = v
+        v_id = self.igdb_id_row.get_text().strip()
+        v_sec = self.igdb_secret_row.get_text().strip()
+        v_sgdb = self.sgdb_key_row.get_text().strip()
+        if v_id and v_id != MASK_SENTINEL:
+            params["igdbClientId"] = v_id
+        if v_sec and v_sec != MASK_SENTINEL:
+            params["igdbClientSecret"] = v_sec
+        if v_sgdb and v_sgdb != MASK_SENTINEL:
+            params["sgdbKey"] = v_sgdb
         if not params:
-            self.toast("Enter at least one key first, or click Next to skip")
+            self.toast("Saved keys are already up to date (edit a field to replace, or click Next)")
             return
         self.meta_save_btn.set_sensitive(False)
         self.meta_save_row.set_subtitle("Verifying keys with SteamGridDB / IGDB…")
@@ -884,9 +973,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
                 self.meta_save_row.set_subtitle(_esc(f"Verification failed: {err}"))
                 return
             self.toast("Metadata keys verified and saved!")
-            self.igdb_id_row.set_text("")
-            self.igdb_secret_row.set_text("")
-            self.sgdb_key_row.set_text("")
+            self._dirty_keys.difference_update({"sgdb", "igdb_id", "igdb_secret"})
             self._on_meta_status(r, None)
 
         self.daemon.call("metadata.setKeys", params, done)
@@ -894,7 +981,8 @@ class OnboardingWindow(Adw.ApplicationWindow):
     def _save_ra(self) -> None:
         user = self.ra_user_row.get_text().strip()
         pwd = self.ra_pass_row.get_text()
-        key = self.ra_key_row.get_text().strip()
+        raw_key = self.ra_key_row.get_text().strip()
+        key = "" if raw_key == MASK_SENTINEL else raw_key
         if not user:
             self.toast("Enter your RetroAchievements username first")
             return
@@ -909,7 +997,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
                 return
             self.toast("RetroAchievements verified and saved!")
             self.ra_pass_row.set_text("")
-            self.ra_key_row.set_text("")
+            self._dirty_keys.discard("ra_key")
             self._on_ra_status(r, None)
 
         self.daemon.call("achievements.retroSignIn", {"username": user, "password": pwd, "apiKey": key}, done)
@@ -919,14 +1007,16 @@ class OnboardingWindow(Adw.ApplicationWindow):
             return
         self._steam_info = r
         libs = r.get("libraries") or []
+        has_key = bool(r.get("hasApiKey"))
         if r.get("installed"):
             who = r.get("personaName") or r.get("steamId") or "Detected"
-            key_str = " · Web API key saved" if r.get("hasApiKey") else " · Installed games auto-detected"
+            key_str = " · Web API key saved ✓" if has_key else " · Installed games auto-detected"
             self.steam_status_row.set_subtitle(_esc(f"{who} · {len(libs)} library folder(s){key_str}"))
         else:
             self.steam_status_row.set_subtitle("Desktop Steam not found — install Steam to manage Steam games")
         if r.get("steamId") and not self.steam_id_row.get_text():
             self.steam_id_row.set_text(str(r["steamId"]))
+        self._set_masked_if_saved(self.steam_key_row, has_key, "steam_key", "Steam Web API Key (optional)")
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 
@@ -958,9 +1048,14 @@ class OnboardingWindow(Adw.ApplicationWindow):
         if err or not isinstance(r, dict):
             return
         self._meta_info = r
-        igdb = "IGDB saved" if r.get("igdb") else "IGDB not set"
-        sgdb = "SteamGridDB saved" if r.get("sgdb") else "SteamGridDB not set"
+        has_igdb = bool(r.get("igdb"))
+        has_sgdb = bool(r.get("sgdb"))
+        igdb = "IGDB saved ✓" if has_igdb else "IGDB not set"
+        sgdb = "SteamGridDB saved ✓" if has_sgdb else "SteamGridDB not set"
         self.meta_save_row.set_subtitle(_esc(f"{sgdb} · {igdb}"))
+        self._set_masked_if_saved(self.sgdb_key_row, has_sgdb, "sgdb", "SteamGridDB API Key")
+        self._set_masked_if_saved(self.igdb_id_row, has_igdb, "igdb_id", "IGDB Client ID")
+        self._set_masked_if_saved(self.igdb_secret_row, has_igdb, "igdb_secret", "IGDB Client Secret")
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 
@@ -969,15 +1064,17 @@ class OnboardingWindow(Adw.ApplicationWindow):
             return
         self._ra_info = r
         user = r.get("username") or ""
+        has_key = bool(r.get("apiKey"))
         if user:
             parts = [f"Signed in as {user}"]
-            if r.get("apiKey"):
-                parts.append("API key saved")
+            if has_key:
+                parts.append("API key saved ✓")
             self.ra_status_row.set_subtitle(_esc(" · ".join(parts)))
             if not self.ra_user_row.get_text():
                 self.ra_user_row.set_text(str(user))
         else:
             self.ra_status_row.set_subtitle("Not configured")
+        self._set_masked_if_saved(self.ra_key_row, has_key, "ra_key", "Web API Key")
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 

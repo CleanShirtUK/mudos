@@ -136,7 +136,32 @@ window, .mudos-root {
 .mudos-hint-text {
     font-size: 15px;
     font-weight: 600;
-    color: rgba(220, 232, 250, 0.85);
+    color: rgba(220, 232, 250, 0.88);
+}
+.mudos-glyph {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 800;
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+}
+.mudos-glyph-a { background-color: #2ecc71; color: #091a10; border-color: rgba(255, 255, 255, 0.45); }
+.mudos-glyph-b { background-color: #e74c3c; color: #ffffff; border-color: rgba(255, 255, 255, 0.40); }
+.mudos-glyph-x { background-color: #3498db; color: #ffffff; border-color: rgba(255, 255, 255, 0.40); }
+.mudos-glyph-y { background-color: #f1c40f; color: #1a1400; border-color: rgba(255, 255, 255, 0.45); }
+.mudos-glyph-pill {
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    color: #eef4ff;
+    background-color: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.28);
 }
 .mudos-log {
     font-family: monospace;
@@ -452,11 +477,15 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._focusables: list[Gtk.Widget] = []
         self._focus_idx = 0
         self._wifi_auto_tried = False
+        self._gamepad_style = "xbox"
+        self._current_hints: list[tuple[str, str]] = []
 
+        # Always set explicit 1280x800 default + maximize before fullscreen so Gamescope
+        # Wayland never renders a narrower surface with a right-edge black margin (#20).
+        self.set_default_size(1280, 800)
         if not preview_mode:
+            self.maximize()
             self.fullscreen()
-        else:
-            self.set_default_size(1280, 800)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         root.add_css_class("mudos-root")
@@ -476,8 +505,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.step_prog.add_css_class("osd")
         root.append(self.step_prog)
 
-        # Center clamped stack
-        clamp = Adw.Clamp(maximum_size=940, vexpand=True)
+        # Center clamped stack (generous 1080px max width for 1280x800 handhelds & 1080p TVs)
+        clamp = Adw.Clamp(maximum_size=1080, vexpand=True)
         self.stack = Gtk.Stack(
             transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
             transition_duration=220,
@@ -493,13 +522,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         clamp.set_child(self.stack)
         root.append(clamp)
 
-        # Bottom controller hint bar
-        hint_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-        hint_bar.add_css_class("mudos-hint-bar")
-        self.hint_lbl = Gtk.Label(label="D-Pad / Stick: Navigate   ·   [A] / Tap: Select   ·   [B]: Back", xalign=0, hexpand=True)
-        self.hint_lbl.add_css_class("mudos-hint-text")
-        hint_bar.append(self.hint_lbl)
-        root.append(hint_bar)
+        # Bottom controller glyph hint bar (#18)
+        self.hint_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22, hexpand=True)
+        self.hint_bar.add_css_class("mudos-hint-bar")
+        root.append(self.hint_bar)
 
         self.set_content(root)
 
@@ -508,11 +534,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         self.add_controller(key_ctrl)
 
-        # Start SDL3 gamepad listener
+        # Start SDL3 gamepad listener with automatic Xbox / PlayStation / Nintendo glyph switching
         self._gamepad = None
         gp_cls = _load_gamepad_class()
         if gp_cls:
-            self._gamepad = gp_cls(self._on_gamepad_action)
+            self._gamepad = gp_cls(self._on_gamepad_action, self._on_gamepad_style)
             self._gamepad.start()
 
         self._show_screen("welcome")
@@ -755,21 +781,60 @@ class InstallerWindow(Adw.ApplicationWindow):
             else:
                 w.remove_css_class("mudos-focused")
 
+    def _on_gamepad_style(self, style: str) -> bool:
+        self._gamepad_style = style
+        self._render_hints(self._current_hints)
+        return False
+
+    def _glyph_label(self, btn: str) -> tuple[str, str]:
+        style = self._gamepad_style
+        if btn == "a":
+            return ({"playstation": "✕", "nintendo": "B"}.get(style, "A"), "mudos-glyph-a")
+        if btn == "b":
+            return ({"playstation": "○", "nintendo": "A"}.get(style, "B"), "mudos-glyph-b")
+        if btn == "x":
+            return ({"playstation": "□", "nintendo": "Y"}.get(style, "X"), "mudos-glyph-x")
+        if btn == "y":
+            return ({"playstation": "△", "nintendo": "X"}.get(style, "Y"), "mudos-glyph-y")
+        if btn == "dpad":
+            return ("✚", "mudos-glyph-pill")
+        if btn == "start":
+            return ({"playstation": "OPTIONS", "nintendo": "+"}.get(style, "MENU"), "mudos-glyph-pill")
+        return (btn.upper(), "mudos-glyph-pill")
+
+    def _render_hints(self, hints: list[tuple[str, str]]) -> None:
+        self._current_hints = hints
+        while ch := self.hint_bar.get_first_child():
+            self.hint_bar.remove(ch)
+        for btn, text in hints:
+            item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
+            if btn:
+                sym, cls = self._glyph_label(btn)
+                badge = Gtk.Label(label=sym, valign=Gtk.Align.CENTER)
+                badge.add_css_class("mudos-glyph" if cls.startswith("mudos-glyph-") and cls != "mudos-glyph-pill" else "mudos-glyph-pill")
+                if cls != "mudos-glyph-pill":
+                    badge.add_css_class(cls)
+                item.append(badge)
+            lbl = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
+            lbl.add_css_class("mudos-hint-text")
+            item.append(lbl)
+            self.hint_bar.append(item)
+
     def _show_screen(self, name: str) -> None:
         self.stack.set_visible_child_name(name)
-        meta = {
-            "welcome": ("Step 1 of 4 · Welcome", 0.20, "D-Pad / Stick: Navigate   ·   [A] / Tap: Select"),
-            "network": ("Step 2 of 4 · Internet", 0.45, "D-Pad: Choose Network   ·   [A]: Select   ·   [X]: Rescan   ·   [B]: Back"),
-            "wifi_osk": ("Step 2 of 4 · Wi-Fi Password", 0.45, "D-Pad: Keys   ·   [A]: Type   ·   [X]: Delete   ·   [Y]: Show/Hide   ·   [Start]: Connect   ·   [B]: Cancel"),
-            "disks": ("Step 3 of 4 · Target Drive", 0.70, "D-Pad: Choose Drive   ·   [A]: Select   ·   [X]: Rescan   ·   [B]: Back"),
-            "confirm": ("Step 3 of 4 · Confirm Erase", 0.75, "D-Pad: Choose   ·   [A]: Confirm   ·   [B]: Cancel"),
-            "installing": ("Step 4 of 4 · Installing Mudos OS", 0.88, "Installing Mudos OS — do not power off"),
-            "done": ("Complete · Ready to Boot", 1.00, "[A] / Tap: Restart into Mudos OS"),
+        meta: dict[str, tuple[str, float, list[tuple[str, str]]]] = {
+            "welcome": ("Step 1 of 4 · Welcome", 0.20, [("dpad", "Navigate"), ("a", "Select / Tap")]),
+            "network": ("Step 2 of 4 · Internet", 0.45, [("dpad", "Choose Network"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
+            "wifi_osk": ("Step 2 of 4 · Wi-Fi Password", 0.45, [("dpad", "Keys"), ("a", "Type"), ("x", "Delete"), ("y", "Show/Hide"), ("start", "Connect"), ("b", "Cancel")]),
+            "disks": ("Step 3 of 4 · Target Drive", 0.70, [("dpad", "Choose Drive"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
+            "confirm": ("Step 3 of 4 · Confirm Erase", 0.75, [("dpad", "Choose"), ("a", "Confirm"), ("b", "Cancel")]),
+            "installing": ("Step 4 of 4 · Installing Mudos OS", 0.88, [("", "Installing Mudos OS — do not power off")]),
+            "done": ("Complete · Ready to Boot", 1.00, [("a", "Restart into Mudos OS")]),
         }
-        pill, frac, hint = meta.get(name, ("Mudos OS Installer", 0.5, ""))
+        pill, frac, hints = meta.get(name, ("Mudos OS Installer", 0.5, []))
         self.step_pill.set_text(pill)
         self.step_prog.set_fraction(frac)
-        self.hint_lbl.set_text(hint)
+        self._render_hints(hints)
 
         if name == "welcome":
             self._set_focusables([self.btn_begin, self.btn_poweroff], 0)

@@ -52,8 +52,21 @@ def recipe_dirs() -> list[Path]:
     dirs = []
     if env := os.environ.get("MUDOS_RECIPES"):
         dirs += [Path(p) for p in env.split(":")]
-    dirs += [Path(__file__).resolve().parents[2] / "recipes", Path("/usr/share/mudos/recipes")]
-    return [d for d in dirs if d.is_dir()]
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share"))
+    dirs += [
+        Path(__file__).resolve().parents[2] / "recipes",
+        xdg_data / "mudos/recipes",
+        Path("/usr/share/mudos/recipes"),
+    ]
+    seen: list[Path] = []
+    for d in dirs:
+        try:
+            r = d.resolve()
+        except OSError:
+            continue
+        if r.is_dir() and r not in seen:
+            seen.append(r)
+    return seen
 
 
 def load_flatpaks() -> dict[str, Recipe]:

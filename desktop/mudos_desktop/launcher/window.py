@@ -6,12 +6,13 @@ import time
 import webbrowser
 from typing import Any, Callable
 
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..daemon import DaemonClient
 from ..usb_creator.view import UsbCreatorView
 from .cards import GameCardWidget, PROVIDER_NAMES, format_bytes
 from .detail import GameDetailDialog
+from .guide_overlay import GuideOverlayWindow
 from .ports_dialog import PortDetailDialog
 from .settings import SettingsView
 
@@ -50,6 +51,15 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.lib_source_filter = ""
         self.lib_sort = "title"
         self.lib_fav_only = False
+        self.avail_source_filter = ""
+        self.avail_platform_filter = ""
+        self.avail_sort = "title"
+        self.avail_limit = 80
+        self._avail_sources: list[str] = [""]
+        self._avail_platforms: list[str] = [""]
+        self.running_game: dict[str, Any] | None = None
+        self._launch_timer_id: int = 0
+        self._guide_win: GuideOverlayWindow | None = None
 
         self.toast_overlay = Adw.ToastOverlay()
         self.split = Adw.NavigationSplitView(min_sidebar_width=210, max_sidebar_width=260)
@@ -92,6 +102,14 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.refresh_btn.connect("clicked", lambda *_: self._refresh_all())
         self.header.pack_end(self.refresh_btn)
 
+        self.guide_btn = Gtk.Button(icon_name="input-gaming-symbolic", tooltip_text="Open Mudos Guide Overlay (Ctrl+Shift+G)")
+        self.guide_btn.connect("clicked", lambda *_: self._open_guide_overlay())
+        self.header.pack_end(self.guide_btn)
+
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_window_key)
+        self.add_controller(key_ctrl)
+
         # App menu (Refresh, Setup Wizard, Switch to USB Creator Only)
         menu = Gio.Menu()
         menu.append("Refresh All Stores", "win.refresh")
@@ -113,6 +131,33 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.add_action(act_usb)
 
         content_toolbar.add_top_bar(self.header)
+
+        # Live launch / running progress banner (#12)
+        self.launch_bar = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=12,
+            visible=False,
+            margin_top=8, margin_bottom=8, margin_start=16, margin_end=16,
+        )
+        self.launch_bar.add_css_class("card")
+        self.launch_spinner = Gtk.Spinner(spinning=True, valign=Gtk.Align.CENTER)
+        self.launch_text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
+        self.launch_stage_lbl = Gtk.Label(label="Launching…", xalign=0)
+        self.launch_stage_lbl.add_css_class("heading")
+        self.launch_detail_lbl = Gtk.Label(label="", xalign=0)
+        self.launch_detail_lbl.add_css_class("dim-label")
+        self.launch_text_box.append(self.launch_stage_lbl)
+        self.launch_text_box.append(self.launch_detail_lbl)
+        self.launch_guide_btn = Gtk.Button(label="Guide", valign=Gtk.Align.CENTER)
+        self.launch_guide_btn.connect("clicked", lambda *_: self._open_guide_overlay())
+        self.launch_stop_btn = Gtk.Button(label="Force Stop", valign=Gtk.Align.CENTER)
+        self.launch_stop_btn.add_css_class("destructive-action")
+        self.launch_stop_btn.connect("clicked", lambda *_: self.daemon.call("library.quit", {}))
+        self.launch_bar.append(self.launch_spinner)
+        self.launch_bar.append(self.launch_text_box)
+        self.launch_bar.append(self.launch_guide_btn)
+        self.launch_bar.append(self.launch_stop_btn)
+        content_toolbar.add_top_bar(self.launch_bar)
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
 
@@ -138,9 +183,32 @@ class LauncherWindow(Adw.ApplicationWindow):
         lib_outer.append(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.lib_flow))
         self.stack.add_named(lib_outer, "library")
 
-        # Available page (refresh banner + grouped shelves)
-        self.avail_box, self.avail_scroll = self._make_scroll_box()
-        self.stack.add_named(self.avail_scroll, "available")
+        # Available page (#7): Source + Platform + Sort filter bar + full paged grid (no 40-item cap!)
+        avail_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        avail_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10,
+                            margin_top=12, margin_bottom=8, margin_start=20, margin_end=20)
+        self.avail_source_dd = Gtk.DropDown.new_from_strings(["All Sources"])
+        self.avail_source_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
+        self.avail_platform_dd = Gtk.DropDown.new_from_strings(["All Platforms"])
+        self.avail_platform_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
+        self.avail_sort_dd = Gtk.DropDown.new_from_strings(["Title", "Recently Added", "Release Year", "Size"])
+        self.avail_sort_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=False))
+        avail_bar.append(self.avail_source_dd)
+        avail_bar.append(self.avail_platform_dd)
+        avail_bar.append(self.avail_sort_dd)
+        avail_outer.append(avail_bar)
+        avail_scroll_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.avail_flow = self._make_flow_grid()
+        avail_scroll_inner.append(self.avail_flow)
+        self.avail_more_btn = Gtk.Button(label="Load More Games", halign=Gtk.Align.CENTER, visible=False, margin_bottom=24)
+        self.avail_more_btn.add_css_class("pill")
+        self.avail_more_btn.connect("clicked", lambda *_: self._load_more_available())
+        avail_scroll_inner.append(self.avail_more_btn)
+        self.avail_empty_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)
+        avail_scroll_inner.append(self.avail_empty_box)
+        self.avail_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=avail_scroll_inner)
+        avail_outer.append(self.avail_scroll)
+        self.stack.add_named(avail_outer, "available")
 
         # Store & Ports page
         self.store_box, self.store_scroll = self._make_scroll_box()
@@ -205,6 +273,52 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.daemon.call("library.list", {}, self._on_games_list)
         self.daemon.call("library.providers", {}, self._on_providers_list)
         self.daemon.call("jobs.list", {}, self._on_jobs_list)
+        self.daemon.call("library.running", {}, lambda r, _e: self._update_running_banner(r))
+
+    def _on_window_key(self, _ctrl, keyval: int, _keycode: int, state) -> bool:
+        ctrl_shift = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        if (state & ctrl_shift) == ctrl_shift and keyval in (Gdk.KEY_g, Gdk.KEY_G):
+            self._open_guide_overlay()
+            return True
+        return False
+
+    def _open_guide_overlay(self) -> None:
+        if self._guide_win is not None:
+            self._guide_win.present()
+            return
+        win = GuideOverlayWindow(self, self.daemon, self.running_game, self.toast)
+        win.connect("close-request", lambda *_: setattr(self, "_guide_win", None) or False)
+        self._guide_win = win
+        win.present()
+
+    def _update_running_banner(self, state: dict[str, Any] | None) -> None:
+        self.running_game = state if isinstance(state, dict) and state.get("gameId") else None
+        if not self.running_game:
+            self.launch_bar.set_visible(False)
+            if self._launch_timer_id:
+                GLib.source_remove(self._launch_timer_id)
+                self._launch_timer_id = 0
+            return
+        self.launch_bar.set_visible(True)
+        gid = str(self.running_game.get("gameId") or "")
+        title = str((self.games_by_id.get(gid) or {}).get("title") or gid)
+        stage = str(self.running_game.get("stage") or f"Running {title}")
+        detail = str(self.running_game.get("detail") or "")
+        started = float(self.running_game.get("started") or time.time())
+        elapsed = max(0, int(time.time() - started))
+        mins, secs = divmod(elapsed, 60)
+        elapsed_str = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
+        self.launch_stage_lbl.set_text(f"{stage}  ({elapsed_str})")
+        self.launch_detail_lbl.set_text(detail or title)
+        if not self._launch_timer_id:
+            self._launch_timer_id = GLib.timeout_add(1000, self._tick_launch_banner)
+
+    def _tick_launch_banner(self) -> bool:
+        if not self.running_game:
+            self._launch_timer_id = 0
+            return False
+        self._update_running_banner(self.running_game)
+        return True
 
     def _refresh_all(self) -> None:
         self.daemon.call("library.refresh", {})
@@ -257,6 +371,20 @@ class LauncherWindow(Adw.ApplicationWindow):
                 self.toast(f"{params.get('title', 'Job')} failed: {params.get('error', '')}")
             if self.active_page == "downloads":
                 self._render_downloads()
+        elif method == "job.cleared":
+            self.jobs = [j for j in self.jobs if j.get("state") in ("queued", "running")]
+            if self.active_page == "downloads":
+                self._render_downloads()
+        elif method in ("game.state", "game.changed"):
+            self._update_running_banner(params if isinstance(params, dict) else None)
+        elif method == "game.failed" and isinstance(params, dict):
+            self._update_running_banner(None)
+            self.toast(str(params.get("error") or "Game failed to start"))
+        elif method == "saves.synced" and isinstance(params, dict):
+            if params.get("ok"):
+                self.toast("Game saves synced to Home Server ✓")
+            elif params.get("error"):
+                self.toast(f"Save sync warning: {params['error']}")
         elif method == "provider.changed" and isinstance(params, dict):
             pid = params.get("id")
             self.providers = [p for p in self.providers if p.get("id") != pid] + [params]
@@ -271,6 +399,47 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.lib_source_dd.set_model(Gtk.StringList.new(labels))
         idx = self._lib_sources.index(prev) if prev in self._lib_sources else 0
         self.lib_source_dd.set_selected(idx)
+
+        # Available sources & platforms dropdowns (#7)
+        avail = [g for g in self.games if not g.get("installed")]
+        a_seen = sorted({str(g.get("provider") or "") for g in avail if g.get("provider")})
+        self._avail_sources = [""] + a_seen
+        a_labels = ["All Sources"] + [PROVIDER_NAMES.get(p, p.title()) for p in a_seen]
+        prev_a = self.avail_source_filter
+        self.avail_source_dd.set_model(Gtk.StringList.new(a_labels))
+        self.avail_source_dd.set_selected(self._avail_sources.index(prev_a) if prev_a in self._avail_sources else 0)
+        self._rebuild_avail_platforms()
+
+    def _rebuild_avail_platforms(self) -> None:
+        avail = [g for g in self.games if not g.get("installed")]
+        if self.avail_source_filter:
+            avail = [g for g in avail if g.get("provider") == self.avail_source_filter]
+        plats = sorted({str(g.get("platform") or "") for g in avail if g.get("platform")})
+        self._avail_platforms = [""] + plats
+        labels = ["All Platforms"] + [p.upper() if len(p) <= 4 else p.replace("-", " ").title() for p in plats]
+        prev_p = self.avail_platform_filter
+        self.avail_platform_dd.set_model(Gtk.StringList.new(labels))
+        self.avail_platform_dd.set_selected(self._avail_platforms.index(prev_p) if prev_p in self._avail_platforms else 0)
+        self.avail_platform_dd.set_visible(len(plats) > 1)
+
+    def _on_avail_filter_changed(self, *, reset_limit: bool = False) -> None:
+        sel_s = self.avail_source_dd.get_selected()
+        new_src = self._avail_sources[sel_s] if 0 <= sel_s < len(self._avail_sources) else ""
+        src_changed = new_src != self.avail_source_filter
+        self.avail_source_filter = new_src
+        if src_changed:
+            self.avail_platform_filter = ""
+            self._rebuild_avail_platforms()
+        sel_p = self.avail_platform_dd.get_selected()
+        self.avail_platform_filter = self._avail_platforms[sel_p] if 0 <= sel_p < len(self._avail_platforms) else ""
+        self.avail_sort = ("title", "added", "year", "size")[self.avail_sort_dd.get_selected()]
+        if reset_limit:
+            self.avail_limit = 80
+        self._render_available()
+
+    def _load_more_available(self) -> None:
+        self.avail_limit += 80
+        self._render_available()
 
     def _on_lib_filter_changed(self) -> None:
         sel = self.lib_source_dd.get_selected()
@@ -306,6 +475,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self._render_downloads()
         elif self.active_page == "usb":
             self.usb_view.refresh_drives()
+            self.usb_view.ensure_auto_imported()
         elif self.active_page == "settings":
             self.settings_view.refresh()
 
@@ -407,32 +577,59 @@ class LauncherWindow(Adw.ApplicationWindow):
 
     # ---- Available --------------------------------------------------------
     def _render_available(self) -> None:
-        self._clear(self.avail_box)
+        self._clear(self.avail_flow)
+        self._clear(self.avail_empty_box)
         q = self.search_entry.get_text().strip().casefold()
         avail = [g for g in self.games if not g.get("installed")]
+        if self.avail_source_filter:
+            avail = [g for g in avail if g.get("provider") == self.avail_source_filter]
+        if self.avail_platform_filter:
+            avail = [g for g in avail if str(g.get("platform") or "") == self.avail_platform_filter]
         if q:
-            avail = [g for g in avail if q in str(g.get("title") or "").casefold()]
-        self.page_title.set_subtitle(f"{len(avail)} available to install")
+            avail = [
+                g for g in avail
+                if q in str(g.get("title") or "").casefold()
+                or q in str(g.get("platform") or "").casefold()
+                or q in str(g.get("provider") or "").casefold()
+            ]
 
-        # Group by provider
-        by_prov: dict[str, list[dict[str, Any]]] = {}
-        for g in avail:
-            by_prov.setdefault(str(g.get("provider") or "other"), []).append(g)
+        if self.avail_sort == "added":
+            avail.sort(key=lambda g: (-(g.get("addedAt") or 0), str(g.get("sortTitle") or g.get("title") or "").casefold()))
+        elif self.avail_sort == "year":
+            avail.sort(key=lambda g: (-(g.get("releaseYear") or 0), str(g.get("sortTitle") or g.get("title") or "").casefold()))
+        elif self.avail_sort == "size":
+            avail.sort(key=lambda g: (-(g.get("downloadSize") or g.get("installSize") or 0), str(g.get("sortTitle") or g.get("title") or "").casefold()))
+        else:
+            avail.sort(key=lambda g: str(g.get("sortTitle") or g.get("title") or "").casefold())
 
-        for pid, rows in sorted(by_prov.items()):
-            rows.sort(key=lambda g: str(g.get("sortTitle") or g.get("title") or "").casefold())
-            title = PROVIDER_NAMES.get(pid, pid.title())
-            cards = [GameCardWidget(g, self._open_game) for g in rows[:40]]
-            sub = f"{len(rows)} games" + (" (showing first 40 — use search to filter)" if len(rows) > 40 else "")
-            self.avail_box.append(self._make_shelf(title, sub, cards))
+        total = len(avail)
+        shown = avail[:self.avail_limit]
+        self.page_title.set_subtitle(
+            f"Showing {len(shown)} of {total} available" if total > len(shown) else f"{total} available to install"
+        )
+        for g in shown:
+            prov_lbl = PROVIDER_NAMES.get(str(g.get("provider") or ""), str(g.get("provider") or "").title())
+            plat = str(g.get("platform") or "")
+            sub = f"{prov_lbl} · {plat.upper()}" if plat and g.get("provider") in ("romm", "emulation") else prov_lbl
+            self.avail_flow.append(GameCardWidget(g, self._open_game, subheading=sub))
 
-        if not by_prov:
+        if total > len(shown):
+            rem = total - len(shown)
+            self.avail_more_btn.set_label(f"Load More ({rem} remaining)")
+            self.avail_more_btn.set_visible(True)
+        else:
+            self.avail_more_btn.set_visible(False)
+
+        if not total:
+            self.avail_empty_box.set_visible(True)
             status = Adw.StatusPage(
                 icon_name="folder-download-symbolic",
                 title="Nothing Available to Install",
-                description="Sign in to Epic, GOG, RomM, or add a Steam Web API key in Settings to browse your full backlog.",
+                description="Sign in to Epic, GOG, RomM, or add a Steam Web API key in Settings — or clear your current filter.",
             )
-            self.avail_box.append(status)
+            self.avail_empty_box.append(status)
+        else:
+            self.avail_empty_box.set_visible(False)
 
     # ---- Store & Ports ----------------------------------------------------
     def _load_store(self) -> None:
@@ -491,16 +688,40 @@ class LauncherWindow(Adw.ApplicationWindow):
                                               description="Active installs and updates appear here."))
             return
         grp = Adw.PreferencesGroup(title="Downloads &amp; Installs")
+        has_finished = any(j.get("state") not in ("queued", "running") for j in self.jobs)
+        if has_finished:
+            clear_btn = Gtk.Button(label="Clear Finished", valign=Gtk.Align.CENTER)
+            clear_btn.connect("clicked", lambda *_: self.daemon.call("jobs.clearFinished", {}))
+            grp.set_header_suffix(clear_btn)
         for job in reversed(self.jobs):
-            stage = str(job.get("stage") or job.get("state") or "")
+            state = str(job.get("state") or "")
+            stage = str(job.get("stage") or state)
             prog = float(job.get("progress") if job.get("progress") is not None else -1)
-            pct = f" · {int(prog * 100)}%" if prog >= 0 else ""
-            rate = f" · {format_bytes(job['rate'])}/s" if (job.get("rate") or 0) > 0 else ""
-            row = Adw.ActionRow(title=str(job.get("title") or "Job"), subtitle=f"{stage}{pct}{rate}")
-            if job.get("state") in ("queued", "running"):
+            pct = f" · {int(prog * 100)}%" if prog >= 0 and state in ("queued", "running") else ""
+            rate = f" · {format_bytes(job['rate'])}/s" if (job.get("rate") or 0) > 0 and state == "running" else ""
+            if state == "done":
+                sub = "Installed ✓" if job.get("kind") == "install" else "Completed ✓"
+            elif state == "failed":
+                err_txt = str(job.get("error") or "Unknown error")
+                sub = f"Failed: {err_txt}"
+            else:
+                sub = f"{stage}{pct}{rate}"
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(str(job.get("title") or "Job")),
+                subtitle=GLib.markup_escape_text(sub),
+            )
+            if state in ("queued", "running"):
                 cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
                 jid = job["id"]
                 cancel.connect("clicked", lambda *_, j=jid: self.daemon.call("jobs.cancel", {"jobId": j}))
                 row.add_suffix(cancel)
+            elif state == "done":
+                ic = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
+                ic.add_css_class("success")
+                row.add_suffix(ic)
+            elif state == "failed":
+                ic = Gtk.Image.new_from_icon_name("dialog-error-symbolic")
+                ic.add_css_class("error")
+                row.add_suffix(ic)
             grp.add(row)
         self.dl_box.append(grp)

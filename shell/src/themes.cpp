@@ -144,15 +144,15 @@ QVariantMap Themes::merge(const QVariantMap &base, const QVariantMap &over, cons
 void Themes::load()
 {
     QStringList problems;
-    QVariantMap tokens = read(builtinRoot + '/' + defaultId, problems);
+    QVariantMap tokens = read(builtinRoot + '/' + schemaBaseId, problems);
     QString id = m_current;
     if (!m_dirs.contains(id)) {
         if (id != defaultId)
             problems << QStringLiteral("theme \"%1\" is not installed; using the default").arg(id);
-        id = defaultId;
+        id = m_dirs.contains(defaultId) ? defaultId : schemaBaseId;
     }
     m_dir = dirOf(id);
-    if (id != defaultId || m_dir != builtinRoot + '/' + defaultId) {
+    if (id != schemaBaseId || m_dir != builtinRoot + '/' + schemaBaseId) {
         QStringList own;
         const QVariantMap over = read(m_dir, own);
         problems << own;
@@ -162,7 +162,7 @@ void Themes::load()
     if (tokens.value("flavours").toList().isEmpty()) {
         problems << QStringLiteral("flavours: none given, using the default");
         QStringList ignore;
-        tokens.insert("flavours", read(builtinRoot + '/' + defaultId, ignore).value("flavours"));
+        tokens.insert("flavours", read(builtinRoot + '/' + schemaBaseId, ignore).value("flavours"));
     }
     const QVariantMap type = tokens.value("type").toMap();
     for (const QVariant &font : type.value("fonts").toList()) {

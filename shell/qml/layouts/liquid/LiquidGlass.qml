@@ -13,7 +13,7 @@ Item {
     property real aberration: Theme.t.liquid ? Theme.t.liquid.aberration : 0.5
     property real frost: 4
     property real shine: 1
-    property color tint: Qt.rgba(1, 1, 1, 0.06)
+    property color tint: Theme.fade(Theme.palettePrimary, 0.09)
     readonly property bool live: !!Ui.liquidScene && Ui.liquidScene.Window.window === glass.Window.window
 
     Loader {   // only in the window whose scene it reads

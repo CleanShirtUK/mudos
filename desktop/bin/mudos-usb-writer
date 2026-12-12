@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -82,7 +83,7 @@ def eject_usb(device: str) -> bool:
     return False
 
 
-def write_iso(iso_path: Path, device: str) -> None:
+def write_iso(iso_path: Path, device: str) -> tuple[int, str]:
     total = iso_path.stat().st_size
     if total <= 0:
         raise RuntimeError("ISO file is empty.")
@@ -92,10 +93,12 @@ def write_iso(iso_path: Path, device: str) -> None:
     sync_every = 16 * 1024 * 1024
     t0 = time.monotonic()
     last_emit = 0.0
+    src_hash = hashlib.sha256()
     try:
         with open(iso_path, "rb") as src, open(device, "wb", buffering=0) as dst:
             fd = dst.fileno()
             while buf := src.read(chunk_size):
+                src_hash.update(buf)
                 dst.write(buf)
                 n = len(buf)
                 written += n
@@ -108,7 +111,7 @@ def write_iso(iso_path: Path, device: str) -> None:
                     mb_s = (written / (1024 * 1024)) / max(0.1, now - t0)
                     emit(
                         "Flashing Mudos OS image…",
-                        0.80 * (written / total),
+                        0.72 * (written / total),
                         f"{written / (1024**2):.0f} / {total / (1024**2):.0f} MB ({mb_s:.1f} MB/s)",
                     )
                     last_emit = now
@@ -125,6 +128,47 @@ def write_iso(iso_path: Path, device: str) -> None:
                 f"USB drive is too small for this ISO ({total / (1024**2):.0f} MB required)."
             ) from err
         raise
+    return total, src_hash.hexdigest()
+
+
+def verify_written_iso(device: str, expected_bytes: int, expected_sha256: str) -> None:
+    """Drop page cache and read back written ISO bytes from USB to catch silent media corruption."""
+    emit("Verifying flashed USB image (SHA-256)…", 0.74, "Flushing cache & reading back")
+    if shutil.which("blockdev"):
+        subprocess.run(["blockdev", "--flushbufs", device], check=False, capture_output=True)
+    h = hashlib.sha256()
+    read_total = 0
+    chunk_size = 1 * 1024 * 1024
+    last_emit = 0.0
+    t0 = time.monotonic()
+    with open(device, "rb", buffering=0) as fh:
+        try:
+            os.posix_fadvise(fh.fileno(), 0, expected_bytes, os.POSIX_FADV_DONTNEED)
+        except (AttributeError, OSError):
+            pass
+        while read_total < expected_bytes:
+            want = min(chunk_size, expected_bytes - read_total)
+            buf = fh.read(want)
+            if not buf:
+                break
+            h.update(buf)
+            read_total += len(buf)
+            now = time.monotonic()
+            if now - last_emit >= 0.4 or read_total >= expected_bytes:
+                mb_s = (read_total / (1024 * 1024)) / max(0.1, now - t0)
+                emit(
+                    "Verifying flashed USB image (SHA-256)…",
+                    0.74 + 0.14 * (read_total / expected_bytes),
+                    f"{read_total / (1024**2):.0f} / {expected_bytes / (1024**2):.0f} MB ({mb_s:.1f} MB/s)",
+                )
+                last_emit = now
+    actual = h.hexdigest()
+    if read_total != expected_bytes or actual != expected_sha256:
+        raise RuntimeError(
+            f"USB verification failed after write (read {read_total}/{expected_bytes} bytes, "
+            f"SHA-256 mismatch {actual[:12]}… vs {expected_sha256[:12]}…). "
+            "This USB drive or port may be faulty — try a different drive or rear USB port."
+        )
 
 
 def write_seed_partition(device: str, seed_path: Path) -> None:
@@ -185,7 +229,8 @@ def main() -> int:
     verify_usb_target(args.device)
     emit("Unmounting existing USB partitions…", 0.05, args.device)
     unmount_children(args.device)
-    write_iso(iso, args.device)
+    total_bytes, expected_sha = write_iso(iso, args.device)
+    verify_written_iso(args.device, total_bytes, expected_sha)
     if args.seed:
         write_seed_partition(args.device, Path(args.seed))
     emit("Syncing buffers…", 0.96, "Finalizing write")

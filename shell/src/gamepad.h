@@ -100,9 +100,13 @@ signals:
     void pointerMotion(int dx, int dy, bool relative);
     void pointerButton(int button, bool down);
     void pointerKey(quint32 keysym, bool down);
+    // Steam Deck / DualSense trackpad integration (#28)
+    void touchpadPointerUsed();
+    void touchpadClicked();
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);
+    void onTouchpad(int touchpad, int kind, float dx, float dy);
     void onControllers(const QVariantList &list);
     void onWorkerReady();
     void onRepeat();

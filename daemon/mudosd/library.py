@@ -448,7 +448,22 @@ class Library:
         provider = self.provider(game["provider"])
 
         async def work(job):
-            await provider.install(game, job)
+            try:
+                await provider.install(game, job)
+            except Exception as err:  # noqa: BLE001
+                # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
+                # post-install warning even after installing all files cleanly.
+                # Check if the provider already reports the game installed before failing.
+                installed_now = False
+                try:
+                    refreshed = await provider.list_games()
+                    match = next((g for g in refreshed if g.get("id") == game_id), None)
+                    installed_now = bool(match and match.get("installed"))
+                except Exception:  # noqa: BLE001
+                    installed_now = False
+                if not installed_now:
+                    raise
+                log.warning("install of %s returned error after files landed cleanly: %s", game_id, err)
             # Playable now; the refresh after fills in the exact size and path.
             self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
                                     install_size=game.get("install_size") or game.get("download_size") or 0)

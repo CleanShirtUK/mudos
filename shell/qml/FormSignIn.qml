@@ -62,7 +62,7 @@ FocusScope {
             items: root.fields.map((f, i) => ({
                 text: f.label,
                 detail: !root.values[f.id] ? (f.saved ? "••••••••  " + (f.savedText || "Saved") : "Not set")
-                        : f.kind === "secret" ? "•••• " + root.values[f.id].slice(-4) : root.values[f.id],
+                        : f.kind === "secret" ? "•".repeat(Math.min(16, Math.max(4, root.values[f.id].length))) : root.values[f.id],
                 action: () => root.edit(i)
             })).concat([{
                 text: root.submitText,
@@ -86,7 +86,12 @@ FocusScope {
             anchors { fill: parent; leftMargin: 32; rightMargin: 32 }
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideLeft
-            text: root.editing >= 0 ? (root.values[root.fields[root.editing].id] || "") + "▏" : ""
+            text: {
+                if (root.editing < 0 || !root.fields[root.editing]) return ""
+                const f = root.fields[root.editing]
+                const val = root.values[f.id] || ""
+                return (f.kind === "secret" ? "•".repeat(val.length) : val) + "▏"
+            }
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

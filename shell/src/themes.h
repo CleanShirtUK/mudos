@@ -30,7 +30,8 @@ class Themes : public QObject {
     Q_PROPERTY(QStringList problems READ problems NOTIFY changed)
 
 public:
-    static inline const QString defaultId = QStringLiteral("aqua-glass");
+    static inline const QString schemaBaseId = QStringLiteral("aqua-glass");
+    static inline const QString defaultId = QStringLiteral("liquid");
 
     explicit Themes(QObject *parent = nullptr);
 

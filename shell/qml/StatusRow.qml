@@ -1,10 +1,11 @@
 import QtQuick
 import Mudos
 
-// Clock, downloads and controller batteries. Shown on Home and in the Guide.
+// Clock, handheld battery (crisp vector gauge), downloads, and connected controllers.
+// Uses pure QML vectors + bundled monochrome SVGs (never emoji fonts) so glyphs stay sharp everywhere.
 Row {
     id: row
-    spacing: 28
+    spacing: 24
     layoutDirection: Qt.RightToLeft
 
     property date now: new Date()
@@ -23,36 +24,63 @@ Row {
         font.pixelSize: Theme.textBody
         font.weight: Font.DemiBold
     }
+
+    // Handheld battery indicator (pure QML vector gauge + charging pulse)
     Row {
+        id: batRow
         readonly property var bat: (Ui.handheldStatus && Ui.handheldStatus.battery) || ({ present: false })
+        readonly property color tone: !bat.charging && bat.percent <= 15 ? Theme.bad
+                                    : bat.charging ? Theme.good : Theme.textDim
         visible: !!bat.present && bat.percent >= 0
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
-        Text {
-            text: parent.bat.charging ? "⚡" : "🔋"
-            font.pixelSize: Theme.textSmall
+        spacing: 8
+
+        Item {
+            width: 34; height: 18
             anchors.verticalCenter: parent.verticalCenter
+            Rectangle {
+                x: 0; y: 1; width: 30; height: 16; radius: 4
+                color: "transparent"
+                border.color: batRow.tone
+                border.width: 2
+                Rectangle {
+                    x: 3; y: 3
+                    width: Math.max(2, Math.round(24 * Math.max(0, Math.min(100, batRow.bat.percent || 0)) / 100))
+                    height: 10; radius: 2
+                    color: batRow.bat.charging ? Theme.good
+                         : batRow.bat.percent <= 15 ? Theme.bad : Theme.text
+                }
+            }
+            // Positive terminal nub
+            Rectangle {
+                x: 31; y: 5; width: 3; height: 8; radius: 1.5
+                color: batRow.tone
+            }
         }
         Text {
-            text: parent.bat.percent + "%"
-                  + (parent.bat.watts > 0 ? " · " + parent.bat.watts.toFixed(0) + "W" : "")
-            color: !parent.bat.charging && parent.bat.percent <= 15 ? Theme.bad
-                 : parent.bat.charging ? Theme.good : Theme.textDim
+            text: (batRow.bat.charging ? "+" : "") + batRow.bat.percent + "%"
+                  + (batRow.bat.watts > 0 ? " · " + batRow.bat.watts.toFixed(0) + "W" : "")
+            color: batRow.tone
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
             anchors.verticalCenter: parent.verticalCenter
         }
     }
+
+    // Connected controllers (bundled monochrome SVG icon, no emoji tofu)
     Repeater {
         model: Gamepad.controllers
         Row {
             required property var modelData
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
-            Text {
-                text: "🎮"
-                font.pixelSize: Theme.textBody
+            spacing: 6
+            Image {
+                source: "qrc:/qt/qml/Mudos/icons/gamepad.svg"
+                sourceSize.width: 24
+                sourceSize.height: 24
+                width: 24; height: 24
+                opacity: 0.85
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
@@ -65,16 +93,18 @@ Row {
             }
         }
     }
+
+    // Active downloads indicator
     Row {
         readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
         visible: active.length > 0
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 10
-        Text {
-            text: "↓"
-            color: Theme.accent
-            font.pixelSize: Theme.textBody
-            font.bold: true
+        spacing: 8
+        Image {
+            source: "qrc:/qt/qml/Mudos/icons/download.svg"
+            sourceSize.width: 20
+            sourceSize.height: 20
+            width: 20; height: 20
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {

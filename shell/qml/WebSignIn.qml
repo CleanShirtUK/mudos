@@ -19,6 +19,7 @@ FocusScope {
     signal cancelRequested()
     property bool pointer: false
     property bool done: false
+    property double _lastClickMs: 0
     function matches(u) { return !!root.capture && new RegExp(root.capture).test(u) }
     function finish(value) {
         if (done) return
@@ -99,6 +100,26 @@ FocusScope {
         }
     }
 
+    Connections {
+        target: Gamepad
+        // Steam Deck / DualSense trackpad motion automatically reveals and steers the cursor (#28)
+        function onTouchpadPointerUsed() {
+            if (root.active && !root.pointer) root.pointer = true
+        }
+        function onTouchpadClicked() {
+            if (!root.active) return
+            if (!root.pointer) root.pointer = true
+            const now = Date.now()
+            if (now - root._lastClickMs < 200) return
+            root._lastClickMs = now
+            Gamepad.pointerClick()
+            root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
+                "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
+                function (isField) { if (isField) keyboard.open() })
+        }
+    }
+
     // Sees controller presses before the page does.
     Item {
         id: interceptor
@@ -115,20 +136,27 @@ FocusScope {
             if (root.pointer) {
                 if (event.key === Buttons.b) root.pointer = false
                 else if (event.key === Buttons.a && !event.isAutoRepeat) {
-                    Gamepad.pointerClick()
-                    // A click on a text field brings up the keyboard.
-                    root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
-                        "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
-                        "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
-                        function (isField) { if (isField) keyboard.open() })
+                    const now = Date.now()
+                    if (now - root._lastClickMs >= 200) {
+                        root._lastClickMs = now
+                        Gamepad.pointerClick()
+                        // A click on a text field brings up the keyboard.
+                        root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
+                            "if(e.isContentEditable||e.tagName==='TEXTAREA')return true;" +
+                            "return e.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf(e.type)>=0})()",
+                            function (isField) { if (isField) keyboard.open() })
+                    }
                 }
                 if (event.key !== Buttons.y) { event.accepted = true; return }
             }
             if (event.key === Buttons.b) { root.cancelRequested(); event.accepted = true; return }
             if (event.key === Buttons.y) { keyboard.open(); event.accepted = true; return }
             if (event.key === Buttons.a && !event.isAutoRepeat) {
-                // On a text field A opens the keyboard; elsewhere let it click.
+                // On a text field A opens the keyboard; elsewhere let it click (debounced so SSO buttons never double-fire #27).
                 event.accepted = true
+                const now = Date.now()
+                if (now - root._lastClickMs < 220) return
+                root._lastClickMs = now
                 root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return false;" +
                     "if(e.isContentEditable)return true;if(e.tagName==='TEXTAREA')return true;" +
                     "if(e.tagName!=='INPUT')return false;" +
@@ -139,7 +167,14 @@ FocusScope {
                     })
             }
         }
-        Keys.onReleased: (event) => { if (keyboard.visible) event.accepted = true }
+        // Always accept KeyRelease for buttons handled on KeyPress so Chromium never fires a second click on keyup (#27)
+        Keys.onReleased: (event) => {
+            if (keyboard.visible || root.pointer
+                || event.key === Buttons.a || event.key === Buttons.b
+                || event.key === Buttons.x || event.key === Buttons.y) {
+                event.accepted = true
+            }
+        }
     }
 
     // The pointer's cursor (drawn by us: there is no system cursor here).

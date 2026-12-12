@@ -76,6 +76,8 @@ class SteamProvider(Provider):
     async def _ensure_ready(self) -> None:
         """Pin Aurelia's library to ours (keeping its other settings) and make
         sure its daemon runs. Restarts the daemon if the config had to change."""
+        if not self.exe:
+            return
         if self._configured:
             return
         self.library.mkdir(parents=True, exist_ok=True)

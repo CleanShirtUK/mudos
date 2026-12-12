@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable
 
+import gi
 from gi.repository import Adw, Gtk
+
+try:
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import WebKit  # type: ignore[attr-defined]
+    HAS_WEBKIT = True
+except (ImportError, ValueError):
+    WebKit = None
+    HAS_WEBKIT = False
 
 from .daemon import DaemonClient
 from .guides import KEY_GUIDES, make_link_button, open_url
@@ -55,23 +65,117 @@ def _present_provider_dialog(
     )
 
     method = info.get("method")
-    if method == "form":
+    if method == "form" and provider_id == "romm":
+        # Clean 2-step RomM flow (#5): ask for Server Address first, then link straight
+        # to <server>/settings/control-panel so the user can generate/copy a pairing code.
+        stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        fields_by_id = {f["id"]: f for f in (info.get("fields") or [])}
+        init_url = str((fields_by_id.get("url") or {}).get("value") or "")
+
+        # Step 1: Server Address
+        step1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        s1_lbl = Gtk.Label(
+            label="Step 1 of 2: Enter the address of your self-hosted RomM server (for example http://192.168.0.10:8080).",
+            wrap=True, xalign=0,
+        )
+        s1_lbl.add_css_class("dim-label")
+        step1.append(s1_lbl)
+        url_entry = Adw.EntryRow(title="RomM Server Address", text=init_url)
+        g1 = Adw.PreferencesGroup()
+        g1.add(url_entry)
+        step1.append(g1)
+        next_btn = Gtk.Button(label="Continue to Pairing Code")
+        next_btn.add_css_class("suggested-action")
+        next_btn.add_css_class("pill")
+        step1.append(next_btn)
+        stack.add_named(step1, "step1")
+
+        # Step 2: Direct link to user's RomM Control Panel + Pairing Code / Token
+        step2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        s2_lbl = Gtk.Label(
+            label="Step 2 of 2: Open your RomM server's API Tokens page below, click Create Token › Pair, and paste the 8-digit pairing code (or rmm_ token).",
+            wrap=True, xalign=0,
+        )
+        s2_lbl.add_css_class("dim-label")
+        step2.append(s2_lbl)
+
+        open_romm_btn = Gtk.Button()
+        open_romm_btn.add_css_class("pill")
+        orb_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER)
+        orb_inner.append(Gtk.Label(label="Open RomM API Tokens Page"))
+        orb_inner.append(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
+        open_romm_btn.set_child(orb_inner)
+        step2.append(open_romm_btn)
+
+        code_field_id = next((f["id"] for f in (info.get("fields") or []) if f["id"] != "url"), "code")
+        code_entry = Adw.EntryRow(title="Pairing Code or API Token")
+        g2 = Adw.PreferencesGroup()
+        g2.add(code_entry)
+        step2.append(g2)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, halign=Gtk.Align.END)
+        back_btn = Gtk.Button(label="Back")
+        back_btn.add_css_class("pill")
+        back_btn.connect("clicked", lambda *_: stack.set_visible_child_name("step1"))
+        conn_btn = Gtk.Button(label="Connect RomM")
+        conn_btn.add_css_class("suggested-action")
+        conn_btn.add_css_class("pill")
+        btn_row.append(back_btn)
+        btn_row.append(conn_btn)
+        step2.append(btn_row)
+        stack.add_named(step2, "step2")
+
+        normalized = {"url": ""}
+
+        def go_step2(*_) -> None:
+            raw_u = url_entry.get_text().strip().rstrip("/")
+            if not raw_u:
+                on_toast("Enter your RomM server address first")
+                return
+            if not re.match(r"^https?://", raw_u, re.I):
+                raw_u = "http://" + raw_u
+            normalized["url"] = raw_u
+            open_romm_btn.set_tooltip_text(f"{raw_u}/settings/control-panel")
+            stack.set_visible_child_name("step2")
+
+        next_btn.connect("clicked", go_step2)
+        open_romm_btn.connect("clicked", lambda *_: open_url(f"{normalized['url']}/settings/control-panel", parent_win))
+
+        def submit_romm(*_) -> None:
+            code = code_entry.get_text().strip()
+            if not code:
+                on_toast("Enter the pairing code or token first")
+                return
+            conn_btn.set_sensitive(False)
+            payload = json.dumps({"url": normalized["url"], code_field_id: code})
+
+            def finished(_r, e):
+                conn_btn.set_sensitive(True)
+                if e:
+                    on_toast(e)
+                    return
+                on_toast("Connected RomM Server")
+                if on_done:
+                    on_done()
+                dlg.close()
+
+            daemon.call("library.completeSignIn", {"provider": provider_id, "captured": payload}, finished)
+
+        conn_btn.connect("clicked", submit_romm)
+        box.append(stack)
+    elif method == "form":
         msg = str(info.get("message") or "")
         if msg:
             lbl = Gtk.Label(label=msg, wrap=True, xalign=0)
             lbl.add_css_class("dim-label")
             box.append(lbl)
-        if provider_id == "romm":
-            link_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            link_box.append(make_link_button("romm", parent_win))
-            box.append(link_box)
 
         entries: dict[str, Gtk.Widget] = {}
         grp = Adw.PreferencesGroup()
         for f in info.get("fields") or []:
             row = (
                 Adw.PasswordEntryRow(title=f["label"])
-                if f.get("kind") == "password"
+                if f.get("kind") in ("password", "secret")
                 else Adw.EntryRow(title=f["label"])
             )
             if f.get("value"):
@@ -102,6 +206,81 @@ def _present_provider_dialog(
 
         btn.connect("clicked", submit)
         box.append(btn)
+    elif HAS_WEBKIT and info.get("url") and info.get("capture"):
+        # Embedded WebKitGTK OAuth dialog (#3): automatically captures the redirect
+        # and closes itself as soon as Epic/GOG sign-in completes!
+        url = str(info.get("url") or "")
+        capture_re = re.compile(str(info.get("capture") or ""))
+        dlg.set_content_width(680)
+        dlg.set_content_height(720)
+        box.set_margin_top(0)
+        box.set_margin_bottom(0)
+        box.set_margin_start(0)
+        box.set_margin_end(0)
+        box.set_spacing(0)
+
+        banner = Gtk.Label(
+            label=f"Sign in to {title} below — this window will close automatically once complete.",
+            margin_top=8, margin_bottom=8, margin_start=12, margin_end=12, xalign=0,
+        )
+        banner.add_css_class("dim-label")
+        box.append(banner)
+
+        wv = WebKit.WebView(vexpand=True, hexpand=True)
+        done_flag = {"done": False}
+
+        def complete_captured(captured_text: str) -> None:
+            if done_flag["done"]:
+                return
+            done_flag["done"] = True
+            banner.set_text(f"Completing {title} sign-in…")
+
+            def finished(_r, e):
+                if e:
+                    done_flag["done"] = False
+                    banner.set_text(f"Error: {e}")
+                    on_toast(e)
+                    return
+                on_toast(f"Signed in to {title}")
+                if on_done:
+                    on_done()
+                dlg.close()
+
+            daemon.call(
+                "library.completeSignIn",
+                {"provider": provider_id, "captured": captured_text, "session": info.get("session", "")},
+                finished,
+            )
+
+        def on_load_changed(view, event) -> None:
+            uri = view.get_uri() or ""
+            if not uri or not capture_re.search(uri):
+                return
+            if re.search(r"[?&]code=", uri):
+                complete_captured(uri + "\n")
+                return
+            if event == WebKit.LoadEvent.FINISHED:
+                def _js_cb(v, res):
+                    body = ""
+                    try:
+                        val = v.evaluate_javascript_finish(res)
+                        body = val.to_string() if val else ""
+                    except Exception:  # noqa: BLE001
+                        body = ""
+                    complete_captured(uri + "\n" + body)
+
+                view.evaluate_javascript("document.body ? document.body.innerText : ''", -1, None, None, None, _js_cb)
+
+        wv.connect("load-changed", on_load_changed)
+        wv.load_uri(url)
+        box.append(wv)
+
+        fallback_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=6, margin_bottom=8, margin_start=12, margin_end=12)
+        ext_btn = Gtk.Button(label="Open in External Browser Instead")
+        ext_btn.add_css_class("flat")
+        ext_btn.connect("clicked", lambda *_: open_url(url, parent_win))
+        fallback_bar.append(ext_btn)
+        box.append(fallback_bar)
     else:
         url = str(info.get("url") or "")
         if provider_id == "epic":

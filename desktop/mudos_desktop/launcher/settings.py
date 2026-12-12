@@ -13,8 +13,10 @@ from ..dialogs import (
     open_retroachievements_dialog,
 )
 from ..guides import KEY_GUIDES, make_link_button
+from .guide_overlay import suppress_steam_guide_hijack
 
 PERF_NAMES = ["Off", "FPS", "Compact", "Detailed", "Full"]
+MASK_SENTINEL = "••••••••••••••••"
 
 
 class SettingsView(Gtk.ScrolledWindow):
@@ -33,6 +35,8 @@ class SettingsView(Gtk.ScrolledWindow):
         self._guard = False
         self._ra_user = ""
         self._hs_info: dict[str, Any] = {}
+        self._saved_flags = {"steam_key": False, "sgdb": False, "igdb": False}
+        self._dirty_keys: set[str] = set()
 
         self.page = Adw.PreferencesPage()
         self.set_child(self.page)
@@ -74,11 +78,25 @@ class SettingsView(Gtk.ScrolledWindow):
         steam_grp.add(self.steam_id_row)
 
         self.steam_key_row = Adw.PasswordEntryRow(title="Steam Web API Key (optional)")
+        self.steam_key_row.connect("changed", lambda *_: self._mark_dirty("steam_key"))
+        clear_steam = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
+                                 tooltip_text="Clear saved Steam Web API key")
+        clear_steam.connect("clicked", lambda *_: self._clear_steam_key())
         save_steam = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
         save_steam.add_css_class("suggested-action")
         save_steam.connect("clicked", lambda *_: self._save_steam())
+        self.steam_key_row.add_suffix(clear_steam)
         self.steam_key_row.add_suffix(save_steam)
         steam_grp.add(self.steam_key_row)
+
+        guide_row = Adw.ActionRow(
+            title="Prevent Steam Big Picture Guide Hijack",
+            subtitle="Disable Steam's 'Guide Button Focuses Steam' so Mudos Desktop's Guide Overlay handles it instead",
+        )
+        guide_btn = Gtk.Button(label="Apply to Steam", valign=Gtk.Align.CENTER)
+        guide_btn.connect("clicked", lambda *_: self._apply_steam_guide_block())
+        guide_row.add_suffix(guide_btn)
+        steam_grp.add(guide_row)
         self.page.add(steam_grp)
 
         # ---- 2. Other Store & ROM Accounts --------------------------------
@@ -158,6 +176,7 @@ class SettingsView(Gtk.ScrolledWindow):
         meta_grp.add(sgdb_help)
 
         self.sgdb_key = Adw.PasswordEntryRow(title="SteamGridDB API Key")
+        self.sgdb_key.connect("changed", lambda *_: self._mark_dirty("sgdb"))
         meta_grp.add(self.sgdb_key)
 
         igdb_help = Adw.ActionRow(title="IGDB Client ID &amp; Secret (via Twitch)", subtitle=KEY_GUIDES["igdb"].steps)
@@ -165,7 +184,9 @@ class SettingsView(Gtk.ScrolledWindow):
         meta_grp.add(igdb_help)
 
         self.igdb_id = Adw.EntryRow(title="IGDB Client ID")
+        self.igdb_id.connect("changed", lambda *_: self._mark_dirty("igdb_id"))
         self.igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret")
+        self.igdb_secret.connect("changed", lambda *_: self._mark_dirty("igdb_secret"))
         meta_grp.add(self.igdb_id)
         meta_grp.add(self.igdb_secret)
 
@@ -204,23 +225,62 @@ class SettingsView(Gtk.ScrolledWindow):
         self.daemon.call("metadata.status", {}, self._on_meta_status)
         self.daemon.call("saves.homeStatus", {}, self._on_hs_status)
 
+    def _mark_dirty(self, field: str) -> None:
+        if not self._guard:
+            self._dirty_keys.add(field)
+
+    def _set_masked_if_saved(self, row: Adw.EntryRow, saved: bool, field: str, base_title: str) -> None:
+        self._guard = True
+        row.set_title(f"{base_title} (Saved ✓)" if saved else base_title)
+        if saved and field not in self._dirty_keys:
+            row.set_text(MASK_SENTINEL)
+        elif not saved and row.get_text() == MASK_SENTINEL:
+            row.set_text("")
+        self._guard = False
+
+    def _apply_steam_guide_block(self) -> None:
+        n = suppress_steam_guide_hijack(True)
+        if n > 0:
+            self.on_toast(f"Disabled Steam Guide hijack in {n} Steam config file(s) — restart Steam to take effect")
+        else:
+            self.on_toast("Steam Guide hijack is already disabled (or Steam config not found)")
+
     def _on_steam_status(self, r, err) -> None:
         if err or not r:
             return
         libs = r.get("libraries") or []
+        has_key = bool(r.get("hasApiKey"))
+        self._saved_flags["steam_key"] = has_key
         if r.get("installed"):
             who = r.get("personaName") or r.get("steamId") or "Detected"
-            key_str = " · Web API key saved" if r.get("hasApiKey") else " · Installed games only"
+            key_str = " · Web API key saved ✓" if has_key else " · Installed games only"
             self.steam_status_row.set_subtitle(f"{who} · {len(libs)} Steam library folder(s){key_str}")
         else:
             self.steam_status_row.set_subtitle("Desktop Steam not found — install Steam to manage Steam games")
         if r.get("steamId") and not self.steam_id_row.get_text():
             self.steam_id_row.set_text(str(r["steamId"]))
+        self._set_masked_if_saved(self.steam_key_row, has_key, "steam_key", "Steam Web API Key (optional)")
 
-    def _save_steam(self) -> None:
+    def _clear_steam_key(self) -> None:
+        self._dirty_keys.discard("steam_key")
+        self._guard = True
+        self.steam_key_row.set_text("")
+        self._guard = False
         self.daemon.call(
             "steamDesktop.configure",
-            {"apiKey": self.steam_key_row.get_text().strip(), "steamId": self.steam_id_row.get_text().strip()},
+            {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()},
+            lambda r, err: (self.on_toast(err or "Cleared Steam Web API key"), self._on_steam_status(r, err)),
+        )
+
+    def _save_steam(self) -> None:
+        raw_key = self.steam_key_row.get_text().strip()
+        params: dict[str, str] = {"steamId": self.steam_id_row.get_text().strip()}
+        if raw_key != MASK_SENTINEL:
+            params["apiKey"] = raw_key
+        self._dirty_keys.discard("steam_key")
+        self.daemon.call(
+            "steamDesktop.configure",
+            params,
             lambda r, err: (
                 self.on_toast(err or "Desktop Steam settings saved — refreshing library"),
                 self._on_steam_status(r, err),
@@ -291,21 +351,32 @@ class SettingsView(Gtk.ScrolledWindow):
     def _on_meta_status(self, r, err) -> None:
         if err or not r:
             return
-        igdb = "IGDB saved" if r.get("igdb") else "IGDB not set"
-        sgdb = "SteamGridDB saved" if r.get("sgdb") else "SteamGridDB not set"
+        has_igdb = bool(r.get("igdb"))
+        has_sgdb = bool(r.get("sgdb"))
+        self._saved_flags["igdb"] = has_igdb
+        self._saved_flags["sgdb"] = has_sgdb
+        igdb = "IGDB saved ✓" if has_igdb else "IGDB not set"
+        sgdb = "SteamGridDB saved ✓" if has_sgdb else "SteamGridDB not set"
         self.meta_status_row.set_subtitle(f"{sgdb} · {igdb}")
+        self._set_masked_if_saved(self.sgdb_key, has_sgdb, "sgdb", "SteamGridDB API Key")
+        self._set_masked_if_saved(self.igdb_id, has_igdb, "igdb_id", "IGDB Client ID")
+        self._set_masked_if_saved(self.igdb_secret, has_igdb, "igdb_secret", "IGDB Client Secret")
 
     def _save_metadata(self) -> None:
         params = {}
-        if v := self.igdb_id.get_text().strip():
-            params["igdbClientId"] = v
-        if v := self.igdb_secret.get_text().strip():
-            params["igdbClientSecret"] = v
-        if v := self.sgdb_key.get_text().strip():
-            params["sgdbKey"] = v
+        v_id = self.igdb_id.get_text().strip()
+        v_sec = self.igdb_secret.get_text().strip()
+        v_sgdb = self.sgdb_key.get_text().strip()
+        if v_id and v_id != MASK_SENTINEL:
+            params["igdbClientId"] = v_id
+        if v_sec and v_sec != MASK_SENTINEL:
+            params["igdbClientSecret"] = v_sec
+        if v_sgdb and v_sgdb != MASK_SENTINEL:
+            params["sgdbKey"] = v_sgdb
         if not params:
-            self.on_toast("Enter at least one key first")
+            self.on_toast("Saved keys are already up to date (edit a field to replace it)")
             return
+        self._dirty_keys.difference_update({"sgdb", "igdb_id", "igdb_secret"})
         self.daemon.call(
             "metadata.setKeys",
             params,
