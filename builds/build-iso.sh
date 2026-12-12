@@ -86,14 +86,15 @@ if [[ -f "$PROFILE_SRC/pacman.extra.conf" ]]; then
     cat "$PROFILE_SRC/pacman.extra.conf" >> "$STAGED/pacman.conf"
 fi
 
-# 3. Merged package list (common live packages + profile packages)
+# 3. Merged package list (common live packages + profile packages; omit backup LTS kernel from live ISO
+#    so ARCHISO_EFI stays slim ~55 MiB for UEFI firmware compatibility — LTS is still installed onto target by pacstrap)
 {
     cat "$SRC/builds/common/packages.x86_64"
     printf '\n# --- Profile: %s ---\n' "$PROFILE"
     if [[ -f "$PROFILE_SRC/packages.x86_64" ]]; then
         cat "$PROFILE_SRC/packages.x86_64"
     fi
-} | awk '!/^[[:space:]]*#/ && NF && !seen[$0]++' > "$STAGED/packages.x86_64"
+} | awk '!/^[[:space:]]*#/ && NF && $0 != "linux-cachyos-lts" && !seen[$0]++' > "$STAGED/packages.x86_64"
 
 # 4. Bootloader configs (UEFI systemd-boot + BIOS syslinux)
 KERNEL_NAME="vmlinuz-linux-cachyos"
@@ -122,7 +123,7 @@ cat > "$STAGED/efiboot/loader/entries/01-mudos.conf" <<EOF
 title   Install Mudos OS (${PROFILE} ${VERSION})
 linux   /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
 initrd  /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet splash loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 cat > "$STAGED/syslinux/syslinux.cfg" <<EOF
@@ -134,12 +135,13 @@ LABEL mudos
     MENU LABEL Install Mudos OS (${PROFILE} ${VERSION})
     LINUX /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
     INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet splash loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
-# Required live-ISO initramfs hooks (includes kms + plymouth so Mudos splash shows cleanly during boot)
+# Required live-ISO initramfs hooks (omit `kms` here so initramfs stays ~35 MiB instead of 235 MiB,
+# preventing UEFI Out-Of-Resources boot failures on Steam Deck; GPU drivers load right after root mount)
 cat > "$STAGED/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'EOF'
-HOOKS=(base udev kms plymouth microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
+HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
 COMPRESSION="zstd"
 EOF
 
