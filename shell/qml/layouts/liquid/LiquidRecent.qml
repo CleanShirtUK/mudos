@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Liquid Home: unified GameCard design with clean spacing (zero card overlap),
@@ -55,15 +56,17 @@ FocusScope {
     ListView {
         id: row
         focus: true
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 136 }
-        height: 420
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 130 }
+        height: 432
         orientation: ListView.Horizontal
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         // Generous gap: 240px card + 8px glass margin each side + 1.06 scale leaves >20px crisp gap.
         spacing: 48
         model: feed.items
-        clip: false
+        clip: true
+        layer.enabled: !atXBeginning || !atXEnd
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
         preferredHighlightEnd: width - Theme.margin - 260
@@ -98,6 +101,13 @@ FocusScope {
                 tab.shell.quitGame(); event.accepted = true
             }
         }
+    }
+    EdgeFade {
+        id: rowFade
+        target: row
+        fadeHeight: 0
+        leftFadeWidth: row.atXBeginning ? 0 : 56
+        rightFadeWidth: row.atXEnd ? 0 : 56
     }
 
     Text {

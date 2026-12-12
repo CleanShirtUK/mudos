@@ -15,6 +15,8 @@ FocusScope {
     property string search: ""
     property string genre: ""
     property real topInset: 150
+    property real footer: 0
+    property real sideMargin: Theme.margin
     property string provider: ""
     property string platform: ""
 
@@ -49,14 +51,15 @@ FocusScope {
         layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
-        spacing: 36
+        spacing: 32
+        topMargin: 8
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
-        bottomMargin: 120
+        bottomMargin: view.footer > 0 ? 84 : 120
         cacheBuffer: 1200
         Connections {
             target: view
@@ -72,7 +75,7 @@ FocusScope {
             readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
             readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
             width: rows.width
-            height: 64 + 440
+            height: 64 + 448
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -100,7 +103,7 @@ FocusScope {
 
             Row {
                 id: header
-                x: Theme.margin
+                x: view.sideMargin
                 spacing: 20
                 height: 56
                 Text {
@@ -124,17 +127,20 @@ FocusScope {
                 id: row
                 focus: true
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 424
+                height: 432
                 orientation: ListView.Horizontal
-                leftMargin: Theme.margin
-                rightMargin: Theme.margin
+                clip: true
+                layer.enabled: !atXBeginning || !atXEnd
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+                leftMargin: view.sideMargin
+                rightMargin: view.sideMargin
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // Index 0 is "View All", indices 1..count are games.
                 model: games.count > 0 ? games.count + 1 : 0
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
-                preferredHighlightBegin: Theme.margin
-                preferredHighlightEnd: width - Theme.margin - 240
+                preferredHighlightBegin: view.sideMargin
+                preferredHighlightEnd: width - view.sideMargin - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: Item {
@@ -202,10 +208,22 @@ FocusScope {
                     }
                 }
             }
+            EdgeFade {
+                id: rowFade
+                target: row
+                fadeHeight: 0
+                leftFadeWidth: row.atXBeginning ? 0 : 48
+                rightFadeWidth: row.atXEnd ? 0 : 48
+            }
         }
     }
 
-    EdgeFade { id: rowsFade; target: rows; fadeHeight: 100 }
+    EdgeFade {
+        id: rowsFade
+        target: rows
+        topFadeHeight: rows.atYBeginning ? 0 : 48
+        fadeHeight: rows.atYEnd ? 0 : (view.footer > 0 ? 72 : 105)
+    }
 
     Text {
         visible: view.count === 0

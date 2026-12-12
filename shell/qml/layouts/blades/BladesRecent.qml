@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // The Home blade: installed games down the left, most recent first; the one
@@ -32,6 +33,8 @@ FocusScope {
         height: parent.height - y - 118
         model: feed.items
         clip: true
+        layer.enabled: !atYBeginning || !atYEnd
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
@@ -105,6 +108,12 @@ FocusScope {
             } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
         }
     }
+    EdgeFade {
+        id: listFade
+        target: list
+        topFadeHeight: list.atYBeginning ? 0 : 28
+        fadeHeight: list.atYEnd ? 0 : 42
+    }
 
     // The selected game, large.
     Rectangle {
@@ -162,6 +171,7 @@ FocusScope {
                color: Qt.rgba(1, 1, 1, 0.85); font.family: Theme.font; font.pixelSize: Theme.textBody }
     }
     HintBar {
+        pill: false
         anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: (96 - height) / 2 }
         hints: !blade.current ? [{ button: "a", text: "Open Available" }]
              : blade.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" }, { button: "x", text: "Details" }]

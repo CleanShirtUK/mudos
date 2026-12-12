@@ -16,12 +16,22 @@ FocusScope {
         id: view
         focus: true
         shell: tab.shell
-        anchors { fill: parent; topMargin: tab.topInset; bottomMargin: tab.footer > 0 ? tab.footer + 8 : 130 }
-        sideMargin: tab.footer > 0 ? 6 : Theme.margin
+        // In Blades (`footer > 0`), extend flush to the inner panel border so
+        // artwork dissolves cleanly into the panel edge instead of clipping mid-panel.
+        anchors {
+            fill: parent
+            topMargin: tab.topInset
+            leftMargin: tab.footer > 0 ? -28 : 0
+            rightMargin: tab.footer > 0 ? -28 : 0
+            bottomMargin: tab.footer > 0 ? tab.footer + 4 : 0
+        }
+        sideMargin: tab.footer > 0 ? 38 : Theme.margin
+        bottomFade: tab.footer > 0 ? 72 : 115
     }
     HintBar {
+        pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 56 }
+                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
         hints: view.hints
     }
 }

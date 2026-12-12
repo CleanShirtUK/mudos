@@ -18,8 +18,9 @@ FocusScope {
                   leftMargin: tab.footer > 0 ? 6 : Theme.margin; rightMargin: tab.footer > 0 ? 6 : Theme.margin }
     }
     HintBar {
+        pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 56 }
+                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
         hints: view.hints
     }
 }

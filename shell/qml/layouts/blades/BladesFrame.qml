@@ -22,6 +22,7 @@ Item {
     }
     HintBar {
         z: 400
+        pill: false
         anchors { right: parent.right; rightMargin: parent.width - stack.page.x - stack.page.width + 36 }
         y: stack.page.y + stack.page.height - 10 - stack.footer / 2 - height / 2
         hints: frame.page ? frame.page.hints : []

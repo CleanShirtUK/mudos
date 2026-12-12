@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Every store at once: Steam, Epic and GOG as one shop, with PC ports and
@@ -12,6 +13,7 @@ FocusScope {
     id: view
     property var shell
     property real sideMargin: Theme.margin    // between the edge and the first card
+    property real bottomFade: 110             // soft bottom fade height (px)
     property var sections: []
     property string query: ""
     property var results: null       // null: not searching
@@ -90,8 +92,12 @@ FocusScope {
         visible: !view.searching
         focus: !view.searching
         clip: true
+        layer.enabled: visible
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         model: view.sections
-        spacing: 30
+        spacing: 28
+        topMargin: 8
+        bottomMargin: view.bottomFade + 20
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
@@ -106,7 +112,7 @@ FocusScope {
             readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
             readonly property bool hasSub: !!(modelData && modelData.subtitle)
             width: shelves.width
-            height: (hasSub ? 76 : 56) + 424
+            height: (hasSub ? 76 : 56) + 432
             focus: ListView.isCurrentItem
 
             Column {
@@ -137,15 +143,17 @@ FocusScope {
                 id: row
                 y: shelf.hasSub ? 76 : 56
                 width: parent.width
-                height: 424
+                height: 432
                 orientation: ListView.Horizontal
                 focus: true
-                clip: false
+                clip: true
+                layer.enabled: !atXBeginning || !atXEnd
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
                 model: shelf.modelData.items
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // room for the chosen card to grow without being cut
-                leftMargin: Math.max(view.sideMargin, 14)
-                rightMargin: Math.max(view.sideMargin, 14)
+                leftMargin: Math.max(view.sideMargin, 24)
+                rightMargin: Math.max(view.sideMargin, 24)
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: leftMargin
@@ -161,27 +169,44 @@ FocusScope {
                     onActivated: {
                         shelves.currentIndex = shelf.index
                         row.currentIndex = index
-                        view.openItem(modelData)
+                        view.open(modelData)
                     }
                 }
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a)) { view.open(shelf.focusItem); event.accepted = true }
                 }
             }
+            EdgeFade {
+                id: rowFade
+                target: row
+                fadeHeight: 0
+                leftFadeWidth: row.atXBeginning ? 0 : 48
+                rightFadeWidth: row.atXEnd ? 0 : 48
+            }
         }
+    }
+    EdgeFade {
+        id: shelvesFade
+        target: shelves
+        topFadeHeight: shelves.atYBeginning ? 0 : 48
+        fadeHeight: shelves.atYEnd ? 0 : view.bottomFade
     }
 
     // ---- search results: a grid that fits the view -----------------------------
     GridView {
         id: grid
-        anchors { fill: parent; leftMargin: view.sideMargin; rightMargin: view.sideMargin }
+        anchors { fill: parent; leftMargin: Math.max(0, view.sideMargin - 16); rightMargin: Math.max(0, view.sideMargin - 16) }
         visible: view.searching
         focus: view.searching
         clip: true
+        layer.enabled: visible
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        topMargin: 12
+        bottomMargin: view.bottomFade + 20
         model: view.results || []
         readonly property int columns: Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 270)))
         cellWidth: Math.floor(width / columns)
-        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 400
+        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 408
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 56
@@ -191,6 +216,7 @@ FocusScope {
         header: Text {
             width: grid.width
             height: 56
+            leftPadding: 16
             verticalAlignment: Text.AlignVCenter
             text: view.results && view.results.length ? "Results for “" + view.query + "”" : "Nothing found for “" + view.query + "”"
             color: Theme.text
@@ -213,6 +239,12 @@ FocusScope {
         Keys.onPressed: (event) => {
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
+    }
+    EdgeFade {
+        id: gridFade
+        target: grid
+        topFadeHeight: grid.atYBeginning ? 0 : 48
+        fadeHeight: grid.atYEnd ? 0 : view.bottomFade
     }
 
     Column {   // loading, failed, or nothing at all

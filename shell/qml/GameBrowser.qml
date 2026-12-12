@@ -34,8 +34,9 @@ FocusScope {
     readonly property Item active: grouped ? shelves : grid
     property real topInset: 150
     // A footer band the layout draws at the bottom of this space (Blades):
-    // the content stops above it and the hints sit in it, with no fade.
+    // the content stops cleanly above it with a soft fade and the hints sit flat in it.
     property real footer: 0
+    readonly property real side: footer > 0 ? 10 : Theme.margin
 
     // The chosen chip by key, so it survives chips coming and going.
     property string chipKey: ""
@@ -139,7 +140,7 @@ FocusScope {
     Item {
         id: chipBar
         visible: browser.shownChips.length > 0
-        anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32
+        anchors { left: parent.left; leftMargin: browser.side; right: countLabel.left; rightMargin: 32
                   top: parent.top; topMargin: browser.topInset }
         height: 52
         ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
@@ -230,7 +231,7 @@ FocusScope {
     }
     Text {
         id: countLabel
-        anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: browser.topInset + 12 }
+        anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
         text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
               + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden" : games.count === 1 ? "game" : "games")
@@ -244,7 +245,7 @@ FocusScope {
     // What is narrowing the list, so an empty or short grid explains itself.
     Text {
         id: refinements
-        anchors { left: parent.left; leftMargin: Theme.margin; right: parent.right; rightMargin: Theme.margin
+        anchors { left: parent.left; leftMargin: browser.side; right: parent.right; rightMargin: browser.side
                   top: chipBar.visible ? chipBar.bottom : countLabel.bottom; topMargin: 18 }
         readonly property var parts: {
             const p = []
@@ -265,10 +266,16 @@ FocusScope {
         id: shelves
         visible: browser.grouped
         focus: browser.grouped
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: browser.footer
-                  top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-                  topMargin: 20 }
+        anchors {
+            left: parent.left; leftMargin: browser.footer > 0 ? -28 : 0
+            right: parent.right; rightMargin: browser.footer > 0 ? -28 : 0
+            bottom: parent.bottom; bottomMargin: browser.footer > 0 ? browser.footer + 4 : 0
+            top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
+            topMargin: 20
+        }
         topInset: 0
+        footer: browser.footer
+        sideMargin: browser.footer > 0 ? 38 : Theme.margin
         shell: browser.shell
         provider: browser.provider
         platform: browser.platform
@@ -280,21 +287,32 @@ FocusScope {
         genre: browser.genre
     }
 
-    EdgeFade { id: gridFade; target: grid; fadeHeight: browser.footer > 0 ? 0 : 110 }
+    EdgeFade {
+        id: gridFade
+        target: grid
+        topFadeHeight: grid.atYBeginning ? 0 : 48
+        fadeHeight: grid.atYEnd ? 0 : (browser.footer > 0 ? 72 : 110)
+    }
 
     GridView {
         id: grid
         visible: !browser.grouped
         focus: !browser.grouped
-        anchors { left: parent.left; right: parent.right; top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-                  bottom: parent.bottom; bottomMargin: browser.footer + (browser.footer > 0 ? 8 : 0); topMargin: 28; leftMargin: Theme.margin - 14; rightMargin: Theme.margin - 14 }
+        anchors {
+            left: parent.left; right: parent.right
+            top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
+            bottom: parent.bottom; bottomMargin: browser.footer > 0 ? browser.footer + 4 : 0
+            topMargin: 22
+            leftMargin: browser.footer > 0 ? -16 : Theme.margin - 20
+            rightMargin: browser.footer > 0 ? -16 : Theme.margin - 20
+        }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
         cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
         cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 408
         model: games
         clip: true
-        // Softly dissolves above the button hints without an ugly solid bottom slab.
-        layer.enabled: visible && browser.footer <= 0
+        // Softly dissolves at top & bottom without hard-clipping artwork.
+        layer.enabled: visible
         layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
@@ -303,7 +321,7 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
         topMargin: 24
-        bottomMargin: browser.footer > 0 ? 30 : 140
+        bottomMargin: browser.footer > 0 ? 84 : 140
         delegate: Item {
             id: cell
             required property var game
@@ -360,8 +378,9 @@ FocusScope {
 
     HintBar {
         visible: !keyboard.visible
+        pill: browser.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 56 }
+                  rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 48 }
         // X is a game's second action everywhere (Details here, Install in
         // Available); only what applies to the focused game is shown.
         hints: browser.grouped

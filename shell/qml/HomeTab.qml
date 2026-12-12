@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Home: recently played, recently installed ("Installed" badge), and recently
@@ -77,9 +78,12 @@ FocusScope {
     ListView {
         id: row
         focus: true
-        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: tab.topInset + 20 }
-        height: 410
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: tab.topInset + 12 }
+        height: 432
         orientation: ListView.Horizontal
+        clip: true
+        layer.enabled: !atXBeginning || !atXEnd
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         spacing: Theme.gap
@@ -118,6 +122,13 @@ FocusScope {
                 tab.shell.quitGame(); event.accepted = true
             }
         }
+    }
+    EdgeFade {
+        id: rowFade
+        target: row
+        fadeHeight: 0
+        leftFadeWidth: row.atXBeginning ? 0 : 56
+        rightFadeWidth: row.atXEnd ? 0 : 56
     }
 
     // Selected game details.

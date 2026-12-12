@@ -10,6 +10,7 @@ FocusScope {
     property var shell
     property real topInset: 150      // room for the layout's own bar
     property real footer: 0
+    readonly property real side: footer > 0 ? 38 : Theme.margin
     readonly property var shelfList: { Backend.providers; return Sources.available() }
     readonly property bool anyRefreshing: Backend.providers.some(p => !!p.refreshing)
 
@@ -37,7 +38,7 @@ FocusScope {
 
         FocusScope {
             id: refreshBtn
-            x: Theme.margin
+            x: tab.footer > 0 ? 10 : Theme.margin
             width: Math.max(300, refreshRow.implicitWidth + 44)
             height: 52
             anchors.verticalCenter: parent.verticalCenter
@@ -79,18 +80,25 @@ FocusScope {
     ListView {
         id: shelves
         focus: true
-        layer.enabled: tab.footer <= 0
+        layer.enabled: true
         layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
-        anchors { fill: parent; topMargin: tab.topInset + 72; bottomMargin: tab.footer > 0 ? tab.footer + 8 : 0 }
+        anchors {
+            fill: parent
+            topMargin: tab.topInset + 72
+            leftMargin: tab.footer > 0 ? -28 : 0
+            rightMargin: tab.footer > 0 ? -28 : 0
+            bottomMargin: tab.footer > 0 ? tab.footer + 4 : 0
+        }
         model: tab.shelfList
-        spacing: 36
+        spacing: 32
+        topMargin: 8
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
         preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
-        bottomMargin: tab.footer > 0 ? 30 : 120
+        bottomMargin: tab.footer > 0 ? 84 : 120
         cacheBuffer: 1600
         Keys.onUpPressed: (event) => {
             if (currentIndex <= 0) {
@@ -113,7 +121,7 @@ FocusScope {
             readonly property var focusGame: row.visible && row.currentIndex > 0 && games.count
                                              ? games.get(row.currentIndex - 1) : null
             width: shelves.width
-            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 440)
+            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 448)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -135,7 +143,7 @@ FocusScope {
 
             Row {
                 id: header
-                x: Theme.margin
+                x: tab.side
                 spacing: 20
                 height: 56
                 Text {
@@ -167,7 +175,7 @@ FocusScope {
                 id: action
                 visible: shelf.signedOut || !shelf.provider.available || games.count === 0
                 focus: visible
-                x: Theme.margin
+                x: tab.side
                 anchors.top: header.bottom
                 anchors.topMargin: 12
                 width: 760
@@ -201,17 +209,20 @@ FocusScope {
                 visible: !action.visible
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 424
+                height: 432
                 orientation: ListView.Horizontal
-                leftMargin: Theme.margin
-                rightMargin: Theme.margin
+                clip: true
+                layer.enabled: visible && (!atXBeginning || !atXEnd)
+                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+                leftMargin: tab.side
+                rightMargin: tab.side
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // Index 0 is the "View All" card; indices 1..count are the games.
                 model: games.count > 0 ? games.count + 1 : 0
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
-                preferredHighlightBegin: Theme.margin
-                preferredHighlightEnd: width - Theme.margin - 240
+                preferredHighlightBegin: tab.side
+                preferredHighlightEnd: width - tab.side - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: Item {
@@ -263,14 +274,27 @@ FocusScope {
                     }
                 }
             }
+            EdgeFade {
+                id: rowFade
+                target: row
+                fadeHeight: 0
+                leftFadeWidth: row.atXBeginning ? 0 : 48
+                rightFadeWidth: row.atXEnd ? 0 : 48
+            }
         }
     }
 
-    EdgeFade { id: shelvesFade; target: shelves; fadeHeight: tab.footer > 0 ? 0 : 100 }
+    EdgeFade {
+        id: shelvesFade
+        target: shelves
+        topFadeHeight: shelves.atYBeginning ? 0 : 48
+        fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 72 : 105)
+    }
 
     HintBar {
+        pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
-                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 56 }
+                  rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
         readonly property var shelf: shelves.currentItem
         hints: {
             if (refreshBtn.activeFocus)
