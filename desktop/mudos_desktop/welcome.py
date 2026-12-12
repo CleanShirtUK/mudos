@@ -43,8 +43,8 @@ class WelcomeWindow(Adw.ApplicationWindow):
         group = Adw.PreferencesGroup()
 
         row_launcher = Adw.ActionRow(
-            title="Use Mudos Game Launcher",
-            subtitle="Unify Steam, Epic, GOG, Flatpak, RomM, Emulators, PC Ports/Recomps, and LSFG-VK "
+            title="Set Up Mudos Game Launcher",
+            subtitle="Guided setup for Steam, Epic, GOG, artwork keys, RomM, Emulators, PC Ports/Recomps, and LSFG-VK "
                      "(includes USB Stick Creator inside Tools).",
             activatable=True,
         )
@@ -80,4 +80,3 @@ class WelcomeWindow(Adw.ApplicationWindow):
 
     def _pick(self, mode: str) -> None:
         self._on_choice(mode)
-        self.close()

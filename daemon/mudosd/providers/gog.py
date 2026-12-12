@@ -48,9 +48,21 @@ class GogProvider(Provider):
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
-        bundled = ctx.paths.libexec / "bin" / "gogdl"
-        self.exe = str(bundled) if bundled.exists() else (shutil.which("gogdl") or "")
+        self._exe_override: str | None = None
         self._account: tuple[float, dict | None] = (NEVER, None)
+
+    @property
+    def exe(self) -> str:
+        if self._exe_override is not None:
+            return self._exe_override
+        bundled = self.ctx.paths.libexec / "bin" / "gogdl"
+        if bundled.exists():
+            return str(bundled)
+        return shutil.which("gogdl") or ""
+
+    @exe.setter
+    def exe(self, value: str) -> None:
+        self._exe_override = value
 
     @property
     def auth_file(self) -> Path:
@@ -130,8 +142,10 @@ class GogProvider(Provider):
         return SignIn(method="webview", url=LOGIN_URL, capture=CAPTURE)
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
-        url = captured.split("\n", 1)[0]
+        url = captured.split("\n", 1)[0].strip()
         code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("code", [""])[0]
+        if not code and url and "://" not in url and " " not in url and "=" not in url:
+            code = url
         if not code:
             raise ProviderError("GOG did not return a sign-in code. Please try again.")
         try:
@@ -264,7 +278,11 @@ class GogProvider(Provider):
         # Comet beside it: GOG Galaxy's service, for achievements.
         comet = {"MUDOS_COMET_AUTH": str(self.auth_file),
                  "MUDOS_COMET_USER": ((await self.account()) or {}).get("name", "")}
-        args = [str(COMET), *self._cli("launch", inst["path"], gid, "--platform", inst["platform"])]
+        comet_wrap = self.ctx.paths.libexec / "mudos-with-comet"
+        if not comet_wrap.is_file():
+            comet_wrap = COMET
+        cli_args = self._cli("launch", inst["path"], gid, "--platform", inst["platform"])
+        args = [str(comet_wrap), *cli_args] if comet_wrap.is_file() else cli_args
         if (task := skip_launcher(Path(inst["path"]), gid)) is not None:
             args += ["--prefer-task", str(task)]
         if inst["platform"] == "linux":

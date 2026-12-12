@@ -45,9 +45,21 @@ class EpicProvider(Provider):
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
-        bundled = ctx.paths.libexec / "bin" / "legendary"
-        self.exe = str(bundled) if bundled.exists() else (shutil.which("legendary") or "")
+        self._exe_override: str | None = None
         self._account: tuple[float, dict | None] = (NEVER, None)
+
+    @property
+    def exe(self) -> str:
+        if self._exe_override is not None:
+            return self._exe_override
+        bundled = self.ctx.paths.libexec / "bin" / "legendary"
+        if bundled.exists():
+            return str(bundled)
+        return shutil.which("legendary") or ""
+
+    @exe.setter
+    def exe(self, value: str) -> None:
+        self._exe_override = value
 
     def _env(self) -> dict[str, str]:
         config = self.ctx.paths.provider_config(self.id)
@@ -71,8 +83,6 @@ class EpicProvider(Provider):
     async def available(self) -> tuple[bool, str]:
         if not self.exe:
             return False, "legendary is not installed"
-        if not windows.umu_run():
-            return False, "umu-launcher is not installed"
         return True, ""
 
     async def account(self) -> dict | None:
@@ -98,9 +108,15 @@ class EpicProvider(Provider):
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
         match = CODE.search(captured)
-        if not match:
-            raise ProviderError("Epic did not return a sign-in code. Please try again.")
-        await self._run("auth", "--code", match.group(1), timeout=120)
+        if match:
+            code = match.group(1)
+        else:
+            raw = captured.strip().strip('"').strip("'")
+            if re.fullmatch(r"[0-9a-fA-F]{16,64}", raw):
+                code = raw
+            else:
+                raise ProviderError("Epic did not return a sign-in code. Please try again.")
+        await self._run("auth", "--code", code, timeout=120)
         self._account = (NEVER, None)
         if not await self.account():
             raise ProviderError("Epic sign-in did not complete. Please try again.")
@@ -164,6 +180,8 @@ class EpicProvider(Provider):
         await self._run("-y", "uninstall", game["extra"]["appName"], timeout=900)
 
     async def launch(self, game: dict) -> LaunchSpec:
+        if not windows.umu_run():
+            raise ProviderError("Install umu-launcher to play Windows games from Epic Games.")
         app = game["extra"]["appName"]
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, app)
         env = {**self._env(), **await windows.umu_env("egs", app, prefix)}

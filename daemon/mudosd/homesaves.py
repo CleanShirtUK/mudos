@@ -76,16 +76,25 @@ class HomeSaves:
         except (OSError, ValueError):
             return {}
 
+    def _ludusavi_bin(self) -> str:
+        for cand in (self.ctx.paths.libexec / "bin" / "ludusavi", Path(LUDUSAVI)):
+            if cand.exists():
+                return str(cand)
+        return shutil.which("ludusavi") or LUDUSAVI
+
+    def _rclone_bin(self) -> str:
+        return shutil.which("rclone") or RCLONE
+
     @property
     def on(self) -> bool:
         s = self.settings()
-        return bool(s.get("host") and s.get("on")) and Path(LUDUSAVI).exists()
+        return bool(s.get("host") and s.get("on")) and Path(self._ludusavi_bin()).exists()
 
     def status(self) -> dict:
         s = self.settings()
         return {"on": self.on, "host": s.get("host", ""), "port": s.get("port", 22), "user": s.get("user", ""),
                 "folder": s.get("folder", "mudos-saves"), "hostKey": s.get("hostKey", ""),
-                "available": Path(LUDUSAVI).exists() and Path(RCLONE).exists(),
+                "available": Path(self._ludusavi_bin()).exists() and Path(self._rclone_bin()).exists(),
                 "publicKey": self.key.with_suffix(".pub").read_text().strip() if self.key.with_suffix(".pub").exists() else ""}
 
     # ---- setting up -------------------------------------------------------------------
@@ -190,7 +199,7 @@ class HomeSaves:
             f"restore:\n  path: {q(str(self.local))}\n"
             "cloud:\n  remote:\n    Custom:\n      id: home\n"
             f"  path: {q(folder)}\n  synchronize: false\n"
-            f"apps:\n  rclone:\n    path: {q(RCLONE)}\n"
+            f"apps:\n  rclone:\n    path: {q(self._rclone_bin())}\n"
             f"    arguments: {q('--config ' + str(self.rclone_conf) + ' --fast-list --ignore-checksum --contimeout 15s')}\n")
 
     def turn_off(self) -> dict:
@@ -202,21 +211,22 @@ class HomeSaves:
 
     # ---- Ludusavi ----------------------------------------------------------------------
     async def ludusavi(self, *args: str, timeout: float = 300) -> str:
-        return await procutil.run([LUDUSAVI, "--config", str(self.config), "--try-manifest-update", *args],
+        return await procutil.run([self._ludusavi_bin(), "--config", str(self.config), "--try-manifest-update", *args],
                                   timeout=timeout)
 
     async def api(self, *args: str, timeout: float = 300) -> dict:
         """Ludusavi's JSON answer, which it gives even when something failed
         (a game it does not know): stdout whatever the exit code."""
+        bin_path = self._ludusavi_bin()
         proc = await asyncio.create_subprocess_exec(
-            LUDUSAVI, "--config", str(self.config), "--try-manifest-update", *args, "--api",
+            bin_path, "--config", str(self.config), "--try-manifest-update", *args, "--api",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise procutil.CommandError([LUDUSAVI, *args], -1, "timed out") from None
+            raise procutil.CommandError([bin_path, *args], -1, "timed out") from None
         def json_in(data: bytes) -> str:
             text = data.decode(errors="replace")
             # Cloud commands may draw a progress line (terminal codes) first.

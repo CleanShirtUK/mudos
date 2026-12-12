@@ -15,6 +15,7 @@ from typing import Any, Callable
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..daemon import DaemonClient
+from ..guides import make_link_button
 from .disks import UsbDrive, list_usb_drives
 from .releases import BUILDS, download_iso, fetch_latest_iso_asset
 
@@ -78,7 +79,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self._build_checks: dict[str, Gtk.CheckButton] = {}
         first_check: Gtk.CheckButton | None = None
         for spec in BUILDS:
-            row = Adw.ActionRow(title=spec.name, subtitle=f"{spec.tagline}\n{spec.description}")
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(spec.name),
+                subtitle=GLib.markup_escape_text(f"{spec.tagline}\n{spec.description}"),
+            )
             chk = Gtk.CheckButton(valign=Gtk.Align.CENTER)
             if first_check is None:
                 first_check = chk
@@ -108,7 +112,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         # ---- 2. Portable Setup Keys & Seed Config -------------------------
         seed_grp = Adw.PreferencesGroup(
-            title="2. Pre-Seed Keys & Setup Info (Optional)",
+            title="2. Pre-Seed Keys &amp; Setup Info (Optional)",
             description="Only portable, non-live-token keys and preferences are written to the USB's "
                         "MUDOS-SEED partition (Steam/Epic/GOG OAuth sign-ins stay on the target device).",
         )
@@ -122,6 +126,17 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             imp_btn.connect("clicked", lambda *_: self._import_from_daemon())
             import_row.add_suffix(imp_btn)
             seed_grp.add(import_row)
+
+        links_row = Adw.ActionRow(
+            title="Need to create keys?",
+            subtitle="Open the free API key pages directly in your browser.",
+        )
+        links_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        links_box.append(make_link_button("sgdb", self.parent_win, label="SteamGridDB"))
+        links_box.append(make_link_button("igdb", self.parent_win, label="IGDB / Twitch"))
+        links_box.append(make_link_button("retroachievements", self.parent_win, label="RetroAchievements"))
+        links_row.add_suffix(links_box)
+        seed_grp.add(links_row)
 
         self.e_igdb_id = Adw.EntryRow(title="IGDB Client ID")
         self.e_igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret")
@@ -169,7 +184,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         # ---- 3. Target USB Stick & Flash ----------------------------------
         usb_grp = Adw.PreferencesGroup(
-            title="3. Select USB Stick & Write",
+            title="3. Select USB Stick &amp; Write",
             description="Only removable USB drives are shown. System/internal disks are automatically excluded.",
         )
         self.drive_combo = Adw.ComboRow(title="Target USB Drive")

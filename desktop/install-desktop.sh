@@ -4,24 +4,93 @@
 #
 #   sudo ./desktop/install-desktop.sh          # system-wide (/usr)
 #   ./desktop/install-desktop.sh --user        # user-local (~/.local)
+#   ./desktop/install-desktop.sh --user --no-tools  # skip downloading store tools
 set -euo pipefail
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 USER_MODE=0
-[[ "${1:-}" == "--user" ]] && USER_MODE=1
+TOOLS=1
+for arg in "$@"; do
+    case "$arg" in
+        --user) USER_MODE=1 ;;
+        --no-tools) TOOLS=0 ;;
+        *) echo "Unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+fetch_tool() { # dest_dir name url sha256
+    local dir=$1 name=$2 url=$3 sum=$4 dest="$1/$2"
+    mkdir -p "$dir"
+    if [[ -x "$dest" ]] && echo "$sum  $dest" | sha256sum -c --status; then
+        return 0
+    fi
+    echo "==> Fetching $name"
+    local tmp; tmp=$(mktemp)
+    curl -fsSL --retry 3 -o "$tmp" "$url"
+    if ! echo "$sum  $tmp" | sha256sum -c --status; then
+        rm -f "$tmp"
+        echo "error: $name checksum mismatch; not installed" >&2
+        return 1
+    fi
+    install -Dm755 "$tmp" "$dest"
+    rm -f "$tmp"
+}
+
+install_store_tools() { # lib_dir
+    local lib=$1
+    local bin="$lib/bin"
+    fetch_tool "$bin" legendary \
+        https://github.com/derrod/legendary/releases/download/0.21.1/legendary_linux_x64 \
+        dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45
+    fetch_tool "$bin" gogdl \
+        https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_linux_x86_64 \
+        685d550ee0ccc509e368da375822a44226206ffe39c5ed1bb8967014aab3dd2c
+    fetch_tool "$bin" comet \
+        https://github.com/imLinguin/comet/releases/download/v0.4.1/comet-x86_64-unknown-linux-gnu \
+        868dd0b510f2c1c63a524b8e0466dd92bb2aecdb697217a690bf9effd04d3a5a
+
+    local ludusavi="$bin/ludusavi"
+    if ! { [[ -x "$ludusavi" ]] && "$ludusavi" --version 2>/dev/null | grep -q "0.31.0"; }; then
+        echo "==> Fetching ludusavi"
+        local tmp; tmp=$(mktemp -d)
+        curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
+        if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
+            tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$ludusavi"
+        else
+            echo "error: ludusavi checksum mismatch; not installed" >&2
+        fi
+        rm -rf "$tmp"
+    fi
+
+    local galaxy="$lib/comet/GalaxyCommunication.exe"
+    if [[ ! -f "$galaxy" ]]; then
+        echo "==> Fetching comet Galaxy service"
+        local tmp; tmp=$(mktemp -d)
+        curl -fsSL --retry 3 -o "$tmp/d.zip" https://github.com/imLinguin/comet/releases/download/v0.4.1/dummy-service.zip
+        if echo "e89e837fb33d11e4757fe4ff46255ea35d95e1ed32750ef804a28bee8ef7de53  $tmp/d.zip" | sha256sum -c --status; then
+            bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe && install -Dm644 "$tmp/GalaxyCommunication.exe" "$galaxy"
+        else
+            echo "error: comet Galaxy service checksum mismatch; not installed" >&2
+        fi
+        rm -rf "$tmp"
+    fi
+}
 
 if [[ $USER_MODE -eq 1 ]]; then
     PREFIX="$HOME/.local"
     LIB="$PREFIX/lib/mudos"
-    mkdir -p "$PREFIX/bin" "$LIB/daemon" "$LIB/desktop" "$PREFIX/share/applications" "$PREFIX/share/mudos"
+    mkdir -p "$PREFIX/bin" "$LIB/daemon" "$LIB/desktop" "$LIB/bin" "$PREFIX/share/applications" "$PREFIX/share/mudos"
     rm -rf "$LIB/daemon/mudosd" "$LIB/desktop/mudos_desktop" "$PREFIX/share/mudos/recipes"
     cp -r "$SRC/daemon/mudosd" "$LIB/daemon/mudosd"
     cp -r "$SRC/desktop/mudos_desktop" "$LIB/desktop/mudos_desktop"
     cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
     install -Dm755 "$SRC/desktop/bin/mudos-desktop" "$PREFIX/bin/mudos-desktop"
     install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
+    install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
+    install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
     install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
     install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
+    [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
     echo "==> Installed Mudos Desktop for user $USER under $PREFIX"
     echo "    Run: $PREFIX/bin/mudos-desktop  (or --usb-creator)"
     exit 0
@@ -30,7 +99,7 @@ fi
 [[ $EUID -eq 0 ]] || { echo "Run with sudo for system-wide install, or pass --user." >&2; exit 1; }
 PREFIX=/usr
 LIB=$PREFIX/lib/mudos
-install -d "$LIB/daemon" "$LIB/desktop" "$PREFIX/share/mudos"
+install -d "$LIB/daemon" "$LIB/desktop" "$LIB/bin" "$PREFIX/share/mudos"
 rm -rf "$LIB/daemon/mudosd" "$LIB/desktop/mudos_desktop" "$PREFIX/share/mudos/recipes"
 cp -r "$SRC/daemon/mudosd" "$LIB/daemon/"
 cp -r "$SRC/desktop/mudos_desktop" "$LIB/desktop/"
@@ -38,7 +107,10 @@ cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 find "$LIB" -name __pycache__ -prune -exec rm -rf {} +
 install -Dm755 "$SRC/desktop/bin/mudos-desktop" "$PREFIX/bin/mudos-desktop"
 install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
+install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
+install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
 install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
 install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
+[[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
 echo "==> Installed Mudos Desktop system-wide (/usr/bin/mudos-desktop)"

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-import json
-import webbrowser
 from typing import Any, Callable
 
 from gi.repository import Adw, Gtk
 
 from ..daemon import DaemonClient
+from ..dialogs import (
+    open_homesaves_dialog,
+    open_provider_signin_dialog,
+    open_retroachievements_dialog,
+)
+from ..guides import KEY_GUIDES, make_link_button
 
 PERF_NAMES = ["Off", "FPS", "Compact", "Detailed", "Full"]
 
@@ -19,15 +23,33 @@ class SettingsView(Gtk.ScrolledWindow):
         parent_win: Gtk.Window,
         daemon: DaemonClient,
         on_toast: Callable[[str], None],
+        on_run_onboarding: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.parent_win = parent_win
         self.daemon = daemon
         self.on_toast = on_toast
+        self._on_run_onboarding = on_run_onboarding
         self._guard = False
+        self._ra_user = ""
+        self._hs_info: dict[str, Any] = {}
 
         self.page = Adw.PreferencesPage()
         self.set_child(self.page)
+
+        # ---- 0. Guided Setup Wizard shortcut ------------------------------
+        if self._on_run_onboarding:
+            wiz_grp = Adw.PreferencesGroup(title="Guided Setup")
+            wiz_row = Adw.ActionRow(
+                title="Setup &amp; Keys Walkthrough",
+                subtitle="Step-by-step wizard with direct links to obtain Steam, SteamGridDB, IGDB, and RetroAchievements keys.",
+            )
+            wiz_btn = Gtk.Button(label="Run Setup Wizard", valign=Gtk.Align.CENTER)
+            wiz_btn.add_css_class("suggested-action")
+            wiz_btn.connect("clicked", lambda *_: self._on_run_onboarding())
+            wiz_row.add_suffix(wiz_btn)
+            wiz_grp.add(wiz_row)
+            self.page.add(wiz_grp)
 
         # ---- 1. Desktop Steam ---------------------------------------------
         steam_grp = Adw.PreferencesGroup(
@@ -37,6 +59,16 @@ class SettingsView(Gtk.ScrolledWindow):
         )
         self.steam_status_row = Adw.ActionRow(title="Steam Client", subtitle="Checking…")
         steam_grp.add(self.steam_status_row)
+
+        steam_help = Adw.ActionRow(
+            title="Get a free Steam Web API Key",
+            subtitle=KEY_GUIDES["steam_apikey"].steps,
+        )
+        steam_links = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        steam_links.append(make_link_button("steam_apikey", self.parent_win, label="Get API Key"))
+        steam_links.append(make_link_button("steam_privacy", self.parent_win, label="Privacy"))
+        steam_help.add_suffix(steam_links)
+        steam_grp.add(steam_help)
 
         self.steam_id_row = Adw.EntryRow(title="SteamID64 (auto-detected)")
         steam_grp.add(self.steam_id_row)
@@ -51,21 +83,34 @@ class SettingsView(Gtk.ScrolledWindow):
 
         # ---- 2. Other Store & ROM Accounts --------------------------------
         self.accounts_grp = Adw.PreferencesGroup(
-            title="Game Sources & Accounts",
+            title="Game Sources &amp; Accounts",
             description="Connect Epic Games, GOG, RomM, and RetroAchievements.",
         )
         self._account_rows: dict[str, Adw.ActionRow] = {}
         for pid, title in (("epic", "Epic Games"), ("gog", "GOG"), ("romm", "RomM Server")):
             row = Adw.ActionRow(title=title, subtitle="Checking…")
+            if pid == "romm":
+                row.add_suffix(make_link_button("romm", self.parent_win, label="Docs"))
             btn = Gtk.Button(label="Configure", valign=Gtk.Align.CENTER)
-            btn.connect("clicked", lambda *_, p=pid: self._configure_provider(p))
+            btn.connect(
+                "clicked",
+                lambda *_, p=pid: open_provider_signin_dialog(
+                    self.parent_win, self.daemon, p, self.on_toast, on_done=self.refresh
+                ),
+            )
             row.add_suffix(btn)
             self._account_rows[pid] = row
             self.accounts_grp.add(row)
 
         self.ra_row = Adw.ActionRow(title="RetroAchievements", subtitle="Checking…")
+        self.ra_row.add_suffix(make_link_button("retroachievements", self.parent_win, label="Get API Key"))
         ra_btn = Gtk.Button(label="Configure", valign=Gtk.Align.CENTER)
-        ra_btn.connect("clicked", lambda *_: self._configure_ra())
+        ra_btn.connect(
+            "clicked",
+            lambda *_: open_retroachievements_dialog(
+                self.parent_win, self.daemon, self.on_toast, on_done=self.refresh, initial_user=self._ra_user
+            ),
+        )
         self.ra_row.add_suffix(ra_btn)
         self.accounts_grp.add(self.ra_row)
         self.page.add(self.accounts_grp)
@@ -73,9 +118,10 @@ class SettingsView(Gtk.ScrolledWindow):
         # ---- 3. Frame Generation (LSFG-VK) --------------------------------
         fg_grp = Adw.PreferencesGroup(
             title="Frame Generation (LSFG-VK)",
-            description="Lossless Scaling Vulkan frame generation applied globally or per game.",
+            description=KEY_GUIDES["lossless_scaling"].steps,
         )
         self.fg_status = Adw.ActionRow(title="LSFG-VK Status", subtitle="Checking…")
+        self.fg_status.add_suffix(make_link_button("lossless_scaling", self.parent_win, label="Steam Page"))
         fg_grp.add(self.fg_status)
 
         self.fg_switch = Adw.SwitchRow(title="Enable by default for all games")
@@ -103,22 +149,32 @@ class SettingsView(Gtk.ScrolledWindow):
 
         # ---- 5. Metadata & Artwork Keys -----------------------------------
         meta_grp = Adw.PreferencesGroup(
-            title="Game Info & Artwork Keys",
+            title="Game Info &amp; Artwork Keys",
             description="Free keys for rich metadata (IGDB) and 2:3 cover/hero artwork (SteamGridDB). "
                         "These can also be exported to a Mudos OS USB stick.",
         )
+        sgdb_help = Adw.ActionRow(title="SteamGridDB API Key", subtitle=KEY_GUIDES["sgdb"].steps)
+        sgdb_help.add_suffix(make_link_button("sgdb", self.parent_win))
+        meta_grp.add(sgdb_help)
+
+        self.sgdb_key = Adw.PasswordEntryRow(title="SteamGridDB API Key")
+        meta_grp.add(self.sgdb_key)
+
+        igdb_help = Adw.ActionRow(title="IGDB Client ID &amp; Secret (via Twitch)", subtitle=KEY_GUIDES["igdb"].steps)
+        igdb_help.add_suffix(make_link_button("igdb", self.parent_win))
+        meta_grp.add(igdb_help)
+
         self.igdb_id = Adw.EntryRow(title="IGDB Client ID")
         self.igdb_secret = Adw.PasswordEntryRow(title="IGDB Client Secret")
-        self.sgdb_key = Adw.PasswordEntryRow(title="SteamGridDB API Key")
+        meta_grp.add(self.igdb_id)
+        meta_grp.add(self.igdb_secret)
+
         save_meta_row = Adw.ActionRow(title="Save Metadata Keys", subtitle="Checking…")
         self.meta_status_row = save_meta_row
-        save_meta_btn = Gtk.Button(label="Save Keys", valign=Gtk.Align.CENTER)
+        save_meta_btn = Gtk.Button(label="Verify & Save Keys", valign=Gtk.Align.CENTER)
         save_meta_btn.add_css_class("suggested-action")
         save_meta_btn.connect("clicked", lambda *_: self._save_metadata())
         save_meta_row.add_suffix(save_meta_btn)
-        meta_grp.add(self.igdb_id)
-        meta_grp.add(self.igdb_secret)
-        meta_grp.add(self.sgdb_key)
         meta_grp.add(save_meta_row)
         self.page.add(meta_grp)
 
@@ -129,7 +185,12 @@ class SettingsView(Gtk.ScrolledWindow):
         )
         self.hs_status = Adw.ActionRow(title="Save Sync Status", subtitle="Checking…")
         hs_btn = Gtk.Button(label="Configure", valign=Gtk.Align.CENTER)
-        hs_btn.connect("clicked", lambda *_: self._configure_homesaves())
+        hs_btn.connect(
+            "clicked",
+            lambda *_: open_homesaves_dialog(
+                self.parent_win, self.daemon, self.on_toast, on_done=self.refresh, initial=self._hs_info
+            ),
+        )
         self.hs_status.add_suffix(hs_btn)
         hs_grp.add(self.hs_status)
         self.page.add(hs_grp)
@@ -160,7 +221,10 @@ class SettingsView(Gtk.ScrolledWindow):
         self.daemon.call(
             "steamDesktop.configure",
             {"apiKey": self.steam_key_row.get_text().strip(), "steamId": self.steam_id_row.get_text().strip()},
-            lambda r, err: (self.on_toast(err or "Desktop Steam settings saved — refreshing library"), self._on_steam_status(r, err)),
+            lambda r, err: (
+                self.on_toast(err or "Desktop Steam settings saved — refreshing library"),
+                self._on_steam_status(r, err),
+            ),
         )
 
     def _on_providers(self, r, err) -> None:
@@ -180,7 +244,8 @@ class SettingsView(Gtk.ScrolledWindow):
     def _on_ra_status(self, r, err) -> None:
         if err or not r:
             return
-        user = r.get("username") or ""
+        user = str(r.get("username") or "")
+        self._ra_user = user
         self.ra_row.set_subtitle(f"Signed in as {user}" if user else "Not configured")
 
     def _on_fg_status(self, r, err) -> None:
@@ -217,15 +282,18 @@ class SettingsView(Gtk.ScrolledWindow):
         if self._guard:
             return
         lvl = row.get_selected()
-        self.daemon.call("perfoverlay.set", {"level": lvl, "liveOnly": False},
-                         lambda r, err: self.on_toast(err or f"Performance overlay default: {PERF_NAMES[lvl]}"))
+        self.daemon.call(
+            "perfoverlay.set",
+            {"level": lvl, "liveOnly": False},
+            lambda r, err: self.on_toast(err or f"Performance overlay default: {PERF_NAMES[lvl]}"),
+        )
 
     def _on_meta_status(self, r, err) -> None:
         if err or not r:
             return
         igdb = "IGDB saved" if r.get("igdb") else "IGDB not set"
         sgdb = "SteamGridDB saved" if r.get("sgdb") else "SteamGridDB not set"
-        self.meta_status_row.set_subtitle(f"{igdb} · {sgdb}")
+        self.meta_status_row.set_subtitle(f"{sgdb} · {igdb}")
 
     def _save_metadata(self) -> None:
         params = {}
@@ -238,137 +306,20 @@ class SettingsView(Gtk.ScrolledWindow):
         if not params:
             self.on_toast("Enter at least one key first")
             return
-        self.daemon.call("metadata.setKeys", params, lambda r, err: (
-            self.on_toast(err or "Metadata keys saved"),
-            self._on_meta_status(r, err),
-        ))
+        self.daemon.call(
+            "metadata.setKeys",
+            params,
+            lambda r, err: (
+                self.on_toast(err or "Metadata keys verified and saved"),
+                self._on_meta_status(r, err),
+            ),
+        )
 
     def _on_hs_status(self, r, err) -> None:
         if err or not r:
             return
+        self._hs_info = r
         if r.get("on"):
-            self.hs_status.set_subtitle(f"Connected to {r.get('host', '')} ({r.get('path', '')})")
+            self.hs_status.set_subtitle(f"Connected to {r.get('host', '')} ({r.get('folder', '')})")
         else:
             self.hs_status.set_subtitle("Not configured")
-
-    def _configure_provider(self, provider_id: str) -> None:
-        self.daemon.call("library.signInStart", {"provider": provider_id},
-                         lambda r, err: self._open_signin_dialog(provider_id, r, err))
-
-    def _open_signin_dialog(self, provider_id: str, info: dict | None, err: str | None) -> None:
-        if err or not info:
-            self.on_toast(err or f"Cannot start sign-in for {provider_id}")
-            return
-        dlg = Adw.Dialog(title=f"Sign in to {provider_id.title()}", content_width=480, content_height=380)
-        tv = Adw.ToolbarView()
-        tv.add_top_bar(Adw.HeaderBar())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                      margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
-        method = info.get("method")
-        if method == "form":
-            entries: dict[str, Gtk.Widget] = {}
-            grp = Adw.PreferencesGroup()
-            for f in info.get("fields") or []:
-                row = Adw.PasswordEntryRow(title=f["label"]) if f.get("kind") == "password" else Adw.EntryRow(title=f["label"])
-                if f.get("value"):
-                    row.set_text(str(f["value"]))
-                entries[f["id"]] = row
-                grp.add(row)
-            box.append(grp)
-            btn = Gtk.Button(label="Sign In")
-            btn.add_css_class("suggested-action")
-            btn.add_css_class("pill")
-
-            def submit(*_) -> None:
-                payload = json.dumps({k: e.get_text() for k, e in entries.items()})
-                self.daemon.call("library.signInComplete", {"provider": provider_id, "captured": payload},
-                                 lambda r, e: (self.on_toast(e or f"Signed in to {provider_id}"), self.refresh(), dlg.close() if not e else None))
-
-            btn.connect("clicked", submit)
-            box.append(btn)
-        else:
-            url = str(info.get("url") or "")
-            lbl = Gtk.Label(
-                label=f"Open the login page in your browser, sign in, and paste the final redirect URL or authorization code below.",
-                wrap=True, xalign=0,
-            )
-            box.append(lbl)
-            if url:
-                open_btn = Gtk.Button(label="Open Sign-In Page in Browser")
-                open_btn.add_css_class("pill")
-                open_btn.connect("clicked", lambda *_: webbrowser.open(url))
-                box.append(open_btn)
-            code_row = Adw.EntryRow(title="Redirect URL or Auth Code")
-            grp = Adw.PreferencesGroup()
-            grp.add(code_row)
-            box.append(grp)
-            done_btn = Gtk.Button(label="Complete Sign-In")
-            done_btn.add_css_class("suggested-action")
-            done_btn.add_css_class("pill")
-            done_btn.connect("clicked", lambda *_: self.daemon.call(
-                "library.signInComplete",
-                {"provider": provider_id, "captured": code_row.get_text().strip(), "session": info.get("session", "")},
-                lambda r, e: (self.on_toast(e or f"Signed in to {provider_id}"), self.refresh(), dlg.close() if not e else None),
-            ))
-            box.append(done_btn)
-
-        tv.set_content(box)
-        dlg.set_child(tv)
-        dlg.present(self.parent_win)
-
-    def _configure_ra(self) -> None:
-        dlg = Adw.Dialog(title="RetroAchievements", content_width=460, content_height=320)
-        tv = Adw.ToolbarView()
-        tv.add_top_bar(Adw.HeaderBar())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                      margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
-        grp = Adw.PreferencesGroup()
-        u = Adw.EntryRow(title="Username")
-        p = Adw.PasswordEntryRow(title="Password (optional if API key set)")
-        k = Adw.PasswordEntryRow(title="Web API Key")
-        grp.add(u)
-        grp.add(p)
-        grp.add(k)
-        box.append(grp)
-        btn = Gtk.Button(label="Save")
-        btn.add_css_class("suggested-action")
-        btn.add_css_class("pill")
-        btn.connect("clicked", lambda *_: self.daemon.call(
-            "achievements.retroSignIn",
-            {"username": u.get_text().strip(), "password": p.get_text(), "apiKey": k.get_text().strip()},
-            lambda r, e: (self.on_toast(e or "RetroAchievements saved"), self.refresh(), dlg.close() if not e else None),
-        ))
-        box.append(btn)
-        tv.set_content(box)
-        dlg.set_child(tv)
-        dlg.present(self.parent_win)
-
-    def _configure_homesaves(self) -> None:
-        dlg = Adw.Dialog(title="Home Server Save Backups", content_width=480, content_height=420)
-        tv = Adw.ToolbarView()
-        tv.add_top_bar(Adw.HeaderBar())
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                      margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
-        grp = Adw.PreferencesGroup()
-        host = Adw.EntryRow(title="Server Host / IP")
-        user = Adw.EntryRow(title="SSH Username")
-        pwd = Adw.PasswordEntryRow(title="SSH Password (used once to install key)")
-        path = Adw.EntryRow(title="Remote Folder", text="mudos-saves")
-        port = Adw.EntryRow(title="SSH Port", text="22")
-        for w in (host, user, pwd, path, port):
-            grp.add(w)
-        box.append(grp)
-        btn = Gtk.Button(label="Connect & Set Up")
-        btn.add_css_class("suggested-action")
-        btn.add_css_class("pill")
-        btn.connect("clicked", lambda *_: self.daemon.call(
-            "saves.homeSetup",
-            {"host": host.get_text().strip(), "user": user.get_text().strip(),
-             "password": pwd.get_text(), "path": path.get_text().strip(),
-             "port": int(port.get_text().strip() or 22)},
-            lambda r, e: (self.on_toast(e or "Home save backups configured"), self.refresh(), dlg.close() if not e else None),
-        ))
-        box.append(btn)
-        tv.set_content(box)
-        dlg.set_child(tv)
-        dlg.present(self.parent_win)

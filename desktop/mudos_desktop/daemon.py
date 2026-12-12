@@ -92,6 +92,11 @@ class DaemonClient:
         if self._proc and self._proc.poll() is None:
             return
         env = {**os.environ, "PYTHONPATH": _daemon_pythonpath()}
+        if not env.get("MUDOS_LIBEXEC"):
+            for cand in (Path.home() / ".local/lib/mudos", Path("/usr/lib/mudos")):
+                if (cand / "bin").is_dir():
+                    env["MUDOS_LIBEXEC"] = str(cand)
+                    break
         cmd = [sys.executable, "-m", "mudosd", "--mode", "desktop", "--socket", str(self.sock_path)]
         log.info("starting desktop daemon: %s", " ".join(cmd))
         self._proc = subprocess.Popen(cmd, env=env)

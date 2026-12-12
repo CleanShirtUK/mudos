@@ -32,11 +32,13 @@ class LauncherWindow(Adw.ApplicationWindow):
         app: Adw.Application,
         daemon: DaemonClient,
         on_switch_usb_only: Callable[[], None],
+        on_run_onboarding: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(application=app, title="Mudos")
         self.set_default_size(1240, 820)
         self.daemon = daemon
         self._on_switch_usb_only = on_switch_usb_only
+        self._on_run_onboarding = on_run_onboarding
 
         self.games: list[dict[str, Any]] = []
         self.games_by_id: dict[str, dict[str, Any]] = {}
@@ -90,9 +92,11 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.refresh_btn.connect("clicked", lambda *_: self._refresh_all())
         self.header.pack_end(self.refresh_btn)
 
-        # App menu (Switch to USB Creator Only)
+        # App menu (Refresh, Setup Wizard, Switch to USB Creator Only)
         menu = Gio.Menu()
         menu.append("Refresh All Stores", "win.refresh")
+        if self._on_run_onboarding:
+            menu.append("Run Setup Wizard…", "win.onboarding")
         menu.append("Switch to USB Creator Only Mode", "win.usb_only")
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
         self.header.pack_end(menu_btn)
@@ -100,6 +104,10 @@ class LauncherWindow(Adw.ApplicationWindow):
         act_refresh = Gio.SimpleAction.new("refresh", None)
         act_refresh.connect("activate", lambda *_: self._refresh_all())
         self.add_action(act_refresh)
+        if self._on_run_onboarding:
+            act_onboard = Gio.SimpleAction.new("onboarding", None)
+            act_onboard.connect("activate", lambda *_: self._on_run_onboarding())
+            self.add_action(act_onboard)
         act_usb = Gio.SimpleAction.new("usb_only", None)
         act_usb.connect("activate", lambda *_: self._on_switch_usb_only())
         self.add_action(act_usb)
@@ -147,7 +155,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.stack.add_named(self.usb_view, "usb")
 
         # Settings page
-        self.settings_view = SettingsView(self, self.daemon, self.toast)
+        self.settings_view = SettingsView(self, self.daemon, self.toast, on_run_onboarding=self._on_run_onboarding)
         self.stack.add_named(self.settings_view, "settings")
 
         content_toolbar.set_content(self.stack)
@@ -482,7 +490,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self.dl_box.append(Adw.StatusPage(icon_name="folder-download-symbolic", title="No Downloads",
                                               description="Active installs and updates appear here."))
             return
-        grp = Adw.PreferencesGroup(title="Downloads & Installs")
+        grp = Adw.PreferencesGroup(title="Downloads &amp; Installs")
         for job in reversed(self.jobs):
             stage = str(job.get("stage") or job.get("state") or "")
             prog = float(job.get("progress") if job.get("progress") is not None else -1)

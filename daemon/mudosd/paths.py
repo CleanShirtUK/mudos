@@ -67,7 +67,12 @@ class Paths:
 
     @property
     def libexec(self) -> Path:
-        return Path(os.environ.get("MUDOS_LIBEXEC") or "/usr/lib/mudos")
+        if env := os.environ.get("MUDOS_LIBEXEC"):
+            return Path(env)
+        user_lib = self.home / ".local/lib/mudos"
+        if not (Path("/usr/lib/mudos/bin").is_dir()) and (user_lib / "bin").is_dir():
+            return user_lib
+        return Path("/usr/lib/mudos")
 
     @property
     def game_wrapper(self) -> Path:
