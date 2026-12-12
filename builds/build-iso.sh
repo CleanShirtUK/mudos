@@ -15,10 +15,12 @@ VERSION="v$(date -u +%Y.%m.%d)"
 OUT_DIR="$SRC/dist"
 WORK_DIR=""
 PREPARE_ONLY=0
+DEV_SSH=0
+SSH_PUBKEY=""
 
 usage() {
     cat <<EOF
-Usage: $0 <pc|bc250|handheld> [--version vX.Y.Z] [--out DIR] [--work DIR] [--prepare-only]
+Usage: $0 <pc|bc250|handheld> [--version vX.Y.Z] [--out DIR] [--work DIR] [--dev-ssh] [--ssh-key PUBKEY] [--prepare-only]
 EOF
     exit 2
 }
@@ -36,6 +38,8 @@ while [[ $# -gt 0 ]]; do
         --version) VERSION=${2:?}; shift 2 ;;
         --out) OUT_DIR=${2:?}; shift 2 ;;
         --work) WORK_DIR=${2:?}; shift 2 ;;
+        --dev-ssh) DEV_SSH=1; shift ;;
+        --ssh-key) DEV_SSH=1; SSH_PUBKEY=${2:?}; shift 2 ;;
         --prepare-only) PREPARE_ONLY=1; shift ;;
         -h|--help) usage ;;
         *) echo "unknown option: $1" >&2; usage ;;
@@ -200,6 +204,34 @@ ln -sf /dev/null "$STAGED/airootfs/etc/systemd/system/getty@tty1.service"
 if [[ "$PROFILE" == "handheld" ]]; then
     ln -sf /usr/lib/systemd/system/inputplumber.service \
         "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/inputplumber.service"
+fi
+
+# Optional developer SSH debugging inside the live ISO (key-only root login, never enabled without --dev-ssh)
+if [[ $DEV_SSH -eq 1 ]]; then
+    if [[ -z "$SSH_PUBKEY" ]]; then
+        invoking_user=${SUDO_USER:-$USER}
+        invoking_home=$(getent passwd "$invoking_user" | cut -d: -f6 || echo "$HOME")
+        for cand in "$invoking_home/.ssh/id_ed25519.pub" "$invoking_home/.ssh/id_rsa.pub"; do
+            [[ -f "$cand" ]] && { SSH_PUBKEY="$cand"; break; }
+        done
+    fi
+    if [[ -n "$SSH_PUBKEY" && -f "$SSH_PUBKEY" ]]; then
+        log "enabling dev SSH debugging in live ISO with pubkey: $SSH_PUBKEY"
+        mkdir -p "$STAGED/airootfs/root/.ssh" "$STAGED/airootfs/etc/ssh/sshd_config.d"
+        install -Dm600 "$SSH_PUBKEY" "$STAGED/airootfs/root/.ssh/authorized_keys"
+        cat > "$STAGED/airootfs/etc/ssh/sshd_config.d/10-mudos-dev.conf" <<'EOF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+EOF
+        ln -sf /usr/lib/systemd/system/sshd.service \
+            "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/sshd.service"
+        cat >> "$STAGED/profiledef.sh" <<'EOF'
+file_permissions["/root/.ssh"]="0:0:700"
+file_permissions["/root/.ssh/authorized_keys"]="0:0:600"
+EOF
+    else
+        echo "warning: --dev-ssh requested but no SSH public key found (pass --ssh-key <path>)" >&2
+    fi
 fi
 
 # 5. Live airootfs: guided graphical installer, backend CLI installer, seed applier, and Mudos source bundle

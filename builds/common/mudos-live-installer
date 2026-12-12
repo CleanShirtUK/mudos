@@ -27,10 +27,20 @@ from pathlib import Path
 PROFILE_FILE = Path("/etc/mudos-iso-profile")
 BUNDLED_SRC = Path("/opt/mudos-src")
 MOUNT_ROOT = Path("/mnt")
+LOG_FILE = Path("/tmp/mudos-install.log")
 JSON_PROGRESS = False
 
 
+def _log_line(line: str) -> None:
+    try:
+        with LOG_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+
 def emit(stage: str, progress: float, detail: str = "") -> None:
+    _log_line(f"[{int(progress * 100):3d}%] {stage} {detail}".strip())
     if JSON_PROGRESS:
         print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail}), flush=True)
     else:
@@ -38,8 +48,21 @@ def emit(stage: str, progress: float, detail: str = "") -> None:
 
 
 def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
-    print(f"==> {' '.join(cmd)}", flush=True)
-    return subprocess.run(cmd, check=check, text=True, input=input_text)
+    header = f"==> {' '.join(cmd)}"
+    print(header, flush=True)
+    _log_line(header)
+    if input_text is not None:
+        return subprocess.run(cmd, check=check, text=True, input=input_text)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        s = line.rstrip("\n")
+        print(s, flush=True)
+        _log_line(s)
+    rc = proc.wait()
+    if check and rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd)
+    return subprocess.CompletedProcess(cmd, rc)
 
 
 def iso_profile() -> str:
@@ -289,7 +312,13 @@ def main(argv: list[str] | None = None) -> int:
             print("Cancelled.")
             return 0
 
-    install_system(target, profile, hostname)
+    try:
+        install_system(target, profile, hostname)
+    except subprocess.CalledProcessError as err:
+        msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
+        print(msg, file=sys.stderr, flush=True)
+        _log_line(msg)
+        return 1
     if not args.yes:
         input("Press Enter to reboot…")
         run(["systemctl", "reboot"], check=False)
