@@ -137,26 +137,34 @@ class EmulationProvider(Provider):
         await asyncio.to_thread(self.sort_inbox)
         flatpaks = await self._installed_flatpaks()
         retroarch = await self._retroarch_runs()
+        storage = getattr(self.ctx, "storage", None)
+        roms_roots = storage.roms_roots() if storage else [self.ctx.paths.roms]
+        seen_keys: set[str] = set()
         entries = []
-        for system in self.systems.values():
-            folder = self.ctx.paths.roms / system.id
-            if not folder.is_dir():
-                continue
-            ready = self._emulator_ready(system, flatpaks, retroarch)
-            missing = self._missing_bios(system)
-            for rom in _games_in(folder):
-                rel = rom.relative_to(folder).as_posix()
-                entries.append({
-                    "key": f"{system.id}/{_short_hash(rel)}",
-                    "title": clean_title(rom.stem),
-                    "platform": system.id,
-                    "installed": ready,
-                    "install_path": str(rom),
-                    "install_size": _size_of(rom),
-                    "art": _thumbnails(system, rom.stem),
-                    "extra": {"system": system.id, "rom": rel, "missing": missing,
-                              "source": system.title},
-                })
+        for roms_root in roms_roots:
+            for system in self.systems.values():
+                folder = roms_root / system.id
+                if not folder.is_dir():
+                    continue
+                ready = self._emulator_ready(system, flatpaks, retroarch)
+                missing = self._missing_bios(system)
+                for rom in _games_in(folder):
+                    rel = rom.relative_to(folder).as_posix()
+                    key = f"{system.id}/{_short_hash(rel)}"
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    entries.append({
+                        "key": key,
+                        "title": clean_title(rom.stem),
+                        "platform": system.id,
+                        "installed": ready,
+                        "install_path": str(rom),
+                        "install_size": _size_of(rom),
+                        "art": _thumbnails(system, rom.stem),
+                        "extra": {"system": system.id, "rom": rel, "missing": missing,
+                                  "source": system.title},
+                    })
         return entries
 
     def _emulator_ready(self, system: System, flatpaks: set[str], retroarch: bool) -> bool:
@@ -312,13 +320,13 @@ class EmulationProvider(Provider):
                                "flathub", system.flatpak], on_line)
 
     async def uninstall(self, game: dict) -> None:
-        rom = self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"]
+        rom = Path(game["install_path"]) if game.get("install_path") else (self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"])
         for path in [rom, *_referenced(rom)]:
             path.unlink(missing_ok=True)
 
     async def launch(self, game: dict) -> LaunchSpec:
         system = self._system(game)
-        rom = self.ctx.paths.roms / system.id / game["extra"]["rom"]
+        rom = Path(game["install_path"]) if game.get("install_path") and Path(game["install_path"]).exists() else (self.ctx.paths.roms / system.id / game["extra"]["rom"])
         if not rom.exists():
             raise ProviderError(f"{game['title']} is no longer in the library")
         return self.launch_rom(system, rom, game["title"])

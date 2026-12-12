@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .rpc import RpcServer
     from .seed import SeedService
     from .social import Social
+    from .storage import StorageManager
     from .streaming import Streaming
     from .system import System
 
@@ -46,3 +47,4 @@ class Context:
     achievements: "Achievements" = field(init=False)
     saves: "CloudSaves" = field(init=False)
     seed: "SeedService" = field(init=False)
+    storage: "StorageManager" = field(init=False)

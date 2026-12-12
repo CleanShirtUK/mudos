@@ -1,0 +1,727 @@
+"""Multi-storage management: internal drive, microSD cards, USB & secondary drives.
+
+Handles block-device discovery via lsblk, auto-mounting of Linux game drives,
+one-click formatting via allow-listed mudos-helper actions, per-drive install
+roots, disconnected-drive preservation, and background moving of installed games.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import procutil
+from .rpc import RpcError
+
+if TYPE_CHECKING:
+    from .context import Context
+    from .jobs import Job
+
+log = logging.getLogger("mudosd.storage")
+
+LINUX_FS = {"ext4", "btrfs", "xfs", "f2fs"}
+SYSTEM_MOUNTS = {"/", "/boot", "/boot/efi", "/efi", "/home", "/var", "/usr", "/etc"}
+DEV_RE = re.compile(r"^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$")
+PART_RE = re.compile(r"^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+MIN_DRIVE_BYTES = 256 * 1024 * 1024  # ignore tiny <256 MiB EFI/seed partitions
+
+
+def _fmt_gb(n: int) -> str:
+    if n >= 1024 ** 4:
+        return f"{n / 1024 ** 4:.1f} TB"
+    if n >= 1024 ** 3:
+        return f"{n / 1024 ** 3:.0f} GB"
+    return f"{max(1, n // (1024 ** 2))} MB"
+
+
+def _root_disk_name() -> str:
+    """Block disk name backing / (e.g. 'nvme0n1' or 'vda')."""
+    try:
+        out = subprocess.check_output(["findmnt", "-n", "-o", "SOURCE", "/"], text=True, timeout=5).strip()
+        src = out.split("[", 1)[0]
+        pk = subprocess.check_output(["lsblk", "-no", "PKNAME", src], text=True, timeout=5).strip().splitlines()
+        if pk and pk[0]:
+            return pk[0].strip()
+        return Path(src).name
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _lsblk() -> list[dict[str, Any]]:
+    try:
+        out = subprocess.check_output(
+            ["lsblk", "-J", "-b", "-o",
+             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
+            text=True, timeout=5)
+        data = json.loads(out)
+        return data.get("blockdevices") or []
+    except Exception as err:  # noqa: BLE001
+        log.debug("lsblk unavailable: %s", err)
+        return []
+
+
+def _statvfs(path: Path) -> tuple[int, int, int]:
+    try:
+        st = shutil.disk_usage(path)
+        return int(st.total), int(st.used), int(st.free)
+    except OSError:
+        return 0, 0, 0
+
+
+def _drive_kind(disk: dict[str, Any]) -> str:
+    name = str(disk.get("name") or "")
+    tran = str(disk.get("tran") or "").lower()
+    if tran == "mmc" or name.startswith("mmcblk"):
+        return "sdcard"
+    if tran == "usb" or bool(disk.get("rm")):
+        return "usb"
+    return "drive"
+
+
+def _friendly_disk_name(disk: dict[str, Any], part: dict[str, Any] | None = None) -> str:
+    label = str((part or {}).get("label") or disk.get("label") or "").strip()
+    if label and label not in ("MUDOS_DECK", "MUDOS_PC", "MUDOS_BC250", "ARCHISO_EFI", "MUDOS-SEED"):
+        return label
+    kind = _drive_kind(disk)
+    size = int((part or disk).get("size") or 0)
+    if kind == "sdcard":
+        return f"microSD Card ({_fmt_gb(size)})" if size else "microSD Card"
+    model = str(disk.get("model") or "").strip()
+    if model:
+        return model
+    if kind == "usb":
+        return f"USB Drive ({_fmt_gb(size)})" if size else "USB Drive"
+    return f"Secondary Drive ({_fmt_gb(size)})" if size else "Secondary Drive"
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    if not path.exists():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+class StorageManager:
+    """Manages internal, removable, and custom storage locations across Mudos."""
+
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self._watch_task: asyncio.Task | None = None
+        self._drives_cache: list[dict[str, Any]] = []
+        self._last_ids: tuple[tuple[str, bool, str], ...] = ()
+
+    # ---- settings ----------------------------------------------------------
+    def _cfg(self) -> dict[str, Any]:
+        raw = self.ctx.db.setting("storage", {}) or {}
+        return {
+            "defaultId": str(raw.get("defaultId") or "internal"),
+            "alwaysAsk": bool(raw.get("alwaysAsk", True)),
+            "extraFolders": list(raw.get("extraFolders") or []),
+            "knownDrives": dict(raw.get("knownDrives") or {}),
+        }
+
+    def _save_cfg(self, cfg: dict[str, Any]) -> None:
+        self.ctx.db.set_setting("storage", cfg)
+
+    def default_id(self) -> str:
+        cfg = self._cfg()
+        wanted = cfg["defaultId"]
+        drives = self.drives()
+        if any(d["id"] == wanted and d["ready"] for d in drives):
+            return wanted
+        return "internal"
+
+    def always_ask(self) -> bool:
+        return self._cfg()["alwaysAsk"]
+
+    # ---- discovery ---------------------------------------------------------
+    def drives(self) -> list[dict[str, Any]]:
+        """Enumerate all internal, secondary, removable, and custom storage targets."""
+        cfg = self._cfg()
+        default_id = cfg["defaultId"]
+        known = dict(cfg["knownDrives"])
+        known_changed = False
+        games_by_drive = self._games_by_storage()
+
+        internal_root = self.ctx.paths.games
+        itot, iused, ifree = _statvfs(self.ctx.paths.home)
+        icount, isize = games_by_drive.get("internal", (0, 0))
+        result: list[dict[str, Any]] = [{
+            "id": "internal",
+            "name": "Internal Storage",
+            "kind": "internal",
+            "device": "",
+            "devName": "",
+            "partName": "",
+            "fstype": "",
+            "mountPoint": str(self.ctx.paths.home),
+            "gamesRoot": str(internal_root),
+            "total": itot,
+            "used": iused,
+            "free": ifree,
+            "removable": False,
+            "mounted": True,
+            "ready": True,
+            "needsFormat": False,
+            "default": False,
+            "gameCount": icount,
+            "gamesSize": isize,
+        }]
+
+        root_disk = _root_disk_name()
+        seen_mounts = {str(self.ctx.paths.home.resolve())}
+
+        for disk in _lsblk():
+            dtype = str(disk.get("type") or "")
+            dname = str(disk.get("name") or "")
+            if dtype != "disk" or not dname:
+                continue
+            if dname.startswith(("loop", "zram", "sr", "ram", "dm-")):
+                continue
+            if root_disk and dname == root_disk:
+                continue
+            children = disk.get("children") or []
+            # Skip any disk carrying system mountpoints
+            all_nodes = [disk, *children]
+            if any(str(n.get("mountpoint") or "") in SYSTEM_MOUNTS for n in all_nodes):
+                continue
+
+            kind = _drive_kind(disk)
+            removable = kind in ("sdcard", "usb") or bool(disk.get("rm")) or bool(disk.get("hotplug"))
+            disk_size = int(disk.get("size") or 0)
+            if disk_size < MIN_DRIVE_BYTES:
+                continue
+
+            # Look for ready/mountable Linux partitions on this disk
+            linux_parts = [
+                p for p in children
+                if str(p.get("fstype") or "").lower() in LINUX_FS
+                and int(p.get("size") or 0) >= MIN_DRIVE_BYTES
+            ]
+            # Also handle superfloppy (filesystem directly on disk without partition table)
+            if not linux_parts and str(disk.get("fstype") or "").lower() in LINUX_FS:
+                linux_parts = [disk]
+
+            if linux_parts:
+                for p in linux_parts:
+                    uuid = str(p.get("uuid") or "").strip()
+                    pname = str(p.get("name") or dname)
+                    sid = f"uuid:{uuid}" if uuid else f"part:{pname}"
+                    mnt = str(p.get("mountpoint") or "").strip()
+                    mounted = bool(mnt and Path(mnt).is_dir())
+                    games_root = str(Path(mnt) / "MudosLibrary") if mounted else ""
+                    writable = False
+                    if mounted:
+                        seen_mounts.add(str(Path(mnt).resolve()))
+                        writable = _is_writable_root(Path(mnt))
+                    tot, used, free = _statvfs(Path(mnt)) if mounted else (int(p.get("size") or 0), 0, 0)
+                    name = _friendly_disk_name(disk, p)
+                    gcount, gsize = games_by_drive.get(sid, (0, 0))
+                    if known.get(sid, {}).get("name") != name or (mounted and known.get(sid, {}).get("mountPoint") != mnt):
+                        known[sid] = {"name": name, "mountPoint": mnt or known.get(sid, {}).get("mountPoint", "")}
+                        known_changed = True
+                    result.append({
+                        "id": sid,
+                        "name": name,
+                        "kind": kind,
+                        "device": str(disk.get("path") or f"/dev/{dname}"),
+                        "devName": dname,
+                        "partName": pname,
+                        "fstype": str(p.get("fstype") or ""),
+                        "mountPoint": mnt,
+                        "gamesRoot": games_root,
+                        "total": tot,
+                        "used": used,
+                        "free": free,
+                        "removable": removable,
+                        "mounted": mounted,
+                        "ready": mounted and writable,
+                        "needsFormat": False,
+                        "needsMount": not mounted or not writable,
+                        "default": False,
+                        "gameCount": gcount,
+                        "gamesSize": gsize,
+                    })
+            else:
+                # Disk has no Linux game partition (e.g. FAT32/exFAT/NTFS/ISO9660/blank SD card)
+                sid = f"disk:{dname}"
+                fstype = str(disk.get("fstype") or (children[0].get("fstype") if children else "") or "unformatted")
+                name = _friendly_disk_name(disk)
+                result.append({
+                    "id": sid,
+                    "name": name,
+                    "kind": kind,
+                    "device": str(disk.get("path") or f"/dev/{dname}"),
+                    "devName": dname,
+                    "partName": "",
+                    "fstype": fstype,
+                    "mountPoint": "",
+                    "gamesRoot": "",
+                    "total": disk_size,
+                    "used": 0,
+                    "free": 0,
+                    "removable": removable,
+                    "mounted": False,
+                    "ready": False,
+                    "needsFormat": True,
+                    "needsMount": False,
+                    "default": False,
+                    "gameCount": 0,
+                    "gamesSize": 0,
+                })
+
+        # User-added custom folders (especially helpful on Desktop or multi-drive PCs)
+        for entry in cfg["extraFolders"]:
+            fpath = Path(str(entry.get("path") or "")).expanduser()
+            sid = str(entry.get("id") or "")
+            if not sid or not str(fpath):
+                continue
+            mounted = fpath.is_dir()
+            writable = mounted and os.access(fpath, os.W_OK)
+            tot, used, free = _statvfs(fpath) if mounted else (0, 0, 0)
+            name = str(entry.get("name") or fpath.name or str(fpath))
+            gcount, gsize = games_by_drive.get(sid, (0, 0))
+            if known.get(sid, {}).get("name") != name:
+                known[sid] = {"name": name, "mountPoint": str(fpath)}
+                known_changed = True
+            result.append({
+                "id": sid,
+                "name": name,
+                "kind": "folder",
+                "device": "",
+                "devName": "",
+                "partName": "",
+                "fstype": "folder",
+                "mountPoint": str(fpath),
+                "gamesRoot": str(fpath),
+                "total": tot,
+                "used": used,
+                "free": free,
+                "removable": False,
+                "mounted": mounted,
+                "ready": mounted and writable,
+                "needsFormat": False,
+                "needsMount": False,
+                "custom": True,
+                "default": False,
+                "gameCount": gcount,
+                "gamesSize": gsize,
+            })
+
+        # Mark effective default
+        effective_default = default_id if any(d["id"] == default_id and d["ready"] for d in result) else "internal"
+        for d in result:
+            d["default"] = d["id"] == effective_default
+
+        if known_changed:
+            cfg["knownDrives"] = known
+            self._save_cfg(cfg)
+
+        self._drives_cache = result
+        return result
+
+    def _games_by_storage(self) -> dict[str, tuple[int, int]]:
+        counts: dict[str, list[int]] = {}
+        for g in self.ctx.db.games():
+            if not g.get("installed"):
+                continue
+            sid = g.get("storage_id") or "internal"
+            c = counts.setdefault(sid, [0, 0])
+            c[0] += 1
+            c[1] += int(g.get("install_size") or 0)
+        return {k: (v[0], v[1]) for k, v in counts.items()}
+
+    def drive(self, storage_id: str) -> dict[str, Any] | None:
+        return next((d for d in self.drives() if d["id"] == storage_id), None)
+
+    def mounted_ids(self) -> set[str]:
+        drives = self._drives_cache or self.drives()
+        return {d["id"] for d in drives if d.get("ready") or d.get("mounted")} | {"internal"}
+
+    def is_mounted(self, storage_id: str) -> bool:
+        if not storage_id or storage_id == "internal":
+            return True
+        return storage_id in self.mounted_ids()
+
+    def drive_name(self, storage_id: str) -> str:
+        if not storage_id or storage_id == "internal":
+            return "Internal Storage"
+        for d in self._drives_cache or self.drives():
+            if d["id"] == storage_id:
+                return d["name"]
+        known = self._cfg()["knownDrives"].get(storage_id) or {}
+        return str(known.get("name") or "External Drive")
+
+    def storage_id_for_path(self, path: str | Path) -> str:
+        """Map an install path on disk to its owning storage_id."""
+        if not path:
+            return "internal"
+        try:
+            resolved = str(Path(path).resolve())
+        except OSError:
+            resolved = str(path)
+        best_id = "internal"
+        best_len = 0
+        for d in self._drives_cache or self.drives():
+            if d["id"] == "internal":
+                continue
+            for root in (d.get("gamesRoot"), d.get("mountPoint")):
+                if not root:
+                    continue
+                try:
+                    r = str(Path(root).resolve())
+                except OSError:
+                    r = root
+                if (resolved == r or resolved.startswith(r + "/")) and len(r) > best_len:
+                    best_id = d["id"]
+                    best_len = len(r)
+        return best_id
+
+    def install_root_for(self, provider_id: str, storage_id: str = "") -> Path:
+        """Target provider directory on the requested (or default) storage drive."""
+        sid = storage_id or self.default_id()
+        d = self.drive(sid)
+        if not d or not d.get("ready"):
+            if storage_id and storage_id != "internal":
+                raise RpcError(f"Storage drive '{self.drive_name(storage_id)}' is not ready.", code=412)
+            base = self.ctx.paths.install_root(provider_id)
+        else:
+            base = Path(d["gamesRoot"]) / provider_id
+        base.mkdir(parents=True, exist_ok=True)
+        if provider_id == "steam":
+            (base / "steamapps").mkdir(parents=True, exist_ok=True)
+        return base
+
+    def provider_roots(self, provider_id: str) -> list[Path]:
+        """All mounted provider roots across internal + removable drives."""
+        roots: list[Path] = []
+        seen: set[str] = set()
+        for d in self.drives():
+            if not d.get("mounted") or not d.get("gamesRoot"):
+                continue
+            p = Path(d["gamesRoot"]) / provider_id
+            key = str(p)
+            if key not in seen and p.is_dir():
+                seen.add(key)
+                roots.append(p)
+        default_root = self.ctx.paths.install_root(provider_id)
+        if str(default_root) not in seen:
+            roots.insert(0, default_root)
+        return roots
+
+    def roms_roots(self) -> list[Path]:
+        """All mounted local ROM roots (internal ~/Games/roms + external MudosLibrary/roms)."""
+        roots: list[Path] = []
+        seen: set[str] = set()
+        for d in self.drives():
+            if not d.get("mounted") or not d.get("gamesRoot"):
+                continue
+            p = Path(d["gamesRoot"]) / "roms"
+            key = str(p)
+            if key not in seen and p.is_dir():
+                seen.add(key)
+                roots.append(p)
+        if str(self.ctx.paths.roms) not in seen:
+            roots.insert(0, self.ctx.paths.roms)
+        return roots
+
+    # ---- lifecycle & hotplug -----------------------------------------------
+    def start(self) -> None:
+        if self._watch_task is None:
+            self._watch_task = asyncio.create_task(self._startup_and_watch())
+
+    async def close(self) -> None:
+        if self._watch_task:
+            self._watch_task.cancel()
+            try:
+                await self._watch_task
+            except asyncio.CancelledError:
+                pass
+            self._watch_task = None
+
+    async def _startup_and_watch(self) -> None:
+        try:
+            await self._auto_mount_known()
+            self._snapshot_and_notify(force=False)
+            while True:
+                await asyncio.sleep(5)
+                await self._auto_mount_known()
+                self._snapshot_and_notify(force=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            log.debug("storage watcher stopped: %s", err)
+
+    async def _auto_mount_known(self) -> None:
+        """Auto-mount unmounted Linux partitions labeled MUDOS-* or previously known."""
+        if self.ctx.mode != "console":
+            return
+        known = self._cfg()["knownDrives"]
+        for d in self.drives():
+            if d.get("needsMount") and d.get("partName"):
+                if d["id"] in known or d["name"].upper().startswith("MUDOS"):
+                    try:
+                        await self._run_helper(f"storage-mount:{d['partName']}")
+                        log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
+                    except Exception as err:  # noqa: BLE001
+                        log.debug("auto-mount %s skipped: %s", d["partName"], err)
+
+    def _snapshot_and_notify(self, force: bool = False) -> None:
+        drives = self.drives()
+        sig = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in drives)
+        if force or (self._last_ids and sig != self._last_ids):
+            self._last_ids = sig
+            self.ctx.rpc.notify("storage.changed", self.rpc_list())
+            # Touch any game on a removable drive so disconnected badges update live
+            for g in self.ctx.db.games():
+                if g.get("installed") and g.get("storage_id") not in ("", "internal", None):
+                    self.ctx.library.touch(g["id"])
+            # Refresh local/multi-root providers when a drive appears (if loop is running)
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            self.ctx.library.refresh()
+        elif not self._last_ids:
+            self._last_ids = sig
+
+    async def _run_helper(self, action: str) -> None:
+        if os.geteuid() == 0:
+            helper = Path("/usr/lib/mudos/mudos-helper")
+            if helper.is_file():
+                await procutil.run([str(helper), action], timeout=300)
+                return
+        # Console mode uses allow-listed polkit unit mudos-helper@<action>.service
+        unit = f"mudos-helper@{action}.service"
+        try:
+            await procutil.run(["systemctl", "start", "--wait", unit], timeout=300)
+        except procutil.CommandError as err:
+            raise RpcError(f"Storage action failed: {err.output.strip() or err}") from err
+
+    # ---- RPC surface -------------------------------------------------------
+    def rpc_list(self) -> dict[str, Any]:
+        cfg = self._cfg()
+        drives = self.drives()
+        default_id = next((d["id"] for d in drives if d.get("default")), "internal")
+        return {
+            "drives": drives,
+            "defaultId": default_id,
+            "alwaysAsk": cfg["alwaysAsk"],
+        }
+
+    def rpc_set_default(self, storage_id: str) -> dict[str, Any]:
+        d = self.drive(storage_id)
+        if not d or not d.get("ready"):
+            raise RpcError("Selected drive is not ready for games.", code=412)
+        cfg = self._cfg()
+        cfg["defaultId"] = storage_id
+        self._save_cfg(cfg)
+        out = self.rpc_list()
+        self.ctx.rpc.notify("storage.changed", out)
+        return out
+
+    def rpc_set_always_ask(self, always_ask: bool) -> dict[str, Any]:
+        cfg = self._cfg()
+        cfg["alwaysAsk"] = bool(always_ask)
+        self._save_cfg(cfg)
+        out = self.rpc_list()
+        self.ctx.rpc.notify("storage.changed", out)
+        return out
+
+    async def rpc_format(self, device: str, label: str = "MUDOS-GAMES") -> dict[str, Any]:
+        dev = Path(device).name if device.startswith("/dev/") else device.strip()
+        if not DEV_RE.fullmatch(dev):
+            raise RpcError(f"Unsupported block device: {device}")
+        clean_label = re.sub(r"[^A-Za-z0-9_-]", "", (label or "MUDOS-GAMES"))[:16] or "MUDOS-GAMES"
+        if not LABEL_RE.fullmatch(clean_label):
+            clean_label = "MUDOS-GAMES"
+        log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
+        await self._run_helper(f"storage-format:{dev}:{clean_label}")
+        await asyncio.sleep(1.0)
+        out = self.rpc_list()
+        self._last_ids = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in out["drives"])
+        self.ctx.rpc.notify("storage.changed", out)
+        return out
+
+    async def rpc_mount(self, device: str) -> dict[str, Any]:
+        part = Path(device).name if device.startswith("/dev/") else device.strip()
+        if not PART_RE.fullmatch(part):
+            raise RpcError(f"Unsupported partition: {device}")
+        await self._run_helper(f"storage-mount:{part}")
+        await asyncio.sleep(0.5)
+        self._snapshot_and_notify(force=True)
+        return self.rpc_list()
+
+    async def rpc_eject(self, storage_id: str) -> dict[str, Any]:
+        d = self.drive(storage_id)
+        if not d:
+            raise RpcError("Drive not found.", code=404)
+        if not d.get("removable") or not d.get("devName"):
+            raise RpcError("Only removable drives can be ejected.")
+        await self._run_helper(f"storage-eject:{d['devName']}")
+        await asyncio.sleep(0.5)
+        self._snapshot_and_notify(force=True)
+        return self.rpc_list()
+
+    def rpc_add_folder(self, path: str, name: str = "") -> dict[str, Any]:
+        p = Path(path).expanduser().resolve()
+        if not p.is_dir():
+            try:
+                p.mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                raise RpcError(f"Could not create folder: {err}") from err
+        if not os.access(p, os.W_OK):
+            raise RpcError("Folder is not writable.")
+        cfg = self._cfg()
+        sid = f"folder:{p}"
+        if not any(e.get("id") == sid for e in cfg["extraFolders"]):
+            cfg["extraFolders"].append({"id": sid, "path": str(p), "name": (name or p.name or str(p)).strip()})
+            self._save_cfg(cfg)
+        self._snapshot_and_notify(force=True)
+        return self.rpc_list()
+
+    def rpc_remove_folder(self, storage_id: str) -> dict[str, Any]:
+        cfg = self._cfg()
+        before = len(cfg["extraFolders"])
+        cfg["extraFolders"] = [e for e in cfg["extraFolders"] if e.get("id") != storage_id]
+        if len(cfg["extraFolders"]) == before:
+            raise RpcError("Custom folder not found.", code=404)
+        if cfg["defaultId"] == storage_id:
+            cfg["defaultId"] = "internal"
+        self._save_cfg(cfg)
+        self._snapshot_and_notify(force=True)
+        return self.rpc_list()
+
+    def rpc_move_game(self, game_id: str, target_storage_id: str) -> dict[str, Any]:
+        game = self.ctx.library.game(game_id)
+        if not game.get("installed"):
+            raise RpcError(f"{game['title']} is not installed.", code=412)
+        current_sid = game.get("storage_id") or "internal"
+        if current_sid == target_storage_id:
+            raise RpcError(f"{game['title']} is already on {self.drive_name(target_storage_id)}.")
+        target = self.drive(target_storage_id)
+        if not target or not target.get("ready"):
+            raise RpcError("Target storage drive is not ready.", code=412)
+        if not self.is_mounted(current_sid):
+            raise RpcError(f"Reconnect {self.drive_name(current_sid)} before moving {game['title']}.", code=412)
+        need = int(game.get("install_size") or 0)
+        if need and target["free"] and need > target["free"] - 128 * 1024 * 1024:
+            raise RpcError(f"Not enough free space on {target['name']}.", code=412)
+
+        async def work(job: "Job") -> None:
+            provider_id = game["provider"]
+            dest_provider_root = self.install_root_for(provider_id, target_storage_id)
+            job.update(stage=f"Moving to {target['name']}", progress=0.0, total=need, force=True)
+
+            if provider_id == "steam" and self.ctx.mode == "console":
+                steam = self.ctx.library.provider("steam")
+                if hasattr(steam, "move_game"):
+                    new_path = await steam.move_game(game, dest_provider_root, job)
+                    self.ctx.db.update_game(game_id, install_path=str(new_path), storage_id=target_storage_id)
+                    self.ctx.library.touch(game_id)
+                    self.ctx.library.refresh("steam")
+                    return
+
+            src = Path(game.get("install_path") or "")
+            if not src.exists():
+                raise RpcError(f"Could not find installed files for {game['title']}.")
+            if provider_id == "romm":
+                system_id = game["extra"].get("system", "unknown")
+                rom_id = str(game["extra"].get("rom_id", game["key"]))
+                dst = dest_provider_root / system_id / rom_id
+            elif provider_id == "emulation":
+                system_id = game["extra"].get("system", "unknown")
+                dst = Path(target["gamesRoot"]) / "roms" / system_id / src.name
+            else:
+                dst = dest_provider_root / src.name
+
+            if dst.resolve() == src.resolve():
+                return
+            await asyncio.to_thread(_copy_with_progress, src, dst, job)
+            # Update provider metadata where needed (e.g. legendary installed.json)
+            if provider_id == "epic":
+                _update_legendary_path(self.ctx.paths.provider_config("epic") / "installed.json",
+                                       game["extra"].get("appName", game["key"]), str(dst))
+            job.update(stage="Cleaning up old copy", progress=0.98, force=True)
+            if src.is_dir():
+                await asyncio.to_thread(shutil.rmtree, src, True)
+            elif src.is_file():
+                src.unlink(missing_ok=True)
+            self.ctx.db.update_game(game_id, install_path=str(dst), storage_id=target_storage_id)
+            self.ctx.library.touch(game_id)
+            self.ctx.library.refresh(provider_id)
+
+        return self.ctx.jobs.submit(game_id, f"Move {game['title']}", "move", work).public()
+
+
+def _is_writable_root(mount_point: Path) -> bool:
+    lib = mount_point / "MudosLibrary"
+    if lib.is_dir():
+        return os.access(lib, os.W_OK)
+    return os.access(mount_point, os.W_OK)
+
+
+def _copy_with_progress(src: Path, dst: Path, job: "Job") -> None:
+    total = _dir_size(src)
+    copied = 0
+    if dst.exists():
+        shutil.rmtree(dst) if dst.is_dir() else dst.unlink()
+    if src.is_file():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        job.update(progress=1.0, downloaded=total, total=total, force=True)
+        return
+    dst.mkdir(parents=True, exist_ok=True)
+    buf = 1024 * 1024
+    for root, dirs, files in os.walk(src):
+        rel = Path(root).relative_to(src)
+        target_dir = dst / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for d in dirs:
+            (target_dir / d).mkdir(exist_ok=True)
+        for fname in files:
+            sfile = Path(root) / fname
+            dfile = target_dir / fname
+            if sfile.is_symlink():
+                os.symlink(os.readlink(sfile), dfile)
+                continue
+            with open(sfile, "rb") as fin, open(dfile, "wb") as fout:
+                while chunk := fin.read(buf):
+                    fout.write(chunk)
+                    copied += len(chunk)
+                    if total > 0:
+                        job.update(progress=min(0.97, copied / total), downloaded=copied, total=total)
+            try:
+                shutil.copystat(sfile, dfile)
+            except OSError:
+                pass
+
+
+def _update_legendary_path(installed_json: Path, app_name: str, new_path: str) -> None:
+    if not installed_json.is_file():
+        return
+    try:
+        data = json.loads(installed_json.read_text())
+        if isinstance(data, dict) and app_name in data and isinstance(data[app_name], dict):
+            data[app_name]["install_path"] = new_path
+            tmp = installed_json.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2) + "\n")
+            tmp.replace(installed_json)
+    except (OSError, ValueError) as err:
+        log.warning("could not update legendary installed.json for %s: %s", app_name, err)

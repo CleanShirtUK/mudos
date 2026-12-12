@@ -163,6 +163,90 @@ handheld-tdp:*)
         ryzenadj --stapm-limit="$mw" --fast-limit="$mw" --slow-limit="$mw" >/dev/null
     fi
     ;;
+# ---- Multi-storage / microSD / USB drive actions -----------------------------
+storage-format:*)
+    spec=${action#storage-format:}
+    dev=${spec%%:*}
+    label=${spec#*:}
+    [[ "$label" == "$spec" || -z "$label" ]] && label="MUDOS-GAMES"
+    [[ "$dev" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || { echo "invalid block device: $dev" >&2; exit 2; }
+    [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
+    devpath="/dev/$dev"
+    [[ -b "$devpath" ]] || { echo "block device not found: $devpath" >&2; exit 2; }
+    # Safety: refuse if this disk backs /, /boot, /home, /var, or /usr
+    root_src=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+    root_src=${root_src%%\[*}
+    root_pk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -1 || true)
+    if [[ "$dev" == "$root_pk" || "$devpath" == "$root_src" ]]; then
+        echo "refusing to format system disk $devpath" >&2; exit 2
+    fi
+    if lsblk -n -o MOUNTPOINT "$devpath" 2>/dev/null | grep -Eq '^(/|/boot|/home|/var|/usr|/etc)$'; then
+        echo "refusing to format disk with system mountpoints: $devpath" >&2; exit 2
+    fi
+    # Unmount any existing partitions cleanly
+    for p in $(lsblk -nr -o PATH "$devpath" | tail -n +2); do
+        umount -l "$p" 2>/dev/null || true
+    done
+    umount -l "$devpath" 2>/dev/null || true
+    wipefs -af "$devpath"
+    parted -s "$devpath" mklabel gpt mkpart primary ext4 1MiB 100%
+    udevadm settle --timeout=15 || sleep 2
+    if [[ "$dev" =~ ^(mmcblk|nvme) ]]; then
+        part="${devpath}p1"
+    else
+        part="${devpath}1"
+    fi
+    [[ -b "$part" ]] || { sleep 2; partprobe "$devpath" 2>/dev/null || true; udevadm settle --timeout=10 || true; }
+    [[ -b "$part" ]] || { echo "partition not created: $part" >&2; exit 2; }
+    if ! mkfs.ext4 -F -O casefold -L "$label" "$part" 2>/dev/null; then
+        mkfs.ext4 -F -L "$label" "$part"
+    fi
+    udevadm settle --timeout=10 || sleep 1
+    mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
+    mudos_gid=$(id -g mudos 2>/dev/null || echo 1000)
+    mnt="/run/media/mudos/$label"
+    mkdir -p "$mnt"
+    mount -o defaults,noatime "$part" "$mnt"
+    mkdir -p "$mnt/MudosLibrary"/{steam/steamapps,epic,gog,romm,ports,xodus,roms,prefixes}
+    chown -R "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary"
+    chown "$mudos_uid:$mudos_gid" "$mnt"
+    printf '{"managedBy":"mudos","label":"%s"}\n' "$label" > "$mnt/MudosLibrary/.mudos-storage.json"
+    chown "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary/.mudos-storage.json"
+    ;;
+storage-mount:*)
+    part=${action#storage-mount:}
+    [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
+    partpath="/dev/$part"
+    [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
+    existing=$(lsblk -no MOUNTPOINT "$partpath" 2>/dev/null | head -1 || true)
+    mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
+    mudos_gid=$(id -g mudos 2>/dev/null || echo 1000)
+    if [[ -n "$existing" ]]; then
+        mnt="$existing"
+    else
+        lbl=$(lsblk -no LABEL "$partpath" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-')
+        [[ -z "$lbl" ]] && lbl="$part"
+        mnt="/run/media/mudos/$lbl"
+        mkdir -p "$mnt"
+        mount -o defaults,noatime "$partpath" "$mnt"
+    fi
+    mkdir -p "$mnt/MudosLibrary"/{steam/steamapps,epic,gog,romm,ports,xodus,roms,prefixes}
+    chown "$mudos_uid:$mudos_gid" "$mnt" "$mnt/MudosLibrary"
+    chown -R "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary"
+    ;;
+storage-eject:*)
+    dev=${action#storage-eject:}
+    [[ "$dev" =~ ^(mmcblk[0-9]+(p[0-9]+)?|sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$ ]] || { echo "invalid device: $dev" >&2; exit 2; }
+    devpath="/dev/$dev"
+    [[ -b "$devpath" ]] || exit 0
+    if lsblk -n -o MOUNTPOINT "$devpath" 2>/dev/null | grep -Eq '^(/|/boot|/home|/var|/usr|/etc)$'; then
+        echo "refusing to eject system disk: $devpath" >&2; exit 2
+    fi
+    sync
+    for p in $(lsblk -nr -o PATH "$devpath"); do
+        umount "$p" 2>/dev/null || true
+    done
+    ;;
 *)
     echo "unknown action: $action" >&2
     exit 2

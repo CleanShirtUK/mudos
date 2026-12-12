@@ -172,10 +172,33 @@ Window {
     function portKind(port, pc) {
         return port.installed ? "Installed" : pc ? "PC port" : port.how === "pick" ? "Recompilation" : "PC port"
     }
-    function installGame(gameId) {
-        Backend.call("library.install", { gameId: gameId }, function (result, error) {
-            if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-            else toast("Added to downloads")
+    function installGame(gameId, storageId) {
+        if (storageId !== undefined) {
+            Backend.call("library.install", { gameId: gameId, storageId: storageId }, function (result, error) {
+                if (error) notice(gameTitle(gameId) + " cannot be installed", error)
+                else toast("Added to downloads")
+            })
+            return
+        }
+        Backend.call("storage.list", {}, function (st, err) {
+            const ready = (!err && st && st.drives) ? st.drives.filter(d => d.ready) : []
+            if (ready.length > 1 && st.alwaysAsk !== false) {
+                const g = Backend.games.get(gameId) || {}
+                installChoice.title = g.title || ""
+                installChoice.returnFocus = home.activeFocusItem
+                installChoice.choose({
+                    label: "Choose install drive",
+                    current: st.defaultId || "internal",
+                    choices: ready.map(d => ({
+                        value: d.id,
+                        text: d.name + (d.default ? " (Default)" : ""),
+                        detail: Format.bytes(d.free || 0) + " free"
+                    })),
+                    pick: (sid) => installGame(gameId, sid)
+                })
+            } else {
+                installGame(gameId, (st && st.defaultId) || "internal")
+            }
         })
     }
     // A port to play the game with, built on its files; Play uses it from then on.

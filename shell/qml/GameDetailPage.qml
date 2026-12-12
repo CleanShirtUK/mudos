@@ -75,11 +75,18 @@ FocusScope {
     function loadPorts() {
         Backend.call("ports.forGame", { gameId: gameId }, (r, err) => { if (!err) page.ports = r || [] })
     }
+    property var storageInfo: ({ drives: [] })
+    function loadStorage() {
+        Backend.call("storage.list", {}, (r, err) => { if (!err && r) page.storageInfo = r })
+    }
+    Component.onCompleted: loadStorage()
     Connections {
         target: Backend
         function onNotification(method, params) {
             if (method === "job.changed" && params.state === "done" && (params.gameId || "").startsWith("ports:"))
                 page.loadPorts()
+            if (method === "storage.changed" && params)
+                page.storageInfo = params
             if (method === "saves.changed" && params.gameId === page.gameId)
                 page.saves = params
             if (method === "achievements.changed" && params.gameId === page.gameId)
@@ -172,7 +179,21 @@ FocusScope {
                 action: () => confirm.ask("Uninstall " + p.project + "?", "The game itself stays.", "Uninstall",
                                           () => Backend.call("library.uninstall", { gameId: p.gameId }))
             }))) : []
-        more.rows = portRows.concat([
+            const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
+            const otherDrives = (g.installed && page.hasOwnInstall && !g.driveDisconnected)
+                ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
+            const moveRows = otherDrives.length ? [{
+                label: "Move to another drive",
+                value: g.storageName || "Internal Storage",
+                current: "",
+                choices: otherDrives.map(d => ({
+                    value: d.id, text: d.name, detail: Format.bytes(d.free || 0) + " free"
+                })),
+                pick: (sid) => Backend.call("storage.moveGame", { gameId: g.id, targetStorageId: sid }, (r, err) => {
+                    shell.toast(err ? err : "Moving " + g.title + "…", err ? "bad" : "info")
+                })
+            }] : []
+            more.rows = portRows.concat(moveRows).concat([
             { label: g.favourite ? "Remove from favourites" : "Add to favourites",
               action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {
                   if (err) shell.toast(err, "bad")
@@ -327,6 +348,8 @@ FocusScope {
                 const g = page.game
                 const parts = []
                 if (g.installed && g.installSize) parts.push(Format.bytes(g.installSize) + " installed")
+                if (g.installed && g.storageName && g.storageId && g.storageId !== "internal")
+                    parts.push(g.driveDisconnected ? g.storageName + " (Disconnected)" : "On " + g.storageName)
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")
                 if (g.lastPlayed) parts.push("Last played " + Format.ago(g.lastPlayed))
                 return parts.join("  ·  ")
@@ -347,8 +370,8 @@ FocusScope {
             elide: Text.ElideRight
             lineHeight: 1.15
         }
-        Rectangle {   // anti-cheat: cannot run here, or online play blocked
-            visible: !!(page.game.unsupported || page.game.warning)
+        Rectangle {   // anti-cheat or disconnected drive warning
+            visible: !!(page.game.unsupported || page.game.warning || page.game.driveDisconnected)
             width: parent.width
             height: unsupportedText.implicitHeight + 40
             radius: Theme.radius
@@ -357,7 +380,8 @@ FocusScope {
             Text {
                 id: unsupportedText
                 anchors { fill: parent; margins: 20 }
-                text: page.game.unsupported || page.game.warning || ""
+                text: page.game.unsupported || page.game.warning
+                      || (page.game.driveDisconnected ? "Storage drive disconnected — reconnect " + (page.game.storageName || "the drive") + " to play." : "")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

@@ -66,20 +66,24 @@ Item {
         }
     }
 
-    // Status badge pill (top-left): "Installed", "New", "Playing", etc.
+    // Status badge pill (top-left): "Installed", "New", "Playing", or "Unplugged".
+    readonly property string effectiveBadge: card.badge !== "" ? card.badge
+        : (card.game && card.game.driveDisconnected ? "Drive unplugged" : "")
+    readonly property string effectiveBadgeTone: card.badge !== "" ? card.badgeTone
+        : (card.game && card.game.driveDisconnected ? "warn" : "accent")
     Rectangle {
-        visible: card.badge !== ""
+        visible: card.effectiveBadge !== ""
         anchors { left: frame.left; top: frame.top; margins: 12 }
         width: badgeLabel.implicitWidth + 22
         height: 32
         radius: Theme.pill(32)
-        color: card.badgeTone === "good" ? Theme.good
-             : card.badgeTone === "warn" ? Theme.warn
+        color: card.effectiveBadgeTone === "good" ? Theme.good
+             : card.effectiveBadgeTone === "warn" ? Theme.warn
              : Theme.accent
         Text {
             id: badgeLabel
             anchors.centerIn: parent
-            text: card.badge
+            text: card.effectiveBadge
             color: "white"
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2

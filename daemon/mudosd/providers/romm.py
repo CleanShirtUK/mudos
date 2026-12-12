@@ -171,7 +171,15 @@ class RommProvider(Provider):
     def _emulation(self):
         return self.ctx.library.provider("emulation")
 
-    def _folder(self, system_id: str, rom_id: int | str) -> Path:
+    def _folder(self, system_id: str, rom_id: int | str, install_root: Path | None = None) -> Path:
+        if install_root is not None:
+            return Path(install_root) / system_id / str(rom_id)
+        storage = getattr(self.ctx, "storage", None)
+        roots = storage.provider_roots(self.id) if storage else [self.ctx.paths.install_root(self.id)]
+        for root in roots:
+            candidate = root / system_id / str(rom_id)
+            if (candidate / COMPLETE).is_file():
+                return candidate
         return self.ctx.paths.install_root(self.id) / system_id / str(rom_id)
 
     async def catalogue(self) -> list[dict]:
@@ -275,7 +283,7 @@ class RommProvider(Provider):
             raise ProviderError(f"{game['title']}: this console has no emulator for it")
         return system
 
-    async def install(self, game: dict, job) -> None:
+    async def install(self, game: dict, job, install_root=None) -> None:
         extra = game["extra"]
         system = self._system(game)
         # A game that cannot play (RomM's copy cut short, a PS3 disc without its
@@ -286,7 +294,7 @@ class RommProvider(Provider):
         await self._emulation.install({"title": game["title"], "extra": {"system": system.id}}, job)
         await self._firmware(extra["platform_id"], system, job)
 
-        folder = self._folder(system.id, extra["rom_id"])
+        folder = self._folder(system.id, extra["rom_id"], install_root=install_root)
         name = extra["fs_name"]
         # A download the console stopped (a restart, a reboot) carries on from
         # its .part; anything else left in the folder goes.
@@ -509,12 +517,12 @@ class RommProvider(Provider):
             archive.unlink(missing_ok=True)
 
     async def uninstall(self, game: dict) -> None:
-        folder = self._folder(game["extra"]["system"], game["extra"]["rom_id"])
+        folder = Path(game["install_path"]) if game.get("install_path") else self._folder(game["extra"]["system"], game["extra"]["rom_id"])
         await asyncio.to_thread(shutil.rmtree, folder, True)
 
     async def launch(self, game: dict):
         system = self._system(game)
-        folder = self._folder(system.id, game["extra"]["rom_id"])
+        folder = Path(game["install_path"]) if game.get("install_path") and Path(game["install_path"]).is_dir() else self._folder(system.id, game["extra"]["rom_id"])
         if not (folder / COMPLETE).is_file():
             raise ProviderError(f"{game['title']} is not downloaded")
         rom = pick_boot(system, _games_in(folder))

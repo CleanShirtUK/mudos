@@ -216,6 +216,30 @@ class SettingsView(Gtk.ScrolledWindow):
         hs_grp.add(self.hs_status)
         self.page.add(hs_grp)
 
+        # ---- 7. Storage Locations (Multi-Drive & microSD) -----------------
+        self.storage_grp = Adw.PreferencesGroup(
+            title="Storage Locations",
+            description="Manage game install drives, removable cards, and custom library folders.",
+        )
+        self.always_ask_row = Adw.SwitchRow(
+            title="Ask where to install games",
+            subtitle="Prompt for a target drive when more than one storage location is available",
+        )
+        self._storage_guard = False
+        self.always_ask_row.connect("notify::active", self._on_always_ask_toggled)
+        self.storage_grp.add(self.always_ask_row)
+
+        add_folder_row = Adw.ActionRow(
+            title="Add Custom Library Folder",
+            subtitle="Use another drive or mount point for installing games",
+        )
+        add_folder_btn = Gtk.Button(label="Add Folder…", valign=Gtk.Align.CENTER)
+        add_folder_btn.connect("clicked", lambda *_: self._add_storage_folder())
+        add_folder_row.add_suffix(add_folder_btn)
+        self.storage_grp.add(add_folder_row)
+        self._drive_rows: list[Gtk.Widget] = []
+        self.page.add(self.storage_grp)
+
     def refresh(self) -> None:
         self.daemon.call("steamDesktop.status", {}, self._on_steam_status)
         self.daemon.call("library.providers", {}, self._on_providers)
@@ -224,6 +248,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self.daemon.call("perfoverlay.status", {}, self._on_po_status)
         self.daemon.call("metadata.status", {}, self._on_meta_status)
         self.daemon.call("saves.homeStatus", {}, self._on_hs_status)
+        self.daemon.call("storage.list", {}, self._on_storage_list)
 
     def _mark_dirty(self, field: str) -> None:
         if not self._guard:
@@ -394,3 +419,78 @@ class SettingsView(Gtk.ScrolledWindow):
             self.hs_status.set_subtitle(f"Connected to {r.get('host', '')} ({r.get('folder', '')})")
         else:
             self.hs_status.set_subtitle("Not configured")
+
+    def _on_always_ask_toggled(self, row: Adw.SwitchRow, _pspec) -> None:
+        if self._storage_guard:
+            return
+        self.daemon.call("storage.setAlwaysAsk", {"alwaysAsk": row.get_active()},
+                         lambda _r, err: self.on_toast(err) if err else None)
+
+    def _on_storage_list(self, r, err) -> None:
+        if err or not r:
+            return
+        self._storage_guard = True
+        self.always_ask_row.set_active(bool(r.get("alwaysAsk", True)))
+        self._storage_guard = False
+        for row in self._drive_rows:
+            self.storage_grp.remove(row)
+        self._drive_rows.clear()
+
+        def _fmt_gb(n: int) -> str:
+            if not n:
+                return "0 B"
+            for unit in ("B", "KB", "MB", "GB", "TB"):
+                if n < 1024 or unit == "TB":
+                    return f"{n:.1f} {unit}" if unit in ("GB", "TB") else f"{int(n)} {unit}"
+                n /= 1024
+            return ""
+
+        for d in r.get("drives") or []:
+            title = str(d.get("name") or d.get("id"))
+            if d.get("default"):
+                title += " ★ Default"
+            if d.get("needsFormat"):
+                sub = f"{d.get('device', '')} · {_fmt_gb(d.get('total') or 0)} · Needs Linux formatting ({d.get('fstype', '')})"
+            elif d.get("ready"):
+                sub = f"{_fmt_gb(d.get('free') or 0)} free of {_fmt_gb(d.get('total') or 0)} · {d.get('gameCount', 0)} game(s) · {d.get('gamesRoot', '')}"
+            else:
+                sub = f"Not mounted ({d.get('device', '')})"
+            row = Adw.ActionRow(title=title, subtitle=sub)
+            sid = d["id"]
+            if d.get("ready") and not d.get("default"):
+                def_btn = Gtk.Button(label="Set Default", valign=Gtk.Align.CENTER)
+                def_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
+                    "storage.setDefault", {"storageId": s},
+                    lambda res, e: (self.on_toast(e or "Default install drive updated"), self._on_storage_list(res, e))))
+                row.add_suffix(def_btn)
+            if d.get("custom"):
+                rm_btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remove folder")
+                rm_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
+                    "storage.removeFolder", {"storageId": s},
+                    lambda res, e: (self.on_toast(e or "Removed storage folder"), self._on_storage_list(res, e))))
+                row.add_suffix(rm_btn)
+            elif d.get("removable") and d.get("mounted"):
+                ej_btn = Gtk.Button(label="Eject", valign=Gtk.Align.CENTER)
+                ej_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
+                    "storage.eject", {"storageId": s},
+                    lambda res, e: (self.on_toast(e or "Drive safely ejected"), self._on_storage_list(res, e))))
+                row.add_suffix(ej_btn)
+            self.storage_grp.add(row)
+            self._drive_rows.append(row)
+
+    def _add_storage_folder(self) -> None:
+        dlg = Gtk.FileDialog(title="Choose Game Library Folder")
+
+        def _done(d, res):
+            try:
+                folder = d.select_folder_finish(res)
+            except Exception:
+                return
+            if not folder:
+                return
+            path = folder.get_path()
+            if path:
+                self.daemon.call("storage.addFolder", {"path": path},
+                                 lambda r, err: (self.on_toast(err or f"Added {path}"), self._on_storage_list(r, err)))
+
+        dlg.select_folder(self.parent_win, None, _done)

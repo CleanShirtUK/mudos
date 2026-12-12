@@ -148,7 +148,7 @@ class Provider:
         return []
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job") -> None:
+    async def install(self, game: dict, job: "Job", install_root=None) -> None:
         raise ProviderError(f"{self.name} cannot install games")
 
     async def uninstall(self, game: dict) -> None:

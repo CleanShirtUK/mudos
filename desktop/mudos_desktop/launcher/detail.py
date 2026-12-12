@@ -77,6 +77,9 @@ class GameDetailDialog(Adw.Dialog):
             meta_parts.append(str(self.game["developer"]))
         if self.game.get("installSize"):
             meta_parts.append(format_bytes(self.game["installSize"]))
+        if self.game.get("installed") and self.game.get("storageName") and self.game.get("storageId") not in ("", "internal", None):
+            lbl = f"{self.game['storageName']} (Disconnected)" if self.game.get("driveDisconnected") else f"On {self.game['storageName']}"
+            meta_parts.append(lbl)
         if (self.game.get("playtime") or 0) >= 60:
             meta_parts.append(format_duration(self.game["playtime"]) + " played")
         if self.game.get("lastPlayed"):
@@ -108,6 +111,12 @@ class GameDetailDialog(Adw.Dialog):
             uninst_btn.add_css_class("pill")
             uninst_btn.connect("clicked", lambda *_: self._uninstall())
             actions.append(uninst_btn)
+
+            if not self.game.get("driveDisconnected"):
+                move_btn = Gtk.Button(label="Move Drive…")
+                move_btn.add_css_class("pill")
+                move_btn.connect("clicked", lambda *_: self._move_drive())
+                actions.append(move_btn)
         else:
             inst_lbl = "Install"
             if sz := format_bytes(self.game.get("downloadSize") or 0):
@@ -274,9 +283,67 @@ class GameDetailDialog(Adw.Dialog):
         self.close()
 
     def _install(self) -> None:
-        self.daemon.call("library.install", {"gameId": self.game_id},
+        def _on_storage(r, err):
+            ready = [d for d in (r or {}).get("drives", []) if d.get("ready")] if not err else []
+            if len(ready) > 1 and (r or {}).get("alwaysAsk", True):
+                self._choose_drive_dialog(
+                    title=f"Install {self.game.get('title')} to…",
+                    drives=ready,
+                    default_id=(r or {}).get("defaultId", "internal"),
+                    on_pick=lambda sid: self._start_install(sid),
+                )
+            else:
+                self._start_install((r or {}).get("defaultId", "internal") if not err else "internal")
+        self.daemon.call("storage.list", {}, _on_storage)
+
+    def _start_install(self, storage_id: str) -> None:
+        self.daemon.call("library.install", {"gameId": self.game_id, "storageId": storage_id},
                          lambda r, err: self.on_toast(err or f"Installing {self.game.get('title')}…"))
         self.close()
+
+    def _move_drive(self) -> None:
+        cur_sid = self.game.get("storageId") or "internal"
+        def _on_storage(r, err):
+            others = [d for d in (r or {}).get("drives", []) if d.get("ready") and d.get("id") != cur_sid] if not err else []
+            if not others:
+                self.on_toast("Add or connect another storage drive in Settings first")
+                return
+            self._choose_drive_dialog(
+                title=f"Move {self.game.get('title')} to…",
+                drives=others,
+                default_id=others[0]["id"],
+                on_pick=lambda sid: (
+                    self.daemon.call("storage.moveGame", {"gameId": self.game_id, "targetStorageId": sid},
+                                     lambda _r, e: self.on_toast(e or f"Moving {self.game.get('title')}…")),
+                    self.close(),
+                ),
+            )
+        self.daemon.call("storage.list", {}, _on_storage)
+
+    def _choose_drive_dialog(self, title: str, drives: list[dict], default_id: str, on_pick) -> None:
+        dlg = Adw.AlertDialog(heading=title, body="Select a target storage location:")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        chosen = {"id": default_id}
+        first_btn = None
+        for d in drives:
+            label = f"{d.get('name')} — {format_bytes(d.get('free') or 0)} free"
+            if d.get("default"):
+                label += " (Default)"
+            rb = Gtk.CheckButton(label=label)
+            if first_btn is not None:
+                rb.set_group(first_btn)
+            else:
+                first_btn = rb
+            if d["id"] == default_id:
+                rb.set_active(True)
+            rb.connect("toggled", lambda b, sid=d["id"]: chosen.__setitem__("id", sid) if b.get_active() else None)
+            box.append(rb)
+        dlg.set_extra_child(box)
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("ok", "Continue")
+        dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        dlg.connect("response", lambda _d, resp: on_pick(chosen["id"]) if resp == "ok" else None)
+        dlg.present(self)
 
     def _uninstall(self) -> None:
         self.daemon.call("library.uninstall", {"gameId": self.game_id},

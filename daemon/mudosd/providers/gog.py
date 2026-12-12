@@ -194,24 +194,29 @@ class GogProvider(Provider):
             })
         return entries
 
+    def _roots(self) -> list[Path]:
+        storage = getattr(self.ctx, "storage", None)
+        return storage.provider_roots(self.id) if storage else [self.root]
+
     def _installed(self) -> dict[str, dict]:
-        """Installed games, found by the goggame-<id>.info file GOG ships in each."""
+        """Installed games across all mounted storage drives, found by goggame-<id>.info."""
         found: dict[str, dict] = {}
-        if not self.root.exists():
-            return found
-        for info in self.root.glob("*/goggame-*.info"):
-            gid = info.stem.removeprefix("goggame-")
-            marker = info.parent / ".mudos.json"
-            platform = "windows"
-            try:
-                platform = json.loads(marker.read_text()).get("platform", platform)
-            except (OSError, ValueError):
-                pass
-            found[gid] = {"path": str(info.parent), "platform": platform}
-        # Linux builds keep the info file one level down (game/goggame-*.info).
-        for info in self.root.glob("*/game/goggame-*.info"):
-            gid = info.stem.removeprefix("goggame-")
-            found.setdefault(gid, {"path": str(info.parent.parent), "platform": "linux"})
+        for root in self._roots():
+            if not root.exists():
+                continue
+            for info in root.glob("*/goggame-*.info"):
+                gid = info.stem.removeprefix("goggame-")
+                marker = info.parent / ".mudos.json"
+                platform = "windows"
+                try:
+                    platform = json.loads(marker.read_text()).get("platform", platform)
+                except (OSError, ValueError):
+                    pass
+                found[gid] = {"path": str(info.parent), "platform": platform}
+            # Linux builds keep the info file one level down (game/goggame-*.info).
+            for info in root.glob("*/game/goggame-*.info"):
+                gid = info.stem.removeprefix("goggame-")
+                found.setdefault(gid, {"path": str(info.parent.parent), "platform": "linux"})
         return found
 
     async def _covers(self, ids: list[str]) -> dict[str, str]:
@@ -240,11 +245,12 @@ class GogProvider(Provider):
         return covers
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job") -> None:
+    async def install(self, game: dict, job: "Job", install_root=None) -> None:
         gid = game["extra"]["gogId"]
         platform = game["extra"].get("platform", "windows")
-        self.root.mkdir(parents=True, exist_ok=True)
-        before = set(self.root.iterdir())
+        target = install_root or self.root
+        target.mkdir(parents=True, exist_ok=True)
+        before = set(target.iterdir())
         job.update(stage="Preparing", progress=-1, force=True)
 
         def on_line(line: str) -> None:
@@ -252,12 +258,12 @@ class GogProvider(Provider):
                 job.update(**fields)
 
         await procutil.stream(self._cli("download", gid, "--platform", platform, "--path",
-                                        str(self.root), "--skip-dlcs", "--lang", "en-US"),
+                                        str(target), "--skip-dlcs", "--lang", "en-US"),
                               on_line)
         # Remember the platform we installed for, next to the game.
         path = self._installed().get(gid, {}).get("path")
         if not path:
-            new = [p for p in self.root.iterdir() if p not in before and p.is_dir()]
+            new = [p for p in target.iterdir() if p not in before and p.is_dir()]
             path = str(new[0]) if len(new) == 1 else None
         if path:
             (Path(path) / ".mudos.json").write_text(json.dumps({"id": gid, "platform": platform}))

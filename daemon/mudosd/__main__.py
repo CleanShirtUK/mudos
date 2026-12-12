@@ -32,6 +32,7 @@ from .providers.steam import SteamProvider
 from .providers.steam_desktop import DesktopSteamProvider
 from .rpc import RpcServer
 from .seed import SeedService
+from .storage import StorageManager
 from .streaming import Streaming
 from .system import System
 
@@ -85,6 +86,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.perfoverlay = PerfOverlay(ctx)
     ctx.gamepad = GamepadProfiles(ctx)
     ctx.system = System(ctx)
+    ctx.storage = StorageManager(ctx)
     ctx.network = NetworkService(ctx)
     ctx.seed = SeedService(ctx)
 
@@ -97,6 +99,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("store", Store(ctx))
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("seed", ctx.seed)
+    ctx.rpc.register_object("storage", ctx.storage)
     ctx.rpc.register_object("network", ctx.network)
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
@@ -134,6 +137,7 @@ async def main_async(args: argparse.Namespace) -> None:
     if companion:
         await companion.start()
     ctx.achievements.start()
+    ctx.storage.start()
     ctx.jobs.start()
     ctx.library.refresh()
     if mode == "console":
@@ -156,6 +160,7 @@ async def main_async(args: argparse.Namespace) -> None:
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
     log.info("stopping")
+    await ctx.storage.close()
     if companion:
         await companion.close()
     if streaming:

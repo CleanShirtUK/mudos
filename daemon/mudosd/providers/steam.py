@@ -352,11 +352,17 @@ class SteamProvider(Provider):
         return entries
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job") -> None:
+    async def install(self, game: dict, job: "Job", install_root=None) -> None:
         app_id = game["extra"]["appId"]
         await self._ensure_ready()
+        lib_opts: list[str] = []
+        if install_root is not None:
+            lib = Path(install_root)
+            (lib / "steamapps").mkdir(parents=True, exist_ok=True)
+            if lib.resolve() != self.library.resolve():
+                lib_opts = ["--library", str(lib)]
         try:
-            await self._install(app_id, job)
+            await self._install(app_id, job, *lib_opts)
         except ProviderError as err:
             # Aurelia picked the Windows build of a game that has a Linux one,
             # and Valve's client, running, would swap it for that: installing
@@ -365,7 +371,19 @@ class SteamProvider(Provider):
             if "would swap" not in str(err):
                 raise
             log.info("steam %s: Steam expects the Linux build; installing that", app_id)
-            await self._install(app_id, job, "--platform", "linux")
+            await self._install(app_id, job, "--platform", "linux", *lib_opts)
+
+    async def move_game(self, game: dict, target_library: Path, job: "Job") -> Path:
+        app_id = game["extra"]["appId"]
+        await self._ensure_ready()
+        (target_library / "steamapps").mkdir(parents=True, exist_ok=True)
+        job.update(stage="Moving Steam game", progress=-1, force=True)
+        try:
+            await procutil.run([self.exe, "--json", "move", "--restart-steam", app_id, str(target_library)],
+                               env=self._env(), timeout=1800)
+        except procutil.CommandError as err:
+            raise ProviderError(_aurelia_error(err.output) or f"Could not move {game['title']}") from err
+        return target_library / "steamapps" / "common"
 
     async def _install(self, app_id: str, job: "Job", *options: str) -> None:
         job.update(stage="Preparing", progress=-1, force=True)

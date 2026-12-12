@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat
@@ -67,10 +68,16 @@ def play_via(game: dict) -> str:
     return ports[0] if ports and (choice or not game["installed"]) else ""
 
 
-def public_game(game: dict) -> dict:
+def public_game(game: dict, storage=None) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
     info = merged_info(game)
     user = game.get("user") or {}
+    storage_id = game.get("storage_id") or "internal"
+    drive_disconnected = bool(
+        game.get("installed") and storage_id not in ("", "internal")
+        and storage is not None and not storage.is_mounted(storage_id)
+    )
+    storage_name = storage.drive_name(storage_id) if storage is not None else ("Internal Storage" if storage_id == "internal" else storage_id)
     return {
         "id": game["id"], "provider": game["provider"], "title": game["title"],
         "sortTitle": game.get("sort_title") or game["title"].casefold(),
@@ -82,6 +89,10 @@ def public_game(game: dict) -> dict:
         # A port's entry for a game in the library: shown as that game.
         "playsFor": PLAYS.get(game["id"], ""),
         "installSize": game["install_size"], "downloadSize": game["download_size"],
+        "installPath": game.get("install_path") or "",
+        "storageId": storage_id,
+        "storageName": storage_name,
+        "driveDisconnected": drive_disconnected,
         "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
         "addedAt": game["added_at"], "installedAt": game.get("installed_at", 0.0),
         "description": info["description"],
@@ -207,12 +218,17 @@ class Library:
                 anticheat.annotate(provider.id, entries, await self.anticheat.table())
             else:
                 entries = []  # signed out (no sign-in saved): its games leave the library
-            changed, removed = self.ctx.db.sync_provider(provider.id, entries)
+            storage = getattr(self.ctx, "storage", None)
+            changed, removed = self.ctx.db.sync_provider(
+                provider.id, entries,
+                mounted_storage_ids=storage.mounted_ids() if storage else None,
+                resolve_storage_id=storage.storage_id_for_path if storage else None,
+            )
             changed = sorted(set(changed) | self.update_via())
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
                 self.ctx.rpc.notify("library.changed", {
-                    "games": [public_game(g) for g in map(self.ctx.db.game, changed) if g],
+                    "games": [public_game(g, storage) for g in map(self.ctx.db.game, changed) if g],
                     "removed": sorted(removed)})
                 if changed:
                     self.ctx.metadata.schedule()     # look the new games up
@@ -246,7 +262,8 @@ class Library:
     def touch(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)
         if game:
-            self.ctx.rpc.notify("library.changed", {"games": [public_game(game)], "removed": []})
+            storage = getattr(self.ctx, "storage", None)
+            self.ctx.rpc.notify("library.changed", {"games": [public_game(game, storage)], "removed": []})
 
     def game(self, game_id: str) -> dict:
         game = self.ctx.db.game(game_id)
@@ -258,7 +275,8 @@ class Library:
     def rpc_list(self) -> list[dict]:
         # Hidden games too: the shell leaves them out unless asked to show them.
         self.update_via()
-        return [public_game(g) for g in self.ctx.db.games()]
+        storage = getattr(self.ctx, "storage", None)
+        return [public_game(g, storage) for g in self.ctx.db.games()]
 
     # ---- ports that play a library game ----------------------------------------
     def update_via(self) -> set[str]:
@@ -401,6 +419,10 @@ class Library:
         via = self.play_with(game)
         if not game["installed"] and not via:
             raise RpcError(f"{game['title']} is not installed", code=412)
+        storage = getattr(self.ctx, "storage", None)
+        sid = game.get("storage_id") or "internal"
+        if not via and storage is not None and sid not in ("", "internal") and not storage.is_mounted(sid):
+            raise RpcError(f"Reconnect {storage.drive_name(sid)} to play {game['title']}.", code=412)
         self.ctx.launcher.begin_starting(game, "Preparing game…", "Checking files and runtime")
         try:
             try:
@@ -441,14 +463,22 @@ class Library:
     def rpc_running(self) -> dict | None:
         return self.ctx.launcher.state()
 
-    def rpc_install(self, game_id: str) -> dict:
+    def rpc_install(self, game_id: str, storage_id: str = "") -> dict:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
         provider = self.provider(game["provider"])
+        storage = getattr(self.ctx, "storage", None)
+        target_sid = storage_id or (storage.default_id() if storage else "internal")
+        install_root = storage.install_root_for(provider.id, target_sid) if storage else None
 
         async def work(job):
             try:
+                if install_root is not None:
+                    await provider.install(game, job, install_root=install_root)
+                else:
+                    await provider.install(game, job)
+            except TypeError:
                 await provider.install(game, job)
             except Exception as err:  # noqa: BLE001
                 # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
@@ -456,8 +486,8 @@ class Library:
                 # Check if the provider already reports the game installed before failing.
                 installed_now = False
                 try:
-                    refreshed = await provider.list_games()
-                    match = next((g for g in refreshed if g.get("id") == game_id), None)
+                    refreshed = await provider.catalogue()
+                    match = next((g for g in refreshed if g.get("key") == game["key"]), None)
                     installed_now = bool(match and match.get("installed"))
                 except Exception:  # noqa: BLE001
                     installed_now = False
@@ -466,6 +496,7 @@ class Library:
                 log.warning("install of %s returned error after files landed cleanly: %s", game_id, err)
             # Playable now; the refresh after fills in the exact size and path.
             self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
+                                    storage_id=target_sid or "internal",
                                     install_size=game.get("install_size") or game.get("download_size") or 0)
             self.touch(game_id)
             self.refresh(provider.id)

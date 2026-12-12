@@ -1,0 +1,186 @@
+"""Tests for multi-storage discovery, install routing, move, and disconnected drives."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.jobs import JobQueue
+from mudosd.library import Library, public_game
+from mudosd.paths import Paths
+from mudosd.providers.base import Provider
+from mudosd.rpc import RpcError, RpcServer
+from mudosd.storage import StorageManager
+
+
+class FakeProvider(Provider):
+    id = "fake"
+    name = "Fake"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.last_install_root: Path | None = None
+        self.entries: list[dict] = []
+
+    async def catalogue(self) -> list[dict]:
+        return list(self.entries)
+
+    async def install(self, game: dict, job, install_root=None) -> None:
+        self.last_install_root = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
+        target = self.last_install_root / game["key"]
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "game.bin").write_bytes(b"hello-world")
+        self.entries = [{
+            "key": game["key"],
+            "title": game["title"],
+            "platform": "linux",
+            "installed": True,
+            "install_path": str(target),
+            "install_size": 11,
+            "art": {},
+            "extra": {},
+        }]
+
+
+class StorageTests(unittest.TestCase):
+    def _make_ctx(self, tmp: Path) -> tuple[Context, FakeProvider]:
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        ctx.jobs = JobQueue(ctx)
+        ctx.storage = StorageManager(ctx)
+        prov = FakeProvider(ctx)
+        ctx.library = Library(ctx, [prov])
+        return ctx, prov
+
+    def test_add_folder_and_install_routing(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, _ = self._make_ctx(tmp)
+            sd = tmp / "sd"
+            sd.mkdir()
+            with patch("mudosd.storage._lsblk", return_value=[]):
+                res = ctx.storage.rpc_add_folder(str(sd), "My SD")
+                ids = [d["id"] for d in res["drives"]]
+                self.assertIn("internal", ids)
+                sd_id = f"folder:{sd.resolve()}"
+                self.assertIn(sd_id, ids)
+
+                ctx.storage.rpc_set_default(sd_id)
+                self.assertEqual(ctx.storage.default_id(), sd_id)
+                self.assertEqual(ctx.storage.install_root_for("fake"), sd.resolve() / "fake")
+                self.assertEqual(ctx.storage.storage_id_for_path(sd.resolve() / "fake" / "g1"), sd_id)
+
+    def test_disconnected_drive_preserves_installed_game(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            sd_id = "uuid:1234-ABCD"
+            ctx.db.sync_provider("fake", [{
+                "key": "hollow",
+                "title": "Hollow Knight",
+                "platform": "linux",
+                "installed": True,
+                "install_path": "/run/media/mudos/SD/MudosLibrary/fake/hollow",
+                "storage_id": sd_id,
+                "install_size": 5000,
+            }], mounted_storage_ids={"internal", sd_id})
+
+            # Simulate SD card unplugged: provider reports game not installed on disk
+            ctx.db.sync_provider("fake", [{
+                "key": "hollow",
+                "title": "Hollow Knight",
+                "platform": "linux",
+                "installed": False,
+            }], mounted_storage_ids={"internal"})
+
+            g = ctx.db.game("fake:hollow")
+            self.assertIsNotNone(g)
+            self.assertTrue(g["installed"])
+            self.assertEqual(g["storage_id"], sd_id)
+            with patch("mudosd.storage._lsblk", return_value=[]):
+                ctx.storage.drives()
+                pub = public_game(g, ctx.storage)
+                self.assertTrue(pub["driveDisconnected"])
+                self.assertEqual(pub["storageId"], sd_id)
+                with self.assertRaises(RpcError) as err:
+                    asyncio.run(ctx.library._launch("fake:hollow"))
+                self.assertIn("Reconnect", str(err.exception))
+
+    def test_unformatted_sdcard_flagged_needs_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            fake_lsblk = [{
+                "name": "mmcblk0",
+                "path": "/dev/mmcblk0",
+                "size": 256_000_000_000,
+                "type": "disk",
+                "fstype": "iso9660",
+                "mountpoint": None,
+                "label": "MUDOS_DECK",
+                "uuid": "2026-12-12",
+                "model": None,
+                "rm": False,
+                "tran": "mmc",
+                "hotplug": True,
+                "pkname": None,
+                "children": [],
+            }]
+            with patch("mudosd.storage._lsblk", return_value=fake_lsblk), \
+                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                out = ctx.storage.rpc_list()
+                sd = next(d for d in out["drives"] if d["id"] == "disk:mmcblk0")
+                self.assertEqual(sd["kind"], "sdcard")
+                self.assertTrue(sd["needsFormat"])
+                self.assertFalse(sd["ready"])
+
+    def test_move_game_between_drives(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, prov = self._make_ctx(tmp)
+            sd = tmp / "sd"
+            sd.mkdir()
+            src = ctx.paths.install_root("fake") / "celeste"
+            src.mkdir(parents=True)
+            (src / "celeste.bin").write_bytes(b"mountain" * 100)
+            entry = {
+                "key": "celeste",
+                "title": "Celeste",
+                "platform": "linux",
+                "installed": True,
+                "install_path": str(src),
+                "install_size": 800,
+            }
+            prov.entries = [entry]
+            ctx.db.sync_provider("fake", [entry], mounted_storage_ids={"internal"})
+
+            async def run_move():
+                with patch("mudosd.storage._lsblk", return_value=[]):
+                    ctx.storage.rpc_add_folder(str(sd), "SD")
+                    sd_id = f"folder:{sd.resolve()}"
+                    # Keep FakeProvider catalogue reporting the moved path on refresh
+                    prov.entries = [{**entry, "install_path": str(sd.resolve() / "fake" / "celeste")}]
+                    ctx.jobs.start()
+                    job = ctx.storage.rpc_move_game("fake:celeste", sd_id)
+                    for _ in range(50):
+                        active = [j for j in ctx.jobs.active() if j["id"] == job["id"]]
+                        if active and active[0]["state"] in ("done", "failed"):
+                            break
+                        await asyncio.sleep(0.05)
+                    return sd_id
+
+            sd_id = asyncio.run(run_move())
+            moved = sd.resolve() / "fake" / "celeste" / "celeste.bin"
+            self.assertTrue(moved.is_file())
+            self.assertFalse(src.exists())
+            g = ctx.db.game("fake:celeste")
+            self.assertEqual(g["storage_id"], sd_id)
+            self.assertEqual(g["install_path"], str(sd.resolve() / "fake" / "celeste"))
+
+
+if __name__ == "__main__":
+    unittest.main()

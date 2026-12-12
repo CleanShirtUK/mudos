@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS games (
     platform      TEXT NOT NULL DEFAULT '',  -- e.g. "windows", "linux", "snes"
     installed     INTEGER NOT NULL DEFAULT 0,
     install_path  TEXT NOT NULL DEFAULT '',
+    storage_id    TEXT NOT NULL DEFAULT 'internal',
     install_size  INTEGER NOT NULL DEFAULT 0,
     download_size INTEGER NOT NULL DEFAULT 0,
     art           TEXT NOT NULL DEFAULT '{}', -- {"cover": url/path, "hero": ..., "logo": ..., "icon": ...}
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS settings (
 """
 
 GAME_COLUMNS = ("id", "provider", "key", "title", "sort_title", "platform", "installed",
-                "install_path", "install_size", "download_size", "art", "extra", "added_at",
+                "install_path", "storage_id", "install_size", "download_size", "art", "extra", "added_at",
                 "installed_at", "last_played", "playtime", "hidden")
 
 
@@ -88,6 +89,10 @@ class Database:
             if "installed_at" not in cols:
                 self.conn.execute("ALTER TABLE games ADD COLUMN installed_at REAL NOT NULL DEFAULT 0")
                 self.conn.execute("UPDATE games SET installed_at = added_at WHERE installed = 1 AND installed_at = 0")
+        if version < 5:
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(games)")}
+            if "storage_id" not in cols:
+                self.conn.execute("ALTER TABLE games ADD COLUMN storage_id TEXT NOT NULL DEFAULT 'internal'")
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def _retire_ports(self) -> None:
@@ -149,10 +154,15 @@ class Database:
         else:
             self.conn.execute("DELETE FROM metadata")
 
-    def sync_provider(self, provider: str, entries: Iterable[dict]) -> tuple[set[str], set[str]]:
+    def sync_provider(self, provider: str, entries: Iterable[dict],
+                      mounted_storage_ids: set[str] | None = None,
+                      resolve_storage_id=None) -> tuple[set[str], set[str]]:
         """Make the stored catalogue for ``provider`` match ``entries``.
 
-        Play history survives a resync. Returns (changed ids, removed ids).
+        Play history survives a resync. Games installed on a currently
+        unmounted removable drive keep their installed record so they show
+        a "Drive disconnected" badge instead of vanishing.
+        Returns (changed ids, removed ids).
         """
         now = time.time()
         seen: set[str] = set()
@@ -163,30 +173,50 @@ class Database:
             for entry in entries:
                 game_id = f"{provider}:{entry['key']}"
                 seen.add(game_id)
+                old = existing.get(game_id)
+                installed = int(bool(entry.get("installed")))
+                install_path = entry.get("install_path") or ""
+                install_size = int(entry.get("install_size") or 0)
+                storage_id = entry.get("storage_id") or ""
+                if installed and install_path and not storage_id and resolve_storage_id is not None:
+                    storage_id = resolve_storage_id(install_path) or "internal"
+                if not storage_id:
+                    storage_id = (old.get("storage_id") if old else None) or "internal"
+                # If the game was installed on a removable drive that is currently
+                # unplugged, preserve its installed state so Library keeps it
+                # visible with a "Drive disconnected" badge.
+                if (not installed and old and old["installed"]
+                        and old.get("storage_id") not in ("", "internal", None)
+                        and mounted_storage_ids is not None
+                        and old["storage_id"] not in mounted_storage_ids):
+                    installed = 1
+                    install_path = old["install_path"]
+                    install_size = old["install_size"]
+                    storage_id = old["storage_id"]
                 record = {
                     "title": entry["title"],
                     "sort_title": sort_key(entry["title"]),
                     "platform": entry.get("platform") or "",
-                    "installed": int(bool(entry.get("installed"))),
-                    "install_path": entry.get("install_path") or "",
-                    "install_size": int(entry.get("install_size") or 0),
+                    "installed": installed,
+                    "install_path": install_path,
+                    "storage_id": storage_id if installed else "internal",
+                    "install_size": install_size,
                     "download_size": int(entry.get("download_size") or 0),
                     "art": entry.get("art") or {},
                     "extra": entry.get("extra") or {},
                 }
-                old = existing.get(game_id)
                 if old is None:
                     installed_at = now if record["installed"] else 0.0
                     self.conn.execute(
                         "INSERT INTO games (id, provider, key, title, sort_title, platform, installed,"
-                        " install_path, install_size, download_size, art, extra, added_at, installed_at)"
-                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        " install_path, storage_id, install_size, download_size, art, extra, added_at, installed_at)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (game_id, provider, entry["key"], record["title"], record["sort_title"],
                          record["platform"], record["installed"], record["install_path"],
-                         record["install_size"], record["download_size"],
+                         record["storage_id"], record["install_size"], record["download_size"],
                          json.dumps(record["art"]), json.dumps(record["extra"]), now, installed_at))
                     changed.add(game_id)
-                elif any(old[k] != v for k, v in record.items()):
+                elif any(old.get(k) != v for k, v in record.items()):
                     if not old["installed"] and record["installed"]:
                         installed_at = now
                     elif old["installed"] and not record["installed"]:
@@ -195,13 +225,21 @@ class Database:
                         installed_at = float(old.get("installed_at") or 0.0)
                     self.conn.execute(
                         "UPDATE games SET title=?, sort_title=?, platform=?, installed=?, install_path=?,"
-                        " install_size=?, download_size=?, art=?, extra=?, installed_at=? WHERE id=?",
+                        " storage_id=?, install_size=?, download_size=?, art=?, extra=?, installed_at=? WHERE id=?",
                         (record["title"], record["sort_title"], record["platform"], record["installed"],
-                         record["install_path"], record["install_size"], record["download_size"],
-                         json.dumps(record["art"]), json.dumps(record["extra"]), installed_at, game_id))
+                         record["install_path"], record["storage_id"], record["install_size"],
+                         record["download_size"], json.dumps(record["art"]), json.dumps(record["extra"]),
+                         installed_at, game_id))
                     changed.add(game_id)
             removed = set(existing) - seen
-            for game_id in removed:
+            for game_id in list(removed):
+                old = existing[game_id]
+                # Preserve local/emulated games living on a currently disconnected drive.
+                if (old["installed"] and old.get("storage_id") not in ("", "internal", None)
+                        and mounted_storage_ids is not None
+                        and old["storage_id"] not in mounted_storage_ids):
+                    removed.discard(game_id)
+                    continue
                 self.conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
         return changed, removed
 

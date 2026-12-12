@@ -161,9 +161,9 @@ class EpicProvider(Provider):
         return entries
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job") -> None:
+    async def install(self, game: dict, job: "Job", install_root=None) -> None:
         app = game["extra"]["appName"]
-        base = self.ctx.paths.install_root(self.id)
+        base = install_root or self.ctx.paths.install_root(self.id)
         base.mkdir(parents=True, exist_ok=True)
         job.update(stage="Preparing", progress=-1, force=True)
 
