@@ -348,9 +348,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             else:
                 self.progress_bar.set_fraction(max(0.0, min(1.0, frac)))
                 self.progress_bar.set_text(f"{int(frac * 100)}%")
-            self.progress_row.set_title(title)
+            self.progress_row.set_title(GLib.markup_escape_text(title))
             if subtitle:
-                self.progress_row.set_subtitle(subtitle)
+                self.progress_row.set_subtitle(GLib.markup_escape_text(subtitle))
             return False
         GLib.idle_add(apply)
 
@@ -358,11 +358,17 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         def apply() -> bool:
             self._flashing = False
             self.flash_btn.set_sensitive(bool(self.drives))
-            self.progress_row.set_title("USB Stick Ready!" if ok else "USB Creation Failed")
-            self.progress_row.set_subtitle(message)
+            self.progress_row.set_title("USB Stick Ready &amp; Ejected!" if ok else "USB Creation Failed")
+            self.progress_row.set_subtitle(GLib.markup_escape_text(message))
             if ok:
                 self.progress_bar.set_fraction(1.0)
                 self.progress_bar.set_text("100%")
+                self.refresh_drives()
+            else:
+                dlg = Adw.AlertDialog(heading="USB Creation Failed", body=message)
+                dlg.add_response("ok", "OK")
+                dlg.set_default_response("ok")
+                dlg.present(self.parent_win)
             self.on_toast(message)
             return False
         GLib.idle_add(apply)
@@ -414,6 +420,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 assert proc.stdout is not None
                 last_err = ""
+                done_detail = ""
                 for line in proc.stdout:
                     line = line.strip()
                     if not line:
@@ -421,13 +428,16 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     try:
                         ev = json.loads(line)
                         frac = 0.50 + 0.50 * float(ev.get("progress", 0.0))
-                        self._set_progress(frac, str(ev.get("stage") or "Writing USB…"), str(ev.get("detail") or ""))
+                        detail = str(ev.get("detail") or "")
+                        if ev.get("stage") == "Done" and detail:
+                            done_detail = detail
+                        self._set_progress(frac, str(ev.get("stage") or "Writing USB…"), detail)
                     except ValueError:
                         last_err = line
                 rc = proc.wait()
                 if rc != 0:
                     raise RuntimeError(last_err or f"USB writer exited with status {rc}")
-                self._finish_flash(True, f"Bootable Mudos ({build_id}) USB stick created on {drive.path}!")
+                self._finish_flash(True, done_detail or f"Bootable Mudos ({build_id}) USB stick created and safely ejected!")
             except Exception as err:  # noqa: BLE001
                 self._finish_flash(False, str(err))
             finally:

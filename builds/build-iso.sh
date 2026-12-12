@@ -165,11 +165,17 @@ Theme=mudos
 ShowDelay=0
 EOF
 
-# Seed base live root account & CachyOS pacman config inside airootfs so pacstrap works out of the box
+# Seed base live root account, hostname, locale, timezone & CachyOS pacman config
+# so systemd-firstboot NEVER hijacks boot before the graphical installer!
 if [[ -f /usr/share/archiso/configs/releng/airootfs/etc/passwd ]]; then
     cp /usr/share/archiso/configs/releng/airootfs/etc/passwd "$STAGED/airootfs/etc/passwd"
     cp /usr/share/archiso/configs/releng/airootfs/etc/shadow "$STAGED/airootfs/etc/shadow"
 fi
+printf 'mudos-live\n' > "$STAGED/airootfs/etc/hostname"
+printf 'LANG=en_US.UTF-8\n' > "$STAGED/airootfs/etc/locale.conf"
+printf 'KEYMAP=us\n' > "$STAGED/airootfs/etc/vconsole.conf"
+ln -sf /usr/share/zoneinfo/UTC "$STAGED/airootfs/etc/localtime"
+ln -sf /dev/null "$STAGED/airootfs/etc/systemd/system/systemd-firstboot.service"
 cp "$STAGED/pacman.conf" "$STAGED/airootfs/etc/pacman.conf"
 for ml in /etc/pacman.d/cachyos*mirrorlist; do
     [[ -f "$ml" ]] && cp "$ml" "$STAGED/airootfs/etc/pacman.d/"

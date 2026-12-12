@@ -60,7 +60,26 @@ def unmount_children(device: str) -> None:
     for line in res.stdout.splitlines():
         parts = line.split(None, 1)
         if len(parts) == 2 and parts[1].strip():
-            subprocess.run(["umount", "-f", parts[0]], check=False)
+            part = parts[0]
+            r = subprocess.run(["umount", part], capture_output=True)
+            if r.returncode != 0:
+                subprocess.run(["umount", "-l", part], check=False, capture_output=True)
+    subprocess.run(["udevadm", "settle"], check=False, capture_output=True)
+    time.sleep(0.4)
+
+
+def eject_usb(device: str) -> bool:
+    """Safely power off / eject the USB drive so the user can unplug it immediately."""
+    unmount_children(device)
+    if shutil.which("udisksctl"):
+        r = subprocess.run(["udisksctl", "power-off", "-b", device], capture_output=True)
+        if r.returncode == 0:
+            return True
+    if shutil.which("eject"):
+        r = subprocess.run(["eject", device], capture_output=True)
+        if r.returncode == 0:
+            return True
+    return False
 
 
 def write_iso(iso_path: Path, device: str) -> None:
@@ -169,9 +188,16 @@ def main() -> int:
     write_iso(iso, args.device)
     if args.seed:
         write_seed_partition(args.device, Path(args.seed))
-    emit("Syncing buffers…", 0.98, "Finalizing write")
+    emit("Syncing buffers…", 0.96, "Finalizing write")
     os.sync()
-    emit("Done", 1.0, f"Bootable Mudos USB ready on {args.device}")
+    emit("Safely ejecting USB drive…", 0.99, args.device)
+    ejected = eject_usb(args.device)
+    msg = (
+        f"Bootable Mudos USB ready and safely ejected ({args.device}) — you can unplug it now."
+        if ejected
+        else f"Bootable Mudos USB ready on {args.device}"
+    )
+    emit("Done", 1.0, msg)
     return 0
 
 
