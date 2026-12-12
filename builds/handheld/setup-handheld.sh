@@ -18,16 +18,16 @@ fi
 
 mkdir -p /etc/mudos
 if [[ $IS_OLED -eq 1 ]]; then
-    log "detected Steam Deck OLED (Galileo) — 1280x800@90Hz native orientation + touch gestures"
+    log "detected Steam Deck OLED (Galileo) — 1280x800@90Hz + native DRM panel orientation & touch passthrough"
     cat > /etc/mudos/gamescope.env <<'EOF'
 # Mudos Handheld (Steam Deck OLED / Galileo) Gamescope flags
-MUDOS_GAMESCOPE_EXTRA_ARGS="-W 1280 -H 800 -w 1280 -h 800 -r 90 --touch-gestures"
+MUDOS_GAMESCOPE_EXTRA_ARGS="-W 1280 -H 800 -w 1280 -h 800 -r 90 --default-touch-mode 4"
 EOF
 else
-    log "configuring Steam Deck LCD (Jupiter) / generic handheld — 1280x800@60Hz left-rotated + touch gestures"
+    log "configuring Steam Deck LCD (Jupiter) / generic handheld — 1280x800@60Hz + native DRM panel orientation & touch passthrough"
     cat > /etc/mudos/gamescope.env <<'EOF'
 # Mudos Handheld (Steam Deck LCD / Jupiter) Gamescope flags
-MUDOS_GAMESCOPE_EXTRA_ARGS="-W 1280 -H 800 -w 1280 -h 800 -r 60 --force-orientation left --touch-gestures"
+MUDOS_GAMESCOPE_EXTRA_ARGS="-W 1280 -H 800 -w 1280 -h 800 -r 60 --default-touch-mode 4"
 EOF
 fi
 

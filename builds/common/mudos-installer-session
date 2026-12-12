@@ -25,20 +25,20 @@ fi
 # Release Plymouth boot splash cleanly right before taking DRM master
 plymouth quit --retain-splash 2>/dev/null || true
 
-GS_ARGS=(--backend drm --expose-wayland)
+GS_ARGS=(--backend drm --expose-wayland --default-touch-mode 4)
 if [[ "$combined" == *Galileo* ]]; then
-    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 90 --touch-gestures)
+    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 90)
 elif [[ "$combined" == *Jupiter* ]]; then
-    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 60 --force-orientation left --touch-gestures)
+    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 60)
 else
     GS_ARGS+=(-W 1280 -H 720 -w 1280 -h 720)
 fi
 
-# Try Gamescope first (native DRM + Steam Deck orientation/touch transform).
+# Try Gamescope first (native DRM + automatic Steam Deck DRM panel orientation & touch transform).
 # If Gamescope fails (e.g. software-rendered QEMU VM without hardware Vulkan),
 # fall back automatically to Cage Wayland kiosk compositor.
 if command -v gamescope >/dev/null 2>&1; then
-    if gamescope "${GS_ARGS[@]}" -- "$UI"; then
+    if gamescope "${GS_ARGS[@]}" -- "$UI" 2>/run/mudos-installer-gamescope.log; then
         exit 0
     fi
 fi
