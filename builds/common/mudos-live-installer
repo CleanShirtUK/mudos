@@ -27,6 +27,14 @@ from pathlib import Path
 PROFILE_FILE = Path("/etc/mudos-iso-profile")
 BUNDLED_SRC = Path("/opt/mudos-src")
 MOUNT_ROOT = Path("/mnt")
+JSON_PROGRESS = False
+
+
+def emit(stage: str, progress: float, detail: str = "") -> None:
+    if JSON_PROGRESS:
+        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail}), flush=True)
+    else:
+        print(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""), flush=True)
 
 
 def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
@@ -156,12 +164,14 @@ def copy_seed_if_present() -> bool:
 
 
 def install_system(disk: str, profile: str, hostname: str) -> None:
-    print(f"\n==> Installing Mudos OS ({profile}) onto {disk} (hostname: {hostname})\n", flush=True)
+    emit("Partitioning & formatting drive…", 0.08, f"{disk} (GPT + Btrfs subvolumes)")
     _efi, root_part = partition_and_format(disk)
 
     pkgs = read_profile_packages(profile)
+    emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
     run(["pacstrap", "-K", str(MOUNT_ROOT), *pkgs])
 
+    emit("Configuring system, locale & networking…", 0.58, hostname)
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
     (MOUNT_ROOT / "etc/fstab").write_text(fstab, encoding="utf-8")
 
@@ -175,6 +185,7 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     run(["arch-chroot", str(MOUNT_ROOT), "locale-gen"])
     run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "sshd"])
 
+    emit("Setting up Limine bootloader & Snapper…", 0.68, f"Profile: {profile}")
     # Configure Limine + kernel cmdline
     uuid = subprocess.check_output(["blkid", "-s", "UUID", "-o", "value", root_part], text=True).strip()
     limine_default = MOUNT_ROOT / "etc/default/limine"
@@ -195,6 +206,7 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     run(["arch-chroot", str(MOUNT_ROOT), "limine-install"], check=False)
 
     # Copy bundled Mudos sources into installed system and run unified install.sh --profile <profile>
+    emit("Installing Mudos Console & hardware profile…", 0.78, f"install.sh --profile {profile}")
     target_src = MOUNT_ROOT / "opt/mudos"
     if BUNDLED_SRC.is_dir():
         if target_src.exists():
@@ -203,12 +215,14 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/install.sh", "--profile", profile])
 
     # Copy MUDOS-SEED from installer USB if present
+    emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
     copy_seed_if_present()
 
     # Final bootloader sync
+    emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
     run(["sync"])
-    print("\n==> Mudos OS installation complete! You can remove the USB drive and reboot.\n", flush=True)
+    emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -217,7 +231,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", choices=("pc", "bc250", "handheld"), default=iso_profile())
     parser.add_argument("--hostname", default="")
     parser.add_argument("--yes", action="store_true", help="Skip interactive confirmation (unattended install)")
+    parser.add_argument("--json-progress", action="store_true", help="Emit JSON progress events for mudos-installer-ui")
     args = parser.parse_args(argv)
+    global JSON_PROGRESS
+    JSON_PROGRESS = bool(args.json_progress)
 
     profile = args.profile
     hostname = args.hostname or f"mudos-{profile}"

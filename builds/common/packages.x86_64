@@ -35,3 +35,14 @@ sudo
 vim
 nano
 plymouth
+gamescope
+xorg-xwayland
+cage
+gtk4
+libadwaita
+python-gobject
+sdl3
+inter-font
+adwaita-icon-theme
+vulkan-swrast
+polkit

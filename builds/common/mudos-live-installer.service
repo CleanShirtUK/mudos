@@ -1,19 +1,25 @@
 [Unit]
-Description=Mudos OS Live Installer on tty1
-After=network-online.target systemd-udev-settle.service
-Conflicts=getty@tty1.service
+Description=Mudos OS Guided Graphical Installer on tty1
+Conflicts=getty@tty1.service plymouth-quit.service
+After=systemd-user-sessions.service plymouth-start.service systemd-logind.service NetworkManager.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/mudos-live-installer
-StandardInput=tty
-StandardOutput=tty
-StandardError=tty
+User=root
+PAMName=mudos-installer
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
-Restart=on-failure
-RestartSec=3
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStartPre=/usr/bin/chvt 1
+ExecStart=/usr/lib/mudos/mudos-installer-session
+Restart=always
+RestartSec=2
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical.target

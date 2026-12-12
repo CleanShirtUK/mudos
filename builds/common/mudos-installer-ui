@@ -1,0 +1,1085 @@
+#!/usr/bin/env python3
+"""Guided Graphical Mudos OS Installer (Controller + Touch + Keyboard/Mouse).
+
+Boots straight from a Mudos OS live USB inside Gamescope (or Cage fallback) so
+every build (Standard PC, ASRock BC-250, Steam Deck Handheld) can be installed
+end-to-end with just a gamepad or touchscreen — zero terminal ever shown.
+
+Screens:
+  1. Welcome & MUDOS-SEED auto-detection
+  2. Internet / Wi-Fi setup (auto-connects Ethernet or seeded Wi-Fi; built-in OSK)
+  3. Target Drive selection + destructive confirmation
+  4. Live Installation Progress (streams JSON stages from mudos-live-installer)
+  5. Complete (remove USB & Restart / Power Off)
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+PROFILE_FILE = Path("/etc/mudos-iso-profile")
+INSTALLER_BIN = Path("/usr/local/bin/mudos-live-installer")
+GAMEPAD_MOD_PATH = Path(__file__).resolve().with_name("mudos-installer-gamepad.py")
+
+PROFILE_META = {
+    "pc": ("Standard PC Edition", "CachyOS + Gamescope + Mudos Console (AMD · Intel · NVIDIA)"),
+    "bc250": ("ASRock BC-250 Edition", "BC-250 Kernel · CU Unlock · SMU OC · Adaptive Cooling"),
+    "handheld": ("Handheld Edition (Steam Deck)", "Deckify Kernel · InputPlumber · scx_lavd · Touch UI"),
+}
+
+INSTALLER_CSS = """
+window, .mudos-root {
+    background: linear-gradient(155deg, #0b101b 0%, #121a2a 55%, #0a0f18 100%);
+    color: #eef3fb;
+}
+.mudos-panel {
+    background-color: rgba(22, 30, 46, 0.90);
+    border: 1px solid rgba(130, 175, 255, 0.22);
+    border-radius: 20px;
+    padding: 24px;
+}
+.mudos-hero-title {
+    font-size: 36px;
+    font-weight: 800;
+    color: #ffffff;
+}
+.mudos-hero-sub {
+    font-size: 17px;
+    color: rgba(220, 232, 250, 0.78);
+}
+.mudos-section-title {
+    font-size: 26px;
+    font-weight: 700;
+    color: #ffffff;
+}
+.mudos-pill-seed {
+    background-color: rgba(38, 162, 105, 0.20);
+    border: 1px solid rgba(38, 162, 105, 0.55);
+    border-radius: 14px;
+    padding: 12px 18px;
+    color: #8ff0a4;
+    font-size: 15px;
+    font-weight: 600;
+}
+.mudos-btn {
+    min-height: 58px;
+    padding: 12px 26px;
+    border-radius: 14px;
+    font-size: 17px;
+    font-weight: 700;
+    background-color: rgba(40, 52, 74, 0.85);
+    color: #eef3fb;
+    border: 2px solid rgba(255, 255, 255, 0.14);
+}
+.mudos-btn-primary {
+    background-color: #2f7cf6;
+    color: #ffffff;
+    border: 2px solid rgba(160, 205, 255, 0.55);
+}
+.mudos-btn-danger {
+    background-color: #c01c28;
+    color: #ffffff;
+    border: 2px solid rgba(255, 160, 160, 0.55);
+}
+.mudos-btn:focus, .mudos-row:focus, .mudos-key:focus, button.mudos-focused {
+    border: 3px solid #62b6ff;
+    box-shadow: 0 0 0 4px rgba(98, 182, 255, 0.35);
+    background-color: #2467d6;
+    color: #ffffff;
+}
+.mudos-row {
+    min-height: 68px;
+    padding: 12px 18px;
+    border-radius: 14px;
+    background-color: rgba(30, 40, 58, 0.82);
+    border: 2px solid rgba(255, 255, 255, 0.10);
+}
+.mudos-row-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: #ffffff;
+}
+.mudos-row-sub {
+    font-size: 14px;
+    color: rgba(210, 224, 245, 0.76);
+}
+.mudos-key {
+    min-width: 68px;
+    min-height: 56px;
+    border-radius: 11px;
+    font-size: 18px;
+    font-weight: 700;
+    background-color: rgba(38, 48, 68, 0.92);
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.14);
+}
+.mudos-hint-bar {
+    background-color: rgba(10, 14, 22, 0.88);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    padding: 12px 28px;
+}
+.mudos-hint-text {
+    font-size: 15px;
+    font-weight: 600;
+    color: rgba(220, 232, 250, 0.85);
+}
+.mudos-log {
+    font-family: monospace;
+    font-size: 13px;
+    background-color: rgba(8, 11, 18, 0.90);
+    color: #cdd8ea;
+    border-radius: 12px;
+    padding: 12px;
+}
+"""
+
+
+def _load_gamepad_class():
+    if not GAMEPAD_MOD_PATH.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("mudos_installer_gamepad", GAMEPAD_MOD_PATH)
+    if not spec or not spec.loader:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return getattr(mod, "GamepadListener", None)
+
+
+def detect_iso_profile() -> str:
+    if env := os.environ.get("MUDOS_INSTALLER_PROFILE"):
+        if env in PROFILE_META:
+            return env
+    if PROFILE_FILE.is_file():
+        val = PROFILE_FILE.read_text(encoding="utf-8").strip().lower()
+        if val in PROFILE_META:
+            return val
+    return "pc"
+
+
+def read_seed_preview() -> dict[str, Any]:
+    """Read MUDOS-SEED/mudos-seed.json read-only (if present on USB) to show seed summary & auto-Wi-Fi."""
+    dev = Path("/dev/disk/by-label/MUDOS-SEED")
+    if not dev.exists():
+        return {}
+    mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-ro-"))
+    try:
+        r = subprocess.run(["mount", "-o", "ro", str(dev), str(mnt)], capture_output=True)
+        if r.returncode != 0:
+            return {}
+        src = mnt / "mudos-seed.json"
+        if not src.is_file():
+            return {}
+        data = json.loads(src.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+    finally:
+        subprocess.run(["umount", str(mnt)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            mnt.rmdir()
+        except OSError:
+            pass
+
+
+def check_network() -> tuple[bool, str]:
+    """Return `(is_online, summary)` using NetworkManager (`nmcli`)."""
+    try:
+        r = subprocess.run(
+            ["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev"],
+            capture_output=True, text=True, timeout=6,
+        )
+        for line in r.stdout.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[1] == "connected" and parts[0] in ("ethernet", "wifi"):
+                return True, f"{parts[2]} ({parts[0]})"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False, "Not connected"
+
+
+def scan_wifi() -> list[dict[str, Any]]:
+    try:
+        subprocess.run(["nmcli", "dev", "wifi", "rescan"], capture_output=True, timeout=10)
+        r = subprocess.run(
+            ["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev", "wifi", "list"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    seen: dict[str, dict[str, Any]] = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(":")
+        if len(parts) < 4:
+            continue
+        ssid = parts[0].strip()
+        if not ssid:
+            continue
+        try:
+            sig = int(parts[1] or 0)
+        except ValueError:
+            sig = 0
+        sec = parts[2].strip()
+        active = parts[3].strip().lower() == "yes"
+        if ssid not in seen or sig > seen[ssid]["signal"]:
+            seen[ssid] = {"ssid": ssid, "signal": sig, "secured": bool(sec and sec != "--"), "active": active}
+    return sorted(seen.values(), key=lambda x: (not x["active"], -x["signal"], x["ssid"].lower()))
+
+
+def list_target_disks() -> list[dict[str, Any]]:
+    try:
+        r = subprocess.run(
+            ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE"],
+            capture_output=True, text=True, timeout=6, check=True,
+        )
+        data = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    boot_src = ""
+    mp = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/run/archiso/bootmnt"], capture_output=True, text=True)
+    if mp.returncode == 0:
+        boot_src = mp.stdout.strip()
+    disks = []
+    for dev in data.get("blockdevices") or []:
+        if dev.get("type") != "disk":
+            continue
+        path = str(dev.get("path") or "")
+        size = int(dev.get("size") or 0)
+        if not path or size < 16 * 1024**3:
+            continue
+        if boot_src and boot_src.startswith(path):
+            continue
+        tran = str(dev.get("tran") or "").lower()
+        if tran == "usb" and dev.get("rm"):
+            continue
+        disks.append({
+            "path": path,
+            "size_gb": round(size / (1024**3), 1),
+            "model": (dev.get("model") or "Internal Drive").strip(),
+            "tran": (tran or "virtio").upper(),
+        })
+    return disks
+
+
+class OnScreenKeyboardBox(Gtk.Box):
+    """Controller + Touch On-Screen Keyboard for Wi-Fi passphrase entry."""
+
+    LOWER = [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        ["a", "s", "d", "f", "g", "h", "j", "k", "l", "-"],
+        ["z", "x", "c", "v", "b", "n", "m", ".", "_", "@"],
+        ["SHIFT", "!@#", "SPACE", "DEL", "CONNECT"],
+    ]
+    SYMBOLS = [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["!", "#", "$", "%", "&", "*", "+", "=", "/", "\\"],
+        ["(", ")", "[", "]", "{", "}", "<", ">", "'", "\""],
+        [":", ";", ",", "?", "~", "^", "|", "`", "-", "_"],
+        ["SHIFT", "abc", "SPACE", "DEL", "CONNECT"],
+    ]
+
+    def __init__(self, on_submit, on_cancel) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self._on_submit = on_submit
+        self._on_cancel = on_cancel
+        self.shift = False
+        self.symbols = False
+        self.row = 1
+        self.col = 0
+        self._text = ""
+        self._show_pw = False
+        self._buttons: list[list[Gtk.Button]] = []
+
+        self.title_lbl = Gtk.Label(label="Enter Wi-Fi Password", xalign=0)
+        self.title_lbl.add_css_class("mudos-section-title")
+        self.append(self.title_lbl)
+
+        self.entry = Gtk.Entry(placeholder_text="Type with keyboard, tap keys, or use controller D-pad + A")
+        self.entry.set_visibility(False)
+        self.entry.connect("changed", self._on_entry_changed)
+        self.entry.connect("activate", lambda *_: self._submit())
+        self.append(self.entry)
+
+        self.grid_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER)
+        self.append(self.grid_box)
+        self._rebuild_keys()
+
+    def open_for(self, ssid: str) -> None:
+        self.title_lbl.set_text(f"Wi-Fi Password for “{ssid}”")
+        self._text = ""
+        self.entry.set_text("")
+        self.shift = False
+        self.symbols = False
+        self.row = 1
+        self.col = 0
+        self._rebuild_keys()
+
+    def _on_entry_changed(self, e: Gtk.Entry) -> None:
+        self._text = e.get_text()
+
+    def _keys(self) -> list[list[str]]:
+        return self.SYMBOLS if self.symbols else self.LOWER
+
+    def _label(self, key: str) -> str:
+        if len(key) == 1 and self.shift and not self.symbols:
+            return key.upper()
+        if key == "SHIFT":
+            return "⇧ Shift"
+        if key == "SPACE":
+            return "Space"
+        if key == "DEL":
+            return "⌫ Del"
+        if key == "CONNECT":
+            return "Connect"
+        return key
+
+    def _rebuild_keys(self) -> None:
+        while c := self.grid_box.get_first_child():
+            self.grid_box.remove(c)
+        self._buttons = []
+        rows = self._keys()
+        self.row = max(0, min(len(rows) - 1, self.row))
+        self.col = max(0, min(len(rows[self.row]) - 1, self.col))
+        for r_idx, row in enumerate(rows):
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER)
+            row_btns: list[Gtk.Button] = []
+            for c_idx, key in enumerate(row):
+                btn = Gtk.Button(label=self._label(key))
+                btn.add_css_class("mudos-key")
+                if key == "CONNECT":
+                    btn.add_css_class("mudos-btn-primary")
+                if key == "SPACE":
+                    btn.set_size_request(240, 56)
+                elif len(key) > 1:
+                    btn.set_size_request(116, 56)
+                if r_idx == self.row and c_idx == self.col:
+                    btn.add_css_class("mudos-focused")
+                btn.connect("clicked", lambda *_, k=key, r=r_idx, c=c_idx: self._tap(r, c, k))
+                hbox.append(btn)
+                row_btns.append(btn)
+            self._buttons.append(row_btns)
+            self.grid_box.append(hbox)
+
+    def _update_highlight(self) -> None:
+        for r_idx, r_btns in enumerate(self._buttons):
+            for c_idx, btn in enumerate(r_btns):
+                if r_idx == self.row and c_idx == self.col:
+                    btn.add_css_class("mudos-focused")
+                else:
+                    btn.remove_css_class("mudos-focused")
+
+    def _tap(self, r: int, c: int, key: str) -> None:
+        self.row, self.col = r, c
+        self._update_highlight()
+        self._press_key(key)
+
+    def _press_key(self, key: str) -> None:
+        if key == "SHIFT":
+            self.shift = not self.shift
+            self._rebuild_keys()
+        elif key in ("!@#", "abc"):
+            self.symbols = not self.symbols
+            self._rebuild_keys()
+        elif key == "DEL":
+            self.entry.set_text(self._text[:-1])
+        elif key == "SPACE":
+            self.entry.set_text(self._text + " ")
+        elif key == "CONNECT":
+            self._submit()
+        else:
+            ch = key.upper() if (self.shift and not self.symbols and len(key) == 1) else key
+            self.entry.set_text(self._text + ch)
+            if self.shift and len(key) == 1:
+                self.shift = False
+                self._rebuild_keys()
+
+    def _submit(self) -> None:
+        self._on_submit(self.entry.get_text())
+
+    def handle_gamepad(self, action: str) -> None:
+        rows = self._keys()
+        if action == "up":
+            self.row = (self.row - 1) % len(rows)
+            self.col = min(self.col, len(rows[self.row]) - 1)
+            self._update_highlight()
+        elif action == "down":
+            self.row = (self.row + 1) % len(rows)
+            self.col = min(self.col, len(rows[self.row]) - 1)
+            self._update_highlight()
+        elif action == "left":
+            self.col = (self.col - 1) % len(rows[self.row])
+            self._update_highlight()
+        elif action == "right":
+            self.col = (self.col + 1) % len(rows[self.row])
+            self._update_highlight()
+        elif action == "a":
+            self._press_key(rows[self.row][self.col])
+        elif action == "x":
+            self._press_key("DEL")
+        elif action == "y":
+            self._show_pw = not self._show_pw
+            self.entry.set_visibility(self._show_pw)
+        elif action == "start":
+            self._submit()
+        elif action == "b":
+            self._on_cancel()
+
+
+class InstallerWindow(Adw.ApplicationWindow):
+    def __init__(self, app: Adw.Application, *, preview_mode: bool = False) -> None:
+        super().__init__(application=app, title="Install Mudos OS")
+        self.preview_mode = preview_mode
+        self.profile = detect_iso_profile()
+        self.seed = read_seed_preview()
+        self.selected_disk: dict[str, Any] | None = None
+        self.pending_ssid = ""
+        self.installing = False
+        self._focusables: list[Gtk.Widget] = []
+        self._focus_idx = 0
+        self._wifi_auto_tried = False
+
+        if not preview_mode:
+            self.fullscreen()
+        else:
+            self.set_default_size(1280, 800)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root.add_css_class("mudos-root")
+
+        # Top header bar with Mudos edition & step progress
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16,
+                      margin_top=22, margin_bottom=14, margin_start=36, margin_end=36)
+        brand = Gtk.Label(label="MUDOS OS INSTALLER", xalign=0)
+        brand.add_css_class("mudos-row-title")
+        self.step_pill = Gtk.Label(label="Step 1 of 4 · Welcome", xalign=1, hexpand=True)
+        self.step_pill.add_css_class("mudos-row-sub")
+        top.append(brand)
+        top.append(self.step_pill)
+        root.append(top)
+
+        self.step_prog = Gtk.ProgressBar(fraction=0.2)
+        self.step_prog.add_css_class("osd")
+        root.append(self.step_prog)
+
+        # Center clamped stack
+        clamp = Adw.Clamp(maximum_size=940, vexpand=True)
+        self.stack = Gtk.Stack(
+            transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+            transition_duration=220,
+            margin_top=18, margin_bottom=18, margin_start=28, margin_end=28,
+        )
+        self.stack.add_named(self._build_welcome(), "welcome")
+        self.stack.add_named(self._build_network(), "network")
+        self.stack.add_named(self._build_wifi_osk(), "wifi_osk")
+        self.stack.add_named(self._build_disks(), "disks")
+        self.stack.add_named(self._build_confirm(), "confirm")
+        self.stack.add_named(self._build_installing(), "installing")
+        self.stack.add_named(self._build_done(), "done")
+        clamp.set_child(self.stack)
+        root.append(clamp)
+
+        # Bottom controller hint bar
+        hint_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        hint_bar.add_css_class("mudos-hint-bar")
+        self.hint_lbl = Gtk.Label(label="D-Pad / Stick: Navigate   ·   [A] / Tap: Select   ·   [B]: Back", xalign=0, hexpand=True)
+        self.hint_lbl.add_css_class("mudos-hint-text")
+        hint_bar.append(self.hint_lbl)
+        root.append(hint_bar)
+
+        self.set_content(root)
+
+        # Keyboard shortcuts mirroring controller actions
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        # Start SDL3 gamepad listener
+        self._gamepad = None
+        gp_cls = _load_gamepad_class()
+        if gp_cls:
+            self._gamepad = gp_cls(self._on_gamepad_action)
+            self._gamepad.start()
+
+        self._show_screen("welcome")
+
+    # ---- Screen 1: Welcome ------------------------------------------------
+    def _build_welcome(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, valign=Gtk.Align.CENTER)
+        panel.add_css_class("mudos-panel")
+
+        ed_name, ed_desc = PROFILE_META.get(self.profile, PROFILE_META["pc"])
+        icon = Gtk.Image.new_from_icon_name("input-gaming-symbolic")
+        icon.set_pixel_size(72)
+        icon.add_css_class("accent")
+        title = Gtk.Label(label=f"Welcome to Mudos OS")
+        title.add_css_class("mudos-hero-title")
+        sub = Gtk.Label(label=f"{ed_name}\n{ed_desc}", wrap=True, justify=Gtk.Justification.CENTER)
+        sub.add_css_class("mudos-hero-sub")
+        panel.append(icon)
+        panel.append(title)
+        panel.append(sub)
+
+        # Pre-seeded USB detection badge
+        seed_parts = []
+        if (self.seed.get("wifi") or {}).get("ssid"):
+            seed_parts.append(f"Wi-Fi ({self.seed['wifi']['ssid']})")
+        meta = self.seed.get("metadata") or {}
+        if meta.get("sgdbKey"):
+            seed_parts.append("SteamGridDB")
+        if meta.get("igdbClientId"):
+            seed_parts.append("IGDB")
+        if (self.seed.get("romm") or {}).get("url"):
+            seed_parts.append("RomM")
+        if (self.seed.get("retroachievements") or {}).get("username"):
+            seed_parts.append("RetroAchievements")
+        if (self.seed.get("homesaves") or {}).get("host"):
+            seed_parts.append("Home Saves")
+        if seed_parts:
+            badge = Gtk.Label(
+                label="✓ Pre-seeded USB config detected: " + " · ".join(seed_parts),
+                wrap=True, justify=Gtk.Justification.CENTER,
+            )
+            badge.add_css_class("mudos-pill-seed")
+            panel.append(badge)
+
+        self.btn_begin = Gtk.Button(label="Begin Installation")
+        self.btn_begin.add_css_class("mudos-btn")
+        self.btn_begin.add_css_class("mudos-btn-primary")
+        self.btn_begin.connect("clicked", lambda *_: self._show_screen("network"))
+
+        self.btn_poweroff = Gtk.Button(label="Power Off")
+        self.btn_poweroff.add_css_class("mudos-btn")
+        self.btn_poweroff.connect("clicked", lambda *_: self._power("poweroff"))
+
+        panel.append(self.btn_begin)
+        panel.append(self.btn_poweroff)
+        return panel
+
+    # ---- Screen 2: Internet / Wi-Fi --------------------------------------
+    def _build_network(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        panel.add_css_class("mudos-panel")
+
+        t = Gtk.Label(label="Connect to the Internet", xalign=0)
+        t.add_css_class("mudos-section-title")
+        self.net_status_lbl = Gtk.Label(label="Checking network connection…", xalign=0, wrap=True)
+        self.net_status_lbl.add_css_class("mudos-hero-sub")
+        panel.append(t)
+        panel.append(self.net_status_lbl)
+
+        self.btn_net_continue = Gtk.Button(label="Continue to Drive Selection")
+        self.btn_net_continue.add_css_class("mudos-btn")
+        self.btn_net_continue.add_css_class("mudos-btn-primary")
+        self.btn_net_continue.set_visible(False)
+        self.btn_net_continue.connect("clicked", lambda *_: self._show_screen("disks"))
+        panel.append(self.btn_net_continue)
+
+        self.wifi_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.wifi_list_box)
+        panel.append(scroll)
+
+        acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.btn_net_scan = Gtk.Button(label="Rescan Wi-Fi")
+        self.btn_net_scan.add_css_class("mudos-btn")
+        self.btn_net_scan.connect("clicked", lambda *_: self._refresh_network(scan=True))
+        self.btn_net_back = Gtk.Button(label="Back")
+        self.btn_net_back.add_css_class("mudos-btn")
+        self.btn_net_back.connect("clicked", lambda *_: self._show_screen("welcome"))
+        acts.append(self.btn_net_back)
+        acts.append(self.btn_net_scan)
+        panel.append(acts)
+        return panel
+
+    def _build_wifi_osk(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, valign=Gtk.Align.CENTER)
+        panel.add_css_class("mudos-panel")
+        self.osk = OnScreenKeyboardBox(
+            on_submit=self._connect_wifi_with_password,
+            on_cancel=lambda: self._show_screen("network"),
+        )
+        panel.append(self.osk)
+        return panel
+
+    # ---- Screen 3: Target Disk Selection ----------------------------------
+    def _build_disks(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        panel.add_css_class("mudos-panel")
+
+        t = Gtk.Label(label="Choose Installation Drive", xalign=0)
+        t.add_css_class("mudos-section-title")
+        sub = Gtk.Label(
+            label="Select the internal drive where Mudos OS will be installed. "
+                  "The live installer USB stick is automatically hidden.",
+            xalign=0, wrap=True,
+        )
+        sub.add_css_class("mudos-hero-sub")
+        panel.append(t)
+        panel.append(sub)
+
+        self.disk_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.disk_list_box)
+        panel.append(scroll)
+
+        acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.btn_disk_back = Gtk.Button(label="Back")
+        self.btn_disk_back.add_css_class("mudos-btn")
+        self.btn_disk_back.connect("clicked", lambda *_: self._show_screen("network"))
+        self.btn_disk_scan = Gtk.Button(label="Rescan Drives")
+        self.btn_disk_scan.add_css_class("mudos-btn")
+        self.btn_disk_scan.connect("clicked", lambda *_: self._refresh_disks())
+        acts.append(self.btn_disk_back)
+        acts.append(self.btn_disk_scan)
+        panel.append(acts)
+        return panel
+
+    # ---- Screen 3b: Erase Confirmation ------------------------------------
+    def _build_confirm(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, valign=Gtk.Align.CENTER)
+        panel.add_css_class("mudos-panel")
+
+        icon = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        icon.set_pixel_size(64)
+        icon.add_css_class("warning")
+        self.confirm_title = Gtk.Label(label="Erase Drive & Install Mudos OS?", wrap=True, justify=Gtk.Justification.CENTER)
+        self.confirm_title.add_css_class("mudos-section-title")
+        self.confirm_body = Gtk.Label(label="", wrap=True, justify=Gtk.Justification.CENTER)
+        self.confirm_body.add_css_class("mudos-hero-sub")
+        panel.append(icon)
+        panel.append(self.confirm_title)
+        panel.append(self.confirm_body)
+
+        self.btn_confirm_cancel = Gtk.Button(label="Cancel — Go Back")
+        self.btn_confirm_cancel.add_css_class("mudos-btn")
+        self.btn_confirm_cancel.connect("clicked", lambda *_: self._show_screen("disks"))
+
+        self.btn_confirm_go = Gtk.Button(label="Erase Drive & Install Mudos OS")
+        self.btn_confirm_go.add_css_class("mudos-btn")
+        self.btn_confirm_go.add_css_class("mudos-btn-danger")
+        self.btn_confirm_go.connect("clicked", lambda *_: self._start_installation())
+
+        panel.append(self.btn_confirm_cancel)
+        panel.append(self.btn_confirm_go)
+        return panel
+
+    # ---- Screen 4: Live Installing Progress -------------------------------
+    def _build_installing(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, valign=Gtk.Align.CENTER)
+        panel.add_css_class("mudos-panel")
+
+        self.inst_stage = Gtk.Label(label="Preparing installation…", xalign=0, wrap=True)
+        self.inst_stage.add_css_class("mudos-section-title")
+        self.inst_detail = Gtk.Label(label="Starting Mudos OS installer", xalign=0, wrap=True)
+        self.inst_detail.add_css_class("mudos-hero-sub")
+        self.inst_bar = Gtk.ProgressBar(show_text=True, fraction=0.02)
+
+        self.log_buf = Gtk.TextBuffer()
+        log_view = Gtk.TextView(buffer=self.log_buf, editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        log_view.add_css_class("mudos-log")
+        self.log_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=220, child=log_view)
+
+        self.btn_inst_retry = Gtk.Button(label="Back to Drive Selection", visible=False)
+        self.btn_inst_retry.add_css_class("mudos-btn")
+        self.btn_inst_retry.connect("clicked", lambda *_: self._show_screen("disks"))
+
+        panel.append(self.inst_stage)
+        panel.append(self.inst_detail)
+        panel.append(self.inst_bar)
+        panel.append(self.log_scroll)
+        panel.append(self.btn_inst_retry)
+        return panel
+
+    # ---- Screen 5: Done ---------------------------------------------------
+    def _build_done(self) -> Gtk.Widget:
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, valign=Gtk.Align.CENTER)
+        panel.add_css_class("mudos-panel")
+
+        icon = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
+        icon.set_pixel_size(72)
+        icon.add_css_class("success")
+        title = Gtk.Label(label="Mudos OS Is Installed!")
+        title.add_css_class("mudos-hero-title")
+        sub = Gtk.Label(
+            label="You can now unplug the USB stick and restart into your new Mudos system.\n"
+                  "Any pre-seeded Wi-Fi, artwork keys, and settings will apply automatically on first boot.",
+            wrap=True, justify=Gtk.Justification.CENTER,
+        )
+        sub.add_css_class("mudos-hero-sub")
+        panel.append(icon)
+        panel.append(title)
+        panel.append(sub)
+
+        self.btn_reboot = Gtk.Button(label="Restart Now")
+        self.btn_reboot.add_css_class("mudos-btn")
+        self.btn_reboot.add_css_class("mudos-btn-primary")
+        self.btn_reboot.connect("clicked", lambda *_: self._power("reboot"))
+
+        self.btn_done_off = Gtk.Button(label="Shut Down")
+        self.btn_done_off.add_css_class("mudos-btn")
+        self.btn_done_off.connect("clicked", lambda *_: self._power("poweroff"))
+
+        panel.append(self.btn_reboot)
+        panel.append(self.btn_done_off)
+        return panel
+
+    # ---- Navigation & Controller Focus Management -------------------------
+    def _set_focusables(self, widgets: list[Gtk.Widget], index: int = 0) -> None:
+        for w in self._focusables:
+            w.remove_css_class("mudos-focused")
+        self._focusables = [w for w in widgets if w.get_visible() and w.get_sensitive()]
+        if not self._focusables:
+            self._focus_idx = 0
+            return
+        self._focus_idx = max(0, min(len(self._focusables) - 1, index))
+        self._apply_focus()
+
+    def _apply_focus(self) -> None:
+        for i, w in enumerate(self._focusables):
+            if i == self._focus_idx:
+                w.add_css_class("mudos-focused")
+                w.grab_focus()
+            else:
+                w.remove_css_class("mudos-focused")
+
+    def _show_screen(self, name: str) -> None:
+        self.stack.set_visible_child_name(name)
+        meta = {
+            "welcome": ("Step 1 of 4 · Welcome", 0.20, "D-Pad / Stick: Navigate   ·   [A] / Tap: Select"),
+            "network": ("Step 2 of 4 · Internet", 0.45, "D-Pad: Choose Network   ·   [A]: Select   ·   [X]: Rescan   ·   [B]: Back"),
+            "wifi_osk": ("Step 2 of 4 · Wi-Fi Password", 0.45, "D-Pad: Keys   ·   [A]: Type   ·   [X]: Delete   ·   [Y]: Show/Hide   ·   [Start]: Connect   ·   [B]: Cancel"),
+            "disks": ("Step 3 of 4 · Target Drive", 0.70, "D-Pad: Choose Drive   ·   [A]: Select   ·   [X]: Rescan   ·   [B]: Back"),
+            "confirm": ("Step 3 of 4 · Confirm Erase", 0.75, "D-Pad: Choose   ·   [A]: Confirm   ·   [B]: Cancel"),
+            "installing": ("Step 4 of 4 · Installing Mudos OS", 0.88, "Installing Mudos OS — do not power off"),
+            "done": ("Complete · Ready to Boot", 1.00, "[A] / Tap: Restart into Mudos OS"),
+        }
+        pill, frac, hint = meta.get(name, ("Mudos OS Installer", 0.5, ""))
+        self.step_pill.set_text(pill)
+        self.step_prog.set_fraction(frac)
+        self.hint_lbl.set_text(hint)
+
+        if name == "welcome":
+            self._set_focusables([self.btn_begin, self.btn_poweroff], 0)
+        elif name == "network":
+            self._refresh_network(scan=True)
+        elif name == "disks":
+            self._refresh_disks()
+        elif name == "confirm":
+            self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
+        elif name == "done":
+            self._set_focusables([self.btn_reboot, self.btn_done_off], 0)
+
+    def _on_key_pressed(self, _ctrl, keyval: int, _keycode: int, _state) -> bool:
+        screen = self.stack.get_visible_child_name()
+        if screen == "wifi_osk":
+            if keyval == Gdk.KEY_Escape:
+                self._show_screen("network")
+                return True
+            return False
+        mapping = {
+            Gdk.KEY_Up: "up",
+            Gdk.KEY_Down: "down",
+            Gdk.KEY_Left: "left",
+            Gdk.KEY_Right: "right",
+            Gdk.KEY_Return: "a",
+            Gdk.KEY_KP_Enter: "a",
+            Gdk.KEY_space: "a",
+            Gdk.KEY_Escape: "b",
+            Gdk.KEY_BackSpace: "b",
+        }
+        if action := mapping.get(keyval):
+            self._on_gamepad_action(action)
+            return True
+        return False
+
+    def _on_gamepad_action(self, action: str) -> None:
+        screen = self.stack.get_visible_child_name()
+        if screen == "wifi_osk":
+            self.osk.handle_gamepad(action)
+            return
+        if action in ("up", "left") and self._focusables:
+            self._focus_idx = (self._focus_idx - 1) % len(self._focusables)
+            self._apply_focus()
+        elif action in ("down", "right") and self._focusables:
+            self._focus_idx = (self._focus_idx + 1) % len(self._focusables)
+            self._apply_focus()
+        elif action == "a" and self._focusables:
+            w = self._focusables[self._focus_idx]
+            if isinstance(w, Gtk.Button):
+                w.emit("clicked")
+        elif action == "b":
+            if screen == "network":
+                self._show_screen("welcome")
+            elif screen == "disks":
+                self._show_screen("network")
+            elif screen == "confirm":
+                self._show_screen("disks")
+        elif action == "x":
+            if screen == "network":
+                self._refresh_network(scan=True)
+            elif screen == "disks":
+                self._refresh_disks()
+
+    # ---- Network Logic ----------------------------------------------------
+    def _clear_box(self, box: Gtk.Box) -> None:
+        while c := box.get_first_child():
+            box.remove(c)
+
+    def _make_row_button(self, title: str, subtitle: str, on_click) -> Gtk.Button:
+        btn = Gtk.Button()
+        btn.add_css_class("mudos-row")
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        t = Gtk.Label(label=title, xalign=0)
+        t.add_css_class("mudos-row-title")
+        s = Gtk.Label(label=subtitle, xalign=0)
+        s.add_css_class("mudos-row-sub")
+        col.append(t)
+        col.append(s)
+        btn.set_child(col)
+        btn.connect("clicked", lambda *_: on_click())
+        return btn
+
+    def _refresh_network(self, *, scan: bool = False) -> None:
+        self.net_status_lbl.set_text("Checking network & scanning Wi-Fi…")
+        self._clear_box(self.wifi_list_box)
+
+        def worker() -> None:
+            online, desc = check_network()
+            # Auto-connect pre-seeded Wi-Fi once if offline
+            seed_wifi = self.seed.get("wifi") or {}
+            if not online and not self._wifi_auto_tried and seed_wifi.get("ssid"):
+                self._wifi_auto_tried = True
+                ssid = str(seed_wifi["ssid"])
+                psk = str(seed_wifi.get("psk") or "")
+                GLib.idle_add(self.net_status_lbl.set_text, f"Auto-connecting to pre-seeded Wi-Fi “{ssid}”…")
+                cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+                if psk:
+                    cmd += ["password", psk]
+                subprocess.run(cmd, capture_output=True, timeout=25)
+                online, desc = check_network()
+            nets = scan_wifi() if (scan or not online) else []
+
+            def apply() -> bool:
+                self._clear_box(self.wifi_list_box)
+                focus: list[Gtk.Widget] = []
+                if online:
+                    self.net_status_lbl.set_text(f"✓ Connected: {desc}")
+                    self.btn_net_continue.set_visible(True)
+                    focus.append(self.btn_net_continue)
+                else:
+                    self.net_status_lbl.set_text("Connect Ethernet or select a Wi-Fi network below:")
+                    self.btn_net_continue.set_visible(False)
+
+                for net in nets[:12]:
+                    lock = "Secured" if net["secured"] else "Open"
+                    sub = f"{'Connected · ' if net['active'] else ''}{lock} · Signal {net['signal']}%"
+                    row = self._make_row_button(net["ssid"], sub, lambda n=net: self._select_wifi(n))
+                    self.wifi_list_box.append(row)
+                    focus.append(row)
+
+                focus.extend([self.btn_net_scan, self.btn_net_back])
+                if self.stack.get_visible_child_name() == "network":
+                    self._set_focusables(focus, 0)
+                return False
+
+            GLib.idle_add(apply)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _select_wifi(self, net: dict[str, Any]) -> None:
+        if net["active"]:
+            self._show_screen("disks")
+            return
+        self.pending_ssid = net["ssid"]
+        if not net["secured"]:
+            self._connect_wifi_with_password("")
+        else:
+            self.osk.open_for(net["ssid"])
+            self._show_screen("wifi_osk")
+
+    def _connect_wifi_with_password(self, password: str) -> None:
+        ssid = self.pending_ssid
+        self._show_screen("network")
+        self.net_status_lbl.set_text(f"Connecting to “{ssid}”…")
+
+        def worker() -> None:
+            cmd = ["nmcli", "dev", "wifi", "connect", ssid]
+            if password:
+                cmd += ["password", password]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            ok = r.returncode == 0
+            err = (r.stderr or r.stdout or "Connection failed").strip()
+
+            def done() -> bool:
+                if ok:
+                    self._refresh_network(scan=False)
+                else:
+                    self.net_status_lbl.set_text(f"Could not connect to “{ssid}”: {err}")
+                return False
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ---- Disks & Install Execution ----------------------------------------
+    def _refresh_disks(self) -> None:
+        self._clear_box(self.disk_list_box)
+        disks = list_target_disks()
+        focus: list[Gtk.Widget] = []
+        if not disks:
+            lbl = Gtk.Label(label="No eligible internal disk (>= 16 GiB) detected.", xalign=0)
+            lbl.add_css_class("mudos-hero-sub")
+            self.disk_list_box.append(lbl)
+        else:
+            for d in disks:
+                row = self._make_row_button(
+                    f"{d['model']} ({d['size_gb']} GiB)",
+                    f"Device: {d['path']}   ·   Bus: {d['tran']}",
+                    lambda disk=d: self._confirm_disk(disk),
+                )
+                self.disk_list_box.append(row)
+                focus.append(row)
+        focus.extend([self.btn_disk_scan, self.btn_disk_back])
+        self._set_focusables(focus, 0)
+
+    def _confirm_disk(self, disk: dict[str, Any]) -> None:
+        self.selected_disk = disk
+        ed_name, _ = PROFILE_META.get(self.profile, PROFILE_META["pc"])
+        self.confirm_title.set_text(f"Erase {disk['path']} and install Mudos OS?")
+        self.confirm_body.set_text(
+            f"ALL DATA on {disk['model']} ({disk['path']}, {disk['size_gb']} GiB) will be permanently erased "
+            f"and replaced with Mudos OS — {ed_name}."
+        )
+        self._show_screen("confirm")
+
+    def _append_log(self, line: str) -> None:
+        end = self.log_buf.get_end_iter()
+        self.log_buf.insert(end, line + "\n")
+        vadj = self.log_scroll.get_vadjustment()
+        vadj.set_value(vadj.get_upper())
+
+    def _start_installation(self) -> None:
+        if self.installing or not self.selected_disk:
+            return
+        disk = self.selected_disk
+        self.installing = True
+        self.log_buf.set_text("")
+        self.btn_inst_retry.set_visible(False)
+        self.inst_bar.set_fraction(0.02)
+        self.inst_stage.set_text("Starting installation…")
+        self.inst_detail.set_text(f"Target: {disk['path']} ({self.profile})")
+        self._show_screen("installing")
+
+        if self.preview_mode:
+            self._append_log("[preview mode] Skipping destructive disk write.")
+            self.installing = False
+            self._show_screen("done")
+            return
+
+        def worker() -> None:
+            cmd = [
+                sys.executable,
+                str(INSTALLER_BIN),
+                "--target", disk["path"],
+                "--profile", self.profile,
+                "--yes",
+                "--json-progress",
+            ]
+            try:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                assert proc.stdout is not None
+                last_line = ""
+                for raw in proc.stdout:
+                    s = raw.strip()
+                    if not s:
+                        continue
+                    if s.startswith("{") and '"stage"' in s:
+                        try:
+                            ev = json.loads(s)
+                            GLib.idle_add(self._apply_install_event, ev)
+                            continue
+                        except ValueError:
+                            pass
+                    last_line = s
+                    GLib.idle_add(self._append_log, s)
+                rc = proc.wait()
+                GLib.idle_add(self._finish_install, rc == 0, last_line or f"Installer exited with code {rc}")
+            except Exception as err:  # noqa: BLE001
+                GLib.idle_add(self._finish_install, False, str(err))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_install_event(self, ev: dict[str, Any]) -> bool:
+        if st := ev.get("stage"):
+            self.inst_stage.set_text(str(st))
+        if det := ev.get("detail"):
+            self.inst_detail.set_text(str(det))
+        if "progress" in ev:
+            f = max(0.0, min(1.0, float(ev["progress"])))
+            self.inst_bar.set_fraction(f)
+            self.inst_bar.set_text(f"{int(f * 100)}%")
+        return False
+
+    def _finish_install(self, ok: bool, detail: str) -> bool:
+        self.installing = False
+        if ok:
+            self._show_screen("done")
+        else:
+            self.inst_stage.set_text("Installation Failed")
+            self.inst_detail.set_text(detail)
+            self.btn_inst_retry.set_visible(True)
+            self._set_focusables([self.btn_inst_retry], 0)
+        return False
+
+    def _power(self, verb: str) -> None:
+        if self.preview_mode:
+            self.close()
+            return
+        subprocess.run(["systemctl", verb], check=False)
+
+    def do_close_request(self) -> bool:
+        if self._gamepad:
+            self._gamepad.stop()
+        return False
+
+
+class MudosInstallerApp(Adw.Application):
+    def __init__(self, preview: bool = False) -> None:
+        super().__init__(application_id="uk.cleanshirt.MudosInstaller")
+        self.preview = preview
+
+    def do_startup(self) -> None:
+        Adw.Application.do_startup(self)
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        provider = Gtk.CssProvider()
+        provider.load_from_string(INSTALLER_CSS)
+        if display := Gdk.Display.get_default():
+            Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_activate(self) -> None:
+        win = InstallerWindow(self, preview_mode=self.preview)
+        win.present()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    preview = "--preview" in args
+    app = MudosInstallerApp(preview=preview)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

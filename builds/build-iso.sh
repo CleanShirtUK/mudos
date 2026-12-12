@@ -53,8 +53,12 @@ fi
 STAGED="$WORK_DIR/profile"
 BUILD_WORK="$WORK_DIR/work"
 mkdir -p "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants" \
+         "$STAGED/airootfs/etc/systemd/system/graphical.target.wants" \
          "$STAGED/airootfs/etc/mkinitcpio.conf.d" \
          "$STAGED/airootfs/etc/pacman.d" \
+         "$STAGED/airootfs/etc/pam.d" \
+         "$STAGED/airootfs/etc/plymouth" \
+         "$STAGED/airootfs/usr/share/plymouth/themes/mudos" \
          "$STAGED/airootfs/usr/local/bin" \
          "$STAGED/airootfs/usr/lib/mudos" \
          "$STAGED/airootfs/opt/mudos-src" \
@@ -108,8 +112,9 @@ case "$PROFILE" in
         ;;
 esac
 
+# Instant boot into Mudos OS Graphical Installer (avoids rotated UEFI menu on Steam Deck LCD)
 cat > "$STAGED/efiboot/loader/loader.conf" <<'EOF'
-timeout 5
+timeout 0
 default 01-mudos.conf
 EOF
 
@@ -117,25 +122,35 @@ cat > "$STAGED/efiboot/loader/entries/01-mudos.conf" <<EOF
 title   Install Mudos OS (${PROFILE} ${VERSION})
 linux   /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
 initrd  /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G ${EXTRA_CMDLINE}
+options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet splash loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 cat > "$STAGED/syslinux/syslinux.cfg" <<EOF
 DEFAULT mudos
-TIMEOUT 50
+TIMEOUT 10
 PROMPT 0
 
 LABEL mudos
     MENU LABEL Install Mudos OS (${PROFILE} ${VERSION})
     LINUX /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
     INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G ${EXTRA_CMDLINE}
+    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet splash loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
-# Required live-ISO initramfs hooks (so the live kernel can mount the squashfs root)
+# Required live-ISO initramfs hooks (includes kms + plymouth so Mudos splash shows cleanly during boot)
 cat > "$STAGED/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'EOF'
-HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
+HOOKS=(base udev kms plymouth microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
 COMPRESSION="zstd"
+EOF
+
+# Mudos Plymouth theme inside live ISO
+install -Dm644 "$SRC/system/plymouth/mudos/mudos.plymouth" "$STAGED/airootfs/usr/share/plymouth/themes/mudos/mudos.plymouth"
+install -Dm644 "$SRC/system/plymouth/mudos/mudos.script" "$STAGED/airootfs/usr/share/plymouth/themes/mudos/mudos.script"
+install -Dm644 "$SRC/shell/assets/boot-logo.png" "$STAGED/airootfs/usr/share/plymouth/themes/mudos/logo.png"
+cat > "$STAGED/airootfs/etc/plymouth/plymouthd.conf" <<'EOF'
+[Daemon]
+Theme=mudos
+ShowDelay=0
 EOF
 
 # Seed base live root account & CachyOS pacman config inside airootfs so pacstrap works out of the box
@@ -148,17 +163,37 @@ for ml in /etc/pacman.d/cachyos*mirrorlist; do
     [[ -f "$ml" ]] && cp "$ml" "$STAGED/airootfs/etc/pacman.d/"
 done
 
-# Enable NetworkManager in live installer ISO
+# PAM profile for the live graphical installer session on tty1 (Wayland DRM seat0)
+cat > "$STAGED/airootfs/etc/pam.d/mudos-installer" <<'EOF'
+#%PAM-1.0
+auth       sufficient pam_permit.so
+account    sufficient pam_permit.so
+session    required   pam_loginuid.so
+session    optional   pam_systemd.so class=user type=wayland
+session    required   pam_unix.so
+EOF
+
+# Enable NetworkManager + graphical target + guided installer on tty1 (mask getty@tty1 so no Arch TTY appears)
 ln -sf /usr/lib/systemd/system/NetworkManager.service \
     "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
+ln -sf /usr/lib/systemd/system/graphical.target \
+    "$STAGED/airootfs/etc/systemd/system/default.target"
+ln -sf /dev/null "$STAGED/airootfs/etc/systemd/system/getty@tty1.service"
+if [[ "$PROFILE" == "handheld" ]]; then
+    ln -sf /usr/lib/systemd/system/inputplumber.service \
+        "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/inputplumber.service"
+fi
 
-# 5. Live airootfs: installer, seed applier, profile marker, and clean Mudos source bundle
+# 5. Live airootfs: guided graphical installer, backend CLI installer, seed applier, and Mudos source bundle
 printf '%s\n' "$PROFILE" > "$STAGED/airootfs/etc/mudos-iso-profile"
 install -Dm755 "$SRC/builds/common/mudos-live-installer" "$STAGED/airootfs/usr/local/bin/mudos-live-installer"
+install -Dm755 "$SRC/builds/common/mudos-installer-ui" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-ui"
+install -Dm644 "$SRC/builds/common/mudos-installer-gamepad.py" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-gamepad.py"
+install -Dm755 "$SRC/builds/common/mudos-installer-session" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-session"
 install -Dm644 "$SRC/builds/common/mudos-live-installer.service" \
     "$STAGED/airootfs/etc/systemd/system/mudos-live-installer.service"
 ln -sf /etc/systemd/system/mudos-live-installer.service \
-    "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/mudos-live-installer.service"
+    "$STAGED/airootfs/etc/systemd/system/graphical.target.wants/mudos-live-installer.service"
 install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$STAGED/airootfs/usr/lib/mudos/mudos-seed-apply"
 install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" \
     "$STAGED/airootfs/etc/systemd/system/mudos-seed-apply.service"

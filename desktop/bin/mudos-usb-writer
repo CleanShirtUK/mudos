@@ -12,6 +12,7 @@ Safety guarantees:
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import shutil
@@ -67,20 +68,44 @@ def write_iso(iso_path: Path, device: str) -> None:
     if total <= 0:
         raise RuntimeError("ISO file is empty.")
     written = 0
-    chunk_size = 4 * 1024 * 1024
+    since_sync = 0
+    chunk_size = 1 * 1024 * 1024
+    sync_every = 16 * 1024 * 1024
     t0 = time.monotonic()
     last_emit = 0.0
-    with open(iso_path, "rb") as src, open(device, "wb", buffering=0) as dst:
-        while buf := src.read(chunk_size):
-            dst.write(buf)
-            written += len(buf)
-            now = time.monotonic()
-            if now - last_emit >= 0.4 or written >= total:
-                mb_s = (written / (1024 * 1024)) / max(0.1, now - t0)
-                emit("Flashing Mudos OS image…", 0.80 * (written / total),
-                     f"{written / (1024**2):.0f} / {total / (1024**2):.0f} MB ({mb_s:.1f} MB/s)")
-                last_emit = now
-        os.fsync(dst.fileno())
+    try:
+        with open(iso_path, "rb") as src, open(device, "wb", buffering=0) as dst:
+            fd = dst.fileno()
+            while buf := src.read(chunk_size):
+                dst.write(buf)
+                n = len(buf)
+                written += n
+                since_sync += n
+                if since_sync >= sync_every:
+                    os.fdatasync(fd)
+                    since_sync = 0
+                now = time.monotonic()
+                if now - last_emit >= 0.4 or written >= total:
+                    mb_s = (written / (1024 * 1024)) / max(0.1, now - t0)
+                    emit(
+                        "Flashing Mudos OS image…",
+                        0.80 * (written / total),
+                        f"{written / (1024**2):.0f} / {total / (1024**2):.0f} MB ({mb_s:.1f} MB/s)",
+                    )
+                    last_emit = now
+            os.fsync(fd)
+    except OSError as err:
+        at_mb = written / (1024 * 1024)
+        if err.errno in (errno.EIO, errno.ENODEV, errno.ENXIO):
+            raise RuntimeError(
+                f"USB drive disconnected or failed with I/O error at {at_mb:.0f} MB ({err}). "
+                "Try a rear motherboard USB port or a different USB drive."
+            ) from err
+        if err.errno == errno.ENOSPC:
+            raise RuntimeError(
+                f"USB drive is too small for this ISO ({total / (1024**2):.0f} MB required)."
+            ) from err
+        raise
 
 
 def write_seed_partition(device: str, seed_path: Path) -> None:

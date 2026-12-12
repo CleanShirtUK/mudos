@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Live ISO graphical installer session: quits Plymouth cleanly and starts the
+# controller + touch Guided Mudos OS Installer inside Gamescope (with upright
+# orientation on Steam Deck LCD/OLED), falling back to Cage on VMs/non-Vulkan GPUs.
+set -euo pipefail
+
+export WLR_LIBINPUT_NO_DEVICES=1
+export GSK_RENDERER=gl
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+
+UI="/usr/lib/mudos/mudos-installer-ui"
+
+board=$(cat /sys/class/dmi/id/board_name 2>/dev/null || true)
+prod=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
+combined="${board} ${prod}"
+
+# On Steam Deck, ensure InputPlumber claims the HID controller immediately so
+# built-in D-pad / sticks / A/B work in SDL3 (never Lizard Mode).
+if [[ "$combined" == *Jupiter* || "$combined" == *Galileo* ]]; then
+    systemctl start inputplumber.service 2>/dev/null || true
+    sleep 0.5
+fi
+
+# Release Plymouth boot splash cleanly right before taking DRM master
+plymouth quit --retain-splash 2>/dev/null || true
+
+GS_ARGS=(--backend drm --expose-wayland)
+if [[ "$combined" == *Galileo* ]]; then
+    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 90 --touch-gestures)
+elif [[ "$combined" == *Jupiter* ]]; then
+    GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 60 --force-orientation left --touch-gestures)
+else
+    GS_ARGS+=(-W 1280 -H 720 -w 1280 -h 720)
+fi
+
+# Try Gamescope first (native DRM + Steam Deck orientation/touch transform).
+# If Gamescope fails (e.g. software-rendered QEMU VM without hardware Vulkan),
+# fall back automatically to Cage Wayland kiosk compositor.
+if command -v gamescope >/dev/null 2>&1; then
+    if gamescope "${GS_ARGS[@]}" -- "$UI"; then
+        exit 0
+    fi
+fi
+
+if command -v cage >/dev/null 2>&1; then
+    exec cage -s -- "$UI"
+fi
+
+# Last-resort text fallback only if no graphical compositor could start
+exec /usr/local/bin/mudos-live-installer

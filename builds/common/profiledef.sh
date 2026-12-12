@@ -22,4 +22,6 @@ file_permissions=(
     ["/root"]="0:0:750"
     ["/usr/local/bin/mudos-live-installer"]="0:0:755"
     ["/usr/lib/mudos/mudos-seed-apply"]="0:0:755"
+    ["/usr/lib/mudos/mudos-installer-ui"]="0:0:755"
+    ["/usr/lib/mudos/mudos-installer-session"]="0:0:755"
 )
