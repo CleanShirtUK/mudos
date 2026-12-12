@@ -71,7 +71,7 @@ DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; Cachy
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
-BUILD_DEPS=(cmake ninja gcc)
+BUILD_DEPS=(cmake ninja gcc pkgconf)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
     pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg")

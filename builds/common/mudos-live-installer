@@ -235,9 +235,10 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
     (MOUNT_ROOT / "etc/fstab").write_text(fstab, encoding="utf-8")
 
-    # Hostname, locale, timezone, NetworkManager
+    # Hostname, locale, console keymap, timezone, NetworkManager
     (MOUNT_ROOT / "etc/hostname").write_text(hostname + "\n", encoding="utf-8")
     (MOUNT_ROOT / "etc/locale.conf").write_text("LANG=en_US.UTF-8\n", encoding="utf-8")
+    (MOUNT_ROOT / "etc/vconsole.conf").write_text("KEYMAP=us\n", encoding="utf-8")
     locale_gen = MOUNT_ROOT / "etc/locale.gen"
     if locale_gen.is_file():
         txt = locale_gen.read_text(encoding="utf-8").replace("#en_US.UTF-8 UTF-8", "en_US.UTF-8 UTF-8")

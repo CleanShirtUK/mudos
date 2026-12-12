@@ -8,6 +8,7 @@ vulkan-radeon
 lib32-vulkan-radeon
 vulkan-intel
 lib32-vulkan-intel
+vulkan-virtio
 vulkan-mesa-layers
 lib32-vulkan-mesa-layers
 vulkan-icd-loader
