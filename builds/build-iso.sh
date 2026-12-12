@@ -172,7 +172,8 @@ EOF
 # Seed base live root account, hostname, locale, timezone & CachyOS pacman config
 # so systemd-firstboot NEVER hijacks boot before the graphical installer!
 if [[ -f /usr/share/archiso/configs/releng/airootfs/etc/passwd ]]; then
-    cp /usr/share/archiso/configs/releng/airootfs/etc/passwd "$STAGED/airootfs/etc/passwd"
+    sed 's|/usr/bin/zsh|/usr/bin/bash|g' /usr/share/archiso/configs/releng/airootfs/etc/passwd \
+        > "$STAGED/airootfs/etc/passwd"
     cp /usr/share/archiso/configs/releng/airootfs/etc/shadow "$STAGED/airootfs/etc/shadow"
 fi
 printf 'mudos-live\n' > "$STAGED/airootfs/etc/hostname"

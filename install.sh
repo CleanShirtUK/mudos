@@ -238,9 +238,11 @@ if grep -qs '^ENABLE_ENROLL_LIMINE_CONFIG=yes' /etc/default/limine && command -v
 fi
 
 log "enabling the console session"
-systemctl daemon-reload
-udevadm control --reload
-udevadm trigger --subsystem-match=hidraw --action=change || true
+if [[ -d /run/systemd/system ]]; then
+    systemctl daemon-reload
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=hidraw --action=change || true
+fi
 # On PC/BC-250, InputPlumber would hide controllers behind virtual devices; the
 # shell reads them directly with SDL. On Steam Deck (handheld), InputPlumber is
 # required to claim the Deck HID controller and prevent Lizard Mode!

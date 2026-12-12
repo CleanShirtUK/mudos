@@ -200,9 +200,15 @@ def ensure_pacman_ready() -> None:
                 "Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch\n",
                 encoding="utf-8",
             )
-    if not Path("/etc/pacman.d/gnupg/trustdb.gpg").is_file():
-        run(["pacman-key", "--init"])
+    marker = Path("/etc/pacman.d/gnupg/.mudos-populated")
+    if not marker.is_file():
+        if not Path("/etc/pacman.d/gnupg/trustdb.gpg").is_file():
+            run(["pacman-key", "--init"])
         run(["pacman-key", "--populate", "archlinux", "cachyos"])
+        try:
+            marker.write_text("ok\n", encoding="utf-8")
+        except OSError:
+            pass
 
 
 def install_system(disk: str, profile: str, hostname: str) -> None:
@@ -214,7 +220,9 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
 
     pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
-    run(["pacstrap", "-K", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs])
+    # Note: omit -K so pacstrap copies our initialized & populated (archlinux + cachyos)
+    # live keyring into /mnt instead of creating an empty unpopulated keyring!
+    run(["pacstrap", "-C", "/etc/pacman.conf", str(MOUNT_ROOT), *pkgs])
 
     # Preserve CachyOS repos & active mirrors inside the installed target so install.sh can install
     # CachyOS packages (umu-launcher, lsfg-vk, etc.) cleanly inside arch-chroot.
@@ -256,6 +264,13 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         encoding="utf-8",
     )
     run(["arch-chroot", str(MOUNT_ROOT), "limine-install"], check=False)
+    # Ensure UEFI fallback bootloader exists in /boot/EFI/BOOT/BOOTX64.EFI for firmware
+    # that resets or ignores NVRAM entries (common on handhelds and VMs).
+    limine_efi = MOUNT_ROOT / "usr/share/limine/BOOTX64.EFI"
+    fallback_efi = MOUNT_ROOT / "boot/EFI/BOOT/BOOTX64.EFI"
+    if limine_efi.is_file() and not fallback_efi.is_file():
+        fallback_efi.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(limine_efi, fallback_efi)
 
     # Copy bundled Mudos sources into installed system and run unified install.sh --profile <profile>
     emit("Installing Mudos Console & hardware profile…", 0.78, f"install.sh --profile {profile}")
@@ -269,6 +284,34 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     # Copy MUDOS-SEED from installer USB if present
     emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
     copy_seed_if_present()
+
+    # Carry over any Wi-Fi profiles configured during the live installer so first boot stays online
+    live_nm = Path("/etc/NetworkManager/system-connections")
+    target_nm = MOUNT_ROOT / "etc/NetworkManager/system-connections"
+    if live_nm.is_dir():
+        target_nm.mkdir(parents=True, exist_ok=True)
+        for conn in live_nm.glob("*.nmconnection"):
+            dst = target_nm / conn.name
+            shutil.copy2(conn, dst)
+            os.chmod(dst, 0o600)
+
+    # Carry over --dev-ssh authorized_keys into the installed system (only present on dev ISOs)
+    dev_keys = Path("/root/.ssh/authorized_keys")
+    if dev_keys.is_file():
+        for user_home, owner in ((MOUNT_ROOT / "root", "0:0"), (MOUNT_ROOT / "home/mudos", "mudos:mudos")):
+            if user_home.is_dir():
+                ssh_dir = user_home / ".ssh"
+                ssh_dir.mkdir(mode=0o700, exist_ok=True)
+                dst_keys = ssh_dir / "authorized_keys"
+                shutil.copy2(dev_keys, dst_keys)
+                os.chmod(dst_keys, 0o600)
+                if owner != "0:0":
+                    run(["arch-chroot", str(MOUNT_ROOT), "chown", "-R", owner, "/home/mudos/.ssh"], check=False)
+        dev_sshd = Path("/etc/ssh/sshd_config.d/10-mudos-dev.conf")
+        if dev_sshd.is_file():
+            dst_sshd = MOUNT_ROOT / "etc/ssh/sshd_config.d/10-mudos-dev.conf"
+            dst_sshd.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dev_sshd, dst_sshd)
 
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")

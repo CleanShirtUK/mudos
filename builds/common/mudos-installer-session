@@ -26,9 +26,10 @@ fi
 plymouth quit --retain-splash 2>/dev/null || true
 
 GS_ARGS=(--backend drm --expose-wayland --default-touch-mode 4)
+profile=$(cat /etc/mudos-iso-profile 2>/dev/null || true)
 if [[ "$combined" == *Galileo* ]]; then
     GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 90)
-elif [[ "$combined" == *Jupiter* ]]; then
+elif [[ "$combined" == *Jupiter* || "$profile" == "handheld" ]]; then
     GS_ARGS+=(-W 1280 -H 800 -w 1280 -h 800 -r 60)
 else
     GS_ARGS+=(-W 1280 -H 720 -w 1280 -h 720)
