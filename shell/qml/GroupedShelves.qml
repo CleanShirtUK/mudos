@@ -151,7 +151,7 @@ FocusScope {
                     readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
                     width: 240
                     height: 360
-                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    y: (row.height - height) / 2
                     z: isSel ? 2 : 1
 
                     ViewAllCard {

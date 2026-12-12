@@ -96,7 +96,8 @@ FocusScope {
         cacheBuffer: 1200
         delegate: GameCard {
             required property var modelData
-            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+            required property int index
+            y: (row.height - height) / 2
             game: modelData.game
             badge: modelData.badge
             badgeTone: modelData.badgeTone

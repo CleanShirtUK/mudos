@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Mudos
 
 // Liquid Home: unified GameCard design with clean spacing (zero card overlap),
@@ -64,9 +63,9 @@ FocusScope {
         // Generous gap: 240px card + 8px glass margin each side + 1.06 scale leaves >20px crisp gap.
         spacing: 48
         model: feed.items
-        clip: true
-        layer.enabled: !atXBeginning || !atXEnd
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        // Keep LiquidGlass cards out of an offscreen FBO so screen-space refraction
+        // stays aligned and never drops cards on Liquid Home.
+        clip: false
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
         preferredHighlightEnd: width - Theme.margin - 260
@@ -75,7 +74,8 @@ FocusScope {
         cacheBuffer: 1200
         delegate: GameCard {
             required property var modelData
-            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+            required property int index
+            y: (row.height - height) / 2
             game: modelData.game
             badge: modelData.badge
             badgeTone: modelData.badgeTone
@@ -83,6 +83,13 @@ FocusScope {
             progress: job ? job.progress : -2
             selected: ListView.isCurrentItem && row.activeFocus
             caption: false
+            onActivated: {
+                row.currentIndex = index
+                if (modelData.game && modelData.game.id) {
+                    if (modelData.game.installed) tab.shell.launch(modelData.game.id)
+                    else tab.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: tab.shell, gameId: modelData.game.id })
+                }
+            }
         }
         Keys.onPressed: (event) => {
             if (!tab.current) {
@@ -101,13 +108,6 @@ FocusScope {
                 tab.shell.quitGame(); event.accepted = true
             }
         }
-    }
-    EdgeFade {
-        id: rowFade
-        target: row
-        fadeHeight: 0
-        leftFadeWidth: row.atXBeginning ? 0 : 96
-        rightFadeWidth: row.atXEnd ? 0 : 96
     }
 
     Text {

@@ -163,7 +163,7 @@ FocusScope {
                 delegate: StoreCard {
                     required property var modelData
                     required property int index
-                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    y: (row.height - height) / 2
                     game: modelData
                     selected: shelf.activeFocus && ListView.isCurrentItem
                     onActivated: {

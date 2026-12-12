@@ -33,10 +33,9 @@ FocusScope {
         SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 6 }
     }
     LiquidTabs {
-        // Centred, unless the status row (downloads, pads, clock) has grown
-        // into it: then it moves left to keep clear.
-        anchors { top: parent.top; topMargin: 40 }
-        x: Math.max(Theme.margin, Math.min((parent.width - width) / 2, status.x - width - 32))
+        // Left-aligned with the page margin so Home/Library/Available tabs line
+        // up cleanly above the Group by / source chip bar and shelf headers.
+        anchors { top: parent.top; topMargin: 40; left: parent.left; leftMargin: Theme.margin }
         tabs: page.tabs
         current: page.tab
         opacity: Ui.sheetsOpen > 0 ? 0 : 1

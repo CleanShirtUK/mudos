@@ -124,6 +124,7 @@ class StorageManager:
         self.ctx = ctx
         self._watch_task: asyncio.Task | None = None
         self._drives_cache: list[dict[str, Any]] = []
+        self._cache_ts: float = 0.0
         self._last_ids: tuple[tuple[str, bool, str], ...] = ()
         self._ejected_ids: set[str] = set()
 
@@ -152,8 +153,12 @@ class StorageManager:
         return self._cfg()["alwaysAsk"]
 
     # ---- discovery ---------------------------------------------------------
-    def drives(self) -> list[dict[str, Any]]:
+    def drives(self, force: bool = False) -> list[dict[str, Any]]:
         """Enumerate all internal, secondary, removable, and custom storage targets."""
+        import time as _time
+        now = _time.monotonic()
+        if not force and self._drives_cache and (now - self._cache_ts) < 5.0:
+            return self._drives_cache
         cfg = self._cfg()
         default_id = cfg["defaultId"]
         known = dict(cfg["knownDrives"])
@@ -335,24 +340,21 @@ class StorageManager:
             self._save_cfg(cfg)
 
         self._drives_cache = result
+        self._cache_ts = now
         return result
 
     def _games_by_storage(self) -> dict[str, tuple[int, int]]:
-        counts: dict[str, list[int]] = {}
-        for g in self.ctx.db.games():
-            if not g.get("installed"):
-                continue
-            sid = g.get("storage_id") or "internal"
-            c = counts.setdefault(sid, [0, 0])
-            c[0] += 1
-            c[1] += int(g.get("install_size") or 0)
-        return {k: (v[0], v[1]) for k, v in counts.items()}
+        rows = self.ctx.db.conn.execute(
+            "SELECT storage_id, COUNT(*), COALESCE(SUM(install_size), 0) "
+            "FROM games WHERE installed = 1 GROUP BY storage_id"
+        ).fetchall()
+        return {str(r[0] or "internal"): (int(r[1]), int(r[2])) for r in rows}
 
     def drive(self, storage_id: str) -> dict[str, Any] | None:
         return next((d for d in self.drives() if d["id"] == storage_id), None)
 
     def mounted_ids(self) -> set[str]:
-        drives = self._drives_cache or self.drives()
+        drives = self._drives_cache if self._drives_cache else self.drives()
         return {d["id"] for d in drives if d.get("ready") or d.get("mounted")} | {"internal"}
 
     def is_mounted(self, storage_id: str) -> bool:
@@ -363,14 +365,14 @@ class StorageManager:
     def drive_name(self, storage_id: str) -> str:
         if not storage_id or storage_id == "internal":
             return "Internal Storage"
-        for d in self._drives_cache or self.drives():
+        for d in self._drives_cache:
             if d["id"] == storage_id:
                 return d["name"]
         known = self._cfg()["knownDrives"].get(storage_id) or {}
         return str(known.get("name") or "External Drive")
 
     def storage_id_for_path(self, path: str | Path) -> str:
-        """Map an install path on disk to its owning storage_id."""
+        """Map an install path on disk to its owning storage_id (uses cached mounts)."""
         if not path:
             return "internal"
         try:
@@ -379,7 +381,7 @@ class StorageManager:
             resolved = str(path)
         best_id = "internal"
         best_len = 0
-        for d in self._drives_cache or self.drives():
+        for d in self._drives_cache:
             if d["id"] == "internal":
                 continue
             for root in (d.get("gamesRoot"), d.get("mountPoint")):
@@ -458,10 +460,12 @@ class StorageManager:
 
     async def _startup_and_watch(self) -> None:
         try:
+            await asyncio.to_thread(self.drives, True)
             await self._auto_mount_known()
             self._snapshot_and_notify(force=False)
             while True:
-                await asyncio.sleep(5)
+                await asyncio.sleep(10)
+                await asyncio.to_thread(self.drives, True)
                 await self._auto_mount_known()
                 self._snapshot_and_notify(force=False)
         except asyncio.CancelledError:
@@ -474,9 +478,10 @@ class StorageManager:
         if self.ctx.mode != "console":
             return
         known = self._cfg()["knownDrives"]
-        present_ids = {d["id"] for d in self.drives()}
+        drives = self._drives_cache or await asyncio.to_thread(self.drives, True)
+        present_ids = {d["id"] for d in drives}
         self._ejected_ids &= present_ids
-        for d in self.drives():
+        for d in drives:
             if d["id"] in self._ejected_ids:
                 continue
             if d.get("needsMount") and d.get("partName"):
@@ -484,11 +489,12 @@ class StorageManager:
                     try:
                         await self._run_helper(f"storage_mount:{d['partName']}")
                         log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
+                        await asyncio.to_thread(self.drives, True)
                     except Exception as err:  # noqa: BLE001
                         log.debug("auto-mount %s skipped: %s", d["partName"], err)
 
     def _snapshot_and_notify(self, force: bool = False) -> None:
-        drives = self.drives()
+        drives = self.drives(force=force)
         sig = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in drives)
         if force or (self._last_ids and sig != self._last_ids):
             self._last_ids = sig
@@ -522,7 +528,7 @@ class StorageManager:
     # ---- RPC surface -------------------------------------------------------
     def rpc_list(self) -> dict[str, Any]:
         cfg = self._cfg()
-        drives = self.drives()
+        drives = self.drives(force=True)
         default_id = next((d["id"] for d in drives if d.get("default")), "internal")
         return {
             "drives": drives,
