@@ -11,6 +11,7 @@ from __future__ import annotations
 import configparser
 import json
 import os
+import pwd
 import socket
 import subprocess
 import tempfile
@@ -40,6 +41,8 @@ def apply_wifi(wifi: dict) -> None:
     psk = str(wifi.get("psk") or "")
     if not ssid:
         return
+    subprocess.run(["nmcli", "dev", "wifi", "rescan"], check=False, timeout=15)
+    time.sleep(2.0)
     cmd = ["nmcli", "dev", "wifi", "connect", ssid]
     if psk:
         cmd += ["password", psk]
@@ -68,8 +71,12 @@ def apply_appearance(app: dict) -> None:
 
 
 def call_mudosd_apply(seed_copy: Path) -> bool:
-    sock_path = Path("/run/user/1001/mudos.sock")
-    deadline = time.monotonic() + 30.0
+    try:
+        uid = pwd.getpwnam("mudos").pw_uid
+    except KeyError:
+        uid = 1000
+    sock_path = Path(f"/run/user/{uid}/mudos.sock")
+    deadline = time.monotonic() + 45.0
     while time.monotonic() < deadline and not sock_path.exists():
         time.sleep(0.5)
     if not sock_path.exists():
@@ -102,12 +109,13 @@ def main() -> int:
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.chmod(tmp, 0o640)
         subprocess.run(["chown", "root:mudos", str(tmp)], check=False)
-        call_mudosd_apply(tmp)
+        ok = call_mudosd_apply(tmp)
         tmp.unlink(missing_ok=True)
-        APPLIED_STAMP.parent.mkdir(parents=True, exist_ok=True)
-        APPLIED_STAMP.write_text("applied\n", encoding="utf-8")
-        if seed_file == LOCAL_SEED:
-            LOCAL_SEED.unlink(missing_ok=True)
+        if ok:
+            APPLIED_STAMP.parent.mkdir(parents=True, exist_ok=True)
+            APPLIED_STAMP.write_text("applied\n", encoding="utf-8")
+            if seed_file == LOCAL_SEED:
+                LOCAL_SEED.unlink(missing_ok=True)
     finally:
         if mount_dir:
             subprocess.run(["umount", str(mount_dir)], check=False)

@@ -256,9 +256,9 @@ if [[ "$PROFILE" != "handheld" ]] && systemctl list-unit-files inputplumber.serv
 fi
 # Profile-specific hardware setup (PC NVIDIA/Mesa, BC-250 tuning stack, Steam Deck Jupiter/InputPlumber)
 PROFILE_SCRIPT="$SRC/builds/$PROFILE/setup-$PROFILE.sh"
-if [[ -x "$PROFILE_SCRIPT" ]]; then
+if [[ -f "$PROFILE_SCRIPT" ]]; then
     log "applying $PROFILE hardware profile ($PROFILE_SCRIPT)"
-    "$PROFILE_SCRIPT"
+    bash "$PROFILE_SCRIPT"
 fi
 # The companion page (files from a phone) listens on 8090: reachable from the
 # home network only, never the internet.

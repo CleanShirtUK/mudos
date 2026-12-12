@@ -152,6 +152,7 @@ def read_profile_packages(profile: str) -> list[str]:
         "snapper", "limine", "limine-mkinitcpio-hook", "limine-snapper-sync",
         "networkmanager", "bluez", "bluez-utils", "pipewire", "pipewire-alsa", "pipewire-pulse",
         "wireplumber", "sudo", "python", "git", "curl", "plymouth", "openssh", "ufw",
+        "avahi", "nss-mdns",
     ]
     pkg_file = BUNDLED_SRC / "builds" / profile / "packages.x86_64"
     if pkg_file.is_file():
@@ -244,7 +245,7 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         txt = locale_gen.read_text(encoding="utf-8").replace("#en_US.UTF-8 UTF-8", "en_US.UTF-8 UTF-8")
         locale_gen.write_text(txt, encoding="utf-8")
     run(["arch-chroot", str(MOUNT_ROOT), "locale-gen"])
-    run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "sshd"])
+    run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "sshd", "avahi-daemon"])
 
     emit("Setting up Limine bootloader & Snapper…", 0.68, f"Profile: {profile}")
     # Configure Limine + kernel cmdline
@@ -286,14 +287,19 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
     copy_seed_if_present()
 
-    # Carry over any Wi-Fi profiles configured during the live installer so first boot stays online
+    # Carry over any Wi-Fi profiles configured during the live installer so first boot stays online.
+    # Strip interface-name= (e.g. wlan0 -> wlo1 across kernels) so NetworkManager matches any Wi-Fi NIC.
     live_nm = Path("/etc/NetworkManager/system-connections")
     target_nm = MOUNT_ROOT / "etc/NetworkManager/system-connections"
     if live_nm.is_dir():
         target_nm.mkdir(parents=True, exist_ok=True)
         for conn in live_nm.glob("*.nmconnection"):
             dst = target_nm / conn.name
-            shutil.copy2(conn, dst)
+            lines = [
+                ln for ln in conn.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+                if not ln.lstrip().startswith("interface-name=")
+            ]
+            dst.write_text("".join(lines), encoding="utf-8")
             os.chmod(dst, 0o600)
 
     # Carry over --dev-ssh authorized_keys into the installed system (only present on dev ISOs)
