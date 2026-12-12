@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .paths import Paths
     from .perfoverlay import PerfOverlay
     from .rpc import RpcServer
+    from .runners import RunnerManager
     from .seed import SeedService
     from .social import Social
     from .storage import StorageManager
@@ -48,3 +49,4 @@ class Context:
     saves: "CloudSaves" = field(init=False)
     seed: "SeedService" = field(init=False)
     storage: "StorageManager" = field(init=False)
+    runners: "RunnerManager" = field(init=False)

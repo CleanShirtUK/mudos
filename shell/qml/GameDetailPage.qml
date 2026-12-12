@@ -199,6 +199,12 @@ FocusScope {
                   if (err) shell.toast(err, "bad")
                   else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good")
               }) },
+            { label: "Launch options & Proton",
+              value: "Proton, launch args & tuning",
+              action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
+                  shell: shell, gameId: g.id, gameTitle: g.title || "",
+                  provider: g.provider || "", platform: g.platform || ""
+              }) },
             { label: "Change artwork",
               action: () => shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id }) },
             { label: "Look up game info again",

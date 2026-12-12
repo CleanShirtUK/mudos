@@ -171,6 +171,53 @@ class GameDetailDialog(Adw.Dialog):
 
         inner.append(self.tuning_group)
 
+        # Launch Options & Proton (F4 + F3)
+        self.launch_group = Adw.PreferencesGroup(
+            title="Proton &amp; Launch Options",
+            description="Choose a Proton version (for PC games) and custom launch arguments or environment variables for any game.",
+        )
+        self._runner_guard = True
+        self._runner_ids: list[str] = [""]
+        self.proton_row = Adw.ComboRow(
+            title="Proton Version",
+            subtitle="Use global default or pick a specific compatibility tool",
+            model=Gtk.StringList.new(["Global Default"]),
+            visible=self.game.get("provider") not in ("romm", "emulation", "kyty_ps5"),
+        )
+        self.proton_row.connect("notify::selected", self._on_proton_changed)
+        self.launch_group.add(self.proton_row)
+
+        self.launch_args_row = Adw.EntryRow(title="Launch Arguments (flags or %command% wrapper)")
+        save_args_btn = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
+        save_args_btn.add_css_class("suggested-action")
+        save_args_btn.connect("clicked", lambda *_: self._save_launch_opts())
+        self.launch_args_row.add_suffix(save_args_btn)
+        self.launch_group.add(self.launch_args_row)
+
+        self.env_row = Adw.EntryRow(title="Environment Variables (KEY=VALUE, space-separated)")
+        self.launch_group.add(self.env_row)
+
+        # Common Runner Toggles (F3)
+        self._toggles: dict = {}
+        self.wayland_row = Adw.SwitchRow(title="Native Wayland (PROTON_ENABLE_WAYLAND=1)",
+                                         visible=self.proton_row.get_visible())
+        self.hdr_row = Adw.SwitchRow(title="HDR Output (PROTON_ENABLE_HDR=1)",
+                                     visible=self.proton_row.get_visible())
+        self.gamemode_row = Adw.SwitchRow(title="GameMode (gamemoderun)",
+                                          visible=self.proton_row.get_visible())
+        for key, sw in (("wayland", self.wayland_row), ("hdr", self.hdr_row), ("gamemode", self.gamemode_row)):
+            sw.connect("notify::active", lambda r, _p, k=key: self._on_toggle_changed(k, r.get_active()))
+            self.launch_group.add(sw)
+
+        self.recommended_row = Adw.ActionRow(title="Recommended Tuning", subtitle="", visible=False)
+        rec_btn = Gtk.Button(label="Apply Preset", valign=Gtk.Align.CENTER)
+        rec_btn.add_css_class("suggested-action")
+        rec_btn.connect("clicked", lambda *_: self._apply_recommended_tuning())
+        self.recommended_row.add_suffix(rec_btn)
+        self.launch_group.add(self.recommended_row)
+
+        inner.append(self.launch_group)
+
         # Ports / Recomps group (populated asynchronously if any apply)
         self.ports_group = Adw.PreferencesGroup(title="Native Ports & Recompilations", visible=False)
         inner.append(self.ports_group)
@@ -187,6 +234,8 @@ class GameDetailDialog(Adw.Dialog):
         self.daemon.call("perfoverlay.game", {"gameId": self.game_id}, self._on_perf_loaded)
         self.daemon.call("saves.status", {"gameId": self.game_id}, self._on_saves_loaded)
         self.daemon.call("ports.forGame", {"gameId": self.game_id}, self._on_ports_loaded)
+        self.daemon.call("runners.game", {"gameId": self.game_id}, self._on_runner_loaded)
+        self.daemon.call("tuning.forGame", {"gameId": self.game_id}, self._on_tuning_loaded)
 
     def _on_fg_loaded(self, r, err) -> None:
         if err or not r:
@@ -353,3 +402,67 @@ class GameDetailDialog(Adw.Dialog):
     def _refresh_meta(self) -> None:
         self.daemon.call("metadata.refresh", {"gameId": self.game_id},
                          lambda r, err: self.on_toast(err or "Refreshing metadata & artwork…"))
+
+    def _on_runner_loaded(self, r, err) -> None:
+        if err or not r:
+            return
+        self._runner_guard = True
+        installed = r.get("installed") or []
+        eff = r.get("effectiveProton") or {}
+        labels = [f"Global Default ({eff.get('name', 'Auto')})"] + [x["name"] for x in installed]
+        self._runner_ids = [""] + [x["id"] for x in installed]
+        self.proton_row.set_model(Gtk.StringList.new(labels))
+        cur = r.get("proton") or ""
+        idx = self._runner_ids.index(cur) if cur in self._runner_ids else 0
+        self.proton_row.set_selected(idx)
+        self.launch_args_row.set_text(str(r.get("launchArgs") or ""))
+        env_map = r.get("env") or {}
+        self.env_row.set_text(" ".join(f"{k}={v}" for k, v in env_map.items()))
+        self._toggles = dict(r.get("toggles") or {})
+        self.wayland_row.set_active(bool(self._toggles.get("wayland")))
+        self.hdr_row.set_active(bool(self._toggles.get("hdr")))
+        self.gamemode_row.set_active(bool(self._toggles.get("gamemode")))
+        self._runner_guard = False
+
+    def _on_proton_changed(self, row, _pspec) -> None:
+        if self._runner_guard:
+            return
+        idx = row.get_selected()
+        pid = self._runner_ids[idx] if idx < len(self._runner_ids) else ""
+        self.daemon.call("runners.setGame", {"gameId": self.game_id, "proton": pid},
+                         lambda _r, err: self.on_toast(err or (f"Proton set to {pid}" if pid else "Using global default Proton")))
+
+    def _on_toggle_changed(self, key: str, active: bool) -> None:
+        if self._runner_guard:
+            return
+        if active:
+            self._toggles[key] = True
+        else:
+            self._toggles.pop(key, None)
+        self.daemon.call("runners.setGame", {"gameId": self.game_id, "toggles": self._toggles},
+                         lambda _r, err: self.on_toast(err) if err else None)
+
+    def _save_launch_opts(self) -> None:
+        args = self.launch_args_row.get_text().strip()
+        env_raw = self.env_row.get_text().strip()
+        env_map = {}
+        for tok in env_raw.split():
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                if k.strip():
+                    env_map[k.strip()] = v.strip()
+        self.daemon.call("runners.setGame", {"gameId": self.game_id, "launchArgs": args, "env": env_map},
+                         lambda _r, err: self.on_toast(err or "Launch options saved"))
+
+    def _on_tuning_loaded(self, r, err) -> None:
+        if err or not r:
+            return
+        rec = r.get("recommended") or {}
+        if rec.get("label"):
+            self.recommended_row.set_subtitle(rec["label"])
+            self.recommended_row.set_visible(True)
+
+    def _apply_recommended_tuning(self) -> None:
+        self.daemon.call("tuning.applyRecommended", {"gameId": self.game_id},
+                         lambda r, err: (self.on_toast(err or "Recommended tuning applied"),
+                                         self.daemon.call("runners.game", {"gameId": self.game_id}, self._on_runner_loaded)))

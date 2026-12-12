@@ -31,6 +31,7 @@ from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .providers.steam_desktop import DesktopSteamProvider
 from .rpc import RpcServer
+from .runners import RunnerManager
 from .seed import SeedService
 from .storage import StorageManager
 from .streaming import Streaming
@@ -87,6 +88,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.gamepad = GamepadProfiles(ctx)
     ctx.system = System(ctx)
     ctx.storage = StorageManager(ctx)
+    ctx.runners = RunnerManager(ctx)
     ctx.network = NetworkService(ctx)
     ctx.seed = SeedService(ctx)
 
@@ -100,6 +102,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("seed", ctx.seed)
     ctx.rpc.register_object("storage", ctx.storage)
+    ctx.rpc.register_object("runners", ctx.runners)
     ctx.rpc.register_object("network", ctx.network)
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])

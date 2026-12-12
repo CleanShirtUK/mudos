@@ -240,6 +240,34 @@ class SettingsView(Gtk.ScrolledWindow):
         self._drive_rows: list[Gtk.Widget] = []
         self.page.add(self.storage_grp)
 
+        # ---- 8. Proton & Runners (F4) --------------------------------------
+        self.runners_grp = Adw.PreferencesGroup(
+            title="Proton &amp; Compatibility Tools",
+            description="Choose the default Proton version for PC games or download latest GE-Proton / Proton-CachyOS / Proton-XO builds.",
+        )
+        self._runner_settings_guard = True
+        self._runner_settings_ids: list[str] = [""]
+        self.default_proton_row = Adw.ComboRow(
+            title="Global Default Proton",
+            subtitle="Used for Epic, GOG, Xodus, and Steam games unless overridden per game",
+            model=Gtk.StringList.new(["Auto"]),
+        )
+        self.default_proton_row.connect("notify::selected", self._on_default_proton_changed)
+        self.runners_grp.add(self.default_proton_row)
+
+        dl_proton_row = Adw.ActionRow(
+            title="Download Latest Proton Builds",
+            subtitle="Install latest release directly into compatibilitytools.d",
+        )
+        dl_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        for fam, lbl in (("ge-proton", "GE-Proton"), ("proton-cachyos", "CachyOS"), ("proton-xo", "Proton-XO")):
+            b = Gtk.Button(label=lbl)
+            b.connect("clicked", lambda *_, f=fam, n=lbl: self._install_latest_runner(f, n))
+            dl_box.append(b)
+        dl_proton_row.add_suffix(dl_box)
+        self.runners_grp.add(dl_proton_row)
+        self.page.add(self.runners_grp)
+
     def refresh(self) -> None:
         self.daemon.call("steamDesktop.status", {}, self._on_steam_status)
         self.daemon.call("library.providers", {}, self._on_providers)
@@ -249,6 +277,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self.daemon.call("metadata.status", {}, self._on_meta_status)
         self.daemon.call("saves.homeStatus", {}, self._on_hs_status)
         self.daemon.call("storage.list", {}, self._on_storage_list)
+        self.daemon.call("runners.list", {}, self._on_runners_list)
 
     def _mark_dirty(self, field: str) -> None:
         if not self._guard:
@@ -494,3 +523,30 @@ class SettingsView(Gtk.ScrolledWindow):
                                  lambda r, err: (self.on_toast(err or f"Added {path}"), self._on_storage_list(r, err)))
 
         dlg.select_folder(self.parent_win, None, _done)
+
+    def _on_runners_list(self, r, err) -> None:
+        if err or not r:
+            return
+        self._runner_settings_guard = True
+        installed = r.get("installed") or []
+        labels = [x["name"] for x in installed] or ["No Proton builds detected"]
+        self._runner_settings_ids = [x["id"] for x in installed]
+        self.default_proton_row.set_model(Gtk.StringList.new(labels))
+        cur = r.get("defaultProton") or ""
+        idx = self._runner_settings_ids.index(cur) if cur in self._runner_settings_ids else 0
+        self.default_proton_row.set_selected(idx)
+        self._runner_settings_guard = False
+
+    def _on_default_proton_changed(self, row, _pspec) -> None:
+        if self._runner_settings_guard or not self._runner_settings_ids:
+            return
+        idx = row.get_selected()
+        if idx < len(self._runner_settings_ids):
+            rid = self._runner_settings_ids[idx]
+            self.daemon.call("runners.setDefault", {"runnerId": rid},
+                             lambda _r, err: self.on_toast(err or f"Default Proton set to {rid}"))
+
+    def _install_latest_runner(self, family: str, name: str) -> None:
+        self.on_toast(f"Fetching latest {name} release…")
+        self.daemon.call("runners.install", {"tag": "", "family": family},
+                         lambda _r, err: self.on_toast(err or f"Downloading latest {name} (see Downloads)…"))

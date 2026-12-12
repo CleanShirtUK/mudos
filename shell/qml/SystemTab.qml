@@ -13,6 +13,7 @@ FocusScope {
     property bool showTitle: true
     readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
     property var storage: ({})
+    property var runnersInfo: ({ installed: [], defaultProton: "" })
     property var metadata: ({})
     property var streaming: ({})
     property var homeSaves: ({})
@@ -25,6 +26,7 @@ FocusScope {
     }
     function refresh() {
         Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
+        Backend.call("runners.list", {}, (r, e) => { if (!e && r) tab.runnersInfo = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
@@ -115,12 +117,21 @@ FocusScope {
           detail: storage.total ? Format.bytes(storage.free) + " free" : "",
           action: () => tab.open("StoragePage.qml"),
           panel: { title: "Storage",
-                   about: "Games, ROMs and saves all live on the console's own drive.",
+                   about: "Manage internal storage, microSD cards, USB drives, default install location, and move games between drives.",
                    facts: storage.total ? [
                        { label: "Free", value: Format.bytes(storage.free), tone: storage.free < storage.total * 0.05 ? "warn" : "good" },
                        { label: "Used", value: Format.bytes(storage.used) },
                        { label: "Drive size", value: Format.bytes(storage.total) },
                    ] : [] } },
+        { text: "Proton & Runners", icon: "tools",
+          detail: tab.runnersInfo.defaultProton || ((tab.runnersInfo.installed || []).length + " installed"),
+          action: () => tab.open("RunnersPage.qml"),
+          panel: { title: "Proton & Runners",
+                   about: "Manage installed GE-Proton, Proton-CachyOS, and Proton-XO builds, pick the global default, or download new releases from GitHub.",
+                   facts: [
+                       { label: "Default", value: tab.runnersInfo.defaultProton || "Auto", tone: tab.runnersInfo.defaultProton ? "good" : "" },
+                       { label: "Installed builds", value: String((tab.runnersInfo.installed || []).length) },
+                   ] } },
         { text: "Saves", icon: "folder",
           detail: homeSaves.on ? "Home server" : "",
           action: () => tab.open("HomeSavesPage.qml"),
