@@ -132,6 +132,7 @@ class Library:
         self._settled: set[str] = set()     # first refresh pass over (boot splash)
         self.anticheat = anticheat.AntiCheat(ctx.paths.data / "anticheat.json")
         self._again: set[str] = set()   # asked for while refreshing: run once more after
+        self._gen: dict[str, int] = {}  # bumps on install/uninstall to discard stale snapshots
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
 
@@ -202,6 +203,7 @@ class Library:
 
     async def _refresh(self, provider: Provider) -> None:
         error = ""
+        start_gen = self._gen.get(provider.id, 0)
         try:
             await self.push_provider(provider)
             ok, _ = await provider.available()
@@ -220,6 +222,13 @@ class Library:
                 anticheat.annotate(provider.id, entries, await self.anticheat.table())
             else:
                 entries = []  # signed out (no sign-in saved): its games leave the library
+            # If an install or uninstall mutated this provider while catalogue()
+            # was in flight, this snapshot is stale — skip syncing it and let
+            # the queued _again pass write the fresh state instead.
+            if self._gen.get(provider.id, 0) != start_gen or provider.id in self._again:
+                self._again.add(provider.id)
+                log.debug("skipping stale %s catalogue snapshot (mutated during fetch)", provider.id)
+                return
             storage = getattr(self.ctx, "storage", None)
             compat = getattr(self.ctx, "compat", None)
             changed, removed = self.ctx.db.sync_provider(
@@ -507,6 +516,7 @@ class Library:
                     raise
                 log.warning("install of %s returned error after files landed cleanly: %s", game_id, err)
             # Playable now; the refresh after fills in the exact size and path.
+            self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
             self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
                                     storage_id=target_sid or "internal",
                                     install_size=game.get("install_size") or game.get("download_size") or 0)
@@ -529,6 +539,7 @@ class Library:
         async def work(job):
             job.update(stage="Removing", progress=-1, force=True)
             await provider.uninstall(game)
+            self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
             self.ctx.db.update_game(game_id, installed=False)
             self.touch(game_id)
             self.refresh(provider.id)
