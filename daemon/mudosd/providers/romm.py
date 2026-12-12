@@ -633,20 +633,37 @@ def _find_token(data: Any) -> str:
 
 
 def _zip_holds(path: Path, sha1: str) -> bool:
-    """A zipped ROM: RomM's checksum is the ROM's inside it, not the zip's."""
+    """A zipped ROM: RomM's checksum is either a single ROM inside the zip
+    or (for multi-file zips like MAME/FBNeo arcade ROMsets) the concatenated
+    contents of all files inside the zip."""
+    want = sha1.lower()
     try:
         if not zipfile.is_zipfile(path):
             return False
         with zipfile.ZipFile(path) as z:
-            for info in z.infolist():
-                if info.is_dir():
-                    continue
+            infos = [info for info in z.infolist() if not info.is_dir()]
+            concat = hashlib.sha1()
+            for info in infos:
                 h = hashlib.sha1()
                 with z.open(info) as f:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         h.update(chunk)
-                if h.hexdigest().lower() == sha1.lower():
+                        concat.update(chunk)
+                if h.hexdigest().lower() == want:
                     return True
+            if concat.hexdigest().lower() == want:
+                return True
+            # Some RomM versions hash multi-file zips sorted by filename.
+            if len(infos) > 1:
+                sorted_infos = sorted(infos, key=lambda i: i.filename)
+                if [i.filename for i in sorted_infos] != [i.filename for i in infos]:
+                    sconcat = hashlib.sha1()
+                    for info in sorted_infos:
+                        with z.open(info) as f:
+                            for chunk in iter(lambda: f.read(1 << 20), b""):
+                                sconcat.update(chunk)
+                    if sconcat.hexdigest().lower() == want:
+                        return True
     except (OSError, zipfile.BadZipFile):
         return False
     return False

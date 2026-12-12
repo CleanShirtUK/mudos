@@ -538,11 +538,18 @@ class CloudSaves:
         """Where RetroArch keeps this game's saves, and those there are now:
         {slot: file}. The main save is the "autosave" slot (as the player's
         other devices name it); others (a clock) are "autosave.<ext>"."""
-        folder = Path(game["install_path"])
-        roms = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")] if folder.is_dir() else []
-        if not roms:
+        install_path = game.get("install_path") or ""
+        target = Path(install_path) if install_path else Path()
+        if target.is_file():
+            folder, rom = target.parent, target
+        elif target.is_dir():
+            folder = target
+            roms = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")]
+            if not roms:
+                raise ProviderError("Install it first.")
+            rom = max(roms, key=lambda p: p.stat().st_size)
+        else:
             raise ProviderError("Install it first.")
-        rom = max(roms, key=lambda p: p.stat().st_size)
         name = rom.stem
         if zipfile.is_zipfile(rom):      # RetroArch names it after the game inside the zip
             with zipfile.ZipFile(rom) as z:
