@@ -20,6 +20,7 @@ FocusScope {
         loadPerfOverlay()
         loadGamepadMode()
         loadPorts()
+        loadStorage()
         loadAchievements()
         loadSaves()
     }
@@ -79,7 +80,6 @@ FocusScope {
     function loadStorage() {
         Backend.call("storage.list", {}, (r, err) => { if (!err && r) page.storageInfo = r })
     }
-    Component.onCompleted: loadStorage()
     Connections {
         target: Backend
         function onNotification(method, params) {

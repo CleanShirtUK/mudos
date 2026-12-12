@@ -189,7 +189,11 @@ storage-format:*)
     done
     umount -l "$devpath" 2>/dev/null || true
     wipefs -af "$devpath"
-    parted -s "$devpath" mklabel gpt mkpart primary ext4 1MiB 100%
+    if command -v sfdisk >/dev/null 2>&1; then
+        printf 'label: gpt\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk --wipe always "$devpath"
+    else
+        parted -s "$devpath" mklabel gpt mkpart primary ext4 1MiB 100%
+    fi
     udevadm settle --timeout=15 || sleep 2
     if [[ "$dev" =~ ^(mmcblk|nvme) ]]; then
         part="${devpath}p1"
