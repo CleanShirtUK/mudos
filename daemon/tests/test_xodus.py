@@ -1,0 +1,88 @@
+"""Tests for Xodus Xbox PC / Game Pass provider (F1)."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.paths import Paths
+from mudosd.providers.xodus import XodusProvider, _parse_ms_product
+from mudosd.rpc import RpcServer
+from mudosd.runners import RunnerManager
+
+
+class XodusTests(unittest.TestCase):
+    def _make_ctx(self, tmp: Path) -> Context:
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        ctx.runners = RunnerManager(ctx)
+        return ctx
+
+    def test_parse_gdk_vs_legacy_uwp_product(self):
+        gdk_prod = {
+            "ProductId": "9NBLGGH42CFD",
+            "LocalizedProperties": [{
+                "ProductTitle": "Forza Horizon 5",
+                "ShortDescription": "Open world racing",
+                "Images": [{"ImagePurpose": "Poster", "Uri": "//store.example/fh5.jpg"}],
+            }],
+            "DisplaySkuAvailabilities": [{
+                "Sku": {"Properties": {"Packages": [
+                    {"PackageFormat": "MSIXVC", "MaxDownloadSizeInBytes": 120_000_000_000}
+                ]}}
+            }],
+        }
+        entry = _parse_ms_product(gdk_prod, {}, "US")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["key"], "9NBLGGH42CFD")
+        self.assertEqual(entry["art"]["cover"], "https://store.example/fh5.jpg")
+        self.assertEqual(entry["extra"]["designation"], "GDK / MSIXVC")
+        self.assertNotIn("unsupported", entry["extra"])
+
+        uwp_prod = {
+            "ProductId": "9NBLGGH4PBBM",
+            "LocalizedProperties": [{"ProductTitle": "Gears of War 4"}],
+            "DisplaySkuAvailabilities": [{
+                "Sku": {"Properties": {"Packages": [{"PackageFormat": "EAppxBundle"}]}}
+            }],
+        }
+        uwp_entry = _parse_ms_product(uwp_prod, {}, "US")
+        self.assertEqual(uwp_entry["extra"]["designation"], "Legacy UWP")
+        self.assertIn("unsupported", uwp_entry["extra"])
+
+    def test_launch_prefers_proton_xo_and_xgameruntime_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx = self._make_ctx(tmp)
+            xo_dir = ctx.runners.user_compat_dir / "Proton-XO-9.0"
+            xo_dir.mkdir(parents=True)
+            (xo_dir / "proton").write_text("#!/bin/sh\n")
+
+            game_dir = tmp / "game"
+            game_dir.mkdir()
+            (game_dir / "Game.exe").write_bytes(b"MZ")
+
+            prov = XodusProvider(ctx)
+            prov.exe = "/usr/bin/xodus-cli"
+            game = {
+                "id": "xodus:9NTEST",
+                "key": "9NTEST",
+                "title": "Test Xbox Game",
+                "install_path": str(game_dir),
+                "extra": {"productId": "9NTEST", "market": "GB"},
+            }
+            with patch("mudosd.providers.windows.umu_id", return_value="umu-default"):
+                spec = asyncio.run(prov.launch(game))
+            self.assertEqual(spec.argv[:4], ["/usr/bin/xodus-cli", "run", str(game_dir), str(xo_dir)])
+            self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
+            self.assertEqual(spec.env["WINEDLLOVERRIDES"], "xgameruntime=n,b")
+
+
+if __name__ == "__main__":
+    unittest.main()

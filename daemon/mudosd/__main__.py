@@ -31,6 +31,7 @@ from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
 from .providers.steam_desktop import DesktopSteamProvider
+from .providers.xodus import XodusProvider
 from .rpc import RpcServer
 from .runners import RunnerManager
 from .seed import SeedService
@@ -45,8 +46,8 @@ log = logging.getLogger("mudosd")
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
     steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
-    return [steam, EpicProvider(ctx), GogProvider(ctx), FlatpakProvider(ctx), PortsProvider(ctx),
-            RommProvider(ctx), EmulationProvider(ctx)]
+    return [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx), FlatpakProvider(ctx),
+            PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
 
 
 class Session:

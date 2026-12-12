@@ -74,7 +74,11 @@ QtObject {
     readonly property var focus: t.focus
     readonly property var backdrop: t.backdrop
     readonly property var placeholder: t.placeholder
-    function providerColor(id) { return placeholder.colors[id] || placeholder.colors.other }
+    function providerColor(id) {
+        if (id === "xodus") return "#107c10"
+        if (id === "kyty_ps5") return "#00439c"
+        return placeholder.colors[id] || placeholder.colors.other
+    }
 
     // ---- type -------------------------------------------------------------------
     readonly property string font: t.type.font

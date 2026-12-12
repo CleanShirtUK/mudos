@@ -5,8 +5,9 @@ import QtQuick
 // about the look (that is Theme), so themes never need to touch it.
 QtObject {
     function providerName(id) {
-        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", flatpak: "Flatpak", ports: "PC Ports",
-                  emulation: "This console", romm: "RomM", discord: "Discord" })[id] || id
+        return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", xodus: "Xbox / Game Pass",
+                  flatpak: "Flatpak", ports: "PC Ports", emulation: "This console", romm: "RomM",
+                  kyty_ps5: "PS5 (Native)", discord: "Discord" })[id] || id
     }
     // Ways to browse grouped (Menu › Group by), and what each row is called.
     readonly property var groupings: [

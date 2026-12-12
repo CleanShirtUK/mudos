@@ -1,0 +1,450 @@
+"""Xbox PC / Game Pass provider powered by Xodus (xodus-gaming/xodus).
+
+Supports modern GDK / MSIXVC titles natively on Linux using ``xodus-cli``
+(device/user SISU auth, MSIXVC streaming download & decryption),
+``xodus-service`` (``xodus.sock`` IPC for ``xgameruntime.dll``), and
+``Proton-XO`` (or user-selected Proton). Legacy pre-GDK UWP packages are
+clearly labeled as unsupported by upstream Xodus.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import shutil
+import subprocess
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .. import procutil
+from . import windows
+from .base import LaunchSpec, Provider, ProviderError, SignIn
+
+if TYPE_CHECKING:
+    from ..jobs import Job
+
+log = logging.getLogger("mudosd.xodus")
+
+GAMEPASS_PC_SIGL = (
+    "https://catalog.gamepass.com/sigls/v2"
+    "?id=fdd9e2a7-0fee-49f6-ad69-4354098401ff&language=en-us&market={market}"
+)
+DISPLAY_CATALOG = (
+    "https://displaycatalog.mp.microsoft.com/v7.0/products"
+    "?bigIds={ids}&market={market}&languages=en-us&MS-CV=DGU1mcuYo0WMMp+F.1"
+)
+CATALOG_BATCH = 20
+MAX_GAMEPASS_ITEMS = 120
+PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)%")
+
+
+def _http_json(url: str, timeout: float = 15.0) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": "mudos"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.load(resp)
+
+
+class XodusProvider(Provider):
+    id = "xodus"
+    name = "Xbox / Game Pass (Xodus)"
+    kind = "store"
+    needs_account = True
+
+    def __init__(self, ctx) -> None:
+        super().__init__(ctx)
+        self._exe_override: str | None = None
+        self._service_proc: asyncio.subprocess.Process | None = None
+
+    @property
+    def exe(self) -> str:
+        if self._exe_override is not None:
+            return self._exe_override
+        for candidate in (
+            self.ctx.paths.libexec / "bin" / "xodus-cli",
+            self.ctx.paths.home / ".local/bin/xodus-cli",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+        return shutil.which("xodus-cli") or ""
+
+    @exe.setter
+    def exe(self, value: str) -> None:
+        self._exe_override = value
+
+    @property
+    def service_exe(self) -> str:
+        for candidate in (
+            self.ctx.paths.libexec / "bin" / "xodus-service",
+            self.ctx.paths.home / ".local/bin/xodus-service",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+        return shutil.which("xodus-service") or ""
+
+    @property
+    def auth_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "auth.json"
+
+    def _auth(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.auth_file.read_text()) if self.auth_file.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_auth(self, data: dict[str, Any]) -> None:
+        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.auth_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n")
+        tmp.chmod(0o600)
+        tmp.replace(self.auth_file)
+
+    # ---- status ------------------------------------------------------------
+    async def available(self) -> tuple[bool, str]:
+        if not self.exe:
+            return False, "Install xodus-cli (xodus-gaming/xodus) to browse and install Xbox PC / Game Pass GDK titles"
+        return True, ""
+
+    async def account(self) -> dict[str, Any] | None:
+        data = self._auth()
+        if not data or not data.get("signedIn"):
+            return None
+        return {"name": str(data.get("gamertag") or "Xbox Account")}
+
+    def has_credentials(self) -> bool:
+        return bool(self._auth().get("signedIn"))
+
+    # ---- sign in -----------------------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        auth = self._auth()
+        return SignIn(
+            method="form",
+            url="",
+            message=(
+                "Sign in with Microsoft/Xbox via xodus-cli (supports modern GDK / MSIXVC PC & Game Pass titles). "
+                "Enter your Gamertag, store region (e.g. US or GB), and optional comma-separated Store Product IDs."
+            ),
+            fields=[
+                {"id": "gamertag", "label": "Xbox Gamertag (display name)", "kind": "text",
+                 "value": str(auth.get("gamertag") or "")},
+                {"id": "market", "label": "Store Region (e.g. US, GB, DE)", "kind": "text",
+                 "value": str(auth.get("market") or "US")},
+                {"id": "productIds", "label": "Extra owned Product IDs (optional, comma-separated)", "kind": "text",
+                 "value": ",".join(auth.get("productIds") or [])},
+            ],
+        )
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        try:
+            fields = json.loads(captured)
+        except ValueError as err:
+            raise ProviderError("Invalid Xbox sign-in details.") from err
+        gamertag = str(fields.get("gamertag") or "").strip() or "Xbox Player"
+        market = re.sub(r"[^A-Za-z]", "", str(fields.get("market") or "US")).upper()[:2] or "US"
+        raw_ids = str(fields.get("productIds") or "")
+        product_ids = [x.strip().upper() for x in raw_ids.split(",") if x.strip()]
+
+        # Trigger xodus-cli login when available & interactive display exists
+        if self.exe:
+            try:
+                await procutil.run([self.exe, "login"], timeout=180)
+            except procutil.CommandError as err:
+                log.warning("xodus-cli login returned non-zero (continuing with saved config): %s", err)
+
+        self._save_auth({
+            "signedIn": True,
+            "gamertag": gamertag,
+            "market": market,
+            "productIds": product_ids,
+        })
+
+    async def sign_out(self) -> None:
+        if self.exe:
+            try:
+                await procutil.run([self.exe, "logout"], timeout=30)
+            except procutil.CommandError:
+                pass
+        self.auth_file.unlink(missing_ok=True)
+
+    # ---- catalogue ---------------------------------------------------------
+    def _roots(self) -> list[Path]:
+        storage = getattr(self.ctx, "storage", None)
+        return storage.provider_roots(self.id) if storage else [self.ctx.paths.install_root(self.id)]
+
+    def _installed(self) -> dict[str, dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for root in self._roots():
+            if not root.is_dir():
+                continue
+            for marker in root.glob("*/.mudos-xodus.json"):
+                try:
+                    info = json.loads(marker.read_text())
+                    pid = str(info.get("productId") or marker.parent.name).upper()
+                    found[pid] = {
+                        "path": str(marker.parent),
+                        "title": str(info.get("title") or pid),
+                        "exe": str(info.get("exe") or ""),
+                        "size": int(info.get("size") or 0),
+                    }
+                except (OSError, ValueError):
+                    pass
+        return found
+
+    async def catalogue(self) -> list[dict]:
+        auth = self._auth()
+        if not auth.get("signedIn"):
+            return []
+        market = str(auth.get("market") or "US")
+        installed = self._installed()
+        extra_ids = [str(x).upper() for x in (auth.get("productIds") or [])]
+
+        product_ids = list(dict.fromkeys([*installed.keys(), *extra_ids]))
+        try:
+            sigl = await asyncio.to_thread(_http_json, GAMEPASS_PC_SIGL.format(market=urllib.parse.quote(market)), 12.0)
+            if isinstance(sigl, list):
+                for item in sigl:
+                    if isinstance(item, dict) and item.get("id"):
+                        pid = str(item["id"]).upper()
+                        if pid not in product_ids:
+                            product_ids.append(pid)
+                        if len(product_ids) >= MAX_GAMEPASS_ITEMS:
+                            break
+        except Exception as err:  # noqa: BLE001
+            log.info("Game Pass PC catalog fetch failed (%s); showing installed/custom titles only", err)
+
+        entries: list[dict] = []
+        seen: set[str] = set()
+        for i in range(0, len(product_ids), CATALOG_BATCH):
+            batch = product_ids[i:i + CATALOG_BATCH]
+            try:
+                data = await asyncio.to_thread(
+                    _http_json,
+                    DISPLAY_CATALOG.format(
+                        ids=urllib.parse.quote(",".join(batch)),
+                        market=urllib.parse.quote(market),
+                    ),
+                    15.0,
+                )
+            except Exception as err:  # noqa: BLE001
+                log.debug("Microsoft displaycatalog batch failed: %s", err)
+                continue
+            for prod in (data or {}).get("Products") or []:
+                entry = _parse_ms_product(prod, installed, market)
+                if entry and entry["key"] not in seen:
+                    seen.add(entry["key"])
+                    entries.append(entry)
+
+        # Ensure any locally installed Xodus games still appear even offline
+        for pid, inst in installed.items():
+            if pid not in seen:
+                entries.append({
+                    "key": pid,
+                    "title": inst["title"],
+                    "platform": "windows",
+                    "installed": True,
+                    "install_path": inst["path"],
+                    "install_size": inst["size"],
+                    "download_size": inst["size"],
+                    "art": {},
+                    "extra": {
+                        "productId": pid,
+                        "market": market,
+                        "exe": inst.get("exe", ""),
+                        "designation": "GDK / MSIXVC",
+                        "source": "Xbox / Game Pass",
+                    },
+                })
+        return entries
+
+    # ---- lifecycle ---------------------------------------------------------
+    async def install(self, game: dict, job: "Job", install_root=None) -> None:
+        if not self.exe:
+            raise ProviderError("xodus-cli is not installed")
+        extra = game.get("extra") or {}
+        if extra.get("unsupported"):
+            raise ProviderError(extra["unsupported"])
+        pid = str(extra.get("productId") or game["key"])
+        market = str(extra.get("market") or self._auth().get("market") or "US")
+        base = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
+        target = base / pid
+        target.mkdir(parents=True, exist_ok=True)
+        job.update(stage="Streaming & decrypting MSIXVC", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if m := PROGRESS_RE.search(line):
+                pct = min(1.0, float(m.group(1)) / 100.0)
+                job.update(stage="Downloading & decrypting", progress=pct)
+
+        await procutil.stream(
+            [self.exe, "streaming", pid, str(target), "--parallel", "4", "--market", market],
+            on_line,
+        )
+        # Detect primary game executable inside extracted GDK package
+        exe_rel = _find_gdk_exe(target)
+        marker = target / ".mudos-xodus.json"
+        marker.write_text(json.dumps({
+            "productId": pid,
+            "title": game["title"],
+            "market": market,
+            "exe": exe_rel,
+            "size": _dir_bytes(target),
+        }, indent=2) + "\n")
+
+    async def uninstall(self, game: dict) -> None:
+        inst_path = game.get("install_path") or ""
+        if inst_path and Path(inst_path).is_dir():
+            await asyncio.to_thread(shutil.rmtree, inst_path, True)
+
+    async def _ensure_service(self) -> None:
+        if not self.service_exe:
+            return
+        if self._service_proc and self._service_proc.returncode is None:
+            return
+        try:
+            self._service_proc = await asyncio.create_subprocess_exec(
+                self.service_exe,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.sleep(0.5)
+        except OSError as err:
+            log.warning("could not start xodus-service: %s", err)
+
+    async def launch(self, game: dict) -> LaunchSpec:
+        if not self.exe:
+            raise ProviderError("xodus-cli is not installed")
+        install_path = Path(game.get("install_path") or "")
+        if not install_path.is_dir():
+            raise ProviderError(f"{game['title']} is not installed")
+        await self._ensure_service()
+
+        # Prefer Proton-XO when installed, else user's chosen/default Proton
+        proton_path = ""
+        if hasattr(self.ctx, "runners"):
+            opts = self.ctx.runners.game_options(game["id"])
+            if opts.get("proton"):
+                r = self.ctx.runners.find_runner(opts["proton"])
+                if r:
+                    proton_path = r["path"]
+            if not proton_path:
+                xo = next((r for r in self.ctx.runners.discover() if r["source"] == "proton-xo"), None)
+                if xo:
+                    proton_path = xo["path"]
+                elif eff := self.ctx.runners.default_runner():
+                    proton_path = eff["path"]
+        if not proton_path:
+            proton_path = windows.proton_path(self.ctx.paths.home)
+
+        pid = str((game.get("extra") or {}).get("productId") or game["key"])
+        market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
+        exe_rel = str((game.get("extra") or {}).get("exe") or _find_gdk_exe(install_path))
+        prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
+        env = await windows.umu_env("xbox", pid, prefix)
+        env["PROTONPATH"] = proton_path
+        env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
+
+        argv = [self.exe, "run", str(install_path), proton_path, "--market", market]
+        if exe_rel:
+            argv += ["--exe", exe_rel]
+        return LaunchSpec(argv=argv, env=env, cwd=str(install_path))
+
+
+def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: str) -> dict[str, Any] | None:
+    if not isinstance(prod, dict):
+        return None
+    pid = str(prod.get("ProductId") or "").upper()
+    if not pid:
+        return None
+    loc = (prod.get("LocalizedProperties") or [{}])[0] or {}
+    title = str(loc.get("ProductTitle") or "").strip()
+    if not title:
+        return None
+    desc = str(loc.get("ShortDescription") or loc.get("ProductDescription") or "").strip()
+
+    # Check package family / GDK vs legacy UWP
+    skus = prod.get("DisplaySkuAvailabilities") or []
+    pkg_formats: list[str] = []
+    size_bytes = 0
+    for sku_wrap in skus:
+        sku = (sku_wrap or {}).get("Sku") or {}
+        for pkg in (sku.get("Properties") or {}).get("Packages") or []:
+            if fmt := pkg.get("PackageFormat"):
+                pkg_formats.append(str(fmt).upper())
+            sz = int(pkg.get("MaxDownloadSizeInBytes") or 0)
+            if sz > size_bytes:
+                size_bytes = sz
+    has_msixvc = any("MSIXVC" in f or "XVC" in f for f in pkg_formats)
+    legacy_uwp = bool(pkg_formats) and not has_msixvc
+
+    art: dict[str, str] = {}
+    for img in loc.get("Images") or []:
+        purpose = str((img or {}).get("ImagePurpose") or "")
+        uri = str((img or {}).get("Uri") or "")
+        if not uri:
+            continue
+        if uri.startswith("//"):
+            uri = "https:" + uri
+        if purpose in ("Poster", "BoxArt") and "cover" not in art:
+            art["cover"] = uri
+        elif purpose in ("SuperHeroArt", "TitledHeroArt", "BrandedKeyArt") and "hero" not in art:
+            art["hero"] = uri
+            art.setdefault("landscape", uri)
+
+    inst = installed.get(pid)
+    extra: dict[str, Any] = {
+        "productId": pid,
+        "market": market,
+        "description": desc,
+        "source": "Xbox / Game Pass",
+        "designation": "Legacy UWP" if legacy_uwp else "GDK / MSIXVC",
+    }
+    if inst and inst.get("exe"):
+        extra["exe"] = inst["exe"]
+    if legacy_uwp:
+        extra["unsupported"] = "Legacy pre-GDK UWP title — upstream Xodus currently supports modern GDK / MSIXVC packages only."
+
+    return {
+        "key": pid,
+        "title": title,
+        "platform": "windows",
+        "installed": inst is not None,
+        "install_path": inst["path"] if inst else "",
+        "install_size": inst["size"] if inst else 0,
+        "download_size": size_bytes,
+        "art": art,
+        "extra": extra,
+    }
+
+
+def _find_gdk_exe(folder: Path) -> str:
+    cfg = folder / "MicrosoftGame.config"
+    if cfg.is_file():
+        try:
+            text = cfg.read_text(errors="replace")
+            if m := re.search(r'Executable\s+Name="([^"]+\.exe)"', text, re.IGNORECASE):
+                return m.group(1)
+        except OSError:
+            pass
+    for exe in sorted(folder.rglob("*.exe")):
+        low = exe.name.lower()
+        if any(skip in low for skip in ("unins", "crash", "redist", "vc_redist", "directx", "helper")):
+            continue
+        return str(exe.relative_to(folder))
+    return ""
+
+
+def _dir_bytes(path: Path) -> int:
+    total = 0
+    for p in path.rglob("*"):
+        if p.is_file():
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    return total

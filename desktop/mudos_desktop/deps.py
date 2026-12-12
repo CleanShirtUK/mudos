@@ -174,6 +174,15 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         apt="rclone",
         check_bins=("rclone",),
     ),
+    "xodus": SystemPackage(
+        id="xodus",
+        name="Xodus CLI (xodus-gaming/xodus)",
+        description="Xbox PC / Game Pass GDK/MSIXVC downloader & runtime (build from source via cargo or AUR xodus-git)",
+        pacman="xodus-git",
+        dnf="",
+        apt="",
+        check_bins=("xodus-cli",),
+    ),
 }
 
 FEATURES: tuple[FeatureSpec, ...] = (
@@ -199,6 +208,13 @@ FEATURES: tuple[FeatureSpec, ...] = (
         default_enabled=True,
         bundled=("gogdl", "comet", "comet_galaxy"),
         packages=("umu-launcher",),
+    ),
+    FeatureSpec(
+        id="xodus",
+        title="Xbox / Game Pass (Xodus)",
+        subtitle="Modern GDK / MSIXVC Xbox PC &amp; Game Pass games via xodus-cli, xgameruntime, and Proton-XO",
+        default_enabled=False,
+        packages=("xodus", "umu-launcher"),
     ),
     FeatureSpec(
         id="emulation",
