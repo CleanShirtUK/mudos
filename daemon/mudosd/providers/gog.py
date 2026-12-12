@@ -244,12 +244,32 @@ class GogProvider(Provider):
         await asyncio.gather(*(one(g) for g in todo))
         return covers
 
+    def _clean_partial(self, target: Path, gid: str) -> None:
+        """Remove an incomplete install directory left by an interrupted gogdl run.
+
+        gogdl 1.4.1 can spin at 100% CPU forever when resuming over a truncated
+        partial file (old_file_handle.read() returns b"" at EOF without breaking).
+        Any directory containing this game's icon/partial marker without a
+        completed ``goggame-<gid>.info`` is safe to wipe before starting fresh.
+        """
+        if not target.is_dir():
+            return
+        for entry in list(target.iterdir()):
+            if not entry.is_dir():
+                continue
+            if (entry / f"goggame-{gid}.info").exists() or (entry / "game" / f"goggame-{gid}.info").exists():
+                continue
+            if (entry / f"goggame-{gid}.ico").exists() or (entry / f".mudos-partial-{gid}").exists():
+                log.warning("removing incomplete GOG directory before retry: %s", entry)
+                shutil.rmtree(entry, ignore_errors=True)
+
     # ---- lifecycle ---------------------------------------------------------
     async def install(self, game: dict, job: "Job", install_root=None) -> None:
         gid = game["extra"]["gogId"]
         platform = game["extra"].get("platform", "windows")
         target = install_root or self.root
         target.mkdir(parents=True, exist_ok=True)
+        self._clean_partial(target, gid)
         before = set(target.iterdir())
         job.update(stage="Preparing", progress=-1, force=True)
 
@@ -257,9 +277,18 @@ class GogProvider(Provider):
             if fields := windows.parse_progress(line):
                 job.update(**fields)
 
-        await procutil.stream(self._cli("download", gid, "--platform", platform, "--path",
-                                        str(target), "--skip-dlcs", "--lang", "en-US"),
-                              on_line)
+        try:
+            await procutil.stream(self._cli("download", gid, "--platform", platform, "--path",
+                                            str(target), "--skip-dlcs", "--lang", "en-US"),
+                                  on_line)
+        except BaseException:
+            # Clean up any newly created incomplete directory so the next retry
+            # never hits gogdl's truncated-file resume infinite loop.
+            for p in list(target.iterdir()):
+                if p not in before and p.is_dir():
+                    if not (p / f"goggame-{gid}.info").exists() and not (p / "game" / f"goggame-{gid}.info").exists():
+                        shutil.rmtree(p, ignore_errors=True)
+            raise
         # Remember the platform we installed for, next to the game.
         path = self._installed().get(gid, {}).get("path")
         if not path:
