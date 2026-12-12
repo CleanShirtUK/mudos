@@ -132,13 +132,40 @@ class Launcher:
         if not self.current:
             return None
         return {k: self.current.get(k)
-                for k in ("gameId", "unit", "state", "frozen", "started", "pointer", "quiet")}
+                for k in ("gameId", "unit", "state", "frozen", "started", "pointer", "quiet", "stage", "detail", "gamepadProfile")}
 
     def _push(self) -> None:
         self.ctx.rpc.notify("game.state", self.state())
 
+    def begin_starting(self, game: dict, stage: str = "Starting…", detail: str = "") -> None:
+        """Announce that a game is preparing to start so the shell immediately
+        shows verbose progress (saves, prefixes, shaders) before exec."""
+        if self.current and self.current.get("gameId") != game["id"]:
+            raise RpcError(f"{self.current['gameId']} is already running", code=409)
+        self.current = {
+            "gameId": game["id"], "unit": unit_name(game["id"]), "started": time.time(),
+            "state": "starting", "frozen": False, "title": game.get("title", ""),
+            "pointer": False, "stage": stage, "detail": detail,
+            "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS,
+        }
+        self._push()
+
+    def set_stage(self, stage: str, detail: str = "") -> None:
+        if not self.current:
+            return
+        if self.current.get("stage") == stage and self.current.get("detail") == detail:
+            return
+        self.current["stage"] = stage
+        self.current["detail"] = detail
+        self._push()
+
+    def abort_starting(self, game_id: str) -> None:
+        if self.current and self.current.get("gameId") == game_id and self.current.get("state") == "starting":
+            self.current = None
+            self._push()
+
     async def launch(self, game: dict, spec: "LaunchSpec") -> dict:
-        if self.current:
+        if self.current and not (self.current.get("gameId") == game["id"] and self.current.get("state") == "starting"):
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
         if not self.session_env.get("DISPLAY"):
             raise RpcError("the console display is not ready")
@@ -163,9 +190,13 @@ class Launcher:
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
+        gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
+                        "gamepadProfile": gp_profile,
+                        "stage": f"Launching {game['title']}…",
+                        "detail": "Waiting for game window",
                         # Window titles the console answers or that only report
                         # progress (see QUIET_WINDOWS): kept out of sight.
                         "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS}
@@ -174,9 +205,25 @@ class Launcher:
         asyncio.create_task(self._discover_units())
         asyncio.create_task(self._watch_links(game["id"]))
         asyncio.create_task(self._pass_setup_dialogs(game["id"]))
+        asyncio.create_task(self._watch_launch_progress(game["id"]))
         if spec.fatal_log:
             asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))
         return self.state()  # type: ignore[return-value]
+
+    async def _watch_launch_progress(self, game_id: str) -> None:
+        """Inspect active child/helper processes during the first 120s of a
+        launch and surface human-readable status (shader compilation, Proton
+        setup, redistributables) on the start screen."""
+        deadline = time.monotonic() + 120
+        uid = str(os.getuid())
+        while (self.current and self.current.get("gameId") == game_id
+               and self.current.get("state") == "running" and time.monotonic() < deadline):
+            await asyncio.sleep(1.5)
+            if not self.current or self.current.get("gameId") != game_id or self.current.get("state") != "running":
+                return
+            stage, detail = await asyncio.to_thread(_detect_launch_activity, uid, self.current.get("title", ""))
+            if stage:
+                self.set_stage(stage, detail)
 
     async def _pass_setup_dialogs(self, game_id: str) -> None:
         """Answer SETUP_WINDOWS for the player, in a
@@ -306,6 +353,11 @@ class Launcher:
             await asyncio.sleep(1)
         current = self.current
         if current and current["gameId"] == game_id:
+            if current.get("state") != "stopping":
+                current["state"] = "stopping"
+                current["stage"] = "Closing…"
+                current["detail"] = "Returning to Mudos"
+                self._push()
             # The main process is gone; make sure stragglers (wineserver,
             # launcher helpers) go with it before the player is back home.
             for unit in {current["unit"] + ".scope", *current.get("extraUnits", [])}:
@@ -313,7 +365,7 @@ class Launcher:
             ended = time.time()
             self._write_game_file(None, {})
             retry, self._relaunch = self._relaunch, None
-            if retry and ended - current["started"] < RETRY_SECONDS and current["state"] != "stopping":
+            if retry and ended - current["started"] < RETRY_SECONDS and not current.get("userQuit"):
                 game, spec = retry
                 log.info("%s ended after %.0f s while what it needs was starting: starting it again",
                          game_id, ended - current["started"])
@@ -322,7 +374,7 @@ class Launcher:
                 return
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
-            elif ended - current["started"] < FAILED_START_SECONDS and current["state"] != "stopping":
+            elif ended - current["started"] < FAILED_START_SECONDS and not current.get("userQuit"):
                 # Gone straight away (an error, or a launcher that "finished"
                 # without starting anything): tell the player rather than
                 # silently dropping back home, and do not count it as play.
@@ -339,6 +391,8 @@ class Launcher:
                         asyncio.get_running_loop().create_task(self.ctx.saves.after(game_id))
             self.current = None
             self.ctx.framegen.game_ended()
+            if hasattr(self.ctx, "perfoverlay"):
+                self.ctx.perfoverlay.game_ended()
             self._proc = None
             self._push()
             if not game_id.startswith("system:"):
@@ -389,7 +443,10 @@ class Launcher:
     async def quit(self) -> None:
         if not self.current:
             return
+        self.current["userQuit"] = True
         self.current["state"] = "stopping"
+        self.current["stage"] = "Closing…"
+        self.current["detail"] = "Stopping game"
         self._push()
         units = self._units()
         if self.current["frozen"]:
@@ -406,6 +463,42 @@ class Launcher:
         if any(results):
             self.current["frozen"] = frozen
             self._push()
+            if not frozen and hasattr(self.ctx, "perfoverlay"):
+                asyncio.create_task(self.ctx.perfoverlay.on_game_thawed())
+
+
+def _detect_launch_activity(uid: str, title: str) -> tuple[str, str]:
+    """Scan /proc for this user's active pre-launch helpers (shader compilation,
+    Proton/Wine setup, Steam runtime) to surface on the launch splash."""
+    cmds = []
+    try:
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            try:
+                if str(os.stat(entry.path).st_uid) != uid:
+                    continue
+                raw = Path(entry.path, "cmdline").read_bytes()
+                if raw:
+                    cmds.append(raw.replace(b"\x00", b" ").decode(errors="replace").lower())
+            except OSError:
+                continue
+    except OSError:
+        return "", ""
+    joined = "\n".join(cmds)
+    if "fossilize_replay" in joined or "shader" in joined and "steam" in joined:
+        return "Compiling Vulkan shaders…", "Steam is processing shaders — first launch may take a minute"
+    if "protonfixes" in joined:
+        return "Applying compatibility fixes…", "Preparing Proton configuration for " + (title or "this game")
+    if "msiexec" in joined or "vc_redist" in joined or "vcredist" in joined or "dxsetup" in joined:
+        return "Installing game prerequisites…", "First-run DirectX / runtime components"
+    if "wineboot" in joined:
+        return "Preparing Windows compatibility layer…", "Setting up Wine / Proton prefix"
+    if "pressure-vessel" in joined or "srt-bwrap" in joined:
+        return "Starting Steam Linux Runtime…", "Initializing container and graphics layers"
+    if "rpcs3 --installfw" in joined:
+        return "Installing PS3 system software…", "First-run firmware installation"
+    return "", ""
 
 
 async def _set_manager_env(env: dict[str, str]) -> None:

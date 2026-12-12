@@ -122,10 +122,13 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     // A preview shell (MUDOS_READONLY, beside the console's own) only looks:
     // nothing it does may change the console.
     static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
-    static const QStringList looks{"framegen.status", "framegen.game", "streaming.status", "system.storage",
-                                   "system.info", "system.onboarding", "metadata.status", "metadata.artOptions",
-                                   "companion.status", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
-                                   "social.overview", "social.watch", "social.open", "social.close",
+    static const QStringList looks{"framegen.status", "framegen.game", "perfoverlay.status", "perfoverlay.game",
+                                   "streaming.status", "system.storage", "system.info", "system.onboarding",
+                                   "system.audioStatus", "system.wifiStatus", "system.bluetoothStatus",
+                                   "gamepad.profiles", "gamepad.game",
+                                   "metadata.status", "metadata.artOptions",
+                                   "companion.status", "companion.controllerPairLink", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
+                                   "social.overview", "social.watch", "social.open", "social.close", "social.history",
                                    "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status", "saves.homeStatus"};
     if (readOnly && !looks.contains(method)) {
         if (callback.isCallable())

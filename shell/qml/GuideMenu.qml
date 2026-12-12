@@ -2,22 +2,70 @@ import QtQuick
 import Mudos
 
 // The in-game menu, drawn by gamescope over the (frozen) game, in the theme's
-// layout (Theme.part("Guide")).
+// layout (Theme.part("Guide")), plus compact in-overlay sub-panels (Friends,
+// Quick Settings) so the player never leaves the overlay to reach full Home.
 FocusScope {
     id: root
     property var shell
     property var game: ({})
+    // "" | "friends" | "quickSettings"
+    property string subPanel: ""
+
+    function reset() {
+        subPanel = ""
+        if (loader.item) Qt.callLater(() => loader.item.forceActiveFocus())
+    }
+    function openSubPanel(name) {
+        subPanel = name
+        if (name === "friends") Qt.callLater(() => { if (friendsLoader.item) { friendsLoader.item.reset(); friendsLoader.item.forceActiveFocus() } })
+        else if (name === "quickSettings") Qt.callLater(() => { if (quickLoader.item) { quickLoader.item.reset(); quickLoader.item.forceActiveFocus() } })
+    }
+    function closeSubPanel() {
+        subPanel = ""
+        if (loader.item) Qt.callLater(() => loader.item.forceActiveFocus())
+    }
 
     Loader {
         id: loader
         anchors.fill: parent
-        focus: true
+        visible: root.subPanel === ""
+        focus: root.subPanel === ""
         source: Theme.part("Guide")
         onLoaded: {
             item.shell = Qt.binding(() => root.shell)
             item.game = Qt.binding(() => root.game || ({}))
             item.focus = true
-            if (root.activeFocus) item.forceActiveFocus()
+            if (root.activeFocus && root.subPanel === "") item.forceActiveFocus()
+        }
+    }
+
+    Loader {
+        id: friendsLoader
+        anchors.fill: parent
+        active: root.subPanel === "friends"
+        visible: active
+        focus: active
+        sourceComponent: Component {
+            FriendsOverlay {
+                shell: root.shell
+                onClosed: root.closeSubPanel()
+            }
+        }
+        onLoaded: { item.reset(); item.forceActiveFocus() }
+    }
+
+    Loader {
+        id: quickLoader
+        anchors.fill: parent
+        active: root.subPanel === "quickSettings"
+        visible: active
+        focus: active
+        source: Qt.resolvedUrl("QuickSettingsOverlay.qml")
+        onLoaded: {
+            item.shell = Qt.binding(() => root.shell)
+            item.closed.connect(root.closeSubPanel)
+            if (item.reset) item.reset()
+            item.forceActiveFocus()
         }
     }
 }

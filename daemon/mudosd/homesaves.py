@@ -138,11 +138,14 @@ class HomeSaves:
             self._write_config(host, port, user, folder)
             settings = {"on": True, "host": host, "port": port, "user": user, "folder": folder, "hostKey": fingerprint}
             (self.dir / "settings.json").write_text(json.dumps(settings))
+        asyncio.create_task(self._refresh_manifest())
+        return self.status()
+
+    async def _refresh_manifest(self) -> None:
         try:
             await self.ludusavi("manifest", "update", timeout=300)
         except procutil.CommandError as err:
             log.warning("ludusavi manifest: %s", err)
-        return self.status()
 
     def _remote_folder(self, folder: str) -> str:
         return folder if folder.startswith("/") else "$HOME/" + folder

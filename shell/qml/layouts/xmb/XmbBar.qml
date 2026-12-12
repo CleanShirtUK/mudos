@@ -2,56 +2,60 @@ import QtQuick
 import QtQuick.Effects
 import Mudos
 
-// A cross of icons and lists: categories run across, the chosen category's
-// entries run down through it. The selected entry sits just under the icon
-// row and the ones before it above, so the row always marks where you are.
-// A folder opens in place; B (or left) closes it.
-//
-// categories: [{ name, icon, model, empty? }]: model is an array of entries
-// or a GameFilter (its games become entries). An entry:
-//   { title, subtitle?, icon?, game?, folder?: { name, icon, make() }, ... }
-// folder.make() returns the folder's model; the bar destroys a made QObject
-// when the folder closes.
+// Faithful PS3-style XMB (Cross Media Bar):
+// Categories run horizontally across `rowY`, the active category's entries run
+// vertically along `anchorX` with the selected item cleanly below the category
+// label, previous items cleanly above the icon bar (never overlapping), and
+// subsequent items cascading below without colliding with the footer hints.
 FocusScope {
     id: bar
     property var categories: []
     property int cat: 0
-    property var levels: []                 // open folders: [{ name, icon, model }]
+    property var levels: []                 // open folders: [{ name, icon, model, back, made }]
     readonly property var level: levels.length ? levels[levels.length - 1] : null
     readonly property var current: list.currentItem ? list.currentItem.entry : null
-    readonly property real rowY: 300        // centre of the icon row
-    readonly property real anchorX: 520     // centre of the chosen column
-    readonly property real selectedTop: 440 // top of the selected entry
+    readonly property real rowY: 280        // vertical center of horizontal category bar
+    readonly property real anchorX: 520     // horizontal center of active column
+    readonly property real selectedTop: 430 // top of the active vertical item (below category label)
+    property string runningId: ""
     signal activated(var entry)
     signal options(var entry)
     signal leave()                          // B with no folder open
 
-    // Where each category was left, so coming back finds the same entry.
     property var marks: ({})
+
+    function snapSelection() {
+        if (list.count > 0 && list.currentIndex >= 0)
+            list.positionViewAtIndex(list.currentIndex, ListView.SnapPosition)
+    }
+
     function choose(i) {
         if (i < 0 || i >= categories.length || i === cat) return
         const m = Object.assign({}, marks); m[cat] = list.currentIndex; marks = m
         closeAll()
         cat = i
         list.currentIndex = Math.min(marks[i] || 0, Math.max(0, list.count - 1))
-        list.positionViewAtIndex(list.currentIndex, ListView.Beginning)
+        Qt.callLater(snapSelection)
     }
     function openFolder(f) {
         const model = f.make ? f.make() : f.model
         levels = levels.concat([{ name: f.name, icon: f.icon || "folder", model: model, made: !!f.make,
                                   back: list.currentIndex }])
         list.currentIndex = 0
+        Qt.callLater(snapSelection)
     }
     function closeFolder() {
         if (!levels.length) return
         const top = levels[levels.length - 1]
         levels = levels.slice(0, -1)
-        list.currentIndex = top.back
-        list.positionViewAtIndex(top.back, ListView.Beginning)
+        list.currentIndex = Math.min(top.back, Math.max(0, list.count - 1))
+        Qt.callLater(snapSelection)
         if (top.made && top.model && top.model.destroy) Qt.callLater(() => top.model.destroy())
     }
     function closeAll() { while (levels.length) closeFolder() }
     function titleOf(e) { return e ? (e.title || (e.game ? e.game.title : "")) : "" }
+
+    Component.onCompleted: Qt.callLater(snapSelection)
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Left) { if (level) closeFolder(); else choose(cat - 1); event.accepted = true }
@@ -63,11 +67,13 @@ FocusScope {
         else if (Buttons.is(event, Buttons.b)) { if (level) closeFolder(); else leave(); event.accepted = true }
     }
 
-    // ---- the icon row -------------------------------------------------------
+    // ---- horizontal category bar (strictly aligned at rowY) -----------------
     Item {
         id: icons
         anchors.fill: parent
+        z: 5
         opacity: bar.level ? 0 : 1
+        visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
         Repeater {
             model: bar.categories
@@ -76,12 +82,12 @@ FocusScope {
                 required property var modelData
                 required property int index
                 readonly property bool chosen: index === bar.cat
-                property real size: chosen ? 128 : 92
+                property real size: chosen ? 112 : 84
                 width: size; height: size
-                x: bar.anchorX + (index - bar.cat) * 220 - width / 2
-                    + (index < bar.cat ? -60 : 0)           // room for the chosen column's name
+                // Symmetric horizontal spacing around anchorX like authentic XMB
+                x: bar.anchorX + (index - bar.cat) * 196 - width / 2
                 y: bar.rowY - height / 2
-                opacity: chosen ? 1 : 0.55
+                opacity: chosen ? 1.0 : Math.max(0.28, 0.62 - Math.abs(index - bar.cat) * 0.1)
                 Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
                 Behavior on size { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Theme.normal } }
@@ -89,64 +95,99 @@ FocusScope {
                     id: catIcon
                     anchors.fill: parent
                     source: "qrc:/qt/qml/Mudos/icons/" + catItem.modelData.icon + ".svg"
-                    sourceSize: Qt.size(256, 256)
+                    sourceSize: Qt.size(224, 224)
                     smooth: true
                     layer.enabled: catItem.chosen
-                    layer.effect: MultiEffect { shadowEnabled: true; shadowColor: "white"; shadowBlur: 0.8
-                                                shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.7 }
+                    layer.effect: MultiEffect { shadowEnabled: true; shadowColor: "white"; shadowBlur: 0.75
+                                                shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.65 }
                 }
                 Text {
                     visible: catItem.chosen
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 14 }
+                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.bottom; topMargin: 12 }
                     text: catItem.modelData.name
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
+                    font.weight: Font.Medium
                     style: Text.Raised; styleColor: Theme.emboss
                 }
             }
         }
     }
-    // An open folder stands where the row was.
-    Row {
-        visible: opacity > 0
+
+    // ---- PS3-style breadcrumb header when inside a folder -------------------
+    Item {
+        z: 5
+        anchors.fill: parent
+        visible: opacity > 0.01
         opacity: bar.level ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
-        x: bar.anchorX - 64
-        y: bar.rowY - 64
-        spacing: 28
+
+        // Dimmed parent category icon to the left
         Image {
-            width: 128; height: 128
-            source: bar.level ? "qrc:/qt/qml/Mudos/icons/" + bar.level.icon + ".svg" : ""
-            sourceSize: Qt.size(256, 256)
+            x: bar.anchorX - 244
+            y: bar.rowY - 40
+            width: 80; height: 80
+            opacity: 0.45
+            source: bar.categories[bar.cat] ? "qrc:/qt/qml/Mudos/icons/" + bar.categories[bar.cat].icon + ".svg" : ""
+            sourceSize: Qt.size(160, 160)
         }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: bar.level ? bar.level.name : ""
-            color: Theme.text
+            x: bar.anchorX - 140
+            y: bar.rowY - 22
+            text: "‹"
+            color: Theme.textDim
+            opacity: 0.6
             font.family: Theme.font
-            font.pixelSize: Theme.textTitle
-            font.weight: Font.Light
-            style: Text.Raised; styleColor: Theme.emboss
+            font.pixelSize: 38
+        }
+        Row {
+            x: bar.anchorX - 56
+            y: bar.rowY - 56
+            spacing: 24
+            Image {
+                width: 112; height: 112
+                source: bar.level ? "qrc:/qt/qml/Mudos/icons/" + bar.level.icon + ".svg" : ""
+                sourceSize: Qt.size(224, 224)
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: bar.level ? bar.level.name : ""
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textTitle
+                font.weight: Font.Light
+                style: Text.Raised; styleColor: Theme.emboss
+            }
         }
     }
 
-    // ---- the chosen column ---------------------------------------------------
+    // ---- vertical column of items (clipped cleanly above HintBar) -----------
     ListView {
         id: list
         focus: true
+        z: 2
         x: bar.anchorX - 104
+        y: 0
         width: parent.width - x - Theme.margin
-        height: parent.height
+        height: parent.height - 96
+        clip: true
         model: bar.level ? bar.level.model : (bar.categories[bar.cat] ? bar.categories[bar.cat].model : [])
         interactive: false
         keyNavigationEnabled: true
+        snapMode: ListView.SnapToItem
         highlightRangeMode: ListView.StrictlyEnforceRange
         preferredHighlightBegin: bar.selectedTop
-        preferredHighlightEnd: bar.selectedTop + 130
+        preferredHighlightEnd: bar.selectedTop + 120
         highlightMoveDuration: Theme.normal
-        cacheBuffer: 800
-        onModelChanged: if (currentIndex >= count) currentIndex = Math.max(0, count - 1)
+        cacheBuffer: 600
+        layer.enabled: true
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
+        onModelChanged: {
+            if (currentIndex >= count) currentIndex = Math.max(0, count - 1)
+            Qt.callLater(bar.snapSelection)
+        }
+        onCountChanged: if (count > 0 && currentIndex < 0) { currentIndex = 0; Qt.callLater(bar.snapSelection) }
 
         delegate: Item {
             id: entryItem
@@ -156,44 +197,54 @@ FocusScope {
             readonly property bool chosen: ListView.isCurrentItem
             readonly property int offset: index - list.currentIndex
             width: list.width
-            height: 130
-            // Before the selection: above the icon row. After it: clear of the
-            // selection's larger size.
+            height: 120
+            // Previous items lift cleanly ABOVE the horizontal category row (rowY=280, top=224).
+            // Next items sit cleanly BELOW the selected row with breathing room.
             transform: Translate {
-                y: entryItem.offset < 0 ? -190 : entryItem.offset > 0 ? 40 : 0
+                y: entryItem.offset < 0 ? -248 : entryItem.offset > 0 ? 28 : 0
                 Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
             }
-            opacity: chosen ? 1 : offset < 0 ? Math.max(0, 0.7 - (-offset - 1) * 0.25) : Math.max(0, 0.85 - offset * 0.08)
+            // Only show at most 1-2 items above the bar (fading out cleanly before top edge)
+            // and cascade items below without clutter.
+            opacity: chosen ? 1.0
+                   : offset === -1 ? 0.58
+                   : offset < -1 ? 0.0
+                   : Math.max(0.0, 0.78 - (offset - 1) * 0.14)
+            visible: opacity > 0.01
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
 
             Item {
                 id: tile
                 x: 0
                 anchors.verticalCenter: parent.verticalCenter
-                width: 208; height: 117
-                scale: entryItem.chosen ? 1.2 : 0.9
-                transformOrigin: Item.Left
+                width: 208; height: 112
+                scale: entryItem.chosen ? 1.12 : 0.84
+                transformOrigin: Item.Center
                 Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
-                GameArt {
+                Rounded {
                     visible: !!entryItem.entry.game
                     anchors.fill: parent
-                    kind: "hero"
-                    art: entryItem.entry.game ? entryItem.entry.game.art : ({})
-                    title: ""
-                    provider: entryItem.entry.game ? entryItem.entry.game.provider : ""
+                    radius: 8
+                    GameArt {
+                        anchors.fill: parent
+                        kind: "hero"
+                        art: entryItem.entry.game ? entryItem.entry.game.art : ({})
+                        title: ""
+                        provider: entryItem.entry.game ? entryItem.entry.game.provider : ""
+                    }
                 }
                 Image {
                     visible: !entryItem.entry.game
                     anchors.centerIn: parent
-                    width: 96; height: 96
+                    width: 84; height: 84
                     source: entryItem.entry.game ? "" : "qrc:/qt/qml/Mudos/icons/" + (entryItem.entry.icon || "folder") + ".svg"
-                    sourceSize: Qt.size(192, 192)
+                    sourceSize: Qt.size(168, 168)
                 }
             }
             Column {
-                anchors { left: tile.right; leftMargin: entryItem.chosen ? 76 : 36; verticalCenter: parent.verticalCenter }
-                width: parent.width - 320
-                spacing: 6
+                anchors { left: tile.right; leftMargin: entryItem.chosen ? 44 : 28; verticalCenter: parent.verticalCenter }
+                width: parent.width - 280
+                spacing: 5
                 Behavior on anchors.leftMargin { NumberAnimation { duration: Theme.normal } }
                 Text {
                     width: parent.width
@@ -201,10 +252,11 @@ FocusScope {
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: entryItem.chosen ? Theme.textLarge : Theme.textBody
+                    font.weight: entryItem.chosen ? Font.Medium : Font.Normal
                     elide: Text.ElideRight
                     layer.enabled: entryItem.chosen
-                    layer.effect: MultiEffect { shadowEnabled: true; shadowColor: "white"; shadowBlur: 0.6
-                                                shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.55 }
+                    layer.effect: MultiEffect { shadowEnabled: true; shadowColor: "white"; shadowBlur: 0.55
+                                                shadowHorizontalOffset: 0; shadowVerticalOffset: 0; shadowOpacity: 0.5 }
                 }
                 Text {
                     width: parent.width
@@ -227,12 +279,13 @@ FocusScope {
             }
         }
     }
-    property string runningId: ""
 
-    Text {   // nothing in this column
+    EdgeFade { id: listFade; target: list; fadeHeight: 110 }
+
+    Text {
         visible: list.count === 0
         x: bar.anchorX - 64
-        y: bar.selectedTop + 40
+        y: bar.selectedTop + 36
         text: bar.level ? "Nothing here yet" : ((bar.categories[bar.cat] || {}).empty || "Nothing here yet")
         color: Theme.textDim
         font.family: Theme.font

@@ -7,8 +7,10 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
+#include <QVariantMap>
 
 // Reads every connected controller through SDL3 and turns it into UI input.
 //
@@ -30,9 +32,11 @@ class Gamepad : public QObject {
     Q_PROPERTY(QQuickItem *interceptor READ interceptor WRITE setInterceptor NOTIFY interceptorChanged)
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
     Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
-    // While a game is in front, turn the controller into a mouse and keyboard
-    // for the game's own launchers and dialogs (see pointer* signals).
+    Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+    // While a game is in front, active Gamepad Mode profile (mode: "gamepad" | "kbm",
+    // leftStick, rightStick, relativeMouse, mouseSpeed, bindings).
     Q_PROPERTY(bool mouseMode READ mouseMode WRITE setMouseMode NOTIFY mouseModeChanged)
+    Q_PROPERTY(QVariantMap profile READ profile WRITE setProfile NOTIFY profileChanged)
     // A pointer inside one of our own items (the sign-in web view): the left
     // stick moves it, pointerClick() clicks, the right stick scrolls. Real
     // mouse events, so pages see an ordinary mouse. Position is in item
@@ -65,8 +69,11 @@ public:
     void setInterceptor(QQuickItem *item);
     QString style() const { return m_style; }
     QVariantList controllers() const { return m_controllers; }
+    bool ready() const { return m_ready; }
     bool mouseMode() const { return m_mouseMode; }
     void setMouseMode(bool v);
+    QVariantMap profile() const { return m_profile; }
+    void setProfile(const QVariantMap &p);
 
     QQuickItem *pointerItem() const { return m_pointerItem; }
     void setPointerItem(QQuickItem *item);
@@ -81,20 +88,23 @@ signals:
     void interceptorChanged();
     void styleChanged();
     void controllersChanged();
+    void readyChanged();
     void guidePressed();
     void guideHeld();       // ~0.8 s hold: quick power menu
     void anyInput();        // for idle/dim tracking
     void mouseModeChanged();
+    void profileChanged();
     void pointerItemChanged();
     void pointerPosChanged();
-    // Mouse mode output (connected to Gamescope's XTest injection).
-    void pointerMotion(int dx, int dy);
+    // Gamepad Mode (KB/M emulation & custom profiles) output -> Gamescope XTest.
+    void pointerMotion(int dx, int dy, bool relative);
     void pointerButton(int button, bool down);
     void pointerKey(quint32 keysym, bool down);
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);
     void onControllers(const QVariantList &list);
+    void onWorkerReady();
     void onRepeat();
     void onPointerTick();
 
@@ -103,6 +113,10 @@ private:
     void press(int key);
     void release(int key);
     void mouseButton(int button, bool pressed);
+    void emitAction(const QString &action, bool pressed);
+    void emitTrackedKey(quint32 keysym, bool down);
+    void emitTrackedButton(int button, bool down);
+    void releaseAllVirtual();
     void updatePointerTimer();
     bool itemPointer() const;
     void sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button);
@@ -114,11 +128,15 @@ private:
     QPointer<QQuickItem> m_interceptor;
     QString m_style = QStringLiteral("xbox");
     QVariantList m_controllers;
+    bool m_ready = false;
     QTimer m_repeat;
     int m_repeatKey = 0;
     QTimer m_guideHold;
     bool m_guideHeldFired = false;
     bool m_mouseMode = false;
+    QVariantMap m_profile;
+    QSet<quint32> m_heldKeys;
+    QSet<int> m_heldButtons;
     QTimer m_pointer;
     QElapsedTimer m_pointerClock;
     double m_accX = 0, m_accY = 0, m_accScroll = 0;

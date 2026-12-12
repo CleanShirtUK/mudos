@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import platform
@@ -9,6 +10,7 @@ import re
 import shutil
 import socket
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import procutil
@@ -23,6 +25,8 @@ log = logging.getLogger("mudosd.system")
 class System:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
+        self._bt_autopair_task: asyncio.Task | None = None
+        self._bt_scanning: bool = False
 
     async def _power(self, verb: str) -> None:
         if self.ctx.launcher.current:
@@ -39,6 +43,8 @@ class System:
         await self._power("reboot")
 
     async def rpc_sleep(self) -> None:
+        if not _can_suspend():
+            raise RpcError("Sleep is not supported on this hardware.")
         await self._power("suspend")
 
     # ---- first-run setup ----------------------------------------------------
@@ -56,7 +62,347 @@ class System:
         """What About shows: the console's name and address, and its parts."""
         return {"hostname": socket.gethostname(), "address": _address(), "os": _os_name(),
                 "kernel": platform.release(), "cpu": _cpu(), "gpu": _gpu(),
-                "memory": _meminfo("MemTotal"), "uptime": _uptime()}
+                "memory": _meminfo("MemTotal"), "uptime": _uptime(),
+                "canSuspend": _can_suspend()}
+
+    # ---- audio (PipeWire / WirePlumber via wpctl) --------------------------
+    async def rpc_audio_status(self) -> dict:
+        if not shutil.which("wpctl"):
+            return {"available": False, "volume": 100, "muted": False, "sinks": [], "defaultSink": ""}
+        volume, muted = 100, False
+        try:
+            out = await procutil.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=5)
+            m = re.search(r"Volume:\s*([0-9.]+)", out)
+            if m:
+                volume = max(0, min(150, round(float(m.group(1)) * 100)))
+            muted = "[MUTED]" in out
+        except procutil.CommandError:
+            pass
+        sinks = []
+        default_name = ""
+        try:
+            status = await procutil.run(["wpctl", "status"], timeout=5)
+            in_audio = False
+            in_sinks = False
+            for line in status.splitlines():
+                if line.startswith("Audio"):
+                    in_audio = True
+                    continue
+                if in_audio and re.match(r"^[A-Z]", line):
+                    break
+                if not in_audio:
+                    continue
+                if "Sinks:" in line:
+                    in_sinks = True
+                    continue
+                if in_sinks and any(h in line for h in ("Sources:", "Filters:", "Streams:", "Devices:")):
+                    in_sinks = False
+                    continue
+                if in_sinks:
+                    m = re.search(r"(\*?)\s*(\d+)\.\s+(.+?)(?:\s+\[vol:.*)?$", line)
+                    if m:
+                        active = m.group(1) == "*"
+                        sid, name = m.group(2), m.group(3).strip()
+                        sinks.append({"id": sid, "name": name, "active": active})
+                        if active:
+                            default_name = name
+        except procutil.CommandError:
+            pass
+        return {"available": True, "volume": volume, "muted": muted, "sinks": sinks, "defaultSink": default_name}
+
+    async def rpc_set_volume(self, volume: int) -> dict:
+        if not shutil.which("wpctl"):
+            raise RpcError("Audio control is unavailable.")
+        lvl = max(0, min(120, int(volume)))
+        try:
+            await procutil.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{lvl}%"], timeout=5)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_audio_status()
+
+    async def rpc_set_muted(self, muted: bool) -> dict:
+        if not shutil.which("wpctl"):
+            raise RpcError("Audio control is unavailable.")
+        try:
+            await procutil.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"], timeout=5)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_audio_status()
+
+    async def rpc_set_audio_sink(self, sink_id: str) -> dict:
+        if not shutil.which("wpctl"):
+            raise RpcError("Audio control is unavailable.")
+        sid = str(sink_id).strip()
+        if not sid.isdigit():
+            raise RpcError("Invalid audio output id.")
+        try:
+            await procutil.run(["wpctl", "set-default", sid], timeout=5)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_audio_status()
+
+    # ---- Wi-Fi (NetworkManager via nmcli) ----------------------------------
+    async def rpc_wifi_status(self) -> dict:
+        if not shutil.which("nmcli"):
+            return {"available": False, "enabled": False, "connected": "", "signal": 0, "ip": _address(), "networks": []}
+        enabled = False
+        try:
+            radio = (await procutil.run(["nmcli", "radio", "wifi"], timeout=5)).strip().lower()
+            enabled = radio == "enabled"
+        except procutil.CommandError:
+            pass
+        saved: set[str] = set()
+        try:
+            conns = await procutil.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], timeout=5)
+            for line in conns.splitlines():
+                parts = line.rsplit(":", 1)
+                if len(parts) == 2 and "wireless" in parts[1]:
+                    saved.add(parts[0])
+        except procutil.CommandError:
+            pass
+        connected, connected_signal = "", 0
+        by_ssid: dict[str, dict] = {}
+        if enabled:
+            try:
+                out = await procutil.run(
+                    ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"],
+                    timeout=10,
+                )
+                for line in out.splitlines():
+                    parts = line.split(":")
+                    if len(parts) < 4:
+                        continue
+                    active = parts[0] == "yes"
+                    sec = parts[-1]
+                    sig_str = parts[-2]
+                    ssid = ":".join(parts[1:-2]).replace("\\:", ":").strip()
+                    if not ssid:
+                        continue
+                    sig = int(sig_str) if sig_str.isdigit() else 0
+                    if active:
+                        connected, connected_signal = ssid, sig
+                    prev = by_ssid.get(ssid)
+                    if not prev or active or (not prev["active"] and sig > prev["signal"]):
+                        by_ssid[ssid] = {
+                            "ssid": ssid, "signal": sig, "security": sec,
+                            "secured": bool(sec and sec != "--"),
+                            "active": active, "saved": ssid in saved,
+                        }
+            except procutil.CommandError:
+                pass
+        networks = sorted(by_ssid.values(), key=lambda n: (not n["active"], not n["saved"], -n["signal"], n["ssid"].lower()))
+        return {
+            "available": True, "enabled": enabled, "connected": connected,
+            "signal": connected_signal, "ip": _address(), "networks": networks[:25],
+        }
+
+    async def rpc_wifi_set_enabled(self, enabled: bool) -> dict:
+        if not shutil.which("nmcli"):
+            raise RpcError("Wi-Fi is unavailable.")
+        try:
+            await procutil.run(["nmcli", "radio", "wifi", "on" if enabled else "off"], timeout=10)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        await asyncio.sleep(0.6)
+        return await self.rpc_wifi_status()
+
+    async def rpc_wifi_scan(self) -> dict:
+        if not shutil.which("nmcli"):
+            raise RpcError("Wi-Fi is unavailable.")
+        try:
+            await procutil.run(["nmcli", "device", "wifi", "rescan"], timeout=15)
+        except procutil.CommandError:
+            pass
+        await asyncio.sleep(1.0)
+        return await self.rpc_wifi_status()
+
+    async def rpc_wifi_connect(self, ssid: str, password: str = "") -> dict:
+        if not shutil.which("nmcli"):
+            raise RpcError("Wi-Fi is unavailable.")
+        ssid = (ssid or "").strip()
+        if not ssid:
+            raise RpcError("Choose a Wi-Fi network.")
+        # Try bringing up an already-saved profile first when no password is given.
+        if not password:
+            try:
+                await procutil.run(["nmcli", "connection", "up", "id", ssid], timeout=25)
+                return await self.rpc_wifi_status()
+            except procutil.CommandError:
+                pass
+        cmd = ["nmcli", "device", "wifi", "connect", ssid]
+        if password:
+            cmd += ["password", password]
+        try:
+            await procutil.run(cmd, timeout=30)
+        except procutil.CommandError as err:
+            raise RpcError(f"Could not connect to {ssid}: {str(err)[-160:]}") from err
+        return await self.rpc_wifi_status()
+
+    async def rpc_wifi_disconnect(self) -> dict:
+        if not shutil.which("nmcli"):
+            raise RpcError("Wi-Fi is unavailable.")
+        try:
+            out = await procutil.run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"], timeout=5)
+            for line in out.splitlines():
+                parts = line.split(":")
+                if len(parts) >= 3 and parts[1] == "wifi" and parts[2] == "connected":
+                    await procutil.run(["nmcli", "device", "disconnect", parts[0]], timeout=10)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_wifi_status()
+
+    # ---- Bluetooth (BlueZ via bluetoothctl) --------------------------------
+    async def rpc_bluetooth_status(self) -> dict:
+        if not shutil.which("bluetoothctl"):
+            return {"available": False, "powered": False, "discovering": False, "devices": []}
+        powered, discovering = False, self._bt_scanning
+        try:
+            info = await procutil.run(["bluetoothctl", "show"], timeout=5)
+            powered = bool(re.search(r"Powered:\s*yes", info, re.I))
+            discovering = discovering or bool(re.search(r"Discovering:\s*yes", info, re.I))
+        except procutil.CommandError:
+            pass
+        devices = await self._bt_list_devices() if powered else []
+        return {"available": True, "powered": powered, "discovering": discovering, "devices": devices}
+
+    async def _bt_list_devices(self) -> list[dict]:
+        try:
+            out = await procutil.run(["bluetoothctl", "devices"], timeout=5)
+        except procutil.CommandError:
+            return []
+        raw_devs: list[tuple[str, str]] = []
+        for line in out.splitlines():
+            m = re.match(r"Device\s+([0-9A-Fa-f:]{17})\s+(.+)$", line.strip())
+            if m:
+                raw_devs.append((m.group(1).upper(), m.group(2).strip()))
+        devices: list[dict] = []
+        for addr, name in raw_devs:
+            try:
+                info = await procutil.run(["bluetoothctl", "info", addr], timeout=4)
+            except procutil.CommandError:
+                info = ""
+            paired = bool(re.search(r"Paired:\s*yes", info, re.I))
+            trusted = bool(re.search(r"Trusted:\s*yes", info, re.I))
+            connected = bool(re.search(r"Connected:\s*yes", info, re.I))
+            icon_m = re.search(r"Icon:\s*(\S+)", info, re.I)
+            icon = icon_m.group(1).lower() if icon_m else ""
+            is_ctrl = _looks_like_controller(name, icon, info)
+            devices.append({
+                "address": addr, "name": name, "icon": icon,
+                "paired": paired, "trusted": trusted, "connected": connected,
+                "isController": is_ctrl,
+            })
+        devices.sort(key=lambda d: (not d["connected"], not d["paired"], not d["isController"], d["name"].lower()))
+        return devices
+
+    async def rpc_bluetooth_set_powered(self, powered: bool) -> dict:
+        if not shutil.which("bluetoothctl"):
+            raise RpcError("Bluetooth is unavailable.")
+        try:
+            await procutil.run(["bluetoothctl", "power", "on" if powered else "off"], timeout=8)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_bluetooth_status()
+
+    async def rpc_bluetooth_scan(self, seconds: int = 6) -> dict:
+        if not shutil.which("bluetoothctl"):
+            raise RpcError("Bluetooth is unavailable.")
+        dur = max(2, min(20, int(seconds)))
+        self._bt_scanning = True
+        try:
+            await procutil.run(["bluetoothctl", "power", "on"], timeout=6)
+            await procutil.run(["bluetoothctl", "--timeout", str(dur), "scan", "on"], timeout=dur + 6)
+        except procutil.CommandError:
+            pass
+        finally:
+            self._bt_scanning = False
+        return await self.rpc_bluetooth_status()
+
+    async def rpc_bluetooth_connect(self, address: str) -> dict:
+        addr = _check_bt_addr(address)
+        try:
+            await procutil.run(["bluetoothctl", "power", "on"], timeout=6)
+            info = ""
+            try:
+                info = await procutil.run(["bluetoothctl", "info", addr], timeout=4)
+            except procutil.CommandError:
+                pass
+            if not re.search(r"Paired:\s*yes", info, re.I):
+                await procutil.run(["bluetoothctl", "--timeout", "15", "pair", addr], timeout=20)
+            await procutil.run(["bluetoothctl", "trust", addr], timeout=8)
+            await procutil.run(["bluetoothctl", "--timeout", "15", "connect", addr], timeout=20)
+        except procutil.CommandError as err:
+            raise RpcError(f"Could not connect to {addr}: {str(err)[-160:]}") from err
+        return await self.rpc_bluetooth_status()
+
+    async def rpc_bluetooth_disconnect(self, address: str) -> dict:
+        addr = _check_bt_addr(address)
+        try:
+            await procutil.run(["bluetoothctl", "disconnect", addr], timeout=10)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_bluetooth_status()
+
+    async def rpc_bluetooth_remove(self, address: str) -> dict:
+        addr = _check_bt_addr(address)
+        try:
+            await procutil.run(["bluetoothctl", "remove", addr], timeout=10)
+        except procutil.CommandError as err:
+            raise RpcError(str(err)) from err
+        return await self.rpc_bluetooth_status()
+
+    # ---- zero-controller auto-pairing --------------------------------------
+    async def rpc_bluetooth_auto_pair(self, active: bool) -> dict:
+        """When no controller is connected, scan continuously and automatically
+        pair, trust, and connect any newly discovered Bluetooth gamepad."""
+        if not active:
+            if self._bt_autopair_task and not self._bt_autopair_task.done():
+                self._bt_autopair_task.cancel()
+            self._bt_autopair_task = None
+            return {"active": False}
+        if not shutil.which("bluetoothctl"):
+            return {"active": False, "error": "Bluetooth is unavailable."}
+        if self._bt_autopair_task and not self._bt_autopair_task.done():
+            return {"active": True}
+        self._bt_autopair_task = asyncio.create_task(self._auto_pair_loop())
+        return {"active": True}
+
+    async def _auto_pair_loop(self) -> None:
+        attempted: dict[str, float] = {}
+        try:
+            await procutil.run(["bluetoothctl", "power", "on"], timeout=6)
+        except procutil.CommandError:
+            return
+        try:
+            while True:
+                self._bt_scanning = True
+                try:
+                    await procutil.run(["bluetoothctl", "--timeout", "5", "scan", "on"], timeout=10)
+                except procutil.CommandError:
+                    pass
+                finally:
+                    self._bt_scanning = False
+                devices = await self._bt_list_devices()
+                self.ctx.rpc.notify("bluetooth.discovered", {"devices": devices})
+                now = asyncio.get_running_loop().time()
+                for dev in devices:
+                    if not dev["isController"] or dev["connected"]:
+                        continue
+                    addr = dev["address"]
+                    if now - attempted.get(addr, 0) < 25:
+                        continue
+                    attempted[addr] = now
+                    log.info("auto-pairing controller %s (%s)", dev["name"], addr)
+                    self.ctx.rpc.notify("bluetooth.pairing", {"address": addr, "name": dev["name"]})
+                    try:
+                        await self.rpc_bluetooth_connect(addr)
+                        self.ctx.rpc.notify("bluetooth.paired", {"address": addr, "name": dev["name"]})
+                        return
+                    except RpcError as err:
+                        log.info("auto-pair %s failed: %s", addr, err)
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            return
 
 
 def _address() -> str:
@@ -112,3 +458,102 @@ def _uptime() -> int:
         return int(float(_read("/proc/uptime").split()[0]))
     except (IndexError, ValueError):
         return 0
+
+
+def _is_bc250() -> bool:
+    """AMD BC-250 (Cyan Skillfish / Ariel APU): native sleep/s2idle hangs on resume."""
+    if re.search(r"\bbc-?250\b", _read("/proc/cpuinfo"), re.I):
+        return True
+
+
+def _check_bt_addr(address: str) -> str:
+    addr = (address or "").strip().upper()
+    if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", addr):
+        raise RpcError("Invalid Bluetooth address.")
+    return addr
+
+
+def _looks_like_controller(name: str, icon: str, info: str) -> bool:
+    if "gaming" in icon or "joystick" in icon or "gamepad" in icon:
+        return True
+    low = (name or "").lower()
+    if any(k in low for k in (
+        "controller", "gamepad", "xbox", "dualsense", "dualshock", "wireless controller",
+        "pro controller", "joy-con", "8bitdo", "stadia", "steam controller", "gulikit",
+        "flydigi", "gamesir", "horipad", "nintendo", "switch", "ds4", "ds5",
+    )):
+        return True
+    # HID / HOGP UUIDs combined with a gamepad-ish device class (0x002508 / 0x002504)
+    if re.search(r"Class:\s*0x[0-9a-f]*05(04|08)\b", info, re.I):
+        return True
+    return False
+    pci_root = Path("/sys/bus/pci/devices")
+    if pci_root.is_dir():
+        for dev in pci_root.iterdir():
+            if (_read(str(dev / "vendor")).strip().lower() == "0x1002"
+                    and _read(str(dev / "device")).strip().lower() == "0x13fe"):
+                return True
+
+
+def _check_bt_addr(address: str) -> str:
+    addr = (address or "").strip().upper()
+    if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", addr):
+        raise RpcError("Invalid Bluetooth address.")
+    return addr
+
+
+def _looks_like_controller(name: str, icon: str, info: str) -> bool:
+    if "gaming" in icon or "joystick" in icon or "gamepad" in icon:
+        return True
+    low = (name or "").lower()
+    if any(k in low for k in (
+        "controller", "gamepad", "xbox", "dualsense", "dualshock", "wireless controller",
+        "pro controller", "joy-con", "8bitdo", "stadia", "steam controller", "gulikit",
+        "flydigi", "gamesir", "horipad", "nintendo", "switch", "ds4", "ds5",
+    )):
+        return True
+    # HID / HOGP UUIDs combined with a gamepad-ish device class (0x002508 / 0x002504)
+    if re.search(r"Class:\s*0x[0-9a-f]*05(04|08)\b", info, re.I):
+        return True
+    return False
+    return False
+
+
+def _can_suspend() -> bool:
+    """True only when the hardware can reliably suspend and wake."""
+    if _is_bc250():
+        return False
+    states = _read("/sys/power/state").split()
+    if "mem" not in states:
+        return False
+    try:
+        res = subprocess.run(["systemctl", "is-enabled", "suspend.target"],
+                             capture_output=True, text=True, timeout=3)
+        if "masked" in (res.stdout + res.stderr).lower():
+            return False
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return True
+
+
+def _check_bt_addr(address: str) -> str:
+    addr = (address or "").strip().upper()
+    if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", addr):
+        raise RpcError("Invalid Bluetooth address.")
+    return addr
+
+
+def _looks_like_controller(name: str, icon: str, info: str) -> bool:
+    if "gaming" in icon or "joystick" in icon or "gamepad" in icon:
+        return True
+    low = (name or "").lower()
+    if any(k in low for k in (
+        "controller", "gamepad", "xbox", "dualsense", "dualshock", "wireless controller",
+        "pro controller", "joy-con", "8bitdo", "stadia", "steam controller", "gulikit",
+        "flydigi", "gamesir", "horipad", "nintendo", "switch", "ds4", "ds5",
+    )):
+        return True
+    # HID / HOGP UUIDs combined with a gamepad-ish device class (0x002508 / 0x002504)
+    if re.search(r"Class:\s*0x[0-9a-f]*05(04|08)\b", info, re.I):
+        return True
+    return False

@@ -12,12 +12,12 @@
         { "id": "mint", "name": "Mint", "color": "#20c997" },
         { "id": "sunset", "name": "Sunset", "color": "#ff9f1a" }
     ],
-    "defaultFlavour": "ocean",
+    "defaultFlavour": "sunset",
     "colors": {
-        "background": "#0b0e16",
-        "backgroundRaised": "#121725",
-        "surface": "#171d2c",
-        "surfaceHigh": "#222a3d",
+        "background": "#0b080d",
+        "backgroundRaised": "#140e17",
+        "surface": "#1b141f",
+        "surfaceHigh": "#271d2c",
         "line": "#40ffffff",
         "text": "#ffffff",
         "textDim": "#d0ffffff",

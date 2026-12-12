@@ -58,6 +58,9 @@ class Companion:
         self._refresh_handle: asyncio.TimerHandle | None = None
         # One-time links asking for one file: {token: {key, title, ask, note, extensions, accept, until}}
         self._requests: dict[str, dict] = {}
+        # One-time controller pairing link token: (token, expires_monotonic)
+        self._bt_token: str = ""
+        self._bt_until: float = 0.0
 
     # ---- lifecycle -------------------------------------------------------------
     async def start(self) -> None:
@@ -111,6 +114,51 @@ class Companion:
         self._pair_code = secrets.token_urlsafe(9)
         self._pair_until = time.monotonic() + PAIR_TTL
         return self.rpc_status()
+
+    def rpc_controller_pair_link(self) -> dict:
+        """One-time phone URL for manual Bluetooth controller pairing when no controller is connected."""
+        if not self._server:
+            return {"url": "", "expires": 0}
+        now = time.monotonic()
+        if not self._bt_token or now >= self._bt_until - 60:
+            self._bt_token = secrets.token_urlsafe(10)
+        self._bt_until = now + 900.0
+        return {
+            "url": f"http://{_lan_address()}:{self.port}/controller/{self._bt_token}",
+            "expires": int(self._bt_until - now),
+        }
+
+    def _bt_valid(self, token: str) -> bool:
+        return bool(self._bt_token and time.monotonic() < self._bt_until
+                    and secrets.compare_digest(token, self._bt_token))
+
+    async def _controller_route(self, method: str, rest: str, query, writer) -> None:
+        parts = rest.split("/", 1)
+        token = parts[0]
+        sub = parts[1] if len(parts) > 1 else ""
+        if not self._bt_valid(token):
+            await _respond(writer, 404, "text/html; charset=utf-8", PAGE_REQUEST_GONE.encode())
+            return
+        if method == "GET" and sub == "":
+            await _respond(writer, 200, "text/html; charset=utf-8", PAGE_CONTROLLER.encode())
+            return
+        if method == "GET" and sub == "devices":
+            status = await self.ctx.system.rpc_bluetooth_status()
+            await _json(writer, status)
+            return
+        if method == "POST" and sub == "scan":
+            status = await self.ctx.system.rpc_bluetooth_scan(duration=6)
+            await _json(writer, status)
+            return
+        if method == "POST" and sub == "connect":
+            address = (query.get("address") or [""])[0]
+            try:
+                status = await self.ctx.system.rpc_bluetooth_connect(address)
+                await _json(writer, {"ok": True, "status": status})
+            except RpcError as err:
+                await _respond(writer, 400, "application/json", json.dumps({"ok": False, "message": str(err)}).encode())
+            return
+        await _respond(writer, 404, "text/plain", b"Not found")
 
     def request_file(self, *, key: str, title: str, ask: str, note: str, extensions: list[str],
                      accept: Callable[[Path], str], folder: bool = False) -> dict:
@@ -280,6 +328,9 @@ class Companion:
                 await self._send_file(token, query, headers, reader, writer)
             else:
                 await _respond(writer, 404, "text/plain", b"Not found")
+            return
+        if path.startswith("/controller/"):
+            await self._controller_route(method, path[len("/controller/"):], query, writer)
             return
         device = self._device_for(_cookie(headers.get("cookie", ""), COOKIE))
         if not device:
@@ -647,6 +698,53 @@ PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
 PAGE_REQUEST_GONE = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>This link has expired</h1>
 <p>Ask the console for a new one: it shows a fresh code where it asked for the file.</p>"""
+
+PAGE_CONTROLLER = f"""<!doctype html><title>Pair Controller — Mudos</title>{_STYLE}
+<h1>Pair a controller</h1>
+<p>Put your controller into Bluetooth pairing mode, then tap it below to connect it to Mudos.</p>
+<p><button id="scan">Scan for devices</button> <span id="msg" style="margin-left:8px;color:#9aa1b2"></span></p>
+<ul id="list"></ul>
+<script>
+const list = document.getElementById("list"), msg = document.getElementById("msg"), scan = document.getElementById("scan");
+const base = location.pathname.replace(/\\/+$/, "");
+function esc(s) {{ return String(s || "").replace(/[&<>"]/g, c => ({{ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }}[c])); }}
+function render(st) {{
+  if (!st || !st.available) {{ msg.className = "err"; msg.textContent = "Bluetooth is not available on this console."; return; }}
+  const devs = (st.devices || []).slice().sort((a, b) => (b.isController - a.isController) || (b.connected - a.connected) || a.name.localeCompare(b.name));
+  list.innerHTML = "";
+  if (!devs.length) {{ list.innerHTML = "<li><span>No Bluetooth devices seen yet. Tap Scan.</span></li>"; return; }}
+  for (const d of devs) {{
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    info.innerHTML = "<b>" + esc(d.name) + "</b><br><small style='color:#9aa1b2'>" + esc(d.address)
+      + (d.isController ? " · Controller" : "") + (d.connected ? " · Connected" : d.paired ? " · Paired" : "") + "</small>";
+    const btn = document.createElement("button");
+    btn.textContent = d.connected ? "Connected" : "Pair & Connect";
+    btn.disabled = !!d.connected;
+    btn.onclick = async () => {{
+      btn.disabled = true; btn.textContent = "Connecting…"; msg.className = ""; msg.textContent = "Pairing " + d.name + "…";
+      const r = await fetch(base + "/connect?address=" + encodeURIComponent(d.address), {{ method: "POST" }});
+      const j = await r.json().catch(() => ({{}}));
+      if (r.ok && j.ok) {{ msg.className = "ok"; msg.textContent = d.name + " connected!"; render(j.status); }}
+      else {{ msg.className = "err"; msg.textContent = j.message || "Could not connect."; btn.disabled = false; btn.textContent = "Pair & Connect"; }}
+    }};
+    li.append(info, btn); list.append(li);
+  }}
+}}
+async function load() {{
+  const r = await fetch(base + "/devices");
+  if (r.ok) render(await r.json());
+}}
+scan.onclick = async () => {{
+  scan.disabled = true; msg.className = ""; msg.textContent = "Scanning for 6 seconds…";
+  const r = await fetch(base + "/scan", {{ method: "POST" }});
+  if (r.ok) {{ render(await r.json()); msg.textContent = "Scan finished."; }}
+  else {{ msg.className = "err"; msg.textContent = "Scan failed."; }}
+  scan.disabled = false;
+}};
+load();
+setInterval(load, 4000);
+</script>"""
 
 PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
 <h1 id="title"></h1><p id="ask" style="color:#eef0f5"></p><p id="note"></p>

@@ -6,13 +6,13 @@ import Mudos
 FocusScope {
     id: blade
     property var shell
-    readonly property var current: list.currentItem && list.count ? list.currentItem.game : null
+    readonly property var currentEntry: list.currentIndex >= 0 && list.currentIndex < feed.items.length ? feed.items[list.currentIndex] : null
+    readonly property var current: currentEntry ? currentEntry.game : null
     readonly property bool currentRunning: !!current && shell.runningId === current.id
 
-    GameFilter {
-        id: games
-        installedOnly: true
-        sort: "recent"
+    HomeFeed {
+        id: feed
+        runningId: blade.shell ? blade.shell.runningId : ""
         onCountChanged: if (count && (list.currentIndex < 0 || list.currentIndex >= count)) list.currentIndex = 0
     }
 
@@ -30,7 +30,7 @@ FocusScope {
         x: 10; y: 10
         width: 640
         height: parent.height - y - 118
-        model: games
+        model: feed.items
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
@@ -40,8 +40,10 @@ FocusScope {
         spacing: 4
         delegate: Item {
             id: row
-            required property var model
-            readonly property var game: model.game
+            required property var modelData
+            readonly property var game: modelData.game
+            readonly property string badge: modelData.badge || ""
+            readonly property string badgeTone: modelData.badgeTone || "accent"
             readonly property bool chosen: ListView.isCurrentItem && list.activeFocus
             width: list.width
             height: 86
@@ -79,7 +81,7 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    text: Format.sourceName(row.game)
+                    text: Format.sourceName(row.game) + (row.badge ? " · " + row.badge : "")
                     color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -92,9 +94,13 @@ FocusScope {
                 if (Buttons.is(event, Buttons.a)) { blade.shell.showTab(2); event.accepted = true }
                 return
             }
-            if (Buttons.is(event, Buttons.a)) { blade.shell.launch(blade.current.id); event.accepted = true }
-            else if (event.key === Buttons.x) {
-                blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
+            if (Buttons.is(event, Buttons.a)) {
+                if (blade.current.installed) blade.shell.launch(blade.current.id)
+                else blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
+                event.accepted = true
+            } else if (event.key === Buttons.x) {
+                if (!blade.current.installed) blade.shell.install(blade.current.id)
+                else blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
         }
@@ -147,7 +153,7 @@ FocusScope {
         }
     }
     Column {
-        visible: games.count === 0
+        visible: feed.count === 0
         anchors.centerIn: parent
         spacing: 16
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: "No games installed yet"; color: "white"

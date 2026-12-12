@@ -16,14 +16,82 @@ Window {
     readonly property var running: Backend.running
     readonly property string runningId: running && running.gameId ? running.gameId : ""
     readonly property var runningGame: { Backend.games.revision; return runningId ? Backend.games.get(runningId) : ({}) }
+    property bool canSuspend: true
+    property var perfOverlay: ({ installed: false, level: 0, liveLevel: 0, levels: [] })
+    readonly property int perfLiveLevel: perfOverlay && perfOverlay.liveLevel !== undefined ? perfOverlay.liveLevel : 0
+    function perfLevelName(lvl) {
+        const id = lvl !== undefined ? lvl : perfLiveLevel
+        const list = (perfOverlay && perfOverlay.levels) || []
+        const found = list.find(x => x.id === id)
+        return found ? found.name : ["Off", "FPS", "Compact", "Detailed", "Full"][id] || "Off"
+    }
+    function loadPerfOverlay() {
+        Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) home.perfOverlay = r })
+    }
+    function cyclePerfOverlay() {
+        Backend.call("perfoverlay.cycle", {}, (r, err) => {
+            if (err) home.toast(err, "bad")
+            else if (r) { home.perfOverlay = r; home.toast("Performance overlay: " + home.perfLevelName(r.liveLevel), "info") }
+        })
+    }
+    property var gamepadProfiles: [
+        { id: "gamepad", name: "Gamepad", mode: "gamepad", builtin: true, leftStick: "none", rightStick: "none", relativeMouse: false, mouseSpeed: 1200, bindings: {} },
+        { id: "kbm", name: "KB/M Emulation", mode: "kbm", builtin: true, leftStick: "wasd", rightStick: "mouse", relativeMouse: true, mouseSpeed: 1200,
+          bindings: { a: "key:space", b: "key:Control_L", x: "key:r", y: "key:e", lb: "key:Shift_L", rb: "key:Tab", lt: "mouse:3", rt: "mouse:1",
+                      l3: "key:Shift_L", r3: "mouse:2", start: "key:Escape", select: "key:m", up: "key:Up", down: "key:Down", left: "key:Left", right: "key:Right" } },
+    ]
+    property string activeGamepadProfileId: "gamepad"
+    property var activeGamepadProfile: gamepadProfiles[0]
+    function loadGamepadProfiles() {
+        Backend.call("gamepad.profiles", {}, (r, err) => {
+            if (!err && r && r.profiles && r.profiles.length) home.gamepadProfiles = r.profiles
+        })
+    }
+    function applyGamepadProfile(prof) {
+        const p = prof || home.gamepadProfiles[0]
+        home.activeGamepadProfile = p
+        home.activeGamepadProfileId = p.id || "gamepad"
+        Gamepad.profile = p
+    }
+    function gamepadCycleList() {
+        const list = home.gamepadProfiles.slice()
+        const gp = home.running && home.running.gamepadProfile
+        if (gp && gp.id && !list.some(p => p.id === gp.id)) list.push(gp)
+        return list
+    }
+    function gamepadModeName() {
+        if (home.activeGamepadProfile && home.activeGamepadProfile.name) return home.activeGamepadProfile.name
+        return Gamepad.mouseMode ? "KB/M Emulation" : "Gamepad"
+    }
+    function cycleGamepadMode() {
+        const list = gamepadCycleList()
+        if (!list.length) return
+        const idx = list.findIndex(p => p.id === home.activeGamepadProfileId)
+        const next = list[(idx + 1) % list.length]
+        home.autoPointer = false
+        home.applyGamepadProfile(next)
+        home.toast("Gamepad mode: " + next.name, "info")
+    }
     property bool guideOpen: false
-    // From "Play" until gamescope shows the game itself (its window, or a
-    // question for the player), the start screen covers everything else: the
-    // console behind, progress boxes, dialogs the console answers by itself.
-    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown
-    // Gamescope draws the overlay window above the game: the Guide, or the start screen.
-    readonly property bool overlayShown: guideOpen || launchCover
+    property bool overlayPowerOpen: false
+    property var overlayGameLink: null
+    // Latch once the game window has actually appeared during this launch, so
+    // window teardown on exit never flashes "Starting…" again.
+    property bool hasShownGame: false
+    readonly property bool isStopping: !!(running && running.state === "stopping")
+    // From "Play" until gamescope shows the game itself, the start screen covers
+    // everything else; during quit/exit, a clean "Closing…" cover shows instead.
+    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown && !hasShownGame && !isStopping
+    readonly property bool stopCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || hasShownGame)
+    // Gamescope draws the overlay window above the game: the Guide, quick menus, power, or splash.
+    readonly property bool overlayShown: guideOpen || overlayPowerOpen || !!overlayGameLink || launchCover || stopCover
     onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
+    Connections {
+        target: Gamescope
+        function onGameShownChanged() {
+            if (Gamescope.gameShown && home.runningId !== "") home.hasShownGame = true
+        }
+    }
 
     function jobFor(gameId) {
         const jobs = Backend.jobs
@@ -38,10 +106,22 @@ Window {
     readonly property int friendsOnline: (social.friends || []).filter(f => f.state === "ingame" || f.state === "online").length
     function loadSocial() { Backend.call("social.overview", {}, (r, err) => { if (!err) home.social = r }) }
     function openSocial() {
-        if (runningId && (guideOpen || Gamescope.gameInFront)) goHome()
+        if (runningId !== "") {
+            if (!guideOpen) openGuide()
+            guideMenu.openSubPanel("friends")
+            return
+        }
         stack.pop(null)
         if (homePage) homePage.showTab(4)     // the Friends space
         else push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
+    }
+    function openQuickSettings() {
+        if (runningId !== "") {
+            if (!guideOpen) openGuide()
+            guideMenu.openSubPanel("quickSettings")
+            return
+        }
+        showTab(5)
     }
     // A friend's news: over the game while one is in front, else on the console.
     function socialToast(p) {
@@ -107,38 +187,56 @@ Window {
     }
     function resumeGame() {
         if (!runningId) return
+        overlayPowerOpen = false
+        overlayGameLink = null
         closeGuide(false)
         Backend.call("library.setFrozen", { frozen: false })
         Gamescope.gameInFront = true
         Gamepad.passthrough = true
     }
     function goHome() {
-        // Leave the game suspended and show the console.
-        Gamescope.gameInFront = false
+        // Never expose the full Home UI while a game is running — only quick overlays.
+        if (runningId) { openGuide(); return }
         closeGuide(true)
     }
-    // The running game opened a web page: show it over the game (which keeps
-    // running, e.g. waiting for a sign-in to be approved); B goes back.
+    // The running game opened a web page: show it inside the overlay over the
+    // game (never dropping to full Home); B goes right back to the game.
     function showGameLink(params) {
+        if (Gamescope.available) {
+            guideOpen = false
+            overlayPowerOpen = false
+            overlayGameLink = { url: params.url, title: params.title }
+            Gamepad.target = overlay
+            Gamepad.passthrough = false
+            if (autoPointer) { autoPointer = false; Gamepad.mouseMode = false }
+            Qt.callLater(() => { if (overlayLinkLoader.item) overlayLinkLoader.item.forceActiveFocus() })
+            return
+        }
         closeGuide(true)
-        Gamescope.gameInFront = false
         Gamepad.passthrough = false
         if (autoPointer) { autoPointer = false; Gamepad.mouseMode = false }
         push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url, gameTitle: params.title })
     }
+    function closeGameLink() {
+        overlayGameLink = null
+        resumeGame()
+    }
     function quitGame() {
+        overlayPowerOpen = false
+        overlayGameLink = null
         closeGuide(false)
         Backend.call("library.quit", {})
     }
     function openGuide() {
-        if (Gamescope.gameInFront) {
+        if (runningId !== "") {
+            overlayPowerOpen = false
+            Gamescope.gameInFront = true
             Backend.call("library.setFrozen", { frozen: true })
             guideOpen = true
+            guideMenu.reset()
             Gamepad.target = overlay
             Gamepad.passthrough = false
             guideMenu.forceActiveFocus()
-        } else if (runningId) {
-            resumeGame()          // Guide at home with a game suspended goes back to it
         } else {
             stack.pop(null)       // Guide at home: back to the top of Home
             if (homePage) homePage.showTab(0)
@@ -147,9 +245,24 @@ Window {
     function closeGuide(stayHome) {
         if (!guideOpen) return
         guideOpen = false
+        guideMenu.subPanel = ""
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront
+    }
+    function openOverlayPowerMenu() {
+        if (!runningId) { powerMenu.open(); return }
+        guideOpen = false
+        Backend.call("library.setFrozen", { frozen: true })
+        overlayPowerOpen = true
+        Gamepad.target = overlay
+        Gamepad.passthrough = false
+        overlayPowerMenu.open()
+    }
+    function closeOverlayPowerMenu() {
+        if (!overlayPowerOpen) return
+        overlayPowerOpen = false
+        resumeGame()
     }
 
     // Pointer the console turned on for a game's setup: off again when the
@@ -159,28 +272,42 @@ Window {
         Gamescope.quietWindows = running && running.quiet ? running.quiet : []
         if (autoPointer && running && running.gameId && !running.pointer) {
             autoPointer = false
-            Gamepad.mouseMode = false
+            applyGamepadProfile(running.gamepadProfile || gamepadProfiles[0])
         }
     }
 
     onRunningIdChanged: {
+        hasShownGame = false
+        overlayPowerOpen = false
+        overlayGameLink = null
         Gamescope.game = runningId
         if (runningId) {
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
+            const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
             // A store client's sign-in or a port's first-run setup: mouse-only
-            // windows, so the controller drives the pointer.
+            // windows, so the controller drives a cursor pointer until setup finishes.
             if (running.pointer) {
                 autoPointer = true
-                Gamepad.mouseMode = true
-                toast("Stick moves the pointer, A clicks. Guide › Controller as mouse turns it off.")
+                applyGamepadProfile({
+                    id: "setup-pointer", name: "Setup Pointer", mode: "kbm",
+                    leftStick: "mouse", rightStick: "scroll", relativeMouse: false, mouseSpeed: 1200,
+                    bindings: { a: "mouse:1", b: "mouse:3", rt: "mouse:1", lt: "mouse:3", start: "key:Return" },
+                })
+                toast("Stick moves the pointer, A clicks. Guide › Gamepad mode changes it.")
+            } else {
+                autoPointer = false
+                applyGamepadProfile(prof)
+                if (prof && prof.mode === "kbm")
+                    toast("Gamepad mode: " + prof.name, "info")
             }
         } else {
             closeGuide(true)
             autoPointer = false
-            Gamepad.mouseMode = false
+            applyGamepadProfile(gamepadProfiles[0])
             Gamepad.passthrough = false
-            }
+            Qt.callLater(focusContent)
+        }
     }
 
     // First start: the onboarding page, once the console service answers.
@@ -194,7 +321,17 @@ Window {
     }
     Connections {
         target: Backend
-        function onConnectedChanged() { home.checkOnboarding(); if (Backend.connected) home.loadSocial() }
+        function onConnectedChanged() {
+            home.checkOnboarding()
+            if (Backend.connected) {
+                home.loadSocial()
+                home.loadPerfOverlay()
+                home.loadGamepadProfiles()
+                Backend.call("system.info", {}, (r, err) => {
+                    if (!err && r && r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
+                })
+            }
+        }
     }
 
     property var homePage: null
@@ -266,18 +403,28 @@ Window {
             // What decides what Guide does, for the journal (_COMM=mudos-shell).
             console.info("guide: running", home.runningId || "-", "inFront", Gamescope.gameInFront,
                          "shown", Gamescope.gameShown, "guideOpen", home.guideOpen,
-                         "overlay", Gamescope.available, "powerMenu", powerMenu.visible)
-            if (powerMenu.visible) powerMenu.close()
+                         "overlay", Gamescope.available, "powerMenu", powerMenu.visible, "overlayPower", home.overlayPowerOpen)
+            if (home.overlayPowerOpen) home.closeOverlayPowerMenu()
+            else if (powerMenu.visible) powerMenu.close()
+            else if (home.overlayGameLink) home.closeGameLink()
             else if (home.guideOpen) home.resumeGame()
             else home.openGuide()
         }
-        function onGuideHeld() { home.guideOpen || powerMenu.open() }
+        function onGuideHeld() {
+            if (home.runningId !== "") {
+                if (!home.overlayPowerOpen) home.openOverlayPowerMenu()
+            } else if (!home.guideOpen) {
+                powerMenu.open()
+            }
+        }
     }
     Connections {
         target: Backend
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
             if (method === "social.changed") home.social = params
+            else if (method === "perfoverlay.changed") home.perfOverlay = params
+            else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
             else if (method === "social.toast") home.socialToast(params)
             else if (method === "achievements.unlocked")
                 home.socialToast({ kind: "achievement", text: "Achievement unlocked  ·  " + params.name })
@@ -370,13 +517,24 @@ Window {
         LaunchScreen {
             anchors.fill: parent
             game: home.runningGame
-            visible: home.launchCover   // the overlay's copy covers the rest; this one the console
+            mode: home.stopCover ? "stopping" : "starting"
+            stage: home.running && home.running.stage ? home.running.stage : ""
+            detail: home.running && home.running.detail ? home.running.detail : ""
+            visible: home.launchCover || home.stopCover
         }
 
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
         OptionsSheet { id: installChoice; anchors.fill: parent }
+        NoControllerOverlay {
+            id: noController
+            anchors.fill: parent
+            shell: home
+            active: noControllerGraceDone && Gamepad.ready && Gamepad.controllers.length === 0
+                    && !home.runningId && Backend.connected && !Backend.previewValue("SEQ")
+                    && !Backend.previewValue("TAB") && !Backend.previewValue("OPEN")
+        }
         Toasts { id: toasts; anchors.fill: parent }
 
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
@@ -398,7 +556,10 @@ Window {
         }
     }
 
-    function openPowerMenu() { powerMenu.open() }
+    function openPowerMenu() {
+        if (runningId !== "") openOverlayPowerMenu()
+        else powerMenu.open()
+    }
     function openPairing(request) { pairing.open(request) }
     function focusContent() {
         if (stack.currentItem) stack.currentItem.forceActiveFocus()
@@ -406,6 +567,22 @@ Window {
     }
     function push(component, props) { return stack.push(component, props || {}) }
     function pop() { if (stack.depth > 1) stack.pop() }
+
+    // Grace timer after boot before showing the "No controller connected" auto-pair overlay
+    // (gives USB/BT controllers a couple seconds to enumerate cleanly).
+    property bool noControllerGraceDone: false
+    Timer {
+        id: noControllerGrace
+        interval: 2500
+        running: bootSplash.done && !noControllerGraceDone
+        onTriggered: home.noControllerGraceDone = true
+    }
+    Connections {
+        target: Gamepad
+        function onControllersChanged() {
+            if (Gamepad.controllers.length > 0) noController.dismissed = false
+        }
+    }
 
     // ---- starting up: the boot splash, and recovery when it is needed ---------
     BootSplash {
@@ -474,12 +651,15 @@ Window {
         Component.onCompleted: Gamescope.registerOverlay(overlay)
 
         LaunchScreen {
-            visible: home.launchCover && !home.guideOpen
+            visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
             width: 1920
             height: 1080
             anchors.centerIn: parent
             scale: Math.min(overlay.width / width, overlay.height / height)
             game: home.runningGame
+            mode: home.stopCover ? "stopping" : "starting"
+            stage: home.running && home.running.stage ? home.running.stage : ""
+            detail: home.running && home.running.detail ? home.running.detail : ""
         }
         Item {
             visible: home.guideOpen   // nothing to render while hidden
@@ -493,6 +673,38 @@ Window {
                 shell: home
                 game: home.runningGame
             }
+        }
+        Item {
+            visible: home.overlayPowerOpen
+            width: 1920
+            height: 1080
+            anchors.centerIn: parent
+            scale: Math.min(overlay.width / width, overlay.height / height)
+            PowerMenu {
+                id: overlayPowerMenu
+                anchors.fill: parent
+                shell: home
+                onClosedOverlay: home.closeOverlayPowerMenu()
+                inOverlay: true
+            }
+        }
+        Loader {
+            id: overlayLinkLoader
+            active: !!home.overlayGameLink
+            visible: active
+            width: 1920
+            height: 1080
+            anchors.centerIn: parent
+            scale: Math.min(overlay.width / width, overlay.height / height)
+            sourceComponent: Component {
+                GameLinkPage {
+                    shell: home
+                    url: home.overlayGameLink ? home.overlayGameLink.url : ""
+                    gameTitle: home.overlayGameLink ? home.overlayGameLink.title : ""
+                    onBackOverride: () => home.closeGameLink()
+                }
+            }
+            onLoaded: item.forceActiveFocus()
         }
     }
 }

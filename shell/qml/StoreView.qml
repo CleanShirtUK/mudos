@@ -104,39 +104,52 @@ FocusScope {
             required property var modelData
             required property int index
             readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
+            readonly property bool hasSub: !!(modelData && modelData.subtitle)
             width: shelves.width
-            height: 56 + 370
+            height: (hasSub ? 76 : 56) + 400
             focus: ListView.isCurrentItem
 
-            Text {
+            Column {
+                id: shelfHeader
                 x: view.sideMargin
                 width: parent.width - 2 * view.sideMargin
-                height: 48
-                verticalAlignment: Text.AlignVCenter
-                text: shelf.modelData.title
-                color: Theme.text
-                elide: Text.ElideRight
-                font.family: Theme.font
-                font.pixelSize: Theme.textLarge
-                font.weight: Font.DemiBold
+                spacing: 4
+                Text {
+                    width: parent.width
+                    text: shelf.modelData.title
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    visible: shelf.hasSub
+                    width: parent.width
+                    text: shelf.modelData.subtitle || ""
+                    color: Theme.textDim
+                    elide: Text.ElideRight
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                }
             }
             ListView {
                 id: row
-                y: 56
+                y: shelf.hasSub ? 76 : 56
                 width: parent.width
-                height: 370
+                height: 400
                 orientation: ListView.Horizontal
                 focus: true
                 clip: true
                 model: shelf.modelData.items
-                spacing: 24
+                spacing: Theme.gap
                 // room for the chosen card to grow without being cut
                 leftMargin: Math.max(view.sideMargin, 14)
                 rightMargin: Math.max(view.sideMargin, 14)
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: leftMargin
-                preferredHighlightEnd: width - rightMargin - 220
+                preferredHighlightEnd: width - rightMargin - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: StoreCard {
@@ -161,9 +174,9 @@ FocusScope {
         focus: view.searching
         clip: true
         model: view.results || []
-        readonly property int columns: Math.max(1, Math.floor(width / 250))
+        readonly property int columns: Math.max(1, Math.floor(width / 270))
         cellWidth: Math.floor(width / columns)
-        cellHeight: 380
+        cellHeight: 400
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 56

@@ -73,17 +73,18 @@ FocusScope {
                 focus: true
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
+                    { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
+                      action: () => root.shell.openQuickSettings() },
+                    { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
+                      subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
                     { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
                     root.frameGen
                         ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                             subtitle: "A changes it, live", action: () => root.nextMultiplier() }
                         : null,
-                    Gamepad.mouseMode
-                        ? { text: "Controller as mouse: on", subtitle: "Back to normal controls",
-                            action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
-                        : { text: "Controller as mouse", subtitle: "For game menus: stick moves, A clicks",
-                            action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
-                    { text: "Home", subtitle: "The game stays paused", action: () => root.shell.goHome() },
+                    { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
+                      subtitle: "A cycles controller profiles",
+                      action: () => root.shell.cycleGamepadMode() },
                     { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
                 ].filter(x => x)
             }

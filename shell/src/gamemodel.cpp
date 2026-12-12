@@ -23,6 +23,7 @@ QVariant GameModel::data(const QModelIndex &index, int role) const {
     case LastPlayedRole: return g.value("lastPlayed");
     case PlaytimeRole: return g.value("playtime");
     case AddedAtRole: return g.value("addedAt");
+    case InstalledAtRole: return g.value("installedAt");
     case SortTitleRole: return g.value("sortTitle", g.value("title"));
     case GameRole: return g;
     }
@@ -34,7 +35,7 @@ QHash<int, QByteArray> GameModel::roleNames() const {
             {PlatformRole, "platform"}, {InstalledRole, "installed"},
             {InstallSizeRole, "installSize"}, {DownloadSizeRole, "downloadSize"},
             {ArtRole, "art"}, {LastPlayedRole, "lastPlayed"}, {PlaytimeRole, "playtime"},
-            {AddedAtRole, "addedAt"}, {SortTitleRole, "sortTitle"}, {GameRole, "game"}};
+            {AddedAtRole, "addedAt"}, {InstalledAtRole, "installedAt"}, {SortTitleRole, "sortTitle"}, {GameRole, "game"}};
 }
 
 void GameModel::reset(const QJsonArray &games) {
@@ -319,6 +320,10 @@ bool GameFilter::lessThan(const QModelIndex &l, const QModelIndex &r) const {
     const auto number = [&](const QModelIndex &i) -> double {
         if (m_sort == QLatin1String("recent")) return i.data(GameModel::LastPlayedRole).toDouble();
         if (m_sort == QLatin1String("added")) return i.data(GameModel::AddedAtRole).toDouble();
+        if (m_sort == QLatin1String("installed")) {
+            const double ins = i.data(GameModel::InstalledAtRole).toDouble();
+            return ins > 0 ? ins : i.data(GameModel::AddedAtRole).toDouble();
+        }
         if (m_sort == QLatin1String("playtime")) return i.data(GameModel::PlaytimeRole).toDouble();
         if (m_sort == QLatin1String("size")) {
             const double s = i.data(GameModel::InstallSizeRole).toDouble();

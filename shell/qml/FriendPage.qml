@@ -7,6 +7,14 @@ import Mudos
 SubPage {
     id: page
     property var friend: ({})
+    property bool embedded: false
+    signal backRequested()
+    bare: embedded
+    onBack: function() {
+        if (keyboard.visible) { keyboard.close(); return true }
+        if (embedded) { backRequested(); return true }
+        return false
+    }
     property var messages: []
     property string error: ""
     property bool loaded: false
@@ -35,8 +43,30 @@ SubPage {
         })
     }
     function add(msg) {
+        if (!msg || !msg.text) return
+        const t = msg.time || 0
+        // Deduplicate live echoes arriving right after an immediate optimistic send.
+        for (let i = messages.length - 1; i >= Math.max(0, messages.length - 6); i--) {
+            const m = messages[i]
+            if (!!m.mine === !!msg.mine && m.text === msg.text && Math.abs((m.time || 0) - t) < 15)
+                return
+        }
         messages = messages.concat([msg])
         Qt.callLater(() => thread.positionViewAtEnd())
+    }
+    function reconcileHistory(remote) {
+        if (!remote || !remote.length) return
+        const prevLen = messages.length
+        const prevLast = prevLen ? messages[prevLen - 1] : null
+        const nextLast = remote[remote.length - 1]
+        if (remote.length !== prevLen
+            || !prevLast
+            || prevLast.text !== nextLast.text
+            || !!prevLast.mine !== !!nextLast.mine
+            || Math.abs((prevLast.time || 0) - (nextLast.time || 0)) > 2) {
+            messages = remote
+            Qt.callLater(() => thread.positionViewAtEnd())
+        }
     }
 
     Component.onCompleted: Backend.call("social.open", { key: friend.key }, (r, err) => {
@@ -60,6 +90,19 @@ SubPage {
         }
     }
     Timer { id: typingOff; interval: 8000; onTriggered: page.typing = false }
+    // Lightweight reconciliation poll while this chat is on screen so incoming
+    // messages always appear live even if a provider stream buffers or reconnects.
+    Timer {
+        id: livePoll
+        interval: 2500
+        repeat: true
+        running: page.visible && page.loaded && page.canChat && !!page.friend.key
+        onTriggered: {
+            Backend.call("social.history", { key: page.friend.key }, (r, err) => {
+                if (!err && r && r.messages) page.reconcileHistory(r.messages)
+            })
+        }
+    }
 
     Row {   // who
         id: who

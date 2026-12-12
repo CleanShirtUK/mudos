@@ -4,26 +4,20 @@ import Mudos
 
 // Games in rows by a grouping (Menu › Group by): one shelf per platform,
 // genre, series, player mode... Shared by Library (installed games) and
-// Available (games to install). Each row filters on its own, and rows are
-// only made as they scroll into view, so thousands of games stay quick.
-// A plays (Library) or opens details (Available); X is the second action;
-// Y opens the row in full.
+// Available (games to install). Every shelf opens with a "View All" card.
 FocusScope {
     id: view
     property var shell
     property string groupBy: "genre"
     property bool availableMode: false
-    // The surrounding browser's choices, applied to every row.
     property string show: "all"        // all | favourites | hidden
     property string sort: "title"
     property string search: ""
     property string genre: ""
     property real topInset: 150
-    // A fixed source, when the browser has one (a store's "See all").
     property string provider: ""
     property string platform: ""
 
-    // System ids to names, from every provider's systems.
     readonly property var platformNames: {
         const names = {}
         for (const p of Backend.providers)
@@ -31,7 +25,7 @@ FocusScope {
         return names
     }
 
-    GameFilter {   // the whole scope, to list the groups
+    GameFilter {
         id: scope
         provider: view.provider
         platform: view.platform
@@ -44,7 +38,6 @@ FocusScope {
     }
     readonly property var groups: {
         Backend.games.revision; scope.revision
-        // Groups folded into "other" (a series with one game...) get no row.
         return scope.groups(view.groupBy).filter(g => !g.small)
     }
     readonly property int count: groups.length
@@ -52,9 +45,8 @@ FocusScope {
     ListView {
         id: rows
         focus: true
-        // Dissolves under the button hints instead of running behind them.
         layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
         spacing: 36
@@ -62,11 +54,10 @@ FocusScope {
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
-        preferredHighlightEnd: height - 520
+        preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
-        bottomMargin: 160
+        bottomMargin: 120
         cacheBuffer: 1200
-        // A different grouping is a different list: start at its top.
         Connections {
             target: view
             function onGroupByChanged() { rows.currentIndex = 0; rows.positionViewAtBeginning() }
@@ -78,11 +69,18 @@ FocusScope {
             required property int index
             readonly property string key: modelData.key
             readonly property string name: Format.groupName(view.groupBy, key, view.platformNames)
-            // The focused game, for the hints.
-            readonly property var focusGame: games.count && row.currentIndex >= 0 ? games.get(row.currentIndex) : null
+            readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
+            readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
             width: rows.width
-            height: 64 + 430
+            height: 64 + 420
             focus: ListView.isCurrentItem
+
+            function openAll() {
+                view.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
+                    shell: view.shell, title: shelf.name, groupBy: view.groupBy, groupKey: shelf.key,
+                    provider: view.provider, platform: view.platform,
+                    availableMode: view.availableMode })
+            }
 
             GameFilter {
                 id: games
@@ -97,7 +95,7 @@ FocusScope {
                 sort: view.sort
                 groupBy: view.groupBy
                 groupKey: shelf.key
-                onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
+                onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
             }
 
             Row {
@@ -126,29 +124,56 @@ FocusScope {
                 id: row
                 focus: true
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 410
+                height: 400
                 orientation: ListView.Horizontal
                 leftMargin: Theme.margin
                 rightMargin: Theme.margin
                 spacing: Theme.gap
-                model: games
+                // Index 0 is "View All", indices 1..count are games.
+                model: games.count > 0 ? games.count + 1 : 0
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: Theme.margin
                 preferredHighlightEnd: width - Theme.margin - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
-                delegate: GameCard {
-                    required property var model
+                delegate: Item {
+                    id: slot
+                    required property int index
+                    readonly property bool isViewAll: index === 0
+                    readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
+                    readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
+                    width: 240
+                    height: 360
                     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                    game: model.game
-                    readonly property var job: view.shell.jobFor(model.game.id)
-                    progress: job ? job.progress : -2
-                    selected: ListView.isCurrentItem && row.activeFocus
+                    z: isSel ? 2 : 1
+
+                    ViewAllCard {
+                        anchors.fill: parent
+                        visible: slot.isViewAll
+                        title: "View All"
+                        count: games.count
+                        selected: slot.isSel
+                    }
+                    GameCard {
+                        anchors.fill: parent
+                        visible: !slot.isViewAll
+                        game: slot.itemGame
+                        readonly property var job: slot.itemGame && slot.itemGame.id ? view.shell.jobFor(slot.itemGame.id) : null
+                        progress: job ? job.progress : -2
+                        selected: slot.isSel
+                    }
                 }
                 Keys.onPressed: (event) => {
-                    const g = games.get(currentIndex)
-                    if (!g.id) return
+                    if (currentIndex === 0) {
+                        if (Buttons.is(event, Buttons.a) || event.key === Buttons.y) {
+                            shelf.openAll()
+                            event.accepted = true
+                        }
+                        return
+                    }
+                    const g = games.get(currentIndex - 1)
+                    if (!g || !g.id) return
                     if (Buttons.is(event, Buttons.a)) {
                         if (view.availableMode)
                             view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: g.id })
@@ -161,10 +186,7 @@ FocusScope {
                         else if (!g.unsupported) view.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
-                        view.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
-                            shell: view.shell, title: shelf.name, groupBy: view.groupBy, groupKey: shelf.key,
-                            provider: view.provider, platform: view.platform,
-                            availableMode: view.availableMode })
+                        shelf.openAll()
                         event.accepted = true
                     }
                 }
@@ -172,7 +194,7 @@ FocusScope {
         }
     }
 
-    EdgeFade { id: rowsFade; target: rows }
+    EdgeFade { id: rowsFade; target: rows; fadeHeight: 100 }
 
     Text {
         visible: view.count === 0
@@ -184,9 +206,10 @@ FocusScope {
         font.pixelSize: Theme.textBody
     }
 
-    // Only what applies to the focused game.
     readonly property var hints: {
-        const sh = rows.currentItem, g = sh ? sh.focusGame : null, jobs = Backend.jobs; Backend.games.revision
+        const sh = rows.currentItem, jobs = Backend.jobs; Backend.games.revision
+        if (sh && sh.onViewAll) return [{ button: "a", text: "View all" }]
+        const g = sh ? sh.focusGame : null
         if (!g || !g.id) return []
         const h = [{ button: "a", text: view.availableMode ? "Details" : "Play" }]
         if (!view.availableMode) h.push({ button: "x", text: "Details" })

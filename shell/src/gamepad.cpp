@@ -21,8 +21,72 @@ Gamepad *s_instance = nullptr;
 constexpr int kTriggerLeft = 1000;
 constexpr int kTriggerRight = 1001;
 constexpr int kGuide = SDL_GAMEPAD_BUTTON_GUIDE;
-// The left stick as a d-pad: own ids, so mouse mode can tell it from the real d-pad.
+// The sticks as virtual 4-way directions so KB/M profiles can map either stick to WASD/Arrows.
 constexpr int kStickUp = 1002, kStickDown = 1003, kStickLeft = 1004, kStickRight = 1005;
+constexpr int kRStickUp = 1006, kRStickDown = 1007, kRStickLeft = 1008, kRStickRight = 1009;
+
+quint32 keysymForName(const QString &name) {
+    static const QHash<QString, quint32> named{
+        {QStringLiteral("space"), 0x0020},
+        {QStringLiteral("Return"), 0xff0d},
+        {QStringLiteral("Escape"), 0xff1b},
+        {QStringLiteral("Tab"), 0xff09},
+        {QStringLiteral("BackSpace"), 0xff08},
+        {QStringLiteral("Delete"), 0xffff},
+        {QStringLiteral("Shift_L"), 0xffe1},
+        {QStringLiteral("Shift_R"), 0xffe2},
+        {QStringLiteral("Control_L"), 0xffe3},
+        {QStringLiteral("Control_R"), 0xffe4},
+        {QStringLiteral("Alt_L"), 0xffe9},
+        {QStringLiteral("Alt_R"), 0xffea},
+        {QStringLiteral("Left"), 0xff51},
+        {QStringLiteral("Up"), 0xff52},
+        {QStringLiteral("Right"), 0xff53},
+        {QStringLiteral("Down"), 0xff54},
+        {QStringLiteral("Page_Up"), 0xff55},
+        {QStringLiteral("Page_Down"), 0xff56},
+        {QStringLiteral("Home"), 0xff50},
+        {QStringLiteral("End"), 0xff57},
+        {QStringLiteral("F1"), 0xffbe}, {QStringLiteral("F2"), 0xffbf},
+        {QStringLiteral("F3"), 0xffc0}, {QStringLiteral("F4"), 0xffc1},
+        {QStringLiteral("F5"), 0xffc2}, {QStringLiteral("F6"), 0xffc3},
+        {QStringLiteral("F7"), 0xffc4}, {QStringLiteral("F8"), 0xffc5},
+        {QStringLiteral("F9"), 0xffc6}, {QStringLiteral("F10"), 0xffc7},
+        {QStringLiteral("F11"), 0xffc8}, {QStringLiteral("F12"), 0xffc9},
+        {QStringLiteral("minus"), 0x002d}, {QStringLiteral("equal"), 0x003d},
+        {QStringLiteral("bracketleft"), 0x005b}, {QStringLiteral("bracketright"), 0x005d},
+        {QStringLiteral("grave"), 0x0060}, {QStringLiteral("comma"), 0x002c},
+        {QStringLiteral("period"), 0x002e}, {QStringLiteral("slash"), 0x002f},
+    };
+    if (auto it = named.constFind(name); it != named.constEnd()) return *it;
+    if (name.size() == 1) {
+        const ushort ch = name.at(0).unicode();
+        if (ch >= 0x20 && ch <= 0x7e) return ch;
+    }
+    return 0;
+}
+
+QString buttonNameFor(int button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return QStringLiteral("a");
+    case SDL_GAMEPAD_BUTTON_EAST: return QStringLiteral("b");
+    case SDL_GAMEPAD_BUTTON_WEST: return QStringLiteral("x");
+    case SDL_GAMEPAD_BUTTON_NORTH: return QStringLiteral("y");
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return QStringLiteral("lb");
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return QStringLiteral("rb");
+    case kTriggerLeft: return QStringLiteral("lt");
+    case kTriggerRight: return QStringLiteral("rt");
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return QStringLiteral("l3");
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return QStringLiteral("r3");
+    case SDL_GAMEPAD_BUTTON_START: return QStringLiteral("start");
+    case SDL_GAMEPAD_BUTTON_BACK: return QStringLiteral("select");
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return QStringLiteral("up");
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return QStringLiteral("down");
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return QStringLiteral("left");
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return QStringLiteral("right");
+    default: return {};
+    }
+}
 
 // Latest stick positions of whichever controller moved last (mouse mode).
 std::atomic_int s_stick[4];  // left x, left y, right x, right y
@@ -55,12 +119,14 @@ public:
 signals:
     void button(int button, bool pressed, const QString &style);
     void controllers(const QVariantList &list);
+    void ready();
 
 public slots:
     void run() {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         if (!SDL_Init(SDL_INIT_GAMEPAD)) {
             qCCritical(lcPad) << "SDL_Init failed:" << SDL_GetError();
+            emit ready();
             return;
         }
         // Pump explicitly: SDL_WaitEvent* without a video subsystem does not
@@ -69,6 +135,7 @@ public slots:
         // costs almost nothing.
         SDL_Event e;
         quint64 lastInput = 0;
+        bool announced = false;
         while (!stop) {
             if (int ms = rumbleMs.exchange(0); ms > 0) {
                 for (auto [id, pad] : pads.asKeyValueRange())
@@ -78,6 +145,10 @@ public slots:
             while (SDL_PollEvent(&e)) {
                 handle(e);
                 lastInput = SDL_GetTicks();
+            }
+            if (!announced) {
+                announced = true;
+                emit ready();
             }
             pollBattery();
             SDL_Delay(SDL_GetTicks() - lastInput < 3000 ? 4 : 16);
@@ -142,9 +213,13 @@ private:
             break;
         case SDL_GAMEPAD_AXIS_RIGHTX:
             s_stick[2] = value;
+            set(kRStickLeft, value < 0 && engaged(value, held.value(kRStickLeft)));
+            set(kRStickRight, value > 0 && engaged(value, held.value(kRStickRight)));
             break;
         case SDL_GAMEPAD_AXIS_RIGHTY:
             s_stick[3] = value;
+            set(kRStickUp, value < 0 && engaged(value, held.value(kRStickUp)));
+            set(kRStickDown, value > 0 && engaged(value, held.value(kRStickDown)));
             break;
         case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
             set(kTriggerLeft, engaged(value, held.value(kTriggerLeft)));
@@ -207,10 +282,12 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(&m_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &SdlWorker::button, this, &Gamepad::onButton, Qt::QueuedConnection);
     connect(worker, &SdlWorker::controllers, this, &Gamepad::onControllers, Qt::QueuedConnection);
+    connect(worker, &SdlWorker::ready, this, &Gamepad::onWorkerReady, Qt::QueuedConnection);
     m_thread.setObjectName("sdl-gamepad");
     // A second shell previewing the UI beside the console's own must not
     // answer the console's controllers.
     if (!qEnvironmentVariableIsSet("MUDOS_NO_GAMEPAD")) m_thread.start();
+    else m_ready = true;
 
     m_repeat.setTimerType(Qt::PreciseTimer);
     connect(&m_repeat, &QTimer::timeout, this, &Gamepad::onRepeat);
@@ -237,15 +314,86 @@ void Gamepad::setPassthrough(bool v) {
     if (v == m_passthrough) return;
     m_passthrough = v;
     if (v && m_repeatKey) release(m_repeatKey);
+    if (!v) releaseAllVirtual();
     updatePointerTimer();
     emit passthroughChanged();
 }
 
 void Gamepad::setMouseMode(bool v) {
     if (v == m_mouseMode) return;
+    releaseAllVirtual();
     m_mouseMode = v;
     updatePointerTimer();
     emit mouseModeChanged();
+}
+
+void Gamepad::setProfile(const QVariantMap &p) {
+    if (p == m_profile) return;
+    releaseAllVirtual();
+    m_profile = p;
+    const bool kbm = p.value(QStringLiteral("mode")).toString() == QStringLiteral("kbm");
+    if (kbm != m_mouseMode) {
+        m_mouseMode = kbm;
+        emit mouseModeChanged();
+    }
+    updatePointerTimer();
+    emit profileChanged();
+}
+
+void Gamepad::emitTrackedKey(quint32 keysym, bool down) {
+    if (!keysym) return;
+    if (down) {
+        if (m_heldKeys.contains(keysym)) return;
+        m_heldKeys.insert(keysym);
+    } else {
+        if (!m_heldKeys.remove(keysym)) return;
+    }
+    emit pointerKey(keysym, down);
+}
+
+void Gamepad::emitTrackedButton(int button, bool down) {
+    if (button == 4 || button == 5) {
+        if (down) {
+            emit pointerButton(button, true);
+            emit pointerButton(button, false);
+        }
+        return;
+    }
+    if (down) {
+        if (m_heldButtons.contains(button)) return;
+        m_heldButtons.insert(button);
+    } else {
+        if (!m_heldButtons.remove(button)) return;
+    }
+    emit pointerButton(button, down);
+}
+
+void Gamepad::releaseAllVirtual() {
+    const auto keys = m_heldKeys;
+    m_heldKeys.clear();
+    for (quint32 ks : keys) emit pointerKey(ks, false);
+    const auto btns = m_heldButtons;
+    m_heldButtons.clear();
+    for (int b : btns) emit pointerButton(b, false);
+}
+
+void Gamepad::emitAction(const QString &action, bool pressed) {
+    if (action.isEmpty()) return;
+    if (action.startsWith(QStringLiteral("mouse:"))) {
+        bool ok = false;
+        const int btn = action.mid(6).toInt(&ok);
+        if (ok && btn >= 1 && btn <= 7) emitTrackedButton(btn, pressed);
+        return;
+    }
+    if (action.startsWith(QStringLiteral("key:"))) {
+        const QStringList parts = action.mid(4).split(QLatin1Char('+'), Qt::SkipEmptyParts);
+        if (parts.isEmpty()) return;
+        if (pressed) {
+            for (const QString &part : parts) emitTrackedKey(keysymForName(part), true);
+        } else {
+            for (int i = parts.size() - 1; i >= 0; --i) emitTrackedKey(keysymForName(parts[i]), false);
+        }
+    }
 }
 
 bool Gamepad::itemPointer() const {
@@ -285,7 +433,7 @@ void Gamepad::updatePointerTimer() {
         m_pointer.start();
     } else if (!live && m_pointer.isActive()) {
         m_pointer.stop();
-        for (int b : {1, 3}) emit pointerButton(b, false);   // never leave a button held
+        releaseAllVirtual();
     }
 }
 
@@ -303,15 +451,14 @@ double shaped(int raw) {
 
 void Gamepad::onPointerTick() {
     const double dt = std::min(0.05, m_pointerClock.restart() / 1000.0);
-    constexpr double pointerSpeed = 1400;  // px/s at full deflection
-    constexpr double scrollSpeed = 14;     // wheel steps/s at full deflection
-    m_accX += shaped(s_stick[0]) * pointerSpeed * dt;
-    m_accY += shaped(s_stick[1]) * pointerSpeed * dt;
-    const int dx = int(m_accX), dy = int(m_accY);
-    m_accX -= dx;
-    m_accY -= dy;
     if (itemPointer()) {
-        // Our own pointer: scaled to the item (authored at 1920 wide).
+        constexpr double pointerSpeed = 1400;
+        constexpr double scrollSpeed = 14;
+        m_accX += shaped(s_stick[0]) * pointerSpeed * dt;
+        m_accY += shaped(s_stick[1]) * pointerSpeed * dt;
+        const int dx = int(m_accX), dy = int(m_accY);
+        m_accX -= dx;
+        m_accY -= dy;
         const double scale = m_pointerItem->window()->width() / 1920.0;
         if (dx || dy) {
             const QPointF p(std::clamp(m_pointerPos.x() + dx / scale, 0.0, m_pointerItem->width() - 1),
@@ -334,11 +481,29 @@ void Gamepad::onPointerTick() {
         }
         return;
     }
+
+    const QString leftMode = m_profile.value(QStringLiteral("leftStick"), QStringLiteral("mouse")).toString();
+    const QString rightMode = m_profile.value(QStringLiteral("rightStick"), QStringLiteral("scroll")).toString();
+    const bool rel = m_profile.value(QStringLiteral("relativeMouse"), false).toBool();
+    const double pointerSpeed = m_profile.value(QStringLiteral("mouseSpeed"), 1400.0).toDouble();
+    constexpr double scrollSpeed = 14;
+
+    double mx = 0, my = 0, sy = 0;
+    if (leftMode == QStringLiteral("mouse")) { mx += shaped(s_stick[0]); my += shaped(s_stick[1]); }
+    if (rightMode == QStringLiteral("mouse")) { mx += shaped(s_stick[2]); my += shaped(s_stick[3]); }
+    if (leftMode == QStringLiteral("scroll")) sy += shaped(s_stick[1]);
+    if (rightMode == QStringLiteral("scroll")) sy += shaped(s_stick[3]);
+
+    m_accX += mx * pointerSpeed * dt;
+    m_accY += my * pointerSpeed * dt;
+    const int dx = int(m_accX), dy = int(m_accY);
+    m_accX -= dx;
+    m_accY -= dy;
     if (dx || dy) {
-        emit pointerMotion(dx, dy);
+        emit pointerMotion(dx, dy, rel);
         emit anyInput();
     }
-    m_accScroll += shaped(s_stick[3]) * scrollSpeed * dt;
+    m_accScroll += sy * scrollSpeed * dt;
     while (std::abs(m_accScroll) >= 1) {
         const int button = m_accScroll < 0 ? 4 : 5;   // up : down
         emit pointerButton(button, true);
@@ -347,13 +512,39 @@ void Gamepad::onPointerTick() {
     }
 }
 
-// Mouse mode: A/RT left click, X/LT right click, B Escape, Y/Start Enter,
-// d-pad arrows, RB Tab, LB Shift+Tab, Select Backspace.
 void Gamepad::mouseButton(int button, bool pressed) {
-    auto key = [&](quint32 keysym) { emit pointerKey(keysym, pressed); };
+    // Stick-to-keys (WASD / Arrows) when configured on left or right stick.
+    auto stickDir = [&](const QString &mode, int dir) {
+        if (mode == QStringLiteral("wasd")) {
+            static const char *keys[4] = {"key:w", "key:s", "key:a", "key:d"};
+            emitAction(QString::fromLatin1(keys[dir]), pressed);
+        } else if (mode == QStringLiteral("arrows")) {
+            static const char *keys[4] = {"key:Up", "key:Down", "key:Left", "key:Right"};
+            emitAction(QString::fromLatin1(keys[dir]), pressed);
+        }
+    };
+    if (button >= kStickUp && button <= kStickRight) {
+        stickDir(m_profile.value(QStringLiteral("leftStick"), QStringLiteral("mouse")).toString(), button - kStickUp);
+        return;
+    }
+    if (button >= kRStickUp && button <= kRStickRight) {
+        stickDir(m_profile.value(QStringLiteral("rightStick"), QStringLiteral("scroll")).toString(), button - kRStickUp);
+        return;
+    }
+
+    // Active profile binding table (if populated).
+    const QVariantMap bindings = m_profile.value(QStringLiteral("bindings")).toMap();
+    if (!bindings.isEmpty()) {
+        const QString bname = buttonNameFor(button);
+        if (!bname.isEmpty()) emitAction(bindings.value(bname).toString(), pressed);
+        return;
+    }
+
+    // Fallback default cursor bindings (e.g. setup/sign-in pointer before a profile is loaded).
+    auto key = [&](quint32 keysym) { emitTrackedKey(keysym, pressed); };
     switch (button) {
-    case SDL_GAMEPAD_BUTTON_SOUTH: case kTriggerRight: emit pointerButton(1, pressed); break;
-    case SDL_GAMEPAD_BUTTON_WEST: case kTriggerLeft: emit pointerButton(3, pressed); break;
+    case SDL_GAMEPAD_BUTTON_SOUTH: case kTriggerRight: emitTrackedButton(1, pressed); break;
+    case SDL_GAMEPAD_BUTTON_WEST: case kTriggerLeft: emitTrackedButton(3, pressed); break;
     case SDL_GAMEPAD_BUTTON_EAST: key(0xff1b); break;                       // Escape
     case SDL_GAMEPAD_BUTTON_NORTH: case SDL_GAMEPAD_BUTTON_START: key(0xff0d); break;  // Return
     case SDL_GAMEPAD_BUTTON_BACK: key(0xff08); break;                       // BackSpace
@@ -363,11 +554,11 @@ void Gamepad::mouseButton(int button, bool pressed) {
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: key(0xff53); break;
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: key(0xff09); break;             // Tab
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:                                  // Shift+Tab
-        if (pressed) emit pointerKey(0xffe1, true);
+        if (pressed) emitTrackedKey(0xffe1, true);
         key(0xff09);
-        if (!pressed) emit pointerKey(0xffe1, false);
+        if (!pressed) emitTrackedKey(0xffe1, false);
         break;
-    default: break;   // left stick moves the pointer, right stick scrolls
+    default: break;
     }
 }
 
@@ -403,6 +594,12 @@ void Gamepad::onControllers(const QVariantList &list) {
     qCDebug(lcPad) << "controllers" << list.size();
     m_controllers = list;
     emit controllersChanged();
+}
+
+void Gamepad::onWorkerReady() {
+    if (m_ready) return;
+    m_ready = true;
+    emit readyChanged();
 }
 
 void Gamepad::onButton(int button, bool pressed, const QString &style) {

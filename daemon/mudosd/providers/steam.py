@@ -619,10 +619,12 @@ class SteamProvider(Provider):
             log.info("%s: first-run installers done (%s)", game["id"], ", ".join(overrides) or "no DLLs")
 
     async def launch(self, game: dict) -> LaunchSpec:
+        self.ctx.launcher.set_stage("Preparing Steam runtime…", "Checking Proton and Aurelia session")
         await self._ensure_ready()
         env = self._env()
         if game.get("platform") == "windows":
             await self._fix_case(game)
+            self.ctx.launcher.set_stage("Checking first-run prerequisites…", "Proton prefix & redistributables")
             await self._first_run(game)
             # Aurelia owns the prefix here: its master prefix carries the Steam
             # API emulation that DRM checks need, so leave WINEPREFIX/GAMEID alone.
@@ -636,6 +638,7 @@ class SteamProvider(Provider):
             # Its per-user settings appear only after the first sign-in;
             # keep them quiet each time it is about to start.
             if not await asyncio.to_thread(_steam_running):
+                self.ctx.launcher.set_stage("Starting Steam client…", "Waiting for Steamworks & shader cache")
                 await asyncio.to_thread(_quiet_client, self.client_root)
                 cold = True
                 asyncio.get_running_loop().create_task(self._watch_client_sign_in())

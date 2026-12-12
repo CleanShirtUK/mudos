@@ -1,7 +1,9 @@
 import QtQuick
 import Mudos
 
-// A focusable game tile. Delegates of game models get the model roles.
+// The unified Mudos game card used across Home, Library, Available, and Store.
+// 2:3 portrait cover (240×360), optional top-left status badge ("New",
+// "Installed", "Playing", etc.), optional subheading, and crisp FocusRing.
 Item {
     id: card
     property var game: ({})
@@ -10,6 +12,11 @@ Item {
     // The focused card names its game (artwork often shows another title, or
     // none). Off where the screen already shows the name large.
     property bool caption: true
+    property string badge: ""       // e.g. "New", "Installed", "Playing"
+    property string badgeTone: "accent"  // "accent" | "good" | "warn"
+    property string subheading: ""
+    // Subtle liquid glass frame option (kept strictly inside card spacing, never overlapping)
+    property bool glassFrame: false
     signal activated()
 
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
@@ -18,6 +25,18 @@ Item {
     scale: selected ? 1.06 : 1.0
     z: selected ? 2 : 1
     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+
+    LiquidGlass {
+        visible: card.glassFrame && Theme.surfaceStyle.material === "liquid"
+        anchors { fill: parent; margins: -8 }
+        radius: Theme.radius + 8
+        bevel: 18
+        refraction: card.selected ? 64 : 36
+        aberration: card.selected ? 1.1 : 0.6
+        frost: 2
+        shine: card.selected ? 1.3 : 0.8
+        tint: card.selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
+    }
 
     Rounded {
         id: frame
@@ -29,14 +48,14 @@ Item {
             title: card.game.title || ""
             provider: card.game.provider || ""
         }
-        Rectangle {   // not installed: dim, with a download badge
+        Rectangle {   // not installed: subtle dim, with a download badge
             anchors.fill: parent
             visible: card.game.installed === false && card.progress < -1
             color: Theme.dim
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 12 }
-                width: 44; height: 44; radius: 22
-                color: Theme.fade(Theme.background, 0.8)
+                width: 40; height: 40; radius: 20
+                color: Theme.fade(Theme.background, 0.82)
                 Text { anchors.centerIn: parent; text: "↓"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.textBody; font.bold: true }
             }
         }
@@ -48,34 +67,68 @@ Item {
             ProgressStrip { anchors.fill: parent; value: card.progress }
         }
     }
+
+    // Status badge pill (top-left): "Installed", "New", "Playing", etc.
+    Rectangle {
+        visible: card.badge !== ""
+        anchors { left: frame.left; top: frame.top; margins: 12 }
+        width: badgeLabel.implicitWidth + 22
+        height: 32
+        radius: Theme.pill(32)
+        color: card.badgeTone === "good" ? Theme.good
+             : card.badgeTone === "warn" ? Theme.warn
+             : Theme.accent
+        Text {
+            id: badgeLabel
+            anchors.centerIn: parent
+            text: card.badge
+            color: "white"
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall - 2
+            font.weight: Font.Bold
+        }
+    }
+
     Rectangle {   // the focused card's title, over the foot of its artwork
         anchors { left: frame.left; right: frame.right; bottom: frame.bottom
                   bottomMargin: card.progress > -2 ? 10 : 0 }   // above a download's progress strip
-        // Outside the masked frame, like the band at the top (inside it, it
-        // did not show on the console); rounded to match it.
         bottomLeftRadius: frame.chamfer || card.progress > -2 ? 0 : Theme.radius
         bottomRightRadius: frame.chamfer || card.progress > -2 ? 0 : Theme.radius
-        height: titleText.implicitHeight + 56
+        height: captionCol.implicitHeight + 48
         visible: opacity > 0
         opacity: card.caption && card.selected ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         gradient: Gradient {
             GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 0.45; color: Theme.fade(Theme.scrim, 0.75) }
-            GradientStop { position: 1.0; color: Theme.fade(Theme.scrim, 0.95) }
+            GradientStop { position: 0.4; color: Theme.fade(Theme.scrim, 0.78) }
+            GradientStop { position: 1.0; color: Theme.fade(Theme.scrim, 0.96) }
         }
-        Text {
-            id: titleText
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
-            text: card.game.title || ""
-            color: "white"
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            font.weight: Font.DemiBold
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            horizontalAlignment: Text.AlignHCenter
+        Column {
+            id: captionCol
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+            spacing: 4
+            Text {
+                width: parent.width
+                text: card.game.title || ""
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+            }
+            Text {
+                width: parent.width
+                visible: card.subheading !== "" || !!(card.game && card.game.subheading)
+                text: card.subheading || (card.game && card.game.subheading) || ""
+                color: Qt.rgba(1, 1, 1, 0.78)
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall - 4
+                elide: Text.ElideRight
+                horizontalAlignment: Text.AlignHCenter
+            }
         }
     }
     FocusRing {

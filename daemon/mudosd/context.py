@@ -11,14 +11,17 @@ if TYPE_CHECKING:
     from .companion import Companion
     from .db import Database
     from .framegen import FrameGen
+    from .gamepad_profiles import GamepadProfiles
     from .jobs import JobQueue
     from .launcher import Launcher
     from .library import Library
     from .metadata import Metadata
     from .paths import Paths
+    from .perfoverlay import PerfOverlay
     from .rpc import RpcServer
     from .social import Social
     from .streaming import Streaming
+    from .system import System
 
 
 @dataclass
@@ -31,6 +34,9 @@ class Context:
     library: "Library" = field(init=False)
     metadata: "Metadata" = field(init=False)
     framegen: "FrameGen" = field(init=False)
+    perfoverlay: "PerfOverlay" = field(init=False)
+    gamepad: "GamepadProfiles" = field(init=False)
+    system: "System" = field(init=False)
     streaming: "Streaming" = field(init=False)
     social: "Social" = field(init=False)
     companion: "Companion" = field(init=False)

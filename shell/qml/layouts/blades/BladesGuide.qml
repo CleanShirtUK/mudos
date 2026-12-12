@@ -40,22 +40,23 @@ FocusScope {
     readonly property var blades: [
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [
             { text: "Resume", action: () => root.shell.resumeGame() },
+            { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
+              action: () => root.shell.openQuickSettings() },
+            { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
+              subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
             { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
             root.frameGen ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                               subtitle: "A changes it, live", action: () => root.nextMultiplier() } : null,
-            Gamepad.mouseMode
-                ? { text: "Controller as mouse: on", subtitle: "Back to normal controls",
-                    action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
-                : { text: "Controller as mouse", subtitle: "For game menus: stick moves, A clicks",
-                    action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
-            { text: "Home", subtitle: "The game stays paused", action: () => root.shell.goHome() },
+            { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
+              subtitle: "A cycles controller profiles",
+              action: () => root.shell.cycleGamepadMode() },
             { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
         ].filter(x => x) },
         { name: "Power", title: "Power", items: [
-            { text: "Sleep", action: () => root.power("system.sleep") },
+            root.shell && root.shell.canSuspend ? { text: "Sleep", action: () => root.power("system.sleep") } : null,
             { text: "Restart", action: () => root.power("system.restart") },
             { text: "Turn off", action: () => root.power("system.powerOff") },
-        ] },
+        ].filter(x => x) },
     ]
 
     Keys.onPressed: (event) => {
@@ -78,7 +79,7 @@ FocusScope {
         labelSize: 30
         grooveTop: root.height * 0.30
         tint: "#b9c0c5"
-        label: root.blades[1 - root.current].name
+        label: root.blades[(root.current + 1) % root.blades.length].name
     }
 
     // The blade: brushed metal, its curved edge on the right.

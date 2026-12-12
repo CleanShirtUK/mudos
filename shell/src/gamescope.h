@@ -63,9 +63,9 @@ public:
     Q_INVOKABLE void setOverlayShown(QQuickWindow *window, bool shown);
 
 public slots:
-    // Synthetic pointer and keyboard input for the game in front (controller
-    // "mouse mode"), injected through XTest on gamescope's X server.
-    void fakeMotion(int dx, int dy);
+    // Synthetic pointer and keyboard input for the game in front (Gamepad Mode
+    // KB/M emulation & custom profiles), injected through XTest on gamescope's X server.
+    void fakeMotion(int dx, int dy, bool relative = false);
     void fakeButton(int button, bool down);   // X buttons: 1 left, 3 right, 4-7 wheel
     void fakeKey(quint32 keysym, bool down);
 

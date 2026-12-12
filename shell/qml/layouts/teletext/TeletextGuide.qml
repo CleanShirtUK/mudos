@@ -21,11 +21,11 @@ FocusScope {
     }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
+        { text: "Quick settings (Wi-Fi/BT/Audio)", action: () => root.shell.openQuickSettings() },
+        { text: "Perf overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"), action: () => root.shell.cyclePerfOverlay() },
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
         root.frameGen ? { text: "Frame generation " + root.frameGen.running.settings.multiplier + "x", action: () => root.nextMultiplier() } : null,
-        Gamepad.mouseMode ? { text: "Controller as mouse: ON", action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
-                          : { text: "Controller as mouse", action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
-        { text: "Home (game stays paused)", action: () => root.shell.goHome() },
+        { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
         { text: "Quit game", action: () => root.shell.quitGame() },
     ].filter(x => x)
     Keys.onPressed: (event) => {
@@ -38,15 +38,15 @@ FocusScope {
     }
     TeletextScreen {
         boxed: true
-        Rectangle { x: 20; y: 280; width: 440; height: 200; color: "black" }
-        TT { col: 3; row: 14; text: "P888 NOW PLAYING"; fg: "#ffff00" }
-        TT { col: 3; row: 15; text: (root.game.title || "").toUpperCase().slice(0, 40); fg: "#00ff00" }
+        Rectangle { x: 20; y: 240; width: 440; height: 240; color: "black" }
+        TT { col: 3; row: 12; text: "P888 NOW PLAYING"; fg: "#ffff00" }
+        TT { col: 3; row: 13; text: (root.game.title || "").toUpperCase().slice(0, 40); fg: "#00ff00" }
         Repeater {
             model: root.items
             TT {
                 required property var modelData
                 required property int index
-                col: 3; row: 17 + index; span: 40
+                col: 3; row: 15 + index; span: 40
                 text: (index === root.sel ? ">" : " ") + modelData.text
                 fg: index === root.sel ? "#ffff00" : "#ffffff"
                 bg: index === root.sel ? "#0000ff" : "transparent"

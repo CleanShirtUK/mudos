@@ -9,7 +9,9 @@ import Mudos
 FocusScope {
     id: view
     property var shell
-    property real listWidth: Math.min(Theme.hubListWidth, width * 0.58)
+    property bool compact: false
+    property real listWidth: compact ? width : Math.min(Theme.hubListWidth, width * 0.58)
+    signal friendPicked(var friend)
     readonly property var hints: [{ button: "a", text: "Open" }, { button: "x", text: filterName() }]
 
     property var overview: ({ networks: [], friends: [], unread: 0, ready: false })
@@ -36,20 +38,28 @@ FocusScope {
     function stateColor(s) { return s === "ingame" ? Theme.good : s === "online" ? Theme.accent : s === "away" ? Theme.warn : Theme.textDim }
     function section(s) { return s === "ingame" ? "Playing" : s === "online" ? "Online" : s === "away" ? "Away" : "Offline" }
 
-    // Rows: friends, then a row per network to sign in to.
-    // Sign-in rows go between the friends who are on and those who are not.
+    // Rows: Recents (recent conversations), then online/playing friends, sign-in prompts, and offline friends.
     readonly property var rows: {
-        const on = shown.filter(f => f.state !== "offline").map(f => ({ kind: "friend", friend: f }))
-        const off = shown.filter(f => f.state === "offline").map(f => ({ kind: "friend", friend: f }))
-        return on.concat(filter ? [] : setup.map(n => ({ kind: "network", network: n }))).concat(off)
+        const recents = shown
+            .filter(f => (f.lastMessageAt && f.lastMessageAt > 0) || f.unread > 0)
+            .slice()
+            .sort((a, b) => ((b.lastMessageAt || 0) - (a.lastMessageAt || 0)) || ((b.unread || 0) - (a.unread || 0)))
+            .slice(0, 6)
+            .map(f => ({ kind: "friend", section: "Recents", recent: true, friend: f }))
+        const on = shown.filter(f => f.state !== "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
+        const off = shown.filter(f => f.state === "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
+        return recents.concat(on).concat(filter ? [] : setup.map(n => ({ kind: "network", section: "Sign in", network: n }))).concat(off)
     }
 
     function load() { Backend.call("social.overview", {}, (r, err) => { if (!err) view.overview = r }) }
     function openRow(row) {
         if (!row) return
-        if (row.kind === "friend")
+        if (row.kind === "friend") {
+            if (compact) { friendPicked(row.friend); return }
             view.shell.push(Qt.resolvedUrl("FriendPage.qml"), { shell: view.shell, friend: row.friend })
-        else if (row.network.id === "discord")
+        } else if (compact) {
+            view.shell.toast("Sign in from System › Accounts when not in a game", "info")
+        } else if (row.network.id === "discord")
             view.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: view.shell, network: row.network })
         else
             view.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: view.shell })
@@ -113,10 +123,8 @@ FocusScope {
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             readonly property var f: modelData.friend || null
             readonly property var prev: index > 0 ? view.rows[index - 1] : null
-            // A heading where the state changes: Playing, Online, Offline, Sign in.
-            readonly property string heading: modelData.kind === "network"
-                ? (prev && prev.kind === "network" ? "" : "Sign in")
-                : (!prev || prev.kind !== "friend" || prev.friend.state !== f.state ? view.section(f.state) : "")
+            // A heading where the section changes: Recents, Playing, Online, Away, Sign in, Offline.
+            readonly property string heading: !prev || prev.section !== modelData.section ? (modelData.section || "") : ""
             width: list.width
             height: 96 + (heading ? 56 : 0)
 
@@ -186,7 +194,10 @@ FocusScope {
                     }
                     Text {
                         width: parent.width
-                        text: row.f ? view.status(row.f) + " · " + view.networkName(row.f.network)
+                        text: row.f
+                              ? (row.modelData.recent && row.f.lastMessagePreview
+                                 ? row.f.lastMessagePreview + " · " + Format.ago(row.f.lastMessageAt)
+                                 : view.status(row.f) + " · " + view.networkName(row.f.network))
                               : row.modelData.network.state === "setup" ? "Needs setup" : "Not signed in"
                         color: row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
                         opacity: row.current ? 0.8 : 1
@@ -231,7 +242,7 @@ FocusScope {
     }
 
     DetailPanel {
-        visible: !!view.aside
+        visible: !view.compact && !!view.aside
         x: list.width + 48
         width: view.width - x
         height: Math.min(view.height, implicitHeight)

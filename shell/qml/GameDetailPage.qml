@@ -17,9 +17,19 @@ FocusScope {
     Component.onCompleted: {
         actions.forceActiveFocus()
         loadFrameGen()
+        loadPerfOverlay()
+        loadGamepadMode()
         loadPorts()
         loadAchievements()
         loadSaves()
+    }
+    property var perfGame: null
+    function loadPerfOverlay() {
+        Backend.call("perfoverlay.game", { gameId: gameId }, (r, err) => { if (!err) page.perfGame = r })
+    }
+    property var gamepadGame: null
+    function loadGamepadMode() {
+        Backend.call("gamepad.game", { gameId: gameId }, (r, err) => { if (!err) page.gamepadGame = r })
     }
     // Where its saves are kept (saves.status): Steam Cloud, Epic, GOG, RomM.
     property var saves: null
@@ -74,6 +84,8 @@ FocusScope {
                 page.saves = params
             if (method === "achievements.changed" && params.gameId === page.gameId)
                 page.achievements = Object.assign({}, page.achievements || {}, params)
+            if (method === "gamepad.changed")
+                page.loadGamepadMode()
         }
     }
     readonly property bool emulated: ["romm", "emulation"].includes((game || {}).provider)
@@ -186,6 +198,59 @@ FocusScope {
                   if (err) shell.toast(err, "bad")
                   else { page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good") }
               }) },
+            { label: "Performance overlay",
+              value: !page.perfGame ? ""
+                     : page.perfGame.level === "default"
+                       ? "Console default (" + shell.perfLevelName(page.perfGame.effective) + ")"
+                       : shell.perfLevelName(page.perfGame.level),
+              current: page.perfGame ? String(page.perfGame.level) : "default",
+              choices: [
+                  { value: "default", text: "Use console default", detail: "System › Performance overlay" },
+                  { value: "0", text: "Off" },
+                  { value: "1", text: "FPS" },
+                  { value: "2", text: "Compact" },
+                  { value: "3", text: "Detailed" },
+                  { value: "4", text: "Full" },
+              ],
+              pick: (v) => Backend.call("perfoverlay.setGame", { gameId: g.id, level: v === "default" ? "default" : parseInt(v) }, (r, err) => {
+                  if (err) shell.toast(err, "bad")
+                  else { page.perfGame = r; shell.toast("Overlay for " + g.title + ": " + shell.perfLevelName(r.effective), "good") }
+              }) },
+            { label: "Gamepad mode",
+              value: !page.gamepadGame ? "Gamepad (default)"
+                     : page.gamepadGame.mode === "default" ? "Default (Gamepad)"
+                     : page.gamepadGame.mode === "custom" ? "Custom (remapped)"
+                     : (page.gamepadGame.profile ? page.gamepadGame.profile.name : page.gamepadGame.mode),
+              current: page.gamepadGame ? page.gamepadGame.mode : "default",
+              choices: (() => {
+                  const list = [{ value: "default", text: "Default (Gamepad)", detail: "Standard controller" }]
+                  const profs = (page.gamepadGame && page.gamepadGame.profiles) || (shell && shell.gamepadProfiles) || []
+                  for (const p of profs)
+                      list.push({ value: p.id, text: p.name, detail: p.builtin ? "Built-in" : "Custom profile" })
+                  list.push({ value: "custom", text: "Custom (remap for this game)…",
+                              detail: page.gamepadGame && page.gamepadGame.customProfile ? "Edit remap" : "Configure" })
+                  return list
+              })(),
+              pick: (v) => {
+                  if (v === "custom") {
+                      const base = (page.gamepadGame && page.gamepadGame.customProfile) || null
+                      shell.push(Qt.resolvedUrl("GamepadProfileEditor.qml"), {
+                          shell: shell,
+                          gameId: g.id,
+                          gameTitle: g.title || "",
+                          initialProfile: base,
+                          onSaved: (r) => { page.gamepadGame = r },
+                      })
+                      return
+                  }
+                  Backend.call("gamepad.setGame", { gameId: g.id, mode: v }, (r, err) => {
+                      if (err) shell.toast(err, "bad")
+                      else {
+                          page.gamepadGame = r
+                          shell.toast("Gamepad mode for " + g.title + ": " + (r.profile ? r.profile.name : v), "good")
+                      }
+                  })
+              } },
             { label: g.hidden ? "Show in the library again" : "Hide from the library",
               action: () => Backend.call("library.setHidden", { gameId: g.id, hidden: !g.hidden }, (r, err) => {
                   if (err) shell.toast(err, "bad")

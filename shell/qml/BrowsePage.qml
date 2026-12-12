@@ -19,7 +19,7 @@ SubPage {
         anchors.leftMargin: -Theme.margin
         anchors.rightMargin: -Theme.margin
         // Down to the screen's edge: the frame keeps room for hints this page draws itself.
-        anchors.bottomMargin: -80
+        anchors.bottomMargin: -96
         focus: true
         shell: page.shell
         provider: page.provider

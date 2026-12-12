@@ -1,12 +1,15 @@
 import QtQuick
 import Mudos
 
-// Shown between "Play" and the game's first window, so the player is never
-// looking at a frozen home screen wondering whether anything happened.
+// Shown between "Play" and the game's first window (and briefly while closing),
+// with live progress stages (save sync, Proton prefix, shader compilation).
 Rectangle {
     id: root
     property var game: ({})
-    color: Theme.background
+    property string mode: "starting"     // "starting" | "stopping"
+    property string stage: ""
+    property string detail: ""
+    color: "#0a0c12"
 
     GameArt {
         anchors.fill: parent
@@ -16,26 +19,57 @@ Rectangle {
         kind: "hero"
         opacity: 0.35
     }
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.25) }
+            GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.55) }
+            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.90) }
+        }
+    }
     Column {
-        anchors { left: parent.left; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 140 }
-        spacing: 28
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
+        spacing: 20
         Text {
+            visible: !!root.game.provider
+            text: Format.sourceName(root.game).toUpperCase()
+            color: Theme.accent
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.Bold
+            font.letterSpacing: 2.0
+        }
+        Text {
+            width: parent.width
             text: root.game.title || ""
-            color: Theme.text
+            color: "white"
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps
             font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
+            elide: Text.ElideRight
         }
         Row {
             spacing: 24
             BusyDots { anchors.verticalCenter: parent.verticalCenter }
-            Text {
-                text: "Starting…"
-                color: Theme.textDim
-                font.family: Theme.font
-                font.pixelSize: Theme.textLarge
+            Column {
+                spacing: 6
+                anchors.verticalCenter: parent.verticalCenter
+                Text {
+                    text: root.stage || (root.mode === "stopping" ? "Closing…" : "Starting…")
+                    color: Qt.rgba(1, 1, 1, 0.92)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textLarge
+                    font.weight: Font.Medium
+                }
+                Text {
+                    visible: root.detail !== ""
+                    text: root.detail
+                    color: Qt.rgba(1, 1, 1, 0.72)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                }
             }
         }
     }

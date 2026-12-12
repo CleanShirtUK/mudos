@@ -1,32 +1,42 @@
 import QtQuick
 import Mudos
 
-// A settings page floats over the living backdrop: its name in a capsule of
-// glass at the top, the hints in another at the foot.
+// A sub-page floating cleanly over Main.qml's single live Backdrop (never
+// spawning a second out-of-phase Backdrop), with a glass title pill at top and
+// generous content area all the way down to the bottom margin.
 Item {
     id: frame
     property var page
-    readonly property rect area: Qt.rect(Theme.margin, 200, width - 2 * Theme.margin, height - 200 - 160)
-    Backdrop { anchors.fill: parent }
+    readonly property rect area: Qt.rect(Theme.margin, 184, width - 2 * Theme.margin, height - 184 - 96)
+
+    // Subtle dark veil so lists & grids stay legible over the warm glowing backdrop
+    Rectangle {
+        anchors.fill: parent
+        color: Qt.rgba(0.03, 0.02, 0.04, 0.42)
+    }
+
     LiquidGlass {
-        x: Theme.margin - 30; y: 50
-        width: title.implicitWidth + 80; height: 100
+        x: Theme.margin - 24; y: 46
+        width: Math.min(title.implicitWidth + 76, frame.width - 540); height: 92
         frost: 6
     }
     Text {
         id: title
-        x: Theme.margin + 10; y: 50
-        height: 100
+        x: Theme.margin + 12; y: 46
+        height: 92
+        width: Math.min(implicitWidth, frame.width - 616)
         verticalAlignment: Text.AlignVCenter
         text: frame.page ? frame.page.title : ""
         color: "white"
+        elide: Text.ElideRight
         font.family: Theme.displayFont
         font.pixelSize: Theme.textTitle
         font.weight: Font.Bold
     }
-    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 82 } }
+    StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 78 } }
     HintBar {
-        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
+        visible: frame.page && frame.page.hints && frame.page.hints.length > 0
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
         hints: frame.page ? frame.page.hints : []
     }
 }

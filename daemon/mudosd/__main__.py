@@ -10,11 +10,13 @@ import signal
 from .context import Context
 from .db import Database
 from .framegen import FrameGen
+from .gamepad_profiles import GamepadProfiles
 from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
 from .metadata import Metadata
 from .paths import Paths
+from .perfoverlay import PerfOverlay
 from .store import Store
 from .social import Social
 from .companion import Companion
@@ -64,12 +66,17 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.library = Library(ctx, build_providers(ctx))
     ctx.metadata = Metadata(ctx)
     ctx.framegen = FrameGen(ctx)
+    ctx.perfoverlay = PerfOverlay(ctx)
+    ctx.gamepad = GamepadProfiles(ctx)
+    ctx.system = System(ctx)
 
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
-    ctx.rpc.register_object("system", System(ctx))
+    ctx.rpc.register_object("system", ctx.system)
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
+    ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)
+    ctx.rpc.register_object("gamepad", ctx.gamepad)
     ctx.rpc.register_object("store", Store(ctx))
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.social = Social(ctx)

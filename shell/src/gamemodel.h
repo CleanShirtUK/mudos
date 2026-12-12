@@ -18,7 +18,7 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, ProviderRole, TitleRole, PlatformRole, InstalledRole,
         InstallSizeRole, DownloadSizeRole, ArtRole, LastPlayedRole, PlaytimeRole, AddedAtRole,
-        GameRole, SortTitleRole
+        InstalledAtRole, GameRole, SortTitleRole
     };
     using QAbstractListModel::QAbstractListModel;
 

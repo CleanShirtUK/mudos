@@ -20,11 +20,11 @@ FocusScope {
     }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
+        { text: "Quick settings", action: () => root.shell.openQuickSettings() },
+        { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"), action: () => root.shell.cyclePerfOverlay() },
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
         root.frameGen ? { text: "Frame generation " + root.frameGen.running.settings.multiplier + "×", action: () => root.nextMultiplier() } : null,
-        Gamepad.mouseMode ? { text: "Controller as mouse: on", action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
-                          : { text: "Controller as mouse", action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
-        { text: "Home", action: () => root.shell.goHome() },
+        { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
         { text: "Quit game", action: () => root.shell.quitGame() },
     ].filter(x => x)
     Keys.onPressed: (event) => {

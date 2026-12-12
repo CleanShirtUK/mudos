@@ -16,12 +16,12 @@ SubPage {
            { button: "b", text: "Back to game" }]
 
     function back() {
+        if (page.onBackOverride) { page.onBackOverride(); return }
         shell.pop()
         shell.resumeGame()
     }
-    Keys.onPressed: (event) => {
-        if (Buttons.is(event, Buttons.b)) { back(); event.accepted = true }
-    }
+    property var onBackOverride: null
+    onBack: function() { back(); return true }
 
     // Sign-in pages end with "close this window and return to the game":
     // do that for the player.

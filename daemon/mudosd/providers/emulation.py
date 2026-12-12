@@ -17,12 +17,15 @@ from __future__ import annotations
 import asyncio
 import configparser
 import hashlib
+import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
+import sys
 import tomllib
 import urllib.parse
 import zipfile
@@ -351,7 +354,8 @@ class EmulationProvider(Provider):
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
             fail = system.emulator.get("fatal_log")
             fatal = (fail["process"], fail["pattern"]) if fail else None
-            run = ["flatpak", "run", f"--filesystem={self.ctx.paths.games}", system.flatpak]
+            run = ["flatpak", "run", "--device=all", f"--filesystem={self.ctx.paths.games}",
+                   f"--filesystem={self.ctx.paths.config}:ro", system.flatpak]
             if first := self._firmware_install(system):
                 # Installed into the emulator once, in the game's own scope, then
                 # the game. The installer's windows are answered by the launcher
@@ -491,6 +495,10 @@ class EmulationProvider(Provider):
             sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],
                                          "ChallengeMode": "false", "Notifications": "false"}
                                         if ra else {"Enabled": "false"})
+        if system.flatpak == "dev.eden_emu.eden":
+            eden_controls = _eden_controls_ini()
+            if eden_controls:
+                sections.setdefault("Controls", {}).update(eden_controls)
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):
@@ -506,8 +514,9 @@ class EmulationProvider(Provider):
                     changed = True
         if changed:
             path.parent.mkdir(parents=True, exist_ok=True)
+            spaces = not path.name.endswith("qt-config.ini")
             with open(path, "w", encoding="utf-8") as fh:
-                parser.write(fh, space_around_delimiters=True)
+                parser.write(fh, space_around_delimiters=spaces)
 
 
 def _retropad_binds(players: int = 4) -> dict[str, str]:
@@ -527,6 +536,228 @@ def _retropad_binds(players: int = 4) -> dict[str, str]:
         binds.update({f"input_player{n}_{k}_axis": v for k, v in axes.items()})
         binds[f"input_player{n}_joypad_index"] = str(n - 1)
     return binds
+
+
+# ---- Eden (Switch) controller provisioning ---------------------------------
+# Query SDL3 in a short-lived child process so we get each connected pad's
+# exact raw joystick button/axis/hat indices and GUID for Eden's `engine:sdl`
+# config without keeping SDL initialized inside mudosd.
+_SDL3_PROBE_SCRIPT = r"""
+import ctypes, json, sys
+
+class GUID(ctypes.Structure):
+    _fields_ = [("data", ctypes.c_uint8 * 16)]
+
+class AxisIn(ctypes.Structure):
+    _fields_ = [("axis", ctypes.c_int), ("axis_min", ctypes.c_int), ("axis_max", ctypes.c_int)]
+
+class HatIn(ctypes.Structure):
+    _fields_ = [("hat", ctypes.c_int), ("hat_mask", ctypes.c_int)]
+
+class InputUnion(ctypes.Union):
+    _fields_ = [("button", ctypes.c_int), ("axis", AxisIn), ("hat", HatIn)]
+
+class AxisOut(ctypes.Structure):
+    _fields_ = [("axis", ctypes.c_int), ("axis_min", ctypes.c_int), ("axis_max", ctypes.c_int)]
+
+class OutputUnion(ctypes.Union):
+    _fields_ = [("button", ctypes.c_int), ("axis", AxisOut)]
+
+class GamepadBinding(ctypes.Structure):
+    _fields_ = [
+        ("input_type", ctypes.c_int),
+        ("input", InputUnion),
+        ("output_type", ctypes.c_int),
+        ("output", OutputUnion),
+    ]
+
+try:
+    sdl = ctypes.CDLL("libSDL3.so.0")
+except OSError:
+    print("[]")
+    sys.exit(0)
+
+sdl.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
+sdl.SDL_InitSubSystem.restype = ctypes.c_bool
+sdl.SDL_GetGamepads.argtypes = [ctypes.POINTER(ctypes.c_int)]
+sdl.SDL_GetGamepads.restype = ctypes.POINTER(ctypes.c_uint32)
+sdl.SDL_GetGamepadGUIDForID.argtypes = [ctypes.c_uint32]
+sdl.SDL_GetGamepadGUIDForID.restype = GUID
+sdl.SDL_OpenGamepad.argtypes = [ctypes.c_uint32]
+sdl.SDL_OpenGamepad.restype = ctypes.c_void_p
+sdl.SDL_GetGamepadBindings.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+sdl.SDL_GetGamepadBindings.restype = ctypes.POINTER(ctypes.POINTER(GamepadBinding))
+sdl.SDL_CloseGamepad.argtypes = [ctypes.c_void_p]
+sdl.SDL_free.argtypes = [ctypes.c_void_p]
+
+if not sdl.SDL_InitSubSystem(0x00002000):  # SDL_INIT_GAMEPAD
+    print("[]")
+    sys.exit(0)
+
+HAT_NAMES = {1: "up", 2: "right", 4: "down", 8: "left"}
+count = ctypes.c_int(0)
+ids = sdl.SDL_GetGamepads(ctypes.byref(count))
+out = []
+for i in range(count.value):
+    jid = ids[i]
+    raw_guid = bytes(sdl.SDL_GetGamepadGUIDForID(jid).data).hex()
+    # Eden clears the joystick-name CRC in GUID bytes 2..3.
+    guid = (raw_guid[:4] + "0000" + raw_guid[8:]).lower()
+    buttons = {}
+    axes = {}
+    gp = sdl.SDL_OpenGamepad(jid)
+    if gp:
+        bcount = ctypes.c_int(0)
+        binds = sdl.SDL_GetGamepadBindings(gp, ctypes.byref(bcount))
+        for bi in range(bcount.value):
+            b = binds[bi].contents
+            in_spec = None
+            if b.input_type == 1:  # SDL_GAMEPAD_BINDTYPE_BUTTON
+                in_spec = {"type": "button", "index": b.input.button}
+            elif b.input_type == 2:  # SDL_GAMEPAD_BINDTYPE_AXIS
+                in_spec = {"type": "axis", "index": b.input.axis.axis,
+                           "min": b.input.axis.axis_min, "max": b.input.axis.axis_max}
+            elif b.input_type == 3:  # SDL_GAMEPAD_BINDTYPE_HAT
+                in_spec = {"type": "hat", "hat": b.input.hat.hat,
+                           "direction": HAT_NAMES.get(b.input.hat.hat_mask, "")}
+            if not in_spec:
+                continue
+            if b.output_type == 1:  # button
+                buttons[str(b.output.button)] = in_spec
+            elif b.output_type == 2:  # axis
+                axes[str(b.output.axis.axis)] = in_spec
+        if binds:
+            sdl.SDL_free(binds)
+        sdl.SDL_CloseGamepad(gp)
+    out.append({"guid": guid, "buttons": buttons, "axes": axes})
+if ids:
+    sdl.SDL_free(ids)
+sdl.SDL_Quit()
+print(json.dumps(out))
+"""
+
+
+def _probe_sysfs_gamepads() -> list[dict]:
+    """Fallback when SDL3 cannot be queried: read USB/BT joystick IDs from sysfs
+    and assume standard Linux xpad button/axis layout."""
+    out = []
+    for js in sorted(Path("/sys/class/input").glob("js*")):
+        id_dir = js / "device" / "id"
+        if not id_dir.is_dir():
+            continue
+        try:
+            bustype = int((id_dir / "bustype").read_text().strip(), 16)
+            vendor = int((id_dir / "vendor").read_text().strip(), 16)
+            product = int((id_dir / "product").read_text().strip(), 16)
+            version = int((id_dir / "version").read_text().strip(), 16)
+        except (OSError, ValueError):
+            continue
+        guid = struct.pack("<HHHHHHHH", bustype, 0, vendor, 0, product, 0, version, 0).hex()
+        out.append({
+            "guid": guid,
+            "buttons": {
+                "0": {"type": "button", "index": 0}, "1": {"type": "button", "index": 1},
+                "2": {"type": "button", "index": 2}, "3": {"type": "button", "index": 3},
+                "4": {"type": "button", "index": 6}, "6": {"type": "button", "index": 7},
+                "7": {"type": "button", "index": 9}, "8": {"type": "button", "index": 10},
+                "9": {"type": "button", "index": 4}, "10": {"type": "button", "index": 5},
+                "11": {"type": "hat", "hat": 0, "direction": "up"},
+                "12": {"type": "hat", "hat": 0, "direction": "down"},
+                "13": {"type": "hat", "hat": 0, "direction": "left"},
+                "14": {"type": "hat", "hat": 0, "direction": "right"},
+            },
+            "axes": {
+                "0": {"type": "axis", "index": 0, "min": -32768, "max": 32767},
+                "1": {"type": "axis", "index": 1, "min": -32768, "max": 32767},
+                "2": {"type": "axis", "index": 3, "min": -32768, "max": 32767},
+                "3": {"type": "axis", "index": 4, "min": -32768, "max": 32767},
+                "4": {"type": "axis", "index": 2, "min": -32768, "max": 32767},
+                "5": {"type": "axis", "index": 5, "min": -32768, "max": 32767},
+            },
+        })
+    return out
+
+
+def _probe_gamepads() -> list[dict]:
+    try:
+        env = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
+        res = subprocess.run([sys.executable, "-c", _SDL3_PROBE_SCRIPT],
+                             capture_output=True, text=True, timeout=5, env=env)
+        if res.returncode == 0 and res.stdout.strip():
+            pads = json.loads(res.stdout)
+            if isinstance(pads, list) and pads:
+                return pads
+    except (OSError, subprocess.SubprocessError, ValueError) as err:
+        log.debug("SDL3 gamepad probe failed, falling back to sysfs: %s", err)
+    return _probe_sysfs_gamepads()
+
+
+def _eden_bind_token(prefix: str, spec: dict | None, *, trigger: bool = False) -> str:
+    if not spec:
+        return ""
+    kind = spec.get("type")
+    if kind == "button":
+        return f'"{prefix},button:{spec["index"]}"'
+    if kind == "hat" and spec.get("direction"):
+        return f'"{prefix},hat:{spec.get("hat", 0)},direction:{spec["direction"]}"'
+    if kind == "axis":
+        invert = "-" if spec.get("max", 1) < spec.get("min", 0) else "+"
+        return f'"{prefix},axis:{spec["index"]},threshold:0.5,invert:{invert}"'
+    return ""
+
+
+def _eden_controls_ini(pads: list[dict] | None = None) -> dict[str, str]:
+    """Build Eden's [Controls] INI entries for every connected gamepad (up to 4).
+    Eden assigns `port` per normalized GUID and binds raw SDL joystick inputs."""
+    if pads is None:
+        pads = _probe_gamepads()
+    if not pads:
+        return {}
+    btn_map = {
+        "a": "0", "b": "1", "x": "2", "y": "3",
+        "minus": "4", "plus": "6", "lstick": "7", "rstick": "8",
+        "l": "9", "r": "10",
+        "dup": "11", "ddown": "12", "dleft": "13", "dright": "14",
+    }
+    seen_guid: dict[str, int] = {}
+    out: dict[str, str] = {
+        "controller_navigation\\default": "false",
+        "controller_navigation": "true",
+    }
+    for player, pad in enumerate(pads[:4]):
+        guid = str(pad.get("guid", "")).lower()
+        if not re.fullmatch(r"[0-9a-f]{32}", guid):
+            continue
+        port = seen_guid.get(guid, 0)
+        seen_guid[guid] = port + 1
+        prefix = f"engine:sdl,port:{port},guid:{guid}"
+        out[f"player_{player}_type\\default"] = "false"
+        out[f"player_{player}_type"] = "0"   # Pro Controller
+        out[f"player_{player}_connected\\default"] = "false"
+        out[f"player_{player}_connected"] = "true"
+        out[f"player_{player}_vibration_enabled\\default"] = "false"
+        out[f"player_{player}_vibration_enabled"] = "true"
+        buttons = pad.get("buttons") or {}
+        axes = pad.get("axes") or {}
+        for eden_key, sdl_btn in btn_map.items():
+            tok = _eden_bind_token(prefix, buttons.get(sdl_btn))
+            if tok:
+                out[f"player_{player}_button_{eden_key}\\default"] = "false"
+                out[f"player_{player}_button_{eden_key}"] = tok
+        for eden_key, sdl_axis in (("zl", "4"), ("zr", "5")):
+            tok = _eden_bind_token(prefix, axes.get(sdl_axis), trigger=True)
+            if tok:
+                out[f"player_{player}_button_{eden_key}\\default"] = "false"
+                out[f"player_{player}_button_{eden_key}"] = tok
+        for stick_key, ax_x, ax_y in (("lstick", "0", "1"), ("rstick", "2", "3")):
+            sx, sy = axes.get(ax_x), axes.get(ax_y)
+            if sx and sy and sx.get("type") == "axis" and sy.get("type") == "axis":
+                out[f"player_{player}_{stick_key}\\default"] = "false"
+                out[f"player_{player}_{stick_key}"] = (
+                    f'"{prefix},axis_x:{sx["index"]},axis_y:{sy["index"]},'
+                    f'deadzone:0.15,invert_x:+,invert_y:+,range:1.0,threshold:0.5"'
+                )
+    return out
 
 
 # ---- ROM folders ------------------------------------------------------------

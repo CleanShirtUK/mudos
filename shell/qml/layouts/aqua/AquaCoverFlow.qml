@@ -7,10 +7,11 @@ import Mudos
 FocusScope {
     id: flow
     property var shell
-    readonly property var current: view.count ? games.get(view.currentIndex) : null
+    readonly property var currentEntry: view.currentIndex >= 0 && view.currentIndex < feed.items.length ? feed.items[view.currentIndex] : null
+    readonly property var current: currentEntry ? currentEntry.game : null
     readonly property bool currentRunning: !!current && shell && shell.runningId === current.id
 
-    GameFilter { id: games; installedOnly: true; sort: "recent" }
+    HomeFeed { id: feed; runningId: flow.shell ? flow.shell.runningId : "" }
 
     Rectangle {
         anchors.fill: parent
@@ -24,7 +25,7 @@ FocusScope {
         id: view
         focus: true
         anchors.fill: parent
-        model: games
+        model: feed.items
         pathItemCount: 13
         preferredHighlightBegin: 0.5
         preferredHighlightEnd: 0.5
@@ -60,7 +61,10 @@ FocusScope {
         }
         delegate: Item {
             id: cover
-            required property var model
+            required property var modelData
+            readonly property var game: modelData.game
+            readonly property string badge: modelData.badge || ""
+            readonly property string badgeTone: modelData.badgeTone || "accent"
             width: 300; height: 450
             z: PathView.depth
             scale: PathView.size
@@ -72,9 +76,26 @@ FocusScope {
             GameArt {
                 id: art
                 anchors.fill: parent
-                art: cover.model.game.art
-                title: cover.model.game.title
-                provider: cover.model.game.provider
+                art: cover.game.art
+                title: cover.game.title
+                provider: cover.game.provider
+            }
+            Rectangle {
+                visible: cover.badge !== ""
+                anchors { left: art.left; top: art.top; margins: 14 }
+                width: badgeTxt.implicitWidth + 22
+                height: 32
+                radius: Theme.pill(32)
+                color: cover.badgeTone === "good" ? Theme.good : Theme.accent
+                Text {
+                    id: badgeTxt
+                    anchors.centerIn: parent
+                    text: cover.badge
+                    color: "white"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall - 2
+                    font.weight: Font.Bold
+                }
             }
             Item {   // reflection
                 anchors.top: art.bottom
@@ -83,9 +104,9 @@ FocusScope {
                 clip: true
                 GameArt {
                     width: cover.width; height: cover.height
-                    art: cover.model.game.art
+                    art: cover.game.art
                     title: ""
-                    provider: cover.model.game.provider
+                    provider: cover.game.provider
                     transform: Scale { yScale: -1; origin.y: cover.height / 2 }
                     opacity: 0.35
                 }
@@ -102,9 +123,13 @@ FocusScope {
             if (event.key === Qt.Key_Left) { decrementCurrentIndex(); event.accepted = true }
             else if (event.key === Qt.Key_Right) { incrementCurrentIndex(); event.accepted = true }
             else if (!flow.current) return
-            else if (Buttons.is(event, Buttons.a)) { flow.shell.launch(flow.current.id); event.accepted = true }
-            else if (event.key === Buttons.x) {
-                flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
+            else if (Buttons.is(event, Buttons.a)) {
+                if (flow.current.installed) flow.shell.launch(flow.current.id)
+                else flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
+                event.accepted = true
+            } else if (event.key === Buttons.x) {
+                if (!flow.current.installed) flow.shell.install(flow.current.id)
+                else flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.y && flow.currentRunning) { flow.shell.quitGame(); event.accepted = true }
         }

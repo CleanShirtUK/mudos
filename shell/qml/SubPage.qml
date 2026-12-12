@@ -9,26 +9,34 @@ FocusScope {
     id: page
     property var shell
     property string title: ""
+    property string subtitle: ""
     property var hints: [{ button: "b", text: "Back" }]
     default property alias content: body.data
     property var aside: null
-    readonly property int listWidth: aside ? Theme.hubListWidth : Theme.listWidth
+    property var onBack: null
+    property bool bare: false
+    readonly property int listWidth: aside ? Theme.hubListWidth : (bare ? Math.round(width * 0.48) : Theme.listWidth)
     // The panel's least height: pages match it to their list so the two line up.
     property real asideMinHeight: 0
-    readonly property rect area: frame.item ? frame.item.area : Qt.rect(Theme.margin, 192, width - 2 * Theme.margin, 700)
+    readonly property rect area: bare ? Qt.rect(0, 0, width, height) : (frame.item ? frame.item.area : Qt.rect(Theme.margin, 192, width - 2 * Theme.margin, 700))
 
     Keys.onPressed: (event) => {
-        if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
+        if (event.accepted) return
+        if (Buttons.is(event, Buttons.b)) {
+            if (page.onBack && page.onBack()) { event.accepted = true; return }
+            shell.pop(); event.accepted = true
+        }
     }
     // A theme drawn in big pixels (Theme.pixelate > 1): the page is rendered
     // that much smaller and blown up with hard edges.
-    layer.enabled: Theme.pixelate > 1
+    layer.enabled: !bare && Theme.pixelate > 1
     layer.smooth: false
     layer.textureSize: Qt.size(width / Theme.pixelate, height / Theme.pixelate)
 
     Loader {
         id: frame
         anchors.fill: parent
+        active: !page.bare
         source: Theme.part("Frame")
         onLoaded: item.page = page
     }

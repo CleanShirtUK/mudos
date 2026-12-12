@@ -343,17 +343,61 @@ class PortsProvider(Provider):
         return out
 
     # ---- the Store's view ---------------------------------------------------------------
+    @staticmethod
+    def _clean_meta(entry: dict, how: str) -> tuple[str, str, str]:
+        """Return (clean_title, snappy_designation, subheading) for a Quiver port/recomp."""
+        raw_name = str(entry.get("name") or "").strip()
+        project = str(entry.get("projectName") or "").strip()
+        consoles = [CONSOLE_NAMES.get(c, c) for c in entry.get("consoles") or []]
+        console_str = " · ".join(consoles)
+        games_list = entry.get("games") or []
+
+        # Clean title: prefer the underlying game title when single-game, or strip ugly
+        # inline context like "(PC Port)", "(Recompilation)", " - Recomp", or ": ProjectName".
+        title = raw_name
+        if len(games_list) == 1 and isinstance(games_list[0], dict) and games_list[0].get("title"):
+            title = str(games_list[0]["title"]).strip()
+        else:
+            title = re.sub(
+                r"\s*[\(\[]\s*(?:pc\s*port|native\s*port|port|recomp(?:ilation)?|static\s*recomp(?:ilation)?|engine|decompilation|decompiled)\s*[\)\]]\s*$",
+                "", title, flags=re.IGNORECASE
+            ).strip()
+            title = re.sub(
+                r"\s*[-–—:]\s*(?:pc\s*port|native\s*port|static\s*recomp(?:ilation)?|recomp(?:ilation)?)\s*$",
+                "", title, flags=re.IGNORECASE
+            ).strip()
+            if project and title.lower().endswith(f" ({project.lower()})"):
+                title = title[:-(len(project) + 3)].strip()
+            title = title or raw_name
+
+        hay = f"{entry.get('slug', '')} {project} {raw_name} {entry.get('description', '')}".lower()
+        if how == "pc":
+            designation = "Engine Port"
+            kind_desc = "Native PC Engine Port"
+        elif how == "send" or "recomp" in hay:
+            designation = "Recomp"
+            kind_desc = f"{console_str} Static Recompilation" if console_str else "Static Recompilation"
+        else:
+            designation = "Native Port"
+            kind_desc = f"{console_str} Native PC Port" if console_str else "Native PC Port"
+
+        subheading = f"{project} · {kind_desc}" if project and project.lower() != title.lower() else kind_desc
+        return title, designation, subheading
+
     def _card(self, entry: dict, needs: list[dict], installed: set[str]) -> dict:
         art = entry.get("libraryArt") or {}
         states = {n["state"] for n in needs}
         rom = next((s for s in ("missing", "owned", "unowned", "romm") if s in states), "console")
+        how = self._how(entry) or ""
+        title, designation, subheading = self._clean_meta(entry, how)
         return {
-            "id": "port:" + entry["slug"], "title": entry["name"], "offers": [],
+            "id": "port:" + entry["slug"], "title": title, "subheading": subheading, "offers": [],
             "art": {"cover": art.get("capsule") or entry.get("artwork") or "", "wide": art.get("header") or "",
                     "hero": art.get("hero") or "", "logo": art.get("logo") or ""},
             "port": {"slug": entry["slug"], "project": entry.get("projectName") or "",
                      "consoles": [CONSOLE_NAMES.get(c, c) for c in entry.get("consoles") or []],
-                     "rom": rom, "how": self._how(entry) or "",
+                     "designation": designation, "subheading": subheading,
+                     "rom": rom, "how": how,
                      "installed": entry["slug"] in installed},
         }
 
@@ -383,13 +427,16 @@ class PortsProvider(Provider):
                 (sent if self._how(entry) == "send" else waiting).append(card)
         sections = []
         if ready:
-            sections.append({"id": "ports-ready", "title": "PC ports & recompilations: your game is ready",
+            sections.append({"id": "ports-ready", "title": "Ready to Play",
+                             "subtitle": "Native ports & recompilations for games you already own",
                              "items": ready})
         if waiting:
-            sections.append({"id": "ports-needed", "title": "PC ports & recompilations: send your copy of the game",
+            sections.append({"id": "ports-needed", "title": "Native Ports",
+                             "subtitle": "Community-built native PC ports — add your game copy to install",
                              "items": waiting})
         if sent:
-            sections.append({"id": "ports-sent", "title": "PC ports of newer consoles: send your game's files",
+            sections.append({"id": "ports-sent", "title": "Console Recomps",
+                             "subtitle": "Static recompilations of console releases — send your game files",
                              "items": sent})
         return sections
 
@@ -737,15 +784,19 @@ class PortsProvider(Provider):
             if adapter := self.adapters.get(slug):
                 entries += self._pc_entries(entry, adapter, folder, state)
                 continue
+            how = self._how(entry) or ""
+            clean_title, designation, subheading = self._clean_meta(entry, how)
             entries.append({
-                "key": slug, "title": entry["name"], "platform": "linux",
+                "key": slug, "title": clean_title, "platform": "linux",
                 "installed": bool(state), "install_path": str(folder),
                 "art": {k: v for k, v in {"cover": art.get("capsule"), "hero": art.get("hero"),
                                           "logo": art.get("logo"), "landscape": art.get("header"),
                                           "icon": entry.get("artwork")}.items() if v},
                 "extra": {"description": entry.get("description") or "", "project": entry.get("projectName") or "",
                           "version": (state or {}).get("version", ""),
-                          "source": entry.get("projectName") or "",
+                          "source": designation,
+                          "designation": designation,
+                          "subheading": subheading,
                           "plays": entry.get("_plays") or self._plays(entry)},
             })
         return entries

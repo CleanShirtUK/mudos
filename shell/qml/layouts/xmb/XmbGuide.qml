@@ -30,25 +30,26 @@ FocusScope {
         categories: [
             { name: root.game.title || "Game", icon: "gamepad", model: [
                 { title: "Resume", icon: "play", action: () => root.shell.resumeGame() },
+                { title: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles", icon: "gear",
+                  action: () => root.shell.openQuickSettings() },
+                { title: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
+                  subtitle: "A cycles detail views live", icon: "sparkle", action: () => root.shell.cyclePerfOverlay() },
                 { title: "Friends", icon: "people",
                   subtitle: root.shell && root.shell.social.unread ? root.shell.social.unread + " new messages"
                           : root.shell && root.shell.friendsOnline ? root.shell.friendsOnline + " online" : "Chat, invite, join",
                   action: () => root.shell.openSocial() },
                 root.frameGen ? { title: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                                   subtitle: "A changes it, live", icon: "sparkle", action: () => root.nextMultiplier() } : null,
-                Gamepad.mouseMode
-                    ? { title: "Controller as mouse: on", subtitle: "Back to normal controls", icon: "pointer",
-                        action: () => { Gamepad.mouseMode = false; root.shell.resumeGame() } }
-                    : { title: "Controller as mouse", subtitle: "For game menus: stick moves, A clicks", icon: "pointer",
-                        action: () => { Gamepad.mouseMode = true; root.shell.resumeGame() } },
-                { title: "Home", subtitle: "The game stays paused", icon: "home", action: () => root.shell.goHome() },
+                { title: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
+                  subtitle: "A cycles controller profiles", icon: "pointer",
+                  action: () => root.shell.cycleGamepadMode() },
                 { title: "Quit game", icon: "quit", action: () => root.shell.quitGame() },
             ].filter(x => x) },
             { name: "Power", icon: "power", model: [
-                { title: "Sleep", icon: "moon", action: () => root.power("system.sleep") },
+                root.shell && root.shell.canSuspend ? { title: "Sleep", icon: "moon", action: () => root.power("system.sleep") } : null,
                 { title: "Restart", icon: "restart", action: () => root.power("system.restart") },
                 { title: "Turn off", icon: "power", action: () => root.power("system.powerOff") },
-            ] },
+            ].filter(x => x) },
         ]
         onActivated: (e) => { if (e.action) e.action() }
         onLeave: root.shell.resumeGame()

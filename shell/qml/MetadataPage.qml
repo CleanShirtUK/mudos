@@ -17,8 +17,10 @@ SubPage {
         target: Backend
         function onNotification(method, params) { if (method === "metadata.changed") page.status = params }
     }
-    Keys.onPressed: (event) => {
-        if (editing && Buttons.is(event, Buttons.b)) { editing = false; menu.forceActiveFocus(); event.accepted = true }
+    onEditingChanged: Qt.callLater(() => { if (page.editing) form.forceActiveFocus(); else menu.forceActiveFocus() })
+    onBack: function() {
+        if (page.editing) { page.editing = false; return true }
+        return false
     }
 
     readonly property string progressText: {

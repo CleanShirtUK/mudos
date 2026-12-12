@@ -54,6 +54,7 @@ def friend(network: str, fid: str, name: str, *, state: str = "offline", game: s
     return {"key": f"{network}:{fid}", "network": network, "id": fid, "name": name or "Someone",
             "state": state if state in STATES else "offline", "game": game, "appId": app_id,
             "gameId": "", "avatar": avatar, "lastSeen": last_seen, "unread": 0,
+            "lastMessageAt": 0.0, "lastMessagePreview": "",
             "canChat": can_chat, "canInvite": can_invite, "joinable": joinable}
 
 
@@ -266,16 +267,20 @@ class SteamNetwork(Network):
             except ValueError:
                 continue
             kind = event.get("event") if isinstance(event, dict) else None
-            if kind in ("message", "echo"):
+            if kind in ("message", "echo", "chat_message", "incoming"):
                 msg = self._message(event, fid)
                 if msg:
                     if kind == "echo":
                         msg["mine"] = True
+                    if not msg.get("time"):
+                        msg["time"] = time.time()
                     self.social.incoming("steam", fid, msg, live=True)
             elif kind == "typing":
                 self.ctx.rpc.notify("social.typing", {"key": f"steam:{fid}"})
             elif kind == "game_invite":
                 self.social.invited("steam", fid, str(_pick(event, "game_name", "game", "app_id")))
+            elif kind:
+                log.debug("social: steam live event ignored: %s", kind)
         await proc.wait()
 
     async def close(self) -> None:
@@ -403,6 +408,18 @@ class Social:
             self._state = {}
         self._state.setdefault("read", {})      # key -> time of the last message read
         self._state.setdefault("unread", {})    # key -> count of messages not yet seen
+        self._state.setdefault("recent", {})    # key -> {"at": timestamp, "preview": text}
+
+    def _record_recent(self, key: str, ts: float, preview: str = "") -> None:
+        now = ts if ts and ts > 0 else time.time()
+        rec = self._state["recent"].get(key) or {}
+        prev_at = float(rec.get("at") or 0.0)
+        if now >= prev_at or not rec:
+            rec = {"at": now, "preview": (preview or rec.get("preview") or "")[:120]}
+            self._state["recent"][key] = rec
+            if key in self._friends:
+                self._friends[key]["lastMessageAt"] = rec["at"]
+                self._friends[key]["lastMessagePreview"] = rec["preview"]
 
     def start(self) -> None:
         if not self._task:
@@ -458,6 +475,9 @@ class Social:
             await self._share_playing()
             for key, f in found.items():
                 f["unread"] = int(self._state["unread"].get(key, 0))
+                rec = self._state["recent"].get(key) or {}
+                f["lastMessageAt"] = float(rec.get("at") or 0.0)
+                f["lastMessagePreview"] = str(rec.get("preview") or "")
             if self._known:
                 self._announce(self._friends, found)
             self._friends, self._known = found, True
@@ -512,11 +532,16 @@ class Social:
     def incoming(self, network: str, fid: str, msg: dict, live: bool = False) -> None:
         key = f"{network}:{fid}"
         f = self._friends.get(key) or {"name": "A friend"}
+        ts = float(msg.get("time") or time.time())
+        msg = {**msg, "time": ts}
+        self._record_recent(key, ts, str(msg.get("text") or ""))
         self.ctx.rpc.notify("social.message", {"key": key, "message": msg})
         if msg.get("mine"):
+            self._save()
+            self.ctx.rpc.notify("social.changed", self.overview())
             return
         if key == self._open:
-            self._state["read"][key] = max(msg.get("time") or time.time(), time.time())
+            self._state["read"][key] = max(ts, time.time())
         else:
             self._state["unread"][key] = int(self._state["unread"].get(key, 0)) + 1
             if key in self._friends:
@@ -524,6 +549,7 @@ class Social:
             self.ctx.rpc.notify("social.toast", {"kind": "message", "key": key, "name": f["name"],
                                                  "network": network, "text": f"{f['name']}: {msg['text'][:120]}"})
         self._save()
+        self.ctx.rpc.notify("social.changed", self.overview())
 
     def invited(self, network: str, fid: str, game: str) -> None:
         key = f"{network}:{fid}"
@@ -578,8 +604,28 @@ class Social:
                     await net.open(fid)
                 except (ProviderError, OSError) as err:
                     log.info("social: live chat unavailable: %s", err)
+        sorted_msgs = sorted(messages, key=lambda m: m.get("time", 0))
+        if sorted_msgs:
+            last = sorted_msgs[-1]
+            self._record_recent(key, float(last.get("time") or time.time()), str(last.get("text") or ""))
+            self._save()
         self.ctx.rpc.notify("social.changed", self.overview())
-        return {"friend": f, "messages": sorted(messages, key=lambda m: m.get("time", 0)), "error": error}
+        return {"friend": f, "messages": sorted_msgs, "error": error}
+
+    async def rpc_history(self, key: str) -> dict:
+        """Lightweight history check while a chat view is open (ensures real-time sync)."""
+        net, fid, f = self._target(key)
+        if not net.chat:
+            return {"messages": [], "error": ""}
+        try:
+            messages = sorted(await net.history(fid), key=lambda m: m.get("time", 0))
+        except (ProviderError, RpcError) as err:
+            return {"messages": [], "error": str(err)}
+        if messages:
+            last = messages[-1]
+            self._record_recent(key, float(last.get("time") or time.time()), str(last.get("text") or ""))
+            self._save()
+        return {"messages": messages, "error": ""}
 
     async def rpc_close(self) -> None:
         self._open = ""
@@ -596,9 +642,12 @@ class Social:
             await net.send(fid, text[:2000])
         except ProviderError as err:
             raise RpcError(str(err)) from err
-        if not isinstance(net, SteamNetwork) or not net._live:
-            # no live echo for this one: show it now
-            self.ctx.rpc.notify("social.message", {"key": key, "message": {"mine": True, "text": text, "time": time.time()}})
+        now = time.time()
+        self._record_recent(key, now, text)
+        self._save()
+        # Always push immediately so the UI shows it live (FriendPage deduplicates any echo).
+        self.ctx.rpc.notify("social.message", {"key": key, "message": {"mine": True, "text": text, "time": now}})
+        self.ctx.rpc.notify("social.changed", self.overview())
 
     async def rpc_invite(self, key: str) -> None:
         """Invite a friend into the game that is running now."""

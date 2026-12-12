@@ -98,7 +98,10 @@ FocusScope {
             return signIn.concat(friends)
         }
         if (p.kind === "stores")
-            return Sources.available().map((s, i) => {
+            return [{
+                text: "Refresh stores", num: 300, fg: "#00ffff", detail: "SYNC",
+                open: () => { Backend.call("library.refresh", {}); home.shell.toast("Refreshing your game stores…", "info"); return null }
+            }].concat(Sources.available().map((s, i) => {
                 const signedOut = s.provider.needsAccount && !s.provider.account
                 return { text: Sources.shelfName(s), num: 301 + i, fg: signedOut ? "#ff0000" : "",
                          detail: signedOut ? "SIGN IN" : "",
@@ -106,14 +109,14 @@ FocusScope {
                                          : () => gamesPage(301 + i, Sources.shelfName(s),
                                                { provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                                  notInstalledOnly: true, sort: "title" }) }
-            })
+            }))
         if (p.kind === "tools") return tools.items.map((x, i) => ({ text: x.text, num: 601 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
         if (p.kind === "system") return system.items.map((x, i) => ({ text: x.text, num: 701 + i, detail: x.detail || "", open: () => { x.action(); return null } }))
         if (p.kind === "power") return [
-            { text: "Sleep", num: 801, open: () => { home.power("system.sleep"); return null } },
+            home.shell && home.shell.canSuspend ? { text: "Sleep", num: 801, open: () => { home.power("system.sleep"); return null } } : null,
             { text: "Restart", num: 802, open: () => { home.power("system.restart"); return null } },
             { text: "Turn off", num: 803, open: () => { home.power("system.powerOff"); return null } },
-        ]
+        ].filter(x => x)
         return []
     }
     function listGames(filter, first) {
@@ -192,11 +195,12 @@ FocusScope {
             anchors.fill: parent
             visible: !searching.running || home.history.length === 0 && home.current.kind === "index" && searching.ticks > 6
 
-            // Banner
+            // Banner: blue band y=20..100 (height 80). Center MUDOS (165px) + gap (36px) + controller (80px)
+            // horizontally inside 480px (x=100, x=301) and vertically (y=37, giving 17px breathing room above & 16px below).
             Rectangle { y: 20; width: 480; height: 80; color: home.current.kind === "index" ? "#0000ff" : home.game ? "#000000" : "#0000ff" }
             TTMosaic {
                 visible: home.current.kind === "index"
-                col: 2; row: 1; fg: "#ffff00"
+                x: 100; y: 37; fg: "#ffff00"
                 picture: [
                     "#...#..#...#..####....###....####",
                     "##.##..#...#..#...#..#...#..#....",
@@ -209,7 +213,7 @@ FocusScope {
             }
             TTMosaic {
                 visible: home.current.kind === "index"
-                col: 34; row: 1; fg: "#00ffff"; separated: true
+                x: 301; y: 37; fg: "#00ffff"; separated: true
                 picture: [
                     "..####....####..",
                     ".##############.",
@@ -220,7 +224,6 @@ FocusScope {
                     ".####......####.",
                 ]
             }
-            TT { visible: home.current.kind === "index"; col: 2; row: 4; text: "YOUR GAMES, PAGE BY PAGE"; fg: "#00ffff" }
             TT {
                 visible: home.current.kind !== "index" && !home.game
                 col: 2; row: 2; big: true; fg: "#ffff00"

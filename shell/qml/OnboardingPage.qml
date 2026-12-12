@@ -67,8 +67,8 @@ FocusScope {
           note: "Saves come down before you play and go up after. Nothing is overwritten without a copy kept aside." },
         { title: "Good to know",
           facts: [
-              { label: "Guide during a game", value: "Resume, home, quit" },
-              { label: "Hold Guide", value: "Sleep, restart, power off" },
+              { label: "Guide during a game", value: "Resume, quick settings, quit" },
+              { label: "Hold Guide", value: page.shell && page.shell.canSuspend ? "Sleep, restart, power off" : "Restart, power off" },
               { label: "Your own files", value: "Tools › Files from your phone" },
               { label: "Accounts later", value: "System › Accounts" },
               { label: "Streaming later", value: "System › Streaming" },

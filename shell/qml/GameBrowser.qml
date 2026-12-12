@@ -107,6 +107,9 @@ FocusScope {
                         choices: [{ value: "", text: "Any" }].concat(genres.map(g => ({ value: g, text: g }))),
                         pick: (v) => browser.genre = v })
         rows.push({ label: "Search", value: search ? "“" + search + "”" : "", action: () => openSearch() })
+        if (availableMode)
+            rows.push({ label: "Refresh stores", value: "Check for newly purchased games",
+                        action: () => { Backend.call("library.refresh", {}); browser.shell.toast("Refreshing your game stores…", "info") } })
         if (search || genre)
             rows.push({ label: "Clear search and genre", action: () => { browser.search = ""; browser.genre = "" } })
         options.rows = rows
@@ -148,11 +151,12 @@ FocusScope {
             spacing: 16
             // Chips running past an end fade out there instead of being cut.
             readonly property bool overflows: contentWidth > width + 1
-            layer.enabled: overflows
+            // Keep LiquidGlass chips out of an offscreen FBO so screen-space refraction stays aligned.
+            layer.enabled: overflows && Theme.surfaceStyle.material !== "liquid"
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: chipFade
-                maskThresholdMin: 0.5
+                maskThresholdMin: 0.0
                 maskSpreadAtMin: 1.0
             }
             interactive: false
@@ -270,7 +274,7 @@ FocusScope {
         genre: browser.genre
     }
 
-    EdgeFade { id: gridFade; target: grid; fadeHeight: browser.footer > 0 ? 40 : 200 }
+    EdgeFade { id: gridFade; target: grid; fadeHeight: browser.footer > 0 ? 0 : 110 }
 
     GridView {
         id: grid
@@ -283,9 +287,9 @@ FocusScope {
         cellHeight: 408
         model: games
         clip: true
-        // Dissolves under the button hints instead of running behind them.
-        layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        // Softly dissolves above the button hints without an ugly solid bottom slab.
+        layer.enabled: visible && browser.footer <= 0
+        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.0; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
         preferredHighlightBegin: 40
@@ -341,15 +345,6 @@ FocusScope {
         font.pixelSize: Theme.textBody
     }
 
-    Rectangle {   // keeps the hints readable over the grid (within it: a framed page is narrower than the screen)
-        visible: browser.footer <= 0
-        anchors { left: grid.left; right: grid.right; bottom: parent.bottom }
-        height: 220
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "transparent" }
-            GradientStop { position: 0.7; color: Theme.background }
-        }
-    }
     HintBar {
         visible: !keyboard.visible
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin

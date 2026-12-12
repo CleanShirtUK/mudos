@@ -124,6 +124,7 @@ FocusScope {
                     radius: 10
                     GameArt {
                         anchors.fill: parent
+                        decodeSize: Qt.size(220, 220)
                         art: tile.modelData.game ? tile.modelData.game.art : ({})
                         title: tile.modelData.game ? tile.modelData.game.title : ""
                         provider: tile.modelData.game ? tile.modelData.game.provider : ""

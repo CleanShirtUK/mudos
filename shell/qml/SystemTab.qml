@@ -16,6 +16,7 @@ FocusScope {
     property var metadata: ({})
     property var streaming: ({})
     property var homeSaves: ({})
+    property var perfOverlay: ({ level: 0, installed: false })
 
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
@@ -25,6 +26,7 @@ FocusScope {
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
+        Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r })
     }
     onActiveFocusChanged: if (activeFocus) refresh()
 
@@ -72,6 +74,18 @@ FocusScope {
                        label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
                        value: c.name + (c.wired ? " · wired" : c.battery >= 0 ? " · " + c.battery + "%" : ""),
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
+        { text: "Performance overlay", icon: "sparkle",
+          detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
+          action: () => tab.open("PerfOverlayPage.qml"),
+          panel: { title: "Performance overlay",
+                   about: "Default MangoHud telemetry level for games (Off, FPS, Compact, Detailed, Full). "
+                        + "You can also cycle levels live from the Guide menu during any game.",
+                   facts: [
+                       { label: "Default", value: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
+                         tone: tab.perfOverlay.level > 0 ? "good" : "" },
+                       { label: "MangoHud", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
+                         tone: tab.perfOverlay.installed ? "good" : "warn" },
+                   ] } },
         { text: "Streaming", icon: "stream",
           detail: !streaming.installed ? "" : streaming.enabled ? "On" : "Off",
           action: () => tab.open("StreamingPage.qml"),
@@ -103,7 +117,8 @@ FocusScope {
                              tone: homeSaves.on ? "good" : "" }] } },
         { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
-          panel: { title: "Power", about: "Sleep, restart or turn off the console.",
+          panel: { title: "Power", about: tab.shell && tab.shell.canSuspend ? "Sleep, restart or turn off the console."
+                                                                             : "Restart or turn off the console.",
                    note: "Holding the Guide button opens this from anywhere, also during a game." } },
         { text: "About this console", icon: "about",
           action: () => tab.open("AboutPage.qml"),

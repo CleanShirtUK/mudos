@@ -56,7 +56,13 @@ FocusScope {
     }
     readonly property var storeEntries: {
         Backend.providers
-        return Sources.available().map(s => {
+        const refresh = [{
+            title: "Refresh stores",
+            subtitle: "Search for newly purchased games",
+            icon: "restart",
+            action: () => { Backend.call("library.refresh", {}); home.shell.toast("Refreshing your game stores…", "info") }
+        }]
+        return refresh.concat(Sources.available().map(s => {
             const signedOut = s.provider.needsAccount && !s.provider.account
             return signedOut
                 ? { title: Sources.shelfName(s), subtitle: "Sign in to " + s.provider.name, icon: "key",
@@ -66,7 +72,7 @@ FocusScope {
                     folder: folderOf({ provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                        notInstalledOnly: true, sort: "title" },
                                      Sources.shelfName(s), "bag") }
-        })
+        }))
     }
     readonly property var shopEntries: [
         { title: "Shop every store", subtitle: "Steam, Epic and GOG in one place", icon: "cart",
@@ -102,10 +108,10 @@ FocusScope {
         runningId: home.shell ? home.shell.runningId : ""
         categories: [
             { name: "Power", icon: "power", model: [
-                { title: "Sleep", icon: "moon", action: () => home.power("system.sleep") },
+                home.shell && home.shell.canSuspend ? { title: "Sleep", icon: "moon", action: () => home.power("system.sleep") } : null,
                 { title: "Restart", icon: "restart", action: () => home.power("system.restart") },
                 { title: "Turn off", icon: "power", action: () => home.power("system.powerOff") },
-            ] },
+            ].filter(x => x) },
             { name: "Settings", icon: "gear", model: system.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Tools", icon: "tools", model: tools.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Game", icon: "gamepad", model: home.gameEntries },

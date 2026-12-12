@@ -21,8 +21,13 @@ SubPage {
         target: Backend
         function onNotification(method, params) { if (method === "saves.homeChanged") page.status = params }
     }
-    Keys.onPressed: (event) => {
-        if (editing && !working && Buttons.is(event, Buttons.b)) { editing = false; menu.forceActiveFocus(); event.accepted = true }
+    // Keep window activeFocus when switching between menu and form (hiding
+    // the focused item in Qt Quick otherwise drops window focus to null).
+    onEditingChanged: Qt.callLater(() => { if (page.editing) form.forceActiveFocus(); else menu.forceActiveFocus() })
+    onBack: function() {
+        if (page.working) return true
+        if (page.editing) { page.editing = false; return true }
+        return false
     }
 
     function setUp(values) {

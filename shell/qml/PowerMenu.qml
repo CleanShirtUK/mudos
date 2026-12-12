@@ -6,6 +6,8 @@ FocusScope {
     id: root
     property var shell
     property Item returnFocus: null
+    property bool inOverlay: false
+    signal closedOverlay()
     visible: false
 
     function open() {
@@ -16,6 +18,7 @@ FocusScope {
     }
     function close() {
         visible = false
+        if (inOverlay) { closedOverlay(); return }
         if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
         else shell.focusContent()      // what had focus has gone (e.g. a page closed)
     }
@@ -55,12 +58,12 @@ FocusScope {
                 id: menu
                 width: parent.width
                 items: [
-                    { text: "Sleep", action: () => root.power("system.sleep") },
+                    root.shell && root.shell.canSuspend ? { text: "Sleep", action: () => root.power("system.sleep") } : null,
                     { text: "Restart", action: () => root.power("system.restart") },
                     { text: "Restart to recovery", action: () => Boot.restartToRecovery() },
                     { text: "Power off", action: () => root.power("system.powerOff") },
                     { text: "Cancel", action: () => root.close() },
-                ]
+                ].filter(x => x)
             }
         }
     }

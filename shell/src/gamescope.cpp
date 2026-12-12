@@ -246,11 +246,11 @@ bool Gamescope::pointerBounds(int &x, int &y, int &w, int &h) {
     return false;
 }
 
-void Gamescope::fakeMotion(int dx, int dy) {
+void Gamescope::fakeMotion(int dx, int dy, bool relative) {
     if (!m_conn || (!dx && !dy)) return;
     int x, y, w, h;
-    if (!m_gameAppId || !pointerBounds(x, y, w, h)) {
-        // detail 1: relative motion.
+    if (relative || !m_gameAppId || !pointerBounds(x, y, w, h)) {
+        // detail 1: relative motion (needed for 3D camera / mouse-look and when no window bounds).
         xcb_test_fake_input(m_conn, XCB_MOTION_NOTIFY, 1, XCB_CURRENT_TIME, XCB_NONE, int16_t(dx), int16_t(dy), 0);
         xcb_flush(m_conn);
         return;

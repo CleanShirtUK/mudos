@@ -9,6 +9,9 @@ Item {
     property string title: ""
     property string provider: ""
     property string kind: "cover"      // cover (portrait) | hero (wide)
+    // Fixed decode cap decoupled from live animated width/height so animated
+    // tiles (like Aqua's swelling dock icons) never reload/flicker mid-animation.
+    property size decodeSize: kind === "hero" ? Qt.size(1920, 1080) : Qt.size(300, 450)
 
     readonly property string source: {
         const a = art || {}
@@ -68,7 +71,7 @@ Item {
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
-        sourceSize: Qt.size(root.width * 1.25, root.height * 1.25)
+        sourceSize: root.decodeSize
         opacity: ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
     }

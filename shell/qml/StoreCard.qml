@@ -1,8 +1,9 @@
 import QtQuick
 import Mudos
 
-// A game in the store: its cover, the lowest price any store asks, a tag for
-// a discount or a free game, and a dot for every store that sells it.
+// A game in the store or ports catalogue: matches the unified Home GameCard
+// design (240×360, Rounded + GameArt + FocusRing + top-left pill badge +
+// crisp bottom gradient caption/price band).
 Item {
     id: card
     property var game: ({})
@@ -12,8 +13,8 @@ Item {
     readonly property bool owned: (game.owned || []).length > 0
     readonly property var port: game.port || null
 
-    width: 220
-    height: 330
+    width: 240
+    height: 360
     scale: selected ? 1.06 : 1.0
     z: selected ? 2 : 1
     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
@@ -21,94 +22,114 @@ Item {
     Rounded {
         id: frame
         anchors.fill: parent
-        Rectangle {   // until the art arrives: the first store's colour and the title
+        Rectangle { anchors.fill: parent; color: Theme.surface }
+        GameArt {
             anchors.fill: parent
-            color: Qt.darker(Theme.providerColor(card.best.store || "other"), 1.6)
-            Text {
-                anchors { fill: parent; margins: 18 }
-                visible: art.status !== Image.Ready
-                text: card.game.title || ""
-                color: Theme.text
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-                font.weight: Font.DemiBold
-                wrapMode: Text.WordWrap
-                verticalAlignment: Text.AlignVCenter
-                horizontalAlignment: Text.AlignHCenter
-            }
+            art: ({
+                cover: (card.game.art || {}).cover || (card.game.art || {}).wide || "",
+                landscape: (card.game.art || {}).wide || "",
+                hero: (card.game.art || {}).hero || "",
+            })
+            title: card.game.title || ""
+            provider: card.port ? "ports" : (card.best.store || "other")
         }
-        Image {
-            id: art
-            // A portrait cover; the wide capsule (cropped) when a game has none.
-            property bool wide: false
-            anchors.fill: parent
-            source: wide ? (card.game.art || {}).wide || "" : (card.game.art || {}).cover || (card.game.art || {}).wide || ""
-            onStatusChanged: if (status === Image.Error && !wide) wide = true
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-            cache: true
-            sourceSize.height: 330
-        }
-        Rectangle {   // the price band
+        Rectangle {   // bottom title/price band
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: 58
+            height: card.selected ? Math.max(92, infoCol.implicitHeight + 66) : 56
+            Behavior on height { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.5; color: Theme.fade(Theme.scrim, 0.85) }
-                GradientStop { position: 1; color: Theme.fade(Theme.scrim, 0.95) }
+                GradientStop { position: 0.42; color: Theme.fade(Theme.scrim, 0.84) }
+                GradientStop { position: 1; color: Theme.fade(Theme.scrim, 0.96) }
             }
-            Row {   // a dot per store
-                anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: 6 }
-                spacing: 6
-                Repeater {
-                    model: card.offers
-                    Rectangle {
-                        required property var modelData
-                        width: 12; height: 12; radius: 6
-                        color: Theme.providerColor(modelData.store)
-                        border.color: Qt.rgba(1, 1, 1, 0.7)
-                        border.width: 1
-                    }
+            Column {
+                id: infoCol
+                visible: card.selected
+                anchors { left: parent.left; right: parent.right; bottom: footerRow.top; margins: 12; bottomMargin: 4 }
+                spacing: 2
+                Text {
+                    width: parent.width
+                    text: card.game.title || ""
+                    color: "white"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    visible: text !== ""
+                    text: (card.port && card.port.subheading) || card.game.subheading || ""
+                    color: Qt.rgba(1, 1, 1, 0.78)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall - 4
+                    elide: Text.ElideRight
                 }
             }
-            Text {
-                anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter; verticalCenterOffset: 6 }
-                text: card.port ? (card.port.installed ? "Installed" : card.port.rom === "missing" ? "Needs your copy"
-                                   : card.port.rom === "unowned" ? "Needs the PC game"
-                                   : card.port.rom === "owned" ? "You own the game"
-                                   : card.port.rom === "romm" ? "Game in RomM" : "Ready")
-                    : card.owned ? "Owned" : card.best.price || ""
-                color: card.port ? (card.port.installed || (card.port.rom !== "missing" && card.port.rom !== "unowned") ? Theme.good : Theme.warn)
-                    : card.owned ? Theme.good : card.best.free ? Theme.good : "white"
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
-                font.weight: Font.Bold
+            Item {
+                id: footerRow
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 12; rightMargin: 12; bottomMargin: 10 }
+                height: 26
+                Row {   // a dot per store
+                    anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                    spacing: 6
+                    Repeater {
+                        model: card.offers
+                        Rectangle {
+                            required property var modelData
+                            width: 11; height: 11; radius: 6
+                            color: Theme.providerColor(modelData.store)
+                            border.color: Qt.rgba(1, 1, 1, 0.7)
+                            border.width: 1
+                        }
+                    }
+                }
+                Text {
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    text: card.port ? (card.port.installed ? "Installed"
+                                       : card.port.rom === "missing" ? "Add game copy"
+                                       : card.port.rom === "unowned" ? "Needs PC game"
+                                       : card.port.rom === "owned" ? "Ready"
+                                       : card.port.rom === "romm" ? "Ready (RomM)" : "Ready")
+                        : card.owned ? "Owned" : card.best.price || ""
+                    color: card.port ? (card.port.installed || (card.port.rom !== "missing" && card.port.rom !== "unowned") ? Theme.good : Theme.warn)
+                        : card.owned ? Theme.good : card.best.free ? Theme.good : "white"
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall - 2
+                    font.weight: Font.Bold
+                }
             }
         }
     }
-    Rectangle {   // a port: the console its game comes from
+
+    // Port designation pill ("Recomp", "Native Port", "Engine Port")
+    Rectangle {
         visible: !!card.port
         anchors { left: frame.left; top: frame.top; margins: 12 }
-        width: system.implicitWidth + 20
-        height: 34
-        radius: Theme.pill(34)
-        color: Theme.fade(Theme.scrim, 0.85)
+        width: system.implicitWidth + 22
+        height: 32
+        radius: Theme.pill(32)
+        color: Theme.accent
         Text {
             id: system
             anchors.centerIn: parent
-            text: card.port ? (card.port.consoles || []).join(" · ") : ""
+            text: card.port ? (card.port.designation || (card.port.consoles || []).join(" · ") || "Port") : ""
             color: "white"
             font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+            font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold
         }
     }
-    Rectangle {   // the biggest discount, or a game free to keep
+
+    // Discount / Free tag
+    Rectangle {
         visible: !card.owned && !card.port && (card.game.discount > 0 || !!card.game.freeFrom)
         anchors { left: frame.left; top: frame.top; margins: 12 }
-        width: tag.implicitWidth + 20
-        height: 34
-        radius: Theme.pill(34)
+        width: tag.implicitWidth + 22
+        height: 32
+        radius: Theme.pill(32)
         color: card.game.freeFrom ? Theme.accent : Theme.good
         Text {
             id: tag
@@ -118,7 +139,7 @@ Item {
                     ? "Free until " + Qt.formatDate(new Date(card.best.until), "d MMM") : "−" + card.game.discount + "%"
             color: "white"
             font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+            font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold
         }
     }

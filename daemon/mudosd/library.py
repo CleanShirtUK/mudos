@@ -83,7 +83,7 @@ def public_game(game: dict) -> dict:
         "playsFor": PLAYS.get(game["id"], ""),
         "installSize": game["install_size"], "downloadSize": game["download_size"],
         "art": merged_art(game), "lastPlayed": game["last_played"], "playtime": game["playtime"],
-        "addedAt": game["added_at"],
+        "addedAt": game["added_at"], "installedAt": game.get("installed_at", 0.0),
         "description": info["description"],
         "genres": info["genres"], "year": info["year"] or 0,
         "developer": info["developer"] or "", "publisher": info["publisher"] or "",
@@ -99,6 +99,8 @@ def public_game(game: dict) -> dict:
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
         "source": game["extra"].get("source", ""),
+        "designation": game["extra"].get("designation", ""),
+        "subheading": game["extra"].get("subheading", ""),
         # Not a game: a tool the console uses (Lossless Scaling, for frame
         # generation). Kept out of Library and Available.
         "tool": game["id"] in TOOLS,
@@ -399,24 +401,36 @@ class Library:
         via = self.play_with(game)
         if not game["installed"] and not via:
             raise RpcError(f"{game['title']} is not installed", code=412)
+        self.ctx.launcher.begin_starting(game, "Preparing game…", "Checking files and runtime")
         try:
-            # Played through a port, it is still this game that is running
-            # (its play time, the shell's Resume).
-            port = self.game(via) if via else None
-            spec = await self.provider(port["provider"] if port else game["provider"]).launch(port or game)
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
-        if not port and not self.ctx.launcher.state():
-            # The cloud's saves first (a port keeps its own saves).
             try:
-                await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
-            except asyncio.TimeoutError:
-                log.warning("saves of %s took too long to come down; starting anyway", game_id)
-        spec.env.update(self.ctx.framegen.env_for(game))
-        result = await self.ctx.launcher.launch(game, spec)
-        if port and self.ctx.launcher.current:
-            self.ctx.launcher.current["via"] = port["id"]    # its saves are the port's own
-        return result
+                # Played through a port, it is still this game that is running
+                # (its play time, the shell's Resume).
+                port = self.game(via) if via else None
+                target = port or game
+                prov = self.provider(target["provider"])
+                self.ctx.launcher.set_stage(f"Preparing {prov.name}…", target.get("title") or game["title"])
+                spec = await prov.launch(target)
+            except ProviderError as err:
+                raise RpcError(str(err)) from err
+            if not port:
+                # The cloud's saves first (a port keeps its own saves).
+                self.ctx.launcher.set_stage("Syncing saves…", "Checking cloud & home server backups")
+                try:
+                    await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
+                except asyncio.TimeoutError:
+                    log.warning("saves of %s took too long to come down; starting anyway", game_id)
+            spec.env.update(self.ctx.framegen.env_for(game))
+            if hasattr(self.ctx, "perfoverlay"):
+                spec.env.update(self.ctx.perfoverlay.env_for(game))
+            self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
+            result = await self.ctx.launcher.launch(game, spec)
+            if port and self.ctx.launcher.current:
+                self.ctx.launcher.current["via"] = port["id"]    # its saves are the port's own
+            return result
+        except Exception:
+            self.ctx.launcher.abort_starting(game_id)
+            raise
 
     async def rpc_quit(self) -> None:
         await self.ctx.launcher.quit()
@@ -436,7 +450,7 @@ class Library:
         async def work(job):
             await provider.install(game, job)
             # Playable now; the refresh after fills in the exact size and path.
-            self.ctx.db.update_game(game_id, installed=True,
+            self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
                                     install_size=game.get("install_size") or game.get("download_size") or 0)
             self.touch(game_id)
             self.refresh(provider.id)

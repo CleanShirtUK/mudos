@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS games (
     art           TEXT NOT NULL DEFAULT '{}', -- {"cover": url/path, "hero": ..., "logo": ..., "icon": ...}
     extra         TEXT NOT NULL DEFAULT '{}', -- provider-private data needed to install/launch
     added_at      REAL NOT NULL,
+    installed_at  REAL NOT NULL DEFAULT 0,
     last_played   REAL NOT NULL DEFAULT 0,
     playtime      REAL NOT NULL DEFAULT 0,
     hidden        INTEGER NOT NULL DEFAULT 0,
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS settings (
 
 GAME_COLUMNS = ("id", "provider", "key", "title", "sort_title", "platform", "installed",
                 "install_path", "install_size", "download_size", "art", "extra", "added_at",
-                "last_played", "playtime", "hidden")
+                "installed_at", "last_played", "playtime", "hidden")
 
 
 def sort_key(title: str) -> str:
@@ -79,10 +80,14 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
-        # Once: version 3 is the "ports" provider back as the Store's PC
-        # ports, whose rows (and play history) must not be dropped again.
-        if self.conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 3:
             self._retire_ports()
+        if version < 4:
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(games)")}
+            if "installed_at" not in cols:
+                self.conn.execute("ALTER TABLE games ADD COLUMN installed_at REAL NOT NULL DEFAULT 0")
+                self.conn.execute("UPDATE games SET installed_at = added_at WHERE installed = 1 AND installed_at = 0")
         self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def _retire_ports(self) -> None:
@@ -171,22 +176,29 @@ class Database:
                 }
                 old = existing.get(game_id)
                 if old is None:
+                    installed_at = now if record["installed"] else 0.0
                     self.conn.execute(
                         "INSERT INTO games (id, provider, key, title, sort_title, platform, installed,"
-                        " install_path, install_size, download_size, art, extra, added_at)"
-                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        " install_path, install_size, download_size, art, extra, added_at, installed_at)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (game_id, provider, entry["key"], record["title"], record["sort_title"],
                          record["platform"], record["installed"], record["install_path"],
                          record["install_size"], record["download_size"],
-                         json.dumps(record["art"]), json.dumps(record["extra"]), now))
+                         json.dumps(record["art"]), json.dumps(record["extra"]), now, installed_at))
                     changed.add(game_id)
                 elif any(old[k] != v for k, v in record.items()):
+                    if not old["installed"] and record["installed"]:
+                        installed_at = now
+                    elif old["installed"] and not record["installed"]:
+                        installed_at = 0.0
+                    else:
+                        installed_at = float(old.get("installed_at") or 0.0)
                     self.conn.execute(
                         "UPDATE games SET title=?, sort_title=?, platform=?, installed=?, install_path=?,"
-                        " install_size=?, download_size=?, art=?, extra=? WHERE id=?",
+                        " install_size=?, download_size=?, art=?, extra=?, installed_at=? WHERE id=?",
                         (record["title"], record["sort_title"], record["platform"], record["installed"],
                          record["install_path"], record["install_size"], record["download_size"],
-                         json.dumps(record["art"]), json.dumps(record["extra"]), game_id))
+                         json.dumps(record["art"]), json.dumps(record["extra"]), installed_at, game_id))
                     changed.add(game_id)
             removed = set(existing) - seen
             for game_id in removed:

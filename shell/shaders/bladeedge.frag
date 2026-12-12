@@ -2,7 +2,8 @@
 // One blade seen edge on: a curved sheet of brushed metal (or the open
 // blade's colour) whose inner edge bows towards the middle of the screen,
 // with a rounded channel cut into it for its name, casting a soft shadow on
-// what lies inside it. The item reaches past the screen on the outer side.
+// what lies inside it. Uses analytic fwidth() anti-aliasing on both the outer
+// curve and the inner groove so every curve stays razor smooth at any scale.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -23,44 +24,90 @@ layout(std140, binding = 0) uniform buf {
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
+float smoothNoise1(float x, float seed) {
+    float i = floor(x);
+    float f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(hash(vec2(i, seed)), hash(vec2(i + 1.0, seed)), f);
+}
+
+float smoothNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void main() {
     vec2 px = qt_TexCoord0 * vec2(w, h);
     if (side > 0.5) px.x = w - px.x;
-    float t = (px.y - h * 0.5) / (h * 0.5);
-    float edge = w - shadowW - bulge * t * t;
-    float d = edge - px.x;                     // depth into the blade from its edge
 
-    if (d < 0.0) {                             // the shadow it casts
-        float a = 0.42 * exp(d / (shadowW * 0.32));
-        fragColor = vec4(0.0, 0.0, 0.0, a) * qt_Opacity;
+    float halfH = max(1.0, h * 0.5);
+    float t = (px.y - halfH) / halfH;
+    float edge = w - shadowW - bulge * t * t;
+    float d = edge - px.x;                     // horizontal depth into blade from edge
+
+    // Exact perpendicular distance to the parabolic outer edge for uniform AA
+    float slope = -2.0 * bulge * t / halfH;
+    float invNorm = inversesqrt(1.0 + slope * slope);
+    float dPerp = d * invNorm;
+    float edgeFW = max(fwidth(dPerp), 0.9);
+    float bladeMask = smoothstep(-edgeFW, edgeFW, dPerp);
+
+    // Shadow cast onto the area beside the blade
+    float shadowAlpha = 0.42 * exp(min(dPerp, 0.0) / max(1.0, shadowW * 0.34));
+    vec4 shadowCol = vec4(0.0, 0.0, 0.0, shadowAlpha);
+
+    if (bladeMask <= 0.0005) {
+        fragColor = shadowCol * qt_Opacity;
         return;
     }
-    float u = d / strip;
-    // a sheet curving away: lit across its middle, falling off to both sides
-    float cyl = 0.80 + 0.26 * sin(clamp(u, 0.0, 1.0) * 3.14159);
-    if (u > 1.0) cyl = 0.80 + 0.06 * sin(u * 2.1);
-    float vg = 1.10 - 0.24 * (px.y / h);
-    // brushed: fine streaks running down the blade
-    float grain = hash(vec2(floor(px.x * 1.3), 0.0)) * 0.6 + hash(vec2(floor(px.x * 1.3), floor(px.y / 9.0))) * 0.4;
-    vec3 c = tint.rgb * cyl * vg * (0.965 + 0.07 * grain * (1.0 - coloured * 0.6));
 
-    // the channel with the name in it
-    float gc = (g0 + g1) * 0.5 * strip, gw = (g1 - g0) * 0.5 * strip;
+    float dClamped = max(d, 0.0);
+    float u = dClamped / max(1.0, strip);
+
+    // Curved metallic cylinder shading
+    float cyl = u <= 1.0
+        ? (0.80 + 0.26 * sin(u * 3.14159265))
+        : (0.80 + 0.06 * sin(u * 2.1));
+    float vg = 1.10 - 0.24 * (px.y / max(1.0, h));
+
+    // Smooth brushed metal streaks (continuous noise, zero subpixel shimmer)
+    float grain = smoothNoise1(px.x * 0.65, 1.7) * 0.65
+                + smoothNoise2(vec2(px.x * 0.65, px.y / 14.0)) * 0.35;
+    vec3 c = tint.rgb * cyl * vg * (0.968 + 0.064 * grain * (1.0 - coloured * 0.6));
+
+    // Anti-aliased recessed/lit channel with rounded top cap
+    float gc = (g0 + g1) * 0.5 * strip;
+    float gw = max(1.0, (g1 - g0) * 0.5 * strip);
     float capY = grooveTop + gw;
-    float dist = px.y >= capY ? abs(d - gc) - gw : length(vec2(d - gc, px.y - capY)) - gw;
-    if (dist < 0.0) {
-        c *= coloured > 0.5 ? 1.16 : 0.90;
-        c += coloured > 0.5 ? vec3(0.05) : vec3(0.0);
-        float rim = smoothstep(-6.0, 0.0, dist);
-        bool lit = (d < gc) && px.y > capY;    // the side facing the light
-        c += vec3(lit ? 0.16 : -0.14) * rim;
-    } else {
-        c += vec3(0.20) * exp(-dist * dist / 3.0) * 0.6;   // the lip round it
-    }
-    // the edge itself: a bright rim just inside, a dark line on it
-    c += vec3(1.0) * exp(-pow((d - 4.0) / 2.2, 2.0)) * 0.42;
-    c *= 1.0 - 0.45 * smoothstep(2.2, 0.0, d);
-    float a = clamp(d * 1.2, 0.0, 1.0);
-    vec4 shadow = vec4(0.0, 0.0, 0.0, 0.42);
-    fragColor = mix(shadow, vec4(c, 1.0), a) * qt_Opacity;
+    float dist = px.y >= capY
+        ? abs(dClamped - gc) - gw
+        : length(vec2(dClamped - gc, px.y - capY)) - gw;
+    float grooveFW = max(fwidth(dist), 0.9);
+    float inGroove = 1.0 - smoothstep(-grooveFW, grooveFW, dist);
+
+    // Inner channel colour + smooth directional bevel shading (no hard seam at capY)
+    vec3 innerCol = c * (coloured > 0.5 ? 1.16 : 0.90) + (coloured > 0.5 ? vec3(0.05) : vec3(0.0));
+    float rim = smoothstep(-6.5, 0.0, dist);
+    float sideLight = mix(-0.14, 0.16, smoothstep(-gw * 0.35, gw * 0.35, gc - dClamped));
+    float capBlend = smoothstep(capY - gw * 0.5, capY + 6.0, px.y);
+    innerCol += vec3(mix(-0.10, sideLight, capBlend)) * rim;
+
+    // Outer lip highlight smoothly blended outside the groove
+    vec3 outerCol = c + vec3(0.20) * exp(-max(dist, 0.0) * max(dist, 0.0) / 4.0) * 0.58;
+    c = mix(outerCol, innerCol, inGroove);
+
+    // Outer blade bevel: bright highlight just inside, subtle dark contour on the curve
+    float dPerpPos = max(dPerp, 0.0);
+    c += vec3(1.0) * exp(-pow((dPerpPos - 4.0) / 2.4, 2.0)) * 0.40;
+    c *= 1.0 - 0.38 * smoothstep(2.4, 0.0, dPerpPos);
+
+    // Smooth pre-multiplied blend between cast shadow and blade surface
+    vec4 bladeCol = vec4(c, 1.0);
+    fragColor = mix(shadowCol, bladeCol, bladeMask) * qt_Opacity;
 }

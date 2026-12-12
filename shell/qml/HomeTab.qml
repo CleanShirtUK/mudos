@@ -1,35 +1,70 @@
 import QtQuick
 import Mudos
 
-// Installed games, most recently played first. The selected game fills the
-// background; A plays it, X opens its page.
+// Home: recently played, recently installed ("Installed" badge), and recently
+// added Available games ("New" badge). Smooth double-buffered hero crossfade.
 FocusScope {
     id: tab
     property var shell
     property real topInset: 150      // room for the layout's own bar
-    // The highlighted card's game: always the card the player sees selected,
-    // also right after the list re-sorts (a game just played moves first).
-    readonly property var current: row.currentItem && row.count ? row.currentItem.game : null
-    readonly property bool currentRunning: current && shell.runningId === current.id
+    readonly property var currentEntry: row.currentIndex >= 0 && row.currentIndex < feed.items.length ? feed.items[row.currentIndex] : null
+    readonly property var current: currentEntry ? currentEntry.game : null
+    readonly property bool currentRunning: !!current && shell && shell.runningId === current.id
 
-    GameFilter {
-        id: games
-        installedOnly: true
-        sort: "recent"
-        // The library arrives after the view exists; never leave it unselected.
+    HomeFeed {
+        id: feed
+        runningId: tab.shell ? tab.shell.runningId : ""
         onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
     }
 
-    // Background art for the selected game, crossfading as selection moves.
-    GameArt {
-        id: backdrop
-        anchors.fill: parent
-        kind: "hero"
-        art: tab.current ? tab.current.art : ({})
-        title: ""
-        provider: tab.current ? tab.current.provider : ""
-        visible: !!tab.current
+    // Smooth double-buffered hero crossfade (debounced slightly on fast scroll)
+    property string pendingHeroUrl: current && current.art ? (current.art.hero || current.art.landscape || current.art.cover || "") : ""
+    property bool useSlotB: false
+    property string heroUrlA: ""
+    property string heroUrlB: ""
+    Timer {
+        id: heroDebounce
+        interval: 80
+        onTriggered: {
+            const url = tab.pendingHeroUrl
+            if (!url) return
+            if (tab.useSlotB) {
+                if (url === tab.heroUrlB) return
+                tab.heroUrlA = url
+            } else {
+                if (url === tab.heroUrlA) return
+                tab.heroUrlB = url
+            }
+        }
     }
+    onPendingHeroUrlChanged: heroDebounce.restart()
+    Component.onCompleted: if (pendingHeroUrl) { heroUrlA = pendingHeroUrl; useSlotB = false }
+
+    Image {
+        id: heroA
+        anchors.fill: parent
+        source: tab.heroUrlA
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        sourceSize: Qt.size(1920, 1080)
+        opacity: (!tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+        onStatusChanged: if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB) tab.useSlotB = false
+        Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
+    }
+    Image {
+        id: heroB
+        anchors.fill: parent
+        source: tab.heroUrlB
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: true
+        sourceSize: Qt.size(1920, 1080)
+        opacity: (tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+        onStatusChanged: if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB) tab.useSlotB = true
+        Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
+    }
+
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -48,7 +83,7 @@ FocusScope {
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         spacing: Theme.gap
-        model: games
+        model: feed.items
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
         preferredHighlightEnd: width - Theme.margin - 240
@@ -56,9 +91,13 @@ FocusScope {
         keyNavigationEnabled: true
         cacheBuffer: 1200
         delegate: GameCard {
-            required property var model
+            required property var modelData
             anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-            game: model.game
+            game: modelData.game
+            badge: modelData.badge
+            badgeTone: modelData.badgeTone
+            readonly property var job: modelData.game && modelData.game.id ? tab.shell.jobFor(modelData.game.id) : null
+            progress: job ? job.progress : -2
             selected: ListView.isCurrentItem && row.activeFocus
             caption: false   // named large below the row
         }
@@ -67,9 +106,13 @@ FocusScope {
                 if (Buttons.is(event, Buttons.a)) { tab.shell.showTab(2); event.accepted = true }
                 return
             }
-            if (Buttons.is(event, Buttons.a)) { tab.shell.launch(tab.current.id); event.accepted = true }
-            else if (event.key === Buttons.x) {
-                tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
+            if (Buttons.is(event, Buttons.a)) {
+                if (tab.current.installed) tab.shell.launch(tab.current.id)
+                else tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
+                event.accepted = true
+            } else if (event.key === Buttons.x) {
+                if (!tab.current.installed) tab.shell.install(tab.current.id)
+                else tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.y && tab.currentRunning) {
                 tab.shell.quitGame(); event.accepted = true
@@ -99,6 +142,8 @@ FocusScope {
                 if (!g) return ""
                 if (tab.currentRunning) return "Paused · " + Format.sourceName(g)
                 const parts = [Format.sourceName(g)]
+                if (!g.installed) parts.push("Recently added · Available to install")
+                else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
                 if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
                 return parts.join("  ·  ")
@@ -111,7 +156,7 @@ FocusScope {
 
     // Empty console: point the player at Available.
     Column {
-        visible: games.count === 0
+        visible: feed.count === 0
         anchors.centerIn: parent
         spacing: 24
         Text {
@@ -138,6 +183,7 @@ FocusScope {
         hints: !tab.current ? [{ button: "a", text: "Open Available" }]
              : tab.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" },
                                      { button: "x", text: "Details" }]
+             : !tab.current.installed ? [{ button: "a", text: "Details" }, { button: "x", text: "Install" }]
              : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]
     }
 }
