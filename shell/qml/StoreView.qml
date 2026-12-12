@@ -112,7 +112,7 @@ FocusScope {
             readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
             readonly property bool hasSub: !!(modelData && modelData.subtitle)
             width: shelves.width
-            height: (hasSub ? 76 : 56) + 432
+            height: shelfHeader.height + 4 + row.height
             focus: ListView.isCurrentItem
 
             Column {
@@ -141,7 +141,7 @@ FocusScope {
             }
             ListView {
                 id: row
-                y: shelf.hasSub ? 76 : 56
+                y: shelfHeader.height + 4
                 width: parent.width
                 height: 432
                 orientation: ListView.Horizontal
@@ -160,16 +160,23 @@ FocusScope {
                 preferredHighlightEnd: width - rightMargin - 240
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
-                delegate: StoreCard {
+                delegate: Item {
+                    id: slot
                     required property var modelData
                     required property int index
-                    y: (row.height - height) / 2
-                    game: modelData
-                    selected: shelf.activeFocus && ListView.isCurrentItem
-                    onActivated: {
-                        shelves.currentIndex = shelf.index
-                        row.currentIndex = index
-                        view.open(modelData)
+                    readonly property bool isSel: shelf.activeFocus && ListView.isCurrentItem
+                    width: 240
+                    height: row.height
+                    z: isSel ? 2 : 1
+                    StoreCard {
+                        anchors.verticalCenter: parent.verticalCenter
+                        game: slot.modelData
+                        selected: slot.isSel
+                        onActivated: {
+                            shelves.currentIndex = shelf.index
+                            row.currentIndex = slot.index
+                            view.open(slot.modelData)
+                        }
                     }
                 }
                 Keys.onPressed: (event) => {

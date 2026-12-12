@@ -150,12 +150,11 @@ FocusScope {
                     readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
                     readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
                     width: 240
-                    height: 360
-                    y: (row.height - height) / 2
+                    height: row.height
                     z: isSel ? 2 : 1
 
                     ViewAllCard {
-                        anchors.fill: parent
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: slot.isViewAll
                         title: "View All"
                         count: games.count
@@ -167,7 +166,7 @@ FocusScope {
                         }
                     }
                     GameCard {
-                        anchors.fill: parent
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: !slot.isViewAll
                         onActivated: {
                             rows.currentIndex = shelf.index

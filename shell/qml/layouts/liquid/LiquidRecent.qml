@@ -72,22 +72,29 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         keyNavigationEnabled: true
         cacheBuffer: 1200
-        delegate: GameCard {
+        delegate: Item {
+            id: slot
             required property var modelData
             required property int index
-            y: (row.height - height) / 2
-            game: modelData.game
-            badge: modelData.badge
-            badgeTone: modelData.badgeTone
-            readonly property var job: modelData.game && modelData.game.id ? tab.shell.jobFor(modelData.game.id) : null
-            progress: job ? job.progress : -2
-            selected: ListView.isCurrentItem && row.activeFocus
-            caption: false
-            onActivated: {
-                row.currentIndex = index
-                if (modelData.game && modelData.game.id) {
-                    if (modelData.game.installed) tab.shell.launch(modelData.game.id)
-                    else tab.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: tab.shell, gameId: modelData.game.id })
+            readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
+            width: 240
+            height: row.height
+            z: isSel ? 2 : 1
+            GameCard {
+                anchors.verticalCenter: parent.verticalCenter
+                game: slot.modelData.game
+                badge: slot.modelData.badge
+                badgeTone: slot.modelData.badgeTone
+                readonly property var job: slot.modelData.game && slot.modelData.game.id ? tab.shell.jobFor(slot.modelData.game.id) : null
+                progress: job ? job.progress : -2
+                selected: slot.isSel
+                caption: false
+                onActivated: {
+                    row.currentIndex = slot.index
+                    if (slot.modelData.game && slot.modelData.game.id) {
+                        if (slot.modelData.game.installed) tab.shell.launch(slot.modelData.game.id)
+                        else tab.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: tab.shell, gameId: slot.modelData.game.id })
+                    }
                 }
             }
         }
