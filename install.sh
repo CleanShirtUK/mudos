@@ -113,6 +113,11 @@ fetch_tool() {  # name url sha256
     install -Dm755 "$tmp" "$dest"; rm -f "$tmp"
 }
 if [[ $TOOLS == 1 ]]; then
+# Aurelia: lightweight CLI/daemon Steam runtime for console mode (no Big Picture).
+fetch_tool aurelia \
+    https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64 \
+    86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9
+ln -sf "$TOOLS_DIR/aurelia" "$PREFIX/bin/aurelia"
 fetch_tool legendary \
     https://github.com/derrod/legendary/releases/download/0.21.1/legendary_linux_x64 \
     dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45

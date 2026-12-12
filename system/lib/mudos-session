@@ -56,5 +56,13 @@ if [ -r /etc/mudos/gamescope.env ]; then
     . /etc/mudos/gamescope.env
 fi
 
+# QEMU/KVM virtio-gpu KMS cannot scan out Venus DRM modifiers directly under
+# gamescope --backend drm; fall back cleanly to Cage Wayland on VirtIO GPUs.
+if grep -qs 'DRIVER=virtio-pci' /sys/class/drm/card*/device/uevent 2>/dev/null \
+   && command -v cage >/dev/null 2>&1; then
+    export QT_QPA_PLATFORM=wayland
+    exec cage -s -- /usr/bin/mudos-shell
+fi
+
 # shellcheck disable=SC2086
 exec gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell
