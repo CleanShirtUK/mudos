@@ -134,6 +134,27 @@ bc250-safe-defaults)
         systemctl restart "$svc" 2>/dev/null || true
     done
     ;;
+bc250_kyty_setup|bc250-kyty-setup)
+    # Apply MastaG/KytyPS5-Native recommended BC-250 amdgpu & 14 GiB GTT settings
+    mkdir -p /etc/modprobe.d
+    cat > /etc/modprobe.d/bc250-kyty.conf <<'EOF'
+# Managed by Mudos BC-250 KytyPS5-Native integration
+options amdgpu sched_policy=2 vm_update_mode=0 cwsr_enable=0
+EOF
+    # Ensure 14 GiB GTT (3670016 pages) so large PS5 titles (>8 GiB guest RAM) never stall
+    pages=3670016
+    if [[ -f /etc/default/limine ]]; then
+        if grep -q 'ttm\.pages_limit=' /etc/default/limine; then
+            sed -i -E "s|ttm\.pages_limit=[0-9]+|ttm.pages_limit=$pages|g" /etc/default/limine
+        else
+            sed -i -E "s|^(KERNEL_CMDLINE\[default\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
+        fi
+        command -v limine-update >/dev/null 2>&1 && limine-update || true
+    fi
+    if [[ -x /opt/kyty-ps5/install-helper.sh ]]; then
+        /opt/kyty-ps5/install-helper.sh >/dev/null 2>&1 || true
+    fi
+    ;;
 # ---- Handheld / Steam Deck allow-listed hardware actions ---------------------
 handheld-brightness:*)
     pct=${action#handheld-brightness:}

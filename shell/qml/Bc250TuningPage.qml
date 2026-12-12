@@ -24,8 +24,11 @@ SubPage {
         test: { running: false, stage: "", progress: 0, passed: null, summary: "" },
     })
 
+    property var kyty: ({ installed: false, version: "", modprobeOk: false, gttGb: 14, gamesCount: 0, gamesDir: "", warnings: [] })
+
     function refresh() {
         Backend.call("bc250.status", {}, (r, e) => { if (!e && r) page.hw = r })
+        Backend.call("kyty.status", {}, (r, e) => { if (!e && r) page.kyty = r })
     }
     Component.onCompleted: refresh()
 
@@ -126,6 +129,19 @@ SubPage {
           detail: (hw.memory ? hw.memory.gttGb : 14) + " GiB" + (hw.memory && hw.memory.rebootRequired ? " (reboot pending)" : ""),
           subtitle: "Configures ttm.pages_limit & Limine boot parameters",
           action: () => page.cycleMemory() },
+        { text: kyty.installed ? "Update PS5 Emulator (KytyPS5-Native)" : "Install PS5 Emulator (KytyPS5-Native)",
+          detail: kyty.installed ? (kyty.version || "Installed") : "Download",
+          subtitle: "MastaG's native BC-250 PS5 emulator · Place PS5 titles in ~/Games/PS5 (" + (kyty.gamesCount || 0) + " found)",
+          action: () => Backend.call("kyty.install", {}, (r, e) => {
+              page.shell.toast(e ? e : "Downloading KytyPS5-Native (see Downloads)…", e ? "bad" : "info")
+          }) },
+        { text: "Apply BC-250 PS5 Kernel & GPU Fixes",
+          detail: kyty.modprobeOk ? "Applied" : "Recommended",
+          subtitle: "Sets amdgpu sched_policy=2, vm_update_mode=0, cwsr_enable=0 & 14 GiB GTT for KytyPS5-Native",
+          action: () => Backend.call("kyty.applyFixes", {}, (r, e) => {
+              if (e) page.shell.toast(e, "bad")
+              else { if (r) page.kyty = r; page.shell.toast("BC-250 PS5 kernel fixes applied — reboot to activate", "good") }
+          }) },
         { text: "Reset to Safe Defaults",
           danger: true,
           subtitle: "Restores conservative stock CU mask, clocks, and balanced fan curve",
@@ -160,6 +176,8 @@ SubPage {
               tone: hw.cu && hw.cu.activeCus >= 36 ? "good" : "" },
             { label: "VRAM / GTT Pool", value: (hw.memory ? hw.memory.gttGb : 14) + " GiB",
               tone: hw.memory && hw.memory.rebootRequired ? "warn" : "" },
+            { label: "PS5 Native (Kyty)", value: kyty.installed ? ("Ready · " + (kyty.gamesCount || 0) + " title(s)") : "Not installed",
+              tone: kyty.installed ? "good" : "" },
         ],
     })
 

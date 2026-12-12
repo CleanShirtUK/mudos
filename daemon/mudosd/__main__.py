@@ -27,6 +27,7 @@ from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
+from .providers.kyty_ps5 import KytyPs5Provider
 from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
@@ -46,8 +47,11 @@ log = logging.getLogger("mudosd")
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
     steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
-    return [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx), FlatpakProvider(ctx),
-            PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
+    provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx), FlatpakProvider(ctx),
+             PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
+    if ctx.profile == "bc250":
+        provs.append(KytyPs5Provider(ctx))
+    return provs
 
 
 class Session:
@@ -123,6 +127,8 @@ async def main_async(args: argparse.Namespace) -> None:
         ctx.handheld = HandheldHardware(ctx)
         ctx.rpc.register_object("bc250", ctx.bc250)
         ctx.rpc.register_object("handheld", ctx.handheld)
+        if "kyty_ps5" in ctx.library.providers:
+            ctx.rpc.register_object("kyty", ctx.library.providers["kyty_ps5"])
     ctx.social = Social(ctx)
     ctx.rpc.register_object("social", ctx.social)
     from .achievements import Achievements
