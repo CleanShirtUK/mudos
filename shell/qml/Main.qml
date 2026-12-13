@@ -403,6 +403,51 @@ Window {
     }
     onActiveFocusItemChanged: wake()
 
+    // UI test probe (Backend.probeEnabled: MUDOS_STATE_PROBE set): the
+    // navigation state as JSON whenever it changes, for the chaos fuzzer.
+    function describeItem(item) {
+        if (!item) return ""
+        const parts = []
+        for (let it = item; it && parts.length < 5; it = it.parent) {
+            const t = String(it).split("(")[0].replace(/_QML(TYPE)?_\d+$/, "")
+            parts.push(it.objectName ? t + "#" + it.objectName : t)
+        }
+        return parts.join(" < ")
+    }
+    Timer {
+        interval: 200
+        repeat: true
+        running: Backend.probeEnabled()
+        property string last: ""
+        onTriggered: {
+            const f = home.activeFocusItem
+            const state = {
+                depth: stack.depth,
+                page: home.describeItem(stack.currentItem).split(" < ")[0],
+                pagesOpen: Ui.pagesOpen,
+                sheetsOpen: Ui.sheetsOpen,
+                guideOpen: home.guideOpen,
+                powerMenu: powerMenu.visible,
+                pairing: pairing.visible,
+                notice: notices.visible,
+                installChoice: installChoice.visible,
+                noController: noController.active,
+                theme: Themes.current,
+                layout: Theme.layout,
+                ambient: Ui.ambient,
+                focus: home.describeItem(f),
+                focusRect: f ? (function() { const p = f.mapToItem(null, 0, 0)
+                                  return [Math.round(p.x), Math.round(p.y), Math.round(f.width), Math.round(f.height)].join(",") })() : "",
+                focusVisible: !!f && f.visible && f.width > 0 && f.height > 0,
+                focusInWindow: !!f && f !== home.contentItem
+            }
+            const json = JSON.stringify(state)
+            if (json === last) return
+            last = json
+            Backend.probe(JSON.stringify(Object.assign({ t: Date.now() }, state)))
+        }
+    }
+
     // Preview shell only: a tab or page to show at start, or a sequence of
     // them (MUDOS_PREVIEW_SEQ: [{tab, open, props}], one every 5 s, each step
     // logged), for screenshots of every view.

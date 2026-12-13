@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSaveFile>
 #include <QHash>
 #include <QJSValue>
 #include <QJsonValue>
@@ -41,6 +42,16 @@ public:
     Q_INVOKABLE QString previewValue(const QString &name) const {
         return qEnvironmentVariableIsSet("MUDOS_READONLY") ? qEnvironmentVariable(("MUDOS_PREVIEW_" + name).toUtf8().constData())
                                                            : QString();
+    }
+    // UI test probe (the chaos fuzzer): with MUDOS_STATE_PROBE=<file> set,
+    // the shell writes its navigation state there as JSON whenever it
+    // changes. Unset, as on every real console, it does nothing.
+    Q_INVOKABLE bool probeEnabled() const { return qEnvironmentVariableIsSet("MUDOS_STATE_PROBE"); }
+    Q_INVOKABLE void probe(const QString &json) const {
+        const QString path = qEnvironmentVariable("MUDOS_STATE_PROBE");
+        if (path.isEmpty()) return;
+        QSaveFile f(path);
+        if (f.open(QIODevice::WriteOnly)) { f.write(json.toUtf8()); f.commit(); }
     }
     Q_INVOKABLE void call(const QString &method, const QVariantMap &params = {},
                           const QJSValue &callback = QJSValue());
