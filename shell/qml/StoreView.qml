@@ -261,7 +261,7 @@ FocusScope {
         BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.loading }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached." : "Nothing in the stores right now."
+            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached. Is the console online? See System › Network & Wi-Fi." : "Nothing in the stores right now."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -285,7 +285,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and PC ports"
+            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and native versions"
             color: view.typed ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

@@ -55,20 +55,20 @@ FocusScope {
           facts: [
               { label: "Stores", value: "Steam, Epic Games, GOG" },
               { label: "Your collection", value: "RomM, played in its emulators" },
-              { label: "Flatpak", value: "Free games from Flathub" },
+              { label: "Free games", value: "Hundreds, from Flathub" },
               { label: "Controls", value: "Only the controller, always" },
           ],
           note: "Every game starts from this screen. No store launcher ever opens." },
         null,   // the selected store, from the accounts list
         null,   // streaming, from its list
-        { title: "Frame generation (LSFG-VK)",
+        { title: "Frame generation",
           facts: [
               { label: "Status", value: page.frameGen.available ? "Ready" : (page.frameGen.reason || "Needs Lossless Scaling"),
                 tone: page.frameGen.available ? "good" : "warn" },
               { label: "Default", value: page.frameGen.settings && page.frameGen.settings.enabled
                                          ? (page.frameGen.settings.multiplier || 2) + "× on" : "Per-game" },
           ],
-          note: "Lossless Scaling multiplies frame rates (2× / 3× / 4×) via Vulkan across Proton games, native ports, and emulators." },
+          note: "Smoother motion in most games: Windows games, native versions and emulators alike. It needs Lossless Scaling from Steam." },
         { title: "Your saves",
           facts: [
               { label: "Steam games", value: "Steam Cloud" },
@@ -81,6 +81,7 @@ FocusScope {
         { title: "Good to know",
           facts: [
               { label: "Guide during a game", value: "Resume, quick settings, quit" },
+              { label: "Guide at Home", value: "Quick settings" },
               { label: "Hold Guide", value: page.shell && page.shell.canSuspend ? "Sleep, restart, power off" : "Restart, power off" },
               { label: "Your own files", value: "Tools › Files from your phone" },
               { label: "Wi-Fi & Network", value: "System › Network & Wi-Fi" },
@@ -127,7 +128,7 @@ FocusScope {
                 font.pixelSize: Theme.textBody
                 text: [
                     "This console is run entirely with the controller. Your Steam, Epic Games and GOG "
-                    + "libraries, your RomM collection and ports sit side by side in one library; "
+                    + "libraries, your RomM collection and native versions of classics sit side by side in one library; "
                     + "games start straight from here, with no store launchers.",
                     "Sign in to each store you use, plus RetroAchievements and Discord — once each. "
                     + "Steam asks twice, also once only: for your library and downloads, then for Valve's "
@@ -135,8 +136,8 @@ FocusScope {
                     "Play the console on a phone, tablet, TV or computer at home with the free "
                     + "Moonlight app. Turn streaming on to let your devices find it, then pair each "
                     + "one once with the PIN it shows. You can skip this and do it later.",
-                    "Lossless Scaling (lsfg-vk) adds smooth 2×, 3× or 4× frame generation to Proton "
-                    + "games, ports, and emulators. If you own Lossless Scaling on Steam, you can "
+                    "Lossless Scaling makes motion smoother by drawing extra frames between the ones a "
+                    + "game draws (2×, 3× or 4×), in most games. If you own Lossless Scaling on Steam, you can "
                     + "install it right here or configure it anytime later in Tools › Frame generation.",
                     "Most saves follow you by themselves, through each store's cloud and RomM. Some Epic "
                     + "and GOG games have no cloud saves: those can back up to a computer at home with "
