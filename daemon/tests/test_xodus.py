@@ -56,6 +56,15 @@ class XodusTests(unittest.TestCase):
         self.assertEqual(uwp_entry["extra"]["designation"], "Legacy UWP")
         self.assertIn("unsupported", uwp_entry["extra"])
 
+        ext_prod = {
+            "ProductId": "9NMW7RJ8FP94",
+            "LocalizedProperties": [{"ProductTitle": "Crash Bandicoot 4"}],
+            "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": []}}}],
+        }
+        ext_entry = _parse_ms_product(ext_prod, {}, "GB")
+        self.assertEqual(ext_entry["extra"]["designation"], "External Launcher")
+        self.assertIn("unsupported", ext_entry["extra"])
+
     def test_launch_prefers_proton_xo_and_xgameruntime_override(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

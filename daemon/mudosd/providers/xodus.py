@@ -278,6 +278,19 @@ class XodusProvider(Provider):
             raise ProviderError(extra["unsupported"])
         pid = str(extra.get("productId") or game["key"])
         market = str(extra.get("market") or self._auth().get("market") or "US")
+        source_id = str(extra.get("contentId") or "").strip()
+        if not source_id:
+            source_id = await asyncio.to_thread(
+                _resolve_pc_content_id,
+                pid,
+                list(extra.get("bundledIds") or []),
+                market,
+            ) or ""
+        if not source_id:
+            raise ProviderError(
+                f"{game['title']} does not have a downloadable Windows PC (MSIXVC) package — "
+                "it may require Battle.net, EA App, or Ubisoft Connect."
+            )
         base = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
         target = base / pid
         target.mkdir(parents=True, exist_ok=True)
@@ -294,7 +307,7 @@ class XodusProvider(Provider):
                 job.update(stage="Downloading & decrypting", progress=pct)
 
         await procutil.stream(
-            [self.exe, "streaming", pid, str(target), "--parallel", "4", "--market", market],
+            [self.exe, "streaming", source_id, str(target), "--parallel", "4", "--market", market],
             on_line,
         )
         # xodus-cli streaming returns exit code 0 even when license/space checks abort early;
@@ -396,20 +409,39 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
         return None
     desc = str(loc.get("ShortDescription") or loc.get("ProductDescription") or "").strip()
 
-    # Check package family / GDK vs legacy UWP
+    # Check package family / GDK vs legacy UWP vs external launcher / bundle
     skus = prod.get("DisplaySkuAvailabilities") or []
     pkg_formats: list[str] = []
-    size_bytes = 0
+    pc_msixvc_cid = ""
+    pc_msixvc_size = 0
+    any_size = 0
+    bundled_ids: list[str] = []
     for sku_wrap in skus:
         sku = (sku_wrap or {}).get("Sku") or {}
-        for pkg in (sku.get("Properties") or {}).get("Packages") or []:
-            if fmt := pkg.get("PackageFormat"):
-                pkg_formats.append(str(fmt).upper())
+        props = sku.get("Properties") or {}
+        for b in props.get("BundledSkus") or []:
+            bid = str((b or {}).get("BigId") or "").upper()
+            if bid and bid not in bundled_ids:
+                bundled_ids.append(bid)
+        for pkg in props.get("Packages") or []:
+            fmt = str(pkg.get("PackageFormat") or "").upper()
+            if fmt:
+                pkg_formats.append(fmt)
             sz = int(pkg.get("MaxDownloadSizeInBytes") or 0)
-            if sz > size_bytes:
-                size_bytes = sz
+            if sz > any_size:
+                any_size = sz
+            plats = [str((pd or {}).get("PlatformName") or "") for pd in pkg.get("PlatformDependencies") or []]
+            is_pc = (not plats) or ("Windows.Desktop" in plats)
+            if is_pc and ("MSIXVC" in fmt or "XVC" in fmt):
+                cid = str(pkg.get("ContentId") or "").strip()
+                if cid and not pc_msixvc_cid:
+                    pc_msixvc_cid = cid
+                if sz > pc_msixvc_size:
+                    pc_msixvc_size = sz
     has_msixvc = any("MSIXVC" in f or "XVC" in f for f in pkg_formats)
     legacy_uwp = bool(pkg_formats) and not has_msixvc
+    external_launcher = (not pkg_formats) and (not bundled_ids)
+    size_bytes = pc_msixvc_size or any_size
 
     art: dict[str, str] = {}
     for img in loc.get("Images") or []:
@@ -426,17 +458,35 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
             art.setdefault("landscape", uri)
 
     inst = installed.get(pid)
+    if external_launcher:
+        designation = "External Launcher"
+    elif legacy_uwp:
+        designation = "Legacy UWP"
+    elif bundled_ids and not has_msixvc:
+        designation = "GDK Bundle"
+    else:
+        designation = "GDK / MSIXVC"
+
     extra: dict[str, Any] = {
         "productId": pid,
         "market": market,
         "description": desc,
         "source": "Xbox / Game Pass",
-        "designation": "Legacy UWP" if legacy_uwp else "GDK / MSIXVC",
+        "designation": designation,
     }
+    if pc_msixvc_cid:
+        extra["contentId"] = pc_msixvc_cid
+    if bundled_ids:
+        extra["bundledIds"] = bundled_ids
     if inst and inst.get("exe"):
         extra["exe"] = inst["exe"]
     if legacy_uwp:
         extra["unsupported"] = "Legacy pre-GDK UWP title — upstream Xodus currently supports modern GDK / MSIXVC packages only."
+    elif external_launcher:
+        extra["unsupported"] = (
+            "Requires a third-party PC launcher (Battle.net, EA App, or Ubisoft Connect) — "
+            "no native MSIXVC package is available for Xodus."
+        )
 
     return {
         "key": pid,
@@ -465,6 +515,45 @@ def _find_gdk_exe(folder: Path) -> str:
         if any(skip in low for skip in ("unins", "crash", "redist", "vc_redist", "directx", "helper")):
             continue
         return str(exe.relative_to(folder))
+    return ""
+
+
+def _resolve_pc_content_id(pid: str, bundled_ids: list[str], market: str) -> str:
+    """Resolve a Microsoft Store BigId (or bundle's child BigIds) to a Windows.Desktop MSIXVC ContentId UUID."""
+    to_check = list(dict.fromkeys([pid, *bundled_ids]))
+    visited: set[str] = set()
+    for depth in range(2):
+        batch = [x for x in to_check if x and x not in visited]
+        if not batch:
+            break
+        visited.update(batch)
+        next_ids: list[str] = []
+        try:
+            data = _http_json(
+                DISPLAY_CATALOG.format(
+                    ids=urllib.parse.quote(",".join(batch[:CATALOG_BATCH])),
+                    market=urllib.parse.quote(market),
+                ),
+                15.0,
+            )
+        except Exception as err:  # noqa: BLE001
+            log.warning("DisplayCatalog ContentId lookup failed for %s: %s", batch, err)
+            break
+        for prod in (data or {}).get("Products") or []:
+            for sa in prod.get("DisplaySkuAvailabilities") or []:
+                props = ((sa or {}).get("Sku") or {}).get("Properties") or {}
+                for pkg in props.get("Packages") or []:
+                    fmt = str(pkg.get("PackageFormat") or "").upper()
+                    plats = [str((pd or {}).get("PlatformName") or "") for pd in pkg.get("PlatformDependencies") or []]
+                    if ("Windows.Desktop" in plats) and ("MSIXVC" in fmt or "XVC" in fmt):
+                        cid = str(pkg.get("ContentId") or "").strip()
+                        if cid:
+                            return cid
+                for b in props.get("BundledSkus") or []:
+                    bid = str((b or {}).get("BigId") or "").upper()
+                    if bid and bid not in visited:
+                        next_ids.append(bid)
+        to_check = next_ids
     return ""
 
 
