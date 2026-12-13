@@ -24,6 +24,8 @@ QtObject {
     }
 
     function label(button) {
+        if (button === "lr") return "◀ ▶"    // the d-pad's left and right
+        if (button === "guide") return "Guide"
         const s = Gamepad.style
         if (s === "playstation")
             return ({ a: "✕", b: "○", x: "□", y: "△", lb: "L1", rb: "R1", lt: "L2", rt: "R2",

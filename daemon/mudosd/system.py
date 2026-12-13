@@ -190,6 +190,18 @@ class System:
                         }
             except procutil.CommandError:
                 pass
+        if enabled and not connected:
+            # The scan list can come back empty or without its active mark
+            # mid-rescan (as a game starts): the active connection still says.
+            try:
+                active = await procutil.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"], timeout=5)
+                for line in active.splitlines():
+                    parts = line.rsplit(":", 1)
+                    if len(parts) == 2 and "wireless" in parts[1]:
+                        connected = parts[0].replace("\\:", ":")
+                        break
+            except procutil.CommandError:
+                pass
         networks = sorted(by_ssid.values(), key=lambda n: (not n["active"], not n["saved"], -n["signal"], n["ssid"].lower()))
         return {
             "available": True, "enabled": enabled, "connected": connected,

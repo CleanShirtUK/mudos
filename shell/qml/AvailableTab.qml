@@ -2,18 +2,44 @@ import QtQuick
 import QtQuick.Effects
 import Mudos
 
-// Everything you own that is not on the console yet, ready to install: one
-// shelf per provider, with its account state. Every shelf opens with a
-// "View All" card before the games, and Refresh searches stores on demand.
+// Everything you can install with one press: native versions of games you
+// own (first), then one shelf per provider of what you own and have not
+// installed, with its account state, and free games. Every provider shelf
+// opens with a "View All" card before the games; Refresh searches the stores.
 FocusScope {
     id: tab
     property var shell
     property real topInset: 150      // room for the layout's own bar
     property real footer: 0
     readonly property real side: footer > 0 ? 38 : Theme.margin
-    readonly property var shelfList: { Backend.providers; return Sources.available() }
+    // Native versions (ports, recompilations) whose game is owned and at hand:
+    // one press installs them (and the game, if need be). From ports.ready.
+    property var readyPorts: []
+    function loadReadyPorts() {
+        Backend.call("ports.ready", {}, (r, err) => { if (!err) tab.readyPorts = r || [] })
+    }
+    Component.onCompleted: loadReadyPorts()
+    onVisibleChanged: if (visible) loadReadyPorts()
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "ports.changed" || method === "romm.indexChanged"
+                || (method === "job.changed" && params && params.state === "done")) tab.loadReadyPorts()
+        }
+    }
+    readonly property var shelfList: {
+        Backend.providers
+        const list = Sources.available()
+        return tab.readyPorts.length ? [{ ports: true }].concat(list) : list
+    }
+    readonly property var noProvider: ({ id: "", name: "", available: true, needsAccount: false })
     readonly property bool anyRefreshing: Backend.providers.some(p => !!p.refreshing)
 
+    // A native version opens on its game's page when the game is in the
+    // library (PortPage does that), else on its own page.
+    function openPort(card) {
+        tab.shell.push(Qt.resolvedUrl("PortPage.qml"), { shell: tab.shell, game: card })
+    }
     function refreshAll() {
         Backend.call("library.refresh", {})
         if (tab.shell) tab.shell.toast("Refreshing your game stores…", "info")
@@ -48,24 +74,39 @@ FocusScope {
         clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
+        // below the intro line, so it stays in view on the first shelf
+        preferredHighlightBegin: headerItem ? headerItem.height : 0
         preferredHighlightEnd: height - 500
         highlightMoveDuration: Theme.normal
         bottomMargin: tab.footer > 0 ? 116 : 140
         cacheBuffer: 1600
+        // What this space is, next to Library (installed) and Store (new games).
+        header: Text {
+            x: tab.side
+            width: shelves.width - 2 * tab.side
+            height: implicitHeight + 20
+            text: "Ready to install: the games you own, native versions of them, and free games. One press installs any of them."
+            elide: Text.ElideRight
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
 
         delegate: FocusScope {
             id: shelf
             required property var modelData
             required property int index
-            readonly property var provider: modelData.provider
-            readonly property var platform: modelData.platform
+            // The native-versions shelf: store cards, no provider.
+            readonly property bool portsShelf: !!modelData.ports
+            readonly property var provider: modelData.provider || tab.noProvider
+            readonly property var platform: modelData.platform || null
             readonly property bool signedOut: provider.needsAccount && !provider.account
             readonly property bool onViewAll: row.visible && row.currentIndex === 0 && games.count > 0
             readonly property var focusGame: row.visible && row.currentIndex > 0 && games.count
                                              ? games.get(row.currentIndex - 1) : null
+            readonly property var focusPort: portsShelf && portRow.currentIndex >= 0 ? tab.readyPorts[portRow.currentIndex] : null
             width: shelves.width
-            height: 64 + (signedOut || !provider.available || games.count === 0 ? 150 : 448)
+            height: 64 + (portsShelf ? 448 : signedOut || !provider.available || games.count === 0 ? 150 : 448)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -79,7 +120,7 @@ FocusScope {
 
             GameFilter {
                 id: games
-                provider: shelf.provider.id
+                provider: shelf.portsShelf ? "-" : shelf.provider.id
                 platform: shelf.platform ? shelf.platform.id : ""
                 notInstalledOnly: true
                 onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
@@ -92,7 +133,7 @@ FocusScope {
                 height: 56
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: Sources.shelfName(shelf)
+                    text: shelf.portsShelf ? "Native versions of games you own" : Sources.shelfName(shelf)
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
@@ -100,7 +141,8 @@ FocusScope {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.platform ? shelf.provider.name + " · " + shelf.platform.games + " games"
+                    text: shelf.portsShelf ? "Often sharper and smoother. One press installs it, and the game too if needed"
+                        : shelf.platform ? shelf.provider.name + " · " + shelf.platform.games + " games"
                         : shelf.provider.id === "flatpak" ? "Free games from Flathub"
                         : !shelf.provider.available ? shelf.provider.reason
                         : (shelf.provider.account ? "Signed in as " + shelf.provider.account.name : "")
@@ -117,7 +159,7 @@ FocusScope {
             // Signed out / unavailable: one clear action instead of an empty shelf.
             Rectangle {
                 id: action
-                visible: shelf.signedOut || !shelf.provider.available || games.count === 0
+                visible: !shelf.portsShelf && (shelf.signedOut || !shelf.provider.available || games.count === 0)
                 focus: visible
                 x: tab.side
                 anchors.top: header.bottom
@@ -150,7 +192,7 @@ FocusScope {
 
             ListView {
                 id: row
-                visible: !action.visible
+                visible: !action.visible && !shelf.portsShelf
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
                 height: 432
@@ -214,6 +256,45 @@ FocusScope {
                     }
                 }
             }
+            ListView {
+                id: portRow
+                visible: shelf.portsShelf
+                focus: visible
+                anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
+                height: 432
+                orientation: ListView.Horizontal
+                clip: true
+                leftMargin: tab.side
+                rightMargin: tab.side
+                spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
+                model: shelf.portsShelf ? tab.readyPorts : []
+                keyNavigationEnabled: true
+                highlightRangeMode: ListView.ApplyRange
+                preferredHighlightBegin: tab.side
+                preferredHighlightEnd: width - tab.side - 240
+                highlightMoveDuration: Theme.normal
+                delegate: Item {
+                    id: pslot
+                    required property var modelData
+                    required property int index
+                    readonly property bool isSel: ListView.isCurrentItem && portRow.activeFocus
+                    width: 240
+                    height: portRow.height
+                    z: isSel ? 2 : 1
+                    StoreCard {
+                        anchors.verticalCenter: parent.verticalCenter
+                        game: pslot.modelData
+                        selected: pslot.isSel
+                        onActivated: {
+                            portRow.currentIndex = pslot.index
+                            tab.openPort(pslot.modelData)
+                        }
+                    }
+                }
+                Keys.onPressed: (event) => {
+                    if (Buttons.is(event, Buttons.a) && shelf.focusPort) { tab.openPort(shelf.focusPort); event.accepted = true }
+                }
+            }
             EdgeFade {
                 id: rowFade
                 target: row
@@ -239,6 +320,8 @@ FocusScope {
         hints: {
             const sh = shelf, g = sh ? sh.focusGame : null
             const refreshHint = { button: "x", text: tab.anyRefreshing ? "Refreshing…" : "Refresh" }
+            if (sh && sh.portsShelf)
+                return [{ button: "a", text: "Open" }, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.onViewAll)
                 return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
             if (g && g.id)

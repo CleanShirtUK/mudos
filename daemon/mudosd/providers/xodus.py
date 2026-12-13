@@ -116,7 +116,7 @@ class XodusProvider(Provider):
     # ---- status ------------------------------------------------------------
     async def available(self) -> tuple[bool, str]:
         if not self.exe:
-            return False, "Install xodus-cli (xodus-gaming/xodus) to browse and install Xbox PC / Game Pass GDK titles"
+            return False, "Not available on this console yet (it needs the Xodus add-on)"
         return True, ""
 
     async def account(self) -> dict[str, Any] | None:
@@ -138,8 +138,8 @@ class XodusProvider(Provider):
             method="form",
             url="",
             message=(
-                "Sign in with Microsoft/Xbox via xodus-cli (supports modern GDK / MSIXVC PC & Game Pass titles). "
-                "Enter your Gamertag, store region (e.g. US or GB), and optional comma-separated Store Product IDs."
+                "Sign in with your Xbox account to play the PC versions of your Xbox and Game Pass games. "
+                "Enter your Gamertag and your store's country (e.g. US or GB). Store product IDs are optional."
             ),
             fields=[
                 {"id": "gamertag", "label": "Xbox Gamertag (display name)", "kind": "text",

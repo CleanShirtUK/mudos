@@ -100,8 +100,20 @@ FocusScope {
         bottomMargin: view.bottomFade + 20
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
+        // below the intro line, so it stays in view on the first shelf
+        preferredHighlightBegin: headerItem ? headerItem.height : 0
         preferredHighlightEnd: Math.max(0, height - 420)
+        // What this space is, next to Library (installed) and Available (one press).
+        header: Text {
+            x: view.sideMargin
+            width: shelves.width - 2 * view.sideMargin
+            height: implicitHeight + 20
+            text: "Find new games: buy them from your phone, or bring your own game files for a native version."
+            elide: Text.ElideRight
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1400
 
@@ -261,7 +273,7 @@ FocusScope {
         BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.loading }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached." : "Nothing in the stores right now."
+            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached. Is the console online? See System › Network & Wi-Fi." : "Nothing in the stores right now."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -285,7 +297,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and PC ports"
+            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and native versions"
             color: view.typed ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

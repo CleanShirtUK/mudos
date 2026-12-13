@@ -371,7 +371,15 @@ class SteamProvider(Provider):
             if "would swap" not in str(err):
                 raise
             log.info("steam %s: Steam expects the Linux build; installing that", app_id)
-            await self._install(app_id, job, "--platform", "linux", *lib_opts)
+            try:
+                await self._install(app_id, job, "--platform", "linux", *lib_opts)
+            except ProviderError as linux_err:
+                # ...unless it has none after all (Battle Ram): then the
+                # Windows build, asked for by name, through Proton.
+                if "no native linux depots" not in str(linux_err).lower():
+                    raise
+                log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
+                await self._install(app_id, job, "--platform", "windows", *lib_opts)
 
     async def move_game(self, game: dict, target_library: Path, job: "Job") -> Path:
         app_id = game["extra"]["appId"]

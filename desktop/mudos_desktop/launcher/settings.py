@@ -167,9 +167,10 @@ class SettingsView(Gtk.ScrolledWindow):
 
         # ---- 5. Metadata & Artwork Keys -----------------------------------
         meta_grp = Adw.PreferencesGroup(
-            title="Game Info &amp; Artwork Keys",
-            description="Free keys for rich metadata (IGDB) and 2:3 cover/hero artwork (SteamGridDB). "
-                        "These can also be exported to a Mudos OS USB stick.",
+            title="Game Info &amp; Artwork Keys (Optional)",
+            description="Games get artwork from their stores without any keys. Recommended for enhanced artwork &amp; richer descriptions, but not required — skip anytime. "
+                        "Free IGDB keys add rich descriptions; SteamGridDB adds 2:3 cover and hero art. "
+                        "Keys can also be exported to a Mudos OS USB stick.",
         )
         sgdb_help = Adw.ActionRow(title="SteamGridDB API Key", subtitle=KEY_GUIDES["sgdb"].steps)
         sgdb_help.add_suffix(make_link_button("sgdb", self.parent_win))

@@ -116,8 +116,8 @@ class CompatibilityService:
         """Instant non-blocking badge lookup for public_game()."""
         gid = game["id"]
         if gid in self._mem:
-            return self._mem[gid]
-        return self._instant_badge(game)
+            return plain(self._mem[gid])
+        return plain(self._instant_badge(game))
 
     def _instant_badge(self, game: dict) -> dict[str, Any]:
         """Deterministic offline baseline badge when no online lookup is cached yet."""
@@ -256,7 +256,9 @@ class CompatibilityService:
         except Exception as err:  # noqa: BLE001
             log.debug("deck compat %s: %s", app_id, err)
 
+        source = "protondb"
         if tier not in TIER_META:
+            source = "deck"     # no ProtonDB rating: the tier stands in for Valve's
             if deck_status == "verified":
                 tier = "platinum"
             elif deck_status == "playable":
@@ -266,7 +268,7 @@ class CompatibilityService:
             else:
                 return {}
 
-        badge = _badge(tier, "protondb", score=score, reports=total)
+        badge = _badge(tier, source, score=score, reports=total)
         if deck_status != "unknown":
             badge["deckStatus"] = deck_status
             badge["deckLabel"] = deck_label
@@ -346,10 +348,64 @@ class CompatibilityService:
         badge = await self.lookup(game, force=force)
         if badge:
             self.ctx.library.touch(game_id)
-        return badge
+        return plain(badge)
 
     def rpc_refresh(self) -> None:
         self.schedule()
+
+
+# What a card says: four plain answers to "will it run?". The exact upstream
+# rating (ProtonDB: Gold, Steam Deck: Verified...) stays on the game's page.
+VERDICTS = {
+    "great": ("Runs great", "good"),
+    "well": ("Runs well", "good"),
+    "problems": ("May have problems", "warn"),
+    "wont": ("Won't run", "bad"),
+}
+SOURCE_NAMES = {"protondb": "ProtonDB", "emulator": "Emulator", "kyty": "PS5 emulator",
+                "xodus": "Xbox", "steam": "Steam", "gog": "GOG", "flatpak": "Flathub",
+                "ports": "Native version", "native": "Native"}
+
+
+def verdict(badge: dict[str, Any]) -> str:
+    tier, deck = badge.get("tier", ""), badge.get("deckStatus", "")
+    if badge.get("source") == "deck" and tier == "unsupported":
+        return "problems"      # Valve has not made it fit a Deck; it may still run
+    if badge.get("source") == "anticheat" or tier in ("borked", "nothing", "unsupported", "loadable", "intro"):
+        return "wont"
+    if tier in ("native", "platinum", "verified_core") or deck == "verified":
+        return "great"
+    if tier in ("gold", "playable") or deck == "playable":
+        return "well"
+    if tier in ("silver", "bronze", "ingame") or deck == "unsupported":
+        return "problems"
+    return ""
+
+
+def plain(badge: dict[str, Any]) -> dict[str, Any]:
+    """The badge with its plain verdict (`plain`, `plainTone`) and the exact
+    upstream ratings for the game's page (`upstream`, e.g. "ProtonDB: Gold ·
+    Steam Deck: Verified")."""
+    if not badge:
+        return badge
+    v = verdict(badge)
+    if not v:
+        return badge
+    source, label = badge.get("source", ""), badge.get("label", "")
+    if source == "anticheat":
+        parts = [str(badge.get("detail") or "Its anti-cheat does not run on Linux")]
+    elif source == "rpcs3":
+        parts = [str(badge.get("detail") or label)]
+    elif source == "deck":
+        parts = []
+    elif source == "emulator":
+        parts = [f"Emulator: {badge.get('detail') or label}"]
+    else:
+        parts = [f"{SOURCE_NAMES.get(source, source.title())}: {label}"] if label else []
+    if badge.get("deckLabel"):
+        parts.append(str(badge["deckLabel"]).replace("Deck ", "Steam Deck: ", 1))
+    text, tone = VERDICTS[v]
+    return {**badge, "plain": text, "plainTone": tone, "upstream": " · ".join(parts)}
 
 
 def _badge(tier: str, source: str, label: str = "", detail: str = "",

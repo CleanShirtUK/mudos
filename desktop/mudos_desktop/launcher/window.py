@@ -16,6 +16,14 @@ from .guide_overlay import GuideOverlayWindow
 from .ports_dialog import PortDetailDialog
 from .settings import SettingsView
 
+# Available shows this many cards at first, and this many more each time the
+# list is scrolled to its end (or Load More is pressed): the whole catalogue
+# is reachable without building thousands of cards at once.
+AVAIL_PAGE = 120
+# Bursts of library.changed (a store syncing its catalogue sends hundreds)
+# rebuild the grids once, this long after the last one.
+REFRESH_DEBOUNCE_MS = 600
+
 NAV_ITEMS = [
     ("home", "Home", "go-home-symbolic"),
     ("library", "Library", "applications-games-symbolic"),
@@ -55,7 +63,8 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_platform_filter = ""
         self.avail_compat_filter = ""
         self.avail_sort = "title"
-        self.avail_limit = 80
+        self.avail_limit = AVAIL_PAGE
+        self._refresh_source = 0     # GLib source of a pending (debounced) refresh
         self._avail_sources: list[str] = [""]
         self._avail_platforms: list[str] = [""]
         self.running_game: dict[str, Any] | None = None
@@ -160,6 +169,11 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.launch_bar.append(self.launch_stop_btn)
         content_toolbar.add_top_bar(self.launch_bar)
 
+        # A store syncing its catalogue (a newly added Game Pass, say): a
+        # banner, not a blocking dialog; the grids stay usable meanwhile.
+        self.sync_banner = Adw.Banner(revealed=False)
+        content_toolbar.add_top_bar(self.sync_banner)
+
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
 
         # Build each page container
@@ -181,7 +195,8 @@ class LauncherWindow(Adw.ApplicationWindow):
         lib_bar.append(self.lib_fav_btn)
         lib_outer.append(lib_bar)
         self.lib_flow = self._make_flow_grid()
-        lib_outer.append(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.lib_flow))
+        self.lib_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=self.lib_flow)
+        lib_outer.append(self.lib_scroll)
         self.stack.add_named(lib_outer, "library")
 
         # Available page (#7): Source + Platform + Sort filter bar + full paged grid (no 40-item cap!)
@@ -193,7 +208,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_platform_dd = Gtk.DropDown.new_from_strings(["All Platforms"])
         self.avail_platform_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_compat_dd = Gtk.DropDown.new_from_strings(
-            ["All Compatibility", "Native / Platinum", "Gold & Better", "Deck Verified", "Playable+"]
+            ["Any compatibility", "Runs great", "Runs well or better", "Hide \u201cWon\u2019t run\u201d"]
         )
         self.avail_compat_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_sort_dd = Gtk.DropDown.new_from_strings(["Title", "Recently Added", "Release Year", "Size"])
@@ -214,6 +229,8 @@ class LauncherWindow(Adw.ApplicationWindow):
         avail_scroll_inner.append(self.avail_empty_box)
         self.avail_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, child=avail_scroll_inner)
         avail_outer.append(self.avail_scroll)
+        # Reaching the end loads the next page by itself.
+        self.avail_scroll.connect("edge-reached", self._on_avail_edge)
         self.stack.add_named(avail_outer, "available")
 
         # Store & Ports page
@@ -344,6 +361,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         if err or not isinstance(r, list):
             return
         self.providers = r
+        self._update_sync_banner()
         if self.active_page in ("available", "settings"):
             self._render_active_view()
 
@@ -365,9 +383,7 @@ class LauncherWindow(Adw.ApplicationWindow):
                 else:
                     self.games_by_id[g["id"]] = g
             self.games = list(self.games_by_id.values())
-            self._rebuild_source_dropdown()
-            if self.active_page in ("home", "library", "available"):
-                self._render_active_view()
+            self._schedule_refresh()
         elif method == "job.changed" and isinstance(params, dict):
             jid = params.get("id")
             self.jobs = [j for j in self.jobs if j.get("id") != jid] + [params]
@@ -394,10 +410,82 @@ class LauncherWindow(Adw.ApplicationWindow):
         elif method == "provider.changed" and isinstance(params, dict):
             pid = params.get("id")
             self.providers = [p for p in self.providers if p.get("id") != pid] + [params]
+            self._update_sync_banner()
             if self.active_page == "available":
-                self._render_available()
+                self._schedule_refresh()
+
+    def _schedule_refresh(self) -> None:
+        """Rebuild the visible grid once a burst of changes has settled."""
+        if self._refresh_source:
+            GLib.source_remove(self._refresh_source)
+        self._refresh_source = GLib.timeout_add(REFRESH_DEBOUNCE_MS, self._refresh_now)
+
+    def _refresh_now(self) -> bool:
+        self._refresh_source = 0
+        self._rebuild_source_dropdown()
+        if self.active_page in ("home", "library", "available"):
+            self._render_active_view()
+        return False
+
+    def _update_sync_banner(self) -> None:
+        syncing = [p for p in self.providers if p.get("refreshing")]
+        if not syncing:
+            self.sync_banner.set_revealed(False)
+            return
+        names = ", ".join(str(p.get("name") or p.get("id")) for p in syncing)
+        counts = sum(int(p.get("games") or 0) for p in syncing)
+        self.sync_banner.set_title(f"Syncing {names}… {counts} games so far. You can keep browsing."
+                                   if counts else f"Syncing {names}… You can keep browsing.")
+        self.sync_banner.set_revealed(True)
+
+    @staticmethod
+    def _keep_scroll(scroll: Gtk.ScrolledWindow):
+        """Where a grid was scrolled to, and a function putting it back after a rebuild."""
+        adj = scroll.get_vadjustment()
+        value = adj.get_value()
+        if value <= 0:
+            return lambda: None
+
+        # The rebuilt grid grows over the next layouts: put the place back
+        # as soon as it is tall enough (or as far as it goes, after a second).
+        def restore() -> None:
+            state = {"handler": 0, "timeout": 0}
+
+            def done() -> None:
+                if state["handler"]:
+                    adj.disconnect(state["handler"]); state["handler"] = 0
+                if state["timeout"]:
+                    GLib.source_remove(state["timeout"]); state["timeout"] = 0
+
+            def try_set(*_a) -> None:
+                if adj.get_upper() - adj.get_page_size() >= value:
+                    adj.set_value(value); done()
+
+            def give_up() -> bool:
+                state["timeout"] = 0
+                adj.set_value(min(value, max(0.0, adj.get_upper() - adj.get_page_size())))
+                done()
+                return False
+            state["handler"] = adj.connect("changed", try_set)
+            state["timeout"] = GLib.timeout_add(1000, give_up)
+            try_set()
+        return restore
+
+    def _on_avail_edge(self, _sc, pos) -> None:
+        if pos == Gtk.PositionType.BOTTOM and self.avail_more_btn.get_visible():
+            self._load_more_available()
 
     def _rebuild_source_dropdown(self) -> None:
+        # Setting a dropdown's model fires notify::selected: that is the code
+        # choosing again, not the player choosing a filter, so it must not
+        # reset Available to its first page and its top (the jump of #38).
+        self._quiet_dropdowns = True
+        try:
+            self._rebuild_dropdowns()
+        finally:
+            self._quiet_dropdowns = False
+
+    def _rebuild_dropdowns(self) -> None:
         seen = sorted({str(g.get("provider") or "") for g in self.games if g.get("installed")})
         self._lib_sources = [""] + seen
         labels = ["All Sources"] + [PROVIDER_NAMES.get(p, p.title()) for p in seen]
@@ -429,6 +517,8 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_platform_dd.set_visible(len(plats) > 1)
 
     def _on_avail_filter_changed(self, *, reset_limit: bool = False) -> None:
+        if getattr(self, "_quiet_dropdowns", False):
+            return
         sel_s = self.avail_source_dd.get_selected()
         new_src = self._avail_sources[sel_s] if 0 <= sel_s < len(self._avail_sources) else ""
         src_changed = new_src != self.avail_source_filter
@@ -438,17 +528,20 @@ class LauncherWindow(Adw.ApplicationWindow):
             self._rebuild_avail_platforms()
         sel_p = self.avail_platform_dd.get_selected()
         self.avail_platform_filter = self._avail_platforms[sel_p] if 0 <= sel_p < len(self._avail_platforms) else ""
-        self.avail_compat_filter = ("", "top", "gold", "deck", "playable")[self.avail_compat_dd.get_selected()]
+        self.avail_compat_filter = ("", "great", "well", "runs")[self.avail_compat_dd.get_selected()]
         self.avail_sort = ("title", "added", "year", "size")[self.avail_sort_dd.get_selected()]
-        if reset_limit:
-            self.avail_limit = 80
+        if reset_limit:     # a new filter starts at the top
+            self.avail_limit = AVAIL_PAGE
+            self.avail_scroll.get_vadjustment().set_value(0)
         self._render_available()
 
     def _load_more_available(self) -> None:
-        self.avail_limit += 80
+        self.avail_limit += AVAIL_PAGE
         self._render_available()
 
     def _on_lib_filter_changed(self) -> None:
+        if getattr(self, "_quiet_dropdowns", False):
+            return
         sel = self.lib_source_dd.get_selected()
         self.lib_source_filter = self._lib_sources[sel] if 0 <= sel < len(getattr(self, "_lib_sources", [])) else ""
         self.lib_sort = ("title", "recent", "installed", "playtime", "size")[self.lib_sort_dd.get_selected()]
@@ -557,6 +650,7 @@ class LauncherWindow(Adw.ApplicationWindow):
 
     # ---- Library ----------------------------------------------------------
     def _render_library(self) -> None:
+        restore = self._keep_scroll(self.lib_scroll)    # a refresh keeps the place
         self._clear(self.lib_flow)
         q = self.search_entry.get_text().strip().casefold()
         items = [g for g in self.games if g.get("installed")]
@@ -581,9 +675,11 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.page_title.set_subtitle(f"{len(items)} installed")
         for g in items:
             self.lib_flow.append(GameCardWidget(g, self._open_game))
+        restore()
 
     # ---- Available --------------------------------------------------------
     def _render_available(self) -> None:
+        restore = self._keep_scroll(self.avail_scroll)  # a refresh keeps the place
         self._clear(self.avail_flow)
         self._clear(self.avail_empty_box)
         q = self.search_entry.get_text().strip().casefold()
@@ -592,14 +688,13 @@ class LauncherWindow(Adw.ApplicationWindow):
             avail = [g for g in avail if g.get("provider") == self.avail_source_filter]
         if self.avail_platform_filter:
             avail = [g for g in avail if str(g.get("platform") or "") == self.avail_platform_filter]
-        if self.avail_compat_filter == "top":
-            avail = [g for g in avail if (g.get("compat") or {}).get("tier") in ("native", "platinum", "verified_core")]
-        elif self.avail_compat_filter == "gold":
-            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 80]
-        elif self.avail_compat_filter == "deck":
-            avail = [g for g in avail if (g.get("compat") or {}).get("deckStatus") == "verified"]
-        elif self.avail_compat_filter == "playable":
-            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 60]
+        # The same four plain answers the cards show (compat.plain).
+        if self.avail_compat_filter == "great":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") == "Runs great"]
+        elif self.avail_compat_filter == "well":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") in ("Runs great", "Runs well")]
+        elif self.avail_compat_filter == "runs":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") != "Won't run"]
         if q:
             avail = [
                 g for g in avail
@@ -645,6 +740,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self.avail_empty_box.append(status)
         else:
             self.avail_empty_box.set_visible(False)
+        restore()
 
     # ---- Store & Ports ----------------------------------------------------
     def _load_store(self) -> None:

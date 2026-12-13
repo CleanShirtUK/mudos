@@ -234,7 +234,10 @@ FocusScope {
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
         text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
               + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
-              : browser.show === "hidden" ? "hidden" : games.count === 1 ? "game" : "games")
+              : browser.show === "hidden" ? "hidden"
+              // The Library: what is on the console now (Available installs, the Store finds).
+              : !browser.availableMode ? "installed · ready to play"
+              : games.count === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
@@ -383,7 +386,9 @@ FocusScope {
                   rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 48 }
         // X is a game's second action everywhere (Details here, Install in
         // Available); only what applies to the focused game is shown.
-        hints: browser.grouped
+        // The letter strip open: only what it does (moving jumps as you go).
+        hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
+            : browser.grouped
             ? shelves.hints.concat([{ button: "start", text: "Options" }])
             : browser.gridHints
     }

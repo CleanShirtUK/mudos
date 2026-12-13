@@ -31,6 +31,10 @@ ExecStartPre=+/usr/bin/chvt 1
 ExecStart=/usr/lib/mudos/mudos-session
 Restart=always
 RestartSec=1
+# The stop signal goes to mudos-session alone, which stops gamescope itself
+# and exits cleanly however gamescope dies on its way out (see the script);
+# whatever is left after it exits is killed as usual.
+KillMode=mixed
 
 [Install]
 WantedBy=graphical.target

@@ -8,9 +8,17 @@ SubPage {
     hints: {
         const jobs = Backend.jobs, job = list.model[list.currentIndex], h = []
         if (job && (job.state === "queued" || job.state === "running")) h.push({ button: "a", text: "Cancel" })
+        else if (job && page.retryable(job)) h.push({ button: "a", text: "Try again" })
         if (jobs.some(j => j.state !== "queued" && j.state !== "running")) h.push({ button: "y", text: "Clear finished" })
         h.push({ button: "b", text: "Back" })
         return h
+    }
+
+    // A failed or cancelled install can be tried again from here, unless
+    // another install of the game is already queued.
+    function retryable(job) {
+        return job.kind === "install" && (job.state === "failed" || job.state === "cancelled")
+               && !Backend.jobs.some(j => j.gameId === job.gameId && (j.state === "queued" || j.state === "running"))
     }
 
     ListView {
@@ -32,6 +40,11 @@ SubPage {
             const job = model[currentIndex]
             if (Buttons.is(event, Buttons.a) && job && (job.state === "queued" || job.state === "running")) {
                 Backend.call("jobs.cancel", { jobId: job.id }); event.accepted = true
+            } else if (Buttons.is(event, Buttons.a) && job && page.retryable(job)) {
+                Backend.call("library.install", { gameId: job.gameId }, (r, err) => {
+                    if (err) page.shell.toast(err, "bad"); else page.shell.toast("Trying " + job.title + " again", "info")
+                })
+                event.accepted = true
             } else if (event.key === Buttons.y) {
                 Backend.call("jobs.clearFinished", {}); event.accepted = true
             }
@@ -101,12 +114,23 @@ SubPage {
             }
         }
     }
-    Text {
+    Column {
         visible: Backend.jobs.length === 0
         anchors.centerIn: parent
-        text: "Nothing downloading"
-        color: Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
+        spacing: 12
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Nothing downloading"
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textLarge
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "Games you install show their progress here. Install from a game's page, or from Available."
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
     }
 }

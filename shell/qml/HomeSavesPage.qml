@@ -1,4 +1,5 @@
 import QtQuick
+import QtCore
 import Mudos
 
 // Saves of games no store's cloud keeps (Epic and GOG games without cloud
@@ -16,7 +17,16 @@ SubPage {
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
     function refresh() { Backend.call("saves.homeStatus", {}, (r, err) => { if (!err) page.status = r }) }
-    Component.onCompleted: refresh()
+    // The first visit explains it (it used to be a setup step).
+    Settings { id: tips; category: "tips"; property bool homeSaves: false }
+    Component.onCompleted: {
+        refresh()
+        if (!tips.homeSaves) {
+            tips.homeSaves = true
+            page.shell.toast("Most saves already follow you through each store's cloud and RomM. This is for the few "
+                             + "games without: they back up to a computer at home.", "info")
+        }
+    }
     Connections {
         target: Backend
         function onNotification(method, params) { if (method === "saves.homeChanged") page.status = params }

@@ -77,12 +77,17 @@ class GameDetailDialog(Adw.Dialog):
             meta_parts.append(str(self.game["developer"]))
         compat = self.game.get("compat") or {}
         if compat.get("label"):
-            clbl = str(compat["label"])
-            if compat.get("deckLabel"):
+            clbl = str(compat.get("plain") or compat["label"])
+            if compat.get("upstream"):
+                clbl += f" ({compat['upstream']})"
+            elif compat.get("deckLabel"):
                 clbl += f" · {compat['deckLabel']}"
             meta_parts.append(clbl)
-        if self.game.get("installSize"):
-            meta_parts.append(format_bytes(self.game["installSize"]))
+        # Its size: installed, or to download (when the store says).
+        if self.game.get("installed") and self.game.get("installSize"):
+            meta_parts.append(format_bytes(self.game["installSize"]) + " installed")
+        elif not self.game.get("installed") and (self.game.get("downloadSize") or self.game.get("installSize")):
+            meta_parts.append(format_bytes(self.game.get("downloadSize") or self.game["installSize"]) + " download")
         if self.game.get("installed") and self.game.get("storageName") and self.game.get("storageId") not in ("", "internal", None):
             lbl = f"{self.game['storageName']} (Disconnected)" if self.game.get("driveDisconnected") else f"On {self.game['storageName']}"
             meta_parts.append(lbl)

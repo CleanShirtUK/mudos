@@ -18,7 +18,7 @@ FocusScope {
     property var streaming: ({})
     property var homeSaves: ({})
     property var perfOverlay: ({ level: 0, installed: false })
-    property var netStatus: ({ online: false, connection: "", address: "", kind: "", signal: 0 })
+    property var netStatus: ({ connection: "", address: "", kind: "", signal: 0 })   // online: unknown until answered
     property var bc250: ({ sensors: {}, cu: { activeCus: 24 }, fan: { preset: "balanced" } })
 
     function open(file, props) {
@@ -42,24 +42,26 @@ FocusScope {
 
     readonly property var items: [
         { text: "Network & Wi-Fi", icon: "wifi",
-          detail: netStatus.online ? (netStatus.connection || "Online") : "Offline",
+          // Not answered yet (just after a start): not "Offline".
+          detail: netStatus.online === undefined ? "Checking…" : netStatus.online ? (netStatus.connection || "Online") : "Offline",
           action: () => tab.open("NetworkPage.qml"),
           panel: { title: "Network & Wi-Fi",
                    about: "Connect to Wi-Fi networks, check signal strength, or view your console's IP address.",
                    facts: [
-                       { label: "Status", value: netStatus.online ? "Online" : "Not connected", tone: netStatus.online ? "good" : "warn" },
+                       { label: "Status", value: netStatus.online === undefined ? "Checking…" : netStatus.online ? "Online" : "Not connected",
+                         tone: netStatus.online === undefined ? "" : netStatus.online ? "good" : "warn" },
                        { label: "Connection", value: netStatus.connection || "—" },
                        { label: "IP address", value: netStatus.address || "—" },
                    ] } },
-        { text: "Game info & artwork", icon: "picture",
-          detail: metadata.igdb && metadata.sgdb ? "" : "Needs keys",
+        { text: "Artwork & Game Info", icon: "picture",
+          detail: metadata.igdb && metadata.sgdb ? "Enhanced" : "",
           action: () => tab.open("MetadataPage.qml"),
-          panel: { title: "Game info & artwork",
-                   about: "Names, descriptions, series, genres and cover art come from IGDB and SteamGridDB, "
-                        + "looked up with your own free keys.",
+          panel: { title: "Artwork & Game Info",
+                   about: "Games get artwork from their stores without any setup. Optional: free IGDB and "
+                        + "SteamGridDB keys add richer descriptions, series and more artwork. Skip anytime.",
                    facts: [
-                       { label: "IGDB", value: metadata.igdb ? "Key saved" : "No key yet", tone: metadata.igdb ? "good" : "warn" },
-                       { label: "SteamGridDB", value: metadata.sgdb ? "Key saved" : "No key yet", tone: metadata.sgdb ? "good" : "warn" },
+                       { label: "IGDB (optional)", value: metadata.igdb ? "Key saved" : "Not used", tone: metadata.igdb ? "good" : "" },
+                       { label: "SteamGridDB (optional)", value: metadata.sgdb ? "Key saved" : "Not used", tone: metadata.sgdb ? "good" : "" },
                        { label: "Lookups", value: metadata.running ? "Looking up " + metadata.done + " of " + metadata.total
                                                 : metadata.error ? metadata.error : "Up to date",
                          tone: metadata.error ? "bad" : "" },
@@ -72,9 +74,8 @@ FocusScope {
                    facts: accounts.map(p => ({ label: p.name,
                                                value: p.account ? p.account.name : "Not signed in",
                                                tone: p.account ? "" : "warn" }))
-                          .concat(accounts.filter(p => p.client).map(p => ({
-                              label: p.client.name, value: p.client.signedIn ? "Signed in" : "Not signed in",
-                              tone: p.client.signedIn ? "" : "warn" }))) } },
+                          .concat(accounts.filter(p => p.client && p.account && !p.client.signedIn).map(p => ({
+                              label: p.name + " (some games)", value: "Needs signing in", tone: "warn" }))) } },
         { text: "Appearance", icon: "palette",
           detail: themeName,
           action: () => tab.open("AppearancePage.qml"),
@@ -95,12 +96,12 @@ FocusScope {
           detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
           action: () => tab.open("PerfOverlayPage.qml"),
           panel: { title: "Performance overlay",
-                   about: "Default MangoHud telemetry level for games (Off, FPS, Compact, Detailed, Full). "
-                        + "You can also cycle levels live from the Guide menu during any game.",
+                   about: "Frame rate, temperatures and more, shown in a corner while you play. "
+                        + "Choose how much here; the Guide menu changes it during a game.",
                    facts: [
                        { label: "Default", value: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
                          tone: tab.perfOverlay.level > 0 ? "good" : "" },
-                       { label: "MangoHud", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
+                       { label: "Overlay", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
                          tone: tab.perfOverlay.installed ? "good" : "warn" },
                    ] } },
         { text: "Streaming", icon: "stream",
@@ -123,13 +124,14 @@ FocusScope {
                        { label: "Used", value: Format.bytes(storage.used) },
                        { label: "Drive size", value: Format.bytes(storage.total) },
                    ] : [] } },
-        { text: "Proton & Runners", icon: "tools",
-          detail: tab.runnersInfo.defaultProton || ((tab.runnersInfo.installed || []).length + " installed"),
+        { text: "Windows Game Compatibility Settings", icon: "tools",
+          detail: "",
           action: () => tab.open("RunnersPage.qml"),
-          panel: { title: "Proton & Runners",
-                   about: "Manage installed GE-Proton, Proton-CachyOS, and Proton-XO builds, pick the global default, or download new releases from GitHub.",
+          panel: { title: "Windows Game Compatibility",
+                   about: "Windows games play here through Proton, a compatibility layer. Mudos picks a good "
+                        + "version for each game by itself; here you can choose your own default or get newer versions.",
                    facts: [
-                       { label: "Default", value: tab.runnersInfo.defaultProton || "Auto", tone: tab.runnersInfo.defaultProton ? "good" : "" },
+                       { label: "Default", value: tab.runnersInfo.defaultProton || "Automatic", tone: tab.runnersInfo.defaultProton ? "good" : "" },
                        { label: "Installed builds", value: String((tab.runnersInfo.installed || []).length) },
                    ] } },
         { text: "Saves", icon: "folder",
@@ -143,15 +145,14 @@ FocusScope {
                              tone: homeSaves.on ? "good" : "" }] } },
         Ui.hardwareProfile === "bc250"
             ? { text: "BC-250 Hardware", icon: "sparkle",
-                detail: (bc250.cu ? bc250.cu.activeCus + " CUs" : "")
-                        + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + bc250.sensors.cpuTempC + "°C" : ""),
+                detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Math.round(bc250.sensors.cpuTempC) + "°C" : "",
                 action: () => tab.open("Bc250TuningPage.qml"),
                 panel: { title: "BC-250 Hardware",
-                         about: "Automated GPU CU unlock & Vulkan stress test, CPU/GPU SMU overclocking, adaptive nct6686 fan curves, and unified VRAM/GTT memory split.",
+                         about: "Unlock more graphics power, tune speeds and cooling, and choose how much memory games get for graphics. Every change is tested, and one reset puts it back.",
                          facts: [
-                             { label: "Active GPU CUs", value: (bc250.cu ? bc250.cu.activeCus : 24) + " / 40" },
-                             { label: "CPU Temp", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
-                             { label: "Fan", value: (bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
+                             { label: "Graphics cores", value: (bc250.cu ? bc250.cu.activeCus : 24) + " of 40" },
+                             { label: "Processor temperature", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
+                             { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
         { text: "Power", icon: "power",
@@ -169,6 +170,29 @@ FocusScope {
                          tone: Backend.connected ? "good" : "bad" },
                    ] } },
     ].filter(x => x)
+
+    // The menu: four headed groups; Advanced opens on request. (`items` stays
+    // flat for the layouts that draw their own list.)
+    property bool showAdvanced: false
+    function row(text) { return tab.items.find(r => r.text === text) }
+    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware"]
+                                        .map(t => row(t)).filter(x => x)
+    readonly property var grouped: [
+        { heading: "Console" },
+        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Power"), row("About this console"),
+        { heading: "Accounts & Cloud" },
+        row("Accounts"), row("Saves"), row("Streaming"),
+        { heading: "Look" },
+        row("Appearance"), row("Performance overlay"),
+        { heading: "Advanced" },
+        { text: tab.showAdvanced ? "Hide advanced settings" : "Show advanced settings", icon: "tools",
+          subtitle: tab.showAdvanced ? "" : tab.advancedRows.map(r => r.text.replace(" Settings", "")).join(", "),
+          action: () => { tab.showAdvanced = !tab.showAdvanced },
+          panel: { title: "Advanced",
+                   about: "Settings most people never need: Mudos chooses well by itself. "
+                        + "Windows game compatibility, artwork lookup keys"
+                        + (tab.row("BC-250 Hardware") ? " and BC-250 hardware tuning." : ".") } },
+    ].concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
 
     Text {
         visible: tab.showTitle
@@ -192,16 +216,17 @@ FocusScope {
         rowHeight: 88
         height: parent.height - y - 150
         highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
         preferredHighlightEnd: height - rowHeight
-        items: tab.items
+        items: tab.grouped
+        // the heading above the chosen row stays in view
+        preferredHighlightBegin: 56
     }
     DetailPanel {
         id: panel
         anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
         // As tall as what it says, at least as tall as the list, never past the hints.
         height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
-        detail: (tab.items[menu.currentIndex] || {}).panel || {}
+        detail: (tab.grouped[menu.currentIndex] || {}).panel || {}
     }
     HintBar {
         pill: tab.footer <= 0

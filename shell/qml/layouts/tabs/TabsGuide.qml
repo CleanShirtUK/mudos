@@ -3,6 +3,7 @@ import Mudos
 
 // The in-game menu, drawn by gamescope over the (frozen) game.
 FocusScope {
+    readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     id: root
     property var shell
     property var game: ({})
@@ -92,7 +93,7 @@ FocusScope {
         HintBar {
             id: guideHints
             anchors { left: parent.left; bottom: parent.bottom; margins: 56 }
-            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Resume" }]
+            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }, { button: "guide", text: "Hold: Power" }]
         }
     }
 }

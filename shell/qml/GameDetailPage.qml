@@ -7,7 +7,10 @@ FocusScope {
     property var shell
     property string gameId: ""
     property var game: Backend.games.get(gameId)
+    // Its own download, or a native version's being installed for it (that
+    // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
+                               || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j) || null
     readonly property bool running: shell.runningId === gameId
 
     Connections {
@@ -116,6 +119,8 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
+        // More… from anywhere on the page: launch options, artwork, moving it.
+        else if (Buttons.is(event, Buttons.y) && game && game.id) { page.openMore(); event.accepted = true }
     }
 
     readonly property var actionItems: {
@@ -127,7 +132,7 @@ FocusScope {
             items.push({ text: "Quit game", danger: true, action: () => shell.quitGame() })
         } else if (job) {
             items.push({ text: "Cancel " + (job.kind === "uninstall" ? "uninstall" : "download"),
-                         subtitle: job.stage, action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
+                         subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "", action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
         } else if (g.unsupported) {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
@@ -137,13 +142,19 @@ FocusScope {
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
-        // A port that plays it, built on its files already at hand: one press.
-        if (!running && !job && page.filesReady)
-            for (const p of page.ports.filter(p => !p.installed))
-                items.push({ text: "Play with " + p.project,
-                             subtitle: (p.how === "pc" ? "PC port" : page.emulated ? "Recompilation / PC port" : "PC port")
-                                       + ": installs it, using your copy of the game",
+        // A native version of it (a fan-made port or recompilation): one
+        // press, one download. Built on the game's own files: a PC game not
+        // installed yet is fetched from its store as part of the same job.
+        if (!running && !job && !g.unsupported)
+            for (const p of page.ports.filter(p => !p.installed)) {
+                if (!page.filesReady && p.how !== "pc") continue
+                items.push({ text: (page.filesReady ? "Play with " : "Install with ") + p.project,
+                             subtitle: p.noBuild ? "Cannot run on this console yet"
+                                       : page.filesReady ? "Native version: uses your copy of the game"
+                                       : "Native version: gets the game too, one download",
+                             enabled: !p.noBuild,
                              action: () => shell.installPort(g.id, p.slug) })
+            }
         const a = page.achievements
         if (a && a.supported && (a.total > 0 || a.signIn))
             items.push({ text: "Achievements",
@@ -204,8 +215,8 @@ FocusScope {
                   if (err) shell.toast(err, "bad")
                   else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good")
               }) },
-            { label: "Launch options & Proton",
-              value: "Proton, launch args & tuning",
+            { label: "Launch options",
+              value: "How it starts",
               action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
                   shell: shell, gameId: g.id, gameTitle: g.title || "",
                   provider: g.provider || "", platform: g.platform || ""
@@ -348,8 +359,10 @@ FocusScope {
                 if (g.developer) parts.push(g.developer)
                 if (g.rating) parts.push("Rated " + g.rating)
                 if (g.compat && g.compat.label) {
-                    let c = g.compat.label
-                    if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
+                    // The plain answer, then the exact ratings it comes from.
+                    let c = g.compat.plain || g.compat.label
+                    if (g.compat.upstream) c += " (" + g.compat.upstream + ")"
+                    else if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
                     parts.push(c)
                 }
                 return parts.join("  ·  ")
@@ -363,7 +376,10 @@ FocusScope {
             text: {
                 const g = page.game
                 const parts = []
+                // Its size: on the console, or to download (when the store says).
                 if (g.installed && g.installSize) parts.push(Format.bytes(g.installSize) + " installed")
+                else if (!g.installed && (g.downloadSize || g.installSize))
+                    parts.push(Format.bytes(g.downloadSize || g.installSize) + " download")
                 if (g.installed && g.storageName && g.storageId && g.storageId !== "internal")
                     parts.push(g.driveDisconnected ? g.storageName + " (Disconnected)" : "On " + g.storageName)
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")
@@ -435,6 +451,6 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+        hints: [{ button: "a", text: "Select" }, { button: "y", text: "More" }, { button: "b", text: "Back" }]
     }
 }

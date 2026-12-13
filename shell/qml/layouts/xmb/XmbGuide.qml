@@ -4,6 +4,7 @@ import Mudos
 // In a game, the cross bar comes down over it: the game's own column first,
 // then power. B goes back to the game.
 FocusScope {
+    readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     id: root
     property var shell
     property var game: ({})
@@ -57,6 +58,6 @@ FocusScope {
     XmbClock { anchors { right: parent.right; top: parent.top; rightMargin: Theme.margin; topMargin: 64 } }
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }]
+        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }, { button: "guide", text: "Hold: Power" }]
     }
 }

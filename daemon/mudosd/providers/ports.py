@@ -123,6 +123,23 @@ _N64_MAGIC = {bytes.fromhex("37804012"): 2,   # .v64: 16-bit byte-swapped
               bytes.fromhex("40123780"): 4}   # .n64: 32-bit little-endian
 
 
+class Within:
+    """A job seen as one step of a bigger one (a port's job downloading the
+    store game it plays): the step's stages are said as part of it."""
+
+    def __init__(self, job, step: str) -> None:
+        self._job = job
+        self._step = step
+
+    def update(self, *, force: bool = False, **fields) -> None:
+        if fields.get("stage") and fields["stage"] != self._step:
+            fields["stage"] = f"{self._step} · {fields['stage']}"
+        self._job.update(force=force, **fields)
+
+    def __getattr__(self, name: str):
+        return getattr(self._job, name)
+
+
 class PortsProvider(Provider):
     id = "ports"
     name = "PC Ports"
@@ -427,18 +444,28 @@ class PortsProvider(Provider):
                 (sent if self._how(entry) == "send" else waiting).append(card)
         sections = []
         if ready:
-            sections.append({"id": "ports-ready", "title": "Ready to Play",
-                             "subtitle": "Native ports & recompilations for games you already own",
+            # Available's shelf (one press installs them), not the Store's.
+            sections.append({"id": "ports-ready", "title": "Native versions of games you own",
+                             "subtitle": "One press installs the native version, and the game too if it is not installed yet",
                              "items": ready})
         if waiting:
-            sections.append({"id": "ports-needed", "title": "Native Ports",
-                             "subtitle": "Community-built native PC ports — add your game copy to install",
+            sections.append({"id": "ports-needed", "title": "Native versions: bring your game",
+                             "subtitle": "They need your copy of the game first: send it from your phone, or add it to RomM",
                              "items": waiting})
         if sent:
-            sections.append({"id": "ports-sent", "title": "Console Recomps",
-                             "subtitle": "Static recompilations of console releases — send your game files",
+            sections.append({"id": "ports-sent", "title": "Console classics, rebuilt",
+                             "subtitle": "Rebuilt to run natively: send your game's files from your phone or a computer first",
                              "items": sent})
         return sections
+
+    async def rpc_ready(self) -> list[dict]:
+        """Available's shelf: native versions the player can install with one
+        press (the game they play is owned and at hand), not installed yet,
+        and not known to fail on this processor."""
+        entries = {e["slug"]: e for e in await self.catalogue_entries()}
+        ready = next((s for s in await self.sections() if s["id"] == "ports-ready"), None)
+        return [c for c in (ready or {}).get("items", [])
+                if not c["port"]["installed"] and not self.cannot_run(entries.get(c["port"]["slug"]) or {"slug": ""})]
 
     async def search(self, query: str) -> list[dict]:
         words = query.casefold().split()
@@ -451,6 +478,8 @@ class PortsProvider(Provider):
     async def _linux_build(self, entry: dict) -> str:
         """"" when the port has a Linux build this console can run, else why
         not (checked once per release)."""
+        if why := self.cannot_run(entry):
+            return why
         key = (entry["slug"], (entry.get("verified") or {}).get("version"))
         if key not in self._builds:
             try:
@@ -666,10 +695,9 @@ class PortsProvider(Provider):
         return job
 
     def _install_pc_game(self, slug: str, spec: dict, store: dict) -> dict:
-        """The store's game first when it is not installed, then the port
-        for it; Play on the game goes through the port."""
-        if not store["installed"]:
-            self.ctx.library.rpc_install(store["id"])
+        """One download: the port's job fetches the store's game first when
+        it is not installed (see _install_pc), then sets the port up for it;
+        Play on the game goes through the port."""
         port_id = f"{self.id}:{slug}~{spec['id']}"
         self.ctx.library.set_play_with(store["id"], port_id)
         return self.ctx.library.rpc_install(port_id)
@@ -706,6 +734,8 @@ class PortsProvider(Provider):
             row = self.ctx.db.game(port_id)
             out.append({"slug": entry["slug"], "project": entry.get("projectName") or entry["name"],
                         "how": self._how(entry), "gameId": port_id, "installed": bool(row and row["installed"]),
+                        # Known not to run here (found on an install): why.
+                        "noBuild": self.cannot_run(entry),
                         "version": (entry.get("verified") or {}).get("version") or ""})
         return out
 
@@ -870,12 +900,8 @@ class PortsProvider(Provider):
             store = self._owned(spec)
         if not store:
             raise ProviderError(f"Needs {spec['title']} from Steam, GOG or Epic.")
-        if not store["installed"]:
-            raise ProviderError(f"Install {spec['title']} from {self._store_name(store['provider'])} first.")
-        data = await asyncio.to_thread(_data_dir, Path(store["install_path"]), spec["files"])
-        if data is None:
-            raise ProviderError(f"{spec['title']} from {self._store_name(store['provider'])} does not have the "
-                                f"files {entry.get('projectName') or 'the port'} plays ({', '.join(spec['files'])}).")
+        # The port first (small), checked on this processor before a game
+        # of several gigabytes is downloaded for it.
         folder = self._folder(entry)
         state = _read_state(folder) or {}
         release = await asyncio.to_thread(self._release, entry)
@@ -883,6 +909,16 @@ class PortsProvider(Provider):
             release, _, exe = await self._fetch(entry, job, release)
             state = {**state, "slug": entry["slug"], "version": release.get("version", ""),
                      "exe": str(exe.relative_to(folder))}
+        if not store["installed"]:
+            if shutil.which("Xvfb"):
+                job.update(stage="Checking it runs here", progress=-1, force=True)
+                if await _crashes_at_start([str(folder / state["exe"])], folder, 4) == signal.SIGILL:
+                    self._cannot_run(entry, state)
+            store = await self._fetch_base(entry, spec, store, job)
+        data = await asyncio.to_thread(_data_dir, Path(store["install_path"]), spec["files"])
+        if data is None:
+            raise ProviderError(f"{spec['title']} from {self._store_name(store['provider'])} does not have the "
+                                f"files {entry.get('projectName') or 'the port'} plays ({', '.join(spec['files'])}).")
         cwd = data
         if self.adapters[entry["slug"]].get("layout") == "overlay":
             cwd = await asyncio.to_thread(_overlay, data, folder, folder / ".mudos-play" / spec["id"])
@@ -891,17 +927,73 @@ class PortsProvider(Provider):
         if shutil.which("Xvfb"):
             job.update(stage="Checking it runs here", progress=-1, force=True)
             if await _crashes_at_start([str(exe), *args], cwd) == signal.SIGILL:
-                raise ProviderError(f"{entry.get('projectName') or entry['name']} {state.get('version', '')} is built for "
-                                    "newer processors than this console's (it uses AVX-512): it cannot run here. "
-                                    "A later release may.")
+                self._cannot_run(entry, state)
         state["games"] = {**(state.get("games") or {}), spec["id"]: {"cwd": str(cwd), "args": args, "data": str(data)}}
         _write_state(folder, state)
+
+    @property
+    def _cannot_run_file(self) -> Path:
+        return self.ctx.paths.data / "ports-cannot-run.json"
+
+    def _cannot_run(self, entry: dict, state: dict) -> None:
+        """The port's build stops at an instruction this processor lacks:
+        say so, and remember it (on disk: a restart of the daemon must not
+        offer it again), so its pages stop offering it until a new release."""
+        version = (entry.get("verified") or {}).get("version")
+        why = (f"{entry.get('projectName') or entry['name']} {state.get('version', '')} is built for newer "
+               "processors than this console's (it uses AVX-512), so it cannot run here. A later release may.")
+        self._builds[(entry["slug"], version)] = why
+        try:
+            known = json.loads(self._cannot_run_file.read_text())
+        except (OSError, ValueError):
+            known = {}
+        known[entry["slug"]] = {"version": version, "why": why}
+        try:
+            self._cannot_run_file.write_text(json.dumps(known, indent=1))
+        except OSError as err:
+            log.warning("could not remember that %s cannot run here: %s", entry["slug"], err)
+        raise ProviderError(why)
+
+    def cannot_run(self, entry: dict) -> str:
+        """Why this release of the port cannot run here, if an install found so."""
+        version = (entry.get("verified") or {}).get("version")
+        if why := self._builds.get((entry["slug"], version)):
+            return why
+        try:
+            known = json.loads(self._cannot_run_file.read_text()).get(entry["slug"]) or {}
+        except (OSError, ValueError, AttributeError):
+            return ""
+        return known.get("why", "") if known.get("version") == version else ""
+
+    async def _fetch_base(self, entry: dict, spec: dict, store: dict, job) -> dict:
+        """The store's game the port plays, fetched as the first part of the
+        port's own job (one entry in Downloads, not two that race: the
+        port's job used to start while the store's was still downloading,
+        and failed with "Install it from Steam first"). A download of it
+        already queued or running is waited for instead."""
+        source = self._store_name(store["provider"])
+        project = entry.get("projectName") or "the native version"
+        if self.ctx.jobs.pending(store["id"]):
+            job.update(stage=f"Waiting for {spec['title']} to finish downloading", progress=-1, force=True)
+            await self.ctx.jobs.wait_for(store["id"])
+        else:
+            job.update(stage=f"Waiting for other {source} downloads", progress=-1, force=True)
+            async with self.ctx.jobs.lane(store["provider"]):
+                job.update(stage=f"Fetching game data from {source}", progress=-1, force=True)
+                await self.ctx.library.install_now(store["id"], Within(job, f"Fetching game data from {source}"))
+        await self.ctx.library.refresh_now(store["provider"])
+        got = self._owned(spec)
+        if not got or not got["installed"]:
+            raise ProviderError(f"{spec['title']} did not finish downloading from {source}, so {project} has "
+                                f"nothing to play yet. Try Install again; if it stops at the same place, install "
+                                f"{spec['title']} on its own first.")
+        return got
 
     async def _fetch(self, entry: dict, job, release: dict | None = None) -> tuple[dict, dict, Path]:
         """Download the port's release (checked against the catalogue's
         SHA-256) into its folder, over what is there: (release, its
         settings, the program)."""
-        job.update(stage="Finding the release", progress=-1, force=True)
+        job.update(stage="Finding the native version", progress=-1, force=True)
         release = release or await asyncio.to_thread(self._release, entry)
         settings = release.get("installationOverride") or entry["launcher"]
         if adapter := self.adapters.get(entry["slug"]):
@@ -918,10 +1010,10 @@ class PortsProvider(Provider):
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
         try:
-            job.update(stage="Downloading", progress=0.0, total=asset.get("size") or 0, force=True)
+            job.update(stage="Downloading the native version", progress=0.0, total=asset.get("size") or 0, force=True)
             archive = staging / Path(asset["filename"]).name
             await asyncio.to_thread(_download, asset["url"], archive, job, checksum)
-            job.update(stage="Unpacking", progress=-1, force=True)
+            job.update(stage="Setting up the native version", progress=-1, force=True)
             await asyncio.to_thread(_unpack, archive, staging)
             exe = find_executable(staging, settings)
             if not exe:

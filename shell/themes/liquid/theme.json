@@ -28,7 +28,10 @@
         "scrim": "#90000000",
         "dim": "#60000000",
         "neutralButton": "#40ffffff",
-        "glyph": "#ffffff"
+        "glyph": "#ffffff",
+        "good": "#4ade80",
+        "warn": "#fbbf24",
+        "bad": "#ff6b6b"
     },
     "tint": 0.0,
     "surface": {

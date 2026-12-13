@@ -306,10 +306,77 @@ class SteamGridDb:
                 for r in rows if r.get("url") and not r.get("nsfw")]
 
 
+STEAM_SEARCH = "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US"
+STEAM_CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
+# Games whose store gives art of its own kinds; a Steam search is for the rest.
+FREE_ART_PROVIDERS = ("steam", "epic", "gog", "xodus", "ports", "flatpak", "kyty_ps5")
+
+
+def steam_cdn_art(app: str | int) -> dict:
+    """Steam's public artwork for an app: no key, no sign-in."""
+    return {"cover": STEAM_CDN.format(app, "library_600x900.jpg"),
+            "hero": STEAM_CDN.format(app, "library_hero.jpg"),
+            "logo": STEAM_CDN.format(app, "logo.png"),
+            "wide": STEAM_CDN.format(app, "header.jpg")}
+
+
+class FreeArt:
+    """Artwork with no keys at all: for a game whose own store gave it no
+    cover, Steam's public store search finds the same game, and Steam's CDN
+    has its art. Kept in store-art.json ({game id: {art, t}}); a miss is
+    tried again after RETRY_MISS. The layer sits under the store's own art
+    (library.merged_art), so it only ever fills gaps."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        try:
+            self.known: dict[str, dict] = json.loads(path.read_text())
+        except (OSError, ValueError):
+            self.known = {}
+        from . import library
+        library.FREE_ART.update({k: v.get("art") or {} for k, v in self.known.items()})
+
+    def save(self) -> None:
+        try:
+            self.path.write_text(json.dumps(self.known))
+        except OSError as err:
+            log.warning("could not keep free artwork: %s", err)
+
+    def wanted(self, games: list[dict]) -> list[dict]:
+        from .library import merged_art
+        now = time.time()
+        out = []
+        for g in games:
+            if g["provider"] not in FREE_ART_PROVIDERS or merged_art(g).get("cover"):
+                continue
+            k = self.known.get(g["id"])
+            if k and (k.get("art") or now - k.get("t", 0) < RETRY_MISS):
+                continue
+            out.append(g)
+        return out
+
+    @staticmethod
+    def find(game: dict, http: "Http") -> dict:
+        """Blocking: the art for one game, {} if Steam has no such game."""
+        app = _steam_app(game)
+        if not app:
+            rows = http.call(STEAM_SEARCH.format(urllib.parse.quote(_lookup(game))), headers={}) or {}
+            match = best_match(_lookup(game), (rows or {}).get("items") or [])
+            app = str(match["id"]) if match else ""
+        return steam_cdn_art(app) if app else {}
+
+    def remember(self, game_id: str, art: dict) -> None:
+        from . import library
+        self.known[game_id] = {"art": art, "t": time.time()}
+        library.FREE_ART[game_id] = art
+
+
 class Metadata:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
         self.keys = Keys(ctx.paths.config / "metadata.json")
+        self.free = FreeArt(ctx.paths.data / "store-art.json")
+        self._free_task: asyncio.Task | None = None
         self._task: asyncio.Task | None = None
         self._again = False
         self.progress = {"running": False, "done": 0, "total": 0, "matched": 0, "error": ""}
@@ -362,7 +429,11 @@ class Metadata:
         """Look a game (or everything) up again."""
         igdb, sgdb = self._clients()
         if not igdb and not sgdb:
-            raise RpcError("Add an IGDB or SteamGridDB key first: System › Game info & artwork")
+            # No keys: look the free artwork up again.
+            for gid in ([game_id] if game_id else list(self.free.known)):
+                self.free.known.pop(gid, None)
+            self.schedule()
+            return
         if game_id:
             self.ctx.db.clear_metadata(game_id)
         else:
@@ -411,6 +482,9 @@ class Metadata:
 
     # ---- the background pass ------------------------------------------------------
     def schedule(self) -> None:
+        # Free artwork first, keys or no keys.
+        if not self._free_task or self._free_task.done():
+            self._free_task = asyncio.create_task(self._free_pass())
         igdb, sgdb = self._clients()
         if not igdb and not sgdb:
             return
@@ -418,6 +492,32 @@ class Metadata:
             self._again = True
             return
         self._task = asyncio.create_task(self._run())
+
+    async def _free_pass(self) -> None:
+        """Fill missing covers from Steam's public store (no keys)."""
+        try:
+            games = self.free.wanted(self.ctx.db.games())
+            if not games:
+                return
+            log.info("free artwork: looking for %d games without a cover", len(games))
+            http = Http(0.4)       # gently: Steam's store search is public
+            found = 0
+            for i in range(0, len(games), BATCH_PUSH):
+                batch = games[i:i + BATCH_PUSH]
+                for g in batch:
+                    try:
+                        art = await asyncio.to_thread(self.free.find, g, http)
+                    except (urllib.error.URLError, OSError, ValueError, LookupError_) as err:
+                        log.info("free artwork: %s", getattr(err, "reason", err))
+                        self.free.save()
+                        return
+                    self.free.remember(g["id"], art)
+                    found += bool(art)
+                self.free.save()
+                self._notify([g["id"] for g in batch if self.free.known[g["id"]]["art"]])
+            log.info("free artwork: %d of %d found", found, len(games))
+        except Exception:  # noqa: BLE001 - never take the daemon down
+            log.exception("free artwork pass failed")
 
     def _push(self) -> None:
         self.ctx.rpc.notify("metadata.changed", self.rpc_status())
