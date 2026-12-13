@@ -484,7 +484,10 @@ class Library:
     def rpc_running(self) -> dict | None:
         return self.ctx.launcher.state()
 
-    def rpc_install(self, game_id: str, storage_id: str = "") -> dict:
+    async def install_now(self, game_id: str, job, storage_id: str = "") -> None:
+        """Install a game inside a job that is already running: its own
+        install job, or another's that needs it first (a port installing the
+        store game it plays, as one download)."""
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
@@ -492,36 +495,42 @@ class Library:
         storage = getattr(self.ctx, "storage", None)
         target_sid = storage_id or (storage.default_id() if storage else "internal")
         install_root = storage.install_root_for(provider.id, target_sid) if storage else None
+        try:
+            if install_root is not None:
+                await provider.install(game, job, install_root=install_root)
+            else:
+                await provider.install(game, job)
+        except TypeError:
+            await provider.install(game, job)
+        except Exception as err:  # noqa: BLE001
+            # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
+            # post-install warning even after installing all files cleanly.
+            # Check if the provider already reports the game installed before failing.
+            installed_now = False
+            try:
+                refreshed = await provider.catalogue()
+                match = next((g for g in refreshed if g.get("key") == game["key"]), None)
+                installed_now = bool(match and match.get("installed"))
+            except Exception:  # noqa: BLE001
+                installed_now = False
+            if not installed_now:
+                raise
+            log.warning("install of %s returned error after files landed cleanly: %s", game_id, err)
+        # Playable now; the refresh after fills in the exact size and path.
+        self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
+        self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
+                                storage_id=target_sid or "internal",
+                                install_size=game.get("install_size") or game.get("download_size") or 0)
+        self.touch(game_id)
+        self.refresh(provider.id)
+
+    def rpc_install(self, game_id: str, storage_id: str = "") -> dict:
+        game = self.game(game_id)
+        if game["extra"].get("unsupported"):
+            raise RpcError(game["extra"]["unsupported"], code=412)
 
         async def work(job):
-            try:
-                if install_root is not None:
-                    await provider.install(game, job, install_root=install_root)
-                else:
-                    await provider.install(game, job)
-            except TypeError:
-                await provider.install(game, job)
-            except Exception as err:  # noqa: BLE001
-                # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
-                # post-install warning even after installing all files cleanly.
-                # Check if the provider already reports the game installed before failing.
-                installed_now = False
-                try:
-                    refreshed = await provider.catalogue()
-                    match = next((g for g in refreshed if g.get("key") == game["key"]), None)
-                    installed_now = bool(match and match.get("installed"))
-                except Exception:  # noqa: BLE001
-                    installed_now = False
-                if not installed_now:
-                    raise
-                log.warning("install of %s returned error after files landed cleanly: %s", game_id, err)
-            # Playable now; the refresh after fills in the exact size and path.
-            self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
-            self.ctx.db.update_game(game_id, installed=True, installed_at=time.time(),
-                                    storage_id=target_sid or "internal",
-                                    install_size=game.get("install_size") or game.get("download_size") or 0)
-            self.touch(game_id)
-            self.refresh(provider.id)
+            await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
         if not job.total:   # the size known before it starts, for the Downloads list

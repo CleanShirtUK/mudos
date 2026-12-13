@@ -155,6 +155,7 @@ Window {
     // the game itself (its emulator, or the PC game) or one of the ports.
     function install(gameId) {
         Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
+            if (!error && ports) ports = ports.filter(p => !p.noBuild)
             if (error || !ports || !ports.length) { installGame(gameId); return }
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
@@ -162,15 +163,17 @@ Window {
             installChoice.returnFocus = home.activeFocusItem
             installChoice.choose({
                 label: "Install", current: "",
-                choices: [{ value: "", text: pc ? "The game itself" : "The game, in its emulator",
+                choices: [{ value: "", text: pc ? "The original game" : "The original, in its emulator",
                             detail: Format.bytes(g.downloadSize) }]
-                         .concat(ports.map(p => ({ value: p.slug, text: p.project, detail: portKind(p, pc) }))),
+                         .concat(ports.map(p => ({ value: p.slug, text: p.project + " (native version)",
+                                                   detail: portKind(p, pc) }))),
                 pick: (slug) => { if (slug) installPort(gameId, slug); else installGame(gameId) }
             })
         })
     }
     function portKind(port, pc) {
-        return port.installed ? "Installed" : pc ? "PC port" : port.how === "pick" ? "Recompilation" : "PC port"
+        // One download either way: a port on a PC game fetches the game too.
+        return port.installed ? "Installed" : pc ? "Fetches the game too" : "Uses your copy"
     }
     function installGame(gameId, storageId) {
         if (storageId !== undefined) {

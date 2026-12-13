@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import logging
@@ -60,6 +61,8 @@ class JobQueue:
         self._wakeup = asyncio.Event()
         self._runner: asyncio.Task | None = None
         self._saved: list[str] | None = None
+        self._busy: dict[str, asyncio.Task] = {}
+        self._held: set[str] = set()       # lanes a running job borrowed (see lane())
 
     def start(self) -> None:
         self._runner = asyncio.create_task(self._run())
@@ -132,13 +135,39 @@ class JobQueue:
         (a big RomM download does not hold up a GOG one)."""
         return job.game_id.split(":", 1)[0]
 
+    def pending(self, game_id: str) -> Job | None:
+        """The game's install or uninstall still queued or running."""
+        return next((j for j in self.jobs if j.game_id == game_id and j.state in ("queued", "running")), None)
+
+    async def wait_for(self, game_id: str, poll: float = 0.5) -> Job | None:
+        """Wait until the game has no job queued or running; the last one."""
+        last = self.pending(game_id)
+        while (job := self.pending(game_id)) is not None:
+            last = job
+            await asyncio.sleep(poll)
+        return last
+
+    @contextlib.asynccontextmanager
+    async def lane(self, lane: str, poll: float = 0.5):
+        """Borrow another store's lane from inside a running job (a port's
+        install fetching the store game it plays): wait until nothing runs
+        there, and keep that store's own queue waiting until done."""
+        while lane in self._busy or lane in self._held:
+            await asyncio.sleep(poll)
+        self._held.add(lane)
+        try:
+            yield
+        finally:
+            self._held.discard(lane)
+            self._wakeup.set()
+
     async def _run(self) -> None:
-        busy: dict[str, asyncio.Task] = {}
+        busy = self._busy
         try:
             while True:
                 for job in [j for j in self.jobs if j.state == "queued"]:
                     lane = self._lane(job)
-                    if lane not in busy:
+                    if lane not in busy and lane not in self._held:
                         busy[lane] = asyncio.create_task(self._execute(job, lane, busy))
                 self._wakeup.clear()
                 await self._wakeup.wait()
@@ -153,7 +182,7 @@ class JobQueue:
         job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
         try:
             await job._task
-            job.update(state="done", stage="Done", progress=1.0, rate=0.0, force=True)
+            job.update(state="done", stage="Ready to play" if job.kind == "install" else "Done", progress=1.0, rate=0.0, force=True)
         except asyncio.CancelledError:
             if not getattr(job, "cancelled_by_player", False):
                 # The daemon stopping (an update, a restart): the install

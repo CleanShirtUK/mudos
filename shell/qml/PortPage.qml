@@ -160,7 +160,7 @@ SubPage {
                     list.push({ text: "Check again", subtitle: "After adding it to RomM",
                                 action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
             } else
-                list.push({ text: "Install", subtitle: page.pc ? "The port, and each game you own from its store if it is not installed"
+                list.push({ text: "Install", subtitle: page.pc ? "One download: your game from its store if it is not installed yet, then the native version"
                                                       : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"
                                                                                   : "Downloads the port and puts your game in place"),
                             action: () => page.install() })

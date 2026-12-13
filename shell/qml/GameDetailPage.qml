@@ -7,7 +7,10 @@ FocusScope {
     property var shell
     property string gameId: ""
     property var game: Backend.games.get(gameId)
+    // Its own download, or a native version's being installed for it (that
+    // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
+                               || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j) || null
     readonly property bool running: shell.runningId === gameId
 
     Connections {
@@ -127,7 +130,7 @@ FocusScope {
             items.push({ text: "Quit game", danger: true, action: () => shell.quitGame() })
         } else if (job) {
             items.push({ text: "Cancel " + (job.kind === "uninstall" ? "uninstall" : "download"),
-                         subtitle: job.stage, action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
+                         subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "", action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
         } else if (g.unsupported) {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
@@ -137,13 +140,19 @@ FocusScope {
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
-        // A port that plays it, built on its files already at hand: one press.
-        if (!running && !job && page.filesReady)
-            for (const p of page.ports.filter(p => !p.installed))
-                items.push({ text: "Play with " + p.project,
-                             subtitle: (p.how === "pc" ? "PC port" : page.emulated ? "Recompilation / PC port" : "PC port")
-                                       + ": installs it, using your copy of the game",
+        // A native version of it (a fan-made port or recompilation): one
+        // press, one download. Built on the game's own files: a PC game not
+        // installed yet is fetched from its store as part of the same job.
+        if (!running && !job && !g.unsupported)
+            for (const p of page.ports.filter(p => !p.installed)) {
+                if (!page.filesReady && p.how !== "pc") continue
+                items.push({ text: (page.filesReady ? "Play with " : "Install with ") + p.project,
+                             subtitle: p.noBuild ? "Cannot run on this console yet"
+                                       : page.filesReady ? "Native version: uses your copy of the game"
+                                       : "Native version: gets the game too, one download",
+                             enabled: !p.noBuild,
                              action: () => shell.installPort(g.id, p.slug) })
+            }
         const a = page.achievements
         if (a && a.supported && (a.total > 0 || a.signIn))
             items.push({ text: "Achievements",
