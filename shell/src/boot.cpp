@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -69,7 +70,12 @@ Boot::Boot(bool standalone, QObject *parent) : QObject(parent), m_standalone(sta
     updateOnline();
 }
 
-Boot *Boot::create(QQmlEngine *, QJSEngine *) { return s_instance; }
+Boot *Boot::create(QQmlEngine *, QJSEngine *) {
+    // main() owns it (on the stack). Without this the engine took ownership
+    // and deleted it in ~QQmlEngine: every shell exit crashed in free().
+    QQmlEngine::setObjectOwnership(s_instance, QQmlEngine::CppOwnership);
+    return s_instance;
+}
 
 void Boot::updateOnline() {
     QFile f(QStringLiteral("/proc/net/route"));

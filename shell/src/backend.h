@@ -28,6 +28,10 @@ public:
     // instantiated a second time by QML instead of going through create().
     explicit Backend(QObject *parent);
     static Backend *create(QQmlEngine *, QJSEngine *);
+    // Its socket emits disconnected() while it is destroyed, into handlers
+    // that use this half-destroyed Backend (a crash on every shell exit):
+    // drop those connections first.
+    ~Backend() override { m_socket.disconnect(this); m_socket.abort(); }
     static Backend *instance();
 
     bool connected() const { return m_socket.state() == QLocalSocket::ConnectedState && m_ready; }

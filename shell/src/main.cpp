@@ -53,8 +53,8 @@ int main(int argc, char *argv[]) {
     QObject::connect(&gamepad, &Gamepad::pointerButton, &gamescope, &Gamescope::fakeButton);
     QObject::connect(&gamepad, &Gamepad::pointerKey, &gamescope, &Gamescope::fakeKey);
 
+    CachingNamFactory namFactory;   // before the engine: it must outlive it
     QQmlApplicationEngine engine;
-    CachingNamFactory namFactory;
     engine.setNetworkAccessManagerFactory(&namFactory);
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
