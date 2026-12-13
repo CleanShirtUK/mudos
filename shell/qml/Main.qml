@@ -382,6 +382,27 @@ Window {
         bootSplash.homeReady = true
         if (Backend.previewValue("TAB") || Backend.previewValue("OPEN") || Backend.previewValue("SEQ")) previewOpen.start()
     }
+    // Ambient motion pauses after a minute without input (Ui.ambient): the
+    // focus glow and animated backdrops otherwise redraw the whole screen 60
+    // times a second on an idle console (~12% of a BC-250 core for the shell
+    // alone, plus the compositor). Any button, or focus moving (keyboard,
+    // touch, a page opening), wakes it.
+    function wake() {
+        Ui.ambient = true
+        ambientIdle.restart()
+    }
+    Timer {
+        id: ambientIdle
+        interval: 60000
+        running: true
+        onTriggered: Ui.ambient = false
+    }
+    Connections {
+        target: Gamepad
+        function onAnyInput() { home.wake() }
+    }
+    onActiveFocusItemChanged: wake()
+
     // Preview shell only: a tab or page to show at start, or a sequence of
     // them (MUDOS_PREVIEW_SEQ: [{tab, open, props}], one every 5 s, each step
     // logged), for screenshots of every view.

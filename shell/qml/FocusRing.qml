@@ -22,6 +22,7 @@ Item {
         border.color: Theme.fade(ring.tint, ring.style.glowAlpha)
         SequentialAnimation on opacity {
             running: ring.visible && ring.style.pulse > 0
+            paused: running && !Ui.ambient
             loops: Animation.Infinite
             NumberAnimation { from: ring.style.pulseLow; to: 1; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }
             NumberAnimation { from: 1; to: ring.style.pulseLow; duration: ring.style.pulse / 2; easing.type: Easing.InOutSine }

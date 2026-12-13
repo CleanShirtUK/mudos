@@ -91,6 +91,7 @@ Item {
     }
     SequentialAnimation on glow {
         running: !Gamescope.gameInFront
+        paused: running && !Ui.ambient
         loops: Animation.Infinite
         NumberAnimation { to: 0.7; duration: 2200; easing.type: Easing.InOutSine }
         NumberAnimation { to: 1.0; duration: 2200; easing.type: Easing.InOutSine }

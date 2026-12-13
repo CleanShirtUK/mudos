@@ -96,7 +96,7 @@ FocusScope {
 
                 Row {
                     spacing: 16
-                    BusyDots { anchors.verticalCenter: parent.verticalCenter }
+                    BusyDots { anchors.verticalCenter: parent.verticalCenter; pauseWhenIdle: true }
                     Text {
                         text: "PAIRING MODE ACTIVE"
                         color: Theme.accent

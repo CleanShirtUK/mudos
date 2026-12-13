@@ -57,6 +57,7 @@ Item {
                 duration: 28000
                 loops: Animation.Infinite
                 running: !Gamescope.gameInFront
+                paused: running && !Ui.ambient
             }
         }
 
