@@ -77,6 +77,28 @@ class RunnersTests(unittest.TestCase):
             self.assertEqual(spec.argv[0], "gamemoderun")
             self.assertEqual(spec.argv[-3:], ["--", "-dx11", "--fullscreen"])
 
+    def test_aurelia_gets_proton_only_with_an_explicit_choice(self):
+        """--proton for an Aurelia launch: never from the auto-picked newest
+        build (Steam DRM titles need Aurelia's own), always from a default the
+        user chose in Runners (stored by rpc_set_default)."""
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            for name in ("GE-Proton10-5", "GE-Proton10-9"):
+                d = ctx.runners.user_compat_dir / name
+                d.mkdir(parents=True)
+                (d / "proton").write_text("#!/bin/sh\n")
+            ctx.db.sync_provider("epic", [{"key": "s2", "title": "Braid", "platform": "windows", "installed": True}])
+            game = ctx.db.game("epic:s2")
+
+            spec = LaunchSpec(argv=["aurelia", "play", "26800", "--steam"])
+            ctx.runners.apply_to_spec(game, spec)
+            self.assertNotIn("--proton", spec.argv)
+
+            ctx.runners.rpc_set_default("GE-Proton10-5")
+            spec = LaunchSpec(argv=["aurelia", "play", "26800", "--steam"])
+            ctx.runners.apply_to_spec(game, spec)
+            self.assertEqual(spec.argv[2:4], ["--proton", "GE-Proton10-5"])
+
     def test_aurelia_proton_and_script_args(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

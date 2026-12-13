@@ -196,7 +196,7 @@ class RunnerManager:
         # For Aurelia `--steam` launches, only inject `--proton` when the user
         # explicitly set a per-game Proton override or explicit global default
         # (overriding Aurelia's own Steam-DRM default breaks Steam-API titles).
-        explicit_default = str(self.ctx.db.setting("runners.defaultProton", "") or "")
+        explicit_default = self._cfg()["defaultProton"]   # set by rpc_set_default
         if runner:
             if "PROTONPATH" in spec.env:
                 spec.env["PROTONPATH"] = runner["path"]
