@@ -537,6 +537,9 @@ class Library:
         provider = self.provider(game["provider"])
 
         async def work(job):
+            # Let any post-exit save upload finish before removing the game's files.
+            if hasattr(self.ctx, "saves"):
+                await self.ctx.saves.wait_pending(game_id)
             job.update(stage="Removing", progress=-1, force=True)
             await provider.uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1

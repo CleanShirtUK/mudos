@@ -279,6 +279,19 @@ class CloudSaves:
         else:
             await self._run(game, "up")
 
+    async def wait_pending(self, game_id: str, timeout: float = 30.0) -> None:
+        """Wait for any in-flight save sync on ``game_id`` before uninstall removes its files."""
+        lock = self._locks.get(game_id)
+        if lock is None or not lock.locked():
+            return
+        try:
+            async def _drain() -> None:
+                async with lock:
+                    pass
+            await asyncio.wait_for(_drain(), timeout=timeout)
+        except asyncio.TimeoutError:
+            log.warning("timed out waiting for pending save sync of %s before uninstall", game_id)
+
     async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
         lock = self._locks.setdefault(game["id"], asyncio.Lock())
         async with lock:
@@ -304,6 +317,12 @@ class CloudSaves:
                                                            "service": SERVICE_NAMES[service], "message": str(err)})
                     return
                 except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
+                    if direction == "up":
+                        fresh = self.ctx.db.game(game["id"])
+                        if not fresh or not fresh.get("installed"):
+                            log.debug("ignoring post-exit save sync for %s (uninstalled)", game["id"])
+                            self._set_state(game["id"], state="none", message="")
+                            return
                     log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
                     message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service].capitalize()} did not answer."
                     self._set_state(game["id"], state="error", message=message)
