@@ -102,7 +102,9 @@ SubPage {
               tone: d.default ? "good" : (d.ready ? "good" : "warn") },
             { label: "Free", value: Format.bytes(d.free || 0),
               tone: d.total && d.free < d.total * 0.05 ? "warn" : "good" },
-            { label: "Installed games", value: Format.bytes(page.gamesTotal) + " · " + page.driveGames.length },
+            { label: "Installed games", value: !page.driveGames.length ? "None yet"
+                  : page.driveGames.length + (page.driveGames.length === 1 ? " game" : " games")
+                    + (page.gamesTotal ? " · " + Format.bytes(page.gamesTotal) : "") },
             { label: "Drive size", value: Format.bytes(d.total || 0) },
         ]
         if (d.fstype) facts.push({ label: "Filesystem", value: d.fstype })

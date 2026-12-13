@@ -216,7 +216,9 @@ FocusScope {
             ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
                 value: handheld.battery.percent + "%"
                        + (handheld.battery.minutesRemaining > 0
-                          ? " · " + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m left"
+                          // charging, the estimate is the time until full
+                          ? " · " + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
+                            + (handheld.battery.charging ? " to full" : " left")
                           : handheld.battery.status ? " · " + handheld.battery.status : ""),
                 enabled: false } : null,
     ].filter(x => x)
