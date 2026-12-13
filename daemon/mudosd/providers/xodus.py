@@ -243,11 +243,15 @@ class XodusProvider(Provider):
             except Exception as err:  # noqa: BLE001
                 log.debug("Microsoft displaycatalog batch failed: %s", err)
                 continue
+            show_unsupported = bool(auth.get("showUnsupported"))
             for prod in (data or {}).get("Products") or []:
                 entry = _parse_ms_product(prod, installed, market)
-                if entry and entry["key"] not in seen:
-                    seen.add(entry["key"])
-                    entries.append(entry)
+                if not entry or entry["key"] in seen:
+                    continue
+                if not show_unsupported and not entry["installed"] and (entry.get("extra") or {}).get("unsupported"):
+                    continue
+                seen.add(entry["key"])
+                entries.append(entry)
 
         # Ensure any locally installed Xodus games still appear even offline
         for pid, inst in installed.items():

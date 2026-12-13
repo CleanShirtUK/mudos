@@ -96,6 +96,50 @@ class XodusTests(unittest.TestCase):
             self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
             self.assertEqual(spec.env["WINEDLLOVERRIDES"], "xgameruntime=n,b")
 
+    def test_catalogue_hides_unsupported_by_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
+            fake_sigl = [{"id": "9NGDK"}, {"id": "9NEXT"}, {"id": "9NUWP"}]
+            fake_cat = {
+                "Products": [
+                    {
+                        "ProductId": "9NGDK",
+                        "LocalizedProperties": [{"ProductTitle": "Native GDK Game"}],
+                        "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": [
+                            {"PackageFormat": "MSIXVC", "ContentId": "11111111-1111-1111-1111-111111111111",
+                             "PlatformDependencies": [{"PlatformName": "Windows.Desktop"}],
+                             "MaxDownloadSizeInBytes": 500_000_000}
+                        ]}}}],
+                    },
+                    {
+                        "ProductId": "9NEXT",
+                        "LocalizedProperties": [{"ProductTitle": "External Launcher Game"}],
+                        "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": []}}}],
+                    },
+                    {
+                        "ProductId": "9NUWP",
+                        "LocalizedProperties": [{"ProductTitle": "Legacy UWP Game"}],
+                        "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": [
+                            {"PackageFormat": "EAppxBundle"}
+                        ]}}}],
+                    },
+                ]
+            }
+
+            def fake_http(url: str, timeout: float = 15.0):
+                return fake_sigl if "sigls" in url else fake_cat
+
+            with patch("mudosd.providers.xodus._http_json", side_effect=fake_http):
+                entries = asyncio.run(prov.catalogue())
+            self.assertEqual([e["key"] for e in entries], ["9NGDK"])
+
+            prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": [], "showUnsupported": True})
+            with patch("mudosd.providers.xodus._http_json", side_effect=fake_http):
+                all_entries = asyncio.run(prov.catalogue())
+            self.assertEqual([e["key"] for e in all_entries], ["9NGDK", "9NEXT", "9NUWP"])
+
 
 if __name__ == "__main__":
     unittest.main()
