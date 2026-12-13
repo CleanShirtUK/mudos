@@ -151,6 +151,21 @@ class XodusTests(unittest.TestCase):
                 all_entries = asyncio.run(prov.catalogue())
             self.assertEqual([e["key"] for e in all_entries], ["9NGDK", "9NEXT", "9NUWP"])
 
+    def test_installed_ignores_hidden_xodus_chain_views(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            root = ctx.paths.install_root("xodus")
+            real_dir = root / "9MWXF3SRD7QN"
+            chain_dir = root / ".xodus-chain-abc123"
+            real_dir.mkdir(parents=True)
+            chain_dir.mkdir(parents=True)
+            marker = '{"productId":"9MWXF3SRD7QN","title":"BALL x PIT","exe":"BALL x PIT.exe","size":100}'
+            (real_dir / ".mudos-xodus.json").write_text(marker)
+            (chain_dir / ".mudos-xodus.json").write_text(marker)
+            found = prov._installed()
+            self.assertEqual(found["9MWXF3SRD7QN"]["path"], str(real_dir))
+
 
 if __name__ == "__main__":
     unittest.main()

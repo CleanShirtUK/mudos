@@ -198,6 +198,8 @@ class XodusProvider(Provider):
             if not root.is_dir():
                 continue
             for marker in root.glob("*/.mudos-xodus.json"):
+                if marker.parent.name.startswith("."):
+                    continue
                 try:
                     info = json.loads(marker.read_text())
                     pid = str(info.get("productId") or marker.parent.name).upper()
