@@ -475,9 +475,8 @@ class XodusProvider(Provider):
 
         pid = str((game.get("extra") or {}).get("productId") or game["key"])
         market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
-        # Only pass --exe if explicitly set by user (xodus-cli matches exact Windows segment paths
-        # and auto-selects the primary encrypted executable when --exe is omitted).
         explicit_exe = str((game.get("extra") or {}).get("xodusExe") or "")
+        detected_exe = _find_gdk_exe(install_path) or str((game.get("extra") or {}).get("exe") or "")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
         env = await windows.umu_env("xbox", pid, prefix)
         env["PROTONPATH"] = proton_path
@@ -504,10 +503,12 @@ class XodusProvider(Provider):
             env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
 
         argv = [self.exe, "run", str(install_path), wine_runner, "--market", market]
-        if await self._has_materialize_chain():
+        has_mat = await self._has_materialize_chain()
+        if has_mat:
             argv.append("--materialize-chain")
-        if explicit_exe:
-            argv += ["--exe", explicit_exe]
+        chosen_exe = explicit_exe or (detected_exe if has_mat else "")
+        if chosen_exe:
+            argv += ["--exe", chosen_exe.replace("/", "\\")]
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path))
 
 
@@ -545,14 +546,17 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
             if sz > any_size:
                 any_size = sz
             plats = [str((pd or {}).get("PlatformName") or "") for pd in pkg.get("PlatformDependencies") or []]
-            is_pc = (not plats) or ("Windows.Desktop" in plats)
+            is_pc = ("Windows.Desktop" in plats) or (not plats and "MSIXVC" in fmt)
             if is_pc and ("MSIXVC" in fmt or "XVC" in fmt):
                 cid = str(pkg.get("ContentId") or "").strip()
                 if cid and not pc_msixvc_cid:
                     pc_msixvc_cid = cid
                 if sz > pc_msixvc_size:
                     pc_msixvc_size = sz
-    has_msixvc = any("MSIXVC" in f or "XVC" in f for f in pkg_formats)
+    has_pc_msixvc = bool(pc_msixvc_cid) or any(
+        "MSIXVC" in f for f in pkg_formats
+    )
+    has_msixvc = has_pc_msixvc
     legacy_uwp = bool(pkg_formats) and not has_msixvc
     external_launcher = (not pkg_formats) and (not bundled_ids)
     size_bytes = pc_msixvc_size or any_size
@@ -616,11 +620,21 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
 
 
 def _find_gdk_exe(folder: Path) -> str:
-    cfg = folder / "MicrosoftGame.config"
-    if cfg.is_file():
+    """Read the primary PC executable from MicrosoftGame.config (case-insensitive)."""
+    cfg: Path | None = None
+    try:
+        for child in folder.iterdir():
+            if child.is_file() and child.name.lower() == "microsoftgame.config":
+                cfg = child
+                break
+    except OSError:
+        cfg = None
+    if cfg and cfg.is_file():
         try:
             text = cfg.read_text(errors="replace")
-            if m := re.search(r'Executable\s+Name="([^"]+\.exe)"', text, re.IGNORECASE):
+            # Strip XML comments so commented-out example <Executable> tags are ignored
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+            if m := re.search(r'<Executable\b[^>]*\bName="([^"]+\.exe)"', text, re.IGNORECASE):
                 return m.group(1)
         except OSError:
             pass

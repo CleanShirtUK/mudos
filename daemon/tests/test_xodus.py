@@ -79,9 +79,14 @@ class XodusTests(unittest.TestCase):
             game_dir = tmp / "game"
             game_dir.mkdir()
             (game_dir / "Game.exe").write_bytes(b"MZ")
+            (game_dir / "UnityCrashHandler64.exe").write_bytes(b"MZ")
+            (game_dir / "MicrosoftGame.Config").write_text(
+                '<!-- <Executable Name="Fake.exe"/> --><ExecutableList><Executable Name="Game.exe" Id="Game"/></ExecutableList>'
+            )
 
             prov = XodusProvider(ctx)
             prov.exe = "/usr/bin/xodus-cli"
+            prov._supports_materialize = True
             game = {
                 "id": "xodus:9NTEST",
                 "key": "9NTEST",
@@ -95,7 +100,9 @@ class XodusTests(unittest.TestCase):
             wrapper_path = Path(spec.argv[3])
             self.assertTrue(wrapper_path.is_file())
             self.assertIn(str(xo_dir / "proton"), wrapper_path.read_text())
-            self.assertNotIn("--exe", spec.argv)
+            self.assertIn("--materialize-chain", spec.argv)
+            self.assertIn("--exe", spec.argv)
+            self.assertEqual(spec.argv[spec.argv.index("--exe") + 1], "Game.exe")
             self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
             self.assertIn("XODUS_SOCKET", spec.env)
             self.assertNotIn("WINEDLLOVERRIDES", spec.env)
