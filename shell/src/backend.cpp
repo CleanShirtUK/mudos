@@ -93,8 +93,19 @@ void Backend::reloadAll() {
     callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
         if (err.isEmpty()) m_games->reset(result.toArray());
     });
-    callNative("library.providers", {}, [this](const QJsonValue &result, const QString &err) {
-        if (!err.isEmpty()) return;
+    reloadProviders();
+}
+
+// The store list. On a console's first boot the daemon can be busy setting
+// itself up and answer this with an error; without a retry the setup's
+// Accounts step showed no stores at all. Retried for about a minute.
+void Backend::reloadProviders(int attempt) {
+    callNative("library.providers", {}, [this, attempt](const QJsonValue &result, const QString &err) {
+        if (!err.isEmpty()) {
+            qCWarning(lcBackend) << "store list not ready:" << err << "(attempt" << attempt + 1 << ")";
+            if (attempt < 30) QTimer::singleShot(2000, this, [this, attempt] { reloadProviders(attempt + 1); });
+            return;
+        }
         m_providers.clear();
         m_providerOrder.clear();
         for (const auto &p : result.toArray()) {

@@ -304,3 +304,28 @@ class XodusHostedSignInTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             asyncio.run(go(Path(td)))
+
+
+class ProviderListTests(unittest.TestCase):
+    def test_one_failing_store_does_not_empty_the_list(self):
+        from mudosd.library import Library
+        async def go(tmp):
+            paths = Paths(home=tmp / "home", runtime=tmp / "run"); paths.ensure()
+            ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+            ok = XodusProvider(ctx)
+            class Broken(XodusProvider):
+                id = "broken"
+                async def available(self):
+                    raise RuntimeError("first boot")
+            lib = Library.__new__(Library)
+            lib.ctx = ctx; lib.providers = {"broken": Broken(ctx), "xodus": ok}
+            lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
+            lib.signed_in = lambda p: _none()
+            states = await lib.rpc_providers()
+            self.assertEqual([s["id"] for s in states], ["broken", "xodus"])
+            self.assertFalse(states[0]["available"])
+            self.assertIn("first boot", states[0]["error"])
+        async def _none():
+            return (None,)
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))

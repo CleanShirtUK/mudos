@@ -76,6 +76,7 @@ private:
     void onConnected();
     void handleNotification(const QString &method, const QJsonValue &params);
     void reloadAll();
+    void reloadProviders(int attempt = 0);
 
     QLocalSocket m_socket;
     QTimer m_reconnect;

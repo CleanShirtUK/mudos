@@ -367,7 +367,20 @@ class Library:
 
     # ---- RPC: providers ----------------------------------------------------
     async def rpc_providers(self) -> list[dict]:
-        return [await self.provider_state(p) for p in self.providers.values()]
+        return [await self._safe_state(p) for p in self.providers.values()]
+
+    async def _safe_state(self, provider: Provider) -> dict:
+        """One store's state; a store that fails to answer (still setting
+        itself up on a first boot) must not empty the whole list."""
+        try:
+            return await self.provider_state(provider)
+        except Exception as err:  # noqa: BLE001
+            log.warning("%s: state unavailable: %s", provider.id, err)
+            return {"id": provider.id, "name": provider.name, "kind": provider.kind,
+                    "needsAccount": provider.needs_account, "available": False,
+                    "reason": "Still starting. Try again in a moment.", "account": None,
+                    "settled": False, "busy": True, "refreshing": True, "games": 0,
+                    "platforms": [], "client": None, "error": str(err)}
 
     async def rpc_sign_in(self, provider: str) -> dict[str, Any]:
         try:
