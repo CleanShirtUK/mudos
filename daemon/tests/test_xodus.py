@@ -166,6 +166,16 @@ class XodusTests(unittest.TestCase):
             found = prov._installed()
             self.assertEqual(found["9MWXF3SRD7QN"]["path"], str(real_dir))
 
+    def test_launch_rejects_empty_install_path_instead_of_cwd(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            prov.exe = "/usr/bin/xodus-cli"
+            game = {"id": "xodus:9NEMPTY", "key": "9NEMPTY", "title": "Not Installed", "install_path": "", "extra": {}}
+            from mudosd.providers.base import ProviderError
+            with self.assertRaises(ProviderError):
+                asyncio.run(prov.launch(game))
+
 
 if __name__ == "__main__":
     unittest.main()

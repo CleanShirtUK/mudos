@@ -334,19 +334,33 @@ class XodusProvider(Provider):
             )
         # Detect primary game executable inside extracted GDK package
         exe_rel = _find_gdk_exe(target)
+        size_bytes = _dir_bytes(target)
         marker = target / ".mudos-xodus.json"
         marker.write_text(json.dumps({
             "productId": pid,
             "title": game["title"],
             "market": market,
             "exe": exe_rel,
-            "size": _dir_bytes(target),
+            "size": size_bytes,
         }, indent=2) + "\n")
+        # Persist install_path & exe immediately so instant Play/Uninstall after Install never
+        # races the background Microsoft DisplayCatalog refresh (which takes several seconds).
+        updated_extra = dict(extra)
+        if exe_rel:
+            updated_extra["exe"] = exe_rel
+        self.ctx.db.conn.execute(
+            "UPDATE games SET installed=1, install_path=?, install_size=?, extra=? WHERE id=?",
+            (str(target), size_bytes, json.dumps(updated_extra), game["id"]),
+        )
+        self.ctx.db.conn.commit()
 
     async def uninstall(self, game: dict) -> None:
-        inst_path = game.get("install_path") or ""
-        if inst_path and Path(inst_path).is_dir():
-            await asyncio.to_thread(shutil.rmtree, inst_path, True)
+        raw_path = str(game.get("install_path") or "").strip()
+        if not raw_path:
+            pid = str((game.get("extra") or {}).get("productId") or game["key"]).upper()
+            raw_path = str((self._installed().get(pid) or {}).get("path") or "").strip()
+        if raw_path and Path(raw_path).is_dir():
+            await asyncio.to_thread(shutil.rmtree, raw_path, True)
 
     async def _ensure_bridge(self, sock_path: Path) -> tuple[int, str]:
         """Start an authenticated loopback TCP → Unix-socket bridge for xgameruntime.dll."""
@@ -453,9 +467,13 @@ class XodusProvider(Provider):
     async def launch(self, game: dict) -> LaunchSpec:
         if not self.exe:
             raise ProviderError("xodus-cli is not installed")
-        install_path = Path(game.get("install_path") or "")
-        if not install_path.is_dir():
+        pid_key = str((game.get("extra") or {}).get("productId") or game["key"]).upper()
+        raw_path = str(game.get("install_path") or "").strip()
+        if not raw_path:
+            raw_path = str((self._installed().get(pid_key) or {}).get("path") or "").strip()
+        if not raw_path or not Path(raw_path).is_dir():
             raise ProviderError(f"{game['title']} is not installed")
+        install_path = Path(raw_path)
         sock_path, bridge_port, bridge_key = await self._ensure_service()
 
         # Prefer Proton-XO (Nexus Runtime) when installed, else user's chosen/default Proton
