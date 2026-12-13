@@ -22,7 +22,10 @@ FocusScope {
         arrive(p, 0, 0)
     }
     function back() {
-        if (!history.length) return
+        // With nothing to go back to, B still leaves a page for the index
+        // (found by the UI fuzzer: a game page with an empty history left the
+        // controller with no way out, its D-pad doing nothing).
+        if (!history.length) { if (current.kind !== "index") arrive({ num: 100, kind: "index" }, 0, 0); return }
         const h = history[history.length - 1]
         history = history.slice(0, -1)
         arrive(h.page, h.sel, h.sub)
