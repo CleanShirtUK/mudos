@@ -444,6 +444,7 @@ Window {
                 const v = it[k]
                 if (typeof v === "number") out.push(k + v)
             }
+            if (it.busy === true) out.push("busy")
             if (typeof it.contentX === "number" && typeof it.contentY === "number")
                 out.push("s" + Math.round(it.contentX) + "," + Math.round(it.contentY))
             for (const c of it.children || []) walk(c)
