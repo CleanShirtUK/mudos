@@ -308,6 +308,13 @@ class XodusProvider(Provider):
         base = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
         target = base / pid
         target.mkdir(parents=True, exist_ok=True)
+        # Ensure Proton-XO (Nexus Runtime) is installed once before streaming the first Xbox game
+        if hasattr(self.ctx, "runners"):
+            if not any(r["source"] == "proton-xo" for r in self.ctx.runners.discover()):
+                try:
+                    await self.ctx.runners.ensure_family("proton-xo", job)
+                except Exception as err:  # noqa: BLE001
+                    log.warning("Auto-download of Proton-XO failed (can install manually in Settings): %s", err)
         job.update(stage="Streaming & decrypting MSIXVC", progress=-1, force=True)
 
         tail: list[str] = []

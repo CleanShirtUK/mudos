@@ -393,6 +393,36 @@ class RunnerManager:
         self.ctx.rpc.notify("runners.changed", out)
         return out
 
+    async def ensure_family(self, family: str, job: "Job | None" = None) -> dict[str, Any] | None:
+        """Return an installed runner for ``family``, downloading the latest release if absent."""
+        existing = next((r for r in self.discover() if r["source"] == family), None)
+        if existing:
+            return existing
+        releases = await self._fetch_family(family)
+        if not releases:
+            return None
+        rel = releases[0]
+        dest_root = self.user_compat_dir
+        dest_root.mkdir(parents=True, exist_ok=True)
+        tmp_dir = self.ctx.paths.data / "tmp-runners"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        archive = tmp_dir / rel["assetName"]
+        if job:
+            job.update(stage=f"Downloading {rel['familyName']} ({rel['tag']})", progress=0.0, total=rel["size"], force=True)
+        try:
+            await asyncio.to_thread(_download_file, rel["url"], archive, job)
+            if rel["shaUrl"]:
+                if job:
+                    job.update(stage=f"Verifying {rel['familyName']}", progress=-1, force=True)
+                await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
+            if job:
+                job.update(stage=f"Extracting {rel['familyName']}", progress=-1, force=True)
+            await asyncio.to_thread(_extract_archive, archive, dest_root)
+        finally:
+            archive.unlink(missing_ok=True)
+        self.ctx.rpc.notify("runners.changed", self.rpc_list())
+        return next((r for r in self.discover() if r["source"] == family), None)
+
     async def rpc_install(self, tag: str, family: str = "ge-proton") -> dict[str, Any]:
         if family not in GITHUB_FAMILIES:
             raise RpcError(f"Unknown runner family: {family}")

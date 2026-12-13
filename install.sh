@@ -160,6 +160,22 @@ if [[ ! -f $GALAXY ]]; then
     fi
     rm -rf "$tmp"
 fi
+# Xodus (Nexus backend): Xbox PC / Game Pass GDK/MSIXVC downloader + service.
+XODUS_CLI=$TOOLS_DIR/xodus-cli
+XODUS_SVC=$TOOLS_DIR/xodus-service
+if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC ]]; then
+    log "fetching xodus-cli & xodus-service (nexus-backend 0.2.16)"
+    tmp=$(mktemp -d)
+    curl -fsSL --retry 3 -o "$tmp/x.txz" https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz
+    if echo "6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473  $tmp/x.txz" | sha512sum -c --status; then
+        tar -xf "$tmp/x.txz" -C "$tmp" \
+            && install -Dm755 "$tmp/xodus-nexus-backend-0.2.16-linux-x86_64/xodus-cli" "$XODUS_CLI" \
+            && install -Dm755 "$tmp/xodus-nexus-backend-0.2.16-linux-x86_64/xodus-service" "$XODUS_SVC"
+    else
+        echo "error: xodus nexus-backend checksum mismatch; not installed" >&2
+    fi
+    rm -rf "$tmp"
+fi
 fi
 
 # --- daemon, recipes, session ------------------------------------------------
