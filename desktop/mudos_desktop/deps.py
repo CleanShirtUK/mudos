@@ -287,10 +287,22 @@ def is_bundled_installed(tool_id: str) -> bool:
     return False
 
 
+def find_tool(name: str) -> str:
+    """A tool on $PATH, or in Mudos's own tool folders (install.sh and
+    install-desktop.sh put xodus-cli in <prefix>/lib/mudos/bin, not on $PATH)."""
+    if found := shutil.which(name):
+        return found
+    for root in _libexec_search_dirs():
+        exe = root / "bin" / name
+        if exe.is_file() and os.access(exe, os.X_OK):
+            return str(exe)
+    return ""
+
+
 def is_package_installed(pkg_id: str) -> bool:
     spec = SYSTEM_PACKAGES[pkg_id]
     for b in spec.check_bins:
-        if shutil.which(b):
+        if find_tool(b):
             return True
     for raw in spec.check_files:
         if Path(raw).expanduser().exists():
