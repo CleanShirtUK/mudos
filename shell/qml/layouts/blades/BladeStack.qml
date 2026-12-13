@@ -84,6 +84,7 @@ FocusScope {
         Qt.callLater(focusCurrent)
     }
     function focusCurrent() {
+        if (typeof contentAt !== "function") return   // called late, while being torn down (theme switch)
         // Also when the panels were just rebuilt (a name changed) and the
         // focus went with the old ones: the scope round the stack still has it.
         const held = stack.activeFocus || (stack.focus && stack.parent && stack.parent.activeFocus)

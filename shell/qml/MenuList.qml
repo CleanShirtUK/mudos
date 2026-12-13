@@ -98,7 +98,7 @@ ListView {
                       verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width
-                text: row.modelData.text
+                text: row.modelData.text || ""
                 color: row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
                 style: row.current ? Text.Raised : Text.Normal
                 styleColor: Theme.emboss

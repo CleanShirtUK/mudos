@@ -273,14 +273,18 @@ Window {
         quickOpen = false
         const chain = quickReturn
         quickReturn = []
+        // Only what was under it: past the page stack (or the overlay that
+        // had focus, gone by now) the chain reaches the full-window item that
+        // holds them all, and focus resting there took no D-pad input at all.
         for (const it of chain) {
             try {
-                if (!it || !it.visible) continue
+                if (!it || it === stack || it === home.contentItem || stack.parent === it) break
+                if (!it.visible) continue
                 it.forceActiveFocus()
                 if (home.activeFocusItem && home.activeFocusItem !== home.contentItem) return
             } catch (e) { /* destroyed while the panel was open */ }
         }
-        if (stack.currentItem) stack.currentItem.forceActiveFocus()
+        focusContent()
     }
     function openGuide() {
         if (runningId !== "") {
@@ -440,6 +444,13 @@ Window {
     // Detail). Overlays and dialogs outside the stack are left alone.
     onActiveFocusItemChanged: Qt.callLater(keepFocusOnTop)
     function keepFocusOnTop() {
+        // The full-window item holding the pages and overlays takes no input:
+        // focus left there (an overlay closed under it) goes to the page.
+        if (home.activeFocusItem === stage || home.activeFocusItem === home.contentItem) {
+            console.info("focus: back to the page from the window")
+            focusContent()
+            return
+        }
         if (stack.depth < 2 || !stack.currentItem) return
         const below = []
         for (let i = 0; i < stack.depth - 1; i++) below.push(stack.get(i, StackView.DontLoad))

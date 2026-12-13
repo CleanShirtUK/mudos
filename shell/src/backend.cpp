@@ -180,7 +180,15 @@ void Backend::onReadyRead() {
             QJSEngine *engine = qjsEngine(this);
             QJSValue jsResult = engine ? engine->toScriptValue(result.toVariant()) : QJSValue();
             QJSValue out = pending.callback.call({jsResult, err.isEmpty() ? QJSValue() : QJSValue(err)});
-            if (out.isError()) qCWarning(lcBackend) << "callback error in" << pending.method << ":" << out.toString();
+            if (out.isError()) {
+                // The page that asked was closed before the answer came (backed
+                // out of quickly): its ids resolve to null. Nothing to do then.
+                const QString what = out.toString();
+                if (what.contains(QLatin1String("Value is null and could not be converted to an object")))
+                    qCDebug(lcBackend) << "late answer for a closed page:" << pending.method;
+                else
+                    qCWarning(lcBackend) << "callback error in" << pending.method << ":" << what;
+            }
         }
         if (!err.isEmpty() && !pending.callback.isCallable() && !pending.native)
             emit error(err);
