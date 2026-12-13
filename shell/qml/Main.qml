@@ -385,8 +385,8 @@ Window {
     // Ambient motion pauses after a minute without input (Ui.ambient): the
     // focus glow and animated backdrops otherwise redraw the whole screen 60
     // times a second on an idle console (~12% of a BC-250 core for the shell
-    // alone, plus the compositor). Any button, or focus moving (keyboard,
-    // touch, a page opening), wakes it.
+    // alone, plus the compositor). Any input wakes it: pad buttons, and keys,
+    // clicks and touches (main.cpp's ActivityFilter emits Gamepad.anyInput).
     function wake() {
         Ui.ambient = true
         ambientIdle.restart()
@@ -401,8 +401,6 @@ Window {
         target: Gamepad
         function onAnyInput() { home.wake() }
     }
-    onActiveFocusItemChanged: wake()
-
     // UI test probe (Backend.probeEnabled: MUDOS_STATE_PROBE set): the
     // navigation state as JSON whenever it changes, for the chaos fuzzer.
     function describeItem(item) {
@@ -413,6 +411,25 @@ Window {
             parts.push(it.objectName ? t + "#" + it.objectName : t)
         }
         return parts.join(" < ")
+    }
+    // Where the selection is, beyond the focused item: themes whose menus keep
+    // focus on one scope and move a highlight (XMB, dashboard, teletext, the
+    // aqua dock) change only these.
+    function selectionSignature(root) {
+        const out = []
+        let budget = 600
+        const walk = (it) => {
+            if (!it || budget-- <= 0 || !it.visible) return
+            for (const k of ["currentIndex", "selected", "page"]) {
+                const v = it[k]
+                if (typeof v === "number") out.push(k[0] + v)
+            }
+            if (typeof it.contentX === "number" && typeof it.contentY === "number")
+                out.push("s" + Math.round(it.contentX) + "," + Math.round(it.contentY))
+            for (const c of it.children || []) walk(c)
+        }
+        walk(root)
+        return out.join(" ")
     }
     Timer {
         interval: 200
@@ -438,7 +455,8 @@ Window {
                 focus: home.describeItem(f),
                 focusRect: f ? (function() { const p = f.mapToItem(null, 0, 0)
                                   return [Math.round(p.x), Math.round(p.y), Math.round(f.width), Math.round(f.height)].join(",") })() : "",
-                focusVisible: !!f && f.visible && f.width > 0 && f.height > 0,
+                selection: home.selectionSignature(stack.currentItem),
+                focusVisible: !!f && f.visible && (f.width > 0 && f.height > 0 || f.children.length > 0),
                 focusInWindow: !!f && f !== home.contentItem
             }
             const json = JSON.stringify(state)

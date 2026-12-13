@@ -13,7 +13,11 @@ FocusScope {
     visible: false
     z: 100                         // over the page's own hints, wherever it is declared
     // The top bar (drawn above every tab) steps back while a sheet is open.
-    onVisibleChanged: Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen + (visible ? 1 : -1))
+    onVisibleChanged: {
+        Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen + (visible ? 1 : -1))
+        // Shown again (its tab or page coming back): it has the controller.
+        if (visible) Qt.callLater(() => { if (sheet.visible && !sheet.activeFocus) list.forceActiveFocus() })
+    }
     Component.onDestruction: if (visible) Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen - 1)
 
     property bool single: false    // opened straight at one row's choices: B closes
@@ -51,8 +55,11 @@ FocusScope {
         if (Buttons.is(event, Buttons.b) || event.key === Buttons.start) {
             if (open >= 0 && !single) { const was = open; open = -1; list.currentIndex = was }
             else hide()
-            event.accepted = true
         }
+        // Modal: no key reaches the page behind. Bumpers used to switch the
+        // tab under an open sheet, and the triggers its filters; back on the
+        // tab, the sheet showed with the grid behind it holding the controller.
+        event.accepted = true
     }
 
     Rectangle {

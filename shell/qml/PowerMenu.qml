@@ -31,7 +31,8 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (Buttons.is(event, Buttons.b)) { close(); event.accepted = true }
+        if (Buttons.is(event, Buttons.b)) close()
+        event.accepted = true   // modal: nothing reaches the page behind
     }
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
