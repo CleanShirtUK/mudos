@@ -10,9 +10,11 @@ are kept in ~/.config/mudos/discord/token.json (0600), refreshed here before
 they expire; the helper reads the file. They are never logged or sent to the
 shell. The application is a public client: no secret, only its id.
 
-Setup, once: a Discord application (the player's own, from the Developer
-Portal, as a public client) whose id goes in ~/.config/mudos/discord.json as
-{"clientId": "..."}, and the SDK's library next to the helper.
+Nothing to set up: Mudos's own Discord application (a public client) is the
+default, and release builds ship the helper with the SDK's library beside it
+(<prefix>/lib/mudos). ~/.config/mudos/discord.json {"clientId": "..."} can
+still point at another application. A build without the SDK has no helper,
+and then Discord is not offered at all (see social.DiscordNetwork).
 """
 from __future__ import annotations
 
@@ -33,6 +35,22 @@ from .rpc import RpcError
 log = logging.getLogger(__name__)
 
 HELPER = "mudos-discord"
+# Mudos's Discord application (public client: an id, no secret).
+DEFAULT_CLIENT_ID = "1580086076989644931"
+
+
+def find_helper() -> str:
+    """mudos-discord on PATH, else in the bin folder of the prefix this daemon
+    is installed under (<prefix>/lib/mudos/daemon/mudosd -> <prefix>/bin)."""
+    found = shutil.which(HELPER)
+    if found:
+        return found
+    parents = Path(__file__).resolve().parents
+    for prefix in ([parents[4]] if len(parents) > 4 else []) + [Path.home() / ".local"]:
+        exe = prefix / "bin" / HELPER
+        if exe.is_file() and os.access(exe, os.X_OK):
+            return str(exe)
+    return ""
 API = "https://discord.com/api/v10"
 SCOPES = "openid sdk.social_layer"     # friends, presence, rich presence, DMs
 REFRESH_BEFORE = 24 * 3600             # access tokens last a week
@@ -55,7 +73,7 @@ class DiscordBridge:
     def __init__(self, ctx, network) -> None:
         self.ctx = ctx
         self.network = network
-        self.exe = shutil.which(HELPER) or ""
+        self.exe = find_helper()
         self._proc: asyncio.subprocess.Process | None = None
         self._pending: dict[int, asyncio.Future] = {}
         self._next = 1
@@ -72,10 +90,11 @@ class DiscordBridge:
         return self.ctx.paths.home / ".config/mudos/discord.json"
 
     def client_id(self) -> str:
+        """discord.json's clientId if one is set, else Mudos's own application."""
         try:
-            return str(json.loads(self.config_path.read_text()).get("clientId") or "")
-        except (OSError, ValueError):
-            return ""
+            return str(json.loads(self.config_path.read_text()).get("clientId") or DEFAULT_CLIENT_ID)
+        except (OSError, ValueError, AttributeError):
+            return DEFAULT_CLIENT_ID
 
     def configured(self) -> bool:
         return bool(self.exe and self.client_id())

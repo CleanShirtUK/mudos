@@ -85,7 +85,7 @@ FocusScope {
                 rows.push({
                     text: "Discord",
                     subtitle: ready ? "Signed in · Friends & presence active"
-                              : disc.state === "setup" ? "Finish Discord sign-in" : "Friends & activity on Discord",
+                              : "Friends & activity on Discord",
                     detail: ready ? "Connected" : "Sign in",
                     panel: { title: "Discord",
                              about: "See your Discord friends online, read messages, and share what you're playing.",
@@ -99,19 +99,22 @@ FocusScope {
     property var retro: ({})
     property var discordNet: null
     function loadRetro() { Backend.call("achievements.retroStatus", {}, (r, err) => { if (!err) root.retro = r }) }
+    // Discord's entry in a social overview, or null: no entry means this build
+    // has no Discord helper, so Discord is not offered. (networks arrives from
+    // C++ as a list that is not a JS Array: Array.isArray() is false for it.)
+    function discordOf(overview) {
+        const nets = overview && overview.networks ? Array.prototype.slice.call(overview.networks) : []
+        return nets.find(n => n.id === "discord") || null
+    }
     function loadSocial() {
-        Backend.call("social.overview", {}, (r, err) => {
-            if (!err && r && Array.isArray(r.networks))
-                root.discordNet = r.networks.find(n => n.id === "discord") || { id: "discord", name: "Discord", state: "signedOut" }
-        })
+        Backend.call("social.overview", {}, (r, err) => { if (!err) root.discordNet = root.discordOf(r) })
     }
     Component.onCompleted: { loadRetro(); loadSocial() }
     Connections {
         target: Backend
         function onNotification(method, params) {
             if (method === "achievements.retroChanged") root.retro = params
-            else if (method === "social.changed" && params && Array.isArray(params.networks))
-                root.discordNet = params.networks.find(n => n.id === "discord") || root.discordNet
+            else if (method === "social.changed") root.discordNet = root.discordOf(params)
         }
     }
     ConfirmDialog { id: confirm; parent: root.dialogParent; anchors.fill: parent; returnFocus: menu }

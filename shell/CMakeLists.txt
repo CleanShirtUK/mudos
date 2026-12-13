@@ -58,19 +58,5 @@ target_compile_definitions(mudos-shell PRIVATE MUDOS_VERSION="${PROJECT_VERSION}
 
 install(TARGETS mudos-shell RUNTIME DESTINATION bin)
 
-# Discord's Social SDK in a helper for mudosd (friends, presence, messages).
-# Discord gives the SDK to each developer, so it is not in this repository:
-# built only where it has been installed (by default /opt/discord-social-sdk,
-# with include/discordpp.h and lib/libdiscord_partner_sdk.so).
-set(DISCORD_SDK_DIR "/opt/discord-social-sdk" CACHE PATH "Discord Social SDK")
-if(EXISTS "${DISCORD_SDK_DIR}/include/discordpp.h" AND EXISTS "${DISCORD_SDK_DIR}/lib/libdiscord_partner_sdk.so")
-    message(STATUS "Discord Social SDK found: building mudos-discord")
-    add_executable(mudos-discord discord/main.cpp)
-    target_include_directories(mudos-discord SYSTEM PRIVATE "${DISCORD_SDK_DIR}/include")
-    target_link_libraries(mudos-discord PRIVATE Qt6::Core "${DISCORD_SDK_DIR}/lib/libdiscord_partner_sdk.so")
-    set_target_properties(mudos-discord PROPERTIES
-        BUILD_RPATH "${DISCORD_SDK_DIR}/lib" INSTALL_RPATH "${DISCORD_SDK_DIR}/lib")
-    install(TARGETS mudos-discord RUNTIME DESTINATION bin)
-else()
-    message(STATUS "Discord Social SDK not found in ${DISCORD_SDK_DIR}: no Discord in Friends")
-endif()
+# Discord's Social SDK in a helper for mudosd: see discord/CMakeLists.txt.
+add_subdirectory(discord)

@@ -91,6 +91,29 @@ install_store_tools() { # lib_dir
     fi
 }
 
+# Discord in Friends: the helper built against Discord's Social SDK (Qt Core
+# only), with the SDK's library beside it in <prefix>/lib/mudos so nobody
+# installs anything else. Skipped, and Discord not offered, when this checkout
+# has no SDK (see shell/discord/find-sdk) or no Qt/CMake to build with.
+install_discord() {
+    local prefix=$1 sdk build
+    sdk=$("$SRC/shell/discord/find-sdk")
+    if [[ -z $sdk ]]; then
+        echo "==> Discord: no Social SDK in this checkout; Discord will not be offered"
+        return
+    fi
+    build=$(mktemp -d)
+    if cmake -S "$SRC/shell/discord" -B "$build" -DCMAKE_BUILD_TYPE=Release -DDISCORD_SDK_DIR="$sdk" >/dev/null \
+        && cmake --build "$build" >/dev/null; then
+        install -Dm755 "$build/mudos-discord" "$prefix/bin/mudos-discord"
+        install -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$prefix/lib/mudos/libdiscord_partner_sdk.so"
+        echo "==> Discord: helper installed"
+    else
+        echo "warning: could not build the Discord helper (needs cmake and qt6-base); Discord will not be offered" >&2
+    fi
+    rm -rf "$build"
+}
+
 if [[ $USER_MODE -eq 1 ]]; then
     PREFIX="$HOME/.local"
     LIB="$PREFIX/lib/mudos"
@@ -106,6 +129,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
     install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
+    install_discord "$PREFIX"
     echo "==> Installed Mudos Desktop for user $USER under $PREFIX"
     echo "    Run: $PREFIX/bin/mudos-desktop  (or --usb-creator)"
     exit 0
@@ -128,4 +152,5 @@ install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applicat
 install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
 [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
+install_discord "$PREFIX"
 echo "==> Installed Mudos Desktop system-wide (/usr/bin/mudos-desktop)"

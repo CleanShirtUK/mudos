@@ -258,6 +258,18 @@ rsync -a \
     --exclude='*.pyc' \
     "$SRC/" "$STAGED/airootfs/opt/mudos-src/"
 
+# Discord's Social SDK (not in git): carried in the source bundle so the
+# installed system's install.sh builds mudos-discord and ships the SDK library
+# with it; players never install it. Found by shell/discord/find-sdk.
+DISCORD_SDK=$("$SRC/shell/discord/find-sdk")
+if [[ -n $DISCORD_SDK ]]; then
+    log "bundling Discord Social SDK $(cat "$DISCORD_SDK/VERSION" 2>/dev/null) from $DISCORD_SDK"
+    mkdir -p "$STAGED/airootfs/opt/mudos-src/third_party"
+    rsync -a --delete "$DISCORD_SDK/" "$STAGED/airootfs/opt/mudos-src/third_party/discord-social-sdk/"
+else
+    echo "warning: Discord Social SDK not found (see shell/discord/find-sdk): this image will not offer Discord" >&2
+fi
+
 if [[ $PREPARE_ONLY -eq 1 ]]; then
     log "prepare-only complete: $STAGED"
     exit 0

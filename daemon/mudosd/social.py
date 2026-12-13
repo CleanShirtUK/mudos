@@ -94,6 +94,9 @@ def _get_public(url: str, as_json: bool = True) -> Any:
 
 
 # ---- networks ------------------------------------------------------------------
+class NetworkMissing(Exception):
+    """This build has no way to reach the network: it is left out quietly."""
+
 class Network:
     id = ""
     name = ""
@@ -357,6 +360,10 @@ class DiscordNetwork(Network):
         super().__init__(social)
         from .discord import DiscordBridge
         self.bridge = DiscordBridge(social.ctx, self)
+        if not self.bridge.exe:
+            # Built without Discord's SDK: not offered at all, rather than as
+            # a sign-in that can never work.
+            raise NetworkMissing("no mudos-discord helper in this build")
 
     def provider(self):
         return None
@@ -390,6 +397,9 @@ class Social:
         for cls in (SteamNetwork, DiscordNetwork, EpicNetwork, GogNetwork):
             try:
                 net = cls(self)
+            except NetworkMissing as err:
+                log.info("social: %s not offered: %s", cls.name, err)
+                continue
             except Exception as err:  # noqa: BLE001 - one network missing is no reason to lose the rest
                 log.warning("social: %s unavailable: %s", cls.name, err)
                 continue

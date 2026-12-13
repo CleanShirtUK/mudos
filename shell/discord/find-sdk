@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Prints where Discord's Social SDK is (a folder with include/discordpp.h and
+# lib/libdiscord_partner_sdk.so), or nothing. Looked for in order:
+#   $DISCORD_SDK_DIR, <source>/third_party/discord-social-sdk (what a release
+#   ISO carries; git-ignored), /opt/discord-social-sdk, ../discord-social-sdk
+#   next to the source tree.
+src=$(cd "$(dirname "$0")/../.." && pwd)
+for d in "${DISCORD_SDK_DIR:-}" "$src/third_party/discord-social-sdk" /opt/discord-social-sdk "$src/../discord-social-sdk"; do
+    if [[ -n $d && -f $d/include/discordpp.h && -f $d/lib/libdiscord_partner_sdk.so ]]; then
+        (cd "$d" && pwd); exit 0
+    fi
+done
+exit 0

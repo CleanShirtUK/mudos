@@ -90,14 +90,19 @@ fi
 if [[ $BUILD == 1 ]]; then
     log "building the shell"
     build_user=${SUDO_USER:-root}
-    sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+    sdk=$("$SRC/shell/discord/find-sdk")
+    sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        ${sdk:+-DDISCORD_SDK_DIR="$sdk"} >/dev/null
     sudo -u "$build_user" ninja -C "$SRC/shell/build"
 fi
 [[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
-# Discord in Friends: built only where Discord's SDK is installed (see shell/CMakeLists.txt).
-if [[ -x $SRC/shell/build/mudos-discord ]]; then
-    install -Dm755 "$SRC/shell/build/mudos-discord" "$PREFIX/bin/mudos-discord"
+# Discord in Friends: the helper and Discord's SDK library beside it, so a
+# player never installs anything (see shell/discord/CMakeLists.txt). Built
+# only where the SDK was found; without it Discord is simply not offered.
+if [[ -x $SRC/shell/build/discord/mudos-discord ]] && sdk=$("$SRC/shell/discord/find-sdk") && [[ -n $sdk ]]; then
+    install -Dm755 "$SRC/shell/build/discord/mudos-discord" "$PREFIX/bin/mudos-discord"
+    install -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
 fi
 
 # --- store tools --------------------------------------------------------------

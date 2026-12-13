@@ -571,7 +571,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         page.add(self.other_stores_grp)
 
         # Social (Discord) (#33)
-        social_grp = Adw.PreferencesGroup(
+        self.social_grp = social_grp = Adw.PreferencesGroup(
             title="Friends &amp; Social (Optional)",
             description="Connect Discord to see friends online and show rich presence while playing.",
         )
@@ -910,9 +910,9 @@ class OnboardingWindow(Adw.ApplicationWindow):
             return
         nets = r.get("networks") or []
         d = next((n for n in nets if n.get("id") == "discord"), None)
+        # No entry: this build has no Discord helper, so Discord is not offered.
+        self.social_grp.set_visible(bool(d))
         if not d:
-            self.discord_row.set_subtitle("Discord SDK not installed on this machine (optional)")
-            self.discord_btn.set_sensitive(False)
             return
         st = str(d.get("state") or "")
         if st == "ready":
