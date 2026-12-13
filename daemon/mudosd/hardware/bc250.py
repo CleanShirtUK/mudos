@@ -535,20 +535,7 @@ class Bc250Hardware:
 
     async def _stress_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
         before_errs = await self._dmesg_gpu_errors()
-        # Prefer headless Vulkan compute load (memtest_vulkan); vkcube fails in headless daemon env.
-        gpu_bin = shutil.which("memtest_vulkan") or shutil.which("vkmark") or shutil.which("vkcube")
-        proc = None
-        if gpu_bin:
-            name = Path(gpu_bin).name
-            if name == "memtest_vulkan":
-                args = [gpu_bin]
-            elif name == "vkmark":
-                args = [gpu_bin, "--winsys", "kms"]
-            else:
-                args = [gpu_bin, "--c", "5000"]
-            proc = await asyncio.create_subprocess_exec(
-                *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            )
+        proc = await _spawn_group(_gpu_stress_argv(), duration_sec)
         try:
             deadline = time.monotonic() + duration_sec
             while time.monotonic() < deadline:
@@ -560,26 +547,15 @@ class Bc250Hardware:
                 await asyncio.sleep(1.0)
             return True, ""
         finally:
-            if proc and proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), 3)
-                except asyncio.TimeoutError:
-                    proc.kill()
+            await _stop_group(proc)
 
     async def _stress_cpu_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
         before_errs = await self._dmesg_gpu_errors()
         procs = []
         if stress := shutil.which("stress-ng"):
-            procs.append(await asyncio.create_subprocess_exec(
-                stress, "--cpu", "0", "--timeout", f"{duration_sec}s", "--quiet",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            ))
-        if vk := shutil.which("vkcube"):
-            procs.append(await asyncio.create_subprocess_exec(
-                vk, "--c", "10000",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-            ))
+            procs.append(await _spawn_group([stress, "--cpu", "0", "--timeout", f"{duration_sec}s", "--quiet"],
+                                            duration_sec))
+        procs.append(await _spawn_group(_gpu_stress_argv(), duration_sec))
         try:
             deadline = time.monotonic() + duration_sec
             while time.monotonic() < deadline:
@@ -592,9 +568,63 @@ class Bc250Hardware:
             return True, ""
         finally:
             for p in procs:
-                if p.returncode is None:
-                    p.terminate()
-                    try:
-                        await asyncio.wait_for(p.wait(), 3)
-                    except asyncio.TimeoutError:
-                        p.kill()
+                await _stop_group(p)
+
+
+def _gpu_stress_argv() -> list[str] | None:
+    """A headless GPU load: memtest_vulkan (Vulkan compute, needs no display),
+    else vkmark on KMS, else vkcube (which fails without a display)."""
+    if exe := shutil.which("memtest_vulkan"):
+        return [exe]
+    if exe := shutil.which("vkmark"):
+        return [exe, "--winsys", "kms"]
+    if exe := shutil.which("vkcube"):
+        return [exe, "--c", "5000"]
+    return None
+
+
+async def _spawn_group(argv: list[str] | None, duration_sec: int) -> asyncio.subprocess.Process | None:
+    """Start a stress tool in its own process group: memtest_vulkan re-runs
+    itself as a worker ("memtest_vulkan 0 <bytes>"), which outlives a
+    terminate() aimed at the parent alone and keeps the GPU at full load."""
+    if not argv:
+        return None
+    log.info("bc250 stress: %s for %d s", " ".join(argv), duration_sec)
+    return await asyncio.create_subprocess_exec(
+        *argv, stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+    )
+
+
+async def _stop_group(proc: asyncio.subprocess.Process | None) -> None:
+    """End a stress tool and everything it started (see _spawn_group)."""
+    if proc is None:
+        return
+    import os
+    import signal
+
+    def alive() -> bool:
+        try:
+            os.killpg(proc.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + 3
+    while alive() and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+    if alive():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), 3)
+    except asyncio.TimeoutError:
+        log.warning("bc250 stress: process %d did not exit", proc.pid)
