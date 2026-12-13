@@ -376,7 +376,10 @@ FocusScope {
             text: {
                 const g = page.game
                 const parts = []
+                // Its size: on the console, or to download (when the store says).
                 if (g.installed && g.installSize) parts.push(Format.bytes(g.installSize) + " installed")
+                else if (!g.installed && (g.downloadSize || g.installSize))
+                    parts.push(Format.bytes(g.downloadSize || g.installSize) + " download")
                 if (g.installed && g.storageName && g.storageId && g.storageId !== "internal")
                     parts.push(g.driveDisconnected ? g.storageName + " (Disconnected)" : "On " + g.storageName)
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")

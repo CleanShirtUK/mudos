@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Mudos
 
 // Theme and colour, across the whole width. Themes are cards drawn in their own
@@ -82,6 +83,7 @@ SubPage {
                 readonly property color raised: modelData.surface || Qt.lighter(bg, 1.6)
                 readonly property color accent: inUse ? Theme.accent : (modelData.accent || Theme.accent)
                 readonly property bool light: bg.hslLightness > 0.6
+                readonly property bool hasShot: shot.status === Image.Ready
                 width: page.cardW
                 height: themes.height
                 scale: current ? 1.04 : 1
@@ -99,8 +101,28 @@ SubPage {
                         GradientStop { position: 0; color: card.bg }
                         GradientStop { position: 1; color: card.light ? Qt.darker(card.bg, 1.12) : Qt.darker(card.bg, 1.6) }
                     }
+                    // The theme's real screenshot, rounded like the card; the
+                    // drawn picture below stays for themes without one.
+                    Image {
+                        id: shot
+                        anchors.fill: parent
+                        source: card.modelData.preview || ""
+                        fillMode: Image.PreserveAspectCrop
+                        sourceSize: Qt.size(page.cardW * 2, page.cardH * 2)
+                        asynchronous: true
+                        visible: false
+                    }
+                    Rectangle { id: shotMask; anchors.fill: parent; radius: pic.radius; visible: false; layer.enabled: true }
+                    MultiEffect {
+                        anchors.fill: parent
+                        source: shot
+                        visible: card.hasShot
+                        maskEnabled: true
+                        maskSource: shotMask
+                        z: 1
+                    }
                     Repeater {
-                        model: 4
+                        model: card.hasShot ? 0 : 4
                         Rectangle {
                             required property int index
                             width: 150 + index * 50
@@ -113,6 +135,7 @@ SubPage {
                         }
                     }
                     Row {
+                        visible: !card.hasShot
                         x: 14; y: 14
                         spacing: 6
                         Repeater {
@@ -127,6 +150,7 @@ SubPage {
                         }
                     }
                     Row {
+                        visible: !card.hasShot
                         x: 14; y: 44
                         spacing: 10
                         Repeater {
@@ -142,6 +166,7 @@ SubPage {
                         }
                     }
                     Row {
+                        z: 2
                         x: 14
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 14
@@ -159,6 +184,7 @@ SubPage {
                     }
                     // In use: a tick in the corner.
                     Rectangle {
+                        z: 2
                         visible: card.inUse
                         anchors { top: parent.top; right: parent.right; margins: 10 }
                         width: 34; height: 34; radius: 17

@@ -66,6 +66,11 @@ void Themes::rescan()
             }
             if (accent.isEmpty() && !colours.isEmpty())
                 accent = colours.first();
+            // A real screenshot of the theme, when it ships one (preview.jpg).
+            QString preview;
+            if (QFile::exists(dir + "/preview.jpg"))
+                preview = dir.startsWith(':') ? "qrc" + dir + "/preview.jpg"
+                                              : QUrl::fromLocalFile(dir + "/preview.jpg").toString();
             found.insert(id, { { "id", id },
                                { "name", o.value("name").toString(id) },
                                { "author", o.value("author").toString() },
@@ -75,6 +80,7 @@ void Themes::rescan()
                                { "surface", o.value("colors").toObject().value("surfaceHigh").toString() },
                                { "accent", accent },
                                { "colours", colours },
+                               { "preview", preview },
                                { "builtin", builtin } });
         }
     }
