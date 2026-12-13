@@ -5,6 +5,7 @@
 #include "qrprovider.h"
 
 #include <QDir>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QNetworkDiskCache>
 #include <QNetworkAccessManager>
@@ -27,6 +28,27 @@ public:
         return nam;
     }
 };
+// Any key, click, wheel or touch counts as someone at the console, like a
+// pad button (Gamepad::anyInput): the shell's idle state (Ui.ambient) wakes
+// on these, not on focus changes, which models rebuilding on their own
+// also cause (the XMB bar, every time the library or friends update).
+class ActivityFilter : public QObject {
+public:
+    explicit ActivityFilter(Gamepad *pad) : m_pad(pad) {}
+    bool eventFilter(QObject *, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::KeyPress: case QEvent::MouseButtonPress: case QEvent::Wheel: case QEvent::TouchBegin:
+            emit m_pad->anyInput();
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+private:
+    Gamepad *m_pad;
+};
+
 }  // namespace
 
 int main(int argc, char *argv[]) {
@@ -53,8 +75,11 @@ int main(int argc, char *argv[]) {
     QObject::connect(&gamepad, &Gamepad::pointerButton, &gamescope, &Gamescope::fakeButton);
     QObject::connect(&gamepad, &Gamepad::pointerKey, &gamescope, &Gamescope::fakeKey);
 
+    ActivityFilter activity(&gamepad);
+    app.installEventFilter(&activity);
+
+    CachingNamFactory namFactory;   // before the engine: it must outlive it
     QQmlApplicationEngine engine;
-    CachingNamFactory namFactory;
     engine.setNetworkAccessManagerFactory(&namFactory);
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,

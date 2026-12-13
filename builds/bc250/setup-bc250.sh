@@ -63,6 +63,21 @@ AllowHybridSleep=no
 AllowSuspendThenHibernate=no
 EOF
 
+# 3b. Mudos-owned BC-250 services: the config-aware fan curve (replaces the
+#     toolkit's hard-coded one, which ignored /etc/bc250-fancurve.conf), the
+#     boot-time rollback of an interrupted tuning trial, and a oneshot drop-in
+#     for the toolkit's bc250-smu-oc.service.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+install -Dm755 "$HERE/bc250-fancurve" /usr/lib/mudos/bc250-fancurve
+install -Dm755 "$HERE/bc250-trial-check" /usr/lib/mudos/bc250-trial-check
+install -Dm644 "$HERE/bc250-fancurve.service" /etc/systemd/system/bc250-fancurve.service
+install -Dm644 "$HERE/bc250-trial-check.service" /etc/systemd/system/bc250-trial-check.service
+install -Dm644 "$HERE/bc250-smu-oc-oneshot.conf" /etc/systemd/system/bc250-smu-oc.service.d/10-mudos-oneshot.conf
+# The toolkit's copy, if any, is superseded by /usr/lib/mudos/bc250-fancurve.
+[[ -f /usr/local/bin/bc250-fancurve ]] && mv -f /usr/local/bin/bc250-fancurve /usr/local/bin/bc250-fancurve.toolkit
+systemctl daemon-reload 2>/dev/null || true
+systemctl enable bc250-trial-check.service >/dev/null 2>&1 || true
+
 # 4. Enable BC-250 tuning services when installed
 for svc in bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service ananicy-cpp.service; do
     if systemctl list-unit-files "$svc" >/dev/null 2>&1; then

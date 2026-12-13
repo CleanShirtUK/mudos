@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# bc250-fancurve: config-aware fan control for the AMD BC-250 (nct6686 pwm2/fan2).
+#
+# Reads /etc/bc250-fancurve.conf (written by mudos-helper bc250-fan-apply:<preset>):
+#   PRESET=balanced
+#   CURVE=45:75,55:100,65:135,75:185,82:235,88:255   # temp_C:pwm(0-255), ascending temps
+#   HYSTERESIS_SEC=15                                 # hold time before the fan slows down
+#   EMERGENCY_TEMP=88                                 # at/above: PWM 255 immediately
+#
+# Control temperature = max(k10temp Tctl, amdgpu edge if it reads > 0).
+# On the BC-250 the amdgpu "edge" sensor reads 0: CPU and GPU share one die, and
+# Tctl already covers it, so 0 counts as "no GPU reading" rather than as 0 C and
+# never lowers the control temperature or trips the invalid-sensor fail-safe.
+#
+# Fail-safes (unchanged from the previous script):
+#   * full fan (255) at start until the first valid reading
+#   * invalid/missing Tctl: hold for 2 samples, then 175, 210, 255 (latched until valid)
+#   * control temp >= EMERGENCY_TEMP: 255 at once, no hysteresis
+#   * on exit: pwm2_enable=2 (firmware control); the unit's ExecStopPost does it too
+#   * unreadable or invalid config: built-in balanced curve, logged
+#
+# Testing:
+#   BC250_FANCURVE_DRY_RUN=1   read sensors, log decisions, never write sysfs
+#   BC250_FANCURVE_ONCE=1      one sample then exit
+#   BC250_FANCURVE_CONF=path   alternative config file
+#   BC250_HWMON_ROOT=dir       alternative /sys/class/hwmon (fake tree for tests)
+#   BC250_FANCURVE_INTERVAL=s  sample interval (default 3)
+
+set -u
+
+CONF="${BC250_FANCURVE_CONF:-/etc/bc250-fancurve.conf}"
+HWMON_ROOT="${BC250_HWMON_ROOT:-/sys/class/hwmon}"
+DRY_RUN="${BC250_FANCURVE_DRY_RUN:-0}"
+ONCE="${BC250_FANCURVE_ONCE:-0}"
+SAMPLE_INTERVAL="${BC250_FANCURVE_INTERVAL:-3}"
+
+DEFAULT_CURVE="45:75,55:100,65:135,75:185,82:235,88:255"
+DEFAULT_HYSTERESIS=15
+DEFAULT_EMERGENCY=88
+
+log() { printf 'bc250-fancurve: %s\n' "$*"; }
+
+# ---------------------------------------------------------------- config
+PRESET="" CURVE="" HYSTERESIS_SEC="" EMERGENCY_TEMP=""
+CURVE_T=() CURVE_P=()
+
+# Parse KEY=VALUE lines only; the file is never sourced (it is root-owned, but
+# parsing keeps a stray line from running as root inside the fan loop).
+read_conf() {
+    local line key val
+    [[ -r "$CONF" ]] || { log "WARNING: $CONF unreadable; using built-in balanced curve"; return; }
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%%#*}"
+        [[ "$line" =~ ^[[:space:]]*([A-Z_]+)[[:space:]]*=[[:space:]]*\"?([^\"]*)\"?[[:space:]]*$ ]] || continue
+        key="${BASH_REMATCH[1]}" val="${BASH_REMATCH[2]}"
+        case "$key" in
+            PRESET) PRESET="$val" ;;
+            CURVE) CURVE="$val" ;;
+            HYSTERESIS_SEC) HYSTERESIS_SEC="$val" ;;
+            EMERGENCY_TEMP) EMERGENCY_TEMP="$val" ;;
+        esac
+    done < "$CONF"
+}
+
+# CURVE must be >= 2 points "T:P", temps strictly ascending 0-110, pwm 0-255.
+parse_curve() {
+    local spec="$1" pt t p prev=-1
+    CURVE_T=() CURVE_P=()
+    IFS=',' read -r -a pts <<< "$spec"
+    for pt in "${pts[@]}"; do
+        pt="${pt//[[:space:]]/}"
+        [[ "$pt" =~ ^([0-9]{1,3}):([0-9]{1,3})$ ]] || return 1
+        t=$((10#${BASH_REMATCH[1]})) p=$((10#${BASH_REMATCH[2]}))
+        (( t > prev && t <= 110 && p <= 255 )) || return 1
+        CURVE_T+=("$t") CURVE_P+=("$p") prev=$t
+    done
+    (( ${#CURVE_T[@]} >= 2 ))
+}
+
+load_config() {
+    read_conf
+    if ! parse_curve "${CURVE:-}"; then
+        [[ -n "${CURVE:-}" ]] && log "WARNING: invalid CURVE='$CURVE'; using built-in balanced curve"
+        parse_curve "$DEFAULT_CURVE"
+        CURVE="$DEFAULT_CURVE"
+    fi
+    if ! [[ "${HYSTERESIS_SEC:-}" =~ ^[0-9]{1,3}$ ]] || (( HYSTERESIS_SEC > 300 )); then
+        [[ -n "${HYSTERESIS_SEC:-}" ]] && log "WARNING: invalid HYSTERESIS_SEC='$HYSTERESIS_SEC'; using $DEFAULT_HYSTERESIS"
+        HYSTERESIS_SEC=$DEFAULT_HYSTERESIS
+    fi
+    # Never accept an emergency point above 95 C or below 60 C.
+    if ! [[ "${EMERGENCY_TEMP:-}" =~ ^[0-9]{2,3}$ ]] || (( EMERGENCY_TEMP < 60 || EMERGENCY_TEMP > 95 )); then
+        [[ -n "${EMERGENCY_TEMP:-}" ]] && log "WARNING: invalid EMERGENCY_TEMP='$EMERGENCY_TEMP'; using $DEFAULT_EMERGENCY"
+        EMERGENCY_TEMP=$DEFAULT_EMERGENCY
+    fi
+    # Cooling hold measured in samples (rounded up, at least 1).
+    DOWN_DELAY_SAMPLES=$(( (HYSTERESIS_SEC + SAMPLE_INTERVAL - 1) / SAMPLE_INTERVAL ))
+    (( DOWN_DELAY_SAMPLES >= 1 )) || DOWN_DELAY_SAMPLES=1
+}
+
+# Linear interpolation over CURVE; clamped to the first/last point.
+curve_pwm() {
+    local temp="$1" n=${#CURVE_T[@]} i t0 t1 p0 p1
+    (( temp <= CURVE_T[0] )) && { echo "${CURVE_P[0]}"; return; }
+    (( temp >= CURVE_T[n-1] )) && { echo "${CURVE_P[n-1]}"; return; }
+    for (( i = 1; i < n; i++ )); do
+        if (( temp <= CURVE_T[i] )); then
+            t0=${CURVE_T[i-1]} t1=${CURVE_T[i]} p0=${CURVE_P[i-1]} p1=${CURVE_P[i]}
+            # rounded: p0 + (p1-p0)*(temp-t0)/(t1-t0)
+            echo $(( p0 + ((p1 - p0) * (temp - t0) * 2 + (t1 - t0)) / (2 * (t1 - t0)) ))
+            return
+        fi
+    done
+    echo 255
+}
+
+invalid_pwm() {
+    local invalid_samples="$1" last_good="$2"
+    if   (( invalid_samples <= 2 )); then echo "$last_good"
+    elif (( invalid_samples == 3 )); then (( last_good > 175 )) && echo "$last_good" || echo 175
+    elif (( invalid_samples == 4 )); then (( last_good > 210 )) && echo "$last_good" || echo 210
+    else echo 255
+    fi
+}
+
+# ---------------------------------------------------------------- sysfs
+find_hwmon() {
+    local name
+    for name in "$HWMON_ROOT"/hwmon*/name; do
+        [[ -r "$name" && "$(<"$name")" == "$1" ]] && { dirname "$name"; return 0; }
+    done
+    return 1
+}
+
+find_temp_label() {
+    local label
+    for label in "$1"/temp*_label; do
+        [[ -r "$label" && "$(<"$label")" == "$2" ]] && { printf '%s\n' "${label%_label}_input"; return 0; }
+    done
+    return 1
+}
+
+write_sysfs() {   # path value
+    if [[ "$DRY_RUN" == 1 ]]; then return 0; fi
+    echo "$2" > "$1" 2>/dev/null || log "WARNING: could not write $2 to $1"
+}
+
+set_pwm() {
+    [[ "$1" == "$current_pwm" && "$initialized" == 1 ]] && return
+    current_pwm="$1"
+    write_sysfs "$PWM" "$current_pwm"
+}
+
+FAN_HWMON="$(find_hwmon nct6686)" || { log "ERROR: nct6686 hwmon device not found"; exit 1; }
+CPU_HWMON="$(find_hwmon k10temp)" || { log "ERROR: k10temp hwmon device not found"; exit 1; }
+GPU_HWMON="$(find_hwmon amdgpu)" || GPU_HWMON=""
+
+PWM="$FAN_HWMON/pwm2"
+ENABLE="$FAN_HWMON/pwm2_enable"
+RPM="$FAN_HWMON/fan2_input"
+CPU_TEMP="$(find_temp_label "$CPU_HWMON" Tctl)" || CPU_TEMP="$CPU_HWMON/temp1_input"
+GPU_TEMP=""
+if [[ -n "$GPU_HWMON" ]]; then
+    GPU_TEMP="$(find_temp_label "$GPU_HWMON" edge)" || GPU_TEMP="$GPU_HWMON/temp1_input"
+fi
+
+for path in "$PWM" "$ENABLE" "$CPU_TEMP"; do
+    [[ -e "$path" ]] || { log "ERROR: required sysfs path missing: $path"; exit 1; }
+done
+
+load_config
+
+restore_firmware() {
+    if [[ "$DRY_RUN" == 1 ]]; then log "dry-run: exiting (fan control untouched)"; return; fi
+    log "returning fan to firmware control"
+    write_sysfs "$ENABLE" 2
+}
+
+running=1
+trap restore_firmware EXIT
+trap 'running=0' INT TERM
+
+current_pwm=255
+last_good_pwm=255
+invalid_samples=0
+down_samples=0
+initialized=0
+
+# Take control: manual mode, full fan until the first valid reading.
+write_sysfs "$ENABLE" 1
+write_sysfs "$PWM" 255
+
+log "preset=${PRESET:-?} curve=$CURVE hysteresis=${HYSTERESIS_SEC}s (${DOWN_DELAY_SAMPLES} samples) emergency=${EMERGENCY_TEMP}C dry_run=$DRY_RUN"
+log "fan=$FAN_HWMON cpu=$CPU_TEMP gpu=${GPU_TEMP:-none}"
+
+while (( running )); do
+    cpu_raw="$(cat "$CPU_TEMP" 2>/dev/null || true)"
+    gpu_raw=""
+    [[ -n "$GPU_TEMP" ]] && gpu_raw="$(cat "$GPU_TEMP" 2>/dev/null || true)"
+
+    # Tctl is required: it is the die temperature for both CPU and GPU.
+    # Negative or > 150 C readings are garbage too.
+    if ! [[ "$cpu_raw" =~ ^[0-9]+$ ]] || (( cpu_raw > 150000 )); then
+        invalid_samples=$((invalid_samples + 1))
+        target_pwm="$(invalid_pwm "$invalid_samples" "$last_good_pwm")"
+        initialized=1; set_pwm "$target_pwm"
+        if (( target_pwm == 255 )); then
+            log "WARNING: invalid Tctl '$cpu_raw'; sample=$invalid_samples forcing PWM=255"
+        else
+            log "WARNING: invalid Tctl '$cpu_raw'; sample=$invalid_samples holding/escalating PWM=$current_pwm"
+        fi
+        down_samples=0
+        [[ "$ONCE" == 1 ]] && break
+        sleep "$SAMPLE_INTERVAL"; continue
+    fi
+
+    cpu=$((cpu_raw / 1000))
+    temp=$cpu
+    gpu_txt="n/a"
+    # GPU edge contributes only when it is a real, plausible reading (> 0).
+    if [[ "$gpu_raw" =~ ^[0-9]+$ ]] && (( gpu_raw > 0 && gpu_raw <= 150000 )); then
+        gpu=$((gpu_raw / 1000)); gpu_txt="${gpu}C"
+        (( gpu > temp )) && temp=$gpu
+    fi
+
+    if (( temp >= EMERGENCY_TEMP )); then
+        wanted_pwm=255
+    else
+        wanted_pwm="$(curve_pwm "$temp")"
+    fi
+
+    invalid_samples=0
+
+    if (( initialized == 0 )); then
+        initialized=1; current_pwm=-1; set_pwm "$wanted_pwm"; down_samples=0
+    elif (( wanted_pwm > current_pwm )); then
+        set_pwm "$wanted_pwm"; down_samples=0
+    elif (( wanted_pwm < current_pwm )); then
+        down_samples=$((down_samples + 1))
+        if (( down_samples >= DOWN_DELAY_SAMPLES )); then
+            set_pwm "$wanted_pwm"; down_samples=0
+        fi
+    else
+        down_samples=0
+    fi
+    last_good_pwm="$current_pwm"
+
+    rpm="?"; [[ -r "$RPM" ]] && rpm="$(<"$RPM")"
+    log "cpu=${cpu}C gpu=${gpu_txt} control=${temp}C want=${wanted_pwm} pwm=${current_pwm} rpm=${rpm}$( [[ "$DRY_RUN" == 1 ]] && echo ' [dry-run]')"
+
+    [[ "$ONCE" == 1 ]] && break
+    sleep "$SAMPLE_INTERVAL"
+done

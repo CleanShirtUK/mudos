@@ -1,0 +1,60 @@
+import unittest
+
+from mudosd.launcher import _stage_for
+
+STEAM_CLIENT = [
+    "/home/mudos/.local/share/steam/steamrt64/steam -srt-logger-opened -silent",
+    "/usr/lib/pressure-vessel/from-host/libexec/steam-runtime-tools-0/pv-adverb --prefix=/usr/lib/pressure-vessel",
+    "/home/mudos/.local/share/steam/steamapps/common/steamlinuxruntime_4/pressure-vessel/libexec/steam-runtime-tools-0/srt-bwrap --args 39",
+]
+PROTON = "/home/mudos/.local/share/steam/compatibilitytools.d/ge-proton11-16-x86_64/proton"
+
+
+class LaunchStageTest(unittest.TestCase):
+    """P2-2: the splash names what the game itself is doing."""
+
+    def test_flatpak_or_retroarch_ignore_the_background_steam_client(self):
+        game = ["/usr/bin/flatpak run org.supertuxproject.supertux2", "bwrap --args 40 supertux2"]
+        self.assertEqual(_stage_for(game, STEAM_CLIENT, "SuperTux", None, False), ("", ""))
+        self.assertEqual(_stage_for(["retroarch -l /usr/lib/libretro/snes9x_libretro.so rom.sfc"],
+                                    STEAM_CLIENT, "Zelda", None, False), ("", ""))
+
+    def test_gog_running_game_is_not_downloading_ge_proton(self):
+        game = [f"python3 /usr/bin/umu-run /games/gog/witcher/witcher.exe",
+                f"python3 {PROTON} waitforexitandrun /games/gog/witcher/witcher.exe",
+                "c:\\windows\\system32\\services.exe",
+                "z:\\games\\gog\\witcher\\witcher.exe"]
+        self.assertEqual(_stage_for(game, [], "The Witcher", None, False), ("Launching The Witcher…", ""))
+
+    def test_real_ge_proton_download(self):
+        game = ["python3 /usr/bin/umu-run game.exe",
+                "curl -l -o /home/mudos/.cache/umu/ge-proton11-16.tar.gz https://github.com/..."]
+        self.assertEqual(_stage_for(game, [], "X", None, False)[0], "Downloading GE-Proton runtime…")
+
+    def test_umu_before_the_game_starts(self):
+        self.assertEqual(_stage_for(["python3 /usr/bin/umu-run game.exe"], [], "X", None, False)[0],
+                         "Preparing Proton runtime…")
+
+    def test_steam_runtime_only_inside_the_game(self):
+        game = ["/usr/bin/aurelia play 26800 --steam",
+                "/home/mudos/.local/share/steam/steamapps/common/steamlinuxruntime_4/pressure-vessel/bin/pressure-vessel-wrap --verb=waitforexitandrun"]
+        self.assertEqual(_stage_for(game, STEAM_CLIENT, "Braid", None, True)[0], "Starting Steam Linux Runtime…")
+
+    def test_wine_helpers_are_not_the_game(self):
+        game = [f"python3 {PROTON} waitforexitandrun s:\\steamapps\\common\\braid\\braid.exe",
+                "c:\\windows\\system32\\wineboot.exe --init", "c:\\windows\\system32\\steam.exe braid.exe"]
+        # proton's argv names braid.exe but is not braid; wineboot is setup
+        self.assertEqual(_stage_for(game, [], "Braid", None, False)[0], "Preparing Windows compatibility layer…")
+        self.assertEqual(_stage_for(game + ["braid.exe -no_launcher"], [], "Braid", None, False),
+                         ("Launching Braid…", ""))   # as Wine shows it on lulu
+        self.assertEqual(_stage_for(game + ["s:\\steamapps\\common\\battle ram\\ram.exe"], [], "Battle Ram",
+                                    None, False), ("Launching Battle Ram…", ""))
+
+    def test_steam_shader_compile_in_the_client(self):
+        client = STEAM_CLIENT + ["/home/mudos/.local/share/steam/ubuntu12_64/fossilize_replay --master-process"]
+        self.assertEqual(_stage_for(["aurelia play 1 --steam"], client, "X", None, True)[0], "Compiling Vulkan shaders…")
+        self.assertEqual(_stage_for(["retroarch"], client, "X", None, False), ("", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

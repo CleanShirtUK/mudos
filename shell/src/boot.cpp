@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -69,7 +70,12 @@ Boot::Boot(bool standalone, QObject *parent) : QObject(parent), m_standalone(sta
     updateOnline();
 }
 
-Boot *Boot::create(QQmlEngine *, QJSEngine *) { return s_instance; }
+Boot *Boot::create(QQmlEngine *, QJSEngine *) {
+    // main() owns it (on the stack). Without this the engine took ownership
+    // and deleted it in ~QQmlEngine: every shell exit crashed in free().
+    QQmlEngine::setObjectOwnership(s_instance, QQmlEngine::CppOwnership);
+    return s_instance;
+}
 
 void Boot::updateOnline() {
     QFile f(QStringLiteral("/proc/net/route"));
@@ -138,12 +144,23 @@ QVariantList Boot::entries() const {
     return kernels + snapshots;
 }
 
+// A read-only shell (MUDOS_READONLY: the preview beside the console, or the
+// UI fuzzer) must not change the console: it gets the same polkit rights as
+// the real one, so power, restart and mudos-helper actions stop here.
+static bool readOnly(const char *what) {
+    if (!qEnvironmentVariableIsSet("MUDOS_READONLY")) return false;
+    qInfo("read-only shell: %s not done", what);
+    return true;
+}
+
 void Boot::helper(const QString &action) {
+    if (readOnly(qPrintable("mudos-helper " + action))) return;
     // Root's part (mudos-helper), which polkit lets the console user start.
     QProcess::startDetached("systemctl", {"start", "--no-block", "mudos-helper@" + unitEscape(action) + ".service"});
 }
 
 void Boot::finished() {
+    if (readOnly("boot finished")) return;   // the real console's start is not ours to settle
     QFile::remove(stateDir() + "/boot-pending");
     // The first good start after a kernel update: keep the new kernel.
     if (QFile::exists("/var/lib/mudos/update-trial")) helper("trial-ok");
@@ -152,6 +169,7 @@ void Boot::finished() {
 void Boot::startEntry(const QString &id) { helper("boot:" + id); }
 
 void Boot::restartToRecovery() {
+    if (readOnly("restart to recovery")) return;
     QDir().mkpath(stateDir());
     QFile f(stateDir() + "/recovery-next");
     f.open(QIODevice::WriteOnly);
@@ -169,6 +187,7 @@ void Boot::resetAppearance() {
 }
 
 void Boot::restartConsole() {
+    if (readOnly("console restart")) return;
     if (m_standalone) {
         // Starting the session stops this one (they conflict).
         QProcess::startDetached("systemctl", {"reset-failed", "mudos-session.service"});
@@ -179,5 +198,11 @@ void Boot::restartConsole() {
     }
 }
 
-void Boot::restart() { QProcess::startDetached("systemctl", {"reboot"}); }
-void Boot::powerOff() { QProcess::startDetached("systemctl", {"poweroff"}); }
+void Boot::restart() {
+    if (readOnly("reboot")) return;
+    QProcess::startDetached("systemctl", {"reboot"});
+}
+void Boot::powerOff() {
+    if (readOnly("power off")) return;
+    QProcess::startDetached("systemctl", {"poweroff"});
+}

@@ -382,6 +382,111 @@ Window {
         bootSplash.homeReady = true
         if (Backend.previewValue("TAB") || Backend.previewValue("OPEN") || Backend.previewValue("SEQ")) previewOpen.start()
     }
+    // Ambient motion pauses after a minute without input (Ui.ambient): the
+    // focus glow and animated backdrops otherwise redraw the whole screen 60
+    // times a second on an idle console (~12% of a BC-250 core for the shell
+    // alone, plus the compositor). Any input wakes it: pad buttons, and keys,
+    // clicks and touches (main.cpp's ActivityFilter emits Gamepad.anyInput).
+    function wake() {
+        Ui.ambient = true
+        ambientIdle.restart()
+    }
+    Timer {
+        id: ambientIdle
+        interval: 60000
+        running: true
+        onTriggered: Ui.ambient = false
+    }
+    Connections {
+        target: Gamepad
+        function onAnyInput() { home.wake() }
+    }
+    // Focus never stays in a page below the top of the stack. A page's
+    // delayed focus call (Qt.callLater, a Behavior) can land after another
+    // page was pushed over it; the controller then drives the hidden page and
+    // B cannot back out (found by the UI fuzzer: aqua's dock under Game
+    // Detail). Overlays and dialogs outside the stack are left alone.
+    onActiveFocusItemChanged: Qt.callLater(keepFocusOnTop)
+    function keepFocusOnTop() {
+        if (stack.depth < 2 || !stack.currentItem) return
+        const below = []
+        for (let i = 0; i < stack.depth - 1; i++) below.push(stack.get(i, StackView.DontLoad))
+        for (let it = home.activeFocusItem; it; it = it.parent) {
+            if (it === stack.currentItem) return
+            if (below.indexOf(it) >= 0) {
+                console.info("focus: moved back from a page under the top one")
+                stack.currentItem.forceActiveFocus()
+                return
+            }
+        }
+    }
+
+    // UI test probe (Backend.probeEnabled: MUDOS_STATE_PROBE set): the
+    // navigation state as JSON whenever it changes, for the chaos fuzzer.
+    function describeItem(item) {
+        if (!item) return ""
+        const parts = []
+        for (let it = item; it && parts.length < 5; it = it.parent) {
+            const t = String(it).split("(")[0].replace(/_QML(TYPE)?_\d+$/, "")
+            parts.push(it.objectName ? t + "#" + it.objectName : t)
+        }
+        return parts.join(" < ")
+    }
+    // Where the selection is, beyond the focused item: themes whose menus keep
+    // focus on one scope and move a highlight (XMB, dashboard, teletext, the
+    // aqua dock) change only these.
+    function selectionSignature(root) {
+        const out = []
+        let budget = 600
+        const walk = (it) => {
+            if (!it || budget-- <= 0 || !it.visible) return
+            for (const k of ["currentIndex", "selected", "page", "sel", "sub", "target", "chosen", "section", "cat"]) {
+                const v = it[k]
+                if (typeof v === "number") out.push(k + v)
+            }
+            if (it.busy === true) out.push("busy")
+            if (typeof it.contentX === "number" && typeof it.contentY === "number")
+                out.push("s" + Math.round(it.contentX) + "," + Math.round(it.contentY))
+            for (const c of it.children || []) walk(c)
+        }
+        walk(root)
+        return out.join(" ")
+    }
+    Timer {
+        interval: 200
+        repeat: true
+        running: Backend.probeEnabled()
+        property string last: ""
+        onTriggered: {
+            const f = home.activeFocusItem
+            const state = {
+                depth: stack.depth,
+                page: home.describeItem(stack.currentItem).split(" < ")[0],
+                pagesOpen: Ui.pagesOpen,
+                sheetsOpen: Ui.sheetsOpen,
+                guideOpen: home.guideOpen,
+                powerMenu: powerMenu.visible,
+                pairing: pairing.visible,
+                notice: notices.visible,
+                installChoice: installChoice.visible,
+                noController: noController.active,
+                theme: Themes.current,
+                layout: Theme.layout,
+                ambient: Ui.ambient,
+                focus: home.describeItem(f),
+                focusRect: f ? (function() { const p = f.mapToItem(null, 0, 0)
+                                  return [Math.round(p.x), Math.round(p.y), Math.round(f.width), Math.round(f.height)].join(",") })() : "",
+                selection: home.selectionSignature(stack.currentItem),
+                focusVisible: !!f && f.visible && (f.width > 0 && f.height > 0 || f.children.length > 0),
+                focusInWindow: !!f && f !== home.contentItem
+            }
+            const json = JSON.stringify(state)
+            if (json === last) return
+            last = json
+            Backend.probe(JSON.stringify(Object.assign({ t: Date.now() }, state)))
+        }
+    }
+
     // Preview shell only: a tab or page to show at start, or a sequence of
     // them (MUDOS_PREVIEW_SEQ: [{tab, open, props}], one every 5 s, each step
     // logged), for screenshots of every view.

@@ -22,7 +22,10 @@ FocusScope {
         arrive(p, 0, 0)
     }
     function back() {
-        if (!history.length) return
+        // With nothing to go back to, B still leaves a page for the index
+        // (found by the UI fuzzer: a game page with an empty history left the
+        // controller with no way out, its D-pad doing nothing).
+        if (!history.length) { if (current.kind !== "index") arrive({ num: 100, kind: "index" }, 0, 0); return }
         const h = history[history.length - 1]
         history = history.slice(0, -1)
         arrive(h.page, h.sel, h.sub)
@@ -139,7 +142,9 @@ FocusScope {
     readonly property bool running: !!game && shell && shell.runningId === game.id
 
     Keys.onPressed: (event) => {
-        if (searching.running) { event.accepted = true; return }
+        // A key during the page-number roll finishes it and counts: thrown
+        // away, a Down pressed just after arriving did nothing.
+        if (searching.running) { searching.stop(); home.rolling = home.target }
         const k = event.key
         if (game) {
             if (Buttons.is(event, Buttons.a)) { game.installed ? shell.launch(game.id) : shell.install(game.id) }
@@ -168,6 +173,7 @@ FocusScope {
 
     // ---- the header's search ------------------------------------------------
     property int target: 100
+    readonly property bool busy: searching.running   // the UI probe reads this
     property int rolling: 100
     Timer {
         id: searching

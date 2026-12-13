@@ -40,7 +40,8 @@ FocusScope {
         else shell.focusContent()
     }
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) menu.forceActiveFocus() })
-    Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) { close(); event.accepted = true } }
+    // Modal: B closes it, and no other key reaches what is behind it.
+    Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) close(); event.accepted = true }
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     Rectangle {

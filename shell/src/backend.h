@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSaveFile>
 #include <QHash>
 #include <QJSValue>
 #include <QJsonValue>
@@ -27,6 +28,10 @@ public:
     // instantiated a second time by QML instead of going through create().
     explicit Backend(QObject *parent);
     static Backend *create(QQmlEngine *, QJSEngine *);
+    // Its socket emits disconnected() while it is destroyed, into handlers
+    // that use this half-destroyed Backend (a crash on every shell exit):
+    // drop those connections first.
+    ~Backend() override { m_socket.disconnect(this); m_socket.abort(); }
     static Backend *instance();
 
     bool connected() const { return m_socket.state() == QLocalSocket::ConnectedState && m_ready; }
@@ -41,6 +46,16 @@ public:
     Q_INVOKABLE QString previewValue(const QString &name) const {
         return qEnvironmentVariableIsSet("MUDOS_READONLY") ? qEnvironmentVariable(("MUDOS_PREVIEW_" + name).toUtf8().constData())
                                                            : QString();
+    }
+    // UI test probe (the chaos fuzzer): with MUDOS_STATE_PROBE=<file> set,
+    // the shell writes its navigation state there as JSON whenever it
+    // changes. Unset, as on every real console, it does nothing.
+    Q_INVOKABLE bool probeEnabled() const { return qEnvironmentVariableIsSet("MUDOS_STATE_PROBE"); }
+    Q_INVOKABLE void probe(const QString &json) const {
+        const QString path = qEnvironmentVariable("MUDOS_STATE_PROBE");
+        if (path.isEmpty()) return;
+        QSaveFile f(path);
+        if (f.open(QIODevice::WriteOnly)) { f.write(json.toUtf8()); f.commit(); }
     }
     Q_INVOKABLE void call(const QString &method, const QVariantMap &params = {},
                           const QJSValue &callback = QJSValue());

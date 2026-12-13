@@ -248,7 +248,9 @@ class Launcher:
             await asyncio.sleep(1.5)
             if not self.current or self.current.get("gameId") != game_id or self.current.get("state") != "running":
                 return
-            stage, detail = await asyncio.to_thread(_detect_launch_activity, uid, self.current.get("title", ""), home)
+            stage, detail = await asyncio.to_thread(
+                _detect_launch_activity, uid, self.current.get("title", ""), home,
+                self.current.get("unit", ""), game_id.startswith("steam:"))
             if stage:
                 self.set_stage(stage, detail)
 
@@ -572,10 +574,30 @@ def _read_steam_update_progress(home: Path) -> tuple[str, str]:
     return "", ""
 
 
-def _detect_launch_activity(uid: str, title: str, home: Path | None = None) -> tuple[str, str]:
-    """Scan /proc for this user's active pre-launch helpers (shader compilation,
-    Proton/Wine setup, Steam runtime, umu GE-Proton download) to surface on the launch splash."""
-    cmds = []
+# Wine's own processes and Proton/Steam helpers: anything else ending in .exe
+# inside the game's scope is the game itself.
+_WINE_HELPERS = ("wineboot", "services.exe", "winedevice", "plugplay", "explorer.exe", "svchost",
+                 "rpcss", "tabtip", "xalia", "steam.exe", "conhost", "start.exe", "winedbg", "lsass",
+                 "rundll32", "d3ddriverquery", "msiexec", "vc_redist", "vcredist", "dxsetup", "iscriptevaluator")
+_DOWNLOADERS = ("curl", "wget", "tar", "xz", "zstd", "aria2c")
+
+
+def _detect_launch_activity(uid: str, title: str, home: Path | None = None,
+                            unit: str = "", steam_client: bool = False) -> tuple[str, str]:
+    """What the game is doing before its window appears, for the launch splash.
+
+    Only the game's own processes count (those in its scope, `unit`), each
+    matched on its own command line. Scanning every process of the user
+    matched Valve's background client (always in pressure-vessel) for
+    Flatpak and RetroArch games, and matching one string joined across
+    processes made a GE-Proton path in one argv plus umu-run in another read
+    as "Downloading GE-Proton runtime…" for the whole session. A client
+    update or a shader compile runs in Valve's client, outside the scope,
+    so those are only looked for when the game goes through it
+    (`steam_client`)."""
+    game: list[str] = []
+    client: list[str] = []
+    scope = unit + ".scope" if unit and not unit.endswith((".scope", ".service")) else unit
     try:
         for entry in os.scandir("/proc"):
             if not entry.name.isdigit():
@@ -584,34 +606,64 @@ def _detect_launch_activity(uid: str, title: str, home: Path | None = None) -> t
                 if str(os.stat(entry.path).st_uid) != uid:
                     continue
                 raw = Path(entry.path, "cmdline").read_bytes()
-                if raw:
-                    cmds.append(raw.replace(b"\x00", b" ").decode(errors="replace").lower())
             except OSError:
                 continue
+            if not raw:
+                continue
+            cmd = raw.replace(b"\x00", b" ").decode(errors="replace").lower()
+            if scope and _unit_of(int(entry.name)) == scope:
+                game.append(cmd)
+            elif steam_client:
+                client.append(cmd)
     except OSError:
         return "", ""
-    joined = "\n".join(cmds)
-    if "-child-update-ui" in joined and home is not None:
-        st, det = _read_steam_update_progress(home)
-        if st:
-            return st, det
-        return "Updating Steam Client…", "Downloading initial Steam runtime — please wait"
-    if "fossilize_replay" in joined or ("shader" in joined and "steam" in joined):
-        return "Compiling Vulkan shaders…", "Steam is processing shaders — first launch may take a minute"
-    if "protonfixes" in joined:
-        return "Applying compatibility fixes…", "Preparing Proton configuration for " + (title or "this game")
-    if "msiexec" in joined or "vc_redist" in joined or "vcredist" in joined or "dxsetup" in joined:
-        return "Installing game prerequisites…", "First-run DirectX / runtime components"
-    if "wineboot" in joined:
-        return "Preparing Windows compatibility layer…", "Setting up Wine / Proton prefix"
-    if "umu-run" in joined and ("tar" in joined or "curl" in joined or "ge-proton" in joined):
+    return _stage_for(game, client, title, home, steam_client)
+
+
+def _stage_for(game: list[str], client: list[str], title: str, home: Path | None,
+               steam_client: bool) -> tuple[str, str]:
+    """The splash text for these command lines (lower-cased), see
+    _detect_launch_activity."""
+    if steam_client:
+        if any("-child-update-ui" in c for c in client) and home is not None:
+            st, det = _read_steam_update_progress(home)
+            if st:
+                return st, det
+            return "Updating Steam Client…", "Downloading initial Steam runtime — please wait"
+        if any("fossilize_replay" in c for c in client + game):
+            return "Compiling Vulkan shaders…", "Steam is processing shaders — first launch may take a minute"
+    if not game:
+        return "", ""
+
+    def argv0(c: str) -> str:
+        """The program: past an interpreter (umu-run and proton run under python3)."""
+        words = c.split(" ", 2)
+        name = words[0].rsplit("/", 1)[-1]
+        if re.match(r"^(python[\d.]*|bash|sh)$", name) and len(words) > 1:
+            name = words[1].rsplit("/", 1)[-1]
+        return name
+
+    # The game's own executable is running: back to the plain launch text.
+    # (Wine shows a Windows program's own path, "x:\\...\\name.exe", as its command.)
+    for c in game:
+        exe = re.match(r"^[a-z]:\\[^\n]*?([^\\]+\.exe)(?: |$)", c) or re.match(r"^([^\\/ ]+\.exe)(?: |$)", c)
+        if exe and not any(h in exe.group(1) for h in _WINE_HELPERS):
+            return f"Launching {title}…" if title else "Launching…", ""
+    if any(argv0(c) in _DOWNLOADERS and ("ge-proton" in c or "/umu" in c) for c in game):
         return "Downloading GE-Proton runtime…", "First-time compatibility layer download — may take a couple of minutes"
-    if "umu-run" in joined:
-        return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
-    if "pressure-vessel" in joined or "srt-bwrap" in joined:
-        return "Starting Steam Linux Runtime…", "Initializing container and graphics layers"
-    if "rpcs3 --installfw" in joined:
+    if any("rpcs3" in argv0(c) and "--installfw" in c for c in game):
         return "Installing PS3 system software…", "First-run firmware installation"
+    if any("protonfixes" in c for c in game):
+        return "Applying compatibility fixes…", "Preparing Proton configuration for " + (title or "this game")
+    if any(k in c for c in game for k in ("msiexec", "vc_redist", "vcredist", "dxsetup")):
+        return "Installing game prerequisites…", "First-run DirectX / runtime components"
+    if any("wineboot" in c for c in game):
+        return "Preparing Windows compatibility layer…", "Setting up Wine / Proton prefix"
+    if any(argv0(c) in ("pressure-vessel-wrap", "pv-adverb", "srt-bwrap") or "pressure-vessel" in argv0(c)
+           for c in game):
+        return "Starting Steam Linux Runtime…", "Initializing container and graphics layers"
+    if any(argv0(c) == "umu-run" for c in game):
+        return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
     return "", ""
 
 

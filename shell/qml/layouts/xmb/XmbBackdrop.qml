@@ -26,6 +26,7 @@ Rectangle {
         fragmentShader: "qrc:/shaders/xmbwave.frag.qsb"
         NumberAnimation on time {
             running: !Gamescope.gameInFront
+            paused: running && !Ui.ambient
             from: 0; to: 6283.185; duration: 6283185 / 6; loops: Animation.Infinite
         }
     }

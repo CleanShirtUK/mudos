@@ -1,0 +1,188 @@
+#!/usr/bin/python3 -I
+"""bc250-trial-check: boot-time rollback for an interrupted BC-250 tuning trial.
+
+mudosd (bc250.py) writes ~mudos/.local/state/mudos/bc250-trial.json before it
+applies a risky CU mask or SMU/GPU overclock, and removes it when the test ends,
+passes, fails or is cancelled. If the file still exists at boot, the previous
+boot hung or lost power mid-trial. The risky values are already persisted in
+/etc (mudos-helper writes them), so without this check the next boot applies
+them again.
+
+Runs as root from bc250-trial-check.service, ordered *before*
+bc250-cu-live-manager, bc250-smu-oc and cyan-skillfish-governor-smu, so it
+writes the config files directly. It never calls systemctl: those units
+wait on this one, so a restart from here would deadlock.
+
+The trial file is owned by the console user, so it is untrusted input. It must
+be a regular file (not a symlink) owned by that user, no larger than 4 KiB, and
+every value must fall in the ranges mudos-helper accepts. Anything else gets the
+safe defaults instead. The marker is then moved to a root-owned record
+(/var/lib/mudos/bc250-rollback.json) that the daemon/shell can show
+("The last tuning test did not finish; restored ...").
+
+Test overrides: BC250_TRIAL_FILE, BC250_ETC (a directory standing in for /etc),
+BC250_STATE (for /var/lib/mudos), BC250_TRIAL_USER, and --dry-run.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import re
+import stat
+import sys
+import time
+from pathlib import Path
+
+USER = os.environ.get("BC250_TRIAL_USER", "mudos")
+ETC = Path(os.environ.get("BC250_ETC", "/etc"))
+STATE = Path(os.environ.get("BC250_STATE", "/var/lib/mudos"))
+DRY = "--dry-run" in sys.argv
+
+SAFE = {"mask": "0x0f,0x0f,0x0f,0x0f", "cpuMhz": 3000, "scale": -10, "maxTemp": 80,
+        "gpuMinMhz": 500, "gpuMaxMhz": 1600, "gpuThrottle": 80}
+MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
+HEADER = "# Managed by Mudos BC-250 Hardware Tuning\n"
+
+
+def log(msg: str) -> None:
+    print(f"bc250-trial-check: {msg}", flush=True)
+
+
+def trial_path() -> tuple[Path, int | None]:
+    override = os.environ.get("BC250_TRIAL_FILE")
+    if override:
+        return Path(override), None
+    pw = pwd.getpwnam(USER)
+    return Path(pw.pw_dir) / ".local/state/mudos/bc250-trial.json", pw.pw_uid
+
+
+def read_trial(path: Path, uid: int | None) -> dict | None:
+    """The trial record, or {} if it exists but cannot be trusted; None if absent."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        log(f"WARNING: {path} is not a regular file; using safe defaults")
+        return {}
+    if uid is not None and st.st_uid != uid:
+        log(f"WARNING: {path} not owned by {USER}; using safe defaults")
+        return {}
+    if st.st_size > 4096:
+        log(f"WARNING: {path} too large; using safe defaults")
+        return {}
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as err:
+        log(f"WARNING: cannot read {path}: {err}; using safe defaults")
+        return {}
+
+
+def _int(v, lo: int, hi: int) -> int | None:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if lo <= n <= hi else None
+
+
+def rollback_values(trial: dict) -> tuple[str, dict]:
+    kind = trial.get("kind") if isinstance(trial.get("kind"), str) else ""
+    rb = trial.get("rollback") if isinstance(trial.get("rollback"), dict) else {}
+    out: dict = {}
+    if kind == "cu-unlock":
+        mask = rb.get("mask")
+        out["mask"] = mask if isinstance(mask, str) and MASK_RE.match(mask) else SAFE["mask"]
+    elif kind == "auto-oc":
+        cpu = _int(rb.get("cpuMhz"), 2000, 3800)
+        scale = _int(rb.get("scale"), -35, 0)
+        temp = _int(rb.get("maxTemp"), 65, 90)
+        gmax = _int(rb.get("gpuMaxMhz"), 1000, 2200)
+        if None in (cpu, scale, temp):
+            cpu, scale, temp = SAFE["cpuMhz"], SAFE["scale"], SAFE["maxTemp"]
+        out.update(cpuMhz=cpu, scale=scale, maxTemp=temp,
+                   gpuMinMhz=SAFE["gpuMinMhz"], gpuMaxMhz=gmax or SAFE["gpuMaxMhz"],
+                   gpuThrottle=_int(rb.get("maxTemp"), 70, 90) or SAFE["gpuThrottle"])
+    else:
+        # Unknown or untrusted: put every tunable back to the safe defaults.
+        kind = kind or "unknown"
+        out = dict(SAFE)
+    return kind, out
+
+
+def write_atomic(path: Path, text: str) -> None:
+    if DRY:
+        log(f"dry-run: would write {path}:\n{text.rstrip()}")
+        return
+    tmp = path.with_name(f".{path.name}.trial-check")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def apply(values: dict) -> list[str]:
+    done = []
+    if "mask" in values:
+        write_atomic(ETC / "bc250-cu-live-manager.conf", f"{HEADER}BC250_WGP_MASKS={values['mask']}\n")
+        done.append(f"CU mask {values['mask']}")
+    if "cpuMhz" in values:
+        write_atomic(ETC / "bc250-smu-oc.conf",
+                     f"{HEADER}[overclock]\nfrequency = {values['cpuMhz']}\nscale = {values['scale']}\n"
+                     f"max_temperature = {values['maxTemp']}\n")
+        done.append(f"CPU {values['cpuMhz']} MHz (scale {values['scale']})")
+    if "gpuMaxMhz" in values:
+        gov = ETC / "cyan-skillfish-governor-smu/config.toml"
+        if gov.is_file():
+            write_atomic(gov, edit_governor(gov.read_text(encoding="utf-8"), values["gpuMinMhz"],
+                                            values["gpuMaxMhz"], values["gpuThrottle"]))
+            done.append(f"GPU {values['gpuMinMhz']}-{values['gpuMaxMhz']} MHz")
+    return done
+
+
+def edit_governor(text: str, lo: int, hi: int, tc: int) -> str:
+    """Same edit as mudos-helper bc250-gpu-apply: only inside the right sections."""
+    section, out = "", []
+    for line in text.splitlines(keepends=True):
+        m = re.match(r"^\s*\[([^\]]+)\]", line)
+        if m:
+            section = m.group(1).strip()
+        elif section == "frequency-range" and re.match(r"^min\s*=", line):
+            line = f"min = {lo}\n"
+        elif section == "frequency-range" and re.match(r"^max\s*=", line):
+            line = f"max = {hi}\n"
+        elif section == "temperature" and re.match(r"^throttling\s*=", line):
+            line = f"throttling = {tc}\n"
+        out.append(line)
+    return "".join(out)
+
+
+def main() -> int:
+    path, uid = trial_path()
+    trial = read_trial(path, uid)
+    if trial is None:
+        log("no interrupted tuning trial")
+        return 0
+    kind, values = rollback_values(trial)
+    log(f"interrupted '{kind}' trial found (started {trial.get('startedAt', '?')}); rolling back")
+    done = apply(values)
+    record = {"kind": kind, "restored": values, "summary": done,
+              "trialStartedAt": trial.get("startedAt"), "rolledBackAt": time.time()}
+    if DRY:
+        log(f"dry-run: would record {json.dumps(record)} and remove {path}")
+        return 0
+    STATE.mkdir(parents=True, exist_ok=True)
+    write_atomic(STATE / "bc250-rollback.json", json.dumps(record, indent=2) + "\n")
+    try:
+        os.unlink(path)   # unlink never follows a symlink
+    except FileNotFoundError:
+        pass
+    log("restored: " + ("; ".join(done) or "nothing to change"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

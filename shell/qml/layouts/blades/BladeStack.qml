@@ -100,7 +100,7 @@ FocusScope {
         readonly property real w: width
         readonly property real h: height
         property real time: 0
-        NumberAnimation on time { from: 0; to: 600; duration: 600000; loops: Animation.Infinite; running: !Gamescope.gameInFront }
+        NumberAnimation on time { from: 0; to: 600; duration: 600000; loops: Animation.Infinite; running: !Gamescope.gameInFront; paused: running && !Ui.ambient }
         fragmentShader: stack.metal ? "qrc:/shaders/bladesmetal.frag.qsb" : "qrc:/shaders/bladesurface.frag.qsb"
     }
 

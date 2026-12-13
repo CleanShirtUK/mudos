@@ -1,0 +1,16 @@
+[Unit]
+Description=BC-250 adaptive fan curve (follows /etc/bc250-fancurve.conf)
+Documentation=file:///usr/lib/mudos/bc250-fancurve
+After=systemd-modules-load.service
+ConditionPathExists=/sys/class/hwmon
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/mudos/bc250-fancurve
+Restart=on-failure
+RestartSec=2
+# Whatever happens to the script, give the fan back to the firmware.
+ExecStopPost=/bin/sh -c 'n=$$(grep -l "^nct6686$$" /sys/class/hwmon/hwmon*/name 2>/dev/null | head -n1); if [ -n "$$n" ]; then echo 2 > "$$(dirname "$$n")/pwm2_enable"; fi'
+
+[Install]
+WantedBy=multi-user.target
