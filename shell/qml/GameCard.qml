@@ -45,6 +45,7 @@ Item {
             art: card.game.art
             title: card.game.title || ""
             provider: card.game.provider || ""
+            footReserve: compatPill.visible ? compatPill.height + 6 : 0   // the title clears the badge
         }
         Rectangle {   // not installed: subtle dim, with a download badge
             anchors.fill: parent
@@ -94,6 +95,7 @@ Item {
     // Compact compatibility badge pill (bottom-right when caption isn't covering it)
     readonly property var compatInfo: (card.game && card.game.compat && card.game.compat.label) ? card.game.compat : null
     Rectangle {
+        id: compatPill
         visible: !!card.compatInfo && !(card.caption && card.selected) && card.progress < -1
         anchors { right: frame.right; bottom: frame.bottom; margins: 10 }
         width: compatRow.implicitWidth + 18

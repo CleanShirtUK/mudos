@@ -9,6 +9,8 @@ Item {
     property string title: ""
     property string provider: ""
     property string kind: "cover"      // cover (portrait) | hero (wide)
+    // Room kept clear at the foot for something drawn over it (a card's badge).
+    property real footReserve: 0
     // Fixed decode cap decoupled from live animated width/height so animated
     // tiles (like Aqua's swelling dock icons) never reload/flicker mid-animation.
     property size decodeSize: kind === "hero" ? Qt.size(1920, 1080) : Qt.size(300, 450)
@@ -52,7 +54,8 @@ Item {
             smooth: true
         }
         Text {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18
+                      bottomMargin: 18 + root.footReserve }
             text: root.title
             color: Theme.text
             font.family: Theme.font
