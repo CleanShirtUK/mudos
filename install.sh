@@ -43,7 +43,7 @@ fi
 
 case "$PROFILE" in
     desktop)
-        exec "$SRC/desktop/install-desktop.sh"
+        exec bash "$SRC/desktop/install-desktop.sh"
         ;;
     pc|bc250|handheld) ;;
     *) echo "unknown profile: $PROFILE (expected pc, bc250, handheld, or desktop)" >&2; exit 2 ;;
@@ -90,7 +90,7 @@ fi
 if [[ $BUILD == 1 ]]; then
     log "building the shell"
     build_user=${SUDO_USER:-root}
-    sdk=$("$SRC/shell/discord/find-sdk")
+    sdk=$(bash "$SRC/shell/discord/find-sdk")
     sudo -u "$build_user" cmake -S "$SRC/shell" -B "$SRC/shell/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         ${sdk:+-DDISCORD_SDK_DIR="$sdk"} >/dev/null
     sudo -u "$build_user" ninja -C "$SRC/shell/build"
@@ -100,7 +100,7 @@ install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
 # Discord in Friends: the helper and Discord's SDK library beside it, so a
 # player never installs anything (see shell/discord/CMakeLists.txt). Built
 # only where the SDK was found; without it Discord is simply not offered.
-if [[ -x $SRC/shell/build/discord/mudos-discord ]] && sdk=$("$SRC/shell/discord/find-sdk") && [[ -n $sdk ]]; then
+if [[ -x $SRC/shell/build/discord/mudos-discord ]] && sdk=$(bash "$SRC/shell/discord/find-sdk") && [[ -n $sdk ]]; then
     install -Dm755 "$SRC/shell/build/discord/mudos-discord" "$PREFIX/bin/mudos-discord"
     install -Dm755 "$sdk/lib/libdiscord_partner_sdk.so" "$PREFIX/lib/mudos/libdiscord_partner_sdk.so"
 fi

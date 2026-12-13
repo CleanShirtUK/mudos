@@ -97,7 +97,7 @@ install_store_tools() { # lib_dir
 # has no SDK (see shell/discord/find-sdk) or no Qt/CMake to build with.
 install_discord() {
     local prefix=$1 sdk build
-    sdk=$("$SRC/shell/discord/find-sdk")
+    sdk=$(bash "$SRC/shell/discord/find-sdk")
     if [[ -z $sdk ]]; then
         echo "==> Discord: no Social SDK in this checkout; Discord will not be offered"
         return

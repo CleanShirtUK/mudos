@@ -261,7 +261,7 @@ rsync -a \
 # Discord's Social SDK (not in git): carried in the source bundle so the
 # installed system's install.sh builds mudos-discord and ships the SDK library
 # with it; players never install it. Found by shell/discord/find-sdk.
-DISCORD_SDK=$("$SRC/shell/discord/find-sdk")
+DISCORD_SDK=$(bash "$SRC/shell/discord/find-sdk")
 if [[ -n $DISCORD_SDK ]]; then
     log "bundling Discord Social SDK $(cat "$DISCORD_SDK/VERSION" 2>/dev/null) from $DISCORD_SDK"
     mkdir -p "$STAGED/airootfs/opt/mudos-src/third_party"
