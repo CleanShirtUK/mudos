@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -152,12 +153,16 @@ class XodusProvider(Provider):
         raw_ids = str(fields.get("productIds") or "")
         product_ids = [x.strip().upper() for x in raw_ids.split(",") if x.strip()]
 
-        # Trigger xodus-cli login when available & interactive display exists
+        # Trigger xodus-cli login (opens Microsoft/Xbox WebKit sign-in window)
         if self.exe:
+            lines: list[str] = []
             try:
-                await procutil.run([self.exe, "login"], timeout=180)
+                await procutil.stream([self.exe, "login"], lines.append)
             except procutil.CommandError as err:
-                log.warning("xodus-cli login returned non-zero (continuing with saved config): %s", err)
+                raise ProviderError(f"Xbox sign-in failed: {err}") from err
+            joined = "\n".join(lines)
+            if "Didn't log in" in joined or "fault without inline auth" in joined:
+                raise ProviderError("Xbox sign-in was cancelled or did not complete.")
 
         self._save_auth({
             "signedIn": True,
@@ -278,7 +283,12 @@ class XodusProvider(Provider):
         target.mkdir(parents=True, exist_ok=True)
         job.update(stage="Streaming & decrypting MSIXVC", progress=-1, force=True)
 
+        tail: list[str] = []
+
         def on_line(line: str) -> None:
+            tail.append(line)
+            if len(tail) > 12:
+                del tail[:-12]
             if m := PROGRESS_RE.search(line):
                 pct = min(1.0, float(m.group(1)) / 100.0)
                 job.update(stage="Downloading & decrypting", progress=pct)
@@ -287,6 +297,14 @@ class XodusProvider(Provider):
             [self.exe, "streaming", pid, str(target), "--parallel", "4", "--market", market],
             on_line,
         )
+        # xodus-cli streaming returns exit code 0 even when license/space checks abort early;
+        # only a completed download renames .xodus-streaming-tmp.msixvc -> .xodus-streaming.msixvc.
+        if not (target / ".xodus-streaming.msixvc").is_file():
+            detail = " ".join(tail[-3:]).strip()
+            raise ProviderError(
+                f"Xodus download did not complete ({detail})" if detail
+                else "Xodus could not obtain a license or download this title. Check your Xbox sign-in and Game Pass region."
+            )
         # Detect primary game executable inside extracted GDK package
         exe_rel = _find_gdk_exe(target)
         marker = target / ".mudos-xodus.json"
@@ -344,17 +362,25 @@ class XodusProvider(Provider):
         if not proton_path:
             proton_path = windows.proton_path(self.ctx.paths.home)
 
+        wine_bin = _resolve_wine_bin(proton_path)
+        if not wine_bin:
+            raise ProviderError(
+                "No Wine / Proton binary found for Xodus. Install GE-Proton or Proton-XO in Settings → Proton & Compatibility Tools."
+            )
+
         pid = str((game.get("extra") or {}).get("productId") or game["key"])
         market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
-        exe_rel = str((game.get("extra") or {}).get("exe") or _find_gdk_exe(install_path))
+        # Only pass --exe if explicitly set by user (xodus-cli matches exact Windows segment paths
+        # and auto-selects the primary encrypted executable when --exe is omitted).
+        explicit_exe = str((game.get("extra") or {}).get("xodusExe") or "")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
         env = await windows.umu_env("xbox", pid, prefix)
         env["PROTONPATH"] = proton_path
         env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
 
-        argv = [self.exe, "run", str(install_path), proton_path, "--market", market]
-        if exe_rel:
-            argv += ["--exe", exe_rel]
+        argv = [self.exe, "run", str(install_path), wine_bin, "--market", market]
+        if explicit_exe:
+            argv += ["--exe", explicit_exe]
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path))
 
 
@@ -440,6 +466,20 @@ def _find_gdk_exe(folder: Path) -> str:
             continue
         return str(exe.relative_to(folder))
     return ""
+
+
+def _resolve_wine_bin(proton_path: str) -> str:
+    """Resolve an executable ``wine`` binary for ``xodus-cli run <source> <wine>``."""
+    if proton_path:
+        p = Path(proton_path)
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+        if p.is_dir():
+            for rel in ("files/bin/wine", "files/bin/wine64", "dist/bin/wine", "dist/bin/wine64"):
+                cand = p / rel
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    return str(cand)
+    return shutil.which("wine") or shutil.which("wine64") or ""
 
 
 def _dir_bytes(path: Path) -> int:

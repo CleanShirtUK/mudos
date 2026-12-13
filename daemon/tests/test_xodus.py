@@ -61,8 +61,11 @@ class XodusTests(unittest.TestCase):
             tmp = Path(td)
             ctx = self._make_ctx(tmp)
             xo_dir = ctx.runners.user_compat_dir / "Proton-XO-9.0"
-            xo_dir.mkdir(parents=True)
+            (xo_dir / "files/bin").mkdir(parents=True)
             (xo_dir / "proton").write_text("#!/bin/sh\n")
+            xo_wine = xo_dir / "files/bin/wine"
+            xo_wine.write_text("#!/bin/sh\n")
+            xo_wine.chmod(0o755)
 
             game_dir = tmp / "game"
             game_dir.mkdir()
@@ -79,7 +82,8 @@ class XodusTests(unittest.TestCase):
             }
             with patch("mudosd.providers.windows.umu_id", return_value="umu-default"):
                 spec = asyncio.run(prov.launch(game))
-            self.assertEqual(spec.argv[:4], ["/usr/bin/xodus-cli", "run", str(game_dir), str(xo_dir)])
+            self.assertEqual(spec.argv[:4], ["/usr/bin/xodus-cli", "run", str(game_dir), str(xo_wine)])
+            self.assertNotIn("--exe", spec.argv)
             self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
             self.assertEqual(spec.env["WINEDLLOVERRIDES"], "xgameruntime=n,b")
 

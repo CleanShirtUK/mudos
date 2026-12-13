@@ -49,7 +49,7 @@ def _present_provider_dialog(
         on_toast(err or f"Cannot start sign-in for {provider_id}")
         return
 
-    names = {"epic": "Epic Games", "gog": "GOG", "romm": "RomM Server"}
+    names = {"epic": "Epic Games", "gog": "GOG", "xodus": "Xbox / Game Pass", "romm": "RomM Server"}
     title = names.get(provider_id, provider_id.title())
 
     dlg = Adw.Dialog(title=f"Sign in to {title}", content_width=520, content_height=420)

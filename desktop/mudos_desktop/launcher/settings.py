@@ -102,10 +102,10 @@ class SettingsView(Gtk.ScrolledWindow):
         # ---- 2. Other Store & ROM Accounts --------------------------------
         self.accounts_grp = Adw.PreferencesGroup(
             title="Game Sources &amp; Accounts",
-            description="Connect Epic Games, GOG, RomM, and RetroAchievements.",
+            description="Connect Epic Games, GOG, Xbox / Game Pass, RomM, and RetroAchievements.",
         )
         self._account_rows: dict[str, Adw.ActionRow] = {}
-        for pid, title in (("epic", "Epic Games"), ("gog", "GOG"), ("romm", "RomM Server")):
+        for pid, title in (("epic", "Epic Games"), ("gog", "GOG"), ("xodus", "Xbox / Game Pass (Xodus)"), ("romm", "RomM Server")):
             row = Adw.ActionRow(title=title, subtitle="Checking…")
             if pid == "romm":
                 row.add_suffix(make_link_button("romm", self.parent_win, label="Docs"))
