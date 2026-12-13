@@ -440,7 +440,7 @@ Window {
         let budget = 600
         const walk = (it) => {
             if (!it || budget-- <= 0 || !it.visible) return
-            for (const k of ["currentIndex", "selected", "page", "sel", "sub", "target", "chosen", "section"]) {
+            for (const k of ["currentIndex", "selected", "page", "sel", "sub", "target", "chosen", "section", "cat"]) {
                 const v = it[k]
                 if (typeof v === "number") out.push(k + v)
             }
