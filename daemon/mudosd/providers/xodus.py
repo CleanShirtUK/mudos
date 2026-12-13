@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import subprocess
 import urllib.parse
 import urllib.request
@@ -59,6 +60,7 @@ class XodusProvider(Provider):
         super().__init__(ctx)
         self._exe_override: str | None = None
         self._service_proc: asyncio.subprocess.Process | None = None
+        self._supports_materialize: bool | None = None
 
     @property
     def exe(self) -> str:
@@ -339,6 +341,16 @@ class XodusProvider(Provider):
             return
         if self._service_proc and self._service_proc.returncode is None:
             return
+        # Check whether xodus.sock is already live or left stale from a previous run
+        sock_path = self.ctx.paths.runtime / "xodus.sock"
+        if sock_path.exists():
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                    probe.settimeout(0.5)
+                    probe.connect(str(sock_path))
+                return  # already listening
+            except OSError:
+                sock_path.unlink(missing_ok=True)
         try:
             self._service_proc = await asyncio.create_subprocess_exec(
                 self.service_exe,
@@ -349,6 +361,16 @@ class XodusProvider(Provider):
             await asyncio.sleep(0.5)
         except OSError as err:
             log.warning("could not start xodus-service: %s", err)
+
+    async def _has_materialize_chain(self) -> bool:
+        if self._supports_materialize is not None:
+            return self._supports_materialize
+        try:
+            out = await procutil.run([self.exe, "run", "--help"], timeout=5)
+            self._supports_materialize = "--materialize-chain" in out
+        except (OSError, procutil.CommandError):
+            self._supports_materialize = False
+        return self._supports_materialize
 
     async def launch(self, game: dict) -> LaunchSpec:
         if not self.exe:
@@ -392,6 +414,8 @@ class XodusProvider(Provider):
         env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
 
         argv = [self.exe, "run", str(install_path), wine_bin, "--market", market]
+        if await self._has_materialize_chain():
+            argv.append("--materialize-chain")
         if explicit_exe:
             argv += ["--exe", explicit_exe]
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path))

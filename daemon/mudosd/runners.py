@@ -44,6 +44,11 @@ GITHUB_FAMILIES: dict[str, dict[str, str]] = {
         "repo": "CachyOS/proton-cachyos",
         "desc": "CachyOS-tuned Proton with NTSYNC, Wayland, and AMD optimizations",
     },
+    "proton-xo": {
+        "name": "Proton-XO (Xodus / Nexus Runtime)",
+        "repo": "domsvoboda/nexus-runtime",
+        "desc": "Xodus-patched Proton with WINE_DLL_FILE_MAP and xgameruntime.dll for Xbox PC / Game Pass",
+    },
 }
 
 ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -52,7 +57,7 @@ RELEASES_TTL = 3600.0
 
 def _classify_runner(name: str, path: Path) -> str:
     low = name.lower()
-    if "proton-xo" in low or "proton_xo" in low:
+    if "proton-xo" in low or "proton_xo" in low or "nexus-runtime" in low or "xodus" in low:
         return "proton-xo"
     if "cachyos" in low:
         return "proton-cachyos"
@@ -198,7 +203,7 @@ class RunnerManager:
         # (overriding Aurelia's own Steam-DRM default breaks Steam-API titles).
         explicit_default = self._cfg()["defaultProton"]   # set by rpc_set_default
         if runner:
-            if "PROTONPATH" in spec.env:
+            if "PROTONPATH" in spec.env and not (game.get("provider") == "xodus" and not opts["proton"]):
                 spec.env["PROTONPATH"] = runner["path"]
             elif spec.argv and Path(spec.argv[0]).name == "aurelia" and "play" in spec.argv:
                 if (
@@ -319,6 +324,7 @@ class RunnerManager:
                     a for a in assets
                     if str(a.get("name") or "").endswith((".tar.gz", ".tar.xz", ".tar.zst"))
                     and "debug" not in str(a.get("name") or "").lower()
+                    and "source" not in str(a.get("name") or "").lower()
                     and "aarch64" not in str(a.get("name") or "").lower()
                     and "arm64" not in str(a.get("name") or "").lower()
                 ]
