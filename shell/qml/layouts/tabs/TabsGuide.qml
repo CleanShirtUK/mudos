@@ -93,7 +93,7 @@ FocusScope {
         HintBar {
             id: guideHints
             anchors { left: parent.left; bottom: parent.bottom; margins: 56 }
-            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Resume" }]
+            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }, { button: "guide", text: "Hold: Power" }]
         }
     }
 }

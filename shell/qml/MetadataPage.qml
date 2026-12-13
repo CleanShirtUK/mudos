@@ -5,7 +5,7 @@ import Mudos
 // the player's own keys (entered here or from a phone, once).
 SubPage {
     id: page
-    title: "Game info & artwork"
+    title: "Artwork & Game Info"
     property var status: ({})
     property bool editing: false
     property string error: ""
@@ -32,14 +32,14 @@ SubPage {
     }
 
     aside: page.editing ? null : {
-        title: "Where game info comes from",
-        about: "Descriptions, genres, series, release years and any missing covers, backgrounds and logos "
-             + "come from IGDB and SteamGridDB. Both are free but need your own key: SteamGridDB under "
-             + "Preferences › API on steamgriddb.com, IGDB as a client id and secret from an application "
-             + "registered at dev.twitch.tv.",
+        title: "Optional: richer artwork and descriptions",
+        about: "Games already get artwork from their stores (and from Steam's public store for the rest), with "
+             + "no setup. Recommended, but not required: free IGDB and SteamGridDB keys add descriptions, "
+             + "genres, series and more artwork. SteamGridDB's is under Preferences › API on steamgriddb.com; "
+             + "IGDB's is a client id and secret from an application registered at dev.twitch.tv. Skip anytime.",
         facts: [
-            { label: "SteamGridDB", value: page.status.sgdb ? "Key saved" : "No key yet", tone: page.status.sgdb ? "good" : "warn" },
-            { label: "IGDB", value: page.status.igdb ? "Key saved" : "No key yet", tone: page.status.igdb ? "good" : "warn" },
+            { label: "SteamGridDB (optional)", value: page.status.sgdb ? "Key saved" : "Not used", tone: page.status.sgdb ? "good" : "" },
+            { label: "IGDB (optional)", value: page.status.igdb ? "Key saved" : "Not used", tone: page.status.igdb ? "good" : "" },
         ],
         note: "Typing keys is easiest from your phone. What a store already says about a game always wins." }
     asideMinHeight: 520
@@ -66,7 +66,7 @@ SubPage {
                 { text: "SteamGridDB", detail: page.status.sgdb ? "Key set" : "Not set", action: () => page.editing = true },
                 { text: "IGDB", detail: page.status.igdb ? "Key set" : "Not set", action: () => page.editing = true },
                 { text: "Enter keys from your phone", action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-                { text: "Look every game up again", enabled: !!(page.status.igdb || page.status.sgdb) && !page.status.running,
+                { text: "Look every game up again", enabled: !page.status.running,
                   action: () => Backend.call("metadata.refresh", {}, (r, err) => { if (err) page.shell.toast(err, "bad") }) },
             ]
         }

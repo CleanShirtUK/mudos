@@ -1,7 +1,8 @@
 import QtQuick
 import Mudos
 
-// Every store's sign-in, and the Steam client's second one with its reason.
+// Every store's sign-in: one row each. Steam's own client (some games need
+// it) shows up only when it needs signing in again.
 // Used by System › Accounts and by first-run setup.
 FocusScope {
     id: root
@@ -34,22 +35,25 @@ FocusScope {
                                   : "Sign in once to see and install the games you own here.",
                              facts: [
                                  { label: "Account", value: p.account ? p.account.name : "Not signed in", tone: p.account ? "" : "warn" },
+                             ].concat(p.client && p.account ? [{ label: "For games that need it", value: p.client.signedIn ? "Ready" : "Needs signing in",
+                                                                 tone: p.client.signedIn ? "good" : "warn" }] : []).concat([
                                  { label: "Games", value: p.account ? String(p.games || 0) : "–" },
                                  { label: "Library", value: p.refreshing ? "Updating…" : p.error ? "Could not update" : p.account ? "Up to date" : "–",
                                    tone: p.error ? "bad" : "" },
-                             ],
+                             ]),
                              note: p.error ? p.error : "" },
                     action: () => p.account
                         ? confirm.ask("Sign out of " + p.name + "?", "Its games leave your library until you sign in again. Installed files stay.",
                                       "Sign out", () => Backend.call("library.signOut", { provider: p.id }))
                         : root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p }),
                 })
-                // A provider's own client some games need (Steam's): its one extra sign-in.
-                if (p.client) rows.push({
-                    text: p.client.name,
-                    subtitle: p.client.signedIn ? "Signed in. Games that need it start it by themselves."
-                                                : "Some games only start with it. Sign in once.",
-                    detail: p.client.signedIn ? "Sign in again" : "Sign in",
+                // A provider's own client some games need (Steam's): one more
+                // sign-in, offered only when it is missing (signed in, it is
+                // just a fact on the row above).
+                if (p.client && p.account && !p.client.signedIn) rows.push({
+                    text: "Finish " + p.name + " sign-in",
+                    subtitle: "A few games need it. One more sign-in, once.",
+                    detail: "Sign in",
                     panel: { title: p.client.name, about: p.client.why,
                              facts: [{ label: "Status", value: p.client.signedIn ? "Signed in" : "Not signed in",
                                        tone: p.client.signedIn ? "good" : "warn" }],

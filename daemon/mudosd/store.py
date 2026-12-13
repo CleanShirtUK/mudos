@@ -321,8 +321,10 @@ class Store:
             home = {"sections": []}
         for s in home["sections"]:
             self._mark_owned(s["items"])
-        # PC ports and recompilations first: the Store is where they are found.
-        return {"sections": (ports if isinstance(ports, list) else []) + home["sections"]}
+        # Ports and recompilations that still need something (the player's
+        # game files) first; those ready in one press are on Available.
+        ports = [s for s in (ports if isinstance(ports, list) else []) if s["id"] != "ports-ready"]
+        return {"sections": ports + home["sections"]}
 
     async def _ports(self) -> list[dict]:
         ports = self.ctx.library.providers.get("ports")

@@ -359,8 +359,10 @@ FocusScope {
                 if (g.developer) parts.push(g.developer)
                 if (g.rating) parts.push("Rated " + g.rating)
                 if (g.compat && g.compat.label) {
-                    let c = g.compat.label
-                    if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
+                    // The plain answer, then the exact ratings it comes from.
+                    let c = g.compat.plain || g.compat.label
+                    if (g.compat.upstream) c += " (" + g.compat.upstream + ")"
+                    else if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
                     parts.push(c)
                 }
                 return parts.join("  ·  ")

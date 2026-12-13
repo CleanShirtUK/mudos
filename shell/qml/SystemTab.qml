@@ -53,15 +53,15 @@ FocusScope {
                        { label: "Connection", value: netStatus.connection || "—" },
                        { label: "IP address", value: netStatus.address || "—" },
                    ] } },
-        { text: "Game info & artwork", icon: "picture",
-          detail: metadata.igdb && metadata.sgdb ? "" : "Needs keys",
+        { text: "Artwork & Game Info", icon: "picture",
+          detail: metadata.igdb && metadata.sgdb ? "Enhanced" : "",
           action: () => tab.open("MetadataPage.qml"),
-          panel: { title: "Game info & artwork",
-                   about: "Names, descriptions, series, genres and cover art come from IGDB and SteamGridDB, "
-                        + "looked up with your own free keys.",
+          panel: { title: "Artwork & Game Info",
+                   about: "Games get artwork from their stores without any setup. Optional: free IGDB and "
+                        + "SteamGridDB keys add richer descriptions, series and more artwork. Skip anytime.",
                    facts: [
-                       { label: "IGDB", value: metadata.igdb ? "Key saved" : "No key yet", tone: metadata.igdb ? "good" : "warn" },
-                       { label: "SteamGridDB", value: metadata.sgdb ? "Key saved" : "No key yet", tone: metadata.sgdb ? "good" : "warn" },
+                       { label: "IGDB (optional)", value: metadata.igdb ? "Key saved" : "Not used", tone: metadata.igdb ? "good" : "" },
+                       { label: "SteamGridDB (optional)", value: metadata.sgdb ? "Key saved" : "Not used", tone: metadata.sgdb ? "good" : "" },
                        { label: "Lookups", value: metadata.running ? "Looking up " + metadata.done + " of " + metadata.total
                                                 : metadata.error ? metadata.error : "Up to date",
                          tone: metadata.error ? "bad" : "" },
@@ -74,9 +74,8 @@ FocusScope {
                    facts: accounts.map(p => ({ label: p.name,
                                                value: p.account ? p.account.name : "Not signed in",
                                                tone: p.account ? "" : "warn" }))
-                          .concat(accounts.filter(p => p.client).map(p => ({
-                              label: p.client.name, value: p.client.signedIn ? "Signed in" : "Not signed in",
-                              tone: p.client.signedIn ? "" : "warn" }))) } },
+                          .concat(accounts.filter(p => p.client && p.account && !p.client.signedIn).map(p => ({
+                              label: p.name + " (some games)", value: "Needs signing in", tone: "warn" }))) } },
         { text: "Appearance", icon: "palette",
           detail: themeName,
           action: () => tab.open("AppearancePage.qml"),
@@ -172,6 +171,29 @@ FocusScope {
                    ] } },
     ].filter(x => x)
 
+    // The menu: four headed groups; Advanced opens on request. (`items` stays
+    // flat for the layouts that draw their own list.)
+    property bool showAdvanced: false
+    function row(text) { return tab.items.find(r => r.text === text) }
+    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware"]
+                                        .map(t => row(t)).filter(x => x)
+    readonly property var grouped: [
+        { heading: "Console" },
+        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Power"), row("About this console"),
+        { heading: "Accounts & Cloud" },
+        row("Accounts"), row("Saves"), row("Streaming"),
+        { heading: "Look" },
+        row("Appearance"), row("Performance overlay"),
+        { heading: "Advanced" },
+        { text: tab.showAdvanced ? "Hide advanced settings" : "Show advanced settings", icon: "tools",
+          subtitle: tab.showAdvanced ? "" : tab.advancedRows.map(r => r.text.replace(" Settings", "")).join(", "),
+          action: () => { tab.showAdvanced = !tab.showAdvanced },
+          panel: { title: "Advanced",
+                   about: "Settings most people never need: Mudos chooses well by itself. "
+                        + "Windows game compatibility, artwork lookup keys"
+                        + (tab.row("BC-250 Hardware") ? " and BC-250 hardware tuning." : ".") } },
+    ].concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
+
     Text {
         visible: tab.showTitle
         x: tab.side
@@ -194,16 +216,17 @@ FocusScope {
         rowHeight: 88
         height: parent.height - y - 150
         highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
         preferredHighlightEnd: height - rowHeight
-        items: tab.items
+        items: tab.grouped
+        // the heading above the chosen row stays in view
+        preferredHighlightBegin: 56
     }
     DetailPanel {
         id: panel
         anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
         // As tall as what it says, at least as tall as the list, never past the hints.
         height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
-        detail: (tab.items[menu.currentIndex] || {}).panel || {}
+        detail: (tab.grouped[menu.currentIndex] || {}).panel || {}
     }
     HintBar {
         pill: tab.footer <= 0

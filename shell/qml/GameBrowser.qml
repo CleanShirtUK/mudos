@@ -234,7 +234,10 @@ FocusScope {
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
         text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
               + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
-              : browser.show === "hidden" ? "hidden" : games.count === 1 ? "game" : "games")
+              : browser.show === "hidden" ? "hidden"
+              // The Library: what is on the console now (Available installs, the Store finds).
+              : !browser.availableMode ? "installed · ready to play"
+              : games.count === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textSmall

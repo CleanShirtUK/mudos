@@ -214,3 +214,31 @@ class WithinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BucketsTest(unittest.TestCase):
+    """Available lists native versions one press installs; the Store only
+    those that still need the player's game."""
+
+    def card(self, slug, installed=False):
+        return {"title": slug, "port": {"slug": slug, "installed": installed}}
+
+    def test_ready_skips_installed_and_cannot_run(self):
+        p = provider()
+        entries = [{"slug": s} for s in ("a", "b", "c")]
+        p.catalogue_entries = mock.AsyncMock(return_value=entries)
+        p.sections = mock.AsyncMock(return_value=[
+            {"id": "ports-ready", "items": [self.card("a"), self.card("b", installed=True), self.card("c")]},
+            {"id": "ports-needed", "items": [self.card("d")]}])
+        p._builds[("c", None)] = "cannot"
+        self.assertEqual([c["port"]["slug"] for c in asyncio.run(p.rpc_ready())], ["a"])
+
+    def test_store_leaves_ready_ports_to_available(self):
+        from mudosd.store import Store
+        st = Store.__new__(Store)
+        st._ports = mock.AsyncMock(return_value=[{"id": "ports-ready", "items": [1]}, {"id": "ports-needed", "items": [2]}])
+        st._cached = mock.AsyncMock(return_value={"sections": []})
+        st._mark_owned = lambda items: items
+        with mock.patch.object(Store, "country", new_callable=mock.PropertyMock, return_value="GB"):
+            ids = [s["id"] for s in asyncio.run(st.rpc_home())["sections"]]
+        self.assertEqual(ids, ["ports-needed"])

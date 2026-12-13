@@ -33,12 +33,17 @@ def merged_info(game: dict) -> dict:
     return info
 
 
+# Free artwork for games whose store gave none (metadata.FreeArt): game id → art.
+FREE_ART: dict[str, dict] = {}
+
+
 def merged_art(game: dict) -> dict:
     """Each kind from the best source that has it: the player's pick, then
-    SteamGridDB (made to look right in a library), the store's, IGDB's."""
+    SteamGridDB (made to look right in a library), the store's, IGDB's, and
+    last Steam's public art found by title (no keys needed)."""
     meta = game.get("meta") or {}
     art: dict = {}
-    for layer in (meta.get("art") or {}, game["art"] or {}, meta.get("sgdbArt") or {},
+    for layer in (FREE_ART.get(game["id"]) or {}, meta.get("art") or {}, game["art"] or {}, meta.get("sgdbArt") or {},
                   (game.get("user") or {}).get("art") or {}):
         art.update({k: v for k, v in layer.items() if v})
     return art

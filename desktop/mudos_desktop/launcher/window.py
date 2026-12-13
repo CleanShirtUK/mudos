@@ -193,7 +193,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.avail_platform_dd = Gtk.DropDown.new_from_strings(["All Platforms"])
         self.avail_platform_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_compat_dd = Gtk.DropDown.new_from_strings(
-            ["All Compatibility", "Native / Platinum", "Gold & Better", "Deck Verified", "Playable+"]
+            ["Any compatibility", "Runs great", "Runs well or better", "Hide \u201cWon\u2019t run\u201d"]
         )
         self.avail_compat_dd.connect("notify::selected", lambda *_: self._on_avail_filter_changed(reset_limit=True))
         self.avail_sort_dd = Gtk.DropDown.new_from_strings(["Title", "Recently Added", "Release Year", "Size"])
@@ -438,7 +438,7 @@ class LauncherWindow(Adw.ApplicationWindow):
             self._rebuild_avail_platforms()
         sel_p = self.avail_platform_dd.get_selected()
         self.avail_platform_filter = self._avail_platforms[sel_p] if 0 <= sel_p < len(self._avail_platforms) else ""
-        self.avail_compat_filter = ("", "top", "gold", "deck", "playable")[self.avail_compat_dd.get_selected()]
+        self.avail_compat_filter = ("", "great", "well", "runs")[self.avail_compat_dd.get_selected()]
         self.avail_sort = ("title", "added", "year", "size")[self.avail_sort_dd.get_selected()]
         if reset_limit:
             self.avail_limit = 80
@@ -592,14 +592,13 @@ class LauncherWindow(Adw.ApplicationWindow):
             avail = [g for g in avail if g.get("provider") == self.avail_source_filter]
         if self.avail_platform_filter:
             avail = [g for g in avail if str(g.get("platform") or "") == self.avail_platform_filter]
-        if self.avail_compat_filter == "top":
-            avail = [g for g in avail if (g.get("compat") or {}).get("tier") in ("native", "platinum", "verified_core")]
-        elif self.avail_compat_filter == "gold":
-            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 80]
-        elif self.avail_compat_filter == "deck":
-            avail = [g for g in avail if (g.get("compat") or {}).get("deckStatus") == "verified"]
-        elif self.avail_compat_filter == "playable":
-            avail = [g for g in avail if int((g.get("compat") or {}).get("rank") or 0) >= 60]
+        # The same four plain answers the cards show (compat.plain).
+        if self.avail_compat_filter == "great":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") == "Runs great"]
+        elif self.avail_compat_filter == "well":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") in ("Runs great", "Runs well")]
+        elif self.avail_compat_filter == "runs":
+            avail = [g for g in avail if (g.get("compat") or {}).get("plain") != "Won't run"]
         if q:
             avail = [
                 g for g in avail

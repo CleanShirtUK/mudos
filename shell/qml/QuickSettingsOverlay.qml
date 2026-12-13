@@ -1,9 +1,10 @@
 import QtQuick
 import Mudos
 
-// Quick access system settings directly inside the Guide STEAM_OVERLAY window:
-// Volume, Audio Output, Performance Overlay, Gamepad Mode, Frame Gen, Wi-Fi,
-// Bluetooth, and Streaming — never drops the player back to the main Home UI.
+// Quick settings, from the Guide (in a game) or Guide at Home: a grid of
+// tiles two across — volume, brightness and power limit as sliders, then
+// Wi-Fi, Bluetooth, Streaming, the performance overlay, fan, refresh rate,
+// gamepad mode, frame generation, sound output and battery.
 FocusScope {
     id: root
     property var shell
@@ -15,8 +16,9 @@ FocusScope {
     // "main" | "wifi" | "bluetooth"
     property string view: "main"
     property var audio: ({ available: false, volume: 100, muted: false, sinks: [], defaultSink: "" })
-    property var wifi: ({ available: false, enabled: false, connected: "", signal: 0, ip: "", networks: [] })
-    property var bt: ({ available: false, powered: false, discovering: false, devices: [] })
+    // `available` unknown until the first answer: "Checking…", not "Unavailable".
+    property var wifi: ({ enabled: false, connected: "", signal: 0, ip: "", networks: [] })
+    property var bt: ({ powered: false, discovering: false, devices: [] })
     property var streaming: ({ installed: false, enabled: false })
     property var frameGen: null
     property var handheld: ({ supported: false, battery: { present: false }, brightness: { available: false, percent: 100 }, tdp: { available: false, watts: 15, minW: 3, maxW: 15 }, display: { refreshHz: 60, optionsHz: [40, 45, 50, 60] } })
@@ -120,96 +122,115 @@ FocusScope {
                 closed()
             }
             event.accepted = true
-        } else if (view === "main") {
-            const item = mainItems[mainList.currentIndex]
-            if (item && item.step) {
-                if (event.key === Qt.Key_Left) { item.step(-1); event.accepted = true }
-                else if (event.key === Qt.Key_Right) { item.step(1); event.accepted = true }
-            }
         }
         if (atHome) event.accepted = true
     }
 
-    readonly property var mainItems: [
-        { text: "Volume: " + (audio.muted ? "Muted" : audio.volume + "%"),
-          subtitle: audio.available ? "Left/Right adjusts · A mutes" : "Audio unavailable",
-          step: (d) => root.stepVolume(d * 5),
+    // The main view: a grid of tiles, two across. Sliders (volume,
+    // brightness, power limit) take a whole row: left/right moves them, A
+    // mutes or steps. Other tiles take half: A changes or opens them; X turns
+    // Wi-Fi, Bluetooth and Streaming on or off.
+    // {label, value, kind: "slider"|"tile", span, percent?, on?, step?, action?, toggle?, enabled?}
+    readonly property var tiles: [
+        { label: "Volume", kind: "slider", span: 2, icon: "volume",
+          value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : audio.volume + "%",
+          percent: audio.muted ? 0 : Math.min(100, audio.volume || 0), enabled: audio.available,
+          step: (d) => root.stepVolume(d * 5), hint: audio.muted ? "Unmute" : "Mute",
           action: () => Backend.call("system.setMuted", { muted: !audio.muted }, (r, e) => { if (!e && r) root.audio = r }) },
-        (audio.sinks || []).length > 1
-            ? { text: "Audio output", subtitle: audio.defaultSink || "Default",
-                action: () => root.cycleSink() } : null,
         (handheld.supported && handheld.brightness && handheld.brightness.available)
-            ? { text: "Brightness: " + handheld.brightness.percent + "%",
-                subtitle: "Left/Right adjusts · A steps +15%",
-                step: (d) => root.stepBrightness(d * 10),
+            ? { label: "Brightness", kind: "slider", span: 2, icon: "sun",
+                value: handheld.brightness.percent + "%", percent: handheld.brightness.percent,
+                step: (d) => root.stepBrightness(d * 10), hint: "Brighter",
                 action: () => root.stepBrightness(handheld.brightness.percent >= 95 ? -75 : 15) } : null,
         handheld.supported
-            ? { text: "Power limit: " + ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
-                subtitle: "Left/Right adjusts (" + ((handheld.tdp && handheld.tdp.minW) || 3) + "–" + ((handheld.tdp && handheld.tdp.maxW) || 15) + " W)",
-                step: (d) => root.stepTdp(d),
+            ? { label: "Power limit", kind: "slider", span: 2, icon: "bolt",
+                value: ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
+                percent: (() => { const t = handheld.tdp || {}, lo = t.minW || 3, hi = t.maxW || 15
+                                  return Math.round(100 * (((t.watts || 15) - lo) / Math.max(1, hi - lo))) })(),
+                step: (d) => root.stepTdp(d), hint: "More power",
                 action: () => root.stepTdp(1) } : null,
-        handheld.supported
-            ? { text: "Refresh Rate: " + ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
-                subtitle: "A cycles panel refresh rate",
-                action: () => root.cycleRefresh() } : null,
-        (handheld.battery && handheld.battery.present)
-            ? { text: "Battery: " + handheld.battery.percent + "% (" + handheld.battery.status + ")",
-                subtitle: (handheld.battery.watts > 0 ? handheld.battery.watts.toFixed(1) + " W" : "")
-                          + (handheld.battery.minutesRemaining > 0
-                             ? " · ~" + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
-                             : ""),
-                enabled: false } : null,
-        bc250
-            ? { text: "Fan: " + ((p) => p.charAt(0).toUpperCase() + p.slice(1))((bc250.fan && bc250.fan.preset) || "balanced"),
-                subtitle: (bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + "°C" : "")
-                          + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "")
-                          + " · A cycles Quiet / Balanced / Performance",
-                action: () => root.cycleBc250Fan() } : null,
-        { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
-          subtitle: "Left/Right or A changes detail level live",
-          step: (d) => {
-              const cur = root.shell ? root.shell.perfLiveLevel : 0
-              const nxt = (cur + d + 5) % 5
-              Backend.call("perfoverlay.set", { level: nxt, liveOnly: !!(root.shell && root.shell.runningId) }, (r, e) => {
-                  if (!e && r && root.shell) root.shell.perfOverlay = r
-              })
-          },
-          action: () => { if (root.shell) root.shell.cyclePerfOverlay() } },
-        { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
-          subtitle: "A cycles controller profiles",
-          action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
-        root.frameGen
-            ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
-                subtitle: "A cycles multiplier live",
-                action: () => {
-                    const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier
-                    Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, e) => {
-                        if (e) root.shell.toast(e, "bad"); else root.frameGen = r
-                    })
-                } } : null,
-        { text: "Wi-Fi",
-          subtitle: !wifi.available ? "Unavailable" : !wifi.enabled ? "Off"
-                    : wifi.connected ? wifi.connected + " (" + wifi.signal + "%)" + (wifi.ip ? " · " + wifi.ip : "") : "Not connected",
+        { label: "Wi-Fi", kind: "tile", span: 1, icon: "wifi",
+          on: wifi.available && wifi.enabled && !!wifi.connected,
+          value: wifi.available === undefined ? "Checking…" : !wifi.available ? "Unavailable" : !wifi.enabled ? "Off" : wifi.connected || "Not connected",
+          hint: "Networks",
+          toggle: wifi.available ? () => Backend.call("system.wifiSetEnabled", { enabled: !wifi.enabled }, (r, e) => { if (!e && r) root.wifi = r }) : null,
+          toggleHint: wifi.enabled ? "Turn off" : "Turn on",
           action: () => {
               root.view = "wifi"
               Backend.call("system.wifiStatus", {}, (r, e) => { if (!e && r) root.wifi = r })
               Qt.callLater(() => subList.forceActiveFocus())
           } },
-        { text: "Bluetooth",
-          subtitle: !bt.available ? "Unavailable" : !bt.powered ? "Off"
-                    : (bt.devices || []).filter(d => d.connected).length + " connected · " + (bt.devices || []).filter(d => d.paired).length + " paired",
+        { label: "Bluetooth", kind: "tile", span: 1, icon: "bluetooth",
+          on: bt.available && bt.powered,
+          value: bt.available === undefined ? "Checking…" : !bt.available ? "Unavailable" : !bt.powered ? "Off"
+                 : (bt.devices || []).filter(d => d.connected).length + " connected",
+          hint: "Devices",
+          toggle: bt.available ? () => Backend.call("system.bluetoothSetPowered", { powered: !bt.powered }, (r, e) => { if (!e && r) root.bt = r }) : null,
+          toggleHint: bt.powered ? "Turn off" : "Turn on",
           action: () => {
               root.view = "bluetooth"
               Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r })
               Qt.callLater(() => subList.forceActiveFocus())
           } },
         streaming.installed
-            ? { text: "Streaming (Moonlight): " + (streaming.enabled ? "On" : "Off"),
-                subtitle: "Toggle remote play",
+            ? { label: "Streaming", kind: "tile", span: 1, icon: "stream", on: !!streaming.enabled,
+                value: streaming.enabled ? "On" : "Off", hint: streaming.enabled ? "Turn off" : "Turn on",
                 action: () => Backend.call("streaming.setEnabled", { enabled: !streaming.enabled }, (r, e) => {
                     if (e) root.shell.toast(e, "bad"); else if (r) root.streaming = r
                 }) } : null,
+        { label: "Performance overlay", kind: "tile", span: 1, icon: "sparkle",
+          on: !!(root.shell && root.shell.perfLiveLevel > 0),
+          value: root.shell ? root.shell.perfLevelName() : "Off", hint: "Change",
+          step: (d) => {
+              const cur = root.shell ? root.shell.perfLiveLevel : 0
+              Backend.call("perfoverlay.set", { level: (cur + d + 5) % 5, liveOnly: !!(root.shell && root.shell.runningId) }, (r, e) => {
+                  if (!e && r && root.shell) root.shell.perfOverlay = r
+              })
+          },
+          action: () => { if (root.shell) root.shell.cyclePerfOverlay() } },
+        bc250
+            ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
+                value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))((bc250.fan && bc250.fan.preset) || "balanced")
+                       + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + Math.round(bc250.sensors.cpuTempC) + "°C" : ""),
+                hint: "Change", action: () => root.cycleBc250Fan() } : null,
+        handheld.supported
+            ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
+                value: ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
+                hint: "Change", action: () => root.cycleRefresh() } : null,
+        { label: "Gamepad mode", kind: "tile", span: 1, icon: "gamepad", on: true,
+          value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
+          hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
+        root.frameGen
+            ? { label: "Frame generation", kind: "tile", span: 1, icon: "sparkle", on: true,
+                value: root.frameGen.running.settings.multiplier + "×", hint: "Change",
+                action: () => {
+                    const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier
+                    Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, e) => {
+                        if (e) root.shell.toast(e, "bad"); else root.frameGen = r
+                    })
+                } } : null,
+        (audio.sinks || []).length > 1
+            ? { label: "Sound output", kind: "tile", span: 1, icon: "volume", on: true,
+                value: audio.defaultSink || "Default", hint: "Change", action: () => root.cycleSink() } : null,
+        (handheld.battery && handheld.battery.present)
+            ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
+                value: handheld.battery.percent + "%"
+                       + (handheld.battery.minutesRemaining > 0
+                          ? " · " + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m left"
+                          : handheld.battery.status ? " · " + handheld.battery.status : ""),
+                enabled: false } : null,
     ].filter(x => x)
+    // Where each tile sits: {row, col}, two columns; a slider fills its row.
+    readonly property var cells: {
+        const out = []
+        let row = 0, col = 0
+        for (const t of tiles) {
+            if (t.span === 2) { if (col) { row++; col = 0 } out.push({ row: row, col: 0 }); row++; continue }
+            out.push({ row: row, col: col })
+            if (col) { row++; col = 0 } else col = 1
+        }
+        return out
+    }
 
     readonly property var wifiItems: [
         { text: wifi.enabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
@@ -290,13 +311,136 @@ FocusScope {
             }
         }
 
-        MenuList {
+        Flickable {
             id: mainList
             visible: root.view === "main"
             focus: root.view === "main" && !kb.visible
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
-            rowHeight: 88
-            items: root.mainItems
+            clip: true
+            interactive: false
+            contentHeight: grid.height
+            property int sel: 0
+            readonly property var tile: root.tiles[Math.min(sel, root.tiles.length - 1)] || null
+            readonly property real gap: 16
+            readonly property real cellW: (width - gap) / 2
+            readonly property real cellH: 112
+            onSelChanged: follow()
+            function follow() {
+                const c = root.cells[sel]; if (!c) return
+                const top = c.row * (cellH + gap), bottom = top + cellH
+                if (top < contentY) contentY = top
+                else if (bottom > contentY + height) contentY = bottom - height
+            }
+            // The tile above/below nearest this column; beside, in this row.
+            function move(dRow, dCol) {
+                const c = root.cells[sel]; if (!c) return false
+                if (dCol) {
+                    const i = root.cells.findIndex(o => o.row === c.row && o.col === c.col + dCol)
+                    if (i < 0) return false
+                    sel = i; return true
+                }
+                for (let r = c.row + dRow; r >= 0 && r <= root.cells[root.cells.length - 1].row; r += dRow) {
+                    const inRow = root.cells.map((o, i) => ({ o: o, i: i })).filter(x => x.o.row === r)
+                    if (!inRow.length) continue
+                    sel = (inRow.find(x => x.o.col === c.col) || inRow[0]).i
+                    return true
+                }
+                return false
+            }
+            Keys.onPressed: (event) => {
+                const t = mainList.tile
+                if (!t) return
+                if (event.key === Qt.Key_Up) event.accepted = move(-1, 0) || root.atHome
+                else if (event.key === Qt.Key_Down) event.accepted = move(1, 0) || root.atHome
+                else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                    const d = event.key === Qt.Key_Left ? -1 : 1
+                    if (t.kind === "slider" && t.step && t.enabled !== false) t.step(d)
+                    else if (!move(0, d) && t.step) t.step(d)
+                    event.accepted = true
+                } else if (Buttons.is(event, Buttons.a)) {
+                    if (t.action && t.enabled !== false) t.action()
+                    event.accepted = true
+                } else if (event.key === Buttons.x && t.toggle) {
+                    t.toggle(); event.accepted = true
+                }
+            }
+            Item {
+                id: grid
+                width: mainList.width
+                height: root.cells.length ? (root.cells[root.cells.length - 1].row + 1) * (mainList.cellH + mainList.gap) - mainList.gap : 0
+                Repeater {
+                    model: root.tiles
+                    delegate: Rectangle {
+                        id: tileItem
+                        required property var modelData
+                        required property int index
+                        readonly property var cell: root.cells[index] || ({ row: 0, col: 0 })
+                        readonly property bool current: mainList.activeFocus && mainList.sel === index
+                        readonly property bool slider: modelData.kind === "slider"
+                        x: cell.col * (mainList.cellW + mainList.gap)
+                        y: cell.row * (mainList.cellH + mainList.gap)
+                        width: slider ? mainList.width : mainList.cellW
+                        height: mainList.cellH
+                        radius: Theme.radius
+                        color: modelData.on && !slider ? Theme.fade(Theme.accent, 0.22) : Theme.fade(Theme.surfaceHigh, 0.55)
+                        border.width: current ? Theme.focusWidth : 1
+                        border.color: current ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                        opacity: modelData.enabled === false && !current ? 0.7 : 1
+                        Text {
+                            id: tLabel
+                            anchors { left: parent.left; top: parent.top; leftMargin: 24; topMargin: 18; right: tValue.left; rightMargin: 12 }
+                            text: tileItem.modelData.label
+                            color: Theme.textDim
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            id: tValue
+                            // sliders: the value top-right; tiles: under the label
+                            anchors { right: parent.right; rightMargin: 24; top: parent.top; topMargin: 18 }
+                            visible: tileItem.slider
+                            text: tileItem.slider ? tileItem.modelData.value : ""
+                            color: Theme.text
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                            font.weight: Font.DemiBold
+                        }
+                        Text {
+                            visible: !tileItem.slider
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 18 }
+                            text: tileItem.modelData.value
+                            color: Theme.text
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textBody
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Rectangle {   // the slider's track and fill
+                            visible: tileItem.slider
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 30 }
+                            height: 10
+                            radius: 5
+                            color: Qt.rgba(1, 1, 1, 0.14)
+                            Rectangle {
+                                width: parent.width * Math.max(0, Math.min(100, tileItem.modelData.percent || 0)) / 100
+                                height: parent.height
+                                radius: 5
+                                color: Theme.accent
+                                Behavior on width { NumberAnimation { duration: Theme.fast } }
+                            }
+                        }
+                        TapHandler {
+                            onTapped: {
+                                Ui.touchMode = true
+                                mainList.sel = tileItem.index
+                                mainList.forceActiveFocus()
+                                if (tileItem.modelData.action && tileItem.modelData.enabled !== false) tileItem.modelData.action()
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         MenuList {
@@ -312,7 +456,10 @@ FocusScope {
             id: qHints
             anchors { left: parent.left; bottom: parent.bottom; margins: 44 }
             hints: root.view === "main"
-                ? [{ button: "a", text: "Select" }, { button: "b", text: root.atHome ? "Close" : "Back to Guide" }]
+                ? (mainList.tile && mainList.tile.kind === "slider" ? [{ button: "lr", text: "Adjust" }] : [])
+                  .concat(mainList.tile && mainList.tile.action && mainList.tile.enabled !== false ? [{ button: "a", text: mainList.tile.hint || "Select" }] : [])
+                  .concat(mainList.tile && mainList.tile.toggle ? [{ button: "x", text: mainList.tile.toggleHint }] : [])
+                  .concat([{ button: "b", text: root.atHome ? "Close" : "Back to Guide" }])
                 : [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
         }
     }

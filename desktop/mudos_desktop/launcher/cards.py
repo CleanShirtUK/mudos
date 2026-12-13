@@ -195,8 +195,8 @@ class GameCardWidget(Gtk.Button):
         if not eff_badge and game.get("driveDisconnected"):
             eff_badge, eff_tone = "Unplugged", "warn"
         elif not eff_badge and compat.get("label"):
-            eff_badge = "Deck ✓" if compat.get("deckStatus") == "verified" else str(compat["label"])
-            eff_tone = str(compat.get("tone") or "accent")
+            eff_badge = str(compat.get("plain") or compat["label"])   # exact rating: on the detail page
+            eff_tone = str(compat.get("plainTone") or compat.get("tone") or "accent")
         if eff_badge:
             lbl = Gtk.Label(label=eff_badge, halign=Gtk.Align.START, valign=Gtk.Align.START,
                             margin_top=8, margin_start=8)

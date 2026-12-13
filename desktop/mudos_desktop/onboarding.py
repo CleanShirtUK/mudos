@@ -162,7 +162,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             steps.append(("install", "Install Required Services"))
         if self._selected & {"steam", "epic", "gog"}:
             steps.append(("stores", "PC Game Stores"))
-        steps.append(("metadata", "Artwork & Game Info"))
+        steps.append(("metadata", "Artwork & Game Info (optional)"))
         if "emulation" in self._selected:
             steps.append(("retro", "Emulation & Achievements"))
         if self._selected & {"lsfg", "mangohud", "homesaves"}:
@@ -592,8 +592,9 @@ class OnboardingWindow(Adw.ApplicationWindow):
 
         sgdb_guide = KEY_GUIDES["sgdb"]
         sgdb_grp = Adw.PreferencesGroup(
-            title="SteamGridDB — Box Art, Heroes &amp; Logos",
-            description="Free API key that gives every game across Steam, Epic, GOG, Ports, and Emulators crisp 2:3 cover art. "
+            title="SteamGridDB — Box Art, Heroes &amp; Logos (Optional)",
+            description="Recommended for enhanced artwork &amp; richer descriptions, but not required — skip anytime. Games already get artwork from their stores without it. "
+                        "A free key adds crisp 2:3 cover art across Steam, Epic, GOG, Ports and Emulators. "
                         "Keys entered here can also be exported onto a Mudos OS USB stick later.",
         )
         sgdb_help = Adw.ActionRow(title="1. Generate your free SteamGridDB key", subtitle=_esc(sgdb_guide.steps))
@@ -607,7 +608,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
 
         igdb_guide = KEY_GUIDES["igdb"]
         igdb_grp = Adw.PreferencesGroup(
-            title="IGDB (via Twitch) — Descriptions, Genres &amp; Metadata",
+            title="IGDB (via Twitch) — Descriptions, Genres &amp; Metadata (Optional)",
             description="Free Twitch Developer app credentials used to fetch game synopses, release years, genres, and series.",
         )
         igdb_help = Adw.ActionRow(title="2. Register a free Twitch Developer app", subtitle=_esc(igdb_guide.steps))
@@ -783,7 +784,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         for key, label in (
             ("steam", "Desktop Steam"),
             ("stores", "Epic Games &amp; GOG"),
-            ("metadata", "Artwork &amp; Metadata (SteamGridDB / IGDB)"),
+            ("metadata", "Artwork &amp; Game Info (optional keys)"),
             ("retro", "RomM &amp; RetroAchievements"),
             ("extras", "LSFG-VK &amp; MangoHud"),
             ("homesaves", "Home Server Save Backups"),

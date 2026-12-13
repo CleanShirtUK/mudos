@@ -444,18 +444,28 @@ class PortsProvider(Provider):
                 (sent if self._how(entry) == "send" else waiting).append(card)
         sections = []
         if ready:
-            sections.append({"id": "ports-ready", "title": "Ready to Play",
-                             "subtitle": "Native versions of games you own: one press installs everything they need",
+            # Available's shelf (one press installs them), not the Store's.
+            sections.append({"id": "ports-ready", "title": "Native versions of games you own",
+                             "subtitle": "One press installs the native version, and the game too if it is not installed yet",
                              "items": ready})
         if waiting:
-            sections.append({"id": "ports-needed", "title": "Native Ports",
-                             "subtitle": "Native versions that need your copy of the game: send it from your phone, or add it to RomM",
+            sections.append({"id": "ports-needed", "title": "Native versions: bring your game",
+                             "subtitle": "They need your copy of the game first: send it from your phone, or add it to RomM",
                              "items": waiting})
         if sent:
-            sections.append({"id": "ports-sent", "title": "Console Recomps",
-                             "subtitle": "Console classics rebuilt to run natively: send your game's files from your phone or a computer",
+            sections.append({"id": "ports-sent", "title": "Console classics, rebuilt",
+                             "subtitle": "Rebuilt to run natively: send your game's files from your phone or a computer first",
                              "items": sent})
         return sections
+
+    async def rpc_ready(self) -> list[dict]:
+        """Available's shelf: native versions the player can install with one
+        press (the game they play is owned and at hand), not installed yet,
+        and not known to fail on this processor."""
+        entries = {e["slug"]: e for e in await self.catalogue_entries()}
+        ready = next((s for s in await self.sections() if s["id"] == "ports-ready"), None)
+        return [c for c in (ready or {}).get("items", [])
+                if not c["port"]["installed"] and not self.cannot_run(entries.get(c["port"]["slug"]) or {"slug": ""})]
 
     async def search(self, query: str) -> list[dict]:
         words = query.casefold().split()

@@ -109,15 +109,13 @@ Item {
             Rectangle {
                 width: 8; height: 8; radius: 4
                 anchors.verticalCenter: parent.verticalCenter
-                color: !card.compatInfo ? Theme.accent
-                     : card.compatInfo.tone === "good" ? Theme.good
-                     : card.compatInfo.tone === "warn" ? Theme.warn
-                     : card.compatInfo.tone === "bad" ? Theme.bad
-                     : Theme.accent
+                readonly property string tone: !card.compatInfo ? "" : (card.compatInfo.plainTone || card.compatInfo.tone)
+                color: tone === "good" ? Theme.good : tone === "warn" ? Theme.warn : tone === "bad" ? Theme.bad : Theme.accent
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: card.compatInfo ? (card.compatInfo.deckStatus === "verified" ? "Deck ✓" : card.compatInfo.label) : ""
+                // The plain answer (Runs great…); the exact rating is on the game's page.
+                text: card.compatInfo ? (card.compatInfo.plain || card.compatInfo.label) : ""
                 color: "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 5

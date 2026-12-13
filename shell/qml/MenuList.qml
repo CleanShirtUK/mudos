@@ -2,7 +2,8 @@ import QtQuick
 import Mudos
 
 // A vertical list of actions navigated with the d-pad; A runs the selected one.
-// items: [{text, detail?, enabled?, danger?, action: function}]
+// items: [{text, detail?, enabled?, danger?, action: function}], and
+// headings ({heading: "Console"}) the selection steps over.
 ListView {
     id: list
     property var items: []
@@ -13,18 +14,46 @@ ListView {
         const keep = currentIndex
         model = items
         currentIndex = Math.max(0, Math.min(keep, items.length - 1))
+        skipHeading(1)
     }
-    Component.onCompleted: model = items
+    Component.onCompleted: { model = items; skipHeading(1) }
+    // Never rest on a heading: go on the way the selection was moving (or
+    // back, at either end).
+    property int lastIndex: 0
+    function isHeading(i) { return !!(items[i] && items[i].heading) }
+    function skipHeading(dir) {
+        if (!isHeading(currentIndex)) return
+        let i = currentIndex
+        while (isHeading(i) && i + dir >= 0 && i + dir < items.length) i += dir
+        if (isHeading(i)) { i = currentIndex; while (isHeading(i) && i - dir >= 0 && i - dir < items.length) i -= dir }
+        if (!isHeading(i)) currentIndex = i
+    }
+    onCurrentIndexChanged: {
+        if (isHeading(currentIndex)) skipHeading(currentIndex >= lastIndex ? 1 : -1)
+        lastIndex = currentIndex
+    }
+    // Up/down step over headings; at either end the key goes on to the
+    // layout (to its tab bar, say), as a plain list's would.
+    function step(dir) {
+        for (let i = currentIndex + dir; i >= 0 && i < items.length; i += dir)
+            if (!isHeading(i)) return i
+        return -1
+    }
     implicitHeight: contentHeight
     interactive: true
     boundsBehavior: Flickable.StopAtBounds
     spacing: 6
     currentIndex: 0
-    keyNavigationEnabled: true
+    keyNavigationEnabled: false      // step() does it, over headings
     highlightMoveDuration: Theme.fast
     clip: true
 
     Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+            const i = step(event.key === Qt.Key_Up ? -1 : 1)
+            if (i >= 0) { currentIndex = i; event.accepted = true }
+            return
+        }
         if (Buttons.is(event, Buttons.a)) {
             const item = items[currentIndex]
             if (item && item.enabled !== false && item.action) {
@@ -39,11 +68,23 @@ ListView {
         required property var modelData
         required property int index
         readonly property bool current: ListView.isCurrentItem && list.activeFocus
+        readonly property bool heading: !!modelData.heading
         width: list.width
-        height: list.rowHeight
+        height: heading ? 56 : list.rowHeight
         radius: Theme.radius
         color: "transparent"
         opacity: modelData.enabled === false ? 0.45 : 1
+        Text {
+            visible: row.heading
+            anchors { left: parent.left; leftMargin: 28; bottom: parent.bottom; bottomMargin: 8 }
+            text: row.modelData.heading || ""
+            color: Theme.accent
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
+            font.capitalization: Font.AllUppercase
+            font.letterSpacing: 1.5
+        }
         Gel {
             anchors.fill: parent
             radius: Theme.radius
@@ -52,6 +93,7 @@ ListView {
         }
 
         Column {
+            visible: !row.heading
             anchors { left: parent.left; leftMargin: 28; right: detailText.left; rightMargin: 20
                       verticalCenter: parent.verticalCenter }
             Text {
@@ -78,6 +120,7 @@ ListView {
         Text {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            visible: !row.heading
             text: row.modelData.detail || ""
             color: row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
@@ -85,6 +128,7 @@ ListView {
         }
         TapHandler {
             onTapped: {
+                if (row.heading) return
                 Ui.touchMode = true
                 list.currentIndex = row.index
                 list.forceActiveFocus()

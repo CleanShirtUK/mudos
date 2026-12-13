@@ -100,8 +100,20 @@ FocusScope {
         bottomMargin: view.bottomFade + 20
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
+        // below the intro line, so it stays in view on the first shelf
+        preferredHighlightBegin: headerItem ? headerItem.height : 0
         preferredHighlightEnd: Math.max(0, height - 420)
+        // What this space is, next to Library (installed) and Available (one press).
+        header: Text {
+            x: view.sideMargin
+            width: shelves.width - 2 * view.sideMargin
+            height: implicitHeight + 20
+            text: "Find new games: buy them from your phone, or bring your own game files for a native version."
+            elide: Text.ElideRight
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1400
 
