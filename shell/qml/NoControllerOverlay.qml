@@ -52,9 +52,16 @@ FocusScope {
                 root.statusText = "Found " + params.name + "…"
             else if (method === "bluetooth.pairing" && params && params.name)
                 root.statusText = "Pairing with " + params.name + "…"
-            else if (method === "bluetooth.paired" && params && params.name)
-                root.statusText = params.name + " connected!"
+            else if (method === "bluetooth.paired" && params && params.name) {
+                root.statusText = params.name + " paired — waiting for controller input…"
+                pairedResetTimer.restart()
+            }
         }
+    }
+    Timer {
+        id: pairedResetTimer
+        interval: 6000
+        onTriggered: if (root.visible) root.statusText = "Searching for Bluetooth controllers…"
     }
 
     // Keyboard escape hatch for testing / keyboard-only users

@@ -16,7 +16,8 @@ lm_sensors
 stress-ng
 umr
 ananicy-cpp
-bc250-cu-live-manager
-cyan-skillfish-governor-smu
-bc250-fancurve
-bc250memcfg
+cachyos-ananicy-rules
+steam-devices
+# Note: bc250-cu-live-manager, bc250-fancurve, bc250-smu-oc, cyan-skillfish-governor-smu,
+# and memtest_vulkan are not in standard Arch/CachyOS repos; keep out of pacstrap until
+# packaged into a Mudos/BC-250 repo so mkarchiso never aborts.

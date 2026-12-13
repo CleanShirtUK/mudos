@@ -128,6 +128,8 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
                                    "gamepad.profiles", "gamepad.game",
                                    "metadata.status", "metadata.artOptions",
                                    "companion.status", "companion.controllerPairLink", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
+                                   "storage.list", "runners.list", "runners.available", "runners.game",
+                                   "compat.forGame", "tuning.forGame", "bc250.status", "handheld.status", "kyty.status",
                                    "social.overview", "social.watch", "social.open", "social.close", "social.history",
                                    "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status", "saves.homeStatus"};
     if (readOnly && !looks.contains(method)) {

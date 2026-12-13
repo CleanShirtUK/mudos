@@ -80,14 +80,18 @@ def count_cus_from_wgp_mask(mask_str: str) -> int:
 
 
 def read_sensors(hwmon_root: Path = HWMON_ROOT) -> dict[str, Any]:
-    """Read BC-250 live thermal, VRM power, and nct6686 fan sensors from sysfs."""
+    """Read BC-250 live thermal, VRM power, GPU, and nct6686 fan sensors from sysfs."""
     out: dict[str, Any] = {
         "cpuTempC": None,
+        "gpuTempC": None,
+        "gpuFreqMhz": None,
         "vrmTempC": None,
         "cpuPowerW": None,
         "gpuPowerW": None,
         "fanRpm": None,
         "fanPwmPct": None,
+        "vramUsedMb": None,
+        "gttUsedMb": None,
     }
     if not hwmon_root.is_dir():
         return out
@@ -100,6 +104,13 @@ def read_sensors(hwmon_root: Path = HWMON_ROOT) -> dict[str, Any]:
             val = _read_int(hw / "temp1_input")
             if val is not None:
                 out["cpuTempC"] = round(val / 1000.0, 1)
+        elif name == "amdgpu":
+            gt = _read_int(hw / "temp1_input")
+            if gt is not None and gt > 0:
+                out["gpuTempC"] = round(gt / 1000.0, 1)
+            gf = _read_int(hw / "freq1_input")
+            if gf is not None and gf > 0:
+                out["gpuFreqMhz"] = round(gf / 1_000_000)
         elif name == "bc250_vrm":
             vrm_t = _read_int(hw / "temp1_input")
             if vrm_t is not None:
@@ -121,6 +132,15 @@ def read_sensors(hwmon_root: Path = HWMON_ROOT) -> dict[str, Any]:
                 pwm = _read_int(hw / "pwm1")
             if pwm is not None:
                 out["fanPwmPct"] = round(max(0, min(255, pwm)) * 100 / 255)
+    for card in sorted(Path("/sys/class/drm").glob("card[0-9]/device")):
+        vram = _read_int(card / "mem_info_vram_used")
+        gtt = _read_int(card / "mem_info_gtt_used")
+        if vram is not None or gtt is not None:
+            if vram is not None:
+                out["vramUsedMb"] = round(vram / (1024 * 1024))
+            if gtt is not None:
+                out["gttUsedMb"] = round(gtt / (1024 * 1024))
+            break
     return out
 
 
@@ -147,20 +167,66 @@ def parse_kv_file(path: Path) -> dict[str, str]:
     return out
 
 
+def parse_smu_conf(path: Path = SMU_CONF) -> dict[str, int]:
+    """Read BC-250 SMU overclock config (INI ``[overclock]`` or legacy KV)."""
+    out = {"freqMhz": 3000, "scale": -10, "maxTemp": 80}
+    if not path.is_file():
+        return out
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    if "[overclock]" in txt:
+        import configparser
+        cp = configparser.ConfigParser()
+        try:
+            cp.read_string(txt)
+            if cp.has_section("overclock"):
+                out["freqMhz"] = cp.getint("overclock", "frequency", fallback=out["freqMhz"])
+                out["scale"] = cp.getint("overclock", "scale", fallback=out["scale"])
+                out["maxTemp"] = cp.getint("overclock", "max_temperature", fallback=out["maxTemp"])
+                return out
+        except (configparser.Error, ValueError):
+            pass
+    kv = parse_kv_file(path)
+    if kv.get("FREQ_MHZ"):
+        out["freqMhz"] = int(kv["FREQ_MHZ"])
+    if kv.get("SCALE"):
+        out["scale"] = int(kv["SCALE"])
+    if kv.get("MAX_TEMP"):
+        out["maxTemp"] = int(kv["MAX_TEMP"])
+    return out
+
+
 def parse_gpu_governor(path: Path = GPU_GOV_CONF) -> dict[str, Any]:
     out = {"minMhz": 500, "maxMhz": 1600, "throttleC": 80}
     if not path.is_file():
         return out
     try:
         txt = path.read_text(encoding="utf-8", errors="replace")
-        if m := re.search(r"min_frequency\s*=\s*(\d+)", txt):
-            out["minMhz"] = int(m.group(1))
-        if m := re.search(r"max_frequency\s*=\s*(\d+)", txt):
-            out["maxMhz"] = int(m.group(1))
-        if m := re.search(r"throttle_temp\s*=\s*(\d+)", txt):
-            out["throttleC"] = int(m.group(1))
     except OSError:
+        return out
+    try:
+        import tomllib
+        data = tomllib.loads(txt)
+        fr = data.get("frequency-range") or {}
+        if "min" in fr:
+            out["minMhz"] = int(fr["min"])
+        if "max" in fr:
+            out["maxMhz"] = int(fr["max"])
+        tp = data.get("temperature") or {}
+        if "throttling" in tp:
+            out["throttleC"] = int(tp["throttling"])
+        if fr or tp:
+            return out
+    except Exception:  # noqa: BLE001
         pass
+    if m := re.search(r"min_frequency\s*=\s*(\d+)", txt):
+        out["minMhz"] = int(m.group(1))
+    if m := re.search(r"max_frequency\s*=\s*(\d+)", txt):
+        out["maxMhz"] = int(m.group(1))
+    if m := re.search(r"throttle_temp\s*=\s*(\d+)", txt):
+        out["throttleC"] = int(m.group(1))
     return out
 
 
@@ -208,11 +274,13 @@ class Bc250Hardware:
         return bool(shutil.which("systemctl"))
 
     async def _run_helper(self, action: str) -> None:
-        unit = f"mudos-helper@{action}.service"
         try:
-            await procutil.run(["systemctl", "start", unit], timeout=45)
+            await procutil.run_helper(action, timeout=45)
         except procutil.CommandError as err:
             raise RpcError(f"BC-250 hardware action '{action}' failed: {err}") from err
+
+    def current_fan_preset(self) -> str:
+        return (parse_kv_file(FAN_CONF).get("PRESET") or "balanced").lower()
 
     def _arm_trial(self, kind: str, rollback: dict[str, Any]) -> None:
         self._state_dir.mkdir(parents=True, exist_ok=True)
@@ -235,7 +303,7 @@ class Bc250Hardware:
     def rpc_status(self) -> dict[str, Any]:
         cu_kv = parse_kv_file(CU_CONF)
         wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x0f,0x0f,0x0f,0x0f")
-        smu_kv = parse_kv_file(SMU_CONF)
+        smu = parse_smu_conf(SMU_CONF)
         fan_kv = parse_kv_file(FAN_CONF)
         gpu = parse_gpu_governor()
         sensors = read_sensors()
@@ -248,11 +316,7 @@ class Bc250Hardware:
                 "activeCus": count_cus_from_wgp_mask(wgp_mask),
                 "maxCus": 40,
             },
-            "cpu": {
-                "freqMhz": int(smu_kv.get("FREQ_MHZ") or 3000),
-                "scale": int(smu_kv.get("SCALE") or -10),
-                "maxTemp": int(smu_kv.get("MAX_TEMP") or 80),
-            },
+            "cpu": smu,
             "gpu": gpu,
             "fan": {
                 "preset": (fan_kv.get("PRESET") or "balanced").lower(),
@@ -385,6 +449,8 @@ class Bc250Hardware:
             log.exception("bc250 CU unlock wizard failed")
             self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
             self._push()
+        finally:
+            self._clear_trial()
 
     # ---- Automated CPU/GPU Overclock & Stress Test -------------------------
     async def rpc_auto_oc_test(self, duration_sec: int = 20) -> dict[str, Any]:
@@ -452,6 +518,8 @@ class Bc250Hardware:
             log.exception("bc250 auto OC wizard failed")
             self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
             self._push()
+        finally:
+            self._clear_trial()
 
     async def _dmesg_gpu_errors(self) -> int:
         if not shutil.which("dmesg"):
@@ -467,10 +535,17 @@ class Bc250Hardware:
 
     async def _stress_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
         before_errs = await self._dmesg_gpu_errors()
-        vk_bin = shutil.which("vkcube") or shutil.which("vulkaninfo")
+        # Prefer headless Vulkan compute load (memtest_vulkan); vkcube fails in headless daemon env.
+        gpu_bin = shutil.which("memtest_vulkan") or shutil.which("vkmark") or shutil.which("vkcube")
         proc = None
-        if vk_bin:
-            args = [vk_bin, "--c", "5000"] if Path(vk_bin).name == "vkcube" else [vk_bin, "--summary"]
+        if gpu_bin:
+            name = Path(gpu_bin).name
+            if name == "memtest_vulkan":
+                args = [gpu_bin]
+            elif name == "vkmark":
+                args = [gpu_bin, "--winsys", "kms"]
+            else:
+                args = [gpu_bin, "--c", "5000"]
             proc = await asyncio.create_subprocess_exec(
                 *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )

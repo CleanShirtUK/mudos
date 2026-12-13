@@ -86,6 +86,17 @@ def percent(line: str) -> float | None:
     return value / 100 if 0 <= value <= 100 else None
 
 
+async def run_helper(action: str, timeout: float = 60.0) -> str:
+    """Start the allow-listed root helper unit with systemd-escaped instance name.
+
+    ``mudos-helper@.service`` passes ``%I`` (unescaped) to ``/usr/lib/mudos/mudos-helper``,
+    so raw dashes (``-``) would become ``/`` and commas (``,``) would be rejected as
+    invalid unit names unless escaped first with ``systemd-escape``.
+    """
+    unit = (await run(["systemd-escape", "--template=mudos-helper@.service", "--", action], timeout=5)).strip()
+    return await run(["systemctl", "start", "--wait", unit], timeout=timeout)
+
+
 def _env(extra: dict | None) -> dict | None:
     if not extra:
         return None

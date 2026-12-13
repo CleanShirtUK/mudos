@@ -121,6 +121,9 @@ class XodusProvider(Provider):
 
     # ---- sign in -----------------------------------------------------------
     async def sign_in_start(self) -> SignIn:
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
         auth = self._auth()
         return SignIn(
             method="form",

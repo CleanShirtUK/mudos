@@ -118,7 +118,7 @@ class KytyPs5Provider(Provider):
         modprobe_ok = False
         if MODPROBE_CONF.is_file():
             txt = MODPROBE_CONF.read_text(errors="replace")
-            modprobe_ok = "sched_policy=2" in txt and "cwsr_enable=0" in txt
+            modprobe_ok = "sched_policy=2" in txt and "cwsr_enable=0" in txt and "vm_update_mode=0" in txt
         version = ""
         if self.version_file.is_file():
             try:
@@ -138,15 +138,29 @@ class KytyPs5Provider(Provider):
             "gttOk": gtt_gb >= 14 or gtt_gb == 0,
             "modprobeOk": modprobe_ok,
             "gamesDir": str(self.ctx.paths.games / "PS5"),
-            "gamesCount": len(self._scan_titles()),
+            "gamesCount": self._count_titles(),
             "warnings": warnings,
         }
 
+    def _count_titles(self) -> int:
+        """Fast directory count without recursive size walk (safe for event-loop RPCs)."""
+        count = 0
+        for root in self.ps5_roots():
+            if not root.is_dir():
+                continue
+            try:
+                for folder in root.iterdir():
+                    if folder.is_dir() and _is_ps5_game_dir(folder):
+                        count += 1
+            except OSError:
+                continue
+        return count
+
     # ---- catalogue ---------------------------------------------------------
-    def _scan_titles(self) -> list[dict[str, Any]]:
+    def _scan_titles(self, roots: list[Path] | None = None) -> list[dict[str, Any]]:
         entries: list[dict[str, Any]] = []
         seen_keys: set[str] = set()
-        for root in self.ps5_roots():
+        for root in (roots if roots is not None else self.ps5_roots()):
             if not root.is_dir():
                 continue
             try:
@@ -187,7 +201,8 @@ class KytyPs5Provider(Provider):
     async def catalogue(self) -> list[dict]:
         if self.ctx.profile != "bc250":
             return []
-        return await asyncio.to_thread(self._scan_titles)
+        roots = self.ps5_roots()  # resolve storage/db paths on the event-loop thread
+        return await asyncio.to_thread(self._scan_titles, roots)
 
     async def uninstall(self, game: dict) -> None:
         path = Path(game.get("install_path") or "")
@@ -218,8 +233,20 @@ class KytyPs5Provider(Provider):
             "PULSE_LATENCY_MSEC": "60",
             "APPIMAGE_EXTRACT_AND_RUN": "1",
         }
+        # Prefer extracted kyty_emulator / kytyps5-run.sh --keep-steam so games
+        # launch directly instead of opening the mouse-only Qt kyty_launcher GUI.
+        extracted = self.ctx.paths.home / ".local/share/KytyPS5-Native/appimage"
+        run_sh = extracted / "kytyps5-run.sh"
+        emu_bin = extracted / "kyty_emulator"
+        if emu_bin.is_file() and os.access(emu_bin, os.X_OK):
+            argv = [str(emu_bin), "--game", str(game_dir)]
+        elif run_sh.is_file() and os.access(run_sh, os.X_OK):
+            argv = [str(run_sh), str(game_dir), "--keep-steam"]
+        else:
+            argv = [self.exe, "--game", str(game_dir)]
+
         return LaunchSpec(
-            argv=[self.exe, "--game", str(game_dir)],
+            argv=argv,
             env=env,
             cwd=str(game_dir),
         )
@@ -229,12 +256,12 @@ class KytyPs5Provider(Provider):
         if bc250 is None:
             return
         try:
-            cur = bc250._read_fan_preset()
+            cur = bc250.current_fan_preset()
             if cur != "performance":
                 self._prior_fan_preset = cur
                 await bc250.rpc_set_fan_preset("performance")
         except Exception as err:  # noqa: BLE001
-            log.debug("could not boost BC-250 fan for PS5 launch: %s", err)
+            log.warning("could not boost BC-250 fan for PS5 launch: %s", err)
 
     async def restore_after_exit(self) -> None:
         bc250 = getattr(self.ctx, "bc250", None)
@@ -244,7 +271,7 @@ class KytyPs5Provider(Provider):
             try:
                 await bc250.rpc_set_fan_preset(prior)
             except Exception as err:  # noqa: BLE001
-                log.debug("could not restore BC-250 fan preset %s: %s", prior, err)
+                log.warning("could not restore BC-250 fan preset %s: %s", prior, err)
 
     # ---- RPC surface (registered as `kyty.*` on bc250) ---------------------
     def rpc_status(self) -> dict[str, Any]:
@@ -281,9 +308,10 @@ class KytyPs5Provider(Provider):
             job.update(stage=f"Downloading KytyPS5-Native ({rel['tag']})", progress=0.0, total=total, force=True)
             try:
                 await asyncio.to_thread(_download, rel["url"], tmp, job)
-                if rel["shaUrl"]:
-                    job.update(stage="Verifying SHA-256", progress=-1, force=True)
-                    await asyncio.to_thread(_verify_sha256, tmp, rel["shaUrl"])
+                if not rel["shaUrl"]:
+                    raise RpcError("Release is missing a .sha256 checksum asset; refusing unverified install.")
+                job.update(stage="Verifying SHA-256", progress=-1, force=True)
+                await asyncio.to_thread(_verify_sha256, tmp, rel["shaUrl"])
                 tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
                 tmp.replace(self.appimage_path)
                 self.version_file.write_text(json.dumps({"tag": rel["tag"]}, indent=2) + "\n")
@@ -297,10 +325,11 @@ class KytyPs5Provider(Provider):
     async def rpc_apply_fixes(self) -> dict[str, Any]:
         """Apply recommended BC-250 amdgpu & 14 GiB GTT fixes via allow-listed mudos-helper."""
         try:
-            await procutil.run(["systemctl", "start", "--wait", "mudos-helper@bc250_kyty_setup.service"], timeout=60)
+            await procutil.run_helper("bc250_kyty_setup", timeout=60)
         except procutil.CommandError as err:
             raise RpcError(f"Could not apply BC-250 PS5 kernel fixes: {err.output.strip() or err}") from err
         out = self.preflight()
+        out["rebootRequired"] = True
         self.ctx.rpc.notify("kyty.changed", out)
         return out
 
@@ -391,8 +420,8 @@ def _verify_sha256(path: Path, sha_url: str) -> None:
     with urllib.request.urlopen(req, timeout=20) as resp:
         text = resp.read().decode(errors="replace").strip()
     expected = text.split()[0].lower() if text else ""
-    if len(expected) != 64:
-        return
+    if len(expected) != 64 or not all(c in "0123456789abcdef" for c in expected):
+        raise RpcError("Malformed SHA-256 checksum for KytyPS5-Native AppImage")
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(1 << 20):

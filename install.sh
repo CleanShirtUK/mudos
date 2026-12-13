@@ -61,7 +61,9 @@ DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine qt6-shadertools s
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
        libretro-ppsspp libretro-flycast libretro-beetle-pce-fast libretro-dolphin
-       libretro-kronos libretro-mame)   # fbneo (arcade fallback) is not in Arch proper
+       libretro-kronos libretro-mame)
+# Prefer FBNeo for Arcade when available (e.g. CachyOS repo provides libretro-fbneo-git).
+pacman -Si libretro-fbneo-git >/dev/null 2>&1 && DEPS+=(libretro-fbneo-git)
 # Steam games that need Valve's client: Aurelia (AUR, built separately)
 # starts the native Steam client hidden for them (multilib).
 DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
@@ -114,10 +116,13 @@ fetch_tool() {  # name url sha256
 }
 if [[ $TOOLS == 1 ]]; then
 # Aurelia: lightweight CLI/daemon Steam runtime for console mode (no Big Picture).
-fetch_tool aurelia \
-    https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64 \
-    86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9
-ln -sf "$TOOLS_DIR/aurelia" "$PREFIX/bin/aurelia"
+# Don't overwrite a pacman-owned /usr/bin/aurelia package.
+if ! pacman -Qo "$PREFIX/bin/aurelia" >/dev/null 2>&1; then
+    fetch_tool aurelia \
+        https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64 \
+        86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9
+    ln -sf "$TOOLS_DIR/aurelia" "$PREFIX/bin/aurelia"
+fi
 fetch_tool legendary \
     https://github.com/derrod/legendary/releases/download/0.21.1/legendary_linux_x64 \
     dbed33bbe96031e65858233e4badf0a1d401bb6cb0cc995d1237cf3a0c826a45

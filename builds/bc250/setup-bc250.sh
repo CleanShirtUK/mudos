@@ -17,10 +17,12 @@ fi
 if [[ ! -f /etc/bc250-smu-oc.conf ]]; then
     cat > /etc/bc250-smu-oc.conf <<'EOF'
 # Managed by Mudos BC-250 Hardware Tuning
-FREQ_MHZ=3000
-SCALE=-10
-MAX_TEMP=80
+[overclock]
+frequency = 3000
+scale = -10
+max_temperature = 80
 EOF
+    chmod 0644 /etc/bc250-smu-oc.conf
 fi
 
 if [[ ! -f /etc/bc250-fancurve.conf ]]; then
@@ -34,9 +36,21 @@ EOF
 fi
 
 # 2. Ensure BC-250 kernel cmdline flags in /etc/default/limine when present
-if [[ -f /etc/default/limine ]] && ! grep -q 'amdgpu.bc250_cc_write_mode' /etc/default/limine; then
-    log "appending BC-250 amdgpu/ttm/zswap parameters to /etc/default/limine"
-    sed -i -E 's|^(KERNEL_CMDLINE\[default\]="[^"]*)"|\1 systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4 ttm.pages_limit=3670016 amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"|' /etc/default/limine
+if [[ -f /etc/default/limine ]]; then
+    limine_changed=0
+    if ! grep -q 'ttm\.pages_limit=' /etc/default/limine; then
+        log "appending zswap/ttm parameters to /etc/default/limine"
+        sed -i -E 's|^(KERNEL_CMDLINE\[default\]="[^"]*)"|\1 systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4 ttm.pages_limit=3670016"|' /etc/default/limine
+        limine_changed=1
+    fi
+    if ! grep -q 'amdgpu\.bc250_cc_write_mode' /etc/default/limine; then
+        log "adding BC-250 per-kernel amdgpu parameters to /etc/default/limine"
+        printf '\nKERNEL_CMDLINE[linux-cachyos-bc250]+=" amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"\n' >> /etc/default/limine
+        limine_changed=1
+    fi
+    if (( limine_changed == 1 )) && command -v limine-update >/dev/null 2>&1; then
+        limine-update || true
+    fi
 fi
 
 # 3. Disable suspend/hibernate (unsupported on BC-250 Cyan Skillfish platform)

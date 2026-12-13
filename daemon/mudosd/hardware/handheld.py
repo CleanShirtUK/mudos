@@ -166,9 +166,8 @@ class HandheldHardware:
         self.ctx = ctx
 
     async def _run_helper(self, action: str) -> None:
-        unit = f"mudos-helper@{action}.service"
         try:
-            await procutil.run(["systemctl", "start", unit], timeout=20)
+            await procutil.run_helper(action, timeout=20)
         except procutil.CommandError as err:
             raise RpcError(f"Handheld hardware action '{action}' failed: {err}") from err
 

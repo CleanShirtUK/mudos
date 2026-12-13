@@ -518,10 +518,9 @@ class StorageManager:
             if helper.is_file():
                 await procutil.run([str(helper), action], timeout=300)
                 return
-        # Console mode uses allow-listed polkit unit mudos-helper@<action>.service
-        unit = f"mudos-helper@{action}.service"
+        # Console mode uses allow-listed polkit unit mudos-helper@<escaped>.service
         try:
-            await procutil.run(["systemctl", "start", "--wait", unit], timeout=300)
+            await procutil.run_helper(action, timeout=300)
         except procutil.CommandError as err:
             raise RpcError(f"Storage action failed: {err.output.strip() or err}") from err
 

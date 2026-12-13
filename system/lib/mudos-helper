@@ -83,7 +83,8 @@ bc250-smu-apply:*)
     IFS=: read -r freq scale temp <<< "$spec"
     [[ "$freq" =~ ^[0-9]+$ && "$scale" =~ ^-?[0-9]+$ && "$temp" =~ ^[0-9]+$ ]] || { echo "invalid SMU params" >&2; exit 2; }
     (( freq >= 2000 && freq <= 3800 && scale >= -35 && scale <= 0 && temp >= 65 && temp <= 90 )) || { echo "SMU params out of range" >&2; exit 2; }
-    printf '# Managed by Mudos BC-250 Hardware Tuning\nFREQ_MHZ=%s\nSCALE=%s\nMAX_TEMP=%s\n' "$freq" "$scale" "$temp" > /etc/bc250-smu-oc.conf
+    printf '# Managed by Mudos BC-250 Hardware Tuning\n[overclock]\nfrequency = %s\nscale = %s\nmax_temperature = %s\n' "$freq" "$scale" "$temp" > /etc/bc250-smu-oc.conf
+    chmod 0644 /etc/bc250-smu-oc.conf
     systemctl restart bc250-smu-oc.service 2>/dev/null || true
     ;;
 bc250-gpu-apply:*)
@@ -93,7 +94,11 @@ bc250-gpu-apply:*)
     (( lo >= 300 && lo <= 1200 && hi >= 1000 && hi <= 2200 && lo < hi && tc >= 70 && tc <= 90 )) || { echo "GPU params out of range" >&2; exit 2; }
     conf=/etc/cyan-skillfish-governor-smu/config.toml
     if [[ -f "$conf" ]]; then
-        sed -i -E "s|^min_frequency[[:space:]]*=.*|min_frequency = $lo|; s|^max_frequency[[:space:]]*=.*|max_frequency = $hi|; s|^throttle_temp[[:space:]]*=.*|throttle_temp = $tc|" "$conf"
+        sed -i -E \
+            -e "/^\[frequency-range\]/,/^\[/{s|^min[[:space:]]*=.*|min = $lo|; s|^max[[:space:]]*=.*|max = $hi|}" \
+            -e "/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = $tc|}" \
+            -e "s|^min_frequency[[:space:]]*=.*|min_frequency = $lo|; s|^max_frequency[[:space:]]*=.*|max_frequency = $hi|; s|^throttle_temp[[:space:]]*=.*|throttle_temp = $tc|" \
+            "$conf"
         systemctl restart cyan-skillfish-governor-smu.service 2>/dev/null || true
     fi
     ;;
@@ -112,24 +117,22 @@ bc250-mem-apply:*)
     gb=${action#bc250-mem-apply:}
     [[ "$gb" =~ ^(4|8|12|14)$ ]] || { echo "invalid GTT size: $gb" >&2; exit 2; }
     pages=$(( gb * 262144 ))
-    if command -v bc250memcfg >/dev/null 2>&1; then
-        bc250memcfg --gtt "$gb" 2>/dev/null || true
-    fi
     if [[ -f /etc/default/limine ]]; then
         if grep -q 'ttm\.pages_limit=' /etc/default/limine; then
             sed -i -E "s|ttm\.pages_limit=[0-9]+|ttm.pages_limit=$pages|g" /etc/default/limine
         else
-            sed -i -E "s|^(KERNEL_CMDLINE\[default\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
+            sed -i -E "s|^(KERNEL_CMDLINE\[[^]]+\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
         fi
         command -v limine-update >/dev/null 2>&1 && limine-update || true
     fi
     ;;
 bc250-safe-defaults)
     printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=0x0f,0x0f,0x0f,0x0f\n' > /etc/bc250-cu-live-manager.conf
-    printf '# Managed by Mudos BC-250 Hardware Tuning\nFREQ_MHZ=3000\nSCALE=-10\nMAX_TEMP=80\n' > /etc/bc250-smu-oc.conf
+    printf '# Managed by Mudos BC-250 Hardware Tuning\n[overclock]\nfrequency = 3000\nscale = -10\nmax_temperature = 80\n' > /etc/bc250-smu-oc.conf
+    chmod 0644 /etc/bc250-smu-oc.conf
     printf '# Managed by Mudos BC-250 Hardware Tuning\nPRESET=balanced\nCURVE=45:75,55:100,65:135,75:185,82:235,88:255\nHYSTERESIS_SEC=15\nEMERGENCY_TEMP=88\n' > /etc/bc250-fancurve.conf
     conf=/etc/cyan-skillfish-governor-smu/config.toml
-    [[ -f "$conf" ]] && sed -i -E 's|^max_frequency[[:space:]]*=.*|max_frequency = 1500|' "$conf"
+    [[ -f "$conf" ]] && sed -i -E -e '/^\[frequency-range\]/,/^\[/{s|^max[[:space:]]*=.*|max = 1500|}' -e 's|^max_frequency[[:space:]]*=.*|max_frequency = 1500|' "$conf"
     for svc in bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service; do
         systemctl restart "$svc" 2>/dev/null || true
     done
@@ -143,13 +146,19 @@ options amdgpu sched_policy=2 vm_update_mode=0 cwsr_enable=0
 EOF
     # Ensure 14 GiB GTT (3670016 pages) so large PS5 titles (>8 GiB guest RAM) never stall
     pages=3670016
+    need_limine=0
     if [[ -f /etc/default/limine ]]; then
+        before_sum=$(sha256sum /etc/default/limine | awk '{print $1}')
         if grep -q 'ttm\.pages_limit=' /etc/default/limine; then
             sed -i -E "s|ttm\.pages_limit=[0-9]+|ttm.pages_limit=$pages|g" /etc/default/limine
         else
-            sed -i -E "s|^(KERNEL_CMDLINE\[default\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
+            sed -i -E "s|^(KERNEL_CMDLINE\[[^]]+\]=\"[^\"]*)\"|\1 ttm.pages_limit=$pages\"|" /etc/default/limine
         fi
-        command -v limine-update >/dev/null 2>&1 && limine-update || true
+        after_sum=$(sha256sum /etc/default/limine | awk '{print $1}')
+        [[ "$before_sum" != "$after_sum" ]] && need_limine=1
+    fi
+    if (( need_limine == 1 )) && command -v limine-update >/dev/null 2>&1; then
+        limine-update || true
     fi
     if [[ -x /opt/kyty-ps5/install-helper.sh ]]; then
         /opt/kyty-ps5/install-helper.sh >/dev/null 2>&1 || true

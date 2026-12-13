@@ -44,11 +44,6 @@ GITHUB_FAMILIES: dict[str, dict[str, str]] = {
         "repo": "CachyOS/proton-cachyos",
         "desc": "CachyOS-tuned Proton with NTSYNC, Wayland, and AMD optimizations",
     },
-    "proton-xo": {
-        "name": "Proton-XO",
-        "repo": "xodus-gaming/proton-xo",
-        "desc": "Patched Proton for Xbox PC / Game Pass (Xodus) GDK titles",
-    },
 }
 
 ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -198,13 +193,20 @@ class RunnerManager:
         runner = self.find_runner(opts["proton"]) if opts["proton"] else self.default_runner()
 
         # 1. Proton version selection (umu-run + Aurelia)
+        # For Aurelia `--steam` launches, only inject `--proton` when the user
+        # explicitly set a per-game Proton override or explicit global default
+        # (overriding Aurelia's own Steam-DRM default breaks Steam-API titles).
+        explicit_default = str(self.ctx.db.setting("runners.defaultProton", "") or "")
         if runner:
             if "PROTONPATH" in spec.env:
                 spec.env["PROTONPATH"] = runner["path"]
             elif spec.argv and Path(spec.argv[0]).name == "aurelia" and "play" in spec.argv:
-                # Insert --proton <id> right after "play" if user chose a specific Proton
-                # (or global default) and not already specified.
-                if "--proton" not in spec.argv and "-p" not in spec.argv and game.get("platform") != "linux":
+                if (
+                    (opts["proton"] or explicit_default)
+                    and "--proton" not in spec.argv
+                    and "-p" not in spec.argv
+                    and game.get("platform") != "linux"
+                ):
                     idx = spec.argv.index("play") + 1
                     spec.argv[idx:idx] = ["--proton", runner["id"]]
 
@@ -305,26 +307,41 @@ class RunnerManager:
                 releases = json.load(resp)
             out: list[dict[str, Any]] = []
             for rel in releases if isinstance(releases, list) else []:
+                if rel.get("draft") or rel.get("prerelease"):
+                    continue
                 tag = str(rel.get("tag_name") or "").strip()
+                rel_name = str(rel.get("name") or tag)
+                rel_low = f"{tag} {rel_name}".lower()
+                if "do not use" in rel_low or "bugged" in rel_low or "broken" in rel_low:
+                    continue
                 assets = rel.get("assets") or []
+                tars = [
+                    a for a in assets
+                    if str(a.get("name") or "").endswith((".tar.gz", ".tar.xz", ".tar.zst"))
+                    and "debug" not in str(a.get("name") or "").lower()
+                    and "aarch64" not in str(a.get("name") or "").lower()
+                    and "arm64" not in str(a.get("name") or "").lower()
+                ]
+                # Prefer explicit x86_64 builds when both arch-tagged and untagged exist.
                 tar_asset = next(
-                    (a for a in assets
-                     if str(a.get("name") or "").endswith((".tar.gz", ".tar.xz", ".tar.zst"))
-                     and "debug" not in str(a.get("name") or "").lower()),
-                    None,
+                    (a for a in tars if "x86_64" in str(a.get("name") or "").lower() or "amd64" in str(a.get("name") or "").lower()),
+                    tars[0] if tars else None,
                 )
                 if not tag or not tar_asset:
                     continue
+                tar_name = str(tar_asset.get("name") or "")
+                tar_stem = re.sub(r"\.tar\.(gz|xz|zst)$", "", tar_name)
+                shas = [a for a in assets if str(a.get("name") or "").endswith((".sha512sum", ".sha256sum", ".sha256"))]
                 sha_asset = next(
-                    (a for a in assets if str(a.get("name") or "").endswith((".sha512sum", ".sha256sum", ".sha256"))),
-                    None,
+                    (a for a in shas if str(a.get("name") or "").startswith(tar_stem)),
+                    next((a for a in shas if "aarch64" not in str(a.get("name") or "").lower() and "arm64" not in str(a.get("name") or "").lower()), None),
                 )
                 out.append({
                     "tag": tag,
                     "family": family,
                     "familyName": info["name"],
-                    "name": str(rel.get("name") or tag),
-                    "assetName": str(tar_asset.get("name") or ""),
+                    "name": rel_name,
+                    "assetName": tar_name,
                     "url": str(tar_asset.get("browser_download_url") or ""),
                     "shaUrl": str(sha_asset.get("browser_download_url") or "") if sha_asset else "",
                     "size": int(tar_asset.get("size") or 0),
