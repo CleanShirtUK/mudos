@@ -95,12 +95,12 @@ FocusScope {
           detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
           action: () => tab.open("PerfOverlayPage.qml"),
           panel: { title: "Performance overlay",
-                   about: "Default MangoHud telemetry level for games (Off, FPS, Compact, Detailed, Full). "
-                        + "You can also cycle levels live from the Guide menu during any game.",
+                   about: "Frame rate, temperatures and more, shown in a corner while you play. "
+                        + "Choose how much here; the Guide menu changes it during a game.",
                    facts: [
                        { label: "Default", value: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
                          tone: tab.perfOverlay.level > 0 ? "good" : "" },
-                       { label: "MangoHud", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
+                       { label: "Overlay", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
                          tone: tab.perfOverlay.installed ? "good" : "warn" },
                    ] } },
         { text: "Streaming", icon: "stream",
@@ -123,13 +123,14 @@ FocusScope {
                        { label: "Used", value: Format.bytes(storage.used) },
                        { label: "Drive size", value: Format.bytes(storage.total) },
                    ] : [] } },
-        { text: "Proton & Runners", icon: "tools",
-          detail: tab.runnersInfo.defaultProton || ((tab.runnersInfo.installed || []).length + " installed"),
+        { text: "Windows Game Compatibility Settings", icon: "tools",
+          detail: "",
           action: () => tab.open("RunnersPage.qml"),
-          panel: { title: "Proton & Runners",
-                   about: "Manage installed GE-Proton, Proton-CachyOS, and Proton-XO builds, pick the global default, or download new releases from GitHub.",
+          panel: { title: "Windows Game Compatibility",
+                   about: "Windows games play here through Proton, a compatibility layer. Mudos picks a good "
+                        + "version for each game by itself; here you can choose your own default or get newer versions.",
                    facts: [
-                       { label: "Default", value: tab.runnersInfo.defaultProton || "Auto", tone: tab.runnersInfo.defaultProton ? "good" : "" },
+                       { label: "Default", value: tab.runnersInfo.defaultProton || "Automatic", tone: tab.runnersInfo.defaultProton ? "good" : "" },
                        { label: "Installed builds", value: String((tab.runnersInfo.installed || []).length) },
                    ] } },
         { text: "Saves", icon: "folder",
@@ -143,15 +144,14 @@ FocusScope {
                              tone: homeSaves.on ? "good" : "" }] } },
         Ui.hardwareProfile === "bc250"
             ? { text: "BC-250 Hardware", icon: "sparkle",
-                detail: (bc250.cu ? bc250.cu.activeCus + " CUs" : "")
-                        + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + bc250.sensors.cpuTempC + "°C" : ""),
+                detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Math.round(bc250.sensors.cpuTempC) + "°C" : "",
                 action: () => tab.open("Bc250TuningPage.qml"),
                 panel: { title: "BC-250 Hardware",
-                         about: "Automated GPU CU unlock & Vulkan stress test, CPU/GPU SMU overclocking, adaptive nct6686 fan curves, and unified VRAM/GTT memory split.",
+                         about: "Unlock more graphics power, tune speeds and cooling, and choose how much memory games get for graphics. Every change is tested, and one reset puts it back.",
                          facts: [
-                             { label: "Active GPU CUs", value: (bc250.cu ? bc250.cu.activeCus : 24) + " / 40" },
-                             { label: "CPU Temp", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
-                             { label: "Fan", value: (bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
+                             { label: "Graphics cores", value: (bc250.cu ? bc250.cu.activeCus : 24) + " of 40" },
+                             { label: "Processor temperature", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
+                             { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
         { text: "Power", icon: "power",

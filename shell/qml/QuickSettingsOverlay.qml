@@ -7,6 +7,9 @@ import Mudos
 FocusScope {
     id: root
     property var shell
+    // Opened with Guide at Home (no game): the same settings, over Home, and
+    // modal (no key reaches the page under it).
+    property bool atHome: false
     signal closed()
 
     // "main" | "wifi" | "bluetooth"
@@ -76,7 +79,7 @@ FocusScope {
         const nxt = order[(order.indexOf(cur) + 1) % order.length]
         Backend.call("bc250.setFanPreset", { preset: nxt }, (r, e) => {
             if (e) root.shell.toast(e, "bad")
-            else if (r) { root.bc250 = r; root.shell.toast("BC-250 fan: " + nxt, "good") }
+            else if (r) { root.bc250 = r; root.shell.toast("Fan: " + nxt.charAt(0).toUpperCase() + nxt.slice(1), "good") }
         })
     }
     function stepVolume(delta) {
@@ -124,6 +127,7 @@ FocusScope {
                 else if (event.key === Qt.Key_Right) { item.step(1); event.accepted = true }
             }
         }
+        if (atHome) event.accepted = true
     }
 
     readonly property var mainItems: [
@@ -140,7 +144,7 @@ FocusScope {
                 step: (d) => root.stepBrightness(d * 10),
                 action: () => root.stepBrightness(handheld.brightness.percent >= 95 ? -75 : 15) } : null,
         handheld.supported
-            ? { text: "TDP Power Limit: " + ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
+            ? { text: "Power limit: " + ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
                 subtitle: "Left/Right adjusts (" + ((handheld.tdp && handheld.tdp.minW) || 3) + "–" + ((handheld.tdp && handheld.tdp.maxW) || 15) + " W)",
                 step: (d) => root.stepTdp(d),
                 action: () => root.stepTdp(1) } : null,
@@ -156,7 +160,7 @@ FocusScope {
                              : ""),
                 enabled: false } : null,
         bc250
-            ? { text: "BC-250 Fan: " + ((bc250.fan && bc250.fan.preset) || "balanced").toUpperCase(),
+            ? { text: "Fan: " + ((p) => p.charAt(0).toUpperCase() + p.slice(1))((bc250.fan && bc250.fan.preset) || "balanced"),
                 subtitle: (bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + "°C" : "")
                           + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "")
                           + " · A cycles Quiet / Balanced / Performance",
@@ -279,7 +283,7 @@ FocusScope {
             }
             Text {
                 visible: root.statusNote !== "" || root.view === "main"
-                text: root.statusNote || "Adjust settings without leaving the game"
+                text: root.statusNote || (root.atHome ? "Press Guide again or B to close" : "Adjust settings without leaving the game")
                 color: root.statusNote ? Theme.accent : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -308,7 +312,7 @@ FocusScope {
             id: qHints
             anchors { left: parent.left; bottom: parent.bottom; margins: 44 }
             hints: root.view === "main"
-                ? [{ button: "a", text: "Select" }, { button: "b", text: "Back to Guide" }]
+                ? [{ button: "a", text: "Select" }, { button: "b", text: root.atHome ? "Close" : "Back to Guide" }]
                 : [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
         }
     }

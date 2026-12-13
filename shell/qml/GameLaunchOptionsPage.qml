@@ -10,7 +10,7 @@ SubPage {
     property string gameTitle: ""
     property string provider: ""
     property string platform: ""
-    title: (gameTitle ? gameTitle + " — " : "") + "Launch Options"
+    title: (gameTitle ? gameTitle + " — " : "") + "Launch options"
 
     property var opts: ({ proton: "", effectiveProton: null, launchArgs: "", env: ({}), toggles: ({}), installed: [] })
     property var tuning: null
@@ -18,7 +18,7 @@ SubPage {
     property string typed: ""
 
     readonly property bool isPcGame: !["romm", "emulation", "kyty_ps5"].includes(provider)
-    hints: keyboard.visible ? [] : [{ button: "a", text: "Edit / Toggle" }, { button: "b", text: "Back" }]
+    hints: keyboard.visible ? [] : [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
 
     function refresh() {
         Backend.call("runners.game", { gameId: page.gameId }, (r, err) => {
@@ -89,15 +89,15 @@ SubPage {
         const eff = page.opts.effectiveProton
         const facts = []
         if (page.isPcGame)
-            facts.push({ label: "Proton", value: page.opts.proton || (eff ? "Default (" + eff.name + ")" : "Auto") })
-        facts.push({ label: "Launch args", value: page.opts.launchArgs || "None" })
+            facts.push({ label: "Proton", value: page.opts.proton || (eff ? "Default (" + eff.name + ")" : "Automatic") })
+        facts.push({ label: "Launch arguments", value: page.opts.launchArgs || "None" })
         const envKeys = Object.keys(page.opts.env || {})
-        facts.push({ label: "Env vars", value: envKeys.length ? envKeys.length + " set" : "None" })
+        facts.push({ label: "Settings for the game", value: envKeys.length ? envKeys.length + " set" : "None" })
         if (page.tuning && page.tuning.umuId)
-            facts.push({ label: "UMU Fix ID", value: page.tuning.umuId + (page.tuning.hasFix ? " (fix active)" : ""),
+            facts.push({ label: "Community fix", value: (page.tuning.hasFix ? "Used · " : "None yet · ") + page.tuning.umuId,
                          tone: page.tuning.hasFix ? "good" : "" })
         return ({
-            title: "Launch Configuration",
+            title: "How it starts",
             about: "Custom launch arguments support plain flags (e.g. -dx11 --fullscreen) or Steam-style wrappers (MANGOHUD=1 %command% --windowed).",
             facts: facts,
             note: page.tuning && page.tuning.summary ? page.tuning.summary
@@ -113,7 +113,7 @@ SubPage {
         // 1. Recommended community preset (F3)
         if (t && t.recommended && t.recommended.label) {
             items.push({
-                text: "Apply Recommended Settings",
+                text: "Use the recommended settings",
                 subtitle: t.recommended.label,
                 detail: "Preset",
                 action: () => Backend.call("tuning.applyRecommended", { gameId: page.gameId }, (r, err) => {
@@ -127,21 +127,21 @@ SubPage {
         if (page.isPcGame) {
             const eff = page.opts.effectiveProton
             items.push({
-                text: "Proton Version",
-                subtitle: page.opts.proton ? "Override for this game" : "Using global default" + (eff ? " (" + eff.name + ")" : ""),
+                text: "Proton version",
+                subtitle: page.opts.proton ? "Chosen for this game" : "The default" + (eff ? " (" + eff.name + ")" : ""),
                 detail: page.opts.proton || "Default",
                 action: () => {
-                    const choices = [{ value: "", text: "Use global default", detail: eff ? eff.name : "Auto" }]
+                    const choices = [{ value: "", text: "The default", detail: eff ? eff.name : "Automatic" }]
                     for (const r of (page.opts.installed || []))
                         choices.push({ value: r.id, text: r.name, detail: r.source })
                     sheet.title = "Select Proton Version"
                     sheet.rows = [{
-                        label: "Proton build",
+                        label: "Proton version",
                         current: page.opts.proton || "",
                         choices: choices,
                         pick: (v) => page.savePatch({ proton: v }, v ? "Proton set to " + v : "Using global default Proton")
                     }, {
-                        label: "Manage / Download Proton builds…",
+                        label: "Get a newer Proton…",
                         action: () => page.shell.push(Qt.resolvedUrl("RunnersPage.qml"), { shell: page.shell })
                     }]
                     sheet.show()
@@ -151,8 +151,8 @@ SubPage {
 
         // 3. Custom Launch Arguments (F4 — ALL games)
         items.push({
-            text: "Custom Launch Arguments",
-            subtitle: page.opts.launchArgs || "Tap A to enter flags or %command% wrapper",
+            text: "Launch arguments",
+            subtitle: page.opts.launchArgs || "For advanced fixes a game's community suggests (e.g. -dx11)",
             detail: page.opts.launchArgs ? "Edit" : "None",
             action: () => page.openOsk("args", page.opts.launchArgs || "")
         })
@@ -161,15 +161,15 @@ SubPage {
         const envObj = page.opts.env || {}
         const envKeys = Object.keys(envObj)
         items.push({
-            text: "Add Environment Variable",
-            subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join("  ·  ") : "Add KEY=VALUE override for this game",
+            text: "Add a setting (advanced)",
+            subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join("  ·  ") : "An environment variable, as NAME=value, a fix guide may ask for",
             detail: envKeys.length ? String(envKeys.length) : "Add",
             action: () => page.openOsk("env", "")
         })
         for (const k of envKeys) {
             items.push({
                 text: k + "=" + envObj[k],
-                subtitle: "Press A to remove this variable",
+                subtitle: "Press A to remove it",
                 detail: "Remove",
                 action: () => {
                     const copy = Object.assign({}, page.opts.env || {})
@@ -182,28 +182,28 @@ SubPage {
         // 5. Common Runner Options (F3)
         if (page.isPcGame) {
             items.push(
-                { text: "Native Wayland Driver", subtitle: "PROTON_ENABLE_WAYLAND=1",
+                { text: "Wayland window", subtitle: "Can look sharper and run smoother; not every game likes it",
                   detail: toggles.wayland ? "On" : "Off", action: () => page.toggleOption("wayland") },
-                { text: "HDR Output", subtitle: "PROTON_ENABLE_HDR=1",
+                { text: "HDR", subtitle: "Brighter highlights on an HDR TV, for games that support it",
                   detail: toggles.hdr ? "On" : "Off", action: () => page.toggleOption("hdr") },
-                { text: "Sync Primitive", subtitle: "NTSYNC / FSYNC / ESYNC",
+                { text: "Threading", subtitle: "Automatic is best; change it only if the game stutters or hangs",
                   detail: toggles.sync || "Auto", action: () => page.toggleOption("sync", ["auto", "ntsync", "fsync", "esync", "none"]) },
-                { text: "Force WineD3D (OpenGL)", subtitle: "Fallback for older DirectX titles (PROTON_USE_WINED3D=1)",
+                { text: "Old-games mode", subtitle: "Try it for an older game that shows a black screen or crashes",
                   detail: toggles.wined3d ? "On" : "Off", action: () => page.toggleOption("wined3d") },
-                { text: "GameMode", subtitle: "Wrap launch with gamemoderun",
+                { text: "Game mode", subtitle: "Asks the system to put this game first",
                   detail: toggles.gamemode ? "On" : "Off", action: () => page.toggleOption("gamemode") },
-                { text: "Verbose Proton Log", subtitle: "Write ~/steam-<id>.log for debugging (PROTON_LOG=1)",
+                { text: "Problem log", subtitle: "Writes a detailed log while it plays, for reporting a problem",
                   detail: toggles.protonLog ? "On" : "Off", action: () => page.toggleOption("protonLog") }
             )
         } else if (["romm", "emulation"].includes(page.provider)) {
             items.push(
-                { text: "Internal Resolution Scale", subtitle: "Upscaling multiplier for 3D emulators",
+                { text: "Sharpness", subtitle: "Draws 3D games at a higher resolution: sharper, but harder work",
                   detail: toggles.emuScale || "Auto", action: () => page.toggleOption("emuScale", ["auto", "1x", "2x", "3x", "4x"]) },
-                { text: "Graphics Backend", subtitle: "Vulkan or OpenGL renderer override",
+                { text: "Graphics mode", subtitle: "Automatic is best; try the other if the picture is wrong",
                   detail: toggles.emuBackend || "Auto", action: () => page.toggleOption("emuBackend", ["auto", "vulkan", "opengl"]) },
-                { text: "Widescreen Hack", subtitle: "16:9 presentation where supported",
+                { text: "Widescreen", subtitle: "Fills a modern TV, in games that allow it",
                   detail: toggles.widescreen ? "On" : "Off", action: () => page.toggleOption("widescreen") },
-                { text: "CRT / LCD Shader", subtitle: "Retro display shader preset",
+                { text: "Screen look", subtitle: "Make it look like an old TV (CRT) or handheld screen (LCD)",
                   detail: toggles.shader || "Off", action: () => page.toggleOption("shader", ["auto", "crt", "lcd", "sharp"]) }
             )
         }
@@ -212,7 +212,7 @@ SubPage {
 
     MenuList {
         id: menu
-        anchors.fill: parent
+        anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         width: page.listWidth
         focus: !keyboard.visible
         rowHeight: 88

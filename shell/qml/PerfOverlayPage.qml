@@ -34,7 +34,7 @@ SubPage {
         about: currentLevel.summary,
         facts: [
             { label: "Default level", value: (levels[page.status.level] || levels[0]).name, tone: page.status.level > 0 ? "good" : "" },
-            { label: "MangoHud", value: page.status.installed ? "Installed" : "Not installed", tone: page.status.installed ? "good" : "warn" },
+            { label: "Overlay", value: page.status.installed ? "Ready" : "Not installed", tone: page.status.installed ? "good" : "warn" },
         ],
         note: "Press Guide during any game to switch detail views live without restarting, or override per game under Game Options."
     })

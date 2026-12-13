@@ -121,7 +121,7 @@ Window {
             guideMenu.openSubPanel("quickSettings")
             return
         }
-        showTab(5)
+        openHomeQuick()
     }
     // A friend's news: over the game while one is in front, else on the console.
     function socialToast(p) {
@@ -253,8 +253,38 @@ Window {
         closeGuide(false)
         Backend.call("library.quit", {})
     }
+    // Guide at Home (no game running): Quick Settings over Home, nothing about
+    // a game. Guide again, or B, closes it.
+    property bool quickOpen: false
+    // Where focus was, and its parents: the row itself may be rebuilt while
+    // the panel is open (a list refreshing its data), its list will not be.
+    property var quickReturn: []
+    function openHomeQuick() {
+        if (quickOpen) return
+        const chain = []
+        for (let it = home.activeFocusItem; it; it = it.parent) chain.push(it)
+        quickReturn = chain
+        quickOpen = true
+        homeQuick.reset()
+        homeQuick.forceActiveFocus()
+    }
+    function closeHomeQuick() {
+        if (!quickOpen) return
+        quickOpen = false
+        const chain = quickReturn
+        quickReturn = []
+        for (const it of chain) {
+            try {
+                if (!it || !it.visible) continue
+                it.forceActiveFocus()
+                if (home.activeFocusItem && home.activeFocusItem !== home.contentItem) return
+            } catch (e) { /* destroyed while the panel was open */ }
+        }
+        if (stack.currentItem) stack.currentItem.forceActiveFocus()
+    }
     function openGuide() {
         if (runningId !== "") {
+            closeHomeQuick()
             overlayPowerOpen = false
             Gamescope.gameInFront = true
             Backend.call("library.setFrozen", { frozen: true })
@@ -264,8 +294,7 @@ Window {
             Gamepad.passthrough = false
             guideMenu.forceActiveFocus()
         } else {
-            stack.pop(null)       // Guide at home: back to the top of Home
-            if (homePage) homePage.showTab(0)
+            openHomeQuick()
         }
     }
     function closeGuide(stayHome) {
@@ -467,7 +496,7 @@ Window {
                 page: home.describeItem(stack.currentItem).split(" < ")[0],
                 pagesOpen: Ui.pagesOpen,
                 sheetsOpen: Ui.sheetsOpen,
-                guideOpen: home.guideOpen,
+                guideOpen: home.guideOpen || home.quickOpen,
                 powerMenu: powerMenu.visible,
                 pairing: pairing.visible,
                 notice: notices.visible,
@@ -557,12 +586,14 @@ Window {
             else if (powerMenu.visible) powerMenu.close()
             else if (home.overlayGameLink) home.closeGameLink()
             else if (home.guideOpen) home.resumeGame()
+            else if (home.quickOpen) home.closeHomeQuick()
             else home.openGuide()
         }
         function onGuideHeld() {
             if (home.runningId !== "") {
                 if (!home.overlayPowerOpen) home.openOverlayPowerMenu()
             } else if (!home.guideOpen) {
+                home.closeHomeQuick()
                 powerMenu.open()
             }
         }
@@ -673,6 +704,15 @@ Window {
             visible: home.launchCover || home.stopCover
         }
 
+        QuickSettingsOverlay {
+            id: homeQuick
+            anchors.fill: parent
+            shell: home
+            atHome: true
+            visible: home.quickOpen
+            enabled: visible
+            onClosed: home.closeHomeQuick()
+        }
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }

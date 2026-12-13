@@ -7,9 +7,9 @@ import Mudos
 SubPage {
     id: page
     title: "BC-250 Hardware"
-    subtitle: "CU unlock, SMU overclocking, adaptive cooling and unified VRAM allocation"
+    subtitle: "More graphics power, speeds, cooling and memory: tested safely, and one reset away"
     hints: [
-        { button: "a", text: "Select / Cycle" },
+        { button: "a", text: "Change" },
         { button: "b", text: "Back" },
     ]
     asideMinHeight: menu.contentHeight
@@ -63,7 +63,7 @@ SubPage {
         const nxt = fanOrder[(fanOrder.indexOf(cur) + 1) % fanOrder.length]
         Backend.call("bc250.setFanPreset", { preset: nxt }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("Fan preset: " + nxt, "good") }
+            else { if (r) page.hw = r; page.shell.toast("Fan: " + nxt.charAt(0).toUpperCase() + nxt.slice(1), "good") }
         })
     }
     function cycleCpu() {
@@ -72,7 +72,7 @@ SubPage {
         const nxt = cpuSteps[(idx + 1) % cpuSteps.length]
         Backend.call("bc250.setCpuOc", { freqMhz: nxt.freq, scale: nxt.scale, maxTemp: 80 }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("CPU SMU target: " + nxt.label, "good") }
+            else { if (r) page.hw = r; page.shell.toast("Processor speed: " + nxt.label, "good") }
         })
     }
     function cycleGpu() {
@@ -81,7 +81,7 @@ SubPage {
         const nxt = gpuSteps[(idx + 1) % gpuSteps.length]
         Backend.call("bc250.setGpuCeiling", { maxMhz: nxt, minMhz: 500, throttleC: 80 }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("GPU governor ceiling: " + nxt + " MHz", "good") }
+            else { if (r) page.hw = r; page.shell.toast("Graphics top speed: " + nxt + " MHz", "good") }
         })
     }
     function cycleMemory() {
@@ -90,94 +90,95 @@ SubPage {
         const nxt = opts[(opts.indexOf(cur) + 1) % opts.length]
         Backend.call("bc250.setMemorySplit", { gttGb: nxt }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("VRAM/GTT set to " + nxt + " GiB — restart to apply", "info") }
+            else { if (r) page.hw = r; page.shell.toast("Graphics memory: " + nxt + " GB. Restart the console to use it", "info") }
         })
     }
 
     readonly property var items: [
-        { text: hw.test && hw.test.running && hw.test.kind === "cu-unlock" ? "Cancel CU Unlock Stress Test" : "Auto-Unlock GPU CUs & Stress Test",
-          detail: (hw.cu ? hw.cu.activeCus : 24) + " / 40 CUs",
-          subtitle: "Steps up WGP masks with Vulkan + dmesg hang detection and safe rollback",
+        { text: hw.test && hw.test.running && hw.test.kind === "cu-unlock" ? "Stop the graphics unlock test" : "Unlock more graphics power",
+          detail: (hw.cu ? hw.cu.activeCus : 24) + " of 40 cores",
+          subtitle: "Turns on spare graphics cores, testing each step",
           action: () => {
               if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
               else Backend.call("bc250.cuUnlockTest", { durationSec: 15 }, (r, e) => {
                   if (e) page.shell.toast(e, "bad"); else if (r) page.hw = r
               })
           } },
-        { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Cancel Auto Overclock Test" : "Auto Overclock & Stress Test",
+        { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
           detail: (hw.cpu ? hw.cpu.freqMhz : 3000) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
-          subtitle: "Validates CPU SMU + GPU governor clocks under thermal & stability guard",
+          subtitle: "Faster speeds, kept only if stable and cool",
           action: () => {
               if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
               else Backend.call("bc250.autoOcTest", { durationSec: 20 }, (r, e) => {
                   if (e) page.shell.toast(e, "bad"); else if (r) page.hw = r
               })
           } },
-        { text: "Fan Curve Preset",
-          detail: (hw.fan && hw.fan.preset ? hw.fan.preset : "balanced").toUpperCase(),
-          subtitle: "nct6686 adaptive PWM cooling curve (Quiet · Balanced · Performance)",
+        { text: "Fan",
+          detail: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(hw.fan && hw.fan.preset ? hw.fan.preset : "balanced"),
+          subtitle: "How hard it works as the console warms up",
           action: () => page.cycleFan() },
-        { text: "CPU SMU Clock Target",
-          detail: (hw.cpu ? hw.cpu.freqMhz : 3000) + " MHz (scale " + (hw.cpu ? hw.cpu.scale : -10) + ")",
-          subtitle: "Press A to cycle safe CPU SMU overclock profiles",
+        { text: "Processor speed",
+          detail: (hw.cpu ? hw.cpu.freqMhz : 3000) + " MHz",
+          subtitle: "Press A for the next safe speed",
           action: () => page.cycleCpu() },
-        { text: "GPU Governor Max Clock",
-          detail: (hw.gpu ? hw.gpu.minMhz : 500) + "–" + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
-          subtitle: "cyan-skillfish-governor-smu dynamic frequency ceiling",
+        { text: "Graphics top speed",
+          detail: (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+          subtitle: "How fast graphics may run when a game needs it",
           action: () => page.cycleGpu() },
-        { text: "VRAM / GTT Memory Split",
-          detail: (hw.memory ? hw.memory.gttGb : 14) + " GiB" + (hw.memory && hw.memory.rebootRequired ? " (reboot pending)" : ""),
-          subtitle: "Configures ttm.pages_limit & Limine boot parameters",
+        { text: "Graphics memory",
+          detail: (hw.memory ? hw.memory.gttGb : 14) + " GB" + (hw.memory && hw.memory.rebootRequired ? " · restart to use" : ""),
+          subtitle: "Memory games may use for graphics, after a restart",
           action: () => page.cycleMemory() },
-        { text: kyty.installed ? "Update PS5 Emulator (KytyPS5-Native)" : "Install PS5 Emulator (KytyPS5-Native)",
-          detail: kyty.installed ? (kyty.version || "Installed") : "Download",
-          subtitle: "MastaG's native BC-250 PS5 emulator · Place PS5 titles in ~/Games/PS5 (" + (kyty.gamesCount || 0) + " found)",
+        { text: kyty.installed ? "Update the PS5 emulator" : "Install the PS5 emulator",
+          detail: kyty.installed ? "Installed" : "Download",
+          subtitle: "Kyty. PS5 games go in Games › PS5 (" + (kyty.gamesCount || 0) + " found)",
           action: () => Backend.call("kyty.install", {}, (r, e) => {
-              page.shell.toast(e ? e : "Downloading KytyPS5-Native (see Downloads)…", e ? "bad" : "info")
+              page.shell.toast(e ? e : "Downloading the PS5 emulator (see Downloads)…", e ? "bad" : "info")
           }) },
-        { text: "Apply BC-250 PS5 Kernel & GPU Fixes",
+        { text: "Get ready for PS5 games",
           detail: kyty.modprobeOk ? "Applied" : "Recommended",
-          subtitle: "Sets amdgpu sched_policy=2, vm_update_mode=0, cwsr_enable=0 & 14 GiB GTT for KytyPS5-Native",
+          subtitle: "Driver settings it needs, used after a restart",
           action: () => Backend.call("kyty.applyFixes", {}, (r, e) => {
               if (e) page.shell.toast(e, "bad")
-              else { if (r) page.kyty = r; page.shell.toast("BC-250 PS5 kernel fixes applied — reboot to activate", "good") }
+              else { if (r) page.kyty = r; page.shell.toast("Ready for PS5 games after a restart", "good") }
           }) },
-        { text: "Reset to Safe Defaults",
+        { text: "Reset to safe settings",
           danger: true,
-          subtitle: "Restores conservative stock CU mask, clocks, and balanced fan curve",
+          subtitle: "Stock graphics cores and speeds, and the Balanced fan",
           action: () => resetConfirm.ask(
-              "Reset BC-250 to safe defaults?",
-              "Restores stock CU mask, 3000 MHz CPU SMU, 1500 MHz GPU ceiling, and balanced fan curve.",
-              "Reset Defaults",
+              "Reset to safe settings?",
+              "Graphics cores, processor and graphics speeds and the fan go back to their safe stock settings.",
+              "Reset",
               () => Backend.call("bc250.safeDefaults", {}, (r, e) => {
                   if (e) page.shell.toast(e, "bad")
-                  else { if (r) page.hw = r; page.shell.toast("BC-250 safe defaults restored", "good") }
+                  else { if (r) page.hw = r; page.shell.toast("Safe settings restored", "good") }
               }),
               true
           ) },
     ]
 
     aside: ({
-        title: "Live BC-250 Telemetry",
+        title: "Right now",
         about: (hw.test && hw.test.running)
                ? (hw.test.stage + (hw.test.summary ? "\n" + hw.test.summary : ""))
                : (hw.test && hw.test.summary)
                  ? hw.test.summary
-                 : "Real-time Cyan Skillfish APU thermals, VRM power, cooling, and active unlock state.",
+                 : "Temperatures, power and cooling, as they are this moment.",
         facts: [
-            { label: "CPU Temp (Tctl)", value: hw.sensors && hw.sensors.cpuTempC != null ? hw.sensors.cpuTempC + " °C" : "—",
+            { label: "Processor", value: hw.sensors && hw.sensors.cpuTempC != null ? hw.sensors.cpuTempC + " °C" : "—",
               tone: hw.sensors && hw.sensors.cpuTempC >= 80 ? "warn" : "good" },
-            { label: "VRM Temp", value: hw.sensors && hw.sensors.vrmTempC != null ? hw.sensors.vrmTempC + " °C" : "—" },
-            { label: "CPU / GPU Power", value: (hw.sensors && hw.sensors.cpuPowerW != null ? hw.sensors.cpuPowerW + " W" : "—")
+            { label: "Power board", value: hw.sensors && hw.sensors.vrmTempC != null ? hw.sensors.vrmTempC + " °C" : "—" },
+            { label: "Power draw", value: (hw.sensors && hw.sensors.cpuPowerW != null ? hw.sensors.cpuPowerW + " W" : "—")
                                                + " / " + (hw.sensors && hw.sensors.gpuPowerW != null ? hw.sensors.gpuPowerW + " W" : "—") },
-            { label: "Fan Speed", value: (hw.sensors && hw.sensors.fanRpm != null ? hw.sensors.fanRpm + " RPM" : "—")
+            { label: "Fan", value: (hw.sensors && hw.sensors.fanRpm != null ? hw.sensors.fanRpm + " RPM" : "—")
                                          + (hw.sensors && hw.sensors.fanPwmPct != null ? " (" + hw.sensors.fanPwmPct + "%)" : "") },
-            { label: "Active GPU CUs", value: (hw.cu ? hw.cu.activeCus : 24) + " / 40 (" + (hw.cu ? hw.cu.mask : "") + ")",
+            { label: "Graphics cores", value: (hw.cu ? hw.cu.activeCus : 24) + " of 40",
               tone: hw.cu && hw.cu.activeCus >= 36 ? "good" : "" },
-            { label: "VRAM / GTT Pool", value: (hw.memory ? hw.memory.gttGb : 14) + " GiB",
+            { label: "Graphics memory", value: (hw.memory ? hw.memory.gttGb : 14) + " GB",
               tone: hw.memory && hw.memory.rebootRequired ? "warn" : "" },
-            { label: "PS5 Native (Kyty)", value: kyty.installed ? ("Ready · " + (kyty.gamesCount || 0) + " title(s)") : "Not installed",
+            { label: "PS5 emulator", value: kyty.installed ? ("Ready · " + (kyty.gamesCount || 0) + (kyty.gamesCount === 1 ? " game" : " games")) : "Not installed",
               tone: kyty.installed ? "good" : "" },
+            { label: "Emulator version", value: kyty.installed && kyty.version ? kyty.version : "—" },
         ],
     })
 

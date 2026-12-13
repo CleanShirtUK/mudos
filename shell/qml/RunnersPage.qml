@@ -6,7 +6,8 @@ import Mudos
 // GitHub, or remove user-installed builds.
 SubPage {
     id: page
-    title: "Proton & Runners"
+    title: "Windows Game Compatibility Settings"
+    subtitle: "Proton lets Windows games play here. Mudos picks a version for each game; newer ones can fix games that do not start"
     property var installed: []
     property string defaultProton: ""
     property var available: []
@@ -17,8 +18,12 @@ SubPage {
         { id: "proton-cachyos", name: "Proton-CachyOS" },
         { id: "proton-xo", name: "Proton-XO" }
     ]
-    hints: [{ button: "a", text: "Select" }, { button: "x", text: "Download latest" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: "Select" }, { button: "x", text: "Get a newer version" }, { button: "b", text: "Back" }]
 
+    function sourceName(id) {
+        return ({ "ge-proton": "GE-Proton", "proton-cachyos": "Proton-CachyOS", "proton-xo": "Proton-XO",
+                  custom: "Added by you", system: "Built in", steam: "From Steam" })[id] || id || ""
+    }
     function refresh() {
         Backend.call("runners.list", {}, (r, err) => {
             if (err || !r) return
@@ -56,19 +61,19 @@ SubPage {
     function openDownloader() {
         const famChoices = page.families.map(f => ({
             value: f.id, text: f.name,
-            detail: f.id === "proton-xo" ? "For Xbox / Game Pass (Xodus)"
-                  : f.id === "proton-cachyos" ? "CachyOS NTSYNC / Wayland"
-                  : "Recommended all-rounder"
+            detail: f.id === "proton-xo" ? "For Xbox and Game Pass games"
+                  : f.id === "proton-cachyos" ? "Tuned for this system: try it if a game stutters"
+                  : "Recommended: suits most games"
         }))
-        sheet.title = "Download Proton"
+        sheet.title = "Get a newer Proton"
         sheet.rows = [
-            { label: "Choose release family", value: page.activeFamily, current: page.activeFamily,
+            { label: "Which kind", value: page.activeFamily, current: page.activeFamily,
               choices: famChoices,
               pick: (fam) => {
-                  page.shell.toast("Fetching " + fam + " releases…", "info")
+                  page.shell.toast("Looking for new versions…", "info")
                   Backend.call("runners.available", { family: fam }, (r, err) => {
                       if (err || !r || !r.length) {
-                          page.shell.toast(err || "No releases found online", "warn")
+                          page.shell.toast(err || "No versions found online. Is the console connected?", "warn")
                           return
                       }
                       sheet.title = "Install " + fam
@@ -90,32 +95,32 @@ SubPage {
 
     asideMinHeight: 520
     aside: ({
-        title: "Compatibility Tools",
-        about: page.defaultProton ? "Global default: " + page.defaultProton : "No Proton builds detected yet.",
+        title: "Proton",
+        about: page.defaultProton ? "Every Windows game uses " + page.defaultProton + " unless you choose another for it."
+                                  : "Mudos chooses a version for each Windows game by itself. Pick one below to use it for every game instead.",
         facts: [
-            { label: "Installed builds", value: String(page.installed.length) },
-            { label: "Global default", value: page.defaultProton || "Auto", tone: page.defaultProton ? "good" : "warn" },
+            { label: "Versions on the console", value: String(page.installed.length) },
+            { label: "Default", value: page.defaultProton || "Automatic", tone: page.defaultProton ? "good" : "" },
         ],
-        note: "You can also override the Proton version and custom launch arguments per game from Game Details › More… › Launch options."
+        note: "One game only: its page › More… › Launch options."
     })
 
     readonly property var menuItems: {
         const items = [{
-            text: "Download Proton build…",
-            subtitle: "Fetch latest GE-Proton, Proton-CachyOS, or Proton-XO from GitHub",
-            detail: "X",
+            text: "Get a newer version…",
+            subtitle: "Newer versions can fix games that do not start",
             action: () => page.openDownloader()
         }]
         for (const r of page.installed) {
             items.push({
                 text: r.name,
-                subtitle: r.default ? "Global default · " + r.source : r.source,
-                detail: r.default ? "Default" : (r.removable ? "Options" : "System"),
+                subtitle: (r.default ? "Default for every Windows game · " : "") + page.sourceName(r.source),
+                detail: r.default ? "Default" : (r.removable ? "Options" : "Built in"),
                 action: () => {
                     const rows = []
                     if (!r.default) {
                         rows.push({
-                            label: "Set as global default",
+                            label: "Use for every Windows game",
                             action: () => Backend.call("runners.setDefault", { runnerId: r.id }, (res, err) => {
                                 page.shell.toast(err ? err : r.name + " set as default", err ? "bad" : "good")
                             })
@@ -125,7 +130,7 @@ SubPage {
                         rows.push({
                             label: "Remove " + r.name,
                             action: () => confirm.ask("Remove " + r.name + "?",
-                                "Deletes this Proton build from compatibilitytools.d.", "Remove",
+                                "Games set to use it go back to the default.", "Remove",
                                 () => Backend.call("runners.remove", { runnerId: r.id }, (res, err) => {
                                     page.shell.toast(err ? err : "Removed " + r.name, err ? "bad" : "good")
                                 }))
@@ -144,7 +149,7 @@ SubPage {
 
     MenuList {
         id: menu
-        anchors.fill: parent
+        anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
         width: page.listWidth
         focus: true
         rowHeight: 88

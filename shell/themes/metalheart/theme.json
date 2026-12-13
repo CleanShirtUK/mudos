@@ -44,7 +44,10 @@
         "emboss": "#66f0f5fa",
         "scrim": "#e003060b",
         "dim": "#8003060b",
-        "neutralButton": "#2a3a4c"
+        "neutralButton": "#2a3a4c",
+        "good": "#4ade80",
+        "warn": "#fbbf24",
+        "bad": "#ff6b6b"
     },
     "tint": 0.03,
     "surface": {
