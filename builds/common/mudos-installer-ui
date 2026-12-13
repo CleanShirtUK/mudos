@@ -19,6 +19,7 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -734,7 +735,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, valign=Gtk.Align.CENTER)
         panel.add_css_class("mudos-panel")
 
-        icon = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
+        icon = Gtk.Image.new_from_icon_name("object-select-symbolic")
         icon.set_pixel_size(72)
         icon.add_css_class("success")
         title = Gtk.Label(label="Mudos OS Is Installed!")
@@ -1030,7 +1031,11 @@ class InstallerWindow(Adw.ApplicationWindow):
         )
         self._show_screen("confirm")
 
+    # Colour and cursor codes from pacman/mkinitcpio would show up as "[1;32m".
+    _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
+
     def _append_log(self, line: str) -> None:
+        line = self._ANSI.sub("", line)
         end = self.log_buf.get_end_iter()
         self.log_buf.insert(end, line + "\n")
         vadj = self.log_scroll.get_vadjustment()
