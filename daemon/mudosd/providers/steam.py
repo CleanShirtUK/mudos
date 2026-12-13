@@ -542,6 +542,22 @@ class SteamProvider(Provider):
             await asyncio.sleep(1)
         await asyncio.to_thread(_quiet_client, self.client_root)
 
+    async def _stop_wedged_client(self) -> None:
+        """A client that never came up (see _client_state) answers neither
+        games nor `steam -shutdown`: stop its unit and whatever is left of it,
+        so it can be started again cleanly."""
+        log.warning("Valve's Steam client is running without steamwebhelper; restarting it")
+        for argv in (["systemctl", "--user", "stop", CLIENT_UNIT],
+                     ["pkill", "-u", str(os.getuid()), "-x", "steam"]):
+            try:
+                await procutil.run(argv, timeout=30)
+            except procutil.CommandError as err:
+                log.info("%s: %s", " ".join(argv), err)
+        for _ in range(15):
+            if not await asyncio.to_thread(_steam_running):
+                break
+            await asyncio.sleep(1)
+
     async def session_changed(self) -> None:
         """Aurelia's daemon starts the hidden Steam client, which needs the
         console's display: a daemon started before the shell said where that
@@ -655,6 +671,9 @@ class SteamProvider(Provider):
         cold = False
         if await asyncio.to_thread(self._client_signed_in):
             argv.append("--steam")
+            if await asyncio.to_thread(_client_state) == "wedged":
+                self.ctx.launcher.set_stage("Restarting Steam client…", "It stopped responding")
+                await self._stop_wedged_client()
             # Its per-user settings appear only after the first sign-in;
             # keep them quiet each time it is about to start.
             if not await asyncio.to_thread(_steam_running):
@@ -672,7 +691,12 @@ class SteamProvider(Provider):
         try:
             if self.rejected():
                 return   # while Steam is turning logons away, not one more
-            if not await asyncio.to_thread(self._client_signed_in) or await asyncio.to_thread(_steam_running):
+            if not await asyncio.to_thread(self._client_signed_in):
+                return
+            state = await asyncio.to_thread(_client_state)
+            if state == "wedged":
+                await self._stop_wedged_client()
+            elif state != "down":
                 return
             # Aurelia leaves presence to any running Valve client and then never
             # announces the console online, so friends' statuses and incoming
@@ -809,6 +833,40 @@ def _steam_running() -> bool:
     import subprocess
     return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
                           stdout=subprocess.DEVNULL).returncode == 0
+
+
+CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
+
+
+def _client_state() -> str:
+    """Valve's client: "down", "starting", "ready", or "wedged".
+
+    A "steam" process alone does not mean games can use it. Seen on the
+    BC-250: started out of sight, the client stopped in its D3D12 driver query
+    and never brought up steamwebhelper. Games then got "Failed to connect to
+    Steam" from lsteamclient, so Steam DRM titles quit at once (Braid: "run
+    Braid from Steam!") while mudosd thought the client was running. A
+    signed-in client always runs steamwebhelper, so a client older than the
+    grace period without one is wedged."""
+    import subprocess
+    uid = str(os.getuid())
+    pids = subprocess.run(["pgrep", "-u", uid, "-x", "steam"], capture_output=True, text=True).stdout.split()
+    if not pids:
+        return "down"
+    if subprocess.run(["pgrep", "-u", uid, "-f", "steamwebhelper"],
+                      stdout=subprocess.DEVNULL).returncode == 0:
+        return "ready"
+    age = _process_age(pids[0])
+    return "starting" if age is None or age < CLIENT_START_GRACE else "wedged"
+
+
+def _process_age(pid: str) -> float | None:
+    try:
+        start_ticks = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    return uptime - start_ticks / os.sysconf("SC_CLK_TCK")
 
 
 # Steam's settings that would fight the console: Steam Input taking over
