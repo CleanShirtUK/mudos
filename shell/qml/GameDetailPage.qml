@@ -119,6 +119,8 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.pop(); event.accepted = true }
+        // More… from anywhere on the page: launch options, artwork, moving it.
+        else if (Buttons.is(event, Buttons.y) && game && game.id) { page.openMore(); event.accepted = true }
     }
 
     readonly property var actionItems: {
@@ -213,8 +215,8 @@ FocusScope {
                   if (err) shell.toast(err, "bad")
                   else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good")
               }) },
-            { label: "Launch options & Proton",
-              value: "Proton, launch args & tuning",
+            { label: "Launch options",
+              value: "How it starts",
               action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
                   shell: shell, gameId: g.id, gameTitle: g.title || "",
                   provider: g.provider || "", platform: g.platform || ""
@@ -444,6 +446,6 @@ FocusScope {
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+        hints: [{ button: "a", text: "Select" }, { button: "y", text: "More" }, { button: "b", text: "Back" }]
     }
 }

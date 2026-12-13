@@ -3,6 +3,7 @@ import Mudos
 
 // In a game: the core with the game in it, and the capsule buttons beside it.
 FocusScope {
+    readonly property bool hasHints: true   // its own HintBar (GuideMenu adds none)
     id: root
     property var shell
     property var game: ({})

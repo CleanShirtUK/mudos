@@ -383,7 +383,9 @@ FocusScope {
                   rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 48 }
         // X is a game's second action everywhere (Details here, Install in
         // Available); only what applies to the focused game is shown.
-        hints: browser.grouped
+        // The letter strip open: only what it does (moving jumps as you go).
+        hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
+            : browser.grouped
             ? shelves.hints.concat([{ button: "start", text: "Options" }])
             : browser.gridHints
     }

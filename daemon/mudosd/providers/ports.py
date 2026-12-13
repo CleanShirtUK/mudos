@@ -468,6 +468,8 @@ class PortsProvider(Provider):
     async def _linux_build(self, entry: dict) -> str:
         """"" when the port has a Linux build this console can run, else why
         not (checked once per release)."""
+        if why := self.cannot_run(entry):
+            return why
         key = (entry["slug"], (entry.get("verified") or {}).get("version"))
         if key not in self._builds:
             try:
@@ -723,7 +725,7 @@ class PortsProvider(Provider):
             out.append({"slug": entry["slug"], "project": entry.get("projectName") or entry["name"],
                         "how": self._how(entry), "gameId": port_id, "installed": bool(row and row["installed"]),
                         # Known not to run here (found on an install): why.
-                        "noBuild": self._builds.get((entry["slug"], (entry.get("verified") or {}).get("version")), ""),
+                        "noBuild": self.cannot_run(entry),
                         "version": (entry.get("verified") or {}).get("version") or ""})
         return out
 
@@ -919,14 +921,39 @@ class PortsProvider(Provider):
         state["games"] = {**(state.get("games") or {}), spec["id"]: {"cwd": str(cwd), "args": args, "data": str(data)}}
         _write_state(folder, state)
 
+    @property
+    def _cannot_run_file(self) -> Path:
+        return self.ctx.paths.data / "ports-cannot-run.json"
+
     def _cannot_run(self, entry: dict, state: dict) -> None:
         """The port's build stops at an instruction this processor lacks:
-        say so, and remember it, so its pages stop offering it (until a
-        new release)."""
+        say so, and remember it (on disk: a restart of the daemon must not
+        offer it again), so its pages stop offering it until a new release."""
+        version = (entry.get("verified") or {}).get("version")
         why = (f"{entry.get('projectName') or entry['name']} {state.get('version', '')} is built for newer "
                "processors than this console's (it uses AVX-512), so it cannot run here. A later release may.")
-        self._builds[(entry["slug"], (entry.get("verified") or {}).get("version"))] = why
+        self._builds[(entry["slug"], version)] = why
+        try:
+            known = json.loads(self._cannot_run_file.read_text())
+        except (OSError, ValueError):
+            known = {}
+        known[entry["slug"]] = {"version": version, "why": why}
+        try:
+            self._cannot_run_file.write_text(json.dumps(known, indent=1))
+        except OSError as err:
+            log.warning("could not remember that %s cannot run here: %s", entry["slug"], err)
         raise ProviderError(why)
+
+    def cannot_run(self, entry: dict) -> str:
+        """Why this release of the port cannot run here, if an install found so."""
+        version = (entry.get("verified") or {}).get("version")
+        if why := self._builds.get((entry["slug"], version)):
+            return why
+        try:
+            known = json.loads(self._cannot_run_file.read_text()).get(entry["slug"]) or {}
+        except (OSError, ValueError, AttributeError):
+            return ""
+        return known.get("why", "") if known.get("version") == version else ""
 
     async def _fetch_base(self, entry: dict, spec: dict, store: dict, job) -> dict:
         """The store's game the port plays, fetched as the first part of the

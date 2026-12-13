@@ -39,6 +39,13 @@ FocusScope {
         }
     }
 
+    // The buttons, as on every other screen (unless the layout draws its own).
+    HintBar {
+        visible: root.subPanel === "" && !(loader.item && loader.item.hasHints)
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
+        hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back to game" }]
+    }
+
     Loader {
         id: friendsLoader
         anchors.fill: parent

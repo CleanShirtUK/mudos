@@ -63,7 +63,8 @@ def provider(fail=False, jobs=None):
     db = FakeDb([{"id": "steam:15710", "provider": "steam", "title": SPEC["title"], "installed": False,
                   "install_path": "", "art": {}, "user": {}}])
     library = FakeLibrary(db, fail)
-    ctx = SimpleNamespace(db=db, library=library, jobs=jobs or JobQueue(SimpleNamespace()), rpc=None)
+    ctx = SimpleNamespace(db=db, library=library, jobs=jobs or JobQueue(SimpleNamespace()), rpc=None,
+                          paths=SimpleNamespace(data=Path(tempfile.mkdtemp())))
     p = PortsProvider.__new__(PortsProvider)
     p.ctx = ctx
     p.adapters = {"relive": {"games": [SPEC], "exe": ["relive"]}}
@@ -126,6 +127,9 @@ class OneJobTest(unittest.TestCase):
         self.assertIn("AVX-512", str(err.exception))
         self.assertEqual(p.ctx.library.installed, [])            # the game was not downloaded for nothing
         self.assertIn("AVX-512", p._builds[("relive", None)])     # and the port is no longer offered
+        p._builds.clear()                                          # a restart of the daemon:
+        self.assertIn("AVX-512", p.cannot_run(ENTRY))              # still known, from disk
+        self.assertEqual(p.cannot_run({**ENTRY, "verified": {"version": "2"}}), "")   # a new release may
 
     def test_queues_one_job_not_two(self):
         p = provider()

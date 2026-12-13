@@ -18,7 +18,7 @@ FocusScope {
     property var streaming: ({})
     property var homeSaves: ({})
     property var perfOverlay: ({ level: 0, installed: false })
-    property var netStatus: ({ online: false, connection: "", address: "", kind: "", signal: 0 })
+    property var netStatus: ({ connection: "", address: "", kind: "", signal: 0 })   // online: unknown until answered
     property var bc250: ({ sensors: {}, cu: { activeCus: 24 }, fan: { preset: "balanced" } })
 
     function open(file, props) {
@@ -42,12 +42,14 @@ FocusScope {
 
     readonly property var items: [
         { text: "Network & Wi-Fi", icon: "wifi",
-          detail: netStatus.online ? (netStatus.connection || "Online") : "Offline",
+          // Not answered yet (just after a start): not "Offline".
+          detail: netStatus.online === undefined ? "Checking…" : netStatus.online ? (netStatus.connection || "Online") : "Offline",
           action: () => tab.open("NetworkPage.qml"),
           panel: { title: "Network & Wi-Fi",
                    about: "Connect to Wi-Fi networks, check signal strength, or view your console's IP address.",
                    facts: [
-                       { label: "Status", value: netStatus.online ? "Online" : "Not connected", tone: netStatus.online ? "good" : "warn" },
+                       { label: "Status", value: netStatus.online === undefined ? "Checking…" : netStatus.online ? "Online" : "Not connected",
+                         tone: netStatus.online === undefined ? "" : netStatus.online ? "good" : "warn" },
                        { label: "Connection", value: netStatus.connection || "—" },
                        { label: "IP address", value: netStatus.address || "—" },
                    ] } },
