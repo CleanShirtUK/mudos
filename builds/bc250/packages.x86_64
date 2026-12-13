@@ -14,10 +14,12 @@ vulkan-tools
 mesa-utils
 lm_sensors
 stress-ng
-umr
+memtest_vulkan
 ananicy-cpp
 cachyos-ananicy-rules
 steam-devices
-# Note: bc250-cu-live-manager, bc250-fancurve, bc250-smu-oc, cyan-skillfish-governor-smu,
-# and memtest_vulkan are not in standard Arch/CachyOS repos; keep out of pacstrap until
-# packaged into a Mudos/BC-250 repo so mkarchiso never aborts.
+# Note: umr (AUR), bc250-cu-live-manager, bc250-smu-oc and cyan-skillfish-governor-smu
+# are in no configured repo (Arch, CachyOS, bc250-cachyos); listing them aborts
+# mkarchiso. Keep them out until they are in a Mudos/BC-250 repo (see
+# builds/bc250/VENDOR.md). bc250-fancurve and bc250-trial-check ship from this
+# directory (setup-bc250.sh). memtest_vulkan is in extra: the BC-250 stress tests use it.

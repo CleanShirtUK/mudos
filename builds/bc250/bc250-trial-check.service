@@ -1,0 +1,23 @@
+# If the previous boot hung or lost power during a BC-250 CU-unlock or
+# overclock trial (mudosd's bc250-trial.json still exists), put the last
+# known-good values back before the tuning services apply the risky ones.
+[Unit]
+Description=BC-250: roll back an interrupted tuning trial
+Documentation=file:///usr/lib/mudos/bc250-trial-check
+DefaultDependencies=no
+RequiresMountsFor=/home /var/lib
+After=local-fs.target
+Before=sysinit.target bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/mudos/bc250-trial-check
+ProtectSystem=strict
+ReadWritePaths=-/etc/bc250-cu-live-manager.conf -/etc/bc250-smu-oc.conf -/etc/cyan-skillfish-governor-smu -/var/lib/mudos -/home/mudos/.local/state/mudos
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=sysinit.target
