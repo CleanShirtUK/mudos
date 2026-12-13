@@ -5,6 +5,20 @@ set -eu
 # A console has no keyboard or mouse; that is normal, not an error.
 export WLR_LIBINPUT_NO_DEVICES=1
 systemctl --user import-environment XDG_SESSION_ID XDG_SEAT XDG_VTNR
+# --- the keyring: Xbox (xodus-cli) keeps its sign-in in the Secret Service ----
+# A console has no one to type a keyring password, so its user gets a login
+# keyring that needs none (gnome-keyring starts on demand over D-Bus). One the
+# player already has is left alone.
+keyrings="${XDG_DATA_HOME:-$HOME/.local/share}/keyrings"
+if ! ls "$keyrings"/*.keyring >/dev/null 2>&1; then
+    (
+        umask 077
+        mkdir -p "$keyrings"
+        printf '[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' \
+            > "$keyrings/login.keyring"
+        printf 'login' > "$keyrings/default"
+    ) || echo "could not create the login keyring; Xbox sign-in will not work" >&2
+fi
 systemctl --user start mudosd.service || echo "mudosd failed to start; the shell will retry" >&2
 # With no screen connected, mudos-virtual-display gives streaming one to show;
 # every real connector is preferred over it, so a monitor plugged in wins.

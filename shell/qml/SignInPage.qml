@@ -13,6 +13,8 @@ SubPage {
     property var request: null      // {method, url, capture, message, session}
     property string error: ""
     property bool finishing: false
+    // A backend-hosted sign-in (Xbox) between pages: its answer is being checked.
+    property bool hostBusy: false
     title: "Sign in to " + (provider.name || "")
     hints: request && request.method === "form" ? [{ button: "a", text: "Select" }, { button: "b", text: "Cancel" }]
            : !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
@@ -26,6 +28,14 @@ SubPage {
             if (err) page.error = err
             else page.request = result
         })
+    }
+
+    // The web view loads what the request names: a hosted sign-in opens with
+    // the backend's headers and session, any other the plain URL.
+    function openWeb(item) {
+        if (!item || !page.request) return
+        if (page.request.host) item.hostOpen(page.request.url, Number(page.request.session), page.request.headers || {})
+        else item.url = page.request.url
     }
 
     function complete(captured) {
@@ -50,10 +60,21 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (!params || params.provider !== page.provider.id) return
-            if (method === "signin.update" && page.request)      // QR codes rotate
-                page.request = Object.assign({}, page.request, { url: params.url })
-            else if (method === "signin.failed")
+            if (method === "signin.update" && page.request) {    // QR codes rotate; a hosted sign-in moves on
+                const next = { url: params.url }
+                if (params.session !== undefined) next.session = String(params.session)
+                if (params.headers) next.headers = params.headers
+                page.request = Object.assign({}, page.request, next)
+                page.hostBusy = false
+                if (page.request.method === "webview") page.openWeb(web.item)
+            } else if (method === "signin.host" && web.item) {
+                if (params.op === "context") web.item.hostContext(Number(params.session), params.context)
+                else if (params.op === "close") page.hostBusy = true
+                else if (params.op === "done") page.complete("hosted")
+            } else if (method === "signin.failed") {
+                page.hostBusy = false
                 page.error = params.message
+            }
         }
         function onProvidersChanged() {
             if (page.finished || !page.request || page.request.method !== "qr") return
@@ -79,7 +100,7 @@ SubPage {
     }
     BusyDots {
         anchors.centerIn: parent
-        visible: !page.error && (!page.request || page.finishing)
+        visible: !page.error && (!page.request || page.finishing || page.hostBusy)
     }
 
     // ---- QR --------------------------------------------------------------
@@ -128,14 +149,17 @@ SubPage {
         anchors.fill: parent
         readonly property bool wanted: !!page.request && page.request.method === "webview"
         active: wanted
-        visible: wanted && !page.error && !page.finishing
+        visible: wanted && !page.error && !page.finishing && !page.hostBusy
         focus: visible
         sourceComponent: WebSignIn {
             active: web.visible
             focus: true
-            url: page.request.url
+            host: page.request.host || null
             capture: page.request.capture
+            Component.onCompleted: page.openWeb(this)
             onCaptured: (value) => page.complete(value)
+            onHostMessage: (frame) => Backend.call("library.signInMessage",
+                                                   { provider: page.provider.id, message: frame })
             onCancelRequested: page.shell.pop()
         }
     }

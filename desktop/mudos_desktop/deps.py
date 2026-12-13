@@ -183,6 +183,17 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         apt="",
         check_bins=("xodus-cli",),
     ),
+    "webkit": SystemPackage(
+        id="webkit",
+        name="WebKitGTK 6",
+        description="Shows Microsoft's sign-in page for Xbox / Game Pass (and Epic, GOG) inside Mudos",
+        pacman="webkitgtk-6.0",
+        dnf="webkitgtk6.0",
+        apt="gir1.2-webkit-6.0",
+        check_files=("/usr/lib/girepository-1.0/WebKit-6.0.typelib",
+                     "/usr/lib64/girepository-1.0/WebKit-6.0.typelib",
+                     "/usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit-6.0.typelib"),
+    ),
 }
 
 FEATURES: tuple[FeatureSpec, ...] = (
@@ -214,7 +225,7 @@ FEATURES: tuple[FeatureSpec, ...] = (
         title="Xbox / Game Pass (Xodus)",
         subtitle="Modern GDK / MSIXVC Xbox PC &amp; Game Pass games via xodus-cli, xgameruntime, and Proton-XO",
         default_enabled=False,
-        packages=("xodus", "umu-launcher"),
+        packages=("xodus", "umu-launcher", "webkit"),
     ),
     FeatureSpec(
         id="emulation",

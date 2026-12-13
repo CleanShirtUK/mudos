@@ -56,7 +56,8 @@ log "installing Mudos console profile: $PROFILE"
 # Runtime dependencies only. Installed together with a full upgrade so the
 # system is never partially upgraded.
 DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine qt6-shadertools sdl3 qrencode
-      python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms)
+      python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms
+      gnome-keyring)
 # Emulation: RetroArch and the cores the system recipes name (recipes/systems).
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
@@ -197,6 +198,8 @@ install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
 install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
 gcc -shared -fPIC -O2 -o "$PREFIX/lib/mudos/pick/libmudos-pick.so" "$SRC/system/pick/mudos-pick.c" -ldl
 install -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
+# Web fonts for sign-in pages (Segoe UI and friends drawn in Inter).
+install -Dm644 -t /etc/fonts/conf.d "$SRC"/system/fontconfig/*.conf
 install -d -m755 /var/lib/mudos
 install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
 

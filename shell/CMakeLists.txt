@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Network Quick QuickControls2 Svg WebEngineQuick ShaderTools)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui GuiPrivate Network Quick QuickControls2 Svg WebEngineCore WebEngineQuick ShaderTools)
 find_package(SDL3 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-keysyms)
@@ -21,6 +21,7 @@ qt_add_executable(mudos-shell
     src/gamepad.cpp src/gamepad.h
     src/gamescope.cpp src/gamescope.h
     src/qrprovider.cpp src/qrprovider.h
+    src/requestheaders.cpp src/requestheaders.h
     src/themes.cpp src/themes.h
 )
 
@@ -51,7 +52,7 @@ qt_add_shaders(mudos-shell "mudos_shaders"
 
 target_link_libraries(mudos-shell PRIVATE
     Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Network Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-    Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE)
+    Qt6::WebEngineCore Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE)
 
 target_compile_definitions(mudos-shell PRIVATE MUDOS_VERSION="${PROJECT_VERSION}")
 

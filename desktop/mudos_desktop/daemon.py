@@ -61,6 +61,10 @@ class DaemonClient:
     def on_notification(self, cb: Callable[[str, Any], None]) -> None:
         self._listeners.append(cb)
 
+    def off_notification(self, cb: Callable[[str, Any], None]) -> None:
+        if cb in self._listeners:
+            self._listeners.remove(cb)
+
     def on_connected(self, cb: Callable[[bool], None]) -> None:
         self._connected_cbs.append(cb)
 

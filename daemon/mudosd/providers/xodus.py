@@ -47,6 +47,138 @@ MAX_GAMEPASS_ITEMS = 120
 PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 
 
+# Microsoft's Windows sign-in page only offers its token-broker flow to this
+# host (the same identity xodus-cli's own window presents).
+SIGN_IN_USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; MSAppHost/3.0) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.26100")
+SIGN_IN_FRAME = b"NEXUS_AUTH_V1 "
+SIGN_IN_LIMIT = 128 * 1024
+
+
+def _default_market() -> str:
+    """The store country from the console's locale (en_GB.UTF-8 -> GB), else US."""
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        m = re.match(r"[a-z]{2,3}_([A-Z]{2})", os.environ.get(var, ""))
+        if m:
+            return m.group(1)
+    return "US"
+
+
+class _HostedLogin:
+    """One ``xodus-cli --external-webview-stdio login`` and its stdio channel."""
+
+    def __init__(self) -> None:
+        self.proc: asyncio.subprocess.Process | None = None
+        self.task: asyncio.Task | None = None
+        self.result: int | None = None
+        self._stderr: list[str] = []
+        self._stderr_task: asyncio.Task | None = None
+
+    async def start(self, exe: str) -> dict[str, Any]:
+        """Start the sign-in and return its first page: {session, url, headers}."""
+        try:
+            self.proc = await asyncio.create_subprocess_exec(
+                exe, "--external-webview-stdio", "login",
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, limit=SIGN_IN_LIMIT + 1024,
+                start_new_session=True)
+        except OSError as err:
+            raise ProviderError(f"Xbox sign-in could not start: {err}") from err
+        self._stderr_task = asyncio.create_task(self._drain_stderr())
+        try:
+            ready = await asyncio.wait_for(self.next_frame(), 60)
+            if not ready or ready.get("type") != "ready" or ready.get("version") != 1:
+                await self.wait()
+                raise ProviderError(self.failure())
+            await self.send({"type": "hello", "version": 1})
+            first = await asyncio.wait_for(self.next_frame(), 60)
+        except asyncio.TimeoutError as err:
+            raise ProviderError("Xbox sign-in did not start. Try again.") from err
+        if not first or first.get("type") != "open" or not isinstance(first.get("session"), int):
+            await self.wait()
+            raise ProviderError(self.failure())
+        url = str(first.get("url") or "")
+        if not url.startswith("https://"):
+            raise ProviderError("Xbox sign-in asked for an unexpected page.")
+        headers = first.get("headers") if isinstance(first.get("headers"), dict) else {}
+        return {"session": first["session"], "url": url,
+                "headers": {str(k): str(v) for k, v in headers.items()}}
+
+    async def next_frame(self) -> dict[str, Any] | None:
+        """The next protocol frame, skipping other output; None at the end."""
+        assert self.proc and self.proc.stdout
+        while True:
+            try:
+                line = await self.proc.stdout.readline()
+            except (ValueError, asyncio.LimitOverrunError):
+                return None                       # an oversized frame: the protocol is broken
+            if not line:
+                return None
+            if not line.startswith(SIGN_IN_FRAME):
+                continue
+            try:
+                frame = json.loads(line[len(SIGN_IN_FRAME):])
+            except ValueError:
+                continue
+            if isinstance(frame, dict):
+                return frame
+
+    async def send(self, frame: dict[str, Any]) -> None:
+        data = json.dumps(frame, separators=(",", ":")).encode() + b"\n"
+        if len(data) > SIGN_IN_LIMIT:
+            raise ProviderError("Sign-in message too large.")
+        if not self.proc or not self.proc.stdin or self.proc.stdin.is_closing():
+            raise ProviderError("The Xbox sign-in has ended. Start it again.")
+        try:
+            self.proc.stdin.write(data)
+            await self.proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError) as err:
+            raise ProviderError("The Xbox sign-in has ended. Start it again.") from err
+
+    async def _drain_stderr(self) -> None:
+        assert self.proc and self.proc.stderr
+        while line := await self.proc.stderr.readline():
+            text = line.decode(errors="replace").strip()
+            if text:
+                self._stderr = (self._stderr + [text])[-20:]
+
+    async def wait(self) -> int:
+        assert self.proc
+        code = await self.proc.wait()
+        if self._stderr_task:
+            await asyncio.gather(self._stderr_task, return_exceptions=True)
+        return code
+
+    def failure(self) -> str:
+        """Why the sign-in failed, in words for the player."""
+        text = "\n".join(self._stderr)
+        if "keyring" in text.lower() or "NEXUS_CREDENTIAL_ERROR" in text:
+            return ("Xbox sign-in needs the console's keyring, which isn't available. "
+                    "Restart the console and try again.")
+        if "fault without inline auth" in text or "did not complete" in text.lower():
+            return "Xbox sign-in was cancelled or did not complete."
+        last = self._stderr[-1] if self._stderr else ""
+        return f"Xbox sign-in failed: {last}" if last else "Xbox sign-in failed. Try again."
+
+    async def stop(self) -> None:
+        proc = self.proc
+        if proc and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), 5)
+            except ProcessLookupError:
+                pass
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+        if self.task and self.task is not asyncio.current_task():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        if self._stderr_task:
+            self._stderr_task.cancel()
+            await asyncio.gather(self._stderr_task, return_exceptions=True)
+
+
 def _http_json(url: str, timeout: float = 15.0) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "mudos"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -67,6 +199,7 @@ class XodusProvider(Provider):
         self._bridge_port: int = 0
         self._bridge_key: str = ""
         self._supports_materialize: bool | None = None
+        self._login: _HostedLogin | None = None
 
     @property
     def exe(self) -> str:
@@ -129,57 +262,113 @@ class XodusProvider(Provider):
         return bool(self._auth().get("signedIn"))
 
     # ---- sign in -----------------------------------------------------------
+    # xodus-cli has no window of its own: it signs in through Microsoft's
+    # Windows sign-in page, hosted by whoever runs it (Nexus protocol 1 on
+    # stdio: "NEXUS_AUTH_V1 {json}" lines out, bare JSON lines in). The shell's
+    # controller-driven web view hosts the page; this relays between the two.
+    # Tokens are exchanged and stored by xodus-cli in the system keyring; only
+    # the page's own messages pass through here, and they are never logged.
     async def sign_in_start(self) -> SignIn:
         ok, reason = await self.available()
         if not ok:
             raise ProviderError(reason)
-        auth = self._auth()
-        return SignIn(
-            method="form",
-            url="",
-            message=(
-                "Sign in with your Xbox account to play the PC versions of your Xbox and Game Pass games. "
-                "Enter your Gamertag and your store's country (e.g. US or GB). Store product IDs are optional."
-            ),
-            fields=[
-                {"id": "gamertag", "label": "Xbox Gamertag (display name)", "kind": "text",
-                 "value": str(auth.get("gamertag") or "")},
-                {"id": "market", "label": "Store Region (e.g. US, GB, DE)", "kind": "text",
-                 "value": str(auth.get("market") or "US")},
-                {"id": "productIds", "label": "Extra owned Product IDs (optional, comma-separated)", "kind": "text",
-                 "value": ",".join(auth.get("productIds") or [])},
-            ],
-        )
+        await self.sign_in_cancel()
+        login = _HostedLogin()
+        self._login = login
+        try:
+            first = await login.start(self.exe)
+        except ProviderError:
+            await login.stop()
+            if self._login is login:
+                self._login = None
+            raise
+        login.task = asyncio.create_task(self._relay_login(login))
+        return SignIn(method="webview", url=first["url"], session=str(first["session"]),
+                      host={"protocol": "nexus-auth-v1", "userAgent": SIGN_IN_USER_AGENT},
+                      headers=first["headers"])
+
+    async def sign_in_message(self, message: dict) -> None:
+        login = self._login
+        if login is None or login.proc is None or login.proc.returncode is not None:
+            raise ProviderError("The Xbox sign-in has ended. Start it again.")
+        kind = message.get("type") if isinstance(message, dict) else None
+        session = message.get("session") if isinstance(message, dict) else None
+        if kind not in ("ipc", "closed") or not isinstance(session, int) or isinstance(session, bool):
+            raise ProviderError("Unexpected sign-in message.")
+        frame: dict[str, Any] = {"type": kind, "session": session}
+        if kind == "ipc":
+            payload = message.get("payload")
+            if not isinstance(payload, str):
+                raise ProviderError("Unexpected sign-in message.")
+            frame["payload"] = payload
+        await login.send(frame)
+
+    async def _relay_login(self, login: "_HostedLogin") -> None:
+        """Pass xodus-cli's page requests to the shell until it ends."""
+        notify = self.ctx.rpc.notify
+        while (frame := await login.next_frame()) is not None:
+            if self._login is not login:
+                return
+            kind = frame.get("type")
+            log.info("sign-in page: %s (session %s)", kind, frame.get("session"))   # never the contents
+            if kind == "open":
+                notify("signin.update", {"provider": self.id, "url": str(frame.get("url") or ""),
+                                         "session": frame.get("session"),
+                                         "headers": frame.get("headers") or {}})
+            elif kind == "context":
+                notify("signin.host", {"provider": self.id, "op": "context",
+                                       "session": frame.get("session"),
+                                       "context": str(frame.get("context") or "")})
+            elif kind == "close":
+                notify("signin.host", {"provider": self.id, "op": "close",
+                                       "session": frame.get("session")})
+        code = await login.wait()
+        if self._login is not login:
+            return
+        login.result = code
+        if code == 0:
+            notify("signin.host", {"provider": self.id, "op": "done"})
+        else:
+            notify("signin.failed", {"provider": self.id, "message": login.failure()})
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        login = self._login
+        if login is None:
+            raise ProviderError("The Xbox sign-in has ended. Start it again.")
         try:
-            fields = json.loads(captured)
-        except ValueError as err:
-            raise ProviderError("Invalid Xbox sign-in details.") from err
-        gamertag = str(fields.get("gamertag") or "").strip() or "Xbox Player"
-        market = re.sub(r"[^A-Za-z]", "", str(fields.get("market") or "US")).upper()[:2] or "US"
-        raw_ids = str(fields.get("productIds") or "")
-        product_ids = [x.strip().upper() for x in raw_ids.split(",") if x.strip()]
-
-        # Trigger xodus-cli login (opens Microsoft/Xbox WebKit sign-in window)
-        if self.exe:
-            lines: list[str] = []
-            try:
-                await procutil.stream([self.exe, "login"], lines.append)
-            except procutil.CommandError as err:
-                raise ProviderError(f"Xbox sign-in failed: {err}") from err
-            joined = "\n".join(lines)
-            if "Didn't log in" in joined or "fault without inline auth" in joined:
-                raise ProviderError("Xbox sign-in was cancelled or did not complete.")
-
+            code = await asyncio.wait_for(login.wait(), 120)
+        except asyncio.TimeoutError as err:
+            raise ProviderError("Xbox sign-in is taking too long. Try again.") from err
+        finally:
+            if login.task:
+                await asyncio.gather(login.task, return_exceptions=True)
+        self._login = None
+        if code != 0:
+            raise ProviderError(login.failure())
+        auth = self._auth()
+        gamertag = await self._gamertag() or str(auth.get("gamertag") or "") or "Xbox Player"
         self._save_auth({
             "signedIn": True,
             "gamertag": gamertag,
-            "market": market,
-            "productIds": product_ids,
+            "market": str(auth.get("market") or _default_market()),
+            "productIds": list(auth.get("productIds") or []),
         })
 
+    async def sign_in_cancel(self) -> None:
+        login, self._login = self._login, None
+        if login is not None:
+            await login.stop()
+
+    async def _gamertag(self) -> str:
+        """The signed-in account's gamertag, or "" if Xbox can't say right now."""
+        try:
+            out = await procutil.run([self.exe, "profile", "--json", "--license"], timeout=30)
+            return str(json.loads(out.strip().splitlines()[-1]).get("gamertag") or "")
+        except (procutil.CommandError, asyncio.TimeoutError, ValueError, IndexError, AttributeError):
+            return ""
+
     async def sign_out(self) -> None:
+        await self.sign_in_cancel()
         if self.exe:
             try:
                 await procutil.run([self.exe, "logout"], timeout=30)

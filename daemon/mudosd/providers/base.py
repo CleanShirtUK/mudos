@@ -47,6 +47,12 @@ class SignIn:
       own and reports through ``provider.state``.
     ``form``: ask for ``fields`` ({id, label, kind, value}) with the on-screen
       keyboard; ``sign_in_complete`` receives them as a JSON object.
+
+    A ``webview`` with ``host`` is a page the provider's backend drives itself
+    (Xbox): the shell opens ``url`` with ``headers`` for ``session``, passes the
+    page's messages to ``sign_in_message`` and gets its answers as
+    ``signin.host`` notifications; ``{"op": "done"}`` means call
+    ``sign_in_complete``.
     """
 
     method: str
@@ -55,10 +61,16 @@ class SignIn:
     message: str = ""
     session: str = ""
     fields: list[dict] = field(default_factory=list)
+    host: dict = field(default_factory=dict)
+    headers: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"method": self.method, "url": self.url, "capture": self.capture,
-                "message": self.message, "session": self.session, "fields": self.fields}
+        out = {"method": self.method, "url": self.url, "capture": self.capture,
+               "message": self.message, "session": self.session, "fields": self.fields}
+        if self.host:
+            out["host"] = self.host
+            out["headers"] = self.headers
+        return out
 
 
 class ProviderError(Exception):
@@ -104,6 +116,10 @@ class Provider:
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
         raise ProviderError(f"{self.name} does not use accounts")
+
+    async def sign_in_message(self, message: dict) -> None:
+        """A message from a backend-hosted sign-in page (see SignIn.host)."""
+        raise ProviderError(f"{self.name} does not host its sign-in page")
 
     async def sign_in_cancel(self) -> None:
         """The player left the sign-in screen; drop any pending attempt."""

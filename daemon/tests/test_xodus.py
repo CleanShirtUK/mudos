@@ -11,6 +11,9 @@ from unittest.mock import patch
 from mudosd.context import Context
 from mudosd.db import Database
 from mudosd.paths import Paths
+import json
+
+from mudosd.providers.base import ProviderError
 from mudosd.providers.xodus import XodusProvider, _parse_ms_product
 from mudosd.rpc import RpcServer
 from mudosd.runners import RunnerManager
@@ -179,3 +182,125 @@ class XodusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+FAKE_CLI = r'''#!/usr/bin/env python3
+# A stand-in xodus-cli speaking Nexus sign-in protocol 1 (two legs, like Microsoft's).
+import json, sys
+args = sys.argv[1:]
+if args[:1] == ["profile"]:
+    print(json.dumps({"schema": 1, "gamertag": "FakeTag"})); sys.exit(0)
+if "--keyring-broken" in open(__file__ + ".mode").read():
+    print("NEXUS_CREDENTIAL_ERROR_V1 keyring-unavailable", file=sys.stderr); sys.exit(1)
+assert args == ["--external-webview-stdio", "login"], args
+def emit(v): print("NEXUS_AUTH_V1 " + json.dumps(v), flush=True)
+print("Provisioning device", flush=True)   # other output is not a frame
+emit({"type": "ready", "version": 1})
+assert json.loads(sys.stdin.readline()) == {"type": "hello", "version": 1}
+emit({"type": "open", "session": 1, "title": "t", "url": "https://login.live.com/ppsecure/InlineLogin.srf?x=1",
+      "headers": {"hostapp": "CloudExperienceHost"}})
+ev = json.loads(sys.stdin.readline())
+assert ev["type"] == "ipc" and ev["session"] == 1
+ctx = json.loads(ev["payload"])["value"]["context"]
+emit({"type": "context", "session": 1, "context": ctx})
+ev = json.loads(sys.stdin.readline())
+assert json.loads(ev["payload"])["sDAToken"] == "a"
+emit({"type": "close", "session": 1})
+emit({"type": "open", "session": 2, "title": "t", "url": "https://login.live.com/finish", "headers": {}})
+ev = json.loads(sys.stdin.readline())
+assert ev["session"] == 2
+emit({"type": "close", "session": 2})
+sys.exit(0)
+'''
+
+
+class XodusHostedSignInTests(unittest.TestCase):
+    def _setup(self, tmp: Path, mode: str = ""):
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        sent: list[tuple[str, dict]] = []
+        ctx.rpc.notify = lambda method, params=None: sent.append((method, params))
+        cli = tmp / "xodus-cli"
+        cli.write_text(FAKE_CLI)
+        cli.chmod(0o755)
+        Path(str(cli) + ".mode").write_text(mode)
+        prov = XodusProvider(ctx)
+        prov.exe = str(cli)
+        return prov, sent
+
+    @staticmethod
+    async def _until(sent, pred, timeout=10.0):
+        for _ in range(int(timeout / 0.02)):
+            hit = [p for m, p in sent if pred(m, p)]
+            if hit:
+                return hit[-1]
+            await asyncio.sleep(0.02)
+        raise AssertionError(f"no matching notification in {sent}")
+
+    def test_two_leg_sign_in_relays_page_and_saves_account(self):
+        async def go(tmp):
+            prov, sent = self._setup(tmp)
+            req = (await prov.sign_in_start()).as_dict()
+            self.assertEqual(req["method"], "webview")
+            self.assertEqual(req["session"], "1")
+            self.assertTrue(req["url"].startswith("https://login.live.com/"))
+            self.assertEqual(req["headers"], {"hostapp": "CloudExperienceHost"})
+            self.assertIn("MSAppHost", req["host"]["userAgent"])
+            invoke = {"type": "invoke", "value": {"name": "CloudExperienceHost.getContext", "context": 'q"1'}}
+            await prov.sign_in_message({"type": "ipc", "session": 1, "payload": json.dumps(invoke)})
+            ctx = await self._until(sent, lambda m, p: m == "signin.host" and p["op"] == "context")
+            self.assertEqual(ctx["context"], 'q"1')
+            await prov.sign_in_message({"type": "ipc", "session": 1, "payload": json.dumps({"sDAToken": "a"})})
+            nxt = await self._until(sent, lambda m, p: m == "signin.update")
+            self.assertEqual((nxt["session"], nxt["url"]), (2, "https://login.live.com/finish"))
+            await prov.sign_in_message({"type": "ipc", "session": 2, "payload": "{}"})
+            await self._until(sent, lambda m, p: m == "signin.host" and p["op"] == "done")
+            await prov.sign_in_complete("hosted", "2")
+            self.assertEqual((await prov.account())["name"], "FakeTag")
+            self.assertTrue(prov.has_credentials())
+
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))
+
+    def test_missing_keyring_is_explained(self):
+        async def go(tmp):
+            prov, _ = self._setup(tmp, "--keyring-broken")
+            with self.assertRaises(ProviderError) as cm:
+                await prov.sign_in_start()
+            self.assertIn("keyring", str(cm.exception))
+            self.assertIsNone(prov._login)
+
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))
+
+    def test_cancel_ends_the_sign_in_and_rejects_late_messages(self):
+        async def go(tmp):
+            prov, _ = self._setup(tmp)
+            await prov.sign_in_start()
+            proc = prov._login.proc
+            await prov.sign_in_cancel()
+            self.assertIsNotNone(proc.returncode)
+            with self.assertRaises(ProviderError):
+                await prov.sign_in_message({"type": "ipc", "session": 1, "payload": "{}"})
+            with self.assertRaises(ProviderError):
+                await prov.sign_in_complete("hosted")
+            self.assertFalse(prov.has_credentials())
+
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))
+
+    def test_rejects_malformed_page_messages(self):
+        async def go(tmp):
+            prov, _ = self._setup(tmp)
+            await prov.sign_in_start()
+            try:
+                for bad in ({"type": "open", "session": 1}, {"type": "ipc", "session": "1", "payload": ""},
+                            {"type": "ipc", "session": 1, "payload": 5}, {"type": "ipc", "session": True}):
+                    with self.assertRaises(ProviderError):
+                        await prov.sign_in_message(bad)
+            finally:
+                await prov.sign_in_cancel()
+
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))

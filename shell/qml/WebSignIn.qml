@@ -68,14 +68,70 @@ FocusScope {
 
     WebEngineProfile { id: profile; offTheRecord: true }   // tokens live with the provider backend, not here
 
+    // ---- a page hosted for a backend's own sign-in -------------------------
+    // Xodus (Xbox) signs in through Microsoft's Windows sign-in page, which
+    // talks to its host through window.external.notify and expects certain
+    // request headers. The backend says what to open (hostOpen); the page's
+    // messages go back to it as hostMessage frames; its answers come in
+    // through hostContext. Tokens never pass through the shell's own state.
+    property var host: null             // {protocol, userAgent}
+    property int hostSession: 0
+    signal hostMessage(var frame)       // {type: "ipc", session, payload}
+    readonly property string hostTag: "\u0001mudos-host\u0001"
+    readonly property string hostCaps: '{"PrivatePropertyBag":1,"PasswordlessConnect":1,"PreferAssociate":1,"ChromelessUI":0}'
+    function hostTrusted(u) {
+        const m = /^https:\/\/([^\/?#:]+)/.exec(u.toString())
+        return !!m && /(^|\.)(live\.com|microsoft\.com|microsoftonline\.com|xboxlive\.com|xbox\.com)$/.test(m[1])
+    }
+    function hostOpen(url, session, headers) {
+        if (!host) return
+        if (host.userAgent) profile.httpUserAgent = host.userAgent
+        view.userScripts.collection = [{
+            name: "mudos-host-bridge",
+            sourceCode: "window.external={notify:function(m){console.log(" + JSON.stringify(hostTag) + "+String(m))}};",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld,
+            runsOnSubFrames: false
+        }]
+        hostSession = session
+        view.zoomFactor = 1.5           // the page is laid out for a 500x700 window
+        headerRule.headers = headers || {}
+        headerRule.url = url
+        view.url = url
+    }
+    function hostContext(session, context) {
+        if (!host || session !== hostSession) return
+        const msg = { type: "callback", value: { name: "CloudExperienceHost.getContext",
+            args: ["CloudExperienceHost", "TokenBroker", "TokenBroker", hostCaps], context: context } }
+        view.runJavaScript("(function(m){var f=window['CloudExperienceHost.Bridge.dispatchMessage'];if(f)f(m)})("
+                           + JSON.stringify(JSON.stringify(msg)) + ")")
+    }
+    function hostLoaded(url) {
+        // The finished sign-in posts back to post.srf; its ServerData carries the tokens.
+        if (!host || !url.startsWith("https://login.live.com/ppsecure/post.srf")) return
+        const session = hostSession
+        view.runJavaScript("typeof ServerData === 'undefined' ? '' : JSON.stringify(ServerData)", function (data) {
+            if (data && session === root.hostSession)
+                root.hostMessage({ type: "ipc", session: session, payload: data })
+        })
+    }
+    RequestHeaders { id: headerRule; profile: root.host ? profile : null }
+
     WebEngineView {
         id: view
         anchors.fill: parent
         focus: !popup.visible
         profile: profile
         settings.focusOnNavigationEnabled: true
-        onLoadingChanged: (info) => root.pageLoaded(view, info)
+        onLoadingChanged: (info) => {
+            root.pageLoaded(view, info)
+            if (info.status === WebEngineView.LoadSucceededStatus) root.hostLoaded(info.url.toString())
+        }
         onUrlChanged: root.urlSeen(url)
+        onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => {
+            if (!root.host || !message.startsWith(root.hostTag) || !root.hostTrusted(view.url)) return
+            root.hostMessage({ type: "ipc", session: root.hostSession, payload: message.slice(root.hostTag.length) })
+        }
         // Sites sign in through popups that report back to this page and then
         // close themselves: give them a real window (stacked on top) so that works.
         onNewWindowRequested: (request) => {

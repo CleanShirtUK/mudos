@@ -206,6 +206,17 @@ def _present_provider_dialog(
 
         btn.connect("clicked", submit)
         box.append(btn)
+    elif info.get("host") and not HAS_WEBKIT:
+        # A backend-hosted page (Xbox) has no external-browser fallback.
+        daemon.call("library.cancelSignIn", {"provider": provider_id}, lambda *_: None)
+        msg = Gtk.Label(
+            label=(f"{title} sign-in needs WebKitGTK to show Microsoft's sign-in page. "
+                   "Install the webkitgtk-6.0 package, then try again."),
+            wrap=True, xalign=0,
+        )
+        box.append(msg)
+    elif info.get("host"):
+        _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done)
     elif HAS_WEBKIT and info.get("url") and info.get("capture"):
         # Embedded WebKitGTK OAuth dialog (#3): automatically captures the redirect
         # and closes itself as soon as Epic/GOG sign-in completes!
@@ -499,3 +510,127 @@ def open_homesaves_dialog(
     tv.set_content(box)
     dlg.set_child(tv)
     dlg.present(parent_win)
+
+
+# A page the provider's backend drives itself (Xbox: xodus-cli signs in through
+# Microsoft's Windows sign-in page, Nexus protocol 1). The page talks to its
+# host through window.external.notify; those messages go to the daemon, and its
+# answers come back as signin.host / signin.update notifications. Mirrors the
+# console's WebSignIn.qml host mode.
+HOST_CAPS = '{"PrivatePropertyBag":1,"PasswordlessConnect":1,"PreferAssociate":1,"ChromelessUI":0}'
+HOST_TRUSTED = re.compile(r"^https://([^/?#:]+\.)?(live\.com|microsoft\.com|microsoftonline\.com|xboxlive\.com|xbox\.com)([/?#:]|$)")
+
+
+def _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done) -> None:
+    dlg.set_content_width(560)
+    dlg.set_content_height(760)
+    for setter in (box.set_margin_top, box.set_margin_bottom, box.set_margin_start, box.set_margin_end):
+        setter(0)
+    box.set_spacing(0)
+    banner = Gtk.Label(
+        label=f"Sign in to {title} below — this window will close automatically once complete.",
+        margin_top=8, margin_bottom=8, margin_start=12, margin_end=12, xalign=0, wrap=True,
+    )
+    banner.add_css_class("dim-label")
+    box.append(banner)
+
+    ucm = WebKit.UserContentManager()
+    ucm.add_script(WebKit.UserScript.new(
+        "window.external={notify:function(m){window.webkit.messageHandlers.mudosHost.postMessage(String(m))}};",
+        WebKit.UserContentInjectedFrames.TOP_FRAME,
+        WebKit.UserScriptInjectionTime.START, None, None))
+    ucm.register_script_message_handler("mudosHost", None)
+    wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm,
+                        network_session=WebKit.NetworkSession.new_ephemeral())
+    wv.get_settings().set_user_agent(str(info["host"].get("userAgent") or ""))
+    box.append(wv)
+    state = {"session": int(info.get("session") or 0), "done": False}
+
+    def open_page(url: str, session: int, headers: dict) -> None:
+        state["session"] = session
+        req = WebKit.URIRequest.new(url)
+        hdrs = req.get_http_headers()
+        for k, v in (headers or {}).items():
+            hdrs.append(str(k), str(v))
+        wv.load_request(req)
+
+    def send(payload: str) -> None:
+        daemon.call("library.signInMessage",
+                    {"provider": provider_id,
+                     "message": {"type": "ipc", "session": state["session"], "payload": payload}},
+                    lambda _r, e: e and banner.set_text(f"Error: {e}"))
+
+    def on_message(_ucm, value) -> None:
+        if HOST_TRUSTED.match(wv.get_uri() or ""):
+            send(value.to_string())
+
+    ucm.connect("script-message-received::mudosHost", on_message)
+
+    def on_load(view, event) -> None:
+        uri = view.get_uri() or ""
+        if event != WebKit.LoadEvent.FINISHED or not uri.startswith("https://login.live.com/ppsecure/post.srf"):
+            return
+        session = state["session"]
+
+        def got(v, res):
+            try:
+                val = v.evaluate_javascript_finish(res)
+                data = val.to_string() if val else ""
+            except Exception:  # noqa: BLE001
+                data = ""
+            if data and session == state["session"]:
+                send(data)
+
+        view.evaluate_javascript("typeof ServerData === 'undefined' ? '' : JSON.stringify(ServerData)",
+                                 -1, None, None, None, got)
+
+    wv.connect("load-changed", on_load)
+
+    def finished(_r, e) -> None:
+        if e:
+            banner.set_text(f"Error: {e}")
+            on_toast(e)
+            return
+        state["done"] = True
+        on_toast(f"Signed in to {title}")
+        if on_done:
+            on_done()
+        dlg.close()
+
+    def on_notify(method: str, params) -> bool:
+        if not isinstance(params, dict) or params.get("provider") != provider_id:
+            return False
+        if method == "signin.update":
+            open_page(str(params.get("url") or ""), int(params.get("session") or 0), params.get("headers") or {})
+            wv.set_sensitive(True)
+        elif method == "signin.host":
+            op = params.get("op")
+            if op == "context" and int(params.get("session") or -1) == state["session"]:
+                msg = {"type": "callback", "value": {"name": "CloudExperienceHost.getContext",
+                       "args": ["CloudExperienceHost", "TokenBroker", "TokenBroker", HOST_CAPS],
+                       "context": str(params.get("context") or "")}}
+                wv.evaluate_javascript(
+                    "(function(m){var f=window['CloudExperienceHost.Bridge.dispatchMessage'];if(f)f(m)})("
+                    + json.dumps(json.dumps(msg)) + ")", -1, None, None, None, None)
+            elif op == "close":
+                banner.set_text(f"Checking your {title} sign-in…")
+                wv.set_sensitive(False)
+            elif op == "done":
+                banner.set_text(f"Completing {title} sign-in…")
+                daemon.call("library.completeSignIn",
+                            {"provider": provider_id, "captured": "hosted", "session": str(state["session"])},
+                            finished)
+        elif method == "signin.failed":
+            banner.set_text(str(params.get("message") or "Sign-in failed."))
+            wv.set_sensitive(True)
+        return False
+
+    daemon.on_notification(on_notify)
+
+    def on_closed(*_a) -> None:
+        daemon.off_notification(on_notify)
+        if not state["done"]:
+            daemon.call("library.cancelSignIn", {"provider": provider_id}, lambda *_: None)
+
+    dlg.connect("closed", on_closed)
+    open_page(str(info.get("url") or ""), state["session"], info.get("headers") or {})

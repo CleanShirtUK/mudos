@@ -384,6 +384,12 @@ class Library:
         await self.push_provider(p)
         self.refresh(provider)
 
+    async def rpc_sign_in_message(self, provider: str, message: dict) -> None:
+        try:
+            await self.provider(provider).sign_in_message(message)
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+
     async def rpc_cancel_sign_in(self, provider: str) -> None:
         await self.provider(provider).sign_in_cancel()
 
