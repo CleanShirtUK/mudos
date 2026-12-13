@@ -78,6 +78,7 @@ signals:
 private:
     void readEvents();
     void tag(xcb_window_t window, quint32 appId);
+    bool isSteamClient(xcb_window_t window);
     void setCardinal(xcb_window_t window, xcb_atom_t atom, const QList<quint32> &values);
     void updateBaseLayer();
     void updateShown();

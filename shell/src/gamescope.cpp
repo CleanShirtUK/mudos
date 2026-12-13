@@ -191,6 +191,27 @@ void Gamescope::updateShown() {
     }
 }
 
+// The Valve Steam client's own windows (WM_CLASS "steam", including the
+// steamwebhelper ones) are never a game's, even when they appear while one
+// runs: the client maps its main window when it starts a game. Tagged as the
+// game, gamescope showed the Steam desktop window instead of the launch screen
+// while the game loaded (Clustertruck: ~30 s). Proton games are
+// "steam_app_<id>", so they still count.
+bool Gamescope::isSteamClient(xcb_window_t window) {
+    auto *reply = xcb_get_property_reply(
+        m_conn, xcb_get_property(m_conn, 0, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 0, 64), nullptr);
+    bool steam = false;
+    if (reply && xcb_get_property_value_length(reply) > 0) {
+        const QByteArray raw(static_cast<const char *>(xcb_get_property_value(reply)),
+                             xcb_get_property_value_length(reply));
+        for (const QByteArray &part : raw.split('\0'))
+            if (part.compare("steam", Qt::CaseInsensitive) == 0
+                || part.compare("steamwebhelper", Qt::CaseInsensitive) == 0) steam = true;
+    }
+    free(reply);
+    return steam;
+}
+
 void Gamescope::tag(xcb_window_t window, quint32 appId) {
     setCardinal(window, m_steamGame, {appId});
 }
@@ -203,7 +224,7 @@ void Gamescope::readEvents() {
             // Only one game runs at a time, so any window that is not ours and
             // appears while it runs is the game's (launchers, Wine, Flatpak
             // sandboxes all included, whatever their PID namespace).
-            if (m_gameAppId && !m_ours.contains(map->window)) {
+            if (m_gameAppId && !m_ours.contains(map->window) && !isSteamClient(map->window)) {
                 tag(map->window, m_gameAppId);
                 if (!map->override_redirect) {
                     m_gameWindows.removeAll(map->window);
