@@ -1,0 +1,61 @@
+#!/bin/bash
+# systemd-sleep hook (installed as /usr/lib/systemd/system-sleep/mudos-handheld-sleep
+# by setup-handheld.sh): a running game sleeps and wakes with the handheld.
+#
+#   pre   freeze each running game's scope (mudos-game-*.scope, in every user's
+#         manager) through the cgroup v2 freezer, so nothing is mid-frame or
+#         mid-buffer on the GPU or in PipeWire when the system goes down, as
+#         SteamOS does; note the screen brightness.
+#   post  give the GPU and audio a moment, then thaw exactly the games frozen
+#         here (a game the player had paused from the Guide stays paused),
+#         put the brightness back, and have Wi-Fi look for its network at once.
+#
+# Called as: mudos-handheld-sleep pre|post suspend|hibernate|hybrid-sleep|suspend-then-hibernate
+set -u
+STATE=/run/mudos-sleep
+LOG="logger -t mudos-handheld-sleep"
+
+user_managers() {   # "<user>" for every running user manager
+    for d in /run/user/[0-9]*; do
+        [[ -S $d/systemd/private ]] || continue
+        getent passwd "${d##*/}" | cut -d: -f1
+    done
+}
+
+ufree() { local who=$1; shift; timeout 5 systemctl --user --machine="$who@.host" "$@"; }
+
+case "${1:-}" in
+pre)
+    mkdir -p "$STATE"; : > "$STATE/frozen"
+    for who in $(user_managers); do
+        for unit in $(ufree "$who" list-units --type=scope --state=active --plain --no-legend 'mudos-game-*' 2>/dev/null | awk '{print $1}'); do
+            [[ $(ufree "$who" show -p FreezerState --value "$unit" 2>/dev/null) == running ]] || continue
+            if ufree "$who" freeze "$unit"; then
+                echo "$who $unit" >> "$STATE/frozen"; $LOG "froze $unit ($who)"
+            else
+                $LOG "could not freeze $unit ($who)"
+            fi
+        done
+    done
+    for bl in /sys/class/backlight/*; do
+        [[ -r $bl/brightness ]] && echo "$bl $(cat "$bl/brightness")" >> "$STATE/backlight"
+    done
+    ;;
+post)
+    if [[ -s $STATE/backlight ]]; then
+        while read -r bl level; do
+            [[ -w $bl/brightness && $level -gt 0 ]] && echo "$level" > "$bl/brightness" 2>/dev/null
+        done < "$STATE/backlight"
+    fi
+    if [[ -s $STATE/frozen ]]; then
+        sleep 0.5   # the GPU and PipeWire back first, so the game's next frame and buffer land
+        while read -r who unit; do
+            ufree "$who" thaw "$unit" && $LOG "thawed $unit ($who)" || $LOG "could not thaw $unit ($who)"
+        done < "$STATE/frozen"
+    fi
+    rm -rf "$STATE"
+    # Wi-Fi: look for the network now rather than at the next periodic scan.
+    command -v nmcli >/dev/null && (sleep 1; nmcli device wifi rescan >/dev/null 2>&1) &
+    ;;
+esac
+exit 0

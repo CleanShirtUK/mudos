@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Steam Deck / Handheld hardware setup (called by install.sh --profile handheld).
 # Configures Jupiter/Galileo display orientation & refresh rate, touch gestures,
-# InputPlumber (prevents Lizard Mode), scx_lavd scheduler, fan daemon, and S0ix sleep.
+# InputPlumber (prevents Lizard Mode), scx_lavd scheduler, fan daemon, and sleep on Power.
 set -euo pipefail
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -55,7 +55,18 @@ elif systemctl list-unit-files jupiter-fan-control.service >/dev/null 2>&1; then
     systemctl enable jupiter-fan-control.service >/dev/null 2>&1 || true
 fi
 
-# 4. Ensure S0ix sleep is allowed (remove any BC-250 nosuspend override if present)
+# 4. Sleep like a handheld: a press of Power sleeps (a long press still powers
+#    off), and a running game is frozen before sleep and thawed after (see
+#    mudos-handheld-sleep). The kernel's own sleep state is kept: the Deck LCD
+#    reports "deep" (S3), newer handhelds s2idle (S0ix); both are fast.
 rm -f /etc/systemd/sleep.conf.d/10-mudos-bc250-nosuspend.conf
+install -Dm644 /dev/stdin /etc/systemd/logind.conf.d/10-mudos-handheld-power.conf <<'CONF'
+# Mudos Handheld: Power sleeps; hold Power to switch off.
+[Login]
+HandlePowerKey=suspend
+HandlePowerKeyLongPress=poweroff
+HandleSuspendKey=suspend
+CONF
+install -Dm755 "$(dirname "$0")/mudos-handheld-sleep" /usr/lib/systemd/system-sleep/mudos-handheld-sleep
 
 log "Handheld (Steam Deck) hardware profile configured"
