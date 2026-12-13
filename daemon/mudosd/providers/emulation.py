@@ -414,6 +414,10 @@ class EmulationProvider(Provider):
             # Commands from the console (save/load state from the Guide).
             "network_cmd_enable": "true",
             "network_cmd_port": "55355",
+            # Surface core warnings/errors in the game's systemd journal.
+            "log_verbosity": "true",
+            "frontend_log_level": "2",
+            "libretro_log_level": "2",
         }
         settings.update(_retropad_binds())
         # RetroAchievements, signed in once (System › Accounts): every core
