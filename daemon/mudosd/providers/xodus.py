@@ -10,10 +10,13 @@ clearly labeled as unsupported by upstream Xodus.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -60,6 +63,9 @@ class XodusProvider(Provider):
         super().__init__(ctx)
         self._exe_override: str | None = None
         self._service_proc: asyncio.subprocess.Process | None = None
+        self._bridge_server: asyncio.AbstractServer | None = None
+        self._bridge_port: int = 0
+        self._bridge_key: str = ""
         self._supports_materialize: bool | None = None
 
     @property
@@ -340,31 +346,97 @@ class XodusProvider(Provider):
         if inst_path and Path(inst_path).is_dir():
             await asyncio.to_thread(shutil.rmtree, inst_path, True)
 
-    async def _ensure_service(self) -> None:
-        if not self.service_exe:
-            return
-        if self._service_proc and self._service_proc.returncode is None:
-            return
-        # Check whether xodus.sock is already live or left stale from a previous run
+    async def _ensure_bridge(self, sock_path: Path) -> tuple[int, str]:
+        """Start an authenticated loopback TCP → Unix-socket bridge for xgameruntime.dll."""
+        if self._bridge_server and self._bridge_server.is_serving() and self._bridge_port:
+            return self._bridge_port, self._bridge_key
+
+        key = secrets.token_hex(32)
+        expected = key.encode("ascii")
+
+        async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            up_writer: asyncio.StreamWriter | None = None
+            try:
+                supplied = await asyncio.wait_for(reader.readexactly(len(expected)), timeout=10.0)
+                if not hmac.compare_digest(supplied, expected):
+                    return
+                up_reader, up_writer = await asyncio.open_unix_connection(str(sock_path))
+
+                async def pump(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+                    try:
+                        while chunk := await src.read(65536):
+                            dst.write(chunk)
+                            await dst.drain()
+                    except (OSError, asyncio.CancelledError):
+                        pass
+                    finally:
+                        try:
+                            dst.write_eof()
+                        except (OSError, RuntimeError):
+                            pass
+
+                await asyncio.gather(pump(reader, up_writer), pump(up_reader, writer))
+            except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, asyncio.CancelledError):
+                pass
+            finally:
+                for w in (up_writer, writer):
+                    if w is not None:
+                        try:
+                            w.close()
+                            await w.wait_closed()
+                        except OSError:
+                            pass
+
+        srv = await asyncio.start_server(handle_client, "127.0.0.1", 0)
+        sock = srv.sockets[0]
+        self._bridge_server = srv
+        self._bridge_port = int(sock.getsockname()[1])
+        self._bridge_key = key
+        return self._bridge_port, self._bridge_key
+
+    async def _ensure_service(self) -> tuple[Path, int, str]:
         sock_path = self.ctx.paths.runtime / "xodus.sock"
-        if sock_path.exists():
+        if not self.service_exe:
+            return sock_path, 0, ""
+        already_live = False
+        if self._service_proc and self._service_proc.returncode is None and sock_path.exists():
+            already_live = True
+        elif sock_path.exists():
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
                     probe.settimeout(0.5)
                     probe.connect(str(sock_path))
-                return  # already listening
+                already_live = True
             except OSError:
                 sock_path.unlink(missing_ok=True)
+        if not already_live:
+            try:
+                self._service_proc = await asyncio.create_subprocess_exec(
+                    self.service_exe,
+                    env={**os.environ, "XDG_RUNTIME_DIR": str(self.ctx.paths.runtime)},
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                for _ in range(30):
+                    if sock_path.exists():
+                        try:
+                            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                                probe.settimeout(0.2)
+                                probe.connect(str(sock_path))
+                            break
+                        except OSError:
+                            pass
+                    await asyncio.sleep(0.1)
+            except OSError as err:
+                log.warning("could not start xodus-service: %s", err)
+                return sock_path, 0, ""
         try:
-            self._service_proc = await asyncio.create_subprocess_exec(
-                self.service_exe,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await asyncio.sleep(0.5)
+            port, key = await self._ensure_bridge(sock_path)
+            return sock_path, port, key
         except OSError as err:
-            log.warning("could not start xodus-service: %s", err)
+            log.warning("could not start xodus TCP bridge: %s", err)
+            return sock_path, 0, ""
 
     async def _has_materialize_chain(self) -> bool:
         if self._supports_materialize is not None:
@@ -382,9 +454,9 @@ class XodusProvider(Provider):
         install_path = Path(game.get("install_path") or "")
         if not install_path.is_dir():
             raise ProviderError(f"{game['title']} is not installed")
-        await self._ensure_service()
+        sock_path, bridge_port, bridge_key = await self._ensure_service()
 
-        # Prefer Proton-XO when installed, else user's chosen/default Proton
+        # Prefer Proton-XO (Nexus Runtime) when installed, else user's chosen/default Proton
         proton_path = ""
         if hasattr(self.ctx, "runners"):
             opts = self.ctx.runners.game_options(game["id"])
@@ -401,12 +473,6 @@ class XodusProvider(Provider):
         if not proton_path:
             proton_path = windows.proton_path(self.ctx.paths.home)
 
-        wine_bin = _resolve_wine_bin(proton_path)
-        if not wine_bin:
-            raise ProviderError(
-                "No Wine / Proton binary found for Xodus. Install GE-Proton or Proton-XO in Settings → Proton & Compatibility Tools."
-            )
-
         pid = str((game.get("extra") or {}).get("productId") or game["key"])
         market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
         # Only pass --exe if explicitly set by user (xodus-cli matches exact Windows segment paths
@@ -415,9 +481,29 @@ class XodusProvider(Provider):
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
         env = await windows.umu_env("xbox", pid, prefix)
         env["PROTONPATH"] = proton_path
-        env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
+        env["XODUS_SOCKET"] = str(sock_path)
+        env["XODUS_SAVE_SYNC"] = "1"
+        if bridge_port and bridge_key:
+            env["XODUS_BRIDGE_PORT"] = str(bridge_port)
+            env["XODUS_BRIDGE_KEY"] = bridge_key
 
-        argv = [self.exe, "run", str(install_path), wine_bin, "--market", market]
+        # Use Proton's own session script when present (initializes DXVK, VKD3D,
+        # xgameruntime.dll, and waits for wineserver before xodus-cli tears down
+        # the decrypted launch view); fall back to raw wine binary otherwise.
+        proton_script = Path(proton_path) / "proton" if proton_path else Path()
+        if proton_path and proton_script.is_file():
+            wine_runner = str(_write_proton_wrapper(self.ctx.paths.runtime, self.ctx.paths.home, pid, Path(proton_path), prefix))
+            # Proton session manages its own DLL overrides (DXVK, VKD3D, xgameruntime)
+            env.pop("WINEDLLOVERRIDES", None)
+        else:
+            wine_runner = _resolve_wine_bin(proton_path)
+            if not wine_runner:
+                raise ProviderError(
+                    "No Wine / Proton binary found for Xodus. Install Proton-XO (Nexus Runtime) in Settings → Proton & Compatibility Tools."
+                )
+            env["WINEDLLOVERRIDES"] = "xgameruntime=n,b"
+
+        argv = [self.exe, "run", str(install_path), wine_runner, "--market", market]
         if await self._has_materialize_chain():
             argv.append("--materialize-chain")
         if explicit_exe:
@@ -583,6 +669,49 @@ def _resolve_pc_content_id(pid: str, bundled_ids: list[str], market: str) -> str
                         next_ids.append(bid)
         to_check = next_ids
     return ""
+
+
+def _write_proton_wrapper(runtime_dir: Path, home: Path, pid: str, proton_dir: Path, prefix: Path) -> Path:
+    """Create a Proton session launch wrapper for ``xodus-cli run <source> <wrapper>``.
+
+    Runs the game through ``<proton_dir>/proton run`` so DXVK, VKD3D-Proton, and
+    ``xgameruntime.dll`` initialize properly inside the managed prefix, then waits
+    on ``wineserver -w`` so ``xodus-cli`` keeps the decrypted launch view alive.
+    """
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", pid)
+    scripts = runtime_dir / "mudos" / "xodus-launchers"
+    scripts.mkdir(parents=True, exist_ok=True)
+    wrapper = scripts / f"{safe}.sh"
+    proton_py = proton_dir / "proton"
+    wineserver = proton_dir / "files" / "bin" / "wineserver"
+    steam_root = home / ".local" / "share" / "Steam"
+    body = "\n".join([
+        "#!/bin/sh",
+        "unset WINEPREFIX",
+        f"export STEAM_COMPAT_DATA_PATH={shlex.quote(str(prefix))}",
+        f"export STEAM_COMPAT_CLIENT_INSTALL_PATH={shlex.quote(str(steam_root))}",
+        "export UMU_ID='xodus-nexus'",
+        "export UMU_USE_STEAM='0'",
+        "export PYTHONDONTWRITEBYTECODE='1'",
+        'case "${1:-}" in',
+        '  /*)',
+        '    mudos_xodus_cmd="Z:$1"',
+        '    shift',
+        '    set -- "$mudos_xodus_cmd" "$@"',
+        '    ;;',
+        'esac',
+        f"if [ ! -x {shlex.quote(str(wineserver))} ]; then",
+        f"  exec {shlex.quote(str(proton_py))} run \"$@\"",
+        "fi",
+        "launch_status=0",
+        f"{shlex.quote(str(proton_py))} run \"$@\" || launch_status=$?",
+        f"WINEPREFIX={shlex.quote(str(prefix / 'pfx'))} {shlex.quote(str(wineserver))} -w || true",
+        'exit "$launch_status"',
+        "",
+    ])
+    wrapper.write_text(body)
+    wrapper.chmod(0o700)
+    return wrapper
 
 
 def _resolve_wine_bin(proton_path: str) -> str:

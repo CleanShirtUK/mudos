@@ -91,10 +91,14 @@ class XodusTests(unittest.TestCase):
             }
             with patch("mudosd.providers.windows.umu_id", return_value="umu-default"):
                 spec = asyncio.run(prov.launch(game))
-            self.assertEqual(spec.argv[:4], ["/usr/bin/xodus-cli", "run", str(game_dir), str(xo_wine)])
+            self.assertEqual(spec.argv[:3], ["/usr/bin/xodus-cli", "run", str(game_dir)])
+            wrapper_path = Path(spec.argv[3])
+            self.assertTrue(wrapper_path.is_file())
+            self.assertIn(str(xo_dir / "proton"), wrapper_path.read_text())
             self.assertNotIn("--exe", spec.argv)
             self.assertEqual(spec.env["PROTONPATH"], str(xo_dir))
-            self.assertEqual(spec.env["WINEDLLOVERRIDES"], "xgameruntime=n,b")
+            self.assertIn("XODUS_SOCKET", spec.env)
+            self.assertNotIn("WINEDLLOVERRIDES", spec.env)
 
     def test_catalogue_hides_unsupported_by_default(self):
         with tempfile.TemporaryDirectory() as td:
