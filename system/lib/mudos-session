@@ -75,13 +75,14 @@ fi
 # shellcheck disable=SC2086
 gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell &
 gamescope_pid=$!
-# (The unit's KillMode=mixed sends systemd's SIGTERM to this script only, so
-# the trap always runs before gamescope goes; with both signalled at once a
-# fast-crashing gamescope won the race and its 139 still failed the unit.)
+# The unit's KillMode=mixed sends systemd's SIGTERM to this script only, so
+# the trap always runs before gamescope is told to go. Every command in it
+# must not fail: under set -e a failing `wait` (gamescope's 134/139) or
+# `kill` (gamescope already gone) would exit with that status, not 0.
 stop() {
-    kill -TERM "$gamescope_pid" 2>/dev/null
-    ( sleep 5; kill -KILL "$gamescope_pid" 2>/dev/null ) &
-    wait "$gamescope_pid" 2>/dev/null
+    kill -TERM "$gamescope_pid" 2>/dev/null || true
+    ( sleep 5; kill -KILL "$gamescope_pid" 2>/dev/null || true ) &
+    wait "$gamescope_pid" 2>/dev/null || true
     exit 0
 }
 trap stop TERM INT HUP
