@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
@@ -52,10 +53,28 @@ void Themes::rescan()
                 continue;
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
             m_dirs.insert(id, dir);
+            // Enough of the look to draw a preview card on Appearance: its
+            // background, its colours, and which of them it starts with.
+            const QJsonArray flavours = o.value("flavours").toArray();
+            QStringList colours;
+            QString accent;
+            for (const QJsonValue &v : flavours) {
+                const QJsonObject fl = v.toObject();
+                colours << fl.value("color").toString();
+                if (fl.value("id").toString() == o.value("defaultFlavour").toString())
+                    accent = fl.value("color").toString();
+            }
+            if (accent.isEmpty() && !colours.isEmpty())
+                accent = colours.first();
             found.insert(id, { { "id", id },
                                { "name", o.value("name").toString(id) },
                                { "author", o.value("author").toString() },
                                { "description", o.value("description").toString() },
+                               { "layout", o.value("layout").toString() },
+                               { "background", o.value("colors").toObject().value("background").toString() },
+                               { "surface", o.value("colors").toObject().value("surfaceHigh").toString() },
+                               { "accent", accent },
+                               { "colours", colours },
                                { "builtin", builtin } });
         }
     }
