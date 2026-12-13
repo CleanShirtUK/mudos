@@ -329,3 +329,33 @@ class ProviderListTests(unittest.TestCase):
             return (None,)
         with tempfile.TemporaryDirectory() as td:
             asyncio.run(go(Path(td)))
+
+    def test_slow_store_listed_as_checking_then_pushed(self):
+        from mudosd.library import Library
+        async def go(tmp):
+            paths = Paths(home=tmp / "home", runtime=tmp / "run"); paths.ensure()
+            ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+            sent = []
+            ctx.rpc.notify = lambda method, params: sent.append((method, params))
+            class Slow(XodusProvider):
+                id = "slow"
+                async def available(self):
+                    await asyncio.sleep(0.3)
+                    return True, ""
+            lib = Library.__new__(Library)
+            lib.ctx = ctx; lib.providers = {"slow": Slow(ctx), "xodus": XodusProvider(ctx)}
+            lib._settled = set(); lib._refreshing = {}; lib._provider_state = {}
+            async def signed_in(p):
+                return (None,)
+            lib.signed_in = signed_in
+            lib.STATE_WAIT = 0.05
+            t0 = asyncio.get_running_loop().time()
+            states = await lib.rpc_providers()
+            self.assertLess(asyncio.get_running_loop().time() - t0, 0.25)
+            self.assertEqual([s["id"] for s in states], ["slow", "xodus"])
+            self.assertEqual(states[0]["reason"], "Checking…")
+            self.assertTrue(states[0]["needsAccount"])
+            await asyncio.sleep(0.4)
+            self.assertEqual([(m, p["id"], p["available"]) for m, p in sent], [("provider.changed", "slow", True)])
+        with tempfile.TemporaryDirectory() as td:
+            asyncio.run(go(Path(td)))

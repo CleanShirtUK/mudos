@@ -367,20 +367,39 @@ class Library:
 
     # ---- RPC: providers ----------------------------------------------------
     async def rpc_providers(self) -> list[dict]:
-        return [await self._safe_state(p) for p in self.providers.values()]
+        return list(await asyncio.gather(*(self._safe_state(p) for p in self.providers.values())))
+
+    STATE_WAIT = 3.0   # seconds one store may take before the list goes without it
+
+    def _placeholder(self, provider: Provider, reason: str, error: str = "") -> dict:
+        return {"id": provider.id, "name": provider.name, "kind": provider.kind,
+                "needsAccount": provider.needs_account, "available": False, "reason": reason,
+                "account": None, "settled": False, "busy": True, "refreshing": True, "games": 0,
+                "platforms": [], "client": None, "error": error}
 
     async def _safe_state(self, provider: Provider) -> dict:
-        """One store's state; a store that fails to answer (still setting
-        itself up on a first boot) must not empty the whole list."""
+        """One store's state, without holding up the others. On a console's
+        first boot a store can take minutes to answer (or fail) while it sets
+        itself up; the whole list used to wait for the slowest, so setup's
+        Accounts step showed no stores at all. A store slower than STATE_WAIT
+        is listed as still checking, and its real state follows as
+        provider.changed once it has one."""
+        task = asyncio.ensure_future(self.provider_state(provider))
         try:
-            return await self.provider_state(provider)
+            return await asyncio.wait_for(asyncio.shield(task), self.STATE_WAIT)
+        except asyncio.TimeoutError:
+            log.info("%s: state slow, listed as checking", provider.id)
+
+            def done(t: asyncio.Future) -> None:
+                if not t.cancelled() and t.exception() is None:
+                    self.ctx.rpc.notify("provider.changed", t.result())
+                elif not t.cancelled():
+                    log.warning("%s: state unavailable: %s", provider.id, t.exception())
+            task.add_done_callback(done)
+            return self._placeholder(provider, "Checking…")
         except Exception as err:  # noqa: BLE001
             log.warning("%s: state unavailable: %s", provider.id, err)
-            return {"id": provider.id, "name": provider.name, "kind": provider.kind,
-                    "needsAccount": provider.needs_account, "available": False,
-                    "reason": "Still starting. Try again in a moment.", "account": None,
-                    "settled": False, "busy": True, "refreshing": True, "games": 0,
-                    "platforms": [], "client": None, "error": str(err)}
+            return self._placeholder(provider, "Still starting. Try again in a moment.", str(err))
 
     async def rpc_sign_in(self, provider: str) -> dict[str, Any]:
         try:
