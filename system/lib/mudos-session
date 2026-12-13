@@ -64,5 +64,17 @@ if grep -qs 'DRIVER=virtio-pci' /sys/class/drm/card*/device/uevent 2>/dev/null \
     exec cage -s -- /usr/bin/mudos-shell
 fi
 
+# gamescope runs as a child, not exec'd: it can abort while exiting (heap
+# corruption in its libseat/logind teardown, on most deliberate stops on the
+# Steam Deck), and as the unit's main process that dump made every stop a
+# failure, which opened the recovery menu instead of restarting the console.
+# A stop (SIGTERM from systemd) ends here cleanly whatever gamescope does on
+# its way out; gamescope ending by itself (a crash while playing) still
+# passes its status on, so the unit restarts it and a crash loop still
+# reaches recovery.
 # shellcheck disable=SC2086
-exec gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell
+gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell &
+gamescope_pid=$!
+trap 'kill -TERM "$gamescope_pid" 2>/dev/null; wait "$gamescope_pid" 2>/dev/null; exit 0' TERM INT HUP
+wait "$gamescope_pid"
+exit $?
