@@ -22,7 +22,7 @@ FocusScope {
         Qt.callLater(focusWindow)
     }
     function focusWindow() {
-        if (open < 0) return
+        if (open < 0 || Ui.pagesOpen > 0) return   // a page was pushed meanwhile: it keeps the controller
         const it = spaces.itemAt(open)
         if (it && it.item) it.item.forceActiveFocus()
     }

@@ -401,6 +401,26 @@ Window {
         target: Gamepad
         function onAnyInput() { home.wake() }
     }
+    // Focus never stays in a page below the top of the stack. A page's
+    // delayed focus call (Qt.callLater, a Behavior) can land after another
+    // page was pushed over it; the controller then drives the hidden page and
+    // B cannot back out (found by the UI fuzzer: aqua's dock under Game
+    // Detail). Overlays and dialogs outside the stack are left alone.
+    onActiveFocusItemChanged: Qt.callLater(keepFocusOnTop)
+    function keepFocusOnTop() {
+        if (stack.depth < 2 || !stack.currentItem) return
+        const below = []
+        for (let i = 0; i < stack.depth - 1; i++) below.push(stack.get(i, StackView.DontLoad))
+        for (let it = home.activeFocusItem; it; it = it.parent) {
+            if (it === stack.currentItem) return
+            if (below.indexOf(it) >= 0) {
+                console.info("focus: moved back from a page under the top one")
+                stack.currentItem.forceActiveFocus()
+                return
+            }
+        }
+    }
+
     // UI test probe (Backend.probeEnabled: MUDOS_STATE_PROBE set): the
     // navigation state as JSON whenever it changes, for the chaos fuzzer.
     function describeItem(item) {
@@ -420,9 +440,9 @@ Window {
         let budget = 600
         const walk = (it) => {
             if (!it || budget-- <= 0 || !it.visible) return
-            for (const k of ["currentIndex", "selected", "page"]) {
+            for (const k of ["currentIndex", "selected", "page", "sel", "sub", "target", "chosen", "section"]) {
                 const v = it[k]
-                if (typeof v === "number") out.push(k[0] + v)
+                if (typeof v === "number") out.push(k + v)
             }
             if (typeof it.contentX === "number" && typeof it.contentY === "number")
                 out.push("s" + Math.round(it.contentX) + "," + Math.round(it.contentY))
