@@ -146,14 +146,17 @@ FocusScope {
                        { label: "Installed builds", value: String((tab.runnersInfo.installed || []).length) },
                    ] } },
         { text: "Saves", icon: "folder",
-          detail: homeSaves.on ? "Home server" : "",
+          // An address from setup whose key was never added: say it is
+          // unfinished, not just off (B12).
+          detail: homeSaves.on ? "Home server" : homeSaves.host && !homeSaves.hostKey ? "Finish setting up" : "",
           action: () => tab.open("HomeSavesPage.qml"),
           panel: { title: "Saves",
                    about: "Store games sync with their store's cloud and emulated games with RomM. "
                         + "Games no store keeps saves for can back up to a computer at home.",
                    facts: [{ label: "Home server", value: homeSaves.on ? homeSaves.user + "@" + homeSaves.host
+                                                        : homeSaves.host && !homeSaves.hostKey ? "Not finished: needs your password once"
                                                         : homeSaves.host ? "Off" : "Not set up",
-                             tone: homeSaves.on ? "good" : "" }] } },
+                             tone: homeSaves.on ? "good" : homeSaves.host && !homeSaves.hostKey ? "warn" : "" }] } },
         Ui.hardwareProfile === "bc250"
             ? { text: "BC-250 Hardware", icon: "sparkle",
                 detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Math.round(bc250.sensors.cpuTempC) + "°C" : "",

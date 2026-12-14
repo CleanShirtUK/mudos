@@ -64,8 +64,9 @@ SubPage {
              + "and brings them back before you play, with Ludusavi. Your password is used once, to let the "
              + "console in with its own key; it is not kept.",
         facts: [
-            { label: "Status", value: page.status.on ? "On" : page.status.host ? "Off" : "Not set up",
-              tone: page.status.on ? "good" : "" },
+            { label: "Status", value: page.status.on ? "On" : page.status.host && !page.status.hostKey ? "Not finished: needs your password once"
+                                    : page.status.host ? "Off" : "Not set up",
+              tone: page.status.on ? "good" : page.status.host && !page.status.hostKey ? "warn" : "" },
             { label: "Server", value: page.status.host ? page.status.user + "@" + page.status.host : "—" },
             { label: "Folder", value: page.status.host ? page.status.folder : "—" },
         ].concat(page.status.hostKey ? [{ label: "Server's key", value: page.status.hostKey.replace("SHA256:", "").slice(0, 16) + "…" }] : []),
