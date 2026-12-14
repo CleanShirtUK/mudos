@@ -39,7 +39,8 @@ FocusScope {
         list.forceActiveFocus()
     }
     function filled(f) { return (values[f.id] || "").trim() !== "" && values[f.id] !== "https://" }
-    readonly property bool complete: requireAll ? fields.every(f => filled(f)) : fields.some(f => filled(f))
+    // A field marked optional never holds the form back.
+    readonly property bool complete: requireAll ? fields.every(f => f.optional || filled(f)) : fields.some(f => filled(f))
 
     Column {
         id: column

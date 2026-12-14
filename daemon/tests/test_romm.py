@@ -170,6 +170,46 @@ class DiscListOnlyTest(unittest.TestCase):
         rom = {"has_nested_single_file": True, "fs_size_bytes": 32768}
         self.assertEqual(self.check(rom, exts=("gb", "gbc", "zip")), "")
 
+class LocalAddressTest(unittest.TestCase):
+    """The address at home is used once it has answered; the public one
+    until then and whenever it does not (F7). Adding it keeps the token."""
+
+    def provider(self, root):
+        from types import SimpleNamespace
+        from mudosd.providers.romm import RommProvider
+        ctx = SimpleNamespace(paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
+                                                    provider_config=lambda pid: root / "cfg" / pid))
+        return RommProvider(ctx)
+
+    def test_local_used_only_when_it_answers(self):
+        import time
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            romm = self.provider(Path(tmp))
+            romm._save_auth("https://romm.example", "rmm_t", "http://192.168.0.5:8080")
+            with mock.patch("threading.Thread") as thread:
+                self.assertEqual(romm._auth()["url"], "https://romm.example")   # not checked yet
+                thread.assert_called_once()
+                romm._check_local = lambda local: None
+            romm._local_seen = ("http://192.168.0.5:8080", True, time.monotonic())
+            auth = romm._auth()
+            self.assertEqual((auth["url"], auth["publicUrl"]), ("http://192.168.0.5:8080", "https://romm.example"))
+            romm._local_seen = ("http://192.168.0.5:8080", False, time.monotonic())
+            self.assertEqual(romm._auth()["url"], "https://romm.example")
+
+    def test_adding_local_keeps_token(self):
+        import asyncio
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            romm = self.provider(Path(tmp))
+            romm._save_auth("https://romm.example", "rmm_t")
+            romm._get_json = lambda path, auth=None: [{"id": 1}]
+            asyncio.run(romm.sign_in_complete({"url": "https://romm.example", "code": "",
+                                               "localUrl": "192.168.0.5:8080"}))
+            saved = json.loads(romm._auth_file.read_text())
+            self.assertEqual(saved["token"], "rmm_t")
+            self.assertEqual(saved["localUrl"], "http://192.168.0.5:8080")
+
 
 if __name__ == "__main__":
     unittest.main()

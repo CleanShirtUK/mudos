@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import threading
 import time
 import re
 import logging
@@ -38,6 +39,7 @@ from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_p
 log = logging.getLogger(__name__)
 
 USER_AGENT = "mudos"
+LOCAL_CHECK_EVERY = 300   # seconds before asking again whether the address at home answers
 PAGE = 500
 COMPLETE = ".mudos-complete"
 
@@ -63,15 +65,47 @@ class RommProvider(Provider):
             data = json.loads(self._auth_file.read_text())
         except (OSError, ValueError):
             return None
-        return data if data.get("url") and data.get("token") else None
+        if not (data.get("url") and data.get("token")):
+            return None
+        # At home, the server's local address when it answers there (F7):
+        # faster than going out and back in, and it works when the public
+        # address does not. Which one is chosen in the background, never
+        # holding up a request; the public address until the first check.
+        if local := data.get("localUrl"):
+            data["publicUrl"] = data["url"]
+            if self._local_ok(local):
+                data["url"] = local
+        return data
 
-    def _save_auth(self, url: str, token: str) -> None:
+    def _local_ok(self, local: str) -> bool:
+        seen = getattr(self, "_local_seen", None)
+        if seen is None or seen[0] != local or time.monotonic() - seen[2] > LOCAL_CHECK_EVERY:
+            if not getattr(self, "_local_checking", False):
+                self._local_checking = True
+                threading.Thread(target=self._check_local, args=(local,), daemon=True).start()
+        return bool(seen and seen[0] == local and seen[1])
+
+    def _check_local(self, local: str) -> None:
+        try:
+            req = urllib.request.Request(local + "/api/heartbeat", headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                ok = resp.status == 200
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+            ok = False
+        previous = getattr(self, "_local_seen", None)
+        if not previous or previous[1] != ok:
+            log.info("RomM: %s", f"using the address at home, {local}" if ok else "the address at home does not answer; using the public one")
+        self._local_seen = (local, ok, time.monotonic())
+        self._local_checking = False
+
+    def _save_auth(self, url: str, token: str, local: str = "") -> None:
         path = self._auth_file
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.touch(mode=0o600)
-        tmp.write_text(json.dumps({"url": url, "token": token}))
+        tmp.write_text(json.dumps({"url": url, "token": token, **({"localUrl": local} if local else {})}))
         tmp.replace(path)
+        self._local_seen = None
 
     # ---- http --------------------------------------------------------------
     def _request(self, path: str, *, auth: dict | None = None, data: bytes | None = None,
@@ -105,14 +139,15 @@ class RommProvider(Provider):
         auth = self._auth()
         if not auth:
             return None
-        if not self._me or self._me[0] != auth["url"]:
-            name = urllib.parse.urlparse(auth["url"]).hostname or auth["url"]
+        public = auth.get("publicUrl") or auth["url"]
+        if not self._me or self._me[0] != public:
+            name = urllib.parse.urlparse(public).hostname or public
             try:  # a friendlier name when the token may read the user (scope me.read)
                 me = await asyncio.to_thread(self._get_json, "/api/users/me", auth)
-                name = f"{me.get('username') or name} on {urllib.parse.urlparse(auth['url']).hostname}"
+                name = f"{me.get('username') or name} on {urllib.parse.urlparse(public).hostname}"
             except ProviderError:
                 pass
-            self._me = (auth["url"], name)
+            self._me = (public, name)
         return {"name": self._me[1]}
 
     # ---- sign in -----------------------------------------------------------
@@ -124,8 +159,13 @@ class RommProvider(Provider):
                     "console and choose Pair to get a code.",
             fields=[
                 {"id": "url", "label": "Server address", "kind": "url",
-                 "value": previous["url"] if previous else "https://"},
-                {"id": "code", "label": "Pairing code (or the token itself)", "kind": "code", "value": ""},
+                 "value": (previous.get("publicUrl") or previous["url"]) if previous else "https://"},
+                {"id": "localUrl", "label": "Address at home (optional)", "kind": "url", "optional": True,
+                 "value": (previous or {}).get("localUrl", "")},
+                # Signed in already: leave it empty to keep the token (to add
+                # the address at home without pairing again).
+                {"id": "code", "label": "Pairing code (or the token itself)", "kind": "code", "value": "",
+                 "optional": bool(previous)},
             ])
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
@@ -134,7 +174,13 @@ class RommProvider(Provider):
         except (TypeError, ValueError):
             raise ProviderError("Enter the server address and pairing code.") from None
         url = _normalise_url(values.get("url", ""))
+        # At home a server is usually plain http: that unless a scheme is given.
+        local = str(values.get("localUrl") or "").strip()
+        local = "" if local in ("", "https://", "http://") else _normalise_url(local if "://" in local else "http://" + local)
         code = "".join(str(values.get("code", "")).split())
+        previous = self._auth()
+        if not code and previous:
+            code = previous["token"]
         if not url or not code:
             raise ProviderError("Enter the server address and pairing code.")
         token = code if code.startswith("rmm_") else await asyncio.to_thread(self._exchange, url, code)
@@ -142,7 +188,7 @@ class RommProvider(Provider):
         platforms = await asyncio.to_thread(self._get_json, "/api/platforms", auth)
         if not isinstance(platforms, list):
             raise ProviderError("That server did not answer like RomM.")
-        self._save_auth(url, token)
+        self._save_auth(url, token, local)
         self._me = None
         self._index = None
         self._index_file.unlink(missing_ok=True)
