@@ -84,7 +84,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | RomM downloads cut short resume instead of starting over; no TypeError retry in installs | e237070 |
 | Home Saves: "Finish setting up" asks for the password once; a failed retry shows its error (part 2 of B12) | 30e9cea |
 | Steam DRM race: games start only once Valve's client has *signed in* (the old check passed ~20 s early); the quick-exit retry waits too | 0635cd1 |
-| Steam installs the native Linux build when a game has one (Aurelia alone picked Windows for every game); a per-game platform set in Aurelia wins; Windows when there are no Linux depots | (this commit) |
+| Steam installs the native Linux build when a game has one (Aurelia alone picked Windows for every game); a per-game platform set in Aurelia wins; Windows when there are no Linux depots | fa544ef |
 
 ### State of the BC-250 UAT console (2026-12-14)
 
