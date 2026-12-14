@@ -345,7 +345,7 @@ Two requests from the first run of Bc250GuidePage, not bugs:
   "this board is unstable" from "this unlock is unstable": if so, say that in
   the step's text, or make it a short (15-20 s) check.
 
-## Onboarding: Lossless Scaling "not in your Steam library" (2026-12-14, BC-250)
+## Onboarding: Lossless Scaling "not in your Steam library" (2026-12-14, BC-250) — fixed in c0c780e
 
 Signed in to Steam in onboarding, the frame generation step says Lossless
 Scaling is not in the Steam library, though it is.
