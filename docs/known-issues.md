@@ -2,6 +2,23 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## BC-250 guided tuning: the "36 cores" step is 32 (2026-12-14, BC-250)
+
+`CU_LADDER` in `daemon/mudosd/hardware/bc250.py` gives 36 CUs as
+`0x17,0x17,0x17,0x17`. 0x17 has four bits set: four WGPs, 8 CUs per shader
+array, 32 in all, the same count as the step before. On the console
+bc250-cu-apply reported "32 of 40 CUs active (0x17,...)" for the guide's 36
+step. Not unsafe (what passes is what was tested), but the guide tests 32
+twice, and if "36" passes and 40 fails the console shows 36 while running 32.
+
+Fix: 36 = two arrays at five WGPs and two at four, `0x1f,0x1f,0x0f,0x0f`
+(10+10+8+8). Add a test that every ladder entry's label equals
+`count_cus_from_wgp_mask(mask)`, which would have caught it.
+
+Otherwise the core unlock (Mudos's own bc250-cu-apply through umr) worked on
+real hardware for the first time here: 24 → 32 applied live, register writes
+accepted.
+
 ## BC-250 guided tuning: wants a real progress bar; the 24-core step (2026-12-14, BC-250)
 
 Two requests from the first run of Bc250GuidePage, not bugs:
