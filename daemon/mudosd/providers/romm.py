@@ -364,6 +364,9 @@ class RommProvider(Provider):
                 await asyncio.to_thread(_unzip, dest, folder)
             job.update(stage="Checking", progress=-1, force=True)
             await asyncio.to_thread(self._check_after, game, system, folder)
+            if system.kyty and dest.suffix.lower() == ".zar":
+                # Faster to read than RomM's zstd copy: see KytyPs5Provider.to_lz4.
+                await self._emulation._kyty().to_lz4(dest, job)
         except asyncio.CancelledError:
             # Stopped by the console shutting down: the .part stays to resume.
             if getattr(job, "cancelled_by_player", False):

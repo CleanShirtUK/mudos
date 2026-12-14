@@ -88,3 +88,51 @@ class NewLinesTest(unittest.TestCase):
         with open(f.name, "a") as g:
             g.write("Title ID: PPSA1\nall good\n")
         self.assertEqual(_new_lines(f.name, start), ["Title ID: PPSA1", "all good"])
+
+
+class Lz4Test(unittest.TestCase):
+    def _provider(self, home, script):
+        import stat
+        from types import SimpleNamespace
+        from mudosd.providers.kyty_ps5 import KytyPs5Provider
+        tool = home / ".local/share/KytyPS5-Native/appimage/kyl4conv"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(script)
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+        p = KytyPs5Provider.__new__(KytyPs5Provider)
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home))
+        return p
+
+    def test_repacks_in_place(self):
+        import asyncio, tempfile
+        from pathlib import Path
+        home = Path(tempfile.mkdtemp())
+        p = self._provider(home, "#!/bin/sh\necho '  50.0%  in 1.0 GB  out 1.2 GB  900 MB/s raw  1 s'\n"
+                                 "printf lz4 > \"$2\"\necho 'done: 1.0 GB -> 1.2 GB (120.0% of zstd), 0 blocks stored raw'\n")
+        zar = home / "Game (PPSA38500).zar"
+        zar.write_text("zstd")
+        seen = []
+        job = SimpleJob(seen)
+        self.assertTrue(asyncio.run(p.to_lz4(zar, job)))
+        self.assertEqual(zar.read_text(), "lz4")
+        self.assertIn(0.5, seen)
+        self.assertFalse((home / "Game (PPSA38500).zar.lz4.part").exists())
+
+    def test_already_lz4(self):
+        import asyncio, tempfile
+        from pathlib import Path
+        home = Path(tempfile.mkdtemp())
+        p = self._provider(home, "#!/bin/sh\necho 'not a zstd ZArchive' >&2\nexit 1\n")
+        zar = home / "g.zar"
+        zar.write_text("lz4 already")
+        self.assertFalse(asyncio.run(p.to_lz4(zar, SimpleJob([]))))
+        self.assertEqual(zar.read_text(), "lz4 already")
+
+
+class SimpleJob:
+    def __init__(self, seen):
+        self.seen = seen
+
+    def update(self, progress=None, **kw):
+        if progress is not None:
+            self.seen.append(progress)

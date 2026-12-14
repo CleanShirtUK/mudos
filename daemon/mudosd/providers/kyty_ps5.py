@@ -36,6 +36,10 @@ log = logging.getLogger("mudosd.kyty_ps5")
 KYTY_RELEASES_API = "https://api.github.com/repos/MastaG/KytyPS5-Native/releases?per_page=5"
 MODPROBE_CONF = Path("/etc/modprobe.d/bc250-kyty.conf")
 TITLE_ID_RE = re.compile(r"^(PPSA\d{5}|CUSA\d{5})", re.IGNORECASE)
+# Re-packing a .zar as LZ4 (to_lz4): room for the new copy beside the old
+# (LZ4 runs larger than zstd).
+LZ4_ROOM = 1.6
+LZ4_PROGRESS = re.compile(r"\s*([\d.]+)%\s+in ")
 # Kyty's load errors (it logs one and exits), as the player is told them.
 KYTY_FAILURES = (
     (r"elf is not valid", "its game files are not a decrypted PS5 dump (eboot.bin can't be read). "
@@ -341,6 +345,46 @@ class KytyPs5Provider(Provider):
             failure_reasons=KYTY_FAILURES,
             failure_log=str(self.ctx.paths.home / ".local/share/KytyPS5-Native/logs" / f"{title_id}.log"),
         )
+
+    async def to_lz4(self, archive: Path, job: "Job") -> bool:
+        """Re-pack a zstd .zar as LZ4-HC (Kyty's KYL4, kyl4conv): bigger, but
+        far cheaper to decompress while a game streams from it. Same name, so
+        nothing else changes; every block is checked to round-trip. Skipped
+        (the zstd copy stays playable) for one already LZ4, without the tool,
+        or without room for both copies."""
+        tool = self.unpacked_dir / "kyl4conv"
+        if not tool.is_file():
+            log.info("no kyl4conv: %s stays zstd", archive.name)
+            return False
+        size = archive.stat().st_size
+        free = shutil.disk_usage(archive.parent).free
+        if free < size * LZ4_ROOM:
+            log.warning("%s stays zstd: %.0f GB free, LZ4 needs about %.0f GB more",
+                        archive.name, free / 1e9, size * LZ4_ROOM / 1e9)
+            return False
+        tmp = archive.with_name(archive.name + ".lz4.part")
+        job.update(stage="Making it faster to load", progress=0.0, force=True)
+        said: list[str] = []
+
+        def on_line(line: str) -> None:
+            said.append(line)
+            if m := LZ4_PROGRESS.match(line):
+                job.update(progress=min(float(m.group(1)) / 100, 0.999))
+        try:
+            # Its own level and thread count (all CPUs), at low priority.
+            await procutil.stream(["nice", "-n", "10", str(tool), str(archive), str(tmp)], on_line)
+        except procutil.CommandError as err:
+            tmp.unlink(missing_ok=True)
+            if "not a zstd ZArchive" in "\n".join(said) + err.output:
+                return False                      # already LZ4 (or not zstd): as it is
+            log.warning("kyl4conv failed on %s (%s): it stays zstd", archive.name, err)
+            return False
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        os.replace(tmp, archive)
+        log.info("%s re-packed as LZ4: %s", archive.name, next((l for l in said if l.startswith("done:")), ""))
+        return True
 
     async def _boost_cooling(self) -> None:
         bc250 = getattr(self.ctx, "bc250", None)
