@@ -47,6 +47,16 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **To do: tests run on a full-screen progress screen, B cancels.** *Find a
+  safe overclock* and *Unlock more graphics power* run inside the BC-250
+  Hardware menu today, with progress only in the side panel. Leaving the page
+  (B) does cancel the test ("Stress test cancelled by user", workers gone, no
+  trial flag: checked), but nothing says so. Wanted: starting a test opens a
+  full-screen progress page (stage, a real progress bar, temperatures, power)
+  whose only control is **B: Cancel**; on finish it shows the result and
+  returns. Share it with guided tuning, which wants the same progress bar
+  (see the guided-tuning note).
+
 - **To do: a store/platform badge on game cards** (e.g. "PS5", "Xbox",
   "RomM · SNES"). Cards show only status badges today (Installed, New,
   Playing, Drive unplugged); the source is only visible via Menu › Group by ›
