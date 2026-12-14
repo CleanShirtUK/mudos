@@ -21,6 +21,12 @@ if ((${#missing[@]})); then
     pacman -Syu --needed --noconfirm "${missing[@]}" || log "could not install ${missing[*]}: tuning stays at stock until the next update"
 fi
 
+# 0b. The fan/sensor chip (NCT6686D) has no ACPI or PCI id, so nothing loads
+#     its driver: without nct6687 (linux-cachyos-bc250) there is no "nct6686"
+#     hwmon, bc250-fancurve cannot start and the fans stay on the board's default.
+echo nct6687 > /etc/modules-load.d/bc250-fan.conf
+modprobe nct6687 2>/dev/null || true
+
 # 1. Default hardware configs (only created if not already tuned). Stock
 #    graphics cores (0x07 = 24 of 40) and no processor overclock (no
 #    /etc/bc250-smu-oc.conf): BC-250 Hardware's guided tuning raises them,

@@ -2,7 +2,7 @@
 """Mudos OS Live Installer (runs on tty1 of bootable Mudos PC / BC-250 / Handheld ISOs).
 
 Installs CachyOS + Mudos onto the selected internal drive with:
-  - GPT layout: 4 GiB FAT32 /boot (ESP) + Btrfs root (@, @home, @log, @cache, @tmp)
+  - GPT layout: 4 GiB FAT32 /boot (ESP) + Btrfs root (@, @home, @log, @cache, @tmp, @swap)
   - Limine bootloader + Btrfs Snapper rollback snapshots + Plymouth mudos splash
   - Profile-specific kernel & hardware setup (pc | bc250 | handheld)
   - Automatic detection & copy of MUDOS-SEED/mudos-seed.json (mode 0600) so first
@@ -30,6 +30,14 @@ MOUNT_ROOT = Path("/mnt")
 LOG_FILE = Path("/tmp/mudos-install.log")
 JSON_PROGRESS = False
 
+
+def swap_gib() -> int:
+    """Swap file size: the machine's memory, 4 to 16 GiB."""
+    try:
+        kb = int(next(ln.split()[1] for ln in open("/proc/meminfo") if ln.startswith("MemTotal:")))
+    except (OSError, StopIteration, ValueError):
+        return 8
+    return max(4, min(16, round(kb / 1048576)))
 
 def _log_line(line: str) -> None:
     try:
@@ -128,16 +136,21 @@ def partition_and_format(disk: str) -> tuple[str, str]:
 
     MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
     run(["mount", root_part, str(MOUNT_ROOT)])
-    for sub in ("@", "@home", "@log", "@cache", "@tmp"):
+    for sub in ("@", "@home", "@log", "@cache", "@tmp", "@swap"):
         run(["btrfs", "subvolume", "create", str(MOUNT_ROOT / sub)])
     run(["umount", str(MOUNT_ROOT)])
 
     btrfs_opts = "noatime,compress=zstd:1,space_cache=v2"
     run(["mount", "-o", f"{btrfs_opts},subvol=@", root_part, str(MOUNT_ROOT)])
-    for sub, mnt in (("@home", "home"), ("@log", "var/log"), ("@cache", "var/cache"), ("@tmp", "var/tmp")):
+    for sub, mnt in (("@home", "home"), ("@log", "var/log"), ("@cache", "var/cache"), ("@tmp", "var/tmp"),
+                     ("@swap", "swap")):
         target = MOUNT_ROOT / mnt
         target.mkdir(parents=True, exist_ok=True)
         run(["mount", "-o", f"{btrfs_opts},subvol={sub}", root_part, str(target)])
+    # Swap: without any, running out of memory freezes the console outright
+    # (the BC-250 lets the GPU take up to 14 GiB of its 16). Its own subvolume,
+    # so snapshots of @ never hold it; mkswapfile makes it NOCOW and uncompressed.
+    run(["btrfs", "filesystem", "mkswapfile", "--size", f"{swap_gib()}g", str(MOUNT_ROOT / "swap/swapfile")])
 
     boot_dir = MOUNT_ROOT / "boot"
     boot_dir.mkdir(parents=True, exist_ok=True)
@@ -234,6 +247,7 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
 
     emit("Configuring system, locale & networking…", 0.58, hostname)
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
+    fstab += "\n# Swap file (Btrfs subvolume @swap)\n/swap/swapfile none swap defaults 0 0\n"
     (MOUNT_ROOT / "etc/fstab").write_text(fstab, encoding="utf-8")
 
     # Hostname, locale, console keymap, timezone, NetworkManager
