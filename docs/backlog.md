@@ -31,7 +31,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F3 | Reconsider the 24-core stress step in guided tuning | BC-250 | [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Every guide panel drawn by each theme, matching that theme's guide menu, not only coloured by it: Quick Settings, Friends, and Achievements (F14) | Themes | [Smaller findings…] |
-| F5 | A Downloads tile in Quick Settings | Downloads | [Smaller findings…] |
 | F6 | A store/platform badge on game cards (PS5, Xbox, RomM…) | Library | [Smaller findings…] |
 | F11 | Downloads: a **Prioritise** option (this one next, pausing the current one and keeping what arrived), Move to front / back, Pause, and small downloads not stuck behind a big one (start them beside it, or order the queue smallest first) | Downloads | [Smaller findings…] |
 | F12 | Home Saves to common cloud services (Google Drive, Dropbox, OneDrive, any WebDAV) as well as an SSH server: sign in on the phone by QR, like Discord. rclone could carry it (it handles all of these); it would sit beside the SSH target in `homesaves.py`, with the same per-game folders, snapshots and before/after-play sync | Saves | User request, UAT 2026-12-14 |
@@ -92,6 +91,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F5: a Downloads tile in Quick Settings ("40% · 4 downloads"); A lists every download with its stage, percentage and speed, live; at Home, *Open Downloads* goes to the full page (over a game, only the list: a game never shows full Home) | (this commit) |
 | B10: the shell quits cleanly on SIGTERM (0.2 s; SDL3 had taken the signal as a quit event the shell ignored) | 0b76261 |
 | B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | 058960a |
 | B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | b0298be |

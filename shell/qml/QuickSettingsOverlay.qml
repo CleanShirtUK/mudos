@@ -3,8 +3,8 @@ import Mudos
 
 // Quick settings, from the Guide (in a game) or Guide at Home: a grid of
 // tiles two across — volume, brightness and power limit as sliders, then
-// Wi-Fi, Bluetooth, Streaming, the performance overlay, fan, refresh rate,
-// gamepad mode, frame generation, sound output and battery.
+// Wi-Fi, Bluetooth, Downloads, Streaming, the performance overlay, fan,
+// refresh rate, gamepad mode, frame generation, sound output and battery.
 FocusScope {
     id: root
     property var shell
@@ -13,7 +13,7 @@ FocusScope {
     property bool atHome: false
     signal closed()
 
-    // "main" | "wifi" | "bluetooth"
+    // "main" | "wifi" | "bluetooth" | "downloads"
     property string view: "main"
     property var audio: ({ available: false, volume: 100, muted: false, sinks: [], defaultSink: "" })
     // `available` unknown until the first answer: "Checking…", not "Unavailable".
@@ -23,6 +23,8 @@ FocusScope {
     property var frameGen: null
     property var handheld: ({ supported: false, battery: { present: false }, brightness: { available: false, percent: 100 }, tdp: { available: false, watts: 15, minW: 3, maxW: 15 }, display: { refreshHz: 60, optionsHz: [40, 45, 50, 60] } })
     property var bc250: null
+    // Downloads waiting or under way (jobs.list), the running ones first.
+    property var jobs: []
     property bool busy: false
     property string statusNote: ""
     // Inline Wi-Fi password entry
@@ -49,6 +51,26 @@ FocusScope {
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) root.bc250 = r })
         if (root.shell && root.shell.loadPerfOverlay) root.shell.loadPerfOverlay()
+        refreshJobs()
+    }
+    function refreshJobs() {
+        Backend.call("jobs.list", {}, (r, e) => {
+            if (e || !r) return
+            const live = r.filter(j => j.state === "running" || j.state === "queued")
+            root.jobs = live.filter(j => j.state === "running").concat(live.filter(j => j.state === "queued"))
+        })
+    }
+    function jobLine(j) {
+        if (j.state === "queued") return "Waiting"
+        const pct = j.progress >= 0 ? Math.round(j.progress * 100) + "%" : ""
+        const rate = j.rate > 0 ? (j.rate / 1e6).toFixed(1) + " MB/s" : ""
+        return [j.stage || "Downloading", pct, rate].filter(x => x).join(" · ")
+    }
+    // Progress as it happens, while the panel is open.
+    Connections {
+        target: Backend
+        enabled: root.visible
+        function onNotification(method, params) { if (method === "job.changed") root.refreshJobs() }
     }
     function stepBrightness(delta) {
         if (!handheld.brightness || !handheld.brightness.available) return
@@ -172,6 +194,19 @@ FocusScope {
               Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r })
               Qt.callLater(() => subList.forceActiveFocus())
           } },
+        { label: "Downloads", kind: "tile", span: 1, icon: "download",
+          on: root.jobs.some(j => j.state === "running"),
+          // The figures first: a long title is cut short, never the percentage.
+          value: !root.jobs.length ? "None"
+                 : root.jobs[0].state !== "running" ? root.jobs.length + " waiting"
+                 : (root.jobs[0].progress >= 0 ? Math.round(root.jobs[0].progress * 100) + "% · " : "")
+                   + (root.jobs.length > 1 ? root.jobs.length + " downloads" : root.jobs[0].title),
+          hint: "Show",
+          action: () => {
+              root.view = "downloads"
+              root.refreshJobs()
+              Qt.callLater(() => subList.forceActiveFocus())
+          } },
         streaming.installed
             ? { label: "Streaming", kind: "tile", span: 1, icon: "stream", on: !!streaming.enabled,
                 value: streaming.enabled ? "On" : "Off", hint: streaming.enabled ? "Turn off" : "Turn on",
@@ -284,6 +319,14 @@ FocusScope {
         }
     })) : [])
 
+    // At Home the full Downloads page is a press away; over a game only this
+    // list (a game never shows the full Home).
+    readonly property var downloadItems: (root.atHome && root.shell ? [{
+        text: "Open Downloads", subtitle: "Cancel, retry and finished downloads",
+        action: () => { root.closed(); root.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: root.shell }) } }] : [])
+        .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
+                                 : [{ text: "Nothing downloading", enabled: false }])
+
     Rectangle { anchors.fill: parent; color: Theme.scrim }
 
     Glass {
@@ -296,7 +339,8 @@ FocusScope {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 44; topMargin: 44 }
             spacing: 6
             Text {
-                text: root.view === "wifi" ? "Wi-Fi" : root.view === "bluetooth" ? "Bluetooth" : "Quick settings"
+                text: root.view === "wifi" ? "Wi-Fi" : root.view === "bluetooth" ? "Bluetooth"
+                      : root.view === "downloads" ? "Downloads" : "Quick settings"
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -451,7 +495,7 @@ FocusScope {
             focus: root.view !== "main" && !kb.visible
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
             rowHeight: 84
-            items: root.view === "wifi" ? root.wifiItems : root.btItems
+            items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
         }
 
         HintBar {
