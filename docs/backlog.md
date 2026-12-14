@@ -61,7 +61,7 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 | O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
 | O2 | GOG *Mirror's Edge* exits with 0 at launch: PhysX / redistributable not installed in the prefix? | Bug | BOARD, Deck stress |
 | O3 | RomM Switch *Super Mario Odyssey* arrived truncated (1.3 GB of 5.6 GB) and still counted as installed: re-test with e237070 (cut-short downloads now fail loudly and resume) | Verify | BOARD, Deck stress |
-| O4 | PSX multi-disc games as `.m3u` stubs (*Valkyrie Profile* 72-byte stub, *Legend of Dragoon*) don't start: check Mudos's multi-disc handling vs. what is on RomM | Bug? | BOARD, Deck stress |
+| O4 | PSX multi-disc: *Valkyrie Profile* is only an .m3u on the RomM server (its discs are missing there), now marked so (4a057ce). *Legend of Dragoon* has both CHDs and its .m3u on the server: still to install and try | Bug? | BOARD, Deck stress |
 | O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
 | O6 | Mudos Desktop onboarding copy for P4 (optional IGDB/SteamGridDB keys) and P2 (plain compatibility labels), to match Console OS | Verify | BOARD, P2/P4 note |
 | O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games | Test tooling | BOARD, Claude 04:10 |
