@@ -391,14 +391,18 @@ class SteamProvider(Provider):
                 await self._install(app_id, job, "--platform", "windows", *lib_opts)
 
     async def _choose_platform(self, app_id: str) -> str | None:
-        """The build to install: the player's own choice for this game if they
-        made one (Aurelia's per-game platform), else Linux when the game has a
-        Linux version, else None (Aurelia decides: the Windows build)."""
+        """The build to install. Linux when the game has a Linux version,
+        unless Aurelia explicitly chose Windows for it: a per-game platform, or
+        a Proton version pinned to it (a game Proton is forced for). Aurelia's
+        *automatic* choice is not explicit (it says Windows for every game).
+        With no Linux version, None: Aurelia installs the Windows build."""
         try:
-            cfg = await self._json("config", "game", app_id, timeout=60)
-            chosen = str((cfg or {}).get("platform_preference") or "").lower()
+            cfg = await self._json("config", "game", app_id, timeout=60) or {}
+            chosen = str(cfg.get("platform_preference") or "").lower()
             if chosen in ("linux", "windows"):
                 return chosen
+            if cfg.get("forced_proton_version"):
+                return "windows"
         except ProviderError as err:
             log.info("steam %s: no per-game settings: %s", app_id, err)
         try:

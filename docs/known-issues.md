@@ -171,6 +171,15 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **`mudosd` ignores SIGTERM for 90 s.** `systemctl --user restart mudosd`
+  (16:02:09): "INFO mudosd: stopping", then nothing until "State
+  'stop-sigterm' timed out. Killing." at 16:03:39, SIGKILL to `python3` and
+  `mudos-discord`. Something in shutdown waits forever (a running job's
+  subprocess, the Discord helper, or an unfinished task); restarts and
+  console power-offs are 90 s slower. Running installs did resume after.
+  Find the waiting task (`py-spy dump` during the stop), bound shutdown
+  (stop jobs, terminate helpers, then exit), and set `TimeoutStopSec=15`.
+
 - **Live installer: seeded Wi-Fi does not connect until the Wi-Fi screen.**
   With `MUDOS-SEED` Wi-Fi credentials, the live installer stays offline
   until its Wi-Fi step is reached; only then does it join. It should join the

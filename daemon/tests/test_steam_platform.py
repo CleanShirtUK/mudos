@@ -14,7 +14,7 @@ from mudosd.providers.steam import SteamProvider  # noqa: E402
 GAME = {"extra": {"appId": "1262060"}, "title": "Battle Ram"}
 
 
-def provider(errors, *, platforms=None, preference=None):
+def provider(errors, *, platforms=None, preference=None, forced_proton=None):
     """`platforms`: the store's list (None: no info, Aurelia picks);
     `preference`: Aurelia's per-game platform."""
     p = SteamProvider.__new__(SteamProvider)
@@ -23,7 +23,7 @@ def provider(errors, *, platforms=None, preference=None):
 
     async def json_(*args, **kw):
         if args[:2] == ("config", "game"):
-            return {"platform_preference": preference}
+            return {"platform_preference": preference, "forced_proton_version": forced_proton}
         if args[0] == "info":
             if platforms is None:
                 raise ProviderError("no store info")
@@ -89,6 +89,11 @@ class NativeByDefaultTest(unittest.TestCase):
         p, calls = provider([None], platforms=["Windows"], preference="Linux")
         asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [("--platform", "linux")])
+
+    def test_proton_pinned_to_the_game_means_windows(self):
+        p, calls = provider([None], platforms=["Windows", "Linux"], forced_proton="GE-Proton11-17")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "windows")])
 
     def test_other_errors_with_a_platform_are_not_retried(self):
         p, calls = provider(["Not enough space"], platforms=["Linux"])

@@ -21,8 +21,9 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
-| B14 | Steam builds: **native by default is fixed** (see below); still to do: a per-game *Version: Linux / Windows* switch in Launch options, and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
+| B14 | Steam builds: **native by default is fixed** (Linux when there is one, unless Aurelia explicitly chose Windows: a per-game platform or a pinned Proton). Still to do: choose *Linux or Windows* on the install screen for games with both, the same way the install screen offers a recomp/port; and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress | Launcher / Proton | [A game's first-run setup looks hung…] |
+| B15 | `mudosd` doesn't stop on SIGTERM: a restart waits the full 90 s and ends in SIGKILL (with `mudos-discord`); downloads resume fine, but restarts and shutdowns are 90 s slower | Daemon | [Smaller findings…] |
 | B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 
 ## Features and design changes
