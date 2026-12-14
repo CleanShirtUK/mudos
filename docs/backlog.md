@@ -14,7 +14,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B3 | The two spare CPU cores are never unlocked | BC-250 | [BC-250: the two spare CPU cores…] |
 | B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
 | B7 | Live installer: restarting after install waits 90 s on a stop job | Installer | [Live installer: restart after installing…] |
-| B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B12 | Home Saves from the seed: the console now says it is unfinished (4618014); still to do: Mudos Desktop puts a console key in the seed so no password is needed. Games without store cloud saves are not backed up until then | Saves | [Home Saves from the seed is only half set up…] |
 | B13 | A game's first-run setup: the splash now names Steam runtime installs and ProtonFixes' redistributable downloads with MB so far (817d365; redistributables not yet seen live). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
@@ -77,6 +76,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B8: a PS5 title that fails to load: Kyty started directly exits instead of showing its window, and the player is told why from its log (seen with a placeholder: "not a decrypted PS5 dump") | f2dee01 |
 | F19: the native versions (recomps/ports) shelf in Available starts with View All like the store shelves (Y: See all); it opens a grid of all 318 (seen on the console) | 9301be1 |
 | B1: processor speeds: stock is no config; steps are Stock / 3,500 efficient / 3,500 performance (undervolts, the only range the tool takes below per-board tuning); the helper fails loudly; trial rollback is stock. The console's stale 3,000 config was removed and the boot failure is gone; no speed applied or tested on the hardware | c8edf67 |
 | P3: artwork for a big library ~4x faster (IGDB searches 10 per call, IGDB and SteamGridDB side by side, overlapping SteamGridDB calls at 10/s, slowing down on 429): 1.0 → 0.26 s a game on the console | 070f3b3 |
