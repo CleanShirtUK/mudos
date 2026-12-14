@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -628,13 +629,15 @@ class Library:
         storage = getattr(self.ctx, "storage", None)
         target_sid = storage_id or (storage.default_id() if storage else "internal")
         install_root = storage.install_root_for(provider.id, target_sid) if storage else None
+        # Only providers whose install() takes install_root get one (a broad
+        # `except TypeError` retry here once hid real errors behind a chained
+        # "unexpected keyword argument" traceback, and ran installs twice).
+        takes_root = "install_root" in inspect.signature(provider.install).parameters
         try:
-            if install_root is not None:
+            if install_root is not None and takes_root:
                 await provider.install(game, job, install_root=install_root)
             else:
                 await provider.install(game, job)
-        except TypeError:
-            await provider.install(game, job)
         except Exception as err:  # noqa: BLE001
             # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
             # post-install warning even after installing all files cleanly.

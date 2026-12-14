@@ -195,6 +195,41 @@ class ResumeDownloadTest(unittest.TestCase):
         finally:
             server.shutdown()
 
+    def test_cut_short_keeps_part_then_resumes(self):
+        """The server ends the transfer early (no error, just fewer bytes than
+        it said): the .part stays, and the next try carries on from it."""
+        import tempfile, threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from pathlib import Path
+        from mudosd.providers.romm import _Interrupted
+        body, seen, cut = bytes(range(256)) * 4096, [], [200000]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                rng, cond = self.headers.get("Range"), self.headers.get("If-Range")
+                seen.append((rng, cond))
+                start = int(rng[6:-1]) if rng and cond == '"v1"' else 0
+                self.send_response(206 if start else 200)
+                self.send_header("ETag", '"v1"')
+                self.send_header("Content-Length", str(len(body) - start))
+                self.end_headers()
+                end = cut.pop() if cut else len(body)
+                self.wfile.write(body[start:end])
+                self.close_connection = True
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaises(_Interrupted):
+                    self._fetch(server, d)
+                self.assertEqual(Path(d, "game.bin.part").stat().st_size, 200000)
+                self.assertEqual(self._fetch(server, d).read_bytes(), body)
+            self.assertEqual(seen, [(None, None), ("bytes=200000-", '"v1"')])
+        finally:
+            server.shutdown()
+
     def test_no_tag_no_resume(self):
         import tempfile
         from pathlib import Path

@@ -377,6 +377,13 @@ class RommProvider(Provider):
                         done += len(chunk)
                         job.update(downloaded=done, total=total, progress=done / total if total else -1)
             if length and done != length:
+                # The server ended the transfer early. What arrived stays when
+                # it can be carried on from (the server named the file with a
+                # validator), so installing again resumes instead of starting
+                # a large download over.
+                if tag.is_file():
+                    raise _Interrupted(f"The download stopped early ({bytes_text(done)} of "
+                                       f"{bytes_text(length)}). Install it again to carry on where it stopped.")
                 part.unlink(missing_ok=True)
                 raise ProviderError(f"The download stopped early ({bytes_text(done)} of {bytes_text(length)}). "
                                     "Install it again.")

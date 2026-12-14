@@ -1232,7 +1232,8 @@ class PortsProvider(Provider):
         """Get one file the port needs into place (a disc's tracks beside
         it); how the port is told where."""
         temp = folder / ".mudos-fetch"
-        shutil.rmtree(temp, ignore_errors=True)
+        _clear_keeping_parts(temp)   # a download cut off last time carries on
+        keep_parts = False
         try:
             if own := self.supplied(entry, setup):
                 return await asyncio.to_thread(self._place_supplied, setup, own, folder)
@@ -1271,8 +1272,15 @@ class PortsProvider(Provider):
             for f, to in [(main, target), *((t, target.parent / t.name) for t in extras)]:
                 if not (to.is_file() and _same(f, to)):
                     await asyncio.to_thread(shutil.copyfile, f, to)
+        except ProviderError as err:
+            # RomM's download cut off part way: what arrived stays to resume.
+            keep_parts = type(err).__name__ == "_Interrupted"
+            raise
         finally:
-            shutil.rmtree(temp, ignore_errors=True)
+            if keep_parts:
+                _clear_keeping_parts(temp)
+            else:
+                shutil.rmtree(temp, ignore_errors=True)
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "input": setup.get("portInput") or "",
@@ -2038,3 +2046,14 @@ def _clear_appimage_extractions() -> None:
                 shutil.rmtree(path, ignore_errors=True)
         except OSError:
             continue
+
+
+def _clear_keeping_parts(folder: Path) -> None:
+    """Empty a fetch folder except for partial downloads (``*.part`` and their
+    ``.part.tag``), which the next try resumes from."""
+    if not folder.is_dir():
+        return
+    for item in folder.iterdir():
+        if item.is_file() and item.name.endswith((".part", ".part.tag")):
+            continue
+        shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
