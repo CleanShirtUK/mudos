@@ -24,7 +24,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 |---|---|---|---|
 | F1 | Quick pointer in games: hold Guide + right stick (Guide-hold alone stays the power menu) | Controllers | [In-game quick pointer…] |
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
-| F3 | Reconsider the 24-core stress step in guided tuning | BC-250 | [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Every guide panel drawn by each theme, matching that theme's guide menu, not only coloured by it: Quick Settings, Friends, and Achievements (F14) | Themes | [Smaller findings…] |
 | F11 | Downloads: a RomM multi-file game (zipped on request, no ETag) can't resume after a pause; it starts over, and Pause says so. Pause, resume, move, Download next and small-beside-big are done (see the fixed table) | Downloads | [Smaller findings…] |
 | F12 | Home Saves to common cloud services (Google Drive, Dropbox, OneDrive, any WebDAV) as well as an SSH server: sign in on the phone by QR, like Discord. rclone could carry it (it handles all of these); it would sit beside the SSH target in `homesaves.py`, with the same per-game folders, snapshots and before/after-play sync | Saves | User request, UAT 2026-12-14 |
@@ -73,6 +72,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F3: the 24-core step stays, labelled a stability check at stock (decided 2026-12-14) | 599ac32 |
 | O2: GOG games get the redistributables their manifest lists (PhysX, Visual C++, DirectX…) installed in their prefix once, before the first start; Mirror's Edge now runs (seen on the console) | 2a3aede |
 | P7: not a fault. Proton's script copies contrib/amdxcffx64.dll with `optional=True` ("redist versions may not have the contrib dir"); GE/nexus builds don't ship AMD's proprietary loader, so it logs the miss. Only games using AMD's own frame generation via that loader would care; Mudos's frame generation is Lossless Scaling | (none) |
 | O3: re-tested. RomM's own *Super Mario Odyssey* NSP on margaret is truncated (its PFS0 table needs 5,611,009,601 bytes; the file has 1,274,019,840): the console had downloaded all of it. Install is now refused before downloading, saying RomM's copy is incomplete (5.6 GB expected, 1.3 GB there). **Replace the file on margaret.** | e237070 |
