@@ -46,7 +46,9 @@ SubPage {
         Backend.call("saves.homeSetUp", { host: values.host, user: values.user, password: values.password || "",
                                            folder: values.folder || "mudos-saves" }, (r, err) => {
             page.working = false
-            if (err) { page.error = err; return }
+            // The error shows in the form: open it (filled in) if a menu
+            // action failed, so a failure is never silent.
+            if (err) { page.error = err; page.editing = true; return }
             page.status = r
             page.editing = false
             menu.forceActiveFocus()
@@ -77,8 +79,13 @@ SubPage {
         rowHeight: 96
         focus: !page.editing
         items: [{ text: page.status.host ? "Change server" : "Set up", action: () => page.editing = true }]
-               .concat(page.status.host && !page.status.on ? [{ text: "Turn back on", action: () =>
-                   page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }] : [])
+               // Set up before (the console's key is on the server): turn back on
+               // with the key. Never finished (filled in from the seed, so no
+               // key there yet): ask for the password once, in the form.
+               .concat(page.status.host && !page.status.on ? [page.status.hostKey
+                   ? { text: "Turn back on", action: () =>
+                       page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }
+                   : { text: "Finish setting up", detail: "Needs your password once", action: () => { page.error = ""; page.editing = true } }] : [])
                .concat(page.status.on ? [{ text: "Turn off", danger: true,
                    action: () => Backend.call("saves.homeTurnOff", {}, (r, err) => {
                        if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Home server backups off", "good") }
