@@ -31,6 +31,7 @@ from typing import Any
 from .. import integrity
 from ..integrity import bytes_text
 from .base import Provider, ProviderError, SignIn
+from ..jobs import file_lock
 from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_problem,
                         ps3_key_check, ps3_key_message)
 
@@ -335,7 +336,13 @@ class RommProvider(Provider):
 
     def _download(self, path: str, dest: Path, job, sha1: str = "") -> Path:
         """Download to ``dest``, renamed to the file name the server gives. Returns the file.
-        A transfer that ends short of its length, or whose checksum is not RomM's, fails."""
+        A transfer that ends short of its length, or whose checksum is not RomM's, fails.
+        Paused, it stops before its next piece (job.check_stop), keeping the .part."""
+        token = job.run_token() if hasattr(job, "run_token") else None   # this run, before waiting for the file
+        with file_lock(dest):
+            return RommProvider._download_locked(self, path, dest, job, sha1, token)
+
+    def _download_locked(self, path: str, dest: Path, job, sha1: str, token) -> Path:
         part = dest.with_name(dest.name + ".part")
         digest = hashlib.sha1() if sha1 else None
         # Carrying on needs proof the server's file is the one begun: its ETag
@@ -358,9 +365,11 @@ class RommProvider(Provider):
                 if served := _served_name(resp.headers.get("Content-Disposition", "")):
                     dest = dest.with_name(served)
                 done = have if resumed else 0
+                if hasattr(job, "resumable"):
+                    job.resumable = resumed or bool(_stamp(resp))
                 if not resumed:
-                    stamp = resp.headers.get("ETag") or resp.headers.get("Last-Modified") or ""
-                    if stamp and not stamp.startswith("W/"):
+                    stamp = _stamp(resp)
+                    if stamp:
                         tag.write_text(stamp)
                     else:
                         tag.unlink(missing_ok=True)
@@ -371,6 +380,8 @@ class RommProvider(Provider):
                     log.info("resuming %s at %s", dest.name, bytes_text(done))
                 with open(part, "ab" if resumed else "wb") as out:
                     while chunk := resp.read(1 << 20):
+                        if token is not None:
+                            job.check_stop(token)
                         out.write(chunk)
                         if digest:
                             digest.update(chunk)
@@ -539,6 +550,14 @@ class RommProvider(Provider):
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
         return self._emulation.launch_rom(system, rom, game["title"])
+
+
+def _stamp(resp) -> str:
+    """The server's validator for the file (a strong ETag or its date), which
+    a stopped download needs to carry on; "" when it gives none (a multi-file
+    game zipped on request)."""
+    stamp = resp.headers.get("ETag") or resp.headers.get("Last-Modified") or ""
+    return "" if stamp.startswith("W/") else stamp
 
 
 class _Interrupted(ProviderError):

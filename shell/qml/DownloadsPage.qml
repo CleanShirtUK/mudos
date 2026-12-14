@@ -4,34 +4,64 @@ import Mudos
 SubPage {
     id: page
     title: "Downloads"
-    // Only what applies: Cancel for a job still going, Clear for finished ones.
+    // Only what applies: Cancel and Pause for a job still going, its order
+    // (Menu), Clear for finished ones.
     hints: {
         const jobs = Backend.jobs, job = list.rows[list.currentIndex], h = []
-        if (job && (job.state === "queued" || job.state === "running")) h.push({ button: "a", text: "Cancel" })
+        if (job && page.live(job)) h.push({ button: "a", text: "Cancel" })
         else if (job && page.retryable(job)) h.push({ button: "a", text: "Try again" })
-        if (jobs.some(j => j.state !== "queued" && j.state !== "running")) h.push({ button: "y", text: "Clear finished" })
+        if (job && page.pausable(job))
+            h.push({ button: "x", text: job.state === "paused" ? "Resume"
+                                       : job.state === "running" && job.resumable === false ? "Pause (starts over)" : "Pause" })
+        if (job && page.orderChoices(job).length) h.push({ button: "start", text: "Order" })
+        if (jobs.some(j => !page.live(j))) h.push({ button: "y", text: "Clear finished" })
         h.push({ button: "b", text: "Back" })
         return h
+    }
+
+    function live(job) { return job.state === "queued" || job.state === "running" || job.state === "paused" }
+    // Installs pause (what arrived is kept); removals and updates don't.
+    function pausable(job) { return job.kind === "install" && live(job) }
+    function orderChoices(job) {
+        const c = []
+        const running = Backend.jobs.find(j => j.state === "running" && j.id !== job.id
+                                                 && j.gameId.split(":")[0] === job.gameId.split(":")[0])
+        if (job.state !== "running" && job.kind === "install")
+            c.push({ label: "Download next",
+                     // Short: it shares the row with the label.
+                     value: !running ? "" : running.resumable === false ? "After the current one"
+                                                                        : "Pauses the current one",
+                     action: () => page.order("jobs.prioritise", { jobId: job.id }, job.title + " is next") })
+        if (job.state === "queued" || job.state === "paused") {
+            c.push({ label: "Move to front", action: () => page.order("jobs.move", { jobId: job.id, to: "front" }) })
+            c.push({ label: "Move to back", action: () => page.order("jobs.move", { jobId: job.id, to: "back" }) })
+        }
+        return c
+    }
+    function order(method, params, said) {
+        Backend.call(method, params, (r, err) => {
+            if (err) page.shell.toast(err, "bad"); else if (said) page.shell.toast(said, "info")
+        })
     }
 
     // A failed or cancelled install can be tried again from here, unless
     // another install of the game is already queued.
     function retryable(job) {
         return job.kind === "install" && (job.state === "failed" || job.state === "cancelled")
-               && !Backend.jobs.some(j => j.gameId === job.gameId && (j.state === "queued" || j.state === "running"))
+               && !Backend.jobs.some(j => j.gameId === job.gameId && page.live(j))
     }
 
     ListView {
         id: list
         anchors.fill: parent
         focus: true
-        // What is downloading, then what waits in the order it will go, then
-        // what finished, newest first.
+        // What is downloading, then what waits in the order it will go
+        // (paused ones in their place), then what finished, newest first.
         readonly property var rows: {
             const jobs = Backend.jobs
             return jobs.filter(j => j.state === "running")
-                .concat(jobs.filter(j => j.state === "queued"))
-                .concat(jobs.filter(j => j.state !== "running" && j.state !== "queued").reverse())
+                .concat(jobs.filter(j => j.state === "queued" || j.state === "paused"))
+                .concat(jobs.filter(j => !page.live(j)).reverse())
         }
         // Progress arrives several times a second. The model is only the row
         // count and each row reads its job from `rows`, so an update refreshes
@@ -52,8 +82,16 @@ SubPage {
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
             const job = rows[currentIndex]
-            if (Buttons.is(event, Buttons.a) && job && (job.state === "queued" || job.state === "running")) {
+            if (Buttons.is(event, Buttons.a) && job && page.live(job)) {
                 Backend.call("jobs.cancel", { jobId: job.id }); event.accepted = true
+            } else if (Buttons.is(event, Buttons.x) && job && page.pausable(job)) {
+                Backend.call(job.state === "paused" ? "jobs.resume" : "jobs.pause", { jobId: job.id })
+                event.accepted = true
+            } else if (event.key === Buttons.start && job && page.orderChoices(job).length) {
+                sheet.title = job.title
+                sheet.rows = page.orderChoices(job)
+                sheet.show()
+                event.accepted = true
             } else if (Buttons.is(event, Buttons.a) && job && page.retryable(job)) {
                 Backend.call("library.install", { gameId: job.gameId }, (r, err) => {
                     if (err) page.shell.toast(err, "bad"); else page.shell.toast("Trying " + job.title + " again", "info")
@@ -90,6 +128,7 @@ SubPage {
                         id: status
                         text: modelData.state === "failed" ? "Failed: " + modelData.error
                             : modelData.state === "queued" ? "Waiting"
+                            : modelData.state === "paused" ? "Paused" + (modelData.progress > 0 && modelData.resumable !== false ? "  " + Math.round(modelData.progress * 100) + "%" : "")
                             : modelData.state === "running" ? modelData.stage + (modelData.progress >= 0 ? "  " + Math.round(modelData.progress * 100) + "%" : "")
                                                               + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + "/s" : "")
                             : modelData.state === "done" ? (modelData.kind === "uninstall" ? "Removed" : "Installed")
@@ -112,7 +151,8 @@ SubPage {
                             : j.total > 0 ? Format.bytes(j.total) : ""
                         const queued = Backend.jobs.filter(x => x.state === "queued")
                         const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
-                        return [source, size, place === 1 ? "next" : place > 1 ? place + " in line" : ""]
+                        const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? Format.bytes(j.downloaded) + " kept" : ""
+                        return [source, size, kept, place === 1 ? "next" : place > 1 ? place + " in line" : ""]
                             .filter(x => x).join("  ·  ")
                     }
                     color: Theme.textDim
@@ -148,4 +188,6 @@ SubPage {
             font.pixelSize: Theme.textBody
         }
     }
+
+    OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: list }
 }

@@ -154,6 +154,10 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register("jobs.list", ctx.jobs.active)
     ctx.rpc.register("jobs.cancel", ctx.jobs.cancel)
     ctx.rpc.register("jobs.clearFinished", ctx.jobs.clear_finished)
+    ctx.rpc.register("jobs.pause", ctx.jobs.pause)
+    ctx.rpc.register("jobs.resume", ctx.jobs.resume)
+    ctx.rpc.register("jobs.move", ctx.jobs.move)
+    ctx.rpc.register("jobs.prioritise", ctx.jobs.prioritise)
 
     await ctx.launcher.stop_orphans()
     await ctx.rpc.start()
@@ -177,9 +181,13 @@ async def main_async(args: argparse.Namespace) -> None:
         steam = ctx.library.providers.get("steam")
         if steam is not None and hasattr(steam, "warm_client"):
             asyncio.get_running_loop().create_task(steam.warm_client())
-    for game_id in ctx.jobs.saved_installs():
+    for game_id, paused in ctx.jobs.saved_installs():
         try:
-            ctx.library.rpc_install(game_id)
+            job = ctx.library.rpc_install(game_id)
+            if paused and isinstance(job, dict) and job.get("id"):
+                ctx.jobs.pause(job["id"])        # paused by the player: stays paused
+                log.info("kept the install of %s paused", game_id)
+                continue
             log.info("resumed the install of %s", game_id)
         except Exception as err:  # noqa: BLE001 - a game that went away is not fatal
             log.info("could not resume the install of %s: %s", game_id, err)

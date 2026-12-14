@@ -47,6 +47,7 @@ from typing import Any
 from ..metadata import Http, best_match, norm
 from ..recipes import load_port_adapters
 from .base import LaunchSpec, Provider, ProviderError
+from ..jobs import file_lock
 
 log = logging.getLogger("mudosd.ports")
 
@@ -1967,12 +1968,21 @@ def _free_display() -> int:
 
 # ---- downloads --------------------------------------------------------------------------------
 def _download(url: str, dest: Path, job, sha256: str) -> None:
+    token = job.run_token() if hasattr(job, "run_token") else None
+    with file_lock(dest):
+        _download_locked(url, dest, job, sha256, token)
+
+
+def _download_locked(url: str, dest: Path, job, sha256: str, token) -> None:
+    """Paused, it stops before its next piece (job.check_stop)."""
     digest = hashlib.sha256()
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=60) as response, open(dest, "wb") as out:
         total = int(response.headers.get("Content-Length") or 0) or job.total or 0
         done = 0
         while chunk := response.read(1 << 20):
+            if token is not None:
+                job.check_stop(token)
             out.write(chunk)
             digest.update(chunk)
             done += len(chunk)

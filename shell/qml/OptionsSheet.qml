@@ -88,6 +88,8 @@ FocusScope {
             font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textTitle
             font.weight: Font.DemiBold
+            width: parent.width - 2 * x   // a long game title ends in "…", not off the panel
+            elide: Text.ElideRight
         }
         MenuList {
             id: list

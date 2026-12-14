@@ -224,10 +224,18 @@ void Backend::handleNotification(const QString &method, const QJsonValue &params
         if (!m_jobs.contains(id)) m_jobOrder.append(id);
         m_jobs.insert(id, map);
         emit jobsChanged();
+    } else if (method == "jobs.order") {
+        // The queue reordered (moved, prioritised): follow the daemon's order;
+        // jobs it no longer lists keep their place after it.
+        QList<int> order;
+        for (const auto &v : params.toArray()) if (m_jobs.contains(v.toInt())) order.append(v.toInt());
+        for (int id : m_jobOrder) if (!order.contains(id)) order.append(id);
+        m_jobOrder = order;
+        emit jobsChanged();
     } else if (method == "job.cleared") {
         for (auto it = m_jobOrder.begin(); it != m_jobOrder.end();) {
             const auto state = m_jobs.value(*it).value("state").toString();
-            if (state != "queued" && state != "running") {
+            if (state != "queued" && state != "running" && state != "paused") {
                 m_jobs.remove(*it);
                 it = m_jobOrder.erase(it);
             } else {
