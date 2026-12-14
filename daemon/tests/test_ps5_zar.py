@@ -136,3 +136,29 @@ class SimpleJob:
     def update(self, progress=None, **kw):
         if progress is not None:
             self.seen.append(progress)
+
+
+class SeedChoicesTest(unittest.TestCase):
+    def test_player_edits_win(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+        from mudosd.providers import kyty_ps5
+        home = Path(tempfile.mkdtemp())
+        rec = home / "recipes" / "kyty" / "PPSA1" / "menu"
+        rec.mkdir(parents=True)
+        (rec / "PPSA1").write_text("KYTY_FRAMEGEN=fsr3\n")
+        p = kyty_ps5.KytyPs5Provider.__new__(kyty_ps5.KytyPs5Provider)
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home))
+        mine = home / ".config/KytyPS5-Native/menu/PPSA1"
+        with mock.patch.object(kyty_ps5, "recipe_dirs", lambda: [home / "recipes"]):
+            p._seed_choices("PPSA1")
+            self.assertEqual(mine.read_text(), "KYTY_FRAMEGEN=fsr3\n")
+            (rec / "PPSA1").write_text("KYTY_FRAMEGEN=off\n")       # Mudos's later version
+            p._seed_choices("PPSA1")
+            self.assertEqual(mine.read_text(), "KYTY_FRAMEGEN=off\n")
+            mine.write_text("KYTY_FRAMEGEN=dlss\n")                 # the in-game menu
+            (rec / "PPSA1").write_text("KYTY_FRAMEGEN=fsr3\n")
+            p._seed_choices("PPSA1")
+            self.assertEqual(mine.read_text(), "KYTY_FRAMEGEN=dlss\n")

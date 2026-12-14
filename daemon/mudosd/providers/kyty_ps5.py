@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil
+from ..recipes import recipe_dirs
 from ..rpc import RpcError
 from .base import LaunchSpec, Provider, ProviderError
 
@@ -302,6 +303,7 @@ class KytyPs5Provider(Provider):
 
         # Boost BC-250 cooling curve to performance during heavy PS5 native execution
         await self._boost_cooling()
+        await asyncio.to_thread(self._seed_choices, title_id)
 
         env = {
             "KYTY_NATIVE_GPU": "1",
@@ -345,6 +347,36 @@ class KytyPs5Provider(Provider):
             failure_reasons=KYTY_FAILURES,
             failure_log=str(self.ctx.paths.home / ".local/share/KytyPS5-Native/logs" / f"{title_id}.log"),
         )
+
+    def _seed_choices(self, title_id: str) -> None:
+        """Mudos's starting choices for a game (recipes/kyty/<id>/: env, menu,
+        present mode, refresh rate, patches on), copied into Kyty's config
+        unless the player has their own: a copy left as Mudos wrote it follows
+        later versions, an edited one stays (as Kyty does with its patches)."""
+        src = next((d / "kyty" / title_id for d in recipe_dirs() if (d / "kyty" / title_id).is_dir()), None)
+        if src is None:
+            return
+        config = self.ctx.paths.home / ".config/KytyPS5-Native"
+        stamps = config / ".mudos-seeded"
+        for item in src.rglob("*"):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(src)
+            mine, stamp = config / rel, stamps / (str(rel).replace("/", "__") + ".sha256")
+            new = item.read_bytes()
+            try:
+                if mine.exists() and not (stamp.is_file() and
+                                          hashlib.sha256(mine.read_bytes()).hexdigest() == stamp.read_text().strip()):
+                    continue                    # the player's own
+                if mine.exists() and mine.read_bytes() == new:
+                    continue
+                mine.parent.mkdir(parents=True, exist_ok=True)
+                stamps.mkdir(parents=True, exist_ok=True)
+                mine.write_bytes(new)
+                stamp.write_text(hashlib.sha256(new).hexdigest() + "\n")
+                log.info("%s: Mudos's %s set", title_id, rel)
+            except OSError as err:
+                log.warning("%s: could not set %s: %s", title_id, rel, err)
 
     async def to_lz4(self, archive: Path, job: "Job") -> bool:
         """Re-pack a zstd .zar as LZ4-HC (Kyty's KYL4, kyl4conv): bigger, but

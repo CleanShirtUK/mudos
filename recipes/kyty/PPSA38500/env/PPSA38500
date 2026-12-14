@@ -1,0 +1,4 @@
+# Mudos BC-250 starting choices for Grand Theft Auto VI (PPSA38500): Kyty game priority
+# (needs the bc250-ksoftirqd-rt service, from bc250-fixes) and its diagnostics off.
+KYTY_THREAD_RT=1
+KYTYPS5_LOG=0
