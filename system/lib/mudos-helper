@@ -219,6 +219,7 @@ bc250-safe-defaults)
 bc250_kyty_setup|bc250-kyty-setup)
     # Apply MastaG/KytyPS5-Native recommended BC-250 amdgpu & 14 GiB GTT settings
     mkdir -p /etc/modprobe.d
+    conf_before=$(sha256sum /etc/modprobe.d/bc250-kyty.conf 2>/dev/null | awk '{print $1}')
     cat > /etc/modprobe.d/bc250-kyty.conf <<'EOF'
 # Managed by Mudos BC-250 KytyPS5-Native integration
 options amdgpu sched_policy=2 vm_update_mode=0 cwsr_enable=0
@@ -236,6 +237,8 @@ EOF
         after_sum=$(sha256sum /etc/default/limine | awk '{print $1}')
         [[ "$before_sum" != "$after_sum" ]] && need_limine=1
     fi
+    # amdgpu loads from the initramfs: its options take effect only once it is rebuilt.
+    [[ "$(sha256sum /etc/modprobe.d/bc250-kyty.conf | awk '{print $1}')" != "$conf_before" ]] && need_limine=1
     if (( need_limine == 1 )) && command -v limine-update >/dev/null 2>&1; then
         limine-update || true
     fi
