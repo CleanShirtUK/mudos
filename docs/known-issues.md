@@ -2,6 +2,26 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## Keyboard-and-mouse mode still sends the controller to the game (2026-12-14, BC-250)
+
+In Guide › Gamepad mode → keyboard & mouse, the shell turns stick/buttons into
+pointer and key events, but the game keeps reading the controller itself
+(SDL/evdev/hidraw in the game's own process). So navigating a menu with the
+pointer (Ghostship) also moves Mario underneath. It should be one or the other.
+
+Nothing hides the pad today: no `EVIOCGRAB`, no device hiding, no virtual pad.
+Fix options, in order of preference:
+1. **Hide the real pad from games; give them a virtual one.** The shell (or a
+   small helper) grabs the real evdev node (`EVIOCGRAB`) and forwards to a
+   uinput virtual pad; in keyboard-and-mouse mode it stops forwarding. Games
+   are started with `SDL_GAMECONTROLLER_IGNORE_DEVICES` / hidraw closed off
+   (udev rule making the pad's hidraw node not readable by the game) so SDL's
+   HIDAPI path can't bypass the grab. This is how Steam Input does it.
+2. **Cheaper, partial:** on entering keyboard-and-mouse mode, `EVIOCGRAB` the
+   pad's event node from the shell. Stops evdev readers; does not stop games
+   using SDL's HIDAPI driver (most Xbox/PlayStation pads under SDL ≥ 2.0.12),
+   so on its own it is not enough.
+
 ## In-game quick pointer (Guide + right stick) is not built; Guide-hold is the power menu (2026-12-14, BC-250)
 
 Found with the Super Mario 64 port (Ghostship, from RomM): it wants a mouse
