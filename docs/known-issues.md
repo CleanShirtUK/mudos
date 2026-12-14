@@ -47,6 +47,15 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **KytyPS5: a title that fails to load drops into Kyty's own (mouse-driven)
+  window.** Tested with a placeholder title (PPSA99999, a fake eboot): launch
+  is direct (`--game <dir>`), the fan goes Performance → back to Quiet on exit,
+  Guide pause/quit and exit are clean. Kyty showed its "needs game files"
+  error and then its standard launcher UI. A real game should start directly
+  (to confirm with a real dump). For a failed load, Mudos should say so and
+  close Kyty rather than leave a mouse-only window (e.g. watch Kyty's log for
+  the load error, or pass a flag that makes it exit instead of showing its UI).
+
 - **Game Pass: cloud-save upload after quitting may not run.** A Xodus game
   (9PK087LNGJC5) launched cleanly (decrypted view, new Proton 11 prefix,
   `xodus-savesync: cloud 1 downloaded 2`, shown, guide pause/resume). Quit
