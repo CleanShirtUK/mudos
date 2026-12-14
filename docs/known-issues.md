@@ -177,8 +177,9 @@ kGuide and the axis handler):
   a few KB to 70 MB (Super Mario World, Pokémon Blue, GoldenEye, Crazy
   Taxi). The only way round was Cancel and install again, and a cancel by
   the player deletes the partial download (`romm.py`: `cancelled_by_player`
-  → `rmtree`), so 0.33 GB was thrown away. Wanted: (1) *Move to front* /
-  *Move to back* on a queued download (Downloads page, X/Y); (2) the queue
+  → `rmtree`), so 0.33 GB was thrown away. Wanted: (1) **Prioritise** on any download (a game page's
+  install, or the Downloads page): it goes next, and a running one pauses
+  with what arrived kept; *Move to front* / *Move to back* on a queued one; (2) the queue
   lets a small download (under ~100 MB) start beside a large one, per store;
   (3) *Pause* that keeps what arrived (as an interruption does).
 

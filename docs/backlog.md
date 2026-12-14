@@ -36,7 +36,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | F4 | Quick Settings drawn by each theme, not only coloured by it | Themes | [Smaller findings…] |
 | F5 | A Downloads tile in Quick Settings | Downloads | [Smaller findings…] |
 | F6 | A store/platform badge on game cards (PS5, Xbox, RomM…) | Library | [Smaller findings…] |
-| F11 | Downloads: Move to front / back, Pause (keeps what arrived), and small downloads not stuck behind a big one | Downloads | [Smaller findings…] |
+| F11 | Downloads: a **Prioritise** option (this one next, pausing the current one and keeping what arrived), Move to front / back, Pause, and small downloads not stuck behind a big one (start them beside it, or order the queue smallest first) | Downloads | [Smaller findings…] |
 | F7 | RomM: an optional local address, tried before the public one | RomM | [Smaller findings…] |
 
 ## Polish and performance
