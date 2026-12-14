@@ -424,7 +424,7 @@ class Launcher:
                 log.info("%s ended after %.0f s while what it needs was starting: starting it again",
                          game_id, ended - current["started"])
                 self.current, self._proc = None, None
-                await self.launch(game, replace(spec, retry_quick_exit=False))
+                await self._start_again(game, spec)
                 return
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
@@ -494,6 +494,16 @@ class Launcher:
                 log.info("stopping %s, left from before this daemon started", unit)
                 await _systemctl("thaw", unit, check=False)
                 await _systemctl("stop", unit, check=False)
+
+    async def _start_again(self, game: dict, spec: "LaunchSpec") -> None:
+        """The one second start after a quick exit: first wait for what the
+        game needed (spec.prepare_retry), then start it with no further retry."""
+        if spec.prepare_retry:
+            try:
+                await spec.prepare_retry()
+            except Exception as err:  # noqa: BLE001 - start it anyway
+                log.info("%s: getting ready to start again: %s", game["id"], err)
+        await self.launch(game, replace(spec, retry_quick_exit=False, prepare_retry=None))
 
     async def quit(self) -> None:
         if not self.current:

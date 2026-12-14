@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 # "Never checked" for a time.monotonic() cache: monotonic time starts near 0 at
 # boot, so 0.0 would read as "just checked" for the first minutes after boot.
@@ -28,6 +28,9 @@ class LaunchSpec:
     # that the game failed: start it once more (Steam games while Valve's
     # client was cold-starting for them).
     retry_quick_exit: bool = False
+    # Awaited before that second start (Steam: until Valve's client has
+    # actually signed in), so the retry does not race the same dependency.
+    prepare_retry: Callable[[], Awaitable[Any]] | None = None
     # An emulator that reports a failed start in its log and then waits on a
     # mouse-only error dialog: (process name, regex whose group 1 is the
     # reason). Seen, the game is ended and the player told why.

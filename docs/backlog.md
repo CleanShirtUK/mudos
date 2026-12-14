@@ -81,6 +81,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | Downloads page no longer jumps; the selection follows its download | e69355e |
 | RomM downloads cut short resume instead of starting over; no TypeError retry in installs | e237070 |
 | Home Saves: "Finish setting up" asks for the password once; a failed retry shows its error (part 2 of B12) | 30e9cea |
+| Steam DRM race: games start only once Valve's client has *signed in* (the old check passed ~20 s early); the quick-exit retry waits too | (this commit) |
 
 ### State of the BC-250 UAT console (2026-12-14)
 

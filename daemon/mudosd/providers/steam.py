@@ -512,8 +512,8 @@ class SteamProvider(Provider):
         return bool(re.search(r'"RememberPassword"\s+"1"', users))
 
     def _client_logged_on(self) -> bool:
-        """Whether the running client signed in, from its connection log
-        (since it last started): a session with a real account id."""
+        """Whether the running client is signed in now, from the last
+        connection state in its log (see _logged_on_in)."""
         try:
             with open(self.client_root / "logs/connection_log.txt", "rb") as f:
                 f.seek(0, os.SEEK_END)
@@ -521,8 +521,7 @@ class SteamProvider(Provider):
                 text = f.read().decode(errors="replace")
         except OSError:
             return False
-        text = text[text.rfind("Client version:"):]
-        return bool(re.search(r"\[U:1:[1-9]\d*\]", text))
+        return _logged_on_in(text)
 
     async def _watch_client_sign_in(self, wait: float = 45) -> None:
         """A client started for a game that does not sign in by itself would
@@ -693,23 +692,51 @@ class SteamProvider(Provider):
         app_id = game["extra"]["appId"]
         argv = [self.exe, "play", app_id, "--no-update", "--script", str(self.ctx.paths.game_wrapper)]
         # With Valve's client signed in, every game gets it (DRM and
-        # Steamworks, Windows or native); Aurelia starts it hidden.
-        cold = False
+        # Steamworks, Windows or native).
+        unsure = False
         if await asyncio.to_thread(self._client_signed_in):
             argv.append("--steam")
             if await asyncio.to_thread(_client_state) == "wedged":
                 self.ctx.launcher.set_stage("Restarting Steam client…", "It stopped responding")
                 await self._stop_wedged_client()
-            # Its per-user settings appear only after the first sign-in;
-            # keep them quiet each time it is about to start.
             if not await asyncio.to_thread(_steam_running):
                 self.ctx.launcher.set_stage("Starting Steam client…", "Waiting for Steamworks & shader cache")
-                await asyncio.to_thread(_quiet_client, self.client_root)
-                cold = True
+                await self._start_client()
                 asyncio.get_running_loop().create_task(self._watch_client_sign_in())
-        # Started together with a cold client, a game can run before the
-        # client has signed in and end at once; then it is started again.
-        return LaunchSpec(argv=argv, env=env, retry_quick_exit=cold)
+            # The game starts only once the client has *signed in*. Started
+            # together, or while the client was still logging on, a game's
+            # DRM check asked too early and failed ("Application load error
+            # 6:0000065432"; Braid: "run Braid from Steam!").
+            if not await self._client_usable():
+                self.ctx.launcher.set_stage("Signing in to Steam…", "Steam games check you own them through it")
+                unsure = not await self.wait_client_signed_in(CLIENT_SIGN_IN_WAIT)
+        # Gave up waiting: a game that ends at once is started again, once,
+        # after waiting for the client once more.
+        return LaunchSpec(argv=argv, env=env, retry_quick_exit=unsure,
+                          prepare_retry=(lambda: self.wait_client_signed_in(CLIENT_SIGN_IN_WAIT)) if unsure else None)
+
+    async def _client_usable(self) -> bool:
+        return (await asyncio.to_thread(_client_state) == "ready"
+                and await asyncio.to_thread(self._client_logged_on))
+
+    async def wait_client_signed_in(self, timeout: float) -> bool:
+        """Until Valve's running client has signed in (its web helper up and
+        its connection log at Logged On). False if it stops or time runs out."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while True:
+            if await self._client_usable():
+                return True
+            if not await asyncio.to_thread(_steam_running) or loop.time() >= end:
+                return False
+            await asyncio.sleep(CLIENT_POLL)
+
+    async def _start_client(self) -> None:
+        """Valve's client, out of sight, in its own unit. Its per-user settings
+        appear only after the first sign-in; they are made quiet each time."""
+        await asyncio.to_thread(_quiet_client, self.client_root)
+        await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
+                            "steam", "-silent"], timeout=30)
 
     async def warm_client(self) -> None:
         """Start Valve's client, out of sight, when the console starts, so it
@@ -731,9 +758,7 @@ class SteamProvider(Provider):
                 await self._json("friends", "list", timeout=60)
             except ProviderError as err:
                 log.info("Steam: friends not primed before the client starts: %s", err)
-            await asyncio.to_thread(_quiet_client, self.client_root)
-            await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
-                                "steam", "-silent"], timeout=30)
+            await self._start_client()
             log.info("started Valve's Steam client in the background")
             asyncio.get_running_loop().create_task(self._watch_client_sign_in(90))
         except Exception as err:  # noqa: BLE001 - a game will start it later anyway
@@ -862,6 +887,22 @@ def _steam_running() -> bool:
 
 
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
+CLIENT_SIGN_IN_WAIT = 90   # seconds a launch waits for the client to sign in
+CLIENT_POLL = 1.0
+
+# A connection-log state: "[Logged On, 4, 7]", "[Logging On, 4, 7]", ...
+_CONN_STATE = re.compile(r"\[([A-Za-z][A-Za-z ]*?), \d+, \d+\]")
+
+
+def _logged_on_in(log_tail: str) -> bool:
+    """From the end of the client's connection_log.txt: signed in now. The
+    account id is written long before sign-in completes ("[Logged Off, 4, 0]
+    [U:1:…] LogOn() called", ~20 s earlier), so the test is the last
+    connection state, which must be Logged On. Each start begins Logged Off,
+    so an earlier session's Logged On never counts. ("Client version:" is no
+    session marker: the client also writes it mid-session.)"""
+    states = _CONN_STATE.findall(log_tail)
+    return bool(states) and states[-1] == "Logged On"
 
 
 def _client_state() -> str:

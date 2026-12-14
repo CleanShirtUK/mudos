@@ -116,5 +116,184 @@ class ClientStateTest(unittest.TestCase):
         self.assertIsNone(_process_age("999999999"))
 
 
+# The client's connection log as written on the BC-250 (2026-12-14): the
+# account id appears at 15:45:28, sign-in completes at 15:45:47. A game
+# launched in between failed its DRM check (Application load error 6).
+START = """[2026-12-14 15:45:27] Client version: 1794536281
+[2026-12-14 15:45:27] [Logged Off, 0, 0] [U:1:0] CCMInterface::SetSteamID( [U:1:0] )
+[2026-12-14 15:45:28] [Logged Off, 0, 0] [U:1:207404166] CCMInterface::SetSteamID( [U:1:207404166] )
+[2026-12-14 15:45:28] [Logged Off, 4, 0] [U:1:207404166] LogOn() called; not connected yet, scheduling connection.
+"""
+LOGGING_ON = """[2026-12-14 15:45:46] [Connected, 4, 7] [U:1:207404166] Logging on [U:1:207404166]
+[2026-12-14 15:45:46] [Logging On, 4, 7] [U:1:207404166] Using JWT 1, persistence: 1, steamid: [U:1:207404166]
+[2026-12-14 15:45:47] [Logging On, 4, 7] [U:1:207404166] RecvMsgClientLogOnResponse() : [U:1:207404166] 'OK'
+"""
+LOGGED_ON = """[2026-12-14 15:45:47] [Logged On, 4, 7] [U:1:207404166] RecvMsgClientLogOnResponse() : processing complete
+[2026-12-14 15:45:47] CClientJobGetClientUpdateHosts: cached version not expired
+"""
+
+
+class LoggedOnTest(unittest.TestCase):
+    """Signed in means the last connection state is Logged On, not that the
+    account id has been written (it is, ~20 s before sign-in completes)."""
+
+    def test_account_id_while_logged_off_is_not_signed_in(self):
+        from mudosd.providers.steam import _logged_on_in
+        self.assertFalse(_logged_on_in(START))
+
+    def test_logging_on_is_not_signed_in(self):
+        from mudosd.providers.steam import _logged_on_in
+        self.assertFalse(_logged_on_in(START + LOGGING_ON))
+
+    def test_logged_on_is_signed_in(self):
+        from mudosd.providers.steam import _logged_on_in
+        self.assertTrue(_logged_on_in(START + LOGGING_ON + LOGGED_ON))
+
+    def test_a_restart_after_an_earlier_sign_in_is_not_signed_in(self):
+        from mudosd.providers.steam import _logged_on_in
+        self.assertFalse(_logged_on_in(START + LOGGING_ON + LOGGED_ON + "\n\n" + START))
+
+    def test_client_version_mid_session_does_not_reset_it(self):
+        from mudosd.providers.steam import _logged_on_in
+        tail = START + LOGGING_ON + LOGGED_ON + "[2026-12-14 15:47:33] Client version: no bootstrapper found\n"
+        self.assertTrue(_logged_on_in(tail))
+
+    def test_signed_off_later_is_not_signed_in(self):
+        from mudosd.providers.steam import _logged_on_in
+        later = "[2026-12-14 16:00:00] [Logged Off, 4, 7] [U:1:207404166] LogOff()\n"
+        self.assertFalse(_logged_on_in(START + LOGGING_ON + LOGGED_ON + later))
+
+    def test_empty_log(self):
+        from mudosd.providers.steam import _logged_on_in
+        self.assertFalse(_logged_on_in(""))
+
+
+class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
+    """A Steam game starts only once Valve's client has signed in."""
+
+    def _provider(self, *, running: bool, usable: list[bool], start_client=None):
+        from types import SimpleNamespace
+        from unittest import mock
+        from mudosd.providers import steam
+        p = steam.SteamProvider.__new__(steam.SteamProvider)
+        p.exe = "aurelia"
+        stages = []
+        p.ctx = SimpleNamespace(
+            launcher=SimpleNamespace(set_stage=lambda stage, detail="": stages.append(stage)),
+            paths=SimpleNamespace(game_wrapper=Path("/usr/lib/mudos/mudos-game-wrapper")))
+        p._ensure_ready = mock.AsyncMock()
+        p._env = lambda: {}
+        p._client_signed_in = lambda: True
+        answers = iter(usable)
+        last = [usable[-1]]
+
+        async def client_usable():
+            try:
+                last[0] = next(answers)
+            except StopIteration:
+                pass
+            return last[0]
+        p._client_usable = client_usable
+        p._start_client = start_client or mock.AsyncMock()
+        p._watch_client_sign_in = mock.AsyncMock()
+        state = {"running": running}
+        patches = [mock.patch.object(steam, "_client_state", return_value="ready" if running else "down"),
+                   mock.patch.object(steam, "_steam_running", side_effect=lambda: state["running"]),
+                   mock.patch.object(steam, "CLIENT_POLL", 0)]
+        return p, stages, state, patches
+
+    async def _launch(self, p, patches):
+        game = {"id": "steam:996580", "platform": "linux", "extra": {"appId": "996580"}}
+        for pt in patches:
+            pt.start()
+        try:
+            return await p.launch(game)
+        finally:
+            for pt in patches:
+                pt.stop()
+
+    async def test_cold_client_is_started_and_signed_in_before_the_game(self):
+        from unittest import mock
+        started = mock.AsyncMock()
+        p, stages, state, patches = self._provider(running=False, usable=[False, False, False, True],
+                                                   start_client=started)
+        started.side_effect = lambda: state.update(running=True)
+        spec = await self._launch(p, patches)
+        started.assert_awaited_once()
+        self.assertIn("--steam", spec.argv)
+        self.assertIn("Signing in to Steam…", stages)
+        self.assertFalse(spec.retry_quick_exit)      # signed in: no race to retry
+        self.assertIsNone(spec.prepare_retry)
+
+    async def test_client_still_logging_on_is_waited_for(self):
+        p, stages, state, patches = self._provider(running=True, usable=[False, False, True])
+        spec = await self._launch(p, patches)
+        p._start_client.assert_not_awaited()
+        self.assertIn("Signing in to Steam…", stages)
+        self.assertFalse(spec.retry_quick_exit)
+
+    async def test_signed_in_client_starts_the_game_at_once(self):
+        p, stages, state, patches = self._provider(running=True, usable=[True])
+        spec = await self._launch(p, patches)
+        self.assertNotIn("Signing in to Steam…", stages)
+        self.assertFalse(spec.retry_quick_exit)
+
+    async def test_giving_up_keeps_one_retry_that_waits_again(self):
+        from unittest import mock
+        from mudosd.providers import steam
+        p, stages, state, patches = self._provider(running=True, usable=[False])
+        patches.append(mock.patch.object(steam, "CLIENT_SIGN_IN_WAIT", 0))
+        spec = await self._launch(p, patches)
+        self.assertTrue(spec.retry_quick_exit)
+        self.assertIsNotNone(spec.prepare_retry)
+
+    async def test_wait_stops_when_the_client_quits(self):
+        from unittest import mock
+        from mudosd.providers import steam
+        p, stages, state, patches = self._provider(running=True, usable=[False])
+        state["running"] = False
+        for pt in patches:
+            pt.start()
+        try:
+            self.assertFalse(await p.wait_client_signed_in(60))
+        finally:
+            for pt in patches:
+                pt.stop()
+
+
+class StartAgainTest(unittest.IsolatedAsyncioTestCase):
+    """The launcher's second start waits for what the game needed first."""
+
+    async def test_prepare_retry_runs_before_the_second_start(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from mudosd.launcher import Launcher
+        from mudosd.providers.base import LaunchSpec
+        order = []
+
+        async def ready():
+            order.append("ready")
+        launcher = Launcher.__new__(Launcher)
+        launcher.launch = mock.AsyncMock(side_effect=lambda game, spec: order.append(("launch", spec)))
+        spec = LaunchSpec(argv=["aurelia"], retry_quick_exit=True, prepare_retry=ready)
+        await launcher._start_again({"id": "steam:1"}, spec)
+        self.assertEqual(order[0], "ready")
+        again = order[1][1]
+        self.assertFalse(again.retry_quick_exit)       # only one second start
+        self.assertIsNone(again.prepare_retry)
+
+    async def test_a_failing_prepare_still_starts_it(self):
+        from unittest import mock
+        from mudosd.launcher import Launcher
+        from mudosd.providers.base import LaunchSpec
+
+        async def broken():
+            raise RuntimeError("no client")
+        launcher = Launcher.__new__(Launcher)
+        launcher.launch = mock.AsyncMock()
+        await launcher._start_again({"id": "steam:1"}, LaunchSpec(argv=["x"], retry_quick_exit=True, prepare_retry=broken))
+        launcher.launch.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
