@@ -15,6 +15,12 @@ Item {
     property string badge: ""       // e.g. "New", "Installed", "Playing"
     property string badgeTone: "accent"  // "accent" | "good" | "warn"
     property string subheading: ""
+    // Where the game comes from, bottom-left: the store, or the system for
+    // an emulated game (a PS2 game from RomM reads "PS2"). Left out where the
+    // page already says it (a row or filter of one store, or one system).
+    property bool showSource: true
+    property bool storeShown: false
+    property bool systemShown: false
     signal activated()
 
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
@@ -45,7 +51,7 @@ Item {
             art: card.game.art
             title: card.game.title || ""
             provider: card.game.provider || ""
-            footReserve: compatPill.visible ? compatPill.height + 6 : 0   // the title clears the badge
+            footReserve: compatPill.visible || sourcePill.visible ? 32 : 0   // the title clears the badges
         }
         Rectangle {   // not installed: subtle dim, with a download badge
             anchors.fill: parent
@@ -123,6 +129,44 @@ Item {
                 font.pixelSize: Theme.textSmall - 5
                 font.weight: Font.DemiBold
             }
+        }
+    }
+
+    readonly property string sourceLabel: {
+        const g = card.game || {}
+        const stores = { steam: "Steam", epic: "Epic", gog: "GOG", xodus: "Xbox", kyty_ps5: "PS5",
+                         flatpak: "Flathub", ports: "Port", steam_desktop: "Steam" }
+        if (stores[g.provider]) return card.storeShown ? "" : stores[g.provider]
+        if (card.systemShown) return ""
+        const systems = { psx: "PS1", ps2: "PS2", ps3: "PS3", psp: "PSP", n64: "N64", nes: "NES",
+                          snes: "SNES", gb: "Game Boy", gbc: "GBC", gba: "GBA", nds: "DS",
+                          gamecube: "GameCube", wii: "Wii", switch: "Switch", dreamcast: "Dreamcast",
+                          genesis: "Mega Drive", saturn: "Saturn", segacd: "Sega CD",
+                          mastersystem: "Master System", gamegear: "Game Gear", pcengine: "PC Engine",
+                          atari2600: "Atari 2600", arcade: "Arcade" }
+        return systems[g.platform] || ""
+    }
+    Rectangle {
+        id: sourcePill
+        visible: card.showSource && card.sourceLabel !== "" && !(card.caption && card.selected) && card.progress < -1
+        anchors { left: frame.left; bottom: frame.bottom; margins: 10 }
+        width: Math.min(sourceText.implicitWidth + 18, frame.width - (compatPill.visible ? compatPill.width + 30 : 20))
+        height: 26
+        radius: 13
+        color: Theme.fade(Theme.background, 0.84)
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.16)
+        Text {
+            id: sourceText
+            anchors { fill: parent; leftMargin: 9; rightMargin: 9 }
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+            text: card.sourceLabel
+            color: "white"
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall - 5
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
         }
     }
 

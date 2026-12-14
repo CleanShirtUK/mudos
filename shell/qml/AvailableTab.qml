@@ -232,6 +232,7 @@ FocusScope {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: !slot.isViewAll
                         game: slot.itemGame
+                        storeShown: !shelf.portsShelf      // a row per store, named above it
                         readonly property var job: slot.itemGame && slot.itemGame.id ? tab.shell.jobFor(slot.itemGame.id) : null
                         progress: job ? job.progress : -2
                         selected: slot.isSel

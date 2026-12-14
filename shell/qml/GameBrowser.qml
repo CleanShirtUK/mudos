@@ -334,6 +334,9 @@ FocusScope {
             GameCard {
                 anchors.centerIn: parent
                 game: cell.game
+                // A chip (or the page) of one store or one system says it already.
+                storeShown: browser.chips.length ? !!(browser.chips[browser.chip] || {}).id : browser.provider !== ""
+                systemShown: browser.chips.length ? !!(browser.chips[browser.chip] || {}).platform : browser.platform !== ""
                 readonly property var job: browser.shell.jobFor(cell.game.id)
                 progress: job ? job.progress : -2
                 // The view's attached properties live on the delegate's root.
