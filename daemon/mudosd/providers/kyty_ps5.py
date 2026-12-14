@@ -34,6 +34,13 @@ log = logging.getLogger("mudosd.kyty_ps5")
 KYTY_RELEASES_API = "https://api.github.com/repos/MastaG/KytyPS5-Native/releases?per_page=5"
 MODPROBE_CONF = Path("/etc/modprobe.d/bc250-kyty.conf")
 TITLE_ID_RE = re.compile(r"^(PPSA\d{5}|CUSA\d{5})", re.IGNORECASE)
+# Kyty's load errors (it logs one and exits), as the player is told them.
+KYTY_FAILURES = (
+    (r"elf is not valid", "its game files are not a decrypted PS5 dump (eboot.bin can't be read). "
+                          "Dump the game again from the console."),
+    (r"(?:not found|No such file|can't open|cannot open)[: ]+(\S+)",
+     "a file it needs is missing ({0}). Its files may be incomplete: reinstalling it may help."),
+)
 # Anywhere in a file name ("Grand Theft Auto VI (PPSA38500).zar").
 TITLE_ID_ANYWHERE = re.compile(r"(?<![A-Za-z0-9])(PPSA\d{5}|CUSA\d{5})(?![0-9])", re.IGNORECASE)
 
@@ -254,13 +261,15 @@ class KytyPs5Provider(Provider):
         extracted = self.ctx.paths.home / ".local/share/KytyPS5-Native/appimage"
         run_sh = extracted / "kytyps5-run.sh"
         emu_bin = extracted / "kyty_emulator"
-        if game_dir.is_file():
-            # A .zar: the AppImage takes "<game folder or .zar>" (--help);
-            # a bare kyty_emulator takes it as its --game.
+        if emu_bin.is_file() and os.access(emu_bin, os.X_OK):
+            # Folder or .zar alike ("--game <dir|elf|zar>"); a load error ends
+            # it (exit 65, the reason in its log), never Kyty's mouse-only window.
+            argv = [str(emu_bin), "--game", str(game_dir)]
+        elif game_dir.is_file():
+            # A .zar without the extracted emulator: the AppImage takes
+            # "<game folder or .zar>" (--help); a bare kyty_emulator, --game.
             argv = [self.exe, str(game_dir)] if self.exe.endswith(".AppImage") \
                 else [self.exe, "--game", str(game_dir)]
-        elif emu_bin.is_file() and os.access(emu_bin, os.X_OK):
-            argv = [str(emu_bin), "--game", str(game_dir)]
         elif run_sh.is_file() and os.access(run_sh, os.X_OK):
             argv = [str(run_sh), str(game_dir), "--keep-steam"]
         else:
@@ -270,6 +279,7 @@ class KytyPs5Provider(Provider):
             argv=argv,
             env=env,
             cwd=str(game_dir if game_dir.is_dir() else game_dir.parent),
+            failure_reasons=KYTY_FAILURES,
         )
 
     async def _boost_cooling(self) -> None:

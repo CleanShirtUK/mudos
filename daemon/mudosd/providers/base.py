@@ -35,6 +35,10 @@ class LaunchSpec:
     # mouse-only error dialog: (process name, regex whose group 1 is the
     # reason). Seen, the game is ended and the player told why.
     fatal_log: tuple[str, str] | None = None
+    # Why a start failed, when the game exits at once: (regex on its log,
+    # what to tell the player; {0} is the regex's group 1, if any). The
+    # first that matches is said instead of the bare exit code.
+    failure_reasons: tuple[tuple[str, str], ...] = ()
     # Handoff to an already-running desktop launcher (e.g. desktop Steam via steam://)
     # rather than owning the process lifetime in a console systemd scope.
     detached: bool = False

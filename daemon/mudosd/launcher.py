@@ -215,6 +215,7 @@ class Launcher:
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
+        self._failure_reasons = spec.failure_reasons
         gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
@@ -444,9 +445,12 @@ class Launcher:
                 # without starting anything): tell the player rather than
                 # silently dropping back home, and do not count it as play.
                 name = current.get("title") or "The game"
+                why = _failure_reason(getattr(self, "_failure_reasons", ()),
+                                      await _unit_log(current.get("unit", ""), 80)) if code else ""
                 self.ctx.rpc.notify("game.failed", {
                     "gameId": game_id, "title": current.get("title", ""),
-                    "error": f"{name} could not start (exit code {code})." if code else
+                    "error": f"{name} could not start: {why}" if why else
+                             f"{name} could not start (exit code {code})." if code else
                              f"{name} closed as soon as it started. Its files may be incomplete: "
                              f"reinstalling it may help."})
             else:
@@ -766,6 +770,15 @@ def _installing_stage(lines: list[str]) -> tuple[str, str]:
     if not pending:
         return "", ""
     return f"Installing {pending}…", "A one-time download your games share; later launches skip it"
+
+
+def _failure_reason(reasons: tuple[tuple[str, str], ...], lines: list[str]) -> str:
+    """The first known failure line in a game's log, as the player is told it."""
+    for pattern, message in reasons:
+        for line in lines:
+            if m := re.search(pattern, line):
+                return message.format(m.group(1) if m.groups() else "")
+    return ""
 
 
 async def _unit_log(unit: str, lines: int = 30) -> list[str]:

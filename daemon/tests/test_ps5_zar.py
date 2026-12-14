@@ -45,3 +45,13 @@ class Ps5ZarTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailureReasonTest(unittest.TestCase):
+    def test_kyty_elf(self):
+        from mudosd.launcher import _failure_reason
+        from mudosd.providers.kyty_ps5 import KYTY_FAILURES
+        log = ["Title ID: PPSA99999", "elf is not valid: /home/mudos/Games/PS5/PPSA99999/eboot.bin",
+               " in /home/runner/work/KytyPS5-Native/src/loader/runtimeLinker.cpp:1700"]
+        self.assertIn("not a decrypted PS5 dump", _failure_reason(KYTY_FAILURES, log))
+        self.assertEqual(_failure_reason(KYTY_FAILURES, ["all fine"]), "")
