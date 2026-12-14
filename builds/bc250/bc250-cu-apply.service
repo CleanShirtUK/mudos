@@ -1,0 +1,18 @@
+# BC-250: turn on the graphics cores BC-250 Hardware unlocked and tested
+# (/etc/bc250-cu-live-manager.conf). Stock masks are left alone.
+[Unit]
+Description=BC-250: apply the unlocked graphics cores
+Documentation=file:///usr/lib/mudos/bc250-cu-apply
+After=systemd-udev-settle.service cyan-skillfish-governor-smu.service bc250-trial-check.service
+Wants=systemd-udev-settle.service
+ConditionPathExists=/etc/bc250-cu-live-manager.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=150s
+ExecStartPre=/usr/bin/bash -c 'for _ in {1..30}; do compgen -G "/dev/dri/renderD*" >/dev/null && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/lib/mudos/bc250-cu-apply --boot
+
+[Install]
+WantedBy=multi-user.target

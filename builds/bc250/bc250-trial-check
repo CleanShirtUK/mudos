@@ -39,7 +39,7 @@ ETC = Path(os.environ.get("BC250_ETC", "/etc"))
 STATE = Path(os.environ.get("BC250_STATE", "/var/lib/mudos"))
 DRY = "--dry-run" in sys.argv
 
-SAFE = {"mask": "0x0f,0x0f,0x0f,0x0f", "cpuMhz": 3000, "scale": -10, "maxTemp": 80,
+SAFE = {"mask": "0x07,0x07,0x07,0x07", "cpuMhz": 3000, "scale": -10, "maxTemp": 80,
         "gpuMinMhz": 500, "gpuMaxMhz": 1600, "gpuThrottle": 80}
 MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
 HEADER = "# Managed by Mudos BC-250 Hardware Tuning\n"

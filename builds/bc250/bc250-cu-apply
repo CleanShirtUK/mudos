@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""bc250-cu-apply: turn the BC-250's spare graphics cores on (or back off).
+
+Reads BC250_WGP_MASKS=<se0sh0>,<se0sh1>,<se1sh0>,<se1sh1> from
+/etc/bc250-cu-live-manager.conf: one 5-bit mask per shader array, a bit per
+WGP (2 CUs). 0x07 in all four is the stock 24 CUs; 0x1f in all four is 40.
+
+Through umr (AMD's register tool), on cyan_skillfish's graphics block:
+  1. mmCC_GC_SHADER_ARRAY_CONFIG = 0, globally and in each shader array
+     (clears the harvest bits, so the masks below can enable WGPs),
+  2. mmSPI_PG_ENABLE_STATIC_WGP_MASK = the array's mask, in each array
+     (which WGPs get work),
+  3. mmRLC_PG_ALWAYS_ON_WGP_MASK = the union of the masks, globally
+     (keeps them from being power-gated off again when idle). If this one
+     fails, the cores may drop away later: it is an error, not a warning.
+
+  bc250-cu-apply          apply the file's masks now (BC-250 Hardware, via mudos-helper)
+  bc250-cu-apply --boot   the same at start-up, except stock masks are left alone
+  bc250-cu-apply --dry-run
+
+Mudos's own implementation (MIT, like the rest of Mudos) of the procedure
+community tools use; needs the linux-cachyos-bc250 kernel's amdgpu, whose
+bc250_* parameters make the registers writable. A start that hangs after an
+unlock is rolled back by bc250-trial-check before this runs again.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONF = Path(os.environ.get("BC250_CU_CONF", "/etc/bc250-cu-live-manager.conf"))
+# On the hardware umr names the graphics block from IP discovery (gfx1013, as
+# the community tools use); its offline database calls it gfx1010. The first
+# that answers is used.
+ASICS = [os.environ["UMR_ASIC"]] if os.environ.get("UMR_ASIC") else ["cyan_skillfish.gfx1013", "cyan_skillfish.gfx1010"]
+REG_CC = "mmCC_GC_SHADER_ARRAY_CONFIG"
+REG_SPI = "mmSPI_PG_ENABLE_STATIC_WGP_MASK"
+REG_RLC = "mmRLC_PG_ALWAYS_ON_WGP_MASK"
+STOCK = 0x07
+ROWS = [(0, 0), (0, 1), (1, 0), (1, 1)]        # (shader engine, shader array) per mask
+FAILED = re.compile(r"\[ERROR\]|error|failed|invalid|unknown|cannot|no such", re.I)
+HEX = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def log(msg: str) -> None:
+    print(f"bc250-cu-apply: {msg}", flush=True)
+
+
+def read_masks(path: Path = CONF) -> list[int]:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    line = next((ln.split("=", 1)[1].strip().strip('"') for ln in text.splitlines()
+                 if ln.strip().startswith("BC250_WGP_MASKS=")), "")
+    parts = [p.strip() for p in line.split(",")]
+    if len(parts) != 4 or not all(re.fullmatch(r"0x[0-9a-fA-F]{1,2}", p) for p in parts):
+        raise ValueError(f"BC250_WGP_MASKS in {path} must be four masks like 0x07,0x07,0x07,0x07")
+    masks = [int(p, 16) for p in parts]
+    if any(m > 0x1F or m & STOCK != STOCK for m in masks):
+        # Every array keeps its stock WGPs: a mask that drops one is a typo, not an unlock.
+        raise ValueError(f"masks out of range in {path}: {line}")
+    return masks
+
+
+def cus(masks: list[int]) -> int:
+    return sum(2 * bin(m & 0x1F).count("1") for m in masks)
+
+
+class Umr:
+    def __init__(self, exe: str, dry: bool = False) -> None:
+        self.exe, self.dry = exe, dry
+        self.asic = ASICS[0]
+
+    def _run(self, *args: str) -> str:
+        if self.dry:
+            log("would run: umr " + " ".join(args))
+            return "0x00000007"
+        proc = subprocess.run([self.exe, *args], capture_output=True, text=True, timeout=30)
+        return proc.stdout + proc.stderr
+
+    def read(self, reg: str) -> int | None:
+        found = HEX.findall(self._run("-r", f"{self.asic}.{reg}"))
+        return int(found[-1], 16) if found else None
+
+    def write(self, reg: str, value: int, bank: tuple[int, int] | None = None) -> bool:
+        args = ["-w", f"{self.asic}.{reg}", f"0x{value:x}"]
+        if bank is not None:
+            args += ["-b", str(bank[0]), str(bank[1]), "0xffffffff"]
+        out = self._run(*args)
+        if FAILED.search(out):
+            log(f"umr {' '.join(args)}: {out.strip()[:200]}")
+            return False
+        return True
+
+
+def apply(masks: list[int], umr: Umr, attempts: int = 60, delay: float = 1.0) -> None:
+    # The render node can exist before the GPU answers register reads.
+    for attempt in range(1, attempts + 1):
+        ready = False
+        for asic in ASICS:
+            umr.asic = asic
+            if umr.read(REG_SPI) is not None:
+                ready = True
+                break
+        if ready:
+            break
+        if attempt == attempts:
+            raise RuntimeError(f"the GPU did not answer register reads after {attempts} tries")
+        time.sleep(delay)
+    if not umr.write(REG_CC, 0):
+        log(f"could not clear {REG_CC} globally; trying each shader array")
+    union = 0
+    for mask, bank in zip(masks, ROWS):
+        if not umr.write(REG_CC, 0, bank):
+            raise RuntimeError(f"could not clear {REG_CC} for shader engine {bank[0]} array {bank[1]}")
+        if not umr.write(REG_SPI, mask, bank):
+            raise RuntimeError(f"could not set {REG_SPI} for shader engine {bank[0]} array {bank[1]}")
+        union |= mask
+    if not umr.write(REG_RLC, union):
+        raise RuntimeError(f"could not set {REG_RLC}: the cores may be power-gated off again")
+
+
+def main(argv: list[str]) -> int:
+    boot = "--boot" in argv
+    dry = "--dry-run" in argv
+    try:
+        masks = read_masks()
+    except FileNotFoundError:
+        log(f"no {CONF}: stock 24 CUs")
+        return 0
+    except ValueError as err:
+        log(str(err))
+        return 2
+    if boot and all(m == STOCK for m in masks):
+        log("stock 24 CUs: nothing to apply")
+        return 0
+    exe = shutil.which("umr")
+    if not exe and not dry:
+        log("umr is not installed")
+        return 1
+    try:
+        apply(masks, Umr(exe or "umr", dry), attempts=1 if dry else 60)
+    except RuntimeError as err:
+        log(str(err))
+        return 1
+    log(f"{cus(masks)} of 40 CUs active ({','.join(f'0x{m:02x}' for m in masks)})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

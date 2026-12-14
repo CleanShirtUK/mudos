@@ -1,0 +1,15 @@
+# BC-250: the processor speed BC-250 Hardware set and tested
+# (/etc/bc250-smu-oc.conf, absent = stock). bc250_smu_oc is vendored in
+# builds/bc250/vendor (MIT, bc250-collective).
+[Unit]
+Description=BC-250: apply the processor overclock
+After=bc250-trial-check.service
+ConditionPathExists=/etc/bc250-smu-oc.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /usr/lib/bc250-smu-oc/bc250_apply.py --apply /etc/bc250-smu-oc.conf
+
+[Install]
+WantedBy=multi-user.target

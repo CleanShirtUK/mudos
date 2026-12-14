@@ -18,8 +18,9 @@ memtest_vulkan
 ananicy-cpp
 cachyos-ananicy-rules
 steam-devices
-# Note: umr (AUR), bc250-cu-live-manager, bc250-smu-oc and cyan-skillfish-governor-smu
-# are in no configured repo (Arch, CachyOS, bc250-cachyos); listing them aborts
-# mkarchiso. Keep them out until they are in a Mudos/BC-250 repo (see
-# builds/bc250/VENDOR.md). bc250-fancurve and bc250-trial-check ship from this
-# directory (setup-bc250.sh). memtest_vulkan is in extra: the BC-250 stress tests use it.
+# From [mudos-bc250] (builds/bc250/pkgs): the graphics-core unlock's register
+# tool and the GPU clock governor. bc250-cu-apply, bc250_smu_oc (vendored),
+# bc250-fancurve and bc250-trial-check ship from this directory (setup-bc250.sh).
+# memtest_vulkan is in extra: the BC-250 stress tests use it.
+umr
+cyan-skillfish-governor-smu

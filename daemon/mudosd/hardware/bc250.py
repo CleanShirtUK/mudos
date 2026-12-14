@@ -275,14 +275,12 @@ class Bc250Hardware:
 
     @staticmethod
     def tools() -> dict[str, bool]:
-        """Which tuning tools this console has. A fresh image has none of the
-        three below yet (no repository carries them: builds/bc250/VENDOR.md),
-        and their config files alone change nothing."""
-        def unit(name: str) -> bool:
-            return any(Path(d, name).is_file() for d in ("/etc/systemd/system", "/usr/lib/systemd/system"))
+        """Which tuning tools this console has (setup-bc250.sh and the
+        [mudos-bc250] repository bring them; an older install may lack them,
+        and their config files alone change nothing)."""
         return {
-            "cuUnlock": bool(shutil.which("bc250-cu-live-manager")) and bool(shutil.which("umr")),
-            "cpuOc": unit("bc250-smu-oc.service"),
+            "cuUnlock": Path("/usr/lib/mudos/bc250-cu-apply").is_file() and bool(shutil.which("umr")),
+            "cpuOc": Path("/usr/lib/bc250-smu-oc/bc250_apply.py").is_file(),
             "gpuGovernor": bool(shutil.which("cyan-skillfish-governor-smu")),
             "gpuStress": _gpu_stress_argv() is not None,
             "cpuStress": bool(shutil.which("stress-ng")),
@@ -320,7 +318,7 @@ class Bc250Hardware:
     # ---- RPCs --------------------------------------------------------------
     def rpc_status(self) -> dict[str, Any]:
         cu_kv = parse_kv_file(CU_CONF)
-        wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x0f,0x0f,0x0f,0x0f")
+        wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x07,0x07,0x07,0x07")
         smu = parse_smu_conf(SMU_CONF)
         fan_kv = parse_kv_file(FAN_CONF)
         gpu = parse_gpu_governor()

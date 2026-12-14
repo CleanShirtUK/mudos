@@ -69,6 +69,12 @@ class Choosing(unittest.TestCase):
         with mock.patch.object(tool, "_get", self.fake_get(rels, status="diverged")):
             self.assertEqual(tool.offered("main", {"commit": A})["commit"], B)
 
+    def test_package_repo_release_is_not_a_release(self):
+        rels = releases({"tag_name": "bc250-repo"}, {"tag_name": "v1"})
+        with mock.patch.object(tool, "_get", self.fake_get(rels)):
+            self.assertEqual(tool.offered("main", {"commit": A})["tag"], "v1")
+            self.assertEqual(tool.offered("dev", {"commit": A})["tag"], "v1")
+
     def test_unknown_install_takes_newest(self):
         with mock.patch.object(tool, "_get", self.fake_get(releases({"tag_name": "v1"}))):
             self.assertEqual(tool.offered("main", {})["tag"], "v1")

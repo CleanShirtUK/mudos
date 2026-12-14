@@ -1,0 +1,3 @@
+Vendored from https://github.com/bc250-collective/bc250_smu_oc
+commit 17294cb495cf80bbd27254c711af4742c979d951 (MIT, see LICENSE). Unmodified; figures/ and tests/ left out.
+Installed to /usr/lib/bc250-smu-oc by builds/bc250/setup-bc250.sh.

@@ -6,23 +6,30 @@ set -euo pipefail
 
 log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 
-# 1. Default safe hardware configs (only created if not already tuned)
+# 0. [mudos-bc250]: images carry it from the start; consoles installed before
+#    it existed get it here (System › Updates runs this), with its packages.
+HERE_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f /etc/pacman.conf ]] && ! grep -q '^\[mudos-bc250\]' /etc/pacman.conf; then
+    log "adding the [mudos-bc250] package repository"
+    printf '\n' >> /etc/pacman.conf
+    sed -n '/^\[mudos-bc250\]/,$p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
+fi
+missing=()
+for pkg in umr cyan-skillfish-governor-smu; do pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
+if ((${#missing[@]})); then
+    log "installing ${missing[*]} (with a full system upgrade)"
+    pacman -Syu --needed --noconfirm "${missing[@]}" || log "could not install ${missing[*]}: tuning stays at stock until the next update"
+fi
+
+# 1. Default hardware configs (only created if not already tuned). Stock
+#    graphics cores (0x07 = 24 of 40) and no processor overclock (no
+#    /etc/bc250-smu-oc.conf): BC-250 Hardware's guided tuning raises them,
+#    keeping only what passes its stress tests.
 if [[ ! -f /etc/bc250-cu-live-manager.conf ]]; then
     cat > /etc/bc250-cu-live-manager.conf <<'EOF'
 # Managed by Mudos BC-250 Hardware Tuning
-BC250_WGP_MASKS=0x0f,0x0f,0x0f,0x0f
+BC250_WGP_MASKS=0x07,0x07,0x07,0x07
 EOF
-fi
-
-if [[ ! -f /etc/bc250-smu-oc.conf ]]; then
-    cat > /etc/bc250-smu-oc.conf <<'EOF'
-# Managed by Mudos BC-250 Hardware Tuning
-[overclock]
-frequency = 3000
-scale = -10
-max_temperature = 80
-EOF
-    chmod 0644 /etc/bc250-smu-oc.conf
 fi
 
 if [[ ! -f /etc/bc250-fancurve.conf ]]; then
@@ -72,14 +79,27 @@ install -Dm755 "$HERE/bc250-fancurve" /usr/lib/mudos/bc250-fancurve
 install -Dm755 "$HERE/bc250-trial-check" /usr/lib/mudos/bc250-trial-check
 install -Dm644 "$HERE/bc250-fancurve.service" /etc/systemd/system/bc250-fancurve.service
 install -Dm644 "$HERE/bc250-trial-check.service" /etc/systemd/system/bc250-trial-check.service
-install -Dm644 "$HERE/bc250-smu-oc-oneshot.conf" /etc/systemd/system/bc250-smu-oc.service.d/10-mudos-oneshot.conf
-# The toolkit's copy, if any, is superseded by /usr/lib/mudos/bc250-fancurve.
+# Graphics-core unlock (Mudos's own, through umr from [mudos-bc250]) and the
+# processor overclock (bc250_smu_oc, vendored: MIT, bc250-collective).
+install -Dm755 "$HERE/bc250-cu-apply" /usr/lib/mudos/bc250-cu-apply
+install -Dm644 "$HERE/bc250-cu-apply.service" /etc/systemd/system/bc250-cu-apply.service
+rm -rf /usr/lib/bc250-smu-oc
+install -d /usr/lib/bc250-smu-oc
+cp -r "$HERE/vendor/bc250_smu_oc/." /usr/lib/bc250-smu-oc/
+find /usr/lib/bc250-smu-oc -type f -exec chmod 644 {} +
+install -Dm644 "$HERE/bc250-smu-oc.service" /etc/systemd/system/bc250-smu-oc.service
+rm -rf /etc/systemd/system/bc250-smu-oc.service.d
+# The community toolkit's copies (an older hand set-up) give way to these.
 [[ -f /usr/local/bin/bc250-fancurve ]] && mv -f /usr/local/bin/bc250-fancurve /usr/local/bin/bc250-fancurve.toolkit
+if [[ -f /etc/systemd/system/bc250-cu-live-manager.service ]]; then
+    systemctl disable bc250-cu-live-manager.service >/dev/null 2>&1 || true
+    mv -f /etc/systemd/system/bc250-cu-live-manager.service /etc/systemd/system/bc250-cu-live-manager.service.toolkit
+fi
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable bc250-trial-check.service >/dev/null 2>&1 || true
 
 # 4. Enable BC-250 tuning services when installed
-for svc in bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service ananicy-cpp.service; do
+for svc in bc250-cu-apply.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service ananicy-cpp.service; do
     if systemctl list-unit-files "$svc" >/dev/null 2>&1; then
         systemctl enable "$svc" >/dev/null 2>&1 || true
     fi

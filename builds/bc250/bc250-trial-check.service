@@ -7,7 +7,7 @@ Documentation=file:///usr/lib/mudos/bc250-trial-check
 DefaultDependencies=no
 RequiresMountsFor=/home /var/lib
 After=local-fs.target
-Before=sysinit.target bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service
+Before=sysinit.target bc250-cu-apply.service bc250-smu-oc.service cyan-skillfish-governor-smu.service
 Conflicts=shutdown.target
 
 [Service]

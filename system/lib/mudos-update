@@ -83,6 +83,10 @@ def matches(rel: dict, chan: str) -> bool:
     pre-releases and full ones, whichever is newest."""
     if rel.get("draft"):
         return False
+    # Mudos releases only: v<date>[-dev.N]. (bc250-repo is the BC-250 package
+    # repository's home, not a release.)
+    if not re.match(r"^v\d", str(rel.get("tag_name") or "")):
+        return False
     if chan == "dev":
         return True
     tag = str(rel.get("tag_name") or "").lower()

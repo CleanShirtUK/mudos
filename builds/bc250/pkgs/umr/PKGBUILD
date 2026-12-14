@@ -1,0 +1,30 @@
+# Mudos [mudos-bc250] build of umr, from the AUR's (Emil Velikov): without
+# LLVM (shader disassembly the console never uses), so an LLVM update cannot
+# break it. bc250-cu-apply writes the graphics-core registers with it.
+pkgname=umr
+pkgver=1.0.11
+pkgrel=2
+pkgdesc='User Mode Register Debugger for AMDGPU Hardware (no LLVM, no GUI)'
+arch=('x86_64')
+url='https://gitlab.freedesktop.org/tomstdenis/umr'
+license=('MIT')
+depends=('libpciaccess' 'ncurses' 'libdrm')
+makedepends=('cmake')
+source=("$url/-/archive/$pkgver/umr-$pkgver.tar.bz2")
+sha256sums=('4546b93a4ae3a44f50db839690291a3485aecec3929743c90a0bac3c2b106a51')
+
+build() {
+	cmake -B build -S "$pkgname-$pkgver" \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DUMR_NO_GUI=ON \
+		-DUMR_NO_LLVM=ON
+	cmake --build build
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	rm -rf "$pkgdir/usr/include" "$pkgdir/usr/lib"
+	install -Dt "$pkgdir/usr/share/licenses/$pkgname" -m644 "$pkgname-$pkgver/LICENSE"
+}

@@ -60,6 +60,8 @@ BUILDS: list[BuildSpec] = [
 def _matches_channel(rel: dict, channel: str) -> bool:
     if rel.get("draft"):
         return False
+    if not str(rel.get("tag_name") or "").startswith("v"):
+        return False   # bc250-repo: the BC-250 package repository, not a release
     is_pre = bool(rel.get("prerelease"))
     target = str(rel.get("target_commitish") or "").strip().lower()
     tag = str(rel.get("tag_name") or "").strip().lower()

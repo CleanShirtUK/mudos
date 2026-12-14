@@ -1,4 +1,4 @@
-# BC-250 tools outside the package repos: inventory and vendor plan
+# BC-250 tools: inventory, and where each comes from
 
 Inventoried on `lulu` (CachyOS, kernel 7.3.7-2.478-cachyos-bc250) on 2026-12-13.
 "Repo" means one of the repos the ISO build configures: Arch, CachyOS, and
@@ -31,19 +31,27 @@ Inventoried on `lulu` (CachyOS, kernel 7.3.7-2.478-cachyos-bc250) on 2026-12-13.
 * `builds/bc250/bc250-smu-oc-oneshot.conf`: drop-in giving `Type=oneshot` + `RemainAfterExit=yes`.
 * `setup-bc250.sh` installs all three. The toolkit's `/usr/local/bin/bc250-fancurve` is moved aside to `.toolkit`.
 
-## Plan for the rest (needs a Mudos/BC-250 pacman repo)
+## Where each tool comes from now (2026-12-14)
 
-Until there is a repo, the ISO can't pacstrap these tools, and a fresh BC-250 install has no CU unlock, no SMU overclock and no GPU governor. The BC-250 Hardware page shows them as missing. Proposed order:
+| Tool | Shipped as | Source and licence |
+|---|---|---|
+| `umr` 1.0.11-2 | `[mudos-bc250]` package | AUR PKGBUILD, built with `UMR_NO_LLVM=ON` (an LLVM update cannot break it; the console never disassembles shaders). MIT. |
+| `cyan-skillfish-governor-smu` 0.4.15-1 | `[mudos-bc250]` package | AUR PKGBUILD unchanged (filippor/cyan-skillfish-governor `v0.4.15`). MIT. |
+| CU unlock | `builds/bc250/bc250-cu-apply` + `bc250-cu-apply.service` | **Mudos's own** (~150 lines of Python). `bc250-cu-live-manager` (WinnieLV) has **no licence**, so it is not redistributed. Same register procedure through `umr`: `mmCC_GC_SHADER_ARRAY_CONFIG` = 0 (global, then per shader array), `mmSPI_PG_ENABLE_STATIC_WGP_MASK` per array, `mmRLC_PG_ALWAYS_ON_WGP_MASK` = union (a failed write is an error). Same config file (`/etc/bc250-cu-live-manager.conf`). At start-up stock masks are not written. |
+| `bc250_smu_oc` | vendored in `builds/bc250/vendor/bc250_smu_oc` (commit `17294cb`), installed to `/usr/lib/bc250-smu-oc` with `bc250-smu-oc.service` | bc250-collective, MIT. Newer than lulu's copy: SMU mailbox calls hold the transport's transaction lock. Runs only when `/etc/bc250-smu-oc.conf` exists. |
 
-1. **Create `[mudos-bc250]`** (GitHub Releases, like `bc250-cachyos`), signed with a Mudos key rather than `SigLevel = Optional TrustAll`. Add it to `builds/bc250/pacman.extra.conf`.
-2. **`cyan-skillfish-governor-smu`**: rebuild the existing PKGBUILD in CI and publish 0.4.12-1 unchanged. Add it back to `packages.x86_64`.
-3. **`umr`**: package the AUR PKGBUILD (1.0.11) in the same repo. Add it back.
-4. **`bc250-smu-oc`**: a PKGBUILD that installs the stdlib-only source to `/usr/lib/bc250-smu-oc/`, with no venv or pipx.
-   * Ship the unit with `ExecStart=/usr/bin/python3 /usr/lib/bc250-smu-oc/bc250_apply.py --apply /etc/bc250-smu-oc.conf`, `Type=oneshot`, `RemainAfterExit=yes`.
-   * This removes both the `/home/josh` dependency and the `python3.14` path. MIT licence: keep `LICENSE`.
-5. **`bc250-cu-live-manager`**: package the toolkit script and its unit as is, `depends=(umr bash)`. In the longer term, move the "apply saved masks" part into `/usr/lib/mudos` (about 300 lines) and drop the 5k-line menu tool.
-6. When 2–5 are in the repo, list them in `packages.x86_64`. `setup-bc250.sh` then enables them (it already enables whatever is installed).
-7. **Migrating existing installs (lulu):** after the packages exist:
-   * `pacman -S bc250-smu-oc`, then `rm /etc/systemd/system/bc250-smu-oc.service`; the package unit takes over.
-   * Remove the pipx venv from `/home/josh`.
-   * Run `setup-bc250.sh` again to pick up the fan curve and trial-check.
+`[mudos-bc250]` is a GitHub release (`bc250-repo`) of this repository, built by
+`builds/bc250/pkgs/build-repo.sh --publish` on an up-to-date CachyOS machine.
+Like `[bc250-cachyos]`, it is unsigned (`SigLevel = Optional TrustAll`): the
+trust is GitHub's HTTPS and write access to this repository. Signing with a
+Mudos key is still to do. The updater and USB Creator only take `v*` tags as
+releases, so the repository's release is never offered as one.
+
+**Defaults are stock now:** a fresh install has 24 cores (`0x07` masks) and no
+`/etc/bc250-smu-oc.conf`; *Reset to safe settings* and `bc250-trial-check`'s
+fallback go back to that. (They used to say `0x0f`, 32 cores, which would have
+unlocked untested cores on every fresh install once an applier was present.)
+
+**Existing installs:** `setup-bc250.sh` (run by every Mudos update) adds
+`[mudos-bc250]` to `/etc/pacman.conf`, installs both packages, and puts the
+toolkit's `bc250-cu-live-manager.service` aside (`.toolkit`).

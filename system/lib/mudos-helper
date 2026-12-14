@@ -79,7 +79,7 @@ bc250-cu-apply:*)
     mask=${action#bc250-cu-apply:}
     [[ "$mask" =~ ^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$ ]] || { echo "invalid WGP mask" >&2; exit 2; }
     printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=%s\n' "$mask" > /etc/bc250-cu-live-manager.conf
-    systemctl restart bc250-cu-live-manager.service 2>/dev/null || true
+    /usr/lib/mudos/bc250-cu-apply
     ;;
 bc250-smu-apply:*)
     spec=${action#bc250-smu-apply:}
@@ -130,13 +130,15 @@ bc250-mem-apply:*)
     fi
     ;;
 bc250-safe-defaults)
-    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=0x0f,0x0f,0x0f,0x0f\n' > /etc/bc250-cu-live-manager.conf
-    printf '# Managed by Mudos BC-250 Hardware Tuning\n[overclock]\nfrequency = 3000\nscale = -10\nmax_temperature = 80\n' > /etc/bc250-smu-oc.conf
-    chmod 0644 /etc/bc250-smu-oc.conf
+    # Stock: 24 graphics cores now; no processor overclock from the next start
+    # (the SMU keeps the current speed until then).
+    printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=0x07,0x07,0x07,0x07\n' > /etc/bc250-cu-live-manager.conf
+    /usr/lib/mudos/bc250-cu-apply || true
+    rm -f /etc/bc250-smu-oc.conf
     printf '# Managed by Mudos BC-250 Hardware Tuning\nPRESET=balanced\nCURVE=45:75,55:100,65:135,75:185,82:235,88:255\nHYSTERESIS_SEC=15\nEMERGENCY_TEMP=88\n' > /etc/bc250-fancurve.conf
     conf=/etc/cyan-skillfish-governor-smu/config.toml
     [[ -f "$conf" ]] && sed -i -E -e '/^\[frequency-range\]/,/^\[/{s|^max[[:space:]]*=.*|max = 1500|}' -e 's|^max_frequency[[:space:]]*=.*|max_frequency = 1500|' "$conf"
-    for svc in bc250-cu-live-manager.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service; do
+    for svc in cyan-skillfish-governor-smu.service bc250-fancurve.service; do
         systemctl restart "$svc" 2>/dev/null || true
     done
     ;;
