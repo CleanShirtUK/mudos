@@ -171,6 +171,17 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **Downloads: one big file blocks every small one behind it, and there is
+  no reordering.** RomM installs run one at a time in queue order: *Skate 3*
+  (7 GB, stalled at 0 MB/s by the RomM server's Wi-Fi) held up ~15 ROMs of
+  a few KB to 70 MB (Super Mario World, Pokémon Blue, GoldenEye, Crazy
+  Taxi). The only way round was Cancel and install again, and a cancel by
+  the player deletes the partial download (`romm.py`: `cancelled_by_player`
+  → `rmtree`), so 0.33 GB was thrown away. Wanted: (1) *Move to front* /
+  *Move to back* on a queued download (Downloads page, X/Y); (2) the queue
+  lets a small download (under ~100 MB) start beside a large one, per store;
+  (3) *Pause* that keeps what arrived (as an interruption does).
+
 - **`mudosd` ignores SIGTERM for 90 s.** `systemctl --user restart mudosd`
   (16:02:09): "INFO mudosd: stopping", then nothing until "State
   'stop-sigterm' timed out. Killing." at 16:03:39, SIGKILL to `python3` and
