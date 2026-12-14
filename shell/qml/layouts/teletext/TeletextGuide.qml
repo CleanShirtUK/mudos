@@ -24,6 +24,7 @@ FocusScope {
         { text: "Quick settings (Wi-Fi/BT/Audio)", action: () => root.shell.openQuickSettings() },
         { text: "Perf overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"), action: () => root.shell.cyclePerfOverlay() },
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
+        root.shell && root.shell.achievementsLine() ? { text: "Achievements: " + root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
         root.frameGen ? { text: "Frame generation " + root.frameGen.running.settings.multiplier + "x", action: () => root.nextMultiplier() } : null,
         { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
         { text: "Quit game", action: () => root.shell.quitGame() },

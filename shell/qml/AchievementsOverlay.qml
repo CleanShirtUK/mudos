@@ -1,0 +1,193 @@
+import QtQuick
+import Mudos
+
+// The running game's achievements inside the guide (F14), beside Friends and
+// Quick Settings, so the player looks them up without leaving the game:
+// how far along, then each one (all / unlocked / locked), the selected one
+// with its full description and how rare it is.
+FocusScope {
+    id: root
+    property var shell
+    property string gameId: ""
+    property var info: null          // achievements.forGame
+    property string show: "all"      // all, unlocked, locked
+    signal closed()
+
+    function reset() {
+        show = "all"
+        list.currentIndex = 0
+        load(false)
+        Qt.callLater(() => list.forceActiveFocus())
+    }
+    function load(refresh) {
+        if (!gameId) return
+        Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {
+            if (!err) root.info = r
+            console.info("guide: achievements for", gameId + ":", err ? err : r.unlocked + " of " + r.total)
+        })
+    }
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (method === "achievements.changed" && params.gameId === root.gameId)
+                root.info = Object.assign({}, root.info || {}, params)
+        }
+    }
+
+    readonly property var shown: {
+        const items = (info && info.items) || []
+        return show === "unlocked" ? items.filter(i => i.unlocked)
+             : show === "locked" ? items.filter(i => !i.unlocked) : items
+    }
+    function secret(a) { return a.hidden && !a.unlocked }
+
+    Keys.onPressed: (event) => {
+        if (event.accepted) return
+        if (Buttons.is(event, Buttons.b)) { root.closed(); event.accepted = true }
+        else if (event.key === Buttons.x) {
+            show = show === "all" ? "unlocked" : show === "unlocked" ? "locked" : "all"
+            list.currentIndex = 0
+            console.info("guide: achievements showing", show + ":", shown.length)
+            event.accepted = true
+        } else if (event.key === Buttons.y) { load(true); event.accepted = true }
+    }
+
+    Rectangle { anchors.fill: parent; color: Theme.scrim }
+
+    Glass {
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
+        width: 900
+
+        Column {
+            id: header
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 44 }
+            spacing: 10
+            Text {
+                width: parent.width
+                text: "Achievements"
+                color: Theme.text
+                font.family: Theme.displayFont
+                font.capitalization: Theme.displayCaps
+                font.letterSpacing: Theme.displaySpacing
+                font.pixelSize: Theme.textTitle
+                font.weight: Font.DemiBold
+            }
+            Text {
+                width: parent.width
+                readonly property string title: (Backend.games.get(root.gameId) || {}).title || ""
+                text: !root.info ? title
+                    : root.info.signIn || root.info.error
+                      || (root.info.total ? title + "  ·  " + root.info.unlocked + " of " + root.info.total + " unlocked  ·  "
+                                            + Math.floor(100 * root.info.unlocked / root.info.total) + "%"
+                                          : "This game has no achievements on " + root.info.sourceName + ".")
+                color: root.info && (root.info.signIn || root.info.error) ? Theme.warn : Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+            }
+            ProgressStrip {
+                width: parent.width
+                height: 8
+                visible: !!root.info && root.info.total > 0
+                value: root.info && root.info.total ? root.info.unlocked / root.info.total : 0
+            }
+        }
+
+        ListView {
+            id: list
+            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: hints.top
+                      leftMargin: 44; rightMargin: 44; topMargin: 24; bottomMargin: 20 }
+            focus: true
+            clip: true
+            spacing: 8
+            keyNavigationEnabled: true
+            highlightMoveDuration: Theme.fast
+            model: root.shown
+            delegate: Rectangle {
+                required property var modelData
+                readonly property bool current: ListView.isCurrentItem && list.activeFocus
+                readonly property bool hiddenOne: root.secret(modelData)
+                width: list.width
+                // The selected one opens up to its whole description.
+                height: Math.max(88, words.implicitHeight + 32)
+                radius: Theme.radius
+                color: current ? Theme.surfaceHigh : Theme.surface
+                border.width: current ? 3 : 0
+                border.color: Theme.accent
+                Rectangle {
+                    id: tile
+                    anchors { left: parent.left; leftMargin: 16; top: parent.top; topMargin: 12 }
+                    width: 64; height: 64
+                    radius: Theme.radius / 2
+                    color: Theme.fade(Theme.text, 0.08)
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        visible: !hiddenOne
+                        source: modelData.unlocked ? (modelData.icon || "") : (modelData.iconLocked || modelData.icon || "")
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        sourceSize: Qt.size(128, 128)
+                        opacity: modelData.unlocked ? 1 : 0.5
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: hiddenOne
+                        text: "?"
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textBody
+                    }
+                }
+                Column {
+                    id: words
+                    anchors { left: tile.right; leftMargin: 18; right: status.left; rightMargin: 16; top: parent.top; topMargin: 16 }
+                    spacing: 4
+                    Text {
+                        width: parent.width
+                        text: hiddenOne ? "Hidden achievement" : modelData.name
+                        color: modelData.unlocked ? Theme.text : Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textBody - 2
+                        font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        width: parent.width
+                        visible: text !== ""
+                        text: hiddenOne ? (current ? "Keep playing to find out what it is." : "") : (modelData.description || "")
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall - 2
+                        wrapMode: current ? Text.WordWrap : Text.NoWrap
+                        elide: current ? Text.ElideNone : Text.ElideRight
+                    }
+                }
+                Text {
+                    id: status
+                    anchors { right: parent.right; rightMargin: 20; top: parent.top; topMargin: 18 }
+                    text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
+                        : modelData.rarity >= 0 ? modelData.rarity.toFixed(1) + "% have it" : "Locked"
+                    color: modelData.unlocked ? Theme.good : Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall - 2
+                }
+            }
+        }
+        Text {
+            visible: !root.info
+            anchors.centerIn: list
+            text: "Looking up achievements…"
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+
+        HintBar {
+            id: hints
+            anchors { left: parent.left; bottom: parent.bottom; margins: 44 }
+            hints: [{ button: "x", text: root.show === "all" ? "Unlocked only" : root.show === "unlocked" ? "Locked only" : "Show all" },
+                    { button: "y", text: "Check again" }, { button: "b", text: "Back to Guide" }]
+        }
+    }
+}

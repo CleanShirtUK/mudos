@@ -79,6 +79,7 @@ FocusScope {
                     { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
                       subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
                     { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
+                    root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
                     root.frameGen
                         ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
                             subtitle: "A changes it, live", action: () => root.nextMultiplier() }

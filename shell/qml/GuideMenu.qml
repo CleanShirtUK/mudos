@@ -8,7 +8,7 @@ FocusScope {
     id: root
     property var shell
     property var game: ({})
-    // "" | "friends" | "quickSettings"
+    // "" | "friends" | "quickSettings" | "achievements"
     property string subPanel: ""
 
     function reset() {
@@ -59,6 +59,22 @@ FocusScope {
             }
         }
         onLoaded: { item.reset(); item.forceActiveFocus() }
+    }
+
+    Loader {
+        id: achievementsLoader
+        anchors.fill: parent
+        active: root.subPanel === "achievements"
+        visible: active
+        focus: active
+        sourceComponent: Component {
+            AchievementsOverlay {
+                shell: root.shell
+                gameId: root.shell ? root.shell.runningId : ""
+                onClosed: root.closeSubPanel()
+            }
+        }
+        onLoaded: { item.reset(); item.forceActiveFocus() }   // made anew each time it opens
     }
 
     Loader {

@@ -115,6 +115,25 @@ Window {
         if (homePage) homePage.showTab(4)     // the Friends space
         else push(Qt.resolvedUrl("SocialPage.qml"), { shell: home })
     }
+    // The running game's achievements, for the guide's entry (shown only when
+    // it has some) and its panel.
+    property var runningAchievements: null
+    function loadRunningAchievements() {
+        runningAchievements = null
+        const id = runningId
+        if (id) Backend.call("achievements.forGame", { gameId: id }, (r, err) => {
+            if (!err && home.runningId === id) home.runningAchievements = r
+        })
+    }
+    function achievementsLine() {
+        const a = runningAchievements
+        return a && a.total ? a.unlocked + " of " + a.total + " unlocked" : ""
+    }
+    function openAchievements() {
+        if (runningId === "") return
+        if (!guideOpen) openGuide()
+        guideMenu.openSubPanel("achievements")
+    }
     function openQuickSettings() {
         if (runningId !== "") {
             if (!guideOpen) openGuide()
@@ -356,6 +375,7 @@ Window {
     }
 
     onRunningIdChanged: {
+        loadRunningAchievements()
         hasShownGame = false
         overlayPowerOpen = false
         overlayGameLink = null
@@ -641,6 +661,8 @@ Window {
             else if (method === "social.toast") home.socialToast(params)
             else if (method === "achievements.unlocked")
                 home.socialToast({ kind: "achievement", text: "Achievement unlocked  ·  " + params.name })
+            else if (method === "achievements.changed" && params && params.gameId === home.runningId)
+                home.runningAchievements = Object.assign({}, home.runningAchievements || {}, params)
             if (method === "notice") home.notice(params.title || "", params.text || "")
             if (method === "saves.conflict")
                 home.notice(params.title + ": saves changed in two places",
