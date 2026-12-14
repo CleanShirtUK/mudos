@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import signal
+import sys
 from pathlib import Path
 
 from .context import Context
@@ -226,7 +227,52 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s")
-    asyncio.run(main_async(args))
+    run_then_exit(main_async(args))
+
+
+STOP_GRACE = 5.0     # seconds the daemon's unfinished work gets once it is stopping
+
+
+async def _finish(grace: float) -> None:
+    """Cancel what is still running and give it `grace` seconds to end."""
+    me = asyncio.current_task()
+    rest = [t for t in asyncio.all_tasks() if t is not me]
+    for task in rest:
+        task.cancel()
+    if rest:
+        await asyncio.wait(rest, timeout=grace)
+
+
+def run_bounded(main_coro, grace: float = STOP_GRACE) -> None:
+    """asyncio.run, except that stopping never waits on worker threads.
+    asyncio.run joins the default executor (up to 300 s in Python 3.14), and a
+    RomM download blocked in a thread on a slow server never returns: the
+    daemon ignored SIGTERM until systemd killed it 90 s later. Interrupted
+    downloads keep their part files and resume at the next start."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(main_coro)
+        loop.run_until_complete(_finish(grace))
+    finally:
+        asyncio.set_event_loop(None)
+        loop.close()                 # the executor is shut down without waiting
+
+
+def run_then_exit(main_coro, grace: float = STOP_GRACE) -> None:
+    """run_bounded, then leave at once: worker threads still blocked on the
+    network would otherwise hold the interpreter's exit."""
+    import os
+    code = 0
+    try:
+        run_bounded(main_coro, grace)
+    except BaseException:            # noqa: BLE001 - logged, then the exit code says so
+        logging.getLogger("mudosd").exception("stopped with an error")
+        code = 1
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
 
 
 if __name__ == "__main__":

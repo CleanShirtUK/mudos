@@ -23,7 +23,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
 | B14 | Steam builds: **native by default is fixed** (Linux when there is one, unless Aurelia explicitly chose Windows: a per-game platform or a pinned Proton). Still to do: choose *Linux or Windows* on the install screen for games with both, the same way the install screen offers a recomp/port; and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress. Native games too: Portal's first launch fetched Steam Linux Runtime 1.0 (scout) then 2.0 (soldier) for minutes behind the cover; Aurelia prints "Installing Steam Linux Runtime…" lines that could feed the launch stage. Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
-| B15 | `mudosd` doesn't stop on SIGTERM: a restart waits the full 90 s and ends in SIGKILL (with `mudos-discord`); downloads resume fine, but restarts and shutdowns are 90 s slower | Daemon | [Smaller findings…] |
 | B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 
 ## Features and design changes
@@ -95,6 +94,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | (this commit) |
 | First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |
 | The Steam client's sign-in window comes to the front | 9c2d889 |
 | Menus with live data (BC-250 Hardware) no longer jump | a482757 |
