@@ -18,7 +18,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B12 | Home Saves from the seed: the console now says it is unfinished (4618014); still to do: Mudos Desktop puts a console key in the seed so no password is needed. Games without store cloud saves are not backed up until then | Saves | [Home Saves from the seed is only half set up…] |
-| B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress. Native games too: Portal's first launch fetched Steam Linux Runtime 1.0 (scout) then 2.0 (soldier) for minutes behind the cover; **Done for runtimes:** the splash now shows Aurelia's "Installing Steam Linux Runtime 2.0 (soldier)…" from the game's journal. Still to do: ProtonFixes' redistributable downloads (no progress). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
+| B13 | A game's first-run setup: the splash now names Steam runtime installs and ProtonFixes' redistributable downloads with MB so far (817d365; redistributables not yet seen live). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
 
 ## Features and design changes
 
