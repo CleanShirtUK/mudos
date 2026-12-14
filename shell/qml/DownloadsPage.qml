@@ -6,7 +6,7 @@ SubPage {
     title: "Downloads"
     // Only what applies: Cancel for a job still going, Clear for finished ones.
     hints: {
-        const jobs = Backend.jobs, job = list.model[list.currentIndex], h = []
+        const jobs = Backend.jobs, job = list.rows[list.currentIndex], h = []
         if (job && (job.state === "queued" || job.state === "running")) h.push({ button: "a", text: "Cancel" })
         else if (job && page.retryable(job)) h.push({ button: "a", text: "Try again" })
         if (jobs.some(j => j.state !== "queued" && j.state !== "running")) h.push({ button: "y", text: "Clear finished" })
@@ -27,17 +27,31 @@ SubPage {
         focus: true
         // What is downloading, then what waits in the order it will go, then
         // what finished, newest first.
-        model: {
+        readonly property var rows: {
             const jobs = Backend.jobs
             return jobs.filter(j => j.state === "running")
                 .concat(jobs.filter(j => j.state === "queued"))
                 .concat(jobs.filter(j => j.state !== "running" && j.state !== "queued").reverse())
         }
+        // Progress arrives several times a second. The model is only the row
+        // count and each row reads its job from `rows`, so an update refreshes
+        // the rows in place instead of resetting the list (which scrolled it
+        // and moved the selection: the page jumped). The selection follows its
+        // job when the order changes (a queued download starting).
+        property string selectedId: ""
+        onCurrentIndexChanged: if (rows[currentIndex]) selectedId = rows[currentIndex].id
+        onRowsChanged: {
+            const keep = selectedId          // a reset moves the selection
+            if (model !== rows.length) model = rows.length
+            const i = rows.findIndex(j => j.id === keep)
+            currentIndex = i >= 0 ? i : Math.max(0, Math.min(currentIndex, rows.length - 1))
+        }
+        Component.onCompleted: { model = rows.length; currentIndex = 0 }
         spacing: 12
         clip: true
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
-            const job = model[currentIndex]
+            const job = rows[currentIndex]
             if (Buttons.is(event, Buttons.a) && job && (job.state === "queued" || job.state === "running")) {
                 Backend.call("jobs.cancel", { jobId: job.id }); event.accepted = true
             } else if (Buttons.is(event, Buttons.a) && job && page.retryable(job)) {
@@ -50,7 +64,8 @@ SubPage {
             }
         }
         delegate: Rectangle {
-            required property var modelData
+            required property int index
+            readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             width: list.width
             height: 140
@@ -65,7 +80,7 @@ SubPage {
                     width: parent.width
                     Text {
                         width: parent.width - status.width
-                        text: modelData.title
+                        text: modelData.title || ""
                         color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textBody
@@ -91,7 +106,7 @@ SubPage {
                     text: {
                         const j = modelData
                         const source = ({ steam: "Steam", epic: "Epic Games", gog: "GOG", romm: "RomM",
-                                          flatpak: "Flathub", ports: "Port" })[j.gameId.split(":")[0]] || ""
+                                          flatpak: "Flathub", ports: "Port" })[(j.gameId || "").split(":")[0]] || ""
                         const size = j.state === "running" && j.downloaded > 0 && j.total > 0
                             ? Format.bytes(j.downloaded) + " of " + Format.bytes(j.total)
                             : j.total > 0 ? Format.bytes(j.total) : ""

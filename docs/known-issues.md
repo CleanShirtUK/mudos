@@ -77,6 +77,11 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **To do: Downloads in Quick Settings.** Downloads is only reachable from
+  its own page today; a Quick Settings tile (Guide) showing the running
+  download and its progress, opening the Downloads page, would make it one
+  press away, in a game too.
+
 - **To do: tests run on a full-screen progress screen, B cancels.** *Find a
   safe overclock* and *Unlock more graphics power* run inside the BC-250
   Hardware menu today, with progress only in the side panel. Leaving the page
