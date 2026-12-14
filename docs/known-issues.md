@@ -3,6 +3,40 @@
 Found in UAT and not fixed yet, newest first: the details. The prioritised
 list to work from is [backlog.md](backlog.md).
 
+## Home Saves from the seed is only half set up, and nothing says so (2026-12-14, BC-250)
+
+After a seeded install, Home Saves (System › Accounts & Cloud) is **off**:
+`saves.homeStatus` → `on: false, host 192.168.0.197, user josh, folder
+mudos-saves, hostKey "", publicKey ""`. Games with no store cloud saves (Epic
+*Oddworld: Soulstorm*: `legendary info` has no `cloud_save_folder`) are then
+backed up nowhere, though the runbook says the seed sets Home Saves up silently.
+
+Why: Home Saves is SSH-key based (`homesaves.py`, `set_up`). Each console makes
+its own ed25519 key; the server password is used once to add that key to the
+server, and is never kept. The seed (`seed.py`) carries only host, port, user
+and folder (no password, no key, by design), and applying it just writes those
+into `home-saves/settings.json` with `on` unset. Nothing completes the set-up
+and nothing tells the player it is unfinished.
+
+Fix (both parts):
+1. **Silent, the way the runbook means it:** when Mudos Desktop writes the
+   seed, and its own Home Saves is set up, it makes a *new* key for the
+   console, adds the public half to the server with its own working access
+   (`authorized_keys`, marked `restrict` and with a `mudos-console` comment
+   so it can be found and removed), records the server's host key, and puts
+   the console's private key and the host key in the seed (which already
+   holds secrets: the RomM token, the RetroAchievements key; same
+   `0600`/seed handling). On first boot, `seed.apply` installs the key and
+   host key and calls the normal check (`mkdir` over the key, `on: true`).
+   Each console gets its own key: no sharing the Desktop's.
+2. **If it can't be silent** (the seed has no key, or the server refused it):
+   setup's *Your accounts* step, and the Home Saves row, show "Home Saves:
+   finish setting up" with the address filled in, asking once for the server
+   password. Never a silent half-state.
+
+Also: the runbook's *Seed Auto-Import* step should list Home Saves as needing
+part 1 (or the one password prompt) until this lands.
+
 ## BC-250 processor speeds below 3,500 MHz never apply; the start-up service fails (2026-12-14)
 
 After the reboot, `bc250-smu-oc.service` failed: `ValueError: Frequency out of

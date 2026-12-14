@@ -20,6 +20,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
+| B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
 | B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 
 ## Features and design changes
