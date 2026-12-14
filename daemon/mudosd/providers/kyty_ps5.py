@@ -16,6 +16,8 @@ import logging
 import os
 import re
 import shutil
+import tempfile
+import subprocess
 import stat
 import urllib.request
 from pathlib import Path
@@ -63,6 +65,55 @@ class KytyPs5Provider(Provider):
     @property
     def appimage_path(self) -> Path:
         return self.install_dir / "KytyPS5-Native-x86_64.AppImage"
+
+    @property
+    def unpacked_dir(self) -> Path:
+        """The AppImage's contents, unpacked: what games are started from."""
+        return self.ctx.paths.home / ".local/share/KytyPS5-Native/appimage"
+
+    def _installed_tag(self) -> str:
+        try:
+            return str(json.loads(self.version_file.read_text()).get("tag") or "")
+        except (OSError, ValueError):
+            return ""
+
+    def _unpacked_version(self) -> str:
+        try:
+            return (self.unpacked_dir / "VERSION").read_text().strip()
+        except OSError:
+            return ""
+
+    def _unpack(self) -> None:
+        """Unpack the installed AppImage over the unpacked copy (swapped in
+        whole, so a failed unpack leaves the old one working)."""
+        parent = self.unpacked_dir.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix=".unpack-", dir=parent))
+        try:
+            subprocess.run([str(self.appimage_path), "--appimage-extract"], cwd=work, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=600)
+            root = work / "squashfs-root"
+            # Newer nightlies keep the emulator under program/ (AppRun copies
+            # that folder out); older ones at the top.
+            fresh = next((d for d in (root / "program", root) if (d / "kyty_emulator").is_file()), None)
+            if fresh is None:
+                raise ProviderError("The KytyPS5-Native update has no kyty_emulator inside.")
+            if not (fresh / "VERSION").is_file():
+                # Kept beside program/ in newer nightlies: what _launch compares.
+                top = root / "VERSION"
+                (fresh / "VERSION").write_text(top.read_text() if top.is_file()
+                                               else self._installed_tag() + "\n")
+            old = parent / ".appimage-old"
+            shutil.rmtree(old, ignore_errors=True)
+            if self.unpacked_dir.exists():
+                self.unpacked_dir.rename(old)
+            fresh.rename(self.unpacked_dir)
+            shutil.rmtree(old, ignore_errors=True)
+            log.info("KytyPS5-Native unpacked: %s", self._unpacked_version())
+        except (OSError, subprocess.SubprocessError) as err:
+            log.warning("could not unpack KytyPS5-Native: %s", err)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     @property
     def version_file(self) -> Path:
@@ -258,7 +309,9 @@ class KytyPs5Provider(Provider):
         }
         # Prefer extracted kyty_emulator / kytyps5-run.sh --keep-steam so games
         # launch directly instead of opening the mouse-only Qt kyty_launcher GUI.
-        extracted = self.ctx.paths.home / ".local/share/KytyPS5-Native/appimage"
+        extracted = self.unpacked_dir
+        if self.appimage_path.is_file() and self._unpacked_version() != self._installed_tag():
+            await asyncio.to_thread(self._unpack)       # an update not unpacked yet
         run_sh = extracted / "kytyps5-run.sh"
         emu_bin = extracted / "kyty_emulator"
         if emu_bin.is_file() and os.access(emu_bin, os.X_OK):
@@ -346,6 +399,10 @@ class KytyPs5Provider(Provider):
                 tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
                 tmp.replace(self.appimage_path)
                 self.version_file.write_text(json.dumps({"tag": rel["tag"]}, indent=2) + "\n")
+                # Games start from the unpacked emulator (see _launch): that
+                # copy is what has to be new (per-title defaults, patches).
+                job.update(stage="Unpacking", progress=-1, force=True)
+                await asyncio.to_thread(self._unpack)
             finally:
                 tmp.unlink(missing_ok=True)
             self.ctx.library.refresh(self.id)

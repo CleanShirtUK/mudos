@@ -55,3 +55,24 @@ class FailureReasonTest(unittest.TestCase):
                " in /home/runner/work/KytyPS5-Native/src/loader/runtimeLinker.cpp:1700"]
         self.assertIn("not a decrypted PS5 dump", _failure_reason(KYTY_FAILURES, log))
         self.assertEqual(_failure_reason(KYTY_FAILURES, ["all fine"]), "")
+
+
+class UnpackTest(unittest.TestCase):
+    def test_program_layout(self):
+        import json, os, stat, tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from mudosd.providers.kyty_ps5 import KytyPs5Provider
+        home = Path(tempfile.mkdtemp())
+        app = home / "fake.AppImage"
+        app.write_text("#!/bin/sh\nmkdir -p squashfs-root/program\necho v2 > squashfs-root/VERSION\n"
+                       "touch squashfs-root/program/kyty_emulator\n")
+        app.chmod(app.stat().st_mode | stat.S_IXUSR)
+        class Fake(KytyPs5Provider):
+            appimage_path = app
+            version_file = home / "none.json"
+        p = Fake.__new__(Fake)
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home))
+        p._unpack()
+        self.assertTrue((p.unpacked_dir / "kyty_emulator").is_file())
+        self.assertEqual(p._unpacked_version(), "v2")
