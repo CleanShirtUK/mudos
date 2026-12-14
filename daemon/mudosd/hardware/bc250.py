@@ -62,14 +62,29 @@ CU_LADDER: list[tuple[int, str]] = [
     (40, "0x1f,0x1f,0x1f,0x1f"),
 ]
 
+# The processor's stock speed is 3,500 MHz, and the overclock tool sets
+# 3,500-4,500 (below that it refuses). Faster than 3,500 needs a voltage
+# scale found for each board (upstream's bc250-detect; a wrong one can
+# brick it), so the steps here stay at 3,500 and undervolt it: deeper
+# is less heat and power, and the speed test finds where it stops being
+# stable. cpuMhz 0 = stock: no overclock config at all.
+STOCK_MHZ = 3500
+OC_MAX_MHZ = 3800
 OC_LADDER: list[dict[str, Any]] = [
-    {"name": "Stock Safe", "cpuMhz": 3000, "scale": -10, "gpuMaxMhz": 1500, "maxTemp": 80},
-    {"name": "Balanced OC", "cpuMhz": 3300, "scale": -16, "gpuMaxMhz": 1550, "maxTemp": 80},
-    {"name": "Performance OC", "cpuMhz": 3500, "scale": -22, "gpuMaxMhz": 1600, "maxTemp": 80},
+    {"name": "Stock", "cpuMhz": 0, "scale": 0, "gpuMaxMhz": 1500, "maxTemp": 80},
+    {"name": "Efficient", "cpuMhz": 3500, "scale": -16, "gpuMaxMhz": 1550, "maxTemp": 80},
+    {"name": "Performance", "cpuMhz": 3500, "scale": -22, "gpuMaxMhz": 1600, "maxTemp": 80},
 ]
 
 MEM_SPLITS_GB = [4, 8, 12, 14]
 WGP_MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
+
+
+def _cpu_label(prof: dict[str, Any]) -> str:
+    """A speed-test step's processor setting, in words."""
+    if not prof.get("cpuMhz"):
+        return f"stock {STOCK_MHZ} MHz CPU"
+    return f"{prof['cpuMhz']} MHz CPU, undervolt {prof['scale']}"
 
 
 def count_cus_from_wgp_mask(mask_str: str) -> int:
@@ -172,11 +187,22 @@ def parse_kv_file(path: Path) -> dict[str, str]:
     return out
 
 
-def parse_smu_conf(path: Path = SMU_CONF) -> dict[str, int]:
+def parse_smu_conf(path: Path = SMU_CONF) -> dict[str, Any]:
+    """The processor setting: stock (no config, or one below 3,500 MHz that
+    the overclock tool refuses: it never applied; ``stale`` marks it for
+    removal) or the overclock in the config."""
+    out = _read_smu_conf(path)
+    if not out.get("stock") and out["freqMhz"] < STOCK_MHZ:
+        return {"freqMhz": STOCK_MHZ, "scale": 0, "maxTemp": out["maxTemp"], "stock": True, "stale": True}
+    return out
+
+
+def _read_smu_conf(path: Path) -> dict[str, Any]:
     """Read BC-250 SMU overclock config (INI ``[overclock]`` or legacy KV)."""
-    out = {"freqMhz": 3000, "scale": -10, "maxTemp": 80}
+    out = {"freqMhz": STOCK_MHZ, "scale": 0, "maxTemp": 80, "stock": True}
     if not path.is_file():
         return out
+    out = {**out, "stock": False}
     try:
         txt = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -272,6 +298,7 @@ class Bc250Hardware:
             "summary": "",
         }
         self._reboot_required = False
+        self._stale_cleared = False
         self._state_dir = ctx.paths.home / ".local/state/mudos"
         self._trial_file = self._state_dir / "bc250-trial.json"
 
@@ -296,6 +323,13 @@ class Bc250Hardware:
             await procutil.run_helper(action, timeout=45)
         except procutil.CommandError as err:
             raise RpcError(f"BC-250 hardware action '{action}' failed: {err}") from err
+
+    async def _clear_stale_smu(self) -> None:
+        try:
+            await self._run_helper("bc250-smu-stock")
+            log.info("removed a processor speed below %d MHz (it never applied): stock", STOCK_MHZ)
+        except RpcError as err:
+            log.warning("could not remove the stale processor speed: %s", err)
 
     def current_fan_preset(self) -> str:
         return (parse_kv_file(FAN_CONF).get("PRESET") or "balanced").lower()
@@ -322,6 +356,14 @@ class Bc250Hardware:
         cu_kv = parse_kv_file(CU_CONF)
         wgp_mask = cu_kv.get("BC250_WGP_MASKS", "0x07,0x07,0x07,0x07")
         smu = parse_smu_conf(SMU_CONF)
+        if smu.get("stale") and not self._stale_cleared:
+            # A below-stock speed from before (it never applied and failed
+            # at every start): stock means no config, so it goes.
+            self._stale_cleared = True
+            try:
+                asyncio.get_running_loop().create_task(self._clear_stale_smu())
+            except RuntimeError:
+                pass
         fan_kv = parse_kv_file(FAN_CONF)
         gpu = parse_gpu_governor()
         sensors = read_sensors()
@@ -373,8 +415,13 @@ class Bc250Hardware:
         freq = int(freq_mhz)
         sc = int(scale)
         mt = int(max_temp)
-        if not (2000 <= freq <= 3800) or not (-35 <= sc <= 0) or not (65 <= mt <= 90):
-            raise RpcError("CPU SMU parameters out of safe range (2000–3800 MHz, scale -35..0, max temp 65–90°C).")
+        if freq == 0:        # stock: no overclock config
+            await self._run_helper("bc250-smu-stock")
+            self._push()
+            return self.rpc_status()
+        if not (STOCK_MHZ <= freq <= OC_MAX_MHZ) or not (-35 <= sc <= 0) or not (65 <= mt <= 90):
+            raise RpcError(f"Processor settings out of the safe range ({STOCK_MHZ}–{OC_MAX_MHZ} MHz, "
+                           "scale -35..0, max temperature 65–90°C).")
         await self._run_helper(f"bc250-smu-apply:{freq}:{sc}:{mt}")
         self._push()
         return self.rpc_status()
@@ -499,7 +546,7 @@ class Bc250Hardware:
         cur = self.rpc_status()
         best = {
             "name": "Previous",
-            "cpuMhz": cur["cpu"]["freqMhz"],
+            "cpuMhz": 0 if cur["cpu"].get("stock") else cur["cpu"]["freqMhz"],
             "scale": cur["cpu"]["scale"],
             "gpuMaxMhz": cur["gpu"]["maxMhz"],
             "maxTemp": cur["cpu"]["maxTemp"],
@@ -512,7 +559,7 @@ class Bc250Hardware:
             for idx, prof in enumerate(OC_LADDER):
                 base = idx / max(1, len(OC_LADDER))
                 self._set_test(
-                    stage=f"Validating {prof['name']} ({prof['cpuMhz']} MHz CPU / {prof['gpuMaxMhz']} MHz GPU)…",
+                    stage=f"Validating {prof['name']} ({_cpu_label(prof)} / {prof['gpuMaxMhz']} MHz GPU)…",
                     progress=base + 0.08,
                 )
                 self._arm_trial("auto-oc", best)
@@ -524,7 +571,7 @@ class Bc250Hardware:
                     self._set_test(
                         running=False, stage=f"Stabilized at {best['name']}",
                         progress=1.0, passed=True,
-                        summary=f"{prof['name']} tripped ({reason}); reverted to stable {best['cpuMhz']} MHz / {best['gpuMaxMhz']} MHz.",
+                        summary=f"{prof['name']} tripped ({reason}); reverted to stable {_cpu_label(best)} / {best['gpuMaxMhz']} MHz GPU.",
                     )
                     self._push()
                     return
@@ -536,7 +583,7 @@ class Bc250Hardware:
             self._set_test(
                 running=False, stage=f"Passed: {best['name']} verified",
                 progress=1.0, passed=True,
-                summary=f"Verified stable at {best['cpuMhz']} MHz CPU (scale {best['scale']}) and {best['gpuMaxMhz']} MHz GPU.",
+                summary=f"Verified stable at {_cpu_label(best)} and {best['gpuMaxMhz']} MHz GPU.",
             )
             self._push()
         except asyncio.CancelledError:
@@ -556,7 +603,8 @@ class Bc250Hardware:
     async def _apply_oc(self, prof: dict[str, Any]) -> None:
         tools = self.tools()
         if tools["cpuOc"]:
-            await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}")
+            await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}"
+                                   if prof["cpuMhz"] else "bc250-smu-stock")
         if tools["gpuGovernor"]:
             await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{prof['maxTemp']}")
 

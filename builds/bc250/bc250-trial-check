@@ -39,7 +39,9 @@ ETC = Path(os.environ.get("BC250_ETC", "/etc"))
 STATE = Path(os.environ.get("BC250_STATE", "/var/lib/mudos"))
 DRY = "--dry-run" in sys.argv
 
-SAFE = {"mask": "0x07,0x07,0x07,0x07", "cpuMhz": 3000, "scale": -10, "maxTemp": 80,
+# cpuMhz 0: stock, no overclock config at all (the overclock tool takes
+# only 3,500-4,500 MHz; anything below never applied and failed each boot).
+SAFE = {"mask": "0x07,0x07,0x07,0x07", "cpuMhz": 0, "scale": 0, "maxTemp": 80,
         "gpuMinMhz": 500, "gpuMaxMhz": 1600, "gpuThrottle": 80}
 MASK_RE = re.compile(r"^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$")
 HEADER = "# Managed by Mudos BC-250 Hardware Tuning\n"
@@ -98,7 +100,7 @@ def rollback_values(trial: dict) -> tuple[str, dict]:
         mask = rb.get("mask")
         out["mask"] = mask if isinstance(mask, str) and MASK_RE.match(mask) else SAFE["mask"]
     elif kind == "auto-oc":
-        cpu = _int(rb.get("cpuMhz"), 2000, 3800)
+        cpu = _int(rb.get("cpuMhz"), 3500, 3800)     # stock or untrusted: None, so SAFE
         scale = _int(rb.get("scale"), -35, 0)
         temp = _int(rb.get("maxTemp"), 65, 90)
         gmax = _int(rb.get("gpuMaxMhz"), 1000, 2200)
@@ -129,7 +131,14 @@ def apply(values: dict) -> list[str]:
     if "mask" in values:
         write_atomic(ETC / "bc250-cu-live-manager.conf", f"{HEADER}BC250_WGP_MASKS={values['mask']}\n")
         done.append(f"CU mask {values['mask']}")
-    if "cpuMhz" in values:
+    if "cpuMhz" in values and not values["cpuMhz"]:
+        conf = ETC / "bc250-smu-oc.conf"
+        if DRY:
+            log(f"dry-run: would remove {conf}")
+        else:
+            conf.unlink(missing_ok=True)
+        done.append("CPU stock (no overclock)")
+    elif "cpuMhz" in values:
         write_atomic(ETC / "bc250-smu-oc.conf",
                      f"{HEADER}[overclock]\nfrequency = {values['cpuMhz']}\nscale = {values['scale']}\n"
                      f"max_temperature = {values['maxTemp']}\n")

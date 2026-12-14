@@ -17,7 +17,7 @@ SubPage {
     property var hw: ({
         sensors: {},
         cu: { mask: "", activeCus: 24, maxCus: 40 },
-        cpu: { freqMhz: 3000, scale: -10, maxTemp: 80 },
+        cpu: { freqMhz: 3500, scale: 0, maxTemp: 80, stock: true },
         gpu: { minMhz: 500, maxMhz: 1600, throttleC: 80 },
         fan: { preset: "balanced", presets: [] },
         memory: { gttGb: 14, optionsGb: [4, 8, 12, 14], rebootRequired: false },
@@ -51,9 +51,11 @@ SubPage {
     }
 
     readonly property var cpuSteps: [
-        { label: "3000 MHz (Stock)", freq: 3000, scale: -10 },
-        { label: "3300 MHz (Balanced)", freq: 3300, scale: -16 },
-        { label: "3500 MHz (Performance)", freq: 3500, scale: -22 },
+        // 3500 MHz is the stock speed; the steps above it undervolt (cooler,
+        // less power). Going back to stock finishes at the next restart.
+        { label: "Stock (3500 MHz)", freq: 0, scale: 0 },
+        { label: "3500 MHz, efficient", freq: 3500, scale: -16 },
+        { label: "3500 MHz, performance", freq: 3500, scale: -22 },
     ]
     readonly property var gpuSteps: [1400, 1500, 1600, 1700]
     readonly property var fanOrder: ["quiet", "balanced", "performance"]
@@ -66,13 +68,21 @@ SubPage {
             else { if (r) page.hw = r; page.shell.toast("Fan: " + nxt.charAt(0).toUpperCase() + nxt.slice(1), "good") }
         })
     }
+    function cpuText() {
+        if (!hw.cpu || hw.cpu.stock) return "Stock (3500 MHz)"
+        const step = cpuSteps.find(s => s.freq === hw.cpu.freqMhz && s.scale === hw.cpu.scale)
+        return step ? step.label : hw.cpu.freqMhz + " MHz, undervolt " + hw.cpu.scale
+    }
     function cycleCpu() {
-        const cur = (hw.cpu && hw.cpu.freqMhz) || 3000
-        const idx = cpuSteps.findIndex(s => s.freq === cur)
+        const idx = cpuSteps.findIndex(s => s.freq === 0 ? !!(hw.cpu && hw.cpu.stock)
+                                                       : hw.cpu && !hw.cpu.stock && s.scale === hw.cpu.scale)
         const nxt = cpuSteps[(idx + 1) % cpuSteps.length]
         Backend.call("bc250.setCpuOc", { freqMhz: nxt.freq, scale: nxt.scale, maxTemp: 80 }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("Processor speed: " + nxt.label, "good") }
+            else {
+                if (r) page.hw = r
+                page.shell.toast("Processor: " + nxt.label + (nxt.freq === 0 ? ". Finishes at the next restart" : ""), "good")
+            }
         })
     }
     function cycleGpu() {
@@ -112,7 +122,7 @@ SubPage {
           } },
         { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
           detail: tools.cpuOc === false && tools.gpuGovernor === false ? "Needs an update"
-                  : (hw.cpu ? hw.cpu.freqMhz : 3000) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+                  : (hw.cpu ? hw.cpu.freqMhz : 3500) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
           enabled: !(tools.cpuOc === false && tools.gpuGovernor === false) || !!(hw.test && hw.test.running),
           subtitle: "Faster speeds, kept only if stable and cool",
           action: () => {
@@ -126,7 +136,7 @@ SubPage {
           subtitle: "How hard it works as the console warms up",
           action: () => page.cycleFan() },
         { text: "Processor speed",
-          detail: tools.cpuOc === false ? "Needs an update" : (hw.cpu ? hw.cpu.freqMhz : 3000) + " MHz",
+          detail: tools.cpuOc === false ? "Needs an update" : cpuText(),
           enabled: tools.cpuOc !== false,
           subtitle: "Press A for the next safe speed",
           action: () => page.cycleCpu() },

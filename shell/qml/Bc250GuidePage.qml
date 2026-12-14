@@ -79,7 +79,7 @@ SubPage {
                + "and if the console hangs it restarts on the last good settings by itself.",
           facts: [
               { label: "Graphics cores", value: (page.hw.cu.activeCus || 24) + " of 40" },
-              { label: "Processor", value: (page.hw.cpu.freqMhz || 3000) + " MHz" },
+              { label: "Processor", value: (page.hw.cpu.freqMhz || 3500) + " MHz" + (page.hw.cpu.stock ? " (stock)" : "") },
               { label: "Graphics top speed", value: (page.hw.gpu.maxMhz || 1500) + " MHz" },
           ],
           note: page.rolledBack ? "Last time the console hung during a test and went back to safe settings on its own."
@@ -106,7 +106,7 @@ SubPage {
                : "Raises the processor and graphics speeds in three steps, running each under full load "
                  + "for a minute and a half. A step that runs too hot or trips the driver goes back to the one before.",
           facts: [
-              { label: "Processor", value: (page.hw.cpu.freqMhz || 3000) + " MHz" },
+              { label: "Processor", value: (page.hw.cpu.freqMhz || 3500) + " MHz" + (page.hw.cpu.stock ? " (stock)" : "") },
               { label: "Graphics top speed", value: (page.hw.gpu.maxMhz || 1500) + " MHz" },
               { label: "Processor temperature", value: page.hw.sensors.cpuTempC != null ? page.hw.sensors.cpuTempC + " °C" : "—",
                 tone: page.hw.sensors.cpuTempC >= 80 ? "warn" : "" },
@@ -116,7 +116,7 @@ SubPage {
                + "runs this again, or resets to safe settings.",
           facts: [
               { label: "Graphics cores", value: (page.hw.cu.activeCus || 24) + " of 40", tone: "good" },
-              { label: "Processor", value: (page.hw.cpu.freqMhz || 3000) + " MHz", tone: "good" },
+              { label: "Processor", value: (page.hw.cpu.freqMhz || 3500) + " MHz" + (page.hw.cpu.stock ? " (stock)" : ""), tone: "good" },
               { label: "Graphics top speed", value: (page.hw.gpu.maxMhz || 1500) + " MHz", tone: "good" },
           ] },
     ]

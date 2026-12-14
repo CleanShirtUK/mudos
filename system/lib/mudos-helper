@@ -85,10 +85,22 @@ bc250-smu-apply:*)
     spec=${action#bc250-smu-apply:}
     IFS=: read -r freq scale temp <<< "$spec"
     [[ "$freq" =~ ^[0-9]+$ && "$scale" =~ ^-?[0-9]+$ && "$temp" =~ ^[0-9]+$ ]] || { echo "invalid SMU params" >&2; exit 2; }
-    (( freq >= 2000 && freq <= 3800 && scale >= -35 && scale <= 0 && temp >= 65 && temp <= 90 )) || { echo "SMU params out of range" >&2; exit 2; }
+    # The overclock tool takes 3,500-4,500 MHz (3,500 is the stock speed;
+    # what it adds there is the undervolt). Mudos stays at or under 3,800.
+    (( freq >= 3500 && freq <= 3800 && scale >= -35 && scale <= 0 && temp >= 65 && temp <= 90 )) || { echo "SMU params out of range" >&2; exit 2; }
     printf '# Managed by Mudos BC-250 Hardware Tuning\n[overclock]\nfrequency = %s\nscale = %s\nmax_temperature = %s\n' "$freq" "$scale" "$temp" > /etc/bc250-smu-oc.conf
     chmod 0644 /etc/bc250-smu-oc.conf
-    systemctl restart bc250-smu-oc.service 2>/dev/null || true
+    # Said, not hidden: the page only shows a speed that applied.
+    if ! systemctl restart bc250-smu-oc.service; then
+        journalctl -u bc250-smu-oc.service -b -n 5 -o cat --no-pager >&2
+        exit 1
+    fi
+    ;;
+bc250-smu-stock)
+    # Stock: no overclock config. The SMU keeps an applied overclock until
+    # the next start, so the page says a restart finishes it.
+    rm -f /etc/bc250-smu-oc.conf
+    systemctl reset-failed bc250-smu-oc.service 2>/dev/null || true
     ;;
 bc250-gpu-apply:*)
     spec=${action#bc250-gpu-apply:}
