@@ -37,6 +37,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | F5 | A Downloads tile in Quick Settings | Downloads | [Smaller findings…] |
 | F6 | A store/platform badge on game cards (PS5, Xbox, RomM…) | Library | [Smaller findings…] |
 | F11 | Downloads: a **Prioritise** option (this one next, pausing the current one and keeping what arrived), Move to front / back, Pause, and small downloads not stuck behind a big one (start them beside it, or order the queue smallest first) | Downloads | [Smaller findings…] |
+| F12 | Home Saves to common cloud services (Google Drive, Dropbox, OneDrive, any WebDAV) as well as an SSH server: sign in on the phone by QR, like Discord. rclone could carry it (it handles all of these); it would sit beside the SSH target in `homesaves.py`, with the same per-game folders, snapshots and before/after-play sync | Saves | User request, UAT 2026-12-14 |
 | F7 | RomM: an optional local address, tried before the public one | RomM | [Smaller findings…] |
 
 ## Polish and performance
