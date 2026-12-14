@@ -317,6 +317,22 @@ class SteamProvider(Provider):
         self._forget_account()
 
     # ---- catalogue ---------------------------------------------------------
+    async def owns(self, app_id: str) -> bool | None:
+        """Whether the signed-in account owns the app, asked of Steam (the
+        library database is empty while first setup holds the library back).
+        None when nobody is signed in or Steam can't be asked."""
+        if not await self.account():
+            return None
+        try:
+            rows = await self._json("list", timeout=60)
+        except ProviderError as err:
+            log.info("could not check ownership of %s: %s", app_id, err)
+            return None
+        if not isinstance(rows, list):
+            return None
+        return any(isinstance(r, dict) and str(r.get("app_id")) == app_id and r.get("is_owned") is not False
+                   for r in rows)
+
     async def catalogue(self) -> list[dict]:
         rows = await self._json("list", timeout=300)
         if not isinstance(rows, list):

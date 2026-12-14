@@ -13,6 +13,7 @@ runs, so the multiplier, flow scale and performance mode change live.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,7 @@ LAYER_FILES = [Path("/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_gen
 LOSSLESS_APP = "993090"
 LOSSLESS_ID = f"steam:{LOSSLESS_APP}"
 LOSSLESS_BRANCH = "lsfg-vk"   # the only build that ships lsfg-vk.dll
+OWNED_TTL = 600.0             # how long Steam's answer on owning it is kept
 BRANCH_FOLDER = "Lossless Scaling lsfg-vk"
 PROFILE = "mudos"
 MULTIPLIERS = [2, 3, 4]
@@ -39,6 +41,7 @@ class FrameGen:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
         self.active: dict | None = None   # settings the running game started with, or None
+        self._owned: tuple[float, bool | None] = (0.0, None)   # (when asked, answer) from Steam
 
     # ---- state -------------------------------------------------------------
     @property
@@ -140,9 +143,24 @@ class FrameGen:
             log.warning("could not write %s: %s", path, err)
 
     # ---- RPC ---------------------------------------------------------------
-    def rpc_status(self) -> dict:
+    async def lossless_owned(self) -> bool:
+        """In the library database, or (while first setup holds the library
+        back, so the database is empty) asked of Steam, kept for 10 minutes."""
+        if self.ctx.db.game(LOSSLESS_ID):
+            return True
+        when, owned = self._owned
+        if time.monotonic() - when > OWNED_TTL or owned is None:
+            steam = self.ctx.library.providers.get("steam")
+            owned = await steam.owns(LOSSLESS_APP) if steam is not None and hasattr(steam, "owns") else None
+            self._owned = (time.monotonic(), owned)
+        return bool(owned)
+
+    async def rpc_status(self) -> dict:
+        return self.status(await self.lossless_owned())
+
+    def status(self, owned: bool | None = None) -> dict:
         running = self.ctx.launcher.current
-        lossless = self.ctx.db.game(LOSSLESS_ID)
+        lossless = owned if owned is not None else (bool(self.ctx.db.game(LOSSLESS_ID)) or bool(self._owned[1]))
         return {
             "layer": self.layer_installed(),
             "dll": bool(self.dll()),
@@ -177,7 +195,7 @@ class FrameGen:
         if self.active is not None:
             self.active = {**s, "enabled": True}
             self._write(self.active)
-        return self.rpc_status()
+        return self.status()
 
     def rpc_set_game(self, game_id: str, mode: str) -> dict:
         if mode not in ("default", "on", "off"):
@@ -198,7 +216,7 @@ class FrameGen:
         """Lossless Scaling's "lsfg-vk" branch from the player's Steam
         library, for lsfg-vk.dll. Valve's client downloads it out of sight
         (about 10 MB); the status shows it ready once the DLL is there."""
-        if not self.ctx.db.game(LOSSLESS_ID):
+        if not await self.lossless_owned():
             raise RpcError("Lossless Scaling is not in your Steam library. Buy it on Steam, then try again.",
                            code=404)
         steam = self.ctx.library.provider("steam")

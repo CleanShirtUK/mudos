@@ -88,7 +88,7 @@ class FrameGenTest(unittest.TestCase):
         fg.rpc_set(enabled=True)
         self.assertEqual(fg.env_for({"id": "steam:1"}), {})
         self.assertTrue(fg.ready())
-        self.assertFalse(fg.rpc_status()["losslessInstalled"])
+        self.assertFalse(fg.status()["losslessInstalled"])
 
     def test_branch_in_clients_library_is_found(self):
         tmp = Path(tempfile.mkdtemp())
@@ -123,3 +123,36 @@ class WantBranchTest(unittest.TestCase):
         config = (root / "config/config.vdf").read_text()
         self.assertEqual(config.count('"993090"'), 1)
         self.assertIn("GE-Proton11-16", config)
+
+class LosslessOwnedTest(unittest.TestCase):
+    """First setup holds the library back (the database is empty): Steam is
+    asked about Lossless Scaling instead of reporting it not owned."""
+
+    def run_owned(self, answer, calls):
+        import asyncio
+        import tempfile
+
+        class Steam:
+            async def owns(self, app):
+                calls.append(app)
+                return answer
+
+        with tempfile.TemporaryDirectory() as d:
+            fg = make(Path(d), with_dll=False)
+            fg.ctx.library = SimpleNamespace(providers={"steam": Steam()})
+            first = asyncio.run(fg.lossless_owned())
+            second = asyncio.run(fg.lossless_owned())
+            return first, second, fg.status()["losslessOwned"]
+
+    def test_owned_on_steam_while_library_is_held(self):
+        calls = []
+        self.assertEqual(self.run_owned(True, calls), (True, True, True))
+        self.assertEqual(calls, ["993090"])          # asked once, then kept
+
+    def test_not_owned(self):
+        self.assertEqual(self.run_owned(False, []), (False, False, False))
+
+    def test_unknown_asks_again(self):
+        calls = []
+        self.assertEqual(self.run_owned(None, calls)[:2], (False, False))
+        self.assertEqual(len(calls), 2)              # no answer is not kept
