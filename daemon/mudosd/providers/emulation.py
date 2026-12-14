@@ -83,10 +83,15 @@ def set_core_options(core: str, home: Path | None = None) -> None:
 def adopt_shared_vmu(bios: Path, saves: Path, rom: Path) -> None:
     """A game's first per-game memory card starts as a copy of the shared one
     (bios/dc/vmu_save_A1.bin), so saves made before cards were per game are
-    still there. A card holds many games' saves; the others do no harm."""
+    still there. A card holds many games' saves; the others do no harm.
+    Flycast names a game's card after the disc's product code
+    (MK-51035.A1.bin) and renames one named after the file to that: any
+    card already in the game's save folder means it has one."""
     shared = bios / "dc" / "vmu_save_A1.bin"
-    mine = saves / rom.parent.name / f"{rom.stem}.A1.bin"
-    if shared.is_file() and not mine.exists():
+    folder = saves / rom.parent.name
+    mine = folder / f"{rom.stem}.A1.bin"
+    has_card = folder.is_dir() and any(p.name.upper().endswith(".A1.BIN") for p in folder.iterdir())
+    if shared.is_file() and not has_card:
         mine.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(shared, mine)
         log.info("memory card for %s started from the shared one", rom.stem)

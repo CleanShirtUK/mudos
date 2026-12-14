@@ -143,6 +143,20 @@ class FlycastMemoryCardTest(unittest.TestCase):
             game = {"id": "romm:2106", "provider": "romm", "install_path": str(rom_dir), "extra": {}}
             self.assertEqual(saves._retro_files(game)[1], {"autosave.A1.bin": where / "Crazy Taxi.A1.bin"})
 
+    def test_card_named_after_the_product_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            games = Path(tmp) / "Games"
+            rom_dir = games / "romm/dreamcast/2106"
+            rom_dir.mkdir(parents=True)
+            (rom_dir / "Crazy Taxi.chd").write_bytes(b"x")
+            where = games / "saves/2106"
+            where.mkdir(parents=True)
+            (where / "MK-51035.A1.bin").write_bytes(b"card")
+            saves = CloudSaves.__new__(CloudSaves)
+            saves.ctx = SimpleNamespace(paths=SimpleNamespace(games=games))
+            game = {"id": "romm:2106", "provider": "romm", "install_path": str(rom_dir), "extra": {}}
+            self.assertEqual(saves._retro_files(game)[1], {"autosave.A1.bin": where / "MK-51035.A1.bin"})
+
     def test_slots(self):
         from mudosd.saves import _retro_slot
         self.assertEqual(_retro_slot(".srm"), "autosave")
@@ -186,6 +200,17 @@ class FlycastMemoryCardTest(unittest.TestCase):
             card.write_bytes(b"mine")
             adopt_shared_vmu(bios, saves, rom)    # never over a card the game has
             self.assertEqual(card.read_bytes(), b"mine")
+
+    def test_no_copy_once_flycast_renamed_the_card(self):
+        from mudosd.providers.emulation import adopt_shared_vmu
+        with tempfile.TemporaryDirectory() as tmp:
+            bios, saves = Path(tmp) / "bios", Path(tmp) / "saves"
+            (bios / "dc").mkdir(parents=True)
+            (bios / "dc/vmu_save_A1.bin").write_bytes(b"shared, older")
+            (saves / "2106").mkdir(parents=True)
+            (saves / "2106/MK-51035.A1.bin").write_bytes(b"the game's newer card")
+            adopt_shared_vmu(bios, saves, Path(tmp) / "romm/dreamcast/2106/Crazy Taxi.chd")
+            self.assertEqual(sorted(p.name for p in (saves / "2106").iterdir()), ["MK-51035.A1.bin"])
 
 
 class ZippedRomChecksumTest(unittest.TestCase):

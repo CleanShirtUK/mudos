@@ -622,6 +622,13 @@ class CloudSaves:
             slot = _retro_slot(path.name[len(name):])
             if slot and path.is_file():
                 found.setdefault(slot, path)
+        # Flycast's per-game cards are named after the disc's product code
+        # (MK-51035.A1.bin), not the file: the folder is the game's own, so
+        # every card in it is this game's.
+        for path in sorted(where.iterdir()) if where.is_dir() else []:
+            m = VMU_SUFFIX.search(path.name)
+            if m and m.end() == len(path.name) and path.is_file():
+                found.setdefault("autosave" + m.group(0), path)
         return where / name, found
 
     async def _romm(self, game: dict, direction: str, force: bool) -> int | None:
