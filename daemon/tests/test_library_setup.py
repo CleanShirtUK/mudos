@@ -124,6 +124,20 @@ class LibrarySetup(unittest.TestCase):
         self.assertEqual(self.methods().count("library.reset"), 2)
         self.assertTrue(library_built(self.ctx.db))
 
+    def test_finishing_onboarding_starts_the_build(self):
+        from mudosd.system import System
+        lib = self.ctx.library
+        started = []
+        lib.start_build = lambda: started.append(True)
+        System.rpc_finish_onboarding(type("S", (), {"ctx": self.ctx})())
+        self.assertEqual(started, [True])
+        self.assertFalse(library_built(self.ctx.db))     # until build() ends
+        self.assertTrue(self.ctx.db.setting("onboarding_done", False))
+        started.clear()
+        self.ctx.db.set_setting("library_built", True)
+        System.rpc_finish_onboarding(type("S", (), {"ctx": self.ctx})())   # setup opened again later
+        self.assertEqual(started, [])
+
     def test_existing_consoles_count_as_built(self):
         self.assertFalse(library_built(self.ctx.db))
         self.ctx.db.set_setting("onboarding_done", True)

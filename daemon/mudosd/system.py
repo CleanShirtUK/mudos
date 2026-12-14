@@ -53,8 +53,14 @@ class System:
                 "libraryBuilt": library_built(self.ctx.db)}
 
     def rpc_finish_onboarding(self) -> None:
+        # Decide before onboarding_done is set: with it set and no flag,
+        # library_built() takes this for a console set up before the build
+        # existed, and the build never ran (BC-250 UAT, 2026-12-14).
+        first = not library_built(self.ctx.db)
+        if first:
+            self.ctx.db.set_setting("library_built", False)
         self.ctx.db.set_setting("onboarding_done", True)
-        if not library_built(self.ctx.db):
+        if first:
             self.ctx.library.start_build()      # LibrarySetupPage follows it
 
     def rpc_storage(self) -> dict:
