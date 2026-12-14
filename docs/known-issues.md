@@ -47,6 +47,12 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **To do: a store/platform badge on game cards** (e.g. "PS5", "Xbox",
+  "RomM · SNES"). Cards show only status badges today (Installed, New,
+  Playing, Drive unplugged); the source is only visible via Menu › Group by ›
+  Source. Keep it small and secondary so the plain-badges look (P2) holds;
+  `Format.providerName` already has the names (kyty_ps5 → "PS5 (Native)").
+
 - **KytyPS5: a title that fails to load drops into Kyty's own (mouse-driven)
   window.** Tested with a placeholder title (PPSA99999, a fake eboot): launch
   is direct (`--game <dir>`), the fan goes Performance → back to Quiet on exit,
