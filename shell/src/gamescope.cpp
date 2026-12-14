@@ -70,6 +70,7 @@ xcb_atom_t Gamescope::atom(const char *name) {
 }
 
 quint32 Gamescope::appIdFor(const QString &gameId) {
+    if (gameId == QLatin1String("system:steam-client")) return kSteamClientAppId;
     // Stable, non-zero, never the home id.
     quint32 h = 2166136261u;
     for (QChar c : gameId) h = (h ^ c.unicode()) * 16777619u;
@@ -224,7 +225,13 @@ void Gamescope::readEvents() {
             // Only one game runs at a time, so any window that is not ours and
             // appears while it runs is the game's (launchers, Wine, Flatpak
             // sandboxes all included, whatever their PID namespace).
-            if (m_gameAppId && !m_ours.contains(map->window) && !isSteamClient(map->window)) {
+            // (The Steam client's windows are the "game" only when the client
+            // itself was launched: its sign-in. Steam tags them 769 itself;
+            // tagging them too made the two fight, and the sign-in window
+            // stayed hidden behind the launch screen.)
+            const bool steamClientRuns = m_gameAppId == kSteamClientAppId;
+            if (m_gameAppId && !m_ours.contains(map->window)
+                && (steamClientRuns || !isSteamClient(map->window))) {
                 tag(map->window, m_gameAppId);
                 if (!map->override_redirect) {
                     m_gameWindows.removeAll(map->window);

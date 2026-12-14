@@ -37,6 +37,10 @@ public:
     // and gamescope would then show Steam's window as the console's home
     // whenever a headless Steam backend opens one.
     static constexpr quint32 kHomeAppId = 0x6d756400;   // "mud\0"
+    // The Valve Steam client tags its own windows STEAM_GAME 769. When the
+    // client itself is what runs (its sign-in, "system:steam-client"), that is
+    // the id gamescope must show.
+    static constexpr quint32 kSteamClientAppId = 769;
 
     // No default argument: a default-constructible singleton would be
     // instantiated a second time by QML instead of going through create().
