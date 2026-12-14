@@ -46,7 +46,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 
 | # | Item | Area | Details |
 |---|---|---|---|
-| P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill). The Amnesia Redux port ignores SIGTERM itself: Quit ends it with SIGKILL (exit -9) after the timeout | Launcher | [Smaller findings…] |
+| P1 | The Amnesia Redux port ignores SIGTERM *and* the window's close request (checked on the console): only its own menu quits it cleanly, so Quit ends it after 6 s. Wine/runtime leftovers are fixed (see the fixed table) | Launcher | [Smaller findings…] |
 | P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
 | P5 | Aurelia reconfigured five times in a second while reading Steam | Steam | [Smaller findings…] |
 | P6 | Steam's catalogue is "slow, listed as checking" on the first read | Steam | [Smaller findings…] |
@@ -88,6 +88,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P1 (most): Quit ends Wine services and runtime keepers once the game itself has closed, instead of waiting out the 6 s stop: Yooka-Laylee 2.1 s → 0.3 s, cloud save still synced | 6441359 |
 | F11 (most): Downloads page: X pauses/resumes (what arrived is kept, across restarts too), Menu › Order: Download next (the running one pauses and goes after it), Move to front / back. Downloads that can't resume say so and aren't interrupted. Checked on the console with the virtual pad | be16105 |
 | P4: art that fails to load (404) is remembered for the session and not asked for again; the next kind of art is used instead (cards, Home's hero, Liquid's backdrop). Builds and runs; a live 404 not reproduced in the check | 02dba8b |
 | B11: Steam's own sign-in says "Opening Steam… Sign in on Steam's window", not "Starting Steam Linux Runtime…" (not tried live: it needs Steam signed out) | b4b7311 |
