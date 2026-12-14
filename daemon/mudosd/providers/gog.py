@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import shlex
 import shutil
 import time
 import urllib.parse
@@ -38,6 +40,8 @@ GAMESDB = "https://gamesdb.gog.com/platforms/gog/external_releases/{}"
 ACCOUNT_TTL = 120.0
 COMET = Path("/usr/lib/mudos/mudos-with-comet")
 FAILED_TTL = 10.0
+REDIST_TIMEOUT = 600.0   # one redistributable's installer, at most
+REDIST_MARKER = ".mudos-gog-redist.json"   # in a prefix: what has been installed there
 
 
 class GogProvider(Provider):
@@ -365,8 +369,95 @@ class GogProvider(Provider):
         env = await windows.umu_env("gog", gid, prefix)
         await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
         await windows.prepare_galaxy(prefix, env)
+        await self._install_redists(gid, game["title"], Path(inst["path"]), prefix, env)
         return LaunchSpec(argv=[*args, "--wine", windows.umu_run(), "--wine-prefix", str(prefix)],
                           env={**env, **comet})
+
+
+    # ---- redistributables ----------------------------------------------------
+    @property
+    def redist_dir(self) -> Path:
+        """GOG's shared redistributables (__redist/<id>/…), as gogdl downloads them."""
+        return self.ctx.paths.data / "gog-redist"
+
+    def _manifest(self, gid: str) -> dict:
+        base = Path(os.environ.get("GOGDL_CONFIG_PATH") or self.ctx.paths.home / ".config")
+        try:
+            return json.loads((base / "heroic_gogdl" / "manifests" / gid).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    async def _install_redists(self, gid: str, title: str, game_dir: Path, prefix: Path,
+                               env: dict[str, str]) -> None:
+        """What the game's GOG manifest says it needs (PhysX, Visual C++,
+        DirectX, ...), installed in its prefix once, as GOG Galaxy does on a
+        game's first start. Without them some games exit at once (O2)."""
+        needed = game_dependencies(self._manifest(gid))
+        marker = prefix / REDIST_MARKER
+        try:
+            done = set(json.loads(marker.read_text()))
+        except (OSError, ValueError):
+            done = set()
+        todo = [d for d in needed if d not in done]
+        if not todo or not windows.umu_run():
+            return
+        stage = self.ctx.launcher.set_stage
+        stage(f"Installing what {title} needs…", "Downloading from GOG")
+        repo_file = self.redist_dir / ".gogdl-redist-manifest"
+        try:
+            have = set(json.loads(repo_file.read_text()).get("HGLInstalled") or [])
+        except (OSError, ValueError):
+            have = set()
+        self.redist_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            # Every id kept so far as well: gogdl keeps only those it is given.
+            await procutil.run(self._cli("redist", "--ids", ",".join(sorted(have | set(todo))),
+                                         "--path", str(self.redist_dir)), timeout=1800)
+            repo = json.loads(repo_file.read_text())
+        except (procutil.CommandError, asyncio.TimeoutError, OSError, ValueError) as err:
+            log.warning("%s: could not download GOG redistributables %s: %s", title, todo, err)
+            return
+        depots = {d.get("dependencyId"): d for d in repo.get("depots") or []}
+        for dep in todo:
+            depot = depots.get(dep) or {}
+            exe = (depot.get("executable") or {})
+            rel = str(exe.get("path") or "")
+            if rel:
+                # Shared ones under __redist; a game's own beside the game.
+                path = (self.redist_dir if rel.startswith("__redist") else game_dir) / rel
+                if not path.is_file():
+                    log.warning("%s: %s's installer is missing (%s)", title, dep, path)
+                    continue
+                stage(f"Installing {depot.get('readableName') or dep}…", f"For {title}, once")
+                ok = await _run_in_prefix(path, str(exe.get("arguments") or ""), prefix, env)
+                log.info("%s: %s installed in its prefix%s", title, dep, "" if ok else " (installer did not finish)")
+            done.add(dep)
+            marker.write_text(json.dumps(sorted(done)))
+
+
+def game_dependencies(manifest: dict) -> list[str]:
+    """A GOG game's redistributables, from its saved gogdl manifest: v2
+    lists them; v1 marks the depots that are one."""
+    deps = manifest.get("dependencies")
+    if isinstance(deps, list):
+        return [str(d) for d in deps if d]
+    depots = (manifest.get("product") or {}).get("depots") or []
+    return [str(d["redist"]) for d in depots if isinstance(d, dict) and d.get("redist")]
+
+
+async def _run_in_prefix(exe: Path, arguments: str, prefix: Path, env: dict[str, str]) -> bool:
+    """One installer, silently, in the game's prefix; True when it finished."""
+    proc = await asyncio.create_subprocess_exec(
+        windows.umu_run(), str(exe), *shlex.split(arguments),
+        env={**os.environ, **env, "WINEPREFIX": str(prefix), "PROTON_VERB": "run"},
+        cwd=str(exe.parent), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), REDIST_TIMEOUT)
+        return True
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return False
 
 
 def skip_launcher(path: Path, gid: str) -> int | None:
