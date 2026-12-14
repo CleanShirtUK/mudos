@@ -78,6 +78,21 @@ class Boot(unittest.TestCase):
             next(r for r in roms if r.suffix == ".m3u").write_text("G (Disc 1).chd\n")
             self.assertEqual(pick_boot(self.systems().system_for("psx"), roms).name, "G.m3u")
 
+    def test_playlist_missing_discs_trimmed(self):
+        """RomM's playlist names discs the server lacks: start from the ones
+        there (RetroArch refuses the whole game over one missing), same name."""
+        with tempfile.TemporaryDirectory() as root:
+            roms = self.make(root, {"G (Disc 1).chd": 5, "G (Disc 2).chd": 5, "G.m3u": 1})
+            m3u = next(r for r in roms if r.suffix == ".m3u")
+            m3u.write_text("G (Disc 1).chd\nG (Disc 2).chd\nG (Disc 3).chd\nG (Disc 4).chd\n")
+            with self.assertLogs("mudosd.providers.romm", "WARNING"):
+                boot = pick_boot(self.systems().system_for("psx"), roms)
+            self.assertEqual((boot.name, boot.parent.name), ("G.m3u", ".mudos"))
+            self.assertEqual([(boot.parent / l).resolve() for l in boot.read_text().splitlines()],
+                             [(m3u.parent / "G (Disc 1).chd").resolve(), (m3u.parent / "G (Disc 2).chd").resolve()])
+            # Started again with the trimmed copy among the files: still the original's copy.
+            self.assertEqual(pick_boot(self.systems().system_for("psx"), roms + [boot]), boot)
+
     def test_firmware_versions_order(self):
         names = ["Firmware 9.2.0.zip", "Firmware 19.0.0.zip", "Firmware 17.0.1.zip"]
         self.assertEqual(max(names, key=_version_key), "Firmware 19.0.0.zip")

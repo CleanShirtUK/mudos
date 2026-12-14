@@ -650,11 +650,40 @@ def pick_boot(system, roms: list[Path]) -> Path | None:
                       key=lambda r: len(r.parts)) or roms
     # RomM writes an .m3u for any multi-file game, listing everything in it
     # (scripts, audio): only a playlist of discs is one to start from.
-    if (m3u := next((r for r in roms if r.suffix.lower() == ".m3u"), None)) and disc_playlist(m3u, exts):
-        return m3u
+    if (m3u := next((r for r in roms if r.suffix.lower() == ".m3u" and TRIMMED not in r.parts), None)) \
+            and disc_playlist(m3u, exts) and (present := _discs_present(m3u)):
+        return present
     if system.emulator.get("boot_largest"):
         return max(playable, key=lambda r: r.stat().st_size, default=None)
     return playable[0] if playable else None
+
+
+TRIMMED = ".mudos"   # a game folder's playlist of only the discs it has
+
+
+def _discs_present(m3u: Path) -> Path | None:
+    """The playlist to start from: the .m3u itself when every disc it lists
+    is there; when some are not (RomM's playlist names four, the server has
+    two), a copy listing only those there, as RetroArch opens every listed
+    disc at start and refuses the game over one missing. The copy keeps the
+    name (in .mudos/), so saves are the same ones when the rest arrive.
+    None when none of its discs are there."""
+    lines = [l.strip() for l in m3u.read_text(errors="replace").splitlines()]
+    entries = [l for l in lines if l and not l.startswith("#")]
+    have = [e for e in entries if (m3u.parent / e).is_file()]
+    if len(have) == len(entries):
+        return m3u
+    missing = [e for e in entries if e not in have]
+    log.warning("%s: %d of its %d discs are not here (%s); starting from the ones that are",
+                m3u.name, len(missing), len(entries), ", ".join(missing))
+    if not have:
+        return None
+    trimmed = m3u.parent / TRIMMED / m3u.name
+    text = "".join(f"../{e}\n" for e in have)
+    trimmed.parent.mkdir(exist_ok=True)
+    if not trimmed.is_file() or trimmed.read_text() != text:
+        trimmed.write_text(text)
+    return trimmed
 
 
 def _normalise_url(url: str) -> str:
