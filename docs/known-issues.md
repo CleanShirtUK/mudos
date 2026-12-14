@@ -2,6 +2,36 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## BC-250 processor speeds below 3,500 MHz never apply; the start-up service fails (2026-12-14)
+
+After the reboot, `bc250-smu-oc.service` failed: `ValueError: Frequency out of
+range`. `/etc/bc250-smu-oc.conf` held `frequency = 3000` (written when the
+cancelled speed test put back "Stock Safe").
+
+The vendored tool (`bc250_limits.py`) accepts only **3,500–4,500 MHz**: it sets
+an *overclock*, and below 3,500 it refuses. Mudos's steps are 3,000 ("Stock"),
+3,300 ("Balanced") and 3,500 ("Performance"), and the helper checks
+2,000–3,800 then runs `systemctl restart bc250-smu-oc.service … || true`. So:
+
+- **3,000 and 3,300 never apply.** The helper hides the failure; the page
+  shows the new speed anyway.
+- **The speed test's first two stages stress the stock processor** while the
+  page says "Validating Balanced OC (3300 MHz)": a pass there proves nothing
+  about 3,300.
+- **Each boot logs a failed unit** whenever the saved speed is below 3,500.
+- Only 3,500 is a real overclock among the current steps.
+
+Fix:
+1. Stock means *no config*: for the stock step the helper removes
+   `/etc/bc250-smu-oc.conf` and leaves the service alone (as "Reset to safe
+   settings" already does). Going from an applied overclock back to stock
+   takes a restart (the SMU keeps the setting): say so on the page.
+2. Steps inside the tool's range, e.g. Stock / 3,500 / 3,700 / 4,000 with
+   matching voltage scales, and the daemon and helper limits matched to
+   3,500–4,500 (check scale values against upstream's guidance first).
+3. The helper fails loudly when the apply fails (no `|| true`), and the
+   daemon reads the result back before showing the new speed.
+
 ## Keyboard-and-mouse mode still sends the controller to the game (2026-12-14, BC-250)
 
 In Guide › Gamepad mode → keyboard & mouse, the shell turns stick/buttons into
