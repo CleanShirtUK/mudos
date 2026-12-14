@@ -39,6 +39,9 @@ class LaunchSpec:
     # what to tell the player; {0} is the regex's group 1, if any). The
     # first that matches is said instead of the bare exit code.
     failure_reasons: tuple[tuple[str, str], ...] = ()
+    # A log file of the game's own (not the journal) searched for those too:
+    # only what this start adds to it.
+    failure_log: str | None = None
     # Handoff to an already-running desktop launcher (e.g. desktop Steam via steam://)
     # rather than owning the process lifetime in a console systemd scope.
     detached: bool = False

@@ -76,3 +76,15 @@ class UnpackTest(unittest.TestCase):
         p._unpack()
         self.assertTrue((p.unpacked_dir / "kyty_emulator").is_file())
         self.assertEqual(p._unpacked_version(), "v2")
+
+
+class NewLinesTest(unittest.TestCase):
+    def test_only_this_start(self):
+        import tempfile
+        from mudosd.launcher import _new_lines, _file_size
+        f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".log")
+        f.write("elf is not valid: old run\n"); f.close()
+        start = _file_size(f.name)
+        with open(f.name, "a") as g:
+            g.write("Title ID: PPSA1\nall good\n")
+        self.assertEqual(_new_lines(f.name, start), ["Title ID: PPSA1", "all good"])

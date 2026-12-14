@@ -216,6 +216,7 @@ class Launcher:
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self._failure_reasons = spec.failure_reasons
+        self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
         gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
@@ -445,8 +446,11 @@ class Launcher:
                 # without starting anything): tell the player rather than
                 # silently dropping back home, and do not count it as play.
                 name = current.get("title") or "The game"
-                why = _failure_reason(getattr(self, "_failure_reasons", ()),
-                                      await _unit_log(current.get("unit", ""), 80)) if code else ""
+                lines = await _unit_log(current.get("unit", ""), 80)
+                if flog := getattr(self, "_failure_log", None):
+                    lines += _new_lines(*flog)
+                # A wrapper script (Kyty's) can exit 0 after the emulator failed.
+                why = _failure_reason(getattr(self, "_failure_reasons", ()), lines)
                 self.ctx.rpc.notify("game.failed", {
                     "gameId": game_id, "title": current.get("title", ""),
                     "error": f"{name} could not start: {why}" if why else
@@ -770,6 +774,25 @@ def _installing_stage(lines: list[str]) -> tuple[str, str]:
     if not pending:
         return "", ""
     return f"Installing {pending}…", "A one-time download your games share; later launches skip it"
+
+
+def _file_size(path: str | None) -> int:
+    try:
+        return os.path.getsize(path) if path else 0
+    except OSError:
+        return 0
+
+
+def _new_lines(path: str, start: int, limit: int = 256 << 10) -> list[str]:
+    """What a log file gained since it was ``start`` bytes long (all of it if it shrank)."""
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, 2)
+            f.seek(start if start <= size else 0)
+            f.seek(max(f.tell(), size - limit))
+            return f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return []
 
 
 def _failure_reason(reasons: tuple[tuple[str, str], ...], lines: list[str]) -> str:

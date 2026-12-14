@@ -303,7 +303,6 @@ class KytyPs5Provider(Provider):
             "KYTY_NATIVE_GPU": "1",
             "KYTY_SAVE_DIR": str(save_dir),
             "RADV_PERFTEST": "gpl",
-            "MESA_VK_WSI_PRESENT_MODE": "mailbox",
             "PULSE_LATENCY_MSEC": "60",
             "APPIMAGE_EXTRACT_AND_RUN": "1",
         }
@@ -314,7 +313,16 @@ class KytyPs5Provider(Provider):
             await asyncio.to_thread(self._unpack)       # an update not unpacked yet
         run_sh = extracted / "kytyps5-run.sh"
         emu_bin = extracted / "kyty_emulator"
-        if emu_bin.is_file() and os.access(emu_bin, os.X_OK):
+        if run_sh.is_file() and os.access(run_sh, os.X_OK) and emu_bin.is_file():
+            # Kyty's own way to play a game: it applies the game's title
+            # defaults (GTA VI's streaming and memory settings…), the env file
+            # (~/.config/KytyPS5-Native/env/<id>), the in-game menu's last
+            # choices, its patch file, present mode and refresh rate. Started
+            # bare, the emulator got none of them. --keep-steam: it stays in
+            # Mudos's scope (no detached unit, Steam left alone). A load error
+            # still ends it, never the mouse-only launcher window.
+            argv = [str(run_sh), str(game_dir), "--keep-steam"]
+        elif emu_bin.is_file() and os.access(emu_bin, os.X_OK):
             # Folder or .zar alike ("--game <dir|elf|zar>"); a load error ends
             # it (exit 65, the reason in its log), never Kyty's mouse-only window.
             argv = [str(emu_bin), "--game", str(game_dir)]
@@ -323,8 +331,6 @@ class KytyPs5Provider(Provider):
             # "<game folder or .zar>" (--help); a bare kyty_emulator, --game.
             argv = [self.exe, str(game_dir)] if self.exe.endswith(".AppImage") \
                 else [self.exe, "--game", str(game_dir)]
-        elif run_sh.is_file() and os.access(run_sh, os.X_OK):
-            argv = [str(run_sh), str(game_dir), "--keep-steam"]
         else:
             argv = [self.exe, "--game", str(game_dir)]
 
@@ -333,6 +339,7 @@ class KytyPs5Provider(Provider):
             env=env,
             cwd=str(game_dir if game_dir.is_dir() else game_dir.parent),
             failure_reasons=KYTY_FAILURES,
+            failure_log=str(self.ctx.paths.home / ".local/share/KytyPS5-Native/logs" / f"{title_id}.log"),
         )
 
     async def _boost_cooling(self) -> None:
