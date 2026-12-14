@@ -13,7 +13,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B1 | Processor speeds below 3,500 MHz never apply, the page shows them anyway, the speed test's first two stages test stock speed, and `bc250-smu-oc.service` fails at every boot | BC-250 | [BC-250 processor speeds below 3,500 MHz…] |
 | B2 | Keyboard-and-mouse mode still sends the controller to the game (menus and game move together) | Controllers | [Keyboard-and-mouse mode still sends the controller…] |
 | B3 | The two spare CPU cores are never unlocked | BC-250 | [BC-250: the two spare CPU cores…] |
-| B4 | Guided tuning's "36 cores" step applies 32 (wrong mask) | BC-250 | [BC-250 guided tuning: the "36 cores" step is 32] |
 | B5 | Onboarding says Lossless Scaling isn't in your Steam library (ownership checked while the library is still held) | Onboarding | [Onboarding: Lossless Scaling…] |
 | B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
 | B7 | Live installer: restarting after install waits 90 s on a stop job | Installer | [Live installer: restart after installing…] |
@@ -94,6 +93,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | (this commit) |
 | B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | b0298be |
 | First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |
 | The Steam client's sign-in window comes to the front | 9c2d889 |

@@ -189,5 +189,28 @@ class TestIsoBuilderStaging(unittest.TestCase):
                 self.assertEqual((staged / "airootfs/etc/mudos-iso-profile").read_text().strip(), prof)
 
 
+class CuLadderTest(unittest.TestCase):
+    """Every guided-tuning step enables the number of CUs it is labelled with
+    (the "36" step was 0x17 x4: 32 CUs, the step before, tested twice)."""
+
+    def test_labels_match_masks(self):
+        from mudosd.hardware.bc250 import CU_LADDER, count_cus_from_wgp_mask
+        for cus, mask in CU_LADDER:
+            self.assertEqual(count_cus_from_wgp_mask(mask), cus, mask)
+
+    def test_steps_rise(self):
+        from mudosd.hardware.bc250 import CU_LADDER
+        counts = [c for c, _ in CU_LADDER]
+        self.assertEqual(counts, sorted(set(counts)))
+
+    def test_every_array_keeps_its_stock_units(self):
+        from mudosd.hardware.bc250 import CU_LADDER
+        for _, mask in CU_LADDER:
+            for part in mask.split(","):
+                m = int(part, 16)
+                self.assertLessEqual(m, 0x1F)
+                self.assertEqual(m & 0x07, 0x07, mask)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,9 @@ FAN_PRESETS: dict[str, dict[str, Any]] = {
 CU_LADDER: list[tuple[int, str]] = [
     (24, "0x07,0x07,0x07,0x07"),
     (32, "0x0f,0x0f,0x0f,0x0f"),
-    (36, "0x17,0x17,0x17,0x17"),
+    # 36: two shader arrays at five WGPs, two at four (10+10+8+8). Not 0x17 x4:
+    # that is four WGPs per array again, 32 CUs (the step before, tested twice).
+    (36, "0x1f,0x1f,0x0f,0x0f"),
     (40, "0x1f,0x1f,0x1f,0x1f"),
 ]
 
