@@ -40,6 +40,56 @@ from .base import LaunchSpec, Provider, ProviderError
 log = logging.getLogger("mudosd.emulation")
 
 CORES = Path(os.environ.get("MUDOS_LIBRETRO_CORES") or "/usr/lib/libretro")
+
+# Core options Mudos needs, by core: written into RetroArch's own per-core
+# options file (config/<Core>/<Core>.opt) before the core starts, leaving the
+# player's other options alone. Flycast keeps one memory card shared by every
+# Dreamcast game in the BIOS folder by default, which save sync can't see or
+# split per game: one card per game, beside its other saves (A1 is where
+# games save).
+CORE_OPTIONS: dict[str, tuple[str, dict[str, str]]] = {
+    "flycast": ("Flycast", {"reicast_per_content_vmus": "VMU A1"}),
+}
+
+
+def retroarch_home() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "retroarch"
+
+
+def set_core_options(core: str, home: Path | None = None) -> None:
+    """Make RetroArch's options file for `core` hold CORE_OPTIONS[core]."""
+    if core not in CORE_OPTIONS:
+        return
+    folder, wanted = CORE_OPTIONS[core]
+    path = (home or retroarch_home()) / "config" / folder / f"{folder}.opt"
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        lines = []
+    seen, out = set(), []
+    for line in lines:
+        key = line.split("=", 1)[0].strip()
+        if key in wanted:
+            seen.add(key)
+            line = f'{key} = "{wanted[key]}"'
+        out.append(line)
+    out += [f'{k} = "{v}"' for k, v in wanted.items() if k not in seen]
+    text = "\n".join(out) + "\n"
+    if not path.exists() or path.read_text() != text:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def adopt_shared_vmu(bios: Path, saves: Path, rom: Path) -> None:
+    """A game's first per-game memory card starts as a copy of the shared one
+    (bios/dc/vmu_save_A1.bin), so saves made before cards were per game are
+    still there. A card holds many games' saves; the others do no harm."""
+    shared = bios / "dc" / "vmu_save_A1.bin"
+    mine = saves / rom.parent.name / f"{rom.stem}.A1.bin"
+    if shared.is_file() and not mine.exists():
+        mine.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(shared, mine)
+        log.info("memory card for %s started from the shared one", rom.stem)
 THUMBS = "https://thumbnails.libretro.com/{system}/{kind}/{name}.png"
 # Disc images whose system can only be told from their contents.
 DISC_EXTENSIONS = {"iso", "bin", "cue", "img", "chd", "gdi", "cdi", "m3u", "cso"}
@@ -375,6 +425,9 @@ class EmulationProvider(Provider):
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
         config = self._retroarch_config()
+        set_core_options(system.core)
+        if system.core == "flycast":
+            adopt_shared_vmu(self.ctx.paths.bios, self.ctx.paths.games / "saves", rom)
         # Optional local tweaks (e.g. player order), applied after ours.
         override = config.with_name("override.cfg")
         configs = f"{config}|{override}" if override.is_file() else str(config)

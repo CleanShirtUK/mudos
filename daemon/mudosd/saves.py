@@ -56,6 +56,20 @@ KEEP_SNAPSHOTS = 5
 GOG_BUILDS = "https://content-system.gog.com/products/{}/os/{}/builds?generation=2"
 GOG_REMOTE_CONFIG = "https://remote-config.gog.com/components/galaxy_client/clients/{}?component_version=2.0.45"
 RETRO_SAVES = {".srm", ".sav", ".mcr", ".eep", ".fla", ".sra", ".mpk", ".rtc", ".dsv"}
+# Flycast's per-game memory cards: <game>.A1.bin (port A–D, slot 1–2).
+VMU_SUFFIX = re.compile(r"\.[A-Da-d][12]\.bin")
+MAIN_SAVES = (".srm", ".sav", ".mcr", ".dsv")
+
+
+def _retro_slot(suffix: str) -> str | None:
+    """The RomM slot for a save file by what follows the game's name, or
+    None if it isn't a save. The main save is "autosave"."""
+    if VMU_SUFFIX.fullmatch(suffix):
+        return "autosave" + suffix          # its case kept: Flycast looks for .A1.bin
+    low = suffix.lower()
+    if low not in RETRO_SAVES:
+        return None
+    return "autosave" if low in MAIN_SAVES else "autosave" + low
 SERVICE_NAMES = {"steam": "Steam Cloud", "epic": "Epic Games", "gog": "GOG", "romm": "RomM",
                  "home": "your home server"}
 
@@ -605,8 +619,8 @@ class CloudSaves:
         _lift_core_sorted(where, name)
         found = {}
         for path in sorted(where.glob(glob_escape(name) + ".*")) if where.is_dir() else []:
-            if path.suffix.lower() in RETRO_SAVES:
-                slot = "autosave" if path.suffix.lower() in (".srm", ".sav", ".mcr", ".dsv") else "autosave" + path.suffix.lower()
+            slot = _retro_slot(path.name[len(name):])
+            if slot and path.is_file():
                 found.setdefault(slot, path)
         return where / name, found
 
@@ -639,9 +653,11 @@ class CloudSaves:
             try:
                 if action == "download" and direction == "down" and op.get("save_id"):
                     ext = Path(op["file_name"]).suffix.lower()
-                    if ext not in RETRO_SAVES:
+                    vmu = slot.startswith("autosave.") and VMU_SUFFIX.fullmatch(slot[len("autosave"):])
+                    if ext not in RETRO_SAVES and not vmu:
                         continue        # another emulator's save (a zip of a folder): not RetroArch's
-                    target = local.get(slot) or stem.with_suffix(ext)
+                    target = local.get(slot) or (stem.parent / (stem.name + slot[len("autosave"):]) if vmu
+                                                 else stem.with_suffix(ext))
                     self.snapshot(game["id"], [p for p in local.values()])
                     content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
                     target.parent.mkdir(parents=True, exist_ok=True)

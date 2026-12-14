@@ -124,6 +124,70 @@ class RetroSavePathTest(unittest.TestCase):
         self.assertIn('"sort_savestates_enable": "false"', src)
 
 
+class FlycastMemoryCardTest(unittest.TestCase):
+    """Flycast kept one memory card for every Dreamcast game in the BIOS
+    folder, where save sync never looked: Crazy Taxi's save stayed local."""
+
+    def test_per_game_card_is_synced_as_its_own_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            games = Path(tmp) / "Games"
+            rom_dir = games / "romm/dreamcast/2106"
+            rom_dir.mkdir(parents=True)
+            (rom_dir / "Crazy Taxi.chd").write_bytes(b"x" * 100)
+            where = games / "saves/2106"
+            where.mkdir(parents=True)
+            (where / "Crazy Taxi.A1.bin").write_bytes(b"card")
+            (where / "Crazy Taxi.txt").write_bytes(b"not a save")
+            saves = CloudSaves.__new__(CloudSaves)
+            saves.ctx = SimpleNamespace(paths=SimpleNamespace(games=games))
+            game = {"id": "romm:2106", "provider": "romm", "install_path": str(rom_dir), "extra": {}}
+            self.assertEqual(saves._retro_files(game)[1], {"autosave.A1.bin": where / "Crazy Taxi.A1.bin"})
+
+    def test_slots(self):
+        from mudosd.saves import _retro_slot
+        self.assertEqual(_retro_slot(".srm"), "autosave")
+        self.assertEqual(_retro_slot(".RTC"), "autosave.rtc")
+        self.assertEqual(_retro_slot(".A1.bin"), "autosave.A1.bin")
+        self.assertIsNone(_retro_slot(".bin"))
+        self.assertIsNone(_retro_slot(".E1.bin"))
+
+    def test_core_options_set_and_others_kept(self):
+        from mudosd.providers.emulation import set_core_options
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            opt = home / "config/Flycast/Flycast.opt"
+            opt.parent.mkdir(parents=True)
+            opt.write_text('reicast_per_content_vmus = "disabled"\nreicast_internal_resolution = "1280x960"\n')
+            set_core_options("flycast", home)
+            text = opt.read_text()
+            self.assertIn('reicast_per_content_vmus = "VMU A1"', text)
+            self.assertIn('reicast_internal_resolution = "1280x960"', text)
+            self.assertNotIn("disabled", text)
+            set_core_options("mgba", home)       # no options wanted: nothing written
+            self.assertFalse((home / "config/mGBA").exists())
+
+    def test_core_options_file_made_if_missing(self):
+        from mudosd.providers.emulation import set_core_options
+        with tempfile.TemporaryDirectory() as tmp:
+            set_core_options("flycast", Path(tmp))
+            self.assertEqual((Path(tmp) / "config/Flycast/Flycast.opt").read_text(),
+                             'reicast_per_content_vmus = "VMU A1"\n')
+
+    def test_first_card_starts_from_the_shared_one(self):
+        from mudosd.providers.emulation import adopt_shared_vmu
+        with tempfile.TemporaryDirectory() as tmp:
+            bios, saves = Path(tmp) / "bios", Path(tmp) / "saves"
+            (bios / "dc").mkdir(parents=True)
+            (bios / "dc/vmu_save_A1.bin").write_bytes(b"shared")
+            rom = Path(tmp) / "romm/dreamcast/2106/Crazy Taxi.chd"
+            adopt_shared_vmu(bios, saves, rom)
+            card = saves / "2106/Crazy Taxi.A1.bin"
+            self.assertEqual(card.read_bytes(), b"shared")
+            card.write_bytes(b"mine")
+            adopt_shared_vmu(bios, saves, rom)    # never over a card the game has
+            self.assertEqual(card.read_bytes(), b"mine")
+
+
 class ZippedRomChecksumTest(unittest.TestCase):
     def test_inner_rom(self):
         import hashlib, zipfile
