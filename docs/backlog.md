@@ -10,7 +10,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 
 | # | Item | Area | Details |
 |---|---|---|---|
-| B1 | Processor speeds below 3,500 MHz never apply, the page shows them anyway, the speed test's first two stages test stock speed, and `bc250-smu-oc.service` fails at every boot | BC-250 | [BC-250 processor speeds below 3,500 MHz…] |
 | B2 | Keyboard-and-mouse mode still sends the controller to the game (menus and game move together) | Controllers | [Keyboard-and-mouse mode still sends the controller…] |
 | B3 | The two spare CPU cores are never unlocked | BC-250 | [BC-250: the two spare CPU cores…] |
 | B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
@@ -79,6 +78,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B1: processor speeds: stock is no config; steps are Stock / 3,500 efficient / 3,500 performance (undervolts, the only range the tool takes below per-board tuning); the helper fails loudly; trial rollback is stock. The console's stale 3,000 config was removed and the boot failure is gone; no speed applied or tested on the hardware | c8edf67 |
 | P3: artwork for a big library ~4x faster (IGDB searches 10 per call, IGDB and SteamGridDB side by side, overlapping SteamGridDB calls at 10/s, slowing down on 429): 1.0 → 0.26 s a game on the console | 070f3b3 |
 | F7: RomM sign-in takes an optional address at home, used whenever it answers (checked every 5 min in the background), the public one otherwise; adding it keeps the token | 51a24d5 |
 | F11 (small first): a RomM or port download of 512 MB or less starts beside a big one in its store instead of waiting (Mario Kart DS finished while a 12 GB download ran, on the console) | f99b27d |
