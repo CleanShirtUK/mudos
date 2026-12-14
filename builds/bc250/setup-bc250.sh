@@ -15,11 +15,19 @@ if [[ -f /etc/pacman.conf ]] && ! grep -q '^\[mudos-bc250\]' /etc/pacman.conf; t
     sed -n '/^\[mudos-bc250\]/,$p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
 fi
 missing=()
-for pkg in umr cyan-skillfish-governor-smu; do pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
+# bc250-fixes: ksoftirqd above Kyty's real-time game threads, MGLRU min_ttl_ms 0 (the
+# CachyOS default had the OOM killer end PS5 games with memory free), no compaction of
+# locked pages. scx-scheds / scx-tools: scx_lavd for a PS5 game's session (mudos-helper bc250-ps5).
+for pkg in umr cyan-skillfish-governor-smu bc250-fixes scx-scheds scx-tools; do pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
 if ((${#missing[@]})); then
     log "installing ${missing[*]} (with a full system upgrade)"
     pacman -Syu --needed --noconfirm "${missing[@]}" || log "could not install ${missing[*]}: tuning stays at stock until the next update"
 fi
+
+# 0a. KytyPS5-Native's kyty-lodhw (the controller's touch pad while a game runs) needs
+#     the console user in "render"; bc250-ksoftirqd-rt is bc250-fixes' service.
+id mudos >/dev/null 2>&1 && usermod -aG render mudos
+systemctl enable bc250-ksoftirqd-rt.service 2>/dev/null || true
 
 # 0b. The fan/sensor chip (NCT6686D) has no ACPI or PCI id, so nothing loads
 #     its driver: without nct6687 (linux-cachyos-bc250) there is no "nct6686"

@@ -216,6 +216,7 @@ class Launcher:
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self._failure_reasons = spec.failure_reasons
+        self._after_exit = spec.after_exit
         self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
         gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
@@ -465,8 +466,9 @@ class Launcher:
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):
                 self.ctx.perfoverlay.game_ended()
-            if game_id.startswith("kyty_ps5:") and "kyty_ps5" in self.ctx.library.providers:
-                asyncio.get_running_loop().create_task(self.ctx.library.providers["kyty_ps5"].restore_after_exit())
+            if after := getattr(self, "_after_exit", None):
+                self._after_exit = None
+                asyncio.get_running_loop().create_task(after())
             self._proc = None
             self._push()
             if not game_id.startswith("system:"):

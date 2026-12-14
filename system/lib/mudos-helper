@@ -15,6 +15,8 @@
 #   update-channel:<main|dev>  the release channel System › Updates follows
 #   remote-on     SSH on, keys only, home network (System › Remote access)
 #   remote-off    SSH off
+#   bc250-ps5:on|off  a PS5 game's session settings (zswap, VM, NVMe, CPU
+#                 scheduler, GPU clock): on at its start, put back at its end
 set -euo pipefail
 
 GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
@@ -94,6 +96,65 @@ bc250-smu-apply:*)
     if ! systemctl restart bc250-smu-oc.service; then
         journalctl -u bc250-smu-oc.service -b -n 5 -o cat --no-pager >&2
         exit 1
+    fi
+    ;;
+bc250-ps5:on|bc250-ps5:off)
+    # A PS5 game's session (KytyPS5-Native on the BC-250), after a BC-250 player's
+    # tuned setup: on when the game starts, off when it ends, so other games
+    # never run with it. What "on" changes is saved first and "off" puts it back.
+    #   zswap off (Kyty's memory goes to swap uncompressed, not through the CPU)
+    #   vm.compaction_proactiveness=100 vm.vfs_cache_pressure=50 vm.dirty_ratio=10
+    #   NVMe: no I/O scheduler, no power-saving latency
+    #   scx_lavd in Gaming mode, when scx-scheds is installed
+    #   the GPU held at the governor's configured top clock (never above it)
+    saved=/run/mudos-ps5-session
+    if [[ $action == bc250-ps5:on ]]; then
+        if [[ ! -f $saved ]]; then
+            {
+                echo "zswap=$(cat /sys/module/zswap/parameters/enabled 2>/dev/null)"
+                for k in vm.compaction_proactiveness vm.vfs_cache_pressure vm.dirty_ratio; do
+                    echo "$k=$(sysctl -n "$k")"
+                done
+                for q in /sys/block/nvme*n*/queue/scheduler; do
+                    [[ -f $q ]] && echo "sched:$q=$(sed -nE 's/.*\[(.*)\].*/\1/p' "$q")"
+                done
+                for q in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
+                    [[ -f $q ]] && echo "qos:$q=$(cat "$q")"
+                done
+                scxctl get 2>/dev/null | grep -q "running" && echo "scx=$(scxctl get 2>/dev/null | head -1)"
+            } > "$saved"
+        fi
+        echo N > /sys/module/zswap/parameters/enabled 2>/dev/null || true
+        sysctl -q -w vm.compaction_proactiveness=100 vm.vfs_cache_pressure=50 vm.dirty_ratio=10
+        for q in /sys/block/nvme*n*/queue/scheduler; do [[ -f $q ]] && echo none > "$q" || true; done
+        for q in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do [[ -f $q ]] && echo 0 > "$q" || true; done
+        if command -v scxctl >/dev/null 2>&1; then
+            scxctl switch -s lavd -m gaming >/dev/null 2>&1 || scxctl start -s lavd -m gaming >/dev/null 2>&1 \
+                || echo "mudos-helper: scx_lavd did not start" >&2
+        fi
+        top=$(sed -nE '/^\[frequency-range\]/,/^\[/{s/^max[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p}' \
+              /etc/cyan-skillfish-governor-smu/config.toml 2>/dev/null | head -1)
+        if [[ -n $top ]]; then
+            busctl call --system com.cyanskillfish.Governor /com/cyanskillfish/Governor \
+                com.cyanskillfish.Governor.PerformanceMode SetFixedFrequency u "$top" \
+                || echo "mudos-helper: the GPU governor did not take $top MHz" >&2
+        fi
+        echo "PS5 session on (GPU ${top:-unchanged} MHz)"
+    else
+        busctl set-property --system com.cyanskillfish.Governor /com/cyanskillfish/Governor \
+            com.cyanskillfish.Governor.PerformanceMode Enabled b false 2>/dev/null || true
+        if [[ -f $saved ]]; then
+            while IFS= read -r line; do
+                case $line in
+                zswap=*) echo "${line#zswap=}" > /sys/module/zswap/parameters/enabled 2>/dev/null || true ;;
+                vm.*) sysctl -q -w "$line" || true ;;
+                sched:*|qos:*) f=${line#*:}; echo "${f#*=}" > "${f%%=*}" 2>/dev/null || true ;;
+                esac
+            done < "$saved"
+            grep -q '^scx=' "$saved" || { command -v scxctl >/dev/null 2>&1 && scxctl stop >/dev/null 2>&1 || true; }
+            rm -f "$saved"
+        fi
+        echo "PS5 session off"
     fi
     ;;
 bc250-smu-stock)

@@ -304,6 +304,7 @@ class KytyPs5Provider(Provider):
         # Boost BC-250 cooling curve to performance during heavy PS5 native execution
         await self._boost_cooling()
         await asyncio.to_thread(self._seed_choices, title_id)
+        await self._ps5_session(True)
 
         env = {
             "KYTY_NATIVE_GPU": "1",
@@ -346,6 +347,7 @@ class KytyPs5Provider(Provider):
             cwd=str(game_dir if game_dir.is_dir() else game_dir.parent),
             failure_reasons=KYTY_FAILURES,
             failure_log=str(self.ctx.paths.home / ".local/share/KytyPS5-Native/logs" / f"{title_id}.log"),
+            after_exit=self.restore_after_exit,
         )
 
     def _seed_choices(self, title_id: str) -> None:
@@ -430,7 +432,17 @@ class KytyPs5Provider(Provider):
         except Exception as err:  # noqa: BLE001
             log.warning("could not boost BC-250 fan for PS5 launch: %s", err)
 
+    async def _ps5_session(self, on: bool) -> None:
+        """The BC-250's PS5 session settings (mudos-helper bc250-ps5:on|off:
+        zswap, VM, NVMe, CPU scheduler, GPU clock), only while a PS5 game runs."""
+        try:
+            out = await procutil.run_helper("bc250-ps5:on" if on else "bc250-ps5:off", timeout=30)
+            log.info("PS5 session %s %s", "on" if on else "off", out.strip())
+        except (procutil.CommandError, OSError) as err:
+            log.warning("PS5 session %s: %s", "on" if on else "off", err)
+
     async def restore_after_exit(self) -> None:
+        await self._ps5_session(False)
         bc250 = getattr(self.ctx, "bc250", None)
         if bc250 is not None and self._prior_fan_preset:
             prior = self._prior_fan_preset

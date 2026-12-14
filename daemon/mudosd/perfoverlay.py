@@ -166,7 +166,12 @@ class PerfOverlay:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(_config_text(level), encoding="utf-8")
+            text = _config_text(level)
+            # For benchmarking: extra MangoHud lines from the daemon's environment
+            # (e.g. MUDOS_MANGOHUD_EXTRA="output_folder=/home/mudos/bench,autostart_log=20,log_duration=60").
+            if extra := os.environ.get("MUDOS_MANGOHUD_EXTRA", "").strip():
+                text = text.rstrip("\n") + "\n" + "\n".join(x.strip() for x in extra.split(",") if x.strip()) + "\n"
+            tmp.write_text(text, encoding="utf-8")
             tmp.replace(path)
         except OSError as err:
             log.warning("could not write %s: %s", path, err)

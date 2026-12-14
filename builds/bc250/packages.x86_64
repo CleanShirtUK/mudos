@@ -24,3 +24,6 @@ steam-devices
 # memtest_vulkan is in extra: the BC-250 stress tests use it.
 umr
 cyan-skillfish-governor-smu
+bc250-fixes
+scx-scheds
+scx-tools

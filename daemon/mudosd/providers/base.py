@@ -42,6 +42,9 @@ class LaunchSpec:
     # A log file of the game's own (not the journal) searched for those too:
     # only what this start adds to it.
     failure_log: str | None = None
+    # Awaited once the game has ended, however it was started (a PS5 game
+    # from RomM is a romm: game): what its start changed goes back.
+    after_exit: Callable[[], Awaitable[Any]] | None = None
     # Handoff to an already-running desktop launcher (e.g. desktop Steam via steam://)
     # rather than owning the process lifetime in a console systemd scope.
     detached: bool = False
