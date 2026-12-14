@@ -225,6 +225,32 @@ class ControlTest(unittest.TestCase):
         self.assertIs(file_lock("/x/a.part"), file_lock(Path("/x/a.part")))
         self.assertIsNot(file_lock("/x/a.part"), file_lock("/x/b.part"))
 
+class SmallBesideBigTest(unittest.TestCase):
+    """A small RomM download starts beside a big one instead of waiting; one
+    at a time beside it; never two big ones; not for stores without the slot."""
+
+    def test_small_runs_beside_big(self):
+        async def go():
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                big, small, small2, big2 = (h.submit(g) for g in ("romm:1", "romm:2", "romm:3", "romm:4"))
+                big.total, small.total, small2.total, big2.total = 6 << 30, 30 << 20, 40 << 20, 3 << 30
+                sbig, ssmall = h.submit("steam:1"), h.submit("steam:2")
+                sbig.total, ssmall.total = 6 << 30, 30 << 20
+                h.q.start(); await settle()
+                self.assertEqual([j.state for j in (big, small, small2, big2)],
+                                 ["running", "running", "queued", "queued"])
+                self.assertEqual((sbig.state, ssmall.state), ("running", "queued"))
+                h.gates["romm:2"].set(); await settle()      # the small one done: the next small one
+                self.assertEqual([j.state for j in (big, small, small2, big2)],
+                                 ["running", "done", "running", "queued"])
+                h.gates["romm:3"].set(); await settle()      # no small left: the big one still waits
+                self.assertEqual(big2.state, "queued")
+                h.gates["romm:1"].set(); await settle()
+                self.assertEqual(big2.state, "running")
+                h.q._runner.cancel(); await settle()
+        asyncio.run(go())
+
 
 if __name__ == "__main__":
     unittest.main()

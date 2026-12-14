@@ -26,6 +26,12 @@ _file_locks: dict[str, threading.Lock] = {}
 _file_locks_guard = threading.Lock()
 
 
+# A small download starts beside a big one in its store's lane instead of
+# waiting behind it, where the store can fetch two at once (plain HTTP).
+SMALL_DOWNLOAD = 512 << 20
+SIDE_BY_SIDE = {"romm", "ports"}
+SIDE_SLOT = "+small"
+
 def file_lock(path) -> threading.Lock:
     """One download thread per file at a time: a resumed download waits until
     the run it replaced (stopped at its next piece) has let go of the file."""
@@ -60,6 +66,7 @@ class Job:
     # thread of it still going (it may outlive its task, see check_stop).
     _run: int = field(default=0, repr=False)
     _halted: set = field(default_factory=set, repr=False)
+    _slot: str = field(default="", repr=False)   # the lane, or its side slot, it runs in
 
     def public(self) -> dict:
         return {"id": self.id, "gameId": self.game_id, "title": self.title, "kind": self.kind,
@@ -101,6 +108,7 @@ class JobQueue:
         self._saved: list[str] | None = None
         self._busy: dict[str, asyncio.Task] = {}
         self._held: set[str] = set()       # lanes a running job borrowed (see lane())
+        self._in_slot: dict[str, Job] = {}  # the job each busy lane or side slot holds
 
     def start(self) -> None:
         self._runner = asyncio.create_task(self._run())
@@ -271,12 +279,28 @@ class JobQueue:
             await asyncio.sleep(poll)
         return last
 
+    def _slot_for(self, job: Job) -> str:
+        """Where a queued job may start now: its store's lane when free, or
+        beside the big download running there when it is small (a 30 MB GBA
+        game is not stuck behind a 6 GB disc). "" when it must wait."""
+        lane = self._lane(job)
+        if lane in self._held:
+            return ""
+        if lane not in self._busy:
+            return lane
+        side = lane + SIDE_SLOT
+        if (job.kind != "install" or lane not in SIDE_BY_SIDE or not 0 < job.total <= SMALL_DOWNLOAD
+                or side in self._busy):
+            return ""
+        running = self._in_slot.get(lane)
+        return side if running and not 0 < running.total <= SMALL_DOWNLOAD else ""
+
     @contextlib.asynccontextmanager
     async def lane(self, lane: str, poll: float = 0.5):
         """Borrow another store's lane from inside a running job (a port's
         install fetching the store game it plays): wait until nothing runs
         there, and keep that store's own queue waiting until done."""
-        while lane in self._busy or lane in self._held:
+        while lane in self._busy or lane + SIDE_SLOT in self._busy or lane in self._held:
             await asyncio.sleep(poll)
         self._held.add(lane)
         try:
@@ -290,9 +314,10 @@ class JobQueue:
         try:
             while True:
                 for job in [j for j in self.jobs if j.state == "queued" and not j._stop]:
-                    lane = self._lane(job)
-                    if lane not in busy and lane not in self._held:
-                        busy[lane] = asyncio.create_task(self._execute(job, lane, busy))
+                    if slot := self._slot_for(job):
+                        job._slot = slot
+                        self._in_slot[slot] = job
+                        busy[slot] = asyncio.create_task(self._execute(job, slot, busy))
                 self._wakeup.clear()
                 await self._wakeup.wait()
         finally:
@@ -334,4 +359,5 @@ class JobQueue:
             job._task = None
             if busy.get(lane) is asyncio.current_task():
                 del busy[lane]
+                self._in_slot.pop(lane, None)
             self._wakeup.set()
