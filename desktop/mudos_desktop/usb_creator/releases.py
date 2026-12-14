@@ -12,7 +12,12 @@ from typing import Callable
 
 from ..config import iso_cache_dir
 
-GITHUB_RELEASES_API = "https://api.github.com/repos/CleanShirtUK/mudos/releases/latest"
+GITHUB_RELEASES_API = "https://api.github.com/repos/CleanShirtUK/mudos/releases?per_page=25"
+
+CHANNELS: list[tuple[str, str]] = [
+    ("Main (Stable)", "main"),
+    ("Dev (Pre-release)", "dev"),
+]
 
 
 @dataclass(frozen=True)
@@ -52,8 +57,20 @@ BUILDS: list[BuildSpec] = [
 ]
 
 
-def fetch_latest_iso_asset(build_id: str) -> dict | None:
-    """Query GitHub Releases for the latest ISO asset matching `build_id`."""
+def _matches_channel(rel: dict, channel: str) -> bool:
+    if rel.get("draft"):
+        return False
+    is_pre = bool(rel.get("prerelease"))
+    target = str(rel.get("target_commitish") or "").strip().lower()
+    tag = str(rel.get("tag_name") or "").strip().lower()
+    if channel == "dev":
+        return is_pre or target == "dev" or "-dev" in tag
+    # Default: main (stable)
+    return (not is_pre) and target != "dev" and ("-dev" not in tag)
+
+
+def fetch_latest_iso_asset(build_id: str, channel: str = "main") -> dict | None:
+    """Query GitHub Releases for the latest ISO asset matching `build_id` on `channel` ('main' or 'dev')."""
     spec = next((b for b in BUILDS if b.id == build_id), None)
     if not spec:
         return None
@@ -63,23 +80,33 @@ def fetch_latest_iso_asset(build_id: str) -> dict | None:
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            rel = json.loads(resp.read().decode("utf-8", errors="replace"))
+            releases = json.loads(resp.read().decode("utf-8", errors="replace"))
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
-    assets = rel.get("assets") or []
-    iso = next((a for a in assets if str(a.get("name", "")).startswith(spec.asset_prefix)
-                and str(a.get("name", "")).endswith(".iso")), None)
-    if not iso:
+    if isinstance(releases, dict):
+        releases = [releases]
+    if not isinstance(releases, list):
         return None
-    sha_asset = next((a for a in assets if a.get("name") == iso["name"] + ".sha256"), None)
-    return {
-        "tag": str(rel.get("tag_name") or ""),
-        "name": str(iso["name"]),
-        "url": str(iso["browser_download_url"]),
-        "size": int(iso.get("size") or 0),
-        "sha256Url": str(sha_asset["browser_download_url"]) if sha_asset else "",
-    }
+
+    for rel in releases:
+        if not isinstance(rel, dict) or not _matches_channel(rel, channel):
+            continue
+        assets = rel.get("assets") or []
+        iso = next((a for a in assets if str(a.get("name", "")).startswith(spec.asset_prefix)
+                    and str(a.get("name", "")).endswith(".iso")), None)
+        if not iso:
+            continue
+        sha_asset = next((a for a in assets if a.get("name") == iso["name"] + ".sha256"), None)
+        return {
+            "tag": str(rel.get("tag_name") or ""),
+            "channel": channel,
+            "name": str(iso["name"]),
+            "url": str(iso["browser_download_url"]),
+            "size": int(iso.get("size") or 0),
+            "sha256Url": str(sha_asset["browser_download_url"]) if sha_asset else "",
+        }
+    return None
 
 
 def download_iso(

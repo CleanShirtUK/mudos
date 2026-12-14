@@ -17,7 +17,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from ..daemon import DaemonClient
 from ..guides import make_link_button
 from .disks import UsbDrive, list_usb_drives
-from .releases import BUILDS, download_iso, fetch_latest_iso_asset
+from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
 
 THEMES = [
     ("Liquid (Default)", "liquid"),
@@ -75,6 +75,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.daemon = daemon
         self.on_toast = on_toast
         self.selected_build: str = "pc"
+        self.selected_channel: str = "main"
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
         self._flashing = False
@@ -109,10 +110,19 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self._build_checks[spec.id] = chk
             build_grp.add(row)
 
+        # Release channel selector (Main stable vs Dev pre-release)
+        self.channel_combo = Adw.ComboRow(
+            title="Release Channel",
+            subtitle="Choose whether automatic downloads pull from Main (stable) or Dev (pre-release)",
+            model=Gtk.StringList.new([label for label, _cid in CHANNELS]),
+        )
+        self.channel_combo.connect("notify::selected", self._on_channel_changed)
+        build_grp.add(self.channel_combo)
+
         # ISO source row (Auto download vs local .iso)
         self.iso_row = Adw.ActionRow(
             title="OS Image Source",
-            subtitle="Auto-download latest official GitHub Release ISO for the selected build",
+            subtitle=self._auto_iso_subtitle(),
         )
         pick_iso_btn = Gtk.Button(label="Choose Local .iso…", valign=Gtk.Align.CENTER)
         pick_iso_btn.connect("clicked", lambda *_: self._pick_iso())
@@ -330,9 +340,20 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         dlg.open(self.parent_win, None, done)
 
+    def _auto_iso_subtitle(self) -> str:
+        label = next((lbl for lbl, cid in CHANNELS if cid == self.selected_channel), self.selected_channel)
+        return f"Auto-download latest {label} GitHub Release ISO for the selected build"
+
+    def _on_channel_changed(self, row: Adw.ComboRow, _pspec) -> None:
+        idx = row.get_selected()
+        if 0 <= idx < len(CHANNELS):
+            self.selected_channel = CHANNELS[idx][1]
+            if self.local_iso is None:
+                self.iso_row.set_subtitle(self._auto_iso_subtitle())
+
     def _clear_iso(self) -> None:
         self.local_iso = None
-        self.iso_row.set_subtitle("Auto-download latest official GitHub Release ISO for the selected build")
+        self.iso_row.set_subtitle(self._auto_iso_subtitle())
 
     def refresh_drives(self) -> None:
         self.drives = list_usb_drives()
@@ -487,6 +508,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.flash_btn.set_sensitive(False)
         seed_payload = self.build_seed()
         build_id = self.selected_build
+        channel = self.selected_channel
         local_iso = self.local_iso
 
         def worker() -> None:
@@ -497,12 +519,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     iso_path = local_iso
                     self._set_progress(0.05, "Preparing local ISO…", str(iso_path))
                 else:
-                    self._set_progress(-1.0, "Checking GitHub Releases…", f"Looking up latest {build_id} ISO")
-                    asset = fetch_latest_iso_asset(build_id)
+                    chan_label = next((lbl for lbl, cid in CHANNELS if cid == channel), channel)
+                    self._set_progress(-1.0, "Checking GitHub Releases…", f"Looking up latest {build_id} ISO ({chan_label})")
+                    asset = fetch_latest_iso_asset(build_id, channel=channel)
                     if not asset:
                         raise RuntimeError(
-                            f"No published '{build_id}' ISO release found on GitHub yet. "
-                            "Select a local .iso built with builds/build-iso.sh or export mudos-seed.json."
+                            f"No published '{build_id}' ISO release found on GitHub ({chan_label}) yet. "
+                            "Switch Release Channel, select a local .iso, or build one locally."
                         )
                     iso_path = download_iso(
                         asset,
