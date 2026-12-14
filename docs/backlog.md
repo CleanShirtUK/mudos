@@ -47,7 +47,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 
 | # | Item | Area | Details |
 |---|---|---|---|
-| P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill) | Launcher | [Smaller findings…] |
+| P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill). The Amnesia Redux port ignores SIGTERM itself: Quit ends it with SIGKILL (exit -9) after the timeout | Launcher | [Smaller findings…] |
 | P2 | Library setup's artwork stage reads "0 of 0" at first | Setup | [Smaller findings…] |
 | P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
 | P4 | Missing covers (404s) are asked for again every time a card shows | Library | [Smaller findings…] |
