@@ -140,6 +140,14 @@ class Library:
         self._gen: dict[str, int] = {}  # bumps on install/uninstall to discard stale snapshots
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
+        # First setup (LibrarySetupPage): until onboarding is over nothing costly
+        # runs: no catalogues read, no artwork looked up, sign-ins only noted.
+        # build() then does it all in one pass, quietly (no library.changed per
+        # batch: the shell reloads once, at the end).
+        self.held = False
+        self.quiet = False
+        self._build_task: asyncio.Task | None = None
+        self.setup: dict[str, Any] = {"state": "done"}
 
     # ---- providers ---------------------------------------------------------
     def provider(self, provider_id: str) -> Provider:
@@ -188,8 +196,18 @@ class Library:
     async def push_provider(self, provider: Provider) -> None:
         self.ctx.rpc.notify("provider.changed", await self.provider_state(provider))
 
+    def hold(self) -> None:
+        """First start: wait for build() (after onboarding) before any catalogue."""
+        self.held = True
+        self.setup = {"state": "waiting"}
+
     def refresh(self, provider_id: str | None = None) -> None:
         """Re-read catalogues in the background; changes arrive as notifications."""
+        if self.held:
+            # Onboarding: only the account state (a sign-in just finished) is wanted.
+            for provider in ([self.provider(provider_id)] if provider_id else self.providers.values()):
+                asyncio.get_running_loop().create_task(self.push_provider(provider))
+            return
         for provider in ([self.provider(provider_id)] if provider_id else self.providers.values()):
             if provider.id in self._refreshing:
                 # The running pass may have read the disk before this change.
@@ -244,10 +262,11 @@ class Library:
             changed = sorted(set(changed) | self.update_via())
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
-                self.ctx.rpc.notify("library.changed", {
-                    "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
-                    "removed": sorted(removed)})
-                if changed:
+                if not self.quiet:
+                    self.ctx.rpc.notify("library.changed", {
+                        "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
+                        "removed": sorted(removed)})
+                if changed and not self.quiet:   # build() looks them all up once, after every store
                     self.ctx.metadata.schedule()     # look the new games up
                     if compat is not None:
                         compat.schedule()
@@ -278,7 +297,9 @@ class Library:
             if not error:
                 self._failures.pop(provider.id, None)
 
-    def touch(self, game_id: str) -> None:
+    def touch(self, game_id: str, enrichment: bool = False) -> None:
+        if enrichment and self.quiet:
+            return          # the setup pass reloads the shell's list once, at the end
         game = self.ctx.db.game(game_id)
         if game:
             storage = getattr(self.ctx, "storage", None)
@@ -290,6 +311,75 @@ class Library:
         if not game:
             raise RpcError(f"unknown game: {game_id}", code=404)
         return game
+
+    # ---- first setup -------------------------------------------------------
+    def start_build(self) -> None:
+        if self._build_task is None or self._build_task.done():
+            self._build_task = asyncio.get_running_loop().create_task(self.build())
+
+    def _push_setup(self, **change: Any) -> None:
+        self.setup.update(change)
+        self.ctx.rpc.notify("library.setup", dict(self.setup))
+
+    async def build(self) -> None:
+        """The one-time library build after onboarding: every store's games,
+        then their artwork and details, then compatibility, with progress for
+        LibrarySetupPage. The shell gets one library.reset at the end instead
+        of hundreds of library.changed (which once ran it out of memory)."""
+        self.held = False
+        self.quiet = True
+        stores = {p.id: {"name": p.name, "state": "waiting", "games": 0} for p in self.providers.values()}
+        self.setup = {"state": "building", "stage": "stores", "stores": stores,
+                      "artwork": {"done": 0, "total": 0}, "games": 0}
+        self._push_setup()
+        try:
+            async def one(provider: Provider) -> None:
+                stores[provider.id]["state"] = "reading"
+                self._push_setup()
+                self.refresh(provider.id)
+                if task := self._refreshing.get(provider.id):
+                    await asyncio.shield(task)
+                err = self._provider_state.get(provider.id, {}).get("error", "")
+                stores[provider.id].update(
+                    state="error" if err else "done", error=err,
+                    games=sum(1 for g in self.ctx.db.games() if g.get("provider") == provider.id))
+                self._push_setup(games=len(self.ctx.db.games()))
+            await asyncio.gather(*(one(p) for p in self.providers.values()))
+
+            self._push_setup(stage="artwork")
+            md = self.ctx.metadata
+            md.schedule()
+            while md.busy():
+                prog = md.progress
+                self._push_setup(artwork={"done": prog.get("done", 0), "total": prog.get("total", 0),
+                                          "matched": prog.get("matched", 0)})
+                await asyncio.sleep(1)
+
+            compat = getattr(self.ctx, "compat", None)
+            if compat is not None:
+                self._push_setup(stage="compat")
+                compat.schedule()
+                await compat.wait()
+        except Exception:  # noqa: BLE001 - the console must still open
+            log.exception("library setup failed part-way")
+        finally:
+            self.quiet = False
+            self.ctx.db.set_setting("library_built", True)
+            log.info("library setup done: %d games", len(self.ctx.db.games()))
+            self.ctx.rpc.notify("library.reset", {})
+            self._push_setup(state="done", stage="done")
+
+    def rpc_setup_status(self) -> dict:
+        return dict(self.setup)
+
+    def rpc_setup_continue(self) -> dict:
+        """Leave the setup screen once every store is read: the artwork carries
+        on, its changes arriving as usual (the shell coalesces them)."""
+        if self.setup.get("state") == "building" and self.setup.get("stage") != "stores":
+            self.quiet = False
+            self.ctx.rpc.notify("library.reset", {})
+            self._push_setup(background=True)
+        return dict(self.setup)
 
     # ---- RPC: library ------------------------------------------------------
     def rpc_list(self) -> list[dict]:

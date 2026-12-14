@@ -1,0 +1,139 @@
+import QtQuick
+import Mudos
+
+// After onboarding, once: "Setting up your library". The daemon reads every
+// store, then looks up artwork and details, then compatibility (library.build),
+// with nothing else running and the game screens left alone until the end,
+// when they load the whole library once. Before this the shelves rebuilt for
+// every batch of games while you were still signing in, and a large RomM
+// library ran the console out of memory.
+FocusScope {
+    id: page
+    property var shell
+    property var setup: ({ state: "building", stage: "stores", stores: {}, artwork: {}, games: 0 })
+    focus: true
+
+    readonly property bool done: setup.state === "done"
+    readonly property string stage: setup.stage || "stores"
+    readonly property var stores: {
+        const out = []
+        const s = setup.stores || {}
+        for (const id in s) out.push(Object.assign({ id: id }, s[id]))
+        return out.sort((a, b) => a.name.localeCompare(b.name))
+    }
+    readonly property var artwork: setup.artwork || {}
+    readonly property bool canContinue: !done && stage !== "stores"
+    readonly property real progress: {
+        if (done) return 1
+        if (stage === "stores") {
+            const all = stores.length || 1
+            return 0.35 * stores.filter(s => s.state === "done" || s.state === "error").length / all
+        }
+        if (stage === "artwork") return artwork.total ? 0.35 + 0.55 * artwork.done / artwork.total : -1
+        return 0.92
+    }
+    readonly property string headline: done ? "All set" : "Setting up your library"
+    readonly property string detail: {
+        if (done) return (setup.games || 0) + " games, ready to play."
+        if (stage === "stores") return "Reading your game stores…"
+        if (stage === "artwork")
+            return artwork.total ? "Finding artwork and details: " + artwork.done + " of " + artwork.total
+                                 : "Finding artwork and details…"
+        return "Checking which games run well…"
+    }
+
+    function leave() { if (page.shell) page.shell.pop() }
+    Component.onCompleted: Backend.call("library.setupStatus", {}, (r, e) => { if (!e && r) page.setup = r })
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "library.setup") page.setup = params }
+    }
+    onDoneChanged: if (done) leaveTimer.start()
+    Timer { id: leaveTimer; interval: 1500; onTriggered: page.leave() }
+
+    Keys.onPressed: (event) => {
+        if ((Buttons.is(event, Buttons.start) || Buttons.is(event, Buttons.a)) && page.canContinue) {
+            Backend.call("library.setupContinue", {})
+            page.leave()
+            event.accepted = true
+        } else if (Buttons.is(event, Buttons.b)) {
+            event.accepted = true      // nothing behind this screen to go back to
+        }
+    }
+
+    Backdrop { anchors.fill: parent }
+
+    Column {
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 2 * Theme.margin, 900)
+        spacing: Theme.gap
+
+        Text {
+            width: parent.width
+            text: page.headline
+            color: Theme.text
+            font.family: Theme.displayFont
+            font.capitalization: Theme.displayCaps
+            font.pixelSize: Theme.textHero
+            font.weight: Font.DemiBold
+        }
+        Text {
+            width: parent.width
+            text: page.done ? page.detail
+                            : "This happens once, after setup. It can take a few minutes with a large library: "
+                              + "please leave the console on."
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+            wrapMode: Text.WordWrap
+        }
+        Item { width: 1; height: Theme.gap }
+        ProgressStrip {
+            width: parent.width
+            height: 10
+            value: page.progress
+        }
+        Text {
+            width: parent.width
+            text: page.detail
+            visible: !page.done
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+        Item { width: 1; height: Theme.gap / 2 }
+        Repeater {
+            model: page.stores.filter(s => s.games > 0 || s.state === "reading" || s.state === "error")
+            Row {
+                required property var modelData
+                spacing: Theme.gap
+                Text {
+                    width: 360
+                    text: modelData.name
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: modelData.state === "reading" ? "Reading…"
+                        : modelData.state === "error" ? "Will try again later"
+                        : modelData.games + (modelData.games === 1 ? " game" : " games")
+                    color: modelData.state === "error" ? Theme.textDim : Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                }
+            }
+        }
+        Item { width: 1; height: Theme.gap / 2 }
+        Text {
+            width: parent.width
+            visible: page.canContinue
+            text: "Press Start to begin playing now: the artwork keeps loading in the background."
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+        }
+    }
+}

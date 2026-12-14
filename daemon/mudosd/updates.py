@@ -67,6 +67,10 @@ class Updates:
 
     async def _run(self) -> None:
         await asyncio.sleep(FIRST_CHECK)
+        # Not during first setup: onboarding, then the library build.
+        lib = getattr(self.ctx, "library", None)
+        while lib is not None and (lib.held or lib.quiet):
+            await asyncio.sleep(30)
         while True:
             try:
                 await self.check()

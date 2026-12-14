@@ -21,8 +21,15 @@ FocusScope {
     function refreshFrameGen() { Backend.call("framegen.status", {}, (r, err) => { if (!err && r) page.frameGen = r }) }
 
     function finish() {
-        Backend.call("system.finishOnboarding", {})
-        shell.pop()
+        const sh = shell
+        Backend.call("system.finishOnboarding", {}, (r, err) => {
+            sh.pop(page)
+            // First setup only (not when setup is opened again from Settings):
+            // the one-time library build, on its own screen.
+            Backend.call("system.onboarding", {}, (o, e) => {
+                if (!e && o && !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
+            })
+        })
     }
 
     Keys.onPressed: (event) => {

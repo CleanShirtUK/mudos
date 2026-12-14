@@ -49,10 +49,13 @@ class System:
 
     # ---- first-run setup ----------------------------------------------------
     def rpc_onboarding(self) -> dict:
-        return {"done": bool(self.ctx.db.setting("onboarding_done", False))}
+        return {"done": bool(self.ctx.db.setting("onboarding_done", False)),
+                "libraryBuilt": library_built(self.ctx.db)}
 
     def rpc_finish_onboarding(self) -> None:
         self.ctx.db.set_setting("onboarding_done", True)
+        if not library_built(self.ctx.db):
+            self.ctx.library.start_build()      # LibrarySetupPage follows it
 
     def rpc_storage(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)
@@ -569,3 +572,9 @@ def _looks_like_controller(name: str, icon: str, info: str) -> bool:
     if re.search(r"Class:\s*0x[0-9a-f]*05(04|08)\b", info, re.I):
         return True
     return False
+
+
+def library_built(db) -> bool:
+    """The first library build has run. Consoles set up before it existed
+    (onboarding done, no flag) count as built."""
+    return bool(db.setting("library_built", db.setting("onboarding_done", False)))

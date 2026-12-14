@@ -1,10 +1,12 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QQmlEngine>
 #include <QSet>
 #include <QSortFilterProxyModel>
+#include <QTimer>
 
 // Every game across providers, kept in sync by daemon notifications.
 class GameModel : public QAbstractListModel {
@@ -20,7 +22,7 @@ public:
         InstallSizeRole, DownloadSizeRole, ArtRole, LastPlayedRole, PlaytimeRole, AddedAtRole,
         InstalledAtRole, GameRole, SortTitleRole
     };
-    using QAbstractListModel::QAbstractListModel;
+    explicit GameModel(QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -44,6 +46,12 @@ private:
     QHash<QString, int> m_index;
     void reindex();
     int m_revision = 0;
+    // Bursts of library.changed (a store's catalogue, an artwork pass) bump
+    // the revision at most twice a second: every bump re-runs QML bindings
+    // across the shelves, and once per batch ran the shell out of memory.
+    QTimer m_revisionTimer;
+    QElapsedTimer m_sinceRevision;
+    void scheduleRevision();
 };
 
 // A filtered, sorted view of the games for one shelf or grid.
@@ -134,4 +142,6 @@ private:
     void updateSmall();
     bool accepts(const QVariantMap &game, bool ignoreGenre, bool ignoreGroup = false) const;
     int m_revision = 0;
+    bool m_bumpQueued = false;   // one revision/count signal per event-loop pass
+    void queueBump();
 };

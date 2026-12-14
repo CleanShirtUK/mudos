@@ -376,6 +376,8 @@ Window {
         onboardingChecked = true
         Backend.call("system.onboarding", {}, (r, err) => {
             if (!err && r && !r.done) push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
+            // Restarted part-way through the first library build: back to it.
+            else if (!err && r && !r.libraryBuilt) push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: home })
         })
     }
     Connections {

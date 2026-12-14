@@ -481,7 +481,12 @@ class Metadata:
             raise RpcError(f"Could not reach the artwork service: {getattr(err, 'reason', err)}") from err
 
     # ---- the background pass ------------------------------------------------------
+    def busy(self) -> bool:
+        return any(t is not None and not t.done() for t in (self._free_task, self._task))
+
     def schedule(self) -> None:
+        if getattr(getattr(self.ctx, "library", None), "held", False):
+            return          # first setup: build() schedules it once every store is read
         # Free artwork first, keys or no keys.
         if not self._free_task or self._free_task.done():
             self._free_task = asyncio.create_task(self._free_pass())
@@ -600,6 +605,8 @@ class Metadata:
 
     def _notify(self, ids: list[str]) -> None:
         from .library import public_game
+        if getattr(getattr(self.ctx, "library", None), "quiet", False):
+            return          # first setup: one library.reset at the end instead
         games = [public_game(g) for g in map(self.ctx.db.game, ids) if g]
         if games:
             self.ctx.rpc.notify("library.changed", {"games": games, "removed": []})

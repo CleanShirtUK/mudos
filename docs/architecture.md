@@ -123,6 +123,27 @@ From the menu, the player can:
 Root's part is `mudos-helper`, which the console user may start only as
 `mudos-helper@<action>.service` (polkit). It knows a fixed set of actions.
 
+## First setup: the library build
+
+Nothing costly runs during onboarding: the daemon starts with the library
+*held* (`Library.hold()`, console mode, `library_built` not set), so a
+sign-in only updates the account state, and no catalogue, artwork or
+compatibility pass starts. `system.finishOnboarding` starts `library.build()`:
+every store's catalogue, then artwork and details, then compatibility, with
+`library.setup` progress for **LibrarySetupPage** ("Setting up your library").
+While it runs the library is *quiet*: no `library.changed` per batch; the shell
+gets one `library.reset` and loads the whole list once. Once the stores are
+read, Start leaves the screen (`library.setupContinue`): the artwork carries on
+with ordinary notifications. A restart part-way through starts the build again
+(and the shell shows the page again); consoles set up before this count as
+built.
+
+The shell coalesces bursts anyway: `GameModel` bumps its revision at most twice
+a second, and each `GameFilter` signals once per event-loop pass, not once per
+row. (A RomM library of 3,234 games once arrived as 3,234 row signals per
+shelf, re-running every shelf's bindings each time; the shell reached 12.7 GiB
+and was killed.)
+
 ## IPC
 
 The shell talks to mudosd over a Unix socket (`$XDG_RUNTIME_DIR/mudos.sock`) using

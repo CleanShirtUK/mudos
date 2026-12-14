@@ -134,7 +134,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     // nothing it does may change the console.
     static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
     static const QStringList looks{"framegen.status", "framegen.game", "perfoverlay.status", "perfoverlay.game",
-                                   "streaming.status", "system.storage", "system.info", "system.onboarding",
+                                   "streaming.status", "system.storage", "system.info", "system.onboarding", "library.setupStatus",
                                    "system.audioStatus", "system.wifiStatus", "system.bluetoothStatus",
                                    "gamepad.profiles", "gamepad.game",
                                    "metadata.status", "metadata.artOptions",
@@ -210,6 +210,11 @@ void Backend::handleNotification(const QString &method, const QJsonValue &params
     if (method == "library.changed") {
         const auto obj = params.toObject();
         m_games->apply(obj.value("games").toArray(), obj.value("removed").toArray());
+    } else if (method == "library.reset") {
+        // The first library build ran quietly: take its result in one go.
+        callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
+            if (err.isEmpty()) m_games->reset(result.toArray());
+        });
     } else if (method == "game.state") {
         m_running = previewValue("IDLE").isEmpty() ? params.toVariant() : QVariant();
         emit runningChanged();

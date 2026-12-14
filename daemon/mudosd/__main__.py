@@ -161,6 +161,14 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.achievements.start()
     ctx.storage.start()
     ctx.jobs.start()
+    if mode == "console":
+        from .system import library_built
+        if not library_built(ctx.db):
+            # First setup: nothing costly until onboarding is over; a build cut
+            # short by a restart starts again straight away.
+            ctx.library.hold()
+            if ctx.db.setting("onboarding_done", False):
+                ctx.library.start_build()
     ctx.library.refresh()
     if mode == "console":
         ctx.social.start()

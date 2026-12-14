@@ -313,9 +313,15 @@ class CompatibilityService:
             asyncio.get_running_loop()
         except RuntimeError:
             return
+        if getattr(getattr(self.ctx, "library", None), "held", False):
+            return          # first setup: build() runs it after the stores
         if self._task and not self._task.done():
             return
         self._task = asyncio.create_task(self._enrich_loop())
+
+    async def wait(self) -> None:
+        if self._task and not self._task.done():
+            await asyncio.shield(self._task)
 
     async def _enrich_loop(self) -> None:
         try:
@@ -331,7 +337,7 @@ class CompatibilityService:
                     before = self._mem.get(g["id"])
                     after = await self.lookup(g)
                     if after and after != before:
-                        self.ctx.library.touch(g["id"])
+                        self.ctx.library.touch(g["id"], enrichment=True)
 
             # Enrich in bounded batches so we never hammer ProtonDB/Steam
             for i in range(0, min(len(todo), 160), 16):

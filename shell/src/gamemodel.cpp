@@ -4,6 +4,23 @@
 #include <QJsonObject>
 #include <QMap>
 
+GameModel::GameModel(QObject *parent) : QAbstractListModel(parent) {
+    m_revisionTimer.setSingleShot(true);
+    connect(&m_revisionTimer, &QTimer::timeout, this, [this] {
+        m_sinceRevision.restart();
+        emit countChanged();
+        ++m_revision;
+        emit revisionChanged();
+    });
+}
+
+void GameModel::scheduleRevision() {
+    if (m_revisionTimer.isActive()) return;
+    constexpr qint64 minGap = 500;
+    const qint64 since = m_sinceRevision.isValid() ? m_sinceRevision.elapsed() : minGap;
+    m_revisionTimer.start(int(since >= minGap ? 0 : minGap - since));
+}
+
 int GameModel::rowCount(const QModelIndex &parent) const {
     return parent.isValid() ? 0 : int(m_games.size());
 }
@@ -44,6 +61,8 @@ void GameModel::reset(const QJsonArray &games) {
     for (const auto &g : games) m_games.append(g.toObject().toVariantMap());
     reindex();
     endResetModel();
+    m_revisionTimer.stop();
+    m_sinceRevision.restart();
     emit countChanged();
     ++m_revision;
     emit revisionChanged();
@@ -76,11 +95,7 @@ void GameModel::apply(const QJsonArray &changed, const QJsonArray &removed) {
         }
         emit gameChanged(id);
     }
-    if (!removed.isEmpty() || !changed.isEmpty()) {
-        emit countChanged();
-        ++m_revision;
-        emit revisionChanged();
-    }
+    if (!removed.isEmpty() || !changed.isEmpty()) scheduleRevision();
 }
 
 QVariantMap GameModel::get(const QString &id) const {
@@ -118,11 +133,10 @@ GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
     setSourceModel(Backend::instance()->games());
     setDynamicSortFilter(true);
     sort(0);
-    connect(this, &QAbstractItemModel::rowsInserted, this, &GameFilter::countChanged);
-    connect(this, &QAbstractItemModel::rowsRemoved, this, &GameFilter::countChanged);
-    connect(this, &QAbstractItemModel::modelReset, this, &GameFilter::countChanged);
-    connect(this, &QAbstractItemModel::layoutChanged, this, &GameFilter::countChanged);
-    const auto bump = [this] { ++m_revision; emit revisionChanged(); };
+    // A batch of N games is N row signals: answering each with a revision
+    // re-ran every shelf's bindings N times per batch (3,234 RomM games at
+    // once ran the shell out of memory). One signal per event-loop pass.
+    const auto bump = [this] { queueBump(); };
     connect(this, &QAbstractItemModel::rowsInserted, this, bump);
     connect(this, &QAbstractItemModel::rowsRemoved, this, bump);
     connect(this, &QAbstractItemModel::rowsMoved, this, bump);
@@ -133,6 +147,17 @@ GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent) {
     connect(Backend::instance()->games(), &GameModel::revisionChanged, this, [this] {
         if (m_groupKey == QLatin1String("other") && foldsSingles(m_groupBy)) refilter();
     });
+}
+
+void GameFilter::queueBump() {
+    if (m_bumpQueued) return;
+    m_bumpQueued = true;
+    QMetaObject::invokeMethod(this, [this] {
+        m_bumpQueued = false;
+        emit countChanged();
+        ++m_revision;
+        emit revisionChanged();
+    }, Qt::QueuedConnection);
 }
 
 void GameFilter::setProvider(const QString &p) { if (p != m_provider) { m_provider = p; refilter(); } }
