@@ -83,8 +83,6 @@ class Boot(unittest.TestCase):
         self.assertEqual(max(names, key=_version_key), "Firmware 19.0.0.zip")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Catalogue(unittest.TestCase):
@@ -121,3 +119,42 @@ class Catalogue(unittest.TestCase):
             self.assertEqual([(r["platform"], r["sha1"]) for r in index], [("n64", "ded6ee"), ("ps4", "ded6ee")])
             self.assertEqual(json.loads((root / "romm-index.json").read_text()), index)
             self.assertIn("romm.indexChanged", notes)
+
+class DiscListOnlyTest(unittest.TestCase):
+    """RomM's Valkyrie Profile is a folder with only its 72-byte .m3u: the
+    discs it names are not on the server, so it says so instead of
+    installing something that starts nothing."""
+
+    def check(self, rom, exts=("cue", "bin", "chd", "m3u", "pbp")):
+        from mudosd.providers.romm import _unplayable
+        from types import SimpleNamespace
+        return _unplayable(rom, SimpleNamespace(extensions=list(exts)))
+
+    def test_lone_disc_list(self):
+        rom = {"fs_name": "Valkyrie Profile (USA)", "has_simple_single_file": False,
+               "has_nested_single_file": True, "has_multiple_files": False, "fs_size_bytes": 72}
+        self.assertIn("disc list", self.check(rom))
+
+    def test_discs_with_their_list_are_fine(self):
+        rom = {"fs_name": "Legend of Dragoon, The (USA)", "has_simple_single_file": False,
+               "has_nested_single_file": False, "has_multiple_files": True, "fs_size_bytes": 496506572}
+        self.assertEqual(self.check(rom), "")
+
+    def test_one_disc_in_a_folder_is_fine(self):
+        rom = {"has_nested_single_file": True, "fs_size_bytes": 482492749}
+        self.assertEqual(self.check(rom), "")
+
+    def test_disc_system_without_extensions(self):
+        from types import SimpleNamespace
+        from mudosd.providers.romm import _unplayable
+        rom = {"has_nested_single_file": True, "fs_size_bytes": 90}
+        self.assertTrue(_unplayable(rom, SimpleNamespace(id="ps2", extensions=[])))
+        self.assertFalse(_unplayable(rom, SimpleNamespace(id="nes", extensions=["nes"])))
+
+    def test_small_cartridge_games_are_fine(self):
+        rom = {"has_nested_single_file": True, "fs_size_bytes": 32768}
+        self.assertEqual(self.check(rom, exts=("gb", "gbc", "zip")), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

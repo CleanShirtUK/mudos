@@ -240,7 +240,8 @@ class RommProvider(Provider):
                       "sha1": (rom.get("sha1_hash") or "") if rom.get("has_simple_single_file", True) else "",
                       "source": f"RomM · {system.title}",
                       "description": rom.get("summary") or "",
-                      "info": _info(rom)},
+                      "info": _info(rom),
+                      **({"unsupported": why} if (why := _unplayable(rom, system)) else {})},
         }
 
     # ---- every ROM on the server, for PC ports that need one --------------
@@ -552,12 +553,33 @@ class RommProvider(Provider):
         return self._emulation.launch_rom(system, rom, game["title"])
 
 
+def _unplayable(rom: dict, system) -> str:
+    """Why a RomM entry can't be played as the server holds it, or "". On a
+    disc system, a folder holding one small file (Valkyrie Profile: a 72-byte
+    .m3u) is a disc list or cue sheet whose discs are not on the server:
+    installed, it started nothing."""
+    discs = (getattr(system, "id", "") in DISC_SYSTEMS
+             or {e.lower().lstrip(".") for e in getattr(system, "extensions", [])} & DISC_ONLY)
+    if (discs and rom.get("has_nested_single_file") and not rom.get("has_multiple_files")
+            and 0 < int(rom.get("fs_size_bytes") or 0) < SMALLEST_DISC):
+        return ("RomM has only this game's disc list, not its discs. Add the disc "
+                "images to its folder on the RomM server, then refresh.")
+    return ""
+
+
 def _stamp(resp) -> str:
     """The server's validator for the file (a strong ETag or its date), which
     a stopped download needs to carry on; "" when it gives none (a multi-file
     game zipped on request)."""
     stamp = resp.headers.get("ETag") or resp.headers.get("Last-Modified") or ""
     return "" if stamp.startswith("W/") else stamp
+
+
+# Disc images (not playlists): a system that takes these reads discs.
+DISC_ONLY = {"iso", "bin", "img", "chd", "cdi", "cso", "pbp"}
+# Disc systems whose recipe lists no extensions (their emulator takes any).
+DISC_SYSTEMS = {"psx", "ps2", "ps3", "psp", "saturn", "segacd", "dreamcast", "gamecube", "wii"}
+SMALLEST_DISC = 1 << 20     # no disc image is under 1 MB; a playlist always is
 
 
 class _Interrupted(ProviderError):
