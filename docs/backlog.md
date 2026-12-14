@@ -46,6 +46,27 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | P6 | Steam's catalogue is "slow, listed as checking" on the first read | Steam | [Smaller findings…] |
 | P7 | Proton 11 prefixes miss `amdxcffx64.dll` (AMD frame generation only) | Proton | [Smaller findings…] |
 
+## From the overnight board and the earlier backlogs
+
+Still open in `~/mudos-overnight/BOARD.md`, the Antigravity
+`features_backlog.md` and `UX_REDESIGN_PROPOSALS.md` (2026-12-13). Everything
+else there is done: all 40 polish items, UX P1–P8, features F0–F5.
+
+| # | Item | Kind | Source |
+|---|---|---|---|
+| O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
+| O2 | GOG *Mirror's Edge* exits with 0 at launch: PhysX / redistributable not installed in the prefix? | Bug | BOARD, Deck stress |
+| O3 | RomM Switch *Super Mario Odyssey* arrived truncated (1.3 GB of 5.6 GB) and still counted as installed: re-test with e237070 (cut-short downloads now fail loudly and resume) | Verify | BOARD, Deck stress |
+| O4 | PSX multi-disc games as `.m3u` stubs (*Valkyrie Profile* 72-byte stub, *Legend of Dragoon*) don't start: check Mudos's multi-disc handling vs. what is on RomM | Bug? | BOARD, Deck stress |
+| O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
+| O6 | Mudos Desktop onboarding copy for P4 (optional IGDB/SteamGridDB keys) and P2 (plain compatibility labels), to match Console OS | Verify | BOARD, P2/P4 note |
+| O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games | Test tooling | BOARD, Claude 04:10 |
+| F8 | Mudos Desktop USB Creator: a Cancel button for the ISO download and the write | Feature (post-v1.0) | features_backlog.md |
+| F9 | Built-in Mod Manager and per-game Mod Store (Thunderstore, Nexus, GameBanana / mod.io, Workshop) | Feature (post-v1.0) | features_backlog.md "F6" |
+| F10 | Managed external launchers (Battle.net, EA App, Ubisoft Connect) in their own prefixes, games found and listed | Feature (post-v1.0) | features_backlog.md "F7" |
+
+(The earlier backlog's F6–F8 are numbered F8–F10 here, after this list's F1–F7.)
+
 ## Fixed on `dev`, not yet in an image
 
 These need the next build. The BC-250 UAT console has some of them by hand
