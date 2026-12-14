@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import concurrent.futures
 import json
 import logging
 import re
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -40,6 +42,9 @@ IGDB_IMAGE = "https://images.igdb.com/igdb/image/upload/{size}/{id}.jpg"
 SGDB = "https://www.steamgriddb.com/api/v2"
 USER_AGENT = "mudos/1 (games console)"
 RETRY_MISS = 14 * 86400          # a game nothing matched is looked up again after this
+SGDB_GAP = 0.1                   # SteamGridDB: 10 calls a second, slower if it asks (see Http)
+MAX_GAP = 1.0
+SGDB_THREADS = 4
 BATCH_PUSH = 20                  # games per library.changed notification while running
 
 # IGDB platform ids for the console's systems (and PC for store games).
@@ -140,13 +145,15 @@ class Http:
     def __init__(self, gap: float) -> None:
         self.gap = gap
         self._last = 0.0
+        self._lock = threading.Lock()   # several threads share one rate; replies overlap
 
     def call(self, url: str, *, headers: dict, data: bytes | None = None, method: str | None = None) -> Any:
         for attempt in range(4):
-            wait = self._last + self.gap - time.monotonic()
-            if wait > 0:
+            with self._lock:     # each call takes the next free start time
+                start = max(time.monotonic(), self._last + self.gap)
+                self._last = start
+            if (wait := start - time.monotonic()) > 0:
                 time.sleep(wait)
-            self._last = time.monotonic()
             req = urllib.request.Request(url, data=data, method=method,
                                          headers={"User-Agent": USER_AGENT, "Accept": "application/json", **headers})
             try:
@@ -154,6 +161,10 @@ class Http:
                     return json.load(resp)
             except urllib.error.HTTPError as err:
                 if err.code == 429 and attempt < 3:
+                    # Too fast for the service: slow down for good, not just this once.
+                    self.gap = min(max(self.gap * 2, 0.1), MAX_GAP)
+                    log.info("%s asked to slow down: %.2f s between calls now",
+                             urllib.parse.urlparse(url).hostname, self.gap)
                     time.sleep(2 ** attempt)
                     continue
                 if err.code == 404:
@@ -221,6 +232,10 @@ class Igdb:
             return 0
         where = f" where platforms = ({','.join(map(str, platforms))});" if platforms else ""
         rows = self.query("games", f'search "{name}"; fields id,name,alternative_names.name;{where} limit 10;')
+        return self._pick(title, rows)
+
+    @staticmethod
+    def _pick(title: str, rows: list[dict]) -> int:
         match = best_match(title, rows)
         if not match:   # a regional or subtitle variant
             for row in rows:
@@ -228,6 +243,27 @@ class Igdb:
                     match = row
                     break
         return int(match["id"]) if match else 0
+
+    def search_many(self, wanted: list[tuple[str, tuple[int, ...]]]) -> list[int]:
+        """search() for several titles, ten to a request (IGDB's multiquery):
+        a big library's searches take a tenth of the calls."""
+        out = [0] * len(wanted)
+        for i in range(0, len(wanted), 10):
+            chunk = wanted[i:i + 10]
+            parts = []
+            for n, (title, platforms) in enumerate(chunk):
+                name = clean_title(title).replace('"', "")
+                if not name:
+                    continue
+                where = f" where platforms = ({','.join(map(str, platforms))});" if platforms else ""
+                parts.append(f'query games "{n}" {{ search "{name}"; fields id,name,alternative_names.name;{where} limit 10; }};')
+            if not parts:
+                continue
+            for answer in self.query("multiquery", "\n".join(parts)):
+                n = int(answer.get("name", -1))
+                if 0 <= n < len(chunk):
+                    out[i + n] = self._pick(chunk[n][0], answer.get("result") or [])
+        return out
 
     def details(self, ids: list[int]) -> dict[int, dict]:
         out: dict[int, dict] = {}
@@ -273,7 +309,7 @@ def igdb_data(row: dict) -> dict:
 class SteamGridDb:
     def __init__(self, key: str) -> None:
         self.key = key
-        self.http = Http(0.25)
+        self.http = Http(SGDB_GAP)
 
     def get(self, path: str) -> Any:
         try:
@@ -615,17 +651,12 @@ class Metadata:
                       igdb_ids: dict[str, int]) -> dict[str, dict]:
         """Blocking: IGDB facts (one details call for the batch) where not
         looked up yet, then SteamGridDB's art for every game."""
-        ids: dict[str, int] = {}
-        for game in batch:
-            if not self._needs_igdb(game):
-                continue
-            own = game["extra"].get("info") or {}
-            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (game.get("meta") or {}).get("igdbId") or 0
-            if not gid and igdb:
-                gid = igdb.search(game["title"], IGDB_PLATFORMS.get(game["platform"], ()))
-            if gid:
-                ids[game["id"]] = int(gid)
-        details = igdb.details(sorted(set(ids.values()))) if igdb and ids else {}
+        # IGDB and SteamGridDB are separate services with their own limits:
+        # both at once.
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            sgdb_art = pool.submit(self._sgdb_batch, batch, sgdb)
+            ids, details = self._igdb_batch(batch, igdb, igdb_ids)
+            art = sgdb_art.result()
         out: dict[str, dict] = {}
         for game in batch:
             old = game.get("meta") or {}
@@ -645,18 +676,54 @@ class Metadata:
             else:   # IGDB already done: keep it, add SteamGridDB
                 data = {k: v for k, v in (game.get("meta") or {}).items() if k not in ("sgdbArt", "sgdbId")}
                 data.setdefault("art", {})
-            if sgdb:
+            if game["id"] in art:
                 # SteamGridDB's art comes first for every game (see library.merged_art).
-                own = game["extra"].get("info") or {}
-                sid = sgdb.game_id(_lookup(game), _steam_app(game), own.get("sgdbId") or 0)
-                data["sgdbArt"] = {}
+                sid, data["sgdbArt"] = art[game["id"]]
                 if sid:
                     data["sgdbId"] = sid
-                    for kind in ART_KINDS:
-                        if found := sgdb.assets(sid, kind):
-                            data["sgdbArt"][kind] = found[0]["url"]
             out[game["id"]] = data
         return out
+
+    def _igdb_batch(self, batch: list[dict], igdb: Igdb | None,
+                    igdb_ids: dict[str, int]) -> tuple[dict[str, int], dict[int, dict]]:
+        """IGDB ids (searched ten at a time where not known) and their facts."""
+        ids: dict[str, int] = {}
+        search: list[dict] = []
+        for game in batch:
+            if not self._needs_igdb(game):
+                continue
+            own = game["extra"].get("info") or {}
+            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (game.get("meta") or {}).get("igdbId") or 0
+            if gid:
+                ids[game["id"]] = int(gid)
+            elif igdb:
+                search.append(game)
+        if search and igdb:
+            found = igdb.search_many([(g["title"], IGDB_PLATFORMS.get(g["platform"], ())) for g in search])
+            ids.update({g["id"]: gid for g, gid in zip(search, found) if gid})
+        details = igdb.details(sorted(set(ids.values()))) if igdb and ids else {}
+        return ids, details
+
+    def _sgdb_batch(self, batch: list[dict], sgdb: SteamGridDb | None) -> dict[str, tuple[int, dict]]:
+        """SteamGridDB's game id and art for each game still without it."""
+        if not sgdb:
+            return {}
+
+        def one(game: dict) -> tuple[int, dict]:
+            own = game["extra"].get("info") or {}
+            sid = sgdb.game_id(_lookup(game), _steam_app(game), own.get("sgdbId") or 0)
+            art = {}
+            if sid:
+                for kind in ART_KINDS:
+                    if found := sgdb.assets(sid, kind):
+                        art[kind] = found[0]["url"]
+            return sid, art
+        todo = [g for g in batch   # done already: kept as it is
+                if not (self._needs_igdb(g) and "sgdbArt" in (g.get("meta") or {}))]
+        # A few games at once: the waits for replies overlap, the rate stays
+        # the same (Http hands out start times).
+        with concurrent.futures.ThreadPoolExecutor(SGDB_THREADS) as pool:
+            return dict(zip((g["id"] for g in todo), pool.map(one, todo)))
 
 
 def _steam_app(game: dict) -> str:
