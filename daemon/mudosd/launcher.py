@@ -241,6 +241,12 @@ class Launcher:
         of a launch and surface human-readable status (shader compilation,
         Proton setup, redistributables, runtime downloads) on the start
         screen. Portal's first launch spent ~6 minutes fetching runtimes."""
+        if sign_in := _client_sign_in_stage(game_id, (self.current or {}).get("title", "")):
+            # A store's own client opened for its sign-in: its runtime's
+            # processes live as long as it does, so guessing from them read
+            # "Starting Steam Linux Runtime…" for the whole sign-in.
+            self.set_stage(*sign_in)
+            return
         deadline = time.monotonic() + 600
         uid = str(os.getuid())
         home = self.ctx.paths.home
@@ -680,6 +686,15 @@ def _stage_for(game: list[str], client: list[str], title: str, home: Path | None
     if any(argv0(c) == "umu-run" for c in game):
         return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
     return "", ""
+
+
+def _client_sign_in_stage(game_id: str, title: str) -> tuple[str, str] | None:
+    """The splash for a store client's sign-in ("system:steam-client"), or
+    None for a game."""
+    if not (game_id.startswith("system:") and game_id.endswith("-client")):
+        return None
+    store = title.removesuffix(" sign-in") or "the store"
+    return (f"Opening {store}…", f"Sign in on {store}'s window: the controller moves the pointer, A clicks")
 
 
 _INSTALLING = re.compile(r"^Installing (.+?)\s*(?:\.\.\.|…)\s*$")

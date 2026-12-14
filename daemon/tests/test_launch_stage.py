@@ -1,6 +1,6 @@
 import unittest
 
-from mudosd.launcher import _installing_stage, _stage_for
+from mudosd.launcher import _client_sign_in_stage, _installing_stage, _stage_for
 
 STEAM_CLIENT = [
     "/home/mudos/.local/share/steam/steamrt64/steam -srt-logger-opened -silent",
@@ -55,6 +55,19 @@ class LaunchStageTest(unittest.TestCase):
         self.assertEqual(_stage_for(["aurelia play 1 --steam"], client, "X", None, True)[0], "Compiling Vulkan shaders…")
         self.assertEqual(_stage_for(["retroarch"], client, "X", None, False), ("", ""))
 
+
+
+class ClientSignInStageTest(unittest.TestCase):
+    """Steam's own sign-in read "Starting Steam Linux Runtime…" throughout."""
+
+    def test_client_sign_in(self):
+        stage, detail = _client_sign_in_stage("system:steam-client", "Steam sign-in")
+        self.assertEqual(stage, "Opening Steam…")
+        self.assertIn("Sign in on Steam's window", detail)
+
+    def test_games_are_not(self):
+        self.assertIsNone(_client_sign_in_stage("steam:400", "Portal"))
+        self.assertIsNone(_client_sign_in_stage("system:settings", "Settings"))
 
 
 class InstallingStageTest(unittest.TestCase):

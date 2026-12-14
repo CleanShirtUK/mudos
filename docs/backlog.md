@@ -21,7 +21,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
 | B14 | Steam builds: **native by default is fixed** (Linux when there is one, unless Aurelia explicitly chose Windows: a per-game platform or a pinned Proton). Still to do: choose *Linux or Windows* on the install screen for games with both, the same way the install screen offers a recomp/port; and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress. Native games too: Portal's first launch fetched Steam Linux Runtime 1.0 (scout) then 2.0 (soldier) for minutes behind the cover; **Done for runtimes:** the splash now shows Aurelia's "Installing Steam Linux Runtime 2.0 (soldier)…" from the game's journal. Still to do: ProtonFixes' redistributable downloads (no progress). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
-| B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 
 ## Features and design changes
 
@@ -90,6 +89,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B11: Steam's own sign-in says "Opening Steam… Sign in on Steam's window", not "Starting Steam Linux Runtime…" (not tried live: it needs Steam signed out) | (this commit) |
 | P2: no "0 of 0" while a look-up starts (System › Lookups and the Metadata page say *Looking up…* until the count is known; the setup screen already did) | 4d7d5ea |
 | F5: a Downloads tile in Quick Settings ("40% · 4 downloads"); A lists every download with its stage, percentage and speed, live; at Home, *Open Downloads* goes to the full page (over a game, only the list: a game never shows full Home) | 8d29cbd |
 | B10: the shell quits cleanly on SIGTERM (0.2 s; SDL3 had taken the signal as a quit event the shell ignored) | 0b76261 |
