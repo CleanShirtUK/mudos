@@ -18,7 +18,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
-| B14 | Steam builds: **native by default is fixed** (Linux when there is one, unless Aurelia explicitly chose Windows: a per-game platform or a pinned Proton). Still to do: choose *Linux or Windows* on the install screen for games with both, the same way the install screen offers a recomp/port; and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress. Native games too: Portal's first launch fetched Steam Linux Runtime 1.0 (scout) then 2.0 (soldier) for minutes behind the cover; **Done for runtimes:** the splash now shows Aurelia's "Installing Steam Linux Runtime 2.0 (soldier)…" from the game's journal. Still to do: ProtonFixes' redistributable downloads (no progress). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
 
 ## Features and design changes
@@ -87,6 +86,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B14: Steam games with both builds ask *Install which version?* (Linux recommended, or Windows through Proton); the pick is kept per game; the game page says which version is installed. Sheet checked on the console (Alien: Isolation); the game-page line not yet seen on screen | 382487b |
 | B5: onboarding's frame generation step asks Steam whether Lossless Scaling is owned while the library is held (the database is empty then). Unit-tested; Steam's list checked on the console; not yet seen in a fresh onboarding | c0c780e |
 | P1 (most): Quit ends Wine services and runtime keepers once the game itself has closed, instead of waiting out the 6 s stop: Yooka-Laylee 2.1 s → 0.3 s, cloud save still synced | 6441359 |
 | F11 (most): Downloads page: X pauses/resumes (what arrived is kept, across restarts too), Menu › Order: Download next (the running one pauses and goes after it), Move to front / back. Downloads that can't resume say so and aren't interrupted. Checked on the console with the virtual pad | be16105 |
