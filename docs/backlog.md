@@ -35,7 +35,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | F16 | Notifications drawn by each theme: in-game toasts, home toasts, the full notices and achievement unlocks styled like that theme's guide menu and panels (see F4), not one shared style | Themes | User request, UAT 2026-12-14 |
 | F17 | First run of the console (beside the artwork fetch) installs what games share, so no game's first launch waits on it: the Steam Linux Runtimes (1.0 scout, 2.0 soldier, 3.0 sniper: Portal waited ~6 min on two of them, B13), the Proton / umu runtime in use, and the common redistributables cached once for every prefix (DirectX Jun2010 incl. XACT and d3dx9, VC++ 2015–2022, .NET where needed) so a game's ProtonFixes copy them locally instead of downloading at 41 KB/s. In the background with progress in Downloads, after the store lists; resumable; skipped for stores not signed in; new runtime versions refreshed by Updates | Setup / Launcher | User request, UAT 2026-12-14 |
 | F18 | **Emulator settings in the guide, saved per game.** A *Game settings* panel in the guide (themed, F4) with each emulator's key settings: internal resolution, renderer, frame skip / speed hacks, shader cache, CPU timing, aspect ratio, controller type, memory cards, and the like, chosen per emulator (Flycast, PCSX2, Dolphin, RPCS3, Cemu, Ryujinx/Eden, PPSSPP, Kyty, RetroArch cores; Proton options for Windows games). Changes apply live where the emulator allows (RetroArch core options do; others restart the game, said so first), and save as a **profile for that game**, falling back to a per-system default, then Mudos's. Reset to defaults; profiles kept with the game's saves (Home Saves) so they follow the player. Built on the per-core options file Mudos now writes (`CORE_OPTIONS` in `emulation.py`, f92ab01), extended to standalone emulators' config files. Most needed for the demanding systems (PS3, Switch, Wii U, PS2) | Emulation / Guide | User request, UAT 2026-12-14 |
-| F7 | RomM: an optional local address, tried before the public one | RomM | [Smaller findings…] |
 
 ## Polish and performance
 
@@ -80,6 +79,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F7: RomM sign-in takes an optional address at home, used whenever it answers (checked every 5 min in the background), the public one otherwise; adding it keeps the token | 51a24d5 |
 | F11 (small first): a RomM or port download of 512 MB or less starts beside a big one in its store instead of waiting (Mario Kart DS finished while a 12 GB download ran, on the console) | f99b27d |
 | O4: PSX multi-disc. A disc list with no discs on RomM (Valkyrie Profile) is marked unplayable with the reason (4a057ce); one naming discs the server lacks (Legend of Dragoon: 2 of 4) starts from those there, same save name (seen booting on the console) | 8b699a1 |
 | F15: a RetroAchievements unlock is shown the moment RetroArch awards it (its log, at info, followed while the game runs); 75 s looks stay as fallback and for Steam/Epic/GOG. Follower seen attaching and ending on the console; an actual award not yet earned live | 466f861 |
