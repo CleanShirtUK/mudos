@@ -35,9 +35,15 @@ kGuide and the axis handler):
   exits, a quit kills that step. To check: play, save, Quit, then look for an
   upload / compare the cloud. Fix would be to stop the game's own processes
   and let xodus-cli finish (as the Steam/Epic paths wait for save uploads).
-- **Quit leaves `winedevice.exe` behind:** the game scope's stop timed out and
-  systemd SIGKILLed it after ~6 s. Harmless, but quitting takes longer than it
-  should; `wineserver -k` on quit would end it promptly.
+- **Quit leaves helpers behind for ~6 s:** the game's main process exits on
+  SIGTERM (`exited with -15`), but helpers do not, so the scope's stop times out
+  and systemd SIGKILLs them: `winedevice.exe` (Game Pass) and the AppImage
+  runtime's `AppRun` (Super Mario 64 / Ghostship port, RomM). Not a hard kill
+  of the game (the launcher thaws before it stops), but every Quit takes ~6 s
+  longer and ends in "Failed with result 'timeout'". `wineserver -k` for Wine
+  games, and signalling the AppImage's child rather than AppRun, would end
+  them promptly. Also harmless noise after a Quit: the Guide closing asks to
+  thaw the stopping scope ("Failed to thaw … Unit has a pending job").
 - **Proton 11 prefix:** "Error while copying … amdxcffx64.dll: No such file"
   on prefix creation (AMD FidelityFX frame-generation DLL the runtime expects).
   Only matters for games using AMD's frame generation.
