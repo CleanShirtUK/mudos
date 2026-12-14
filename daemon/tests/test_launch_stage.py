@@ -89,5 +89,20 @@ class InstallingStageTest(unittest.TestCase):
         self.assertEqual(_installing_stage(["Launching Portal ...", "Platform: native Linux"]), ("", ""))
 
 
+
+
+class QuitHelpersTest(unittest.TestCase):
+    def test_wine_and_runtime_leftovers_are_helpers(self):
+        from mudosd.launcher import helpers_only
+        self.assertTrue(helpers_only(["pv-adverb", "winedevice.exe"]))
+        self.assertTrue(helpers_only([]))
+
+    def test_the_game_is_not(self):
+        from mudosd.launcher import helpers_only
+        self.assertFalse(helpers_only(["YookaLaylee64.e", "wineserver"]))
+        self.assertFalse(helpers_only(["Amnesia"]))
+        self.assertFalse(helpers_only(["python3"]))   # umu's launcher, or a game
+
+
 if __name__ == "__main__":
     unittest.main()

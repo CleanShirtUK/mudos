@@ -528,7 +528,22 @@ class Launcher:
         if self.current["frozen"]:
             for unit in units:
                 await _systemctl("thaw", unit, check=False)
+        # Ask everything to close, then wait for the game itself, not its
+        # helpers: once only Wine services and runtime keepers are left they
+        # end at once. A game that ignores the request (Amnesia's port only
+        # quits from its menu) is ended when the grace runs out, as before.
         for unit in units:
+            await _systemctl("kill", unit, check=False, args=("--signal=SIGTERM",))
+        deadline = time.monotonic() + QUIT_GRACE
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.2)
+            left = [n for unit in units for n in await _unit_processes(unit)]
+            if helpers_only(left):
+                break
+        else:
+            log.info("%s did not close when asked; ending it", self.current.get("gameId"))
+        for unit in units:
+            await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
             await _systemctl("stop", unit, check=False)
 
     async def _sync_saves_after(self, game_id: str) -> None:
@@ -755,9 +770,51 @@ def _unit_of(pid: int) -> str:
     return ""
 
 
-async def _systemctl(verb: str, unit: str, *, check: bool = True) -> bool:
+# What a quit may end at once when nothing else of the game is left: Wine's
+# own services and the runtime's process keepers. They linger after the game
+# (winedevice.exe and pv-adverb held a Yooka-Laylee quit for 2 s).
+QUIT_GRACE = 6.0
+QUIT_HELPERS = frozenset({
+    "wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe",
+    "explorer.exe", "rpcss.exe", "tabtip.exe", "xalia.exe", "lsass.exe", "conhost.exe",
+    "start.exe", "pv-adverb", "srt-bwrap", "reaper",
+})
+
+
+def helpers_only(names: list[str]) -> bool:
+    """True when what is left of a quitting game is only helpers (or nothing)."""
+    return all(n in QUIT_HELPERS for n in names)
+
+
+async def _unit_processes(unit: str) -> list[str]:
+    """Names of the processes in a unit's cgroup, sub-groups included."""
     proc = await asyncio.create_subprocess_exec(
-        "systemctl", "--user", verb, unit,
+        "systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    group = out.decode().strip()
+    if not group:
+        return []
+
+    def read() -> list[str]:
+        names = []
+        for root, _, _ in os.walk("/sys/fs/cgroup" + group):
+            try:
+                pids = Path(root, "cgroup.procs").read_text().split()
+            except OSError:
+                continue
+            for pid in pids:
+                try:
+                    names.append(Path("/proc", pid, "comm").read_text().strip())
+                except OSError:
+                    pass
+        return names
+    return await asyncio.to_thread(read)
+
+
+async def _systemctl(verb: str, unit: str, *, check: bool = True, args: tuple = ()) -> bool:
+    proc = await asyncio.create_subprocess_exec(
+        "systemctl", "--user", verb, *args, unit,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     _, err = await proc.communicate()
     if proc.returncode != 0:
