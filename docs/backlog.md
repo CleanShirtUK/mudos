@@ -18,7 +18,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B7 | Live installer: restarting after install waits 90 s on a stop job | Installer | [Live installer: restart after installing…] |
 | B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
-| B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
 | B14 | Steam builds: **native by default is fixed** (Linux when there is one, unless Aurelia explicitly chose Windows: a per-game platform or a pinned Proton). Still to do: choose *Linux or Windows* on the install screen for games with both, the same way the install screen offers a recomp/port; and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress. Native games too: Portal's first launch fetched Steam Linux Runtime 1.0 (scout) then 2.0 (soldier) for minutes behind the cover; Aurelia prints "Installing Steam Linux Runtime…" lines that could feed the launch stage. Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
@@ -93,6 +92,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B10: the shell quits cleanly on SIGTERM (0.2 s; SDL3 had taken the signal as a quit event the shell ignored) | (this commit) |
 | B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | 058960a |
 | B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | b0298be |
 | First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |

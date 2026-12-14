@@ -126,6 +126,9 @@ signals:
 public slots:
     void run() {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        // SDL catches SIGINT/SIGTERM and turns them into SDL_EVENT_QUIT; the
+        // shell now quits on that (handle()), so a session restart or a
+        // shutdown ends it cleanly instead of SIGTERM being swallowed.
         if (!SDL_Init(SDL_INIT_GAMEPAD)) {
             qCCritical(lcPad) << "SDL_Init failed:" << SDL_GetError();
             emit ready();
@@ -169,6 +172,12 @@ private:
 
     void handle(const SDL_Event &e) {
         switch (e.type) {
+        case SDL_EVENT_QUIT:
+            // SIGTERM or SIGINT (SDL's handlers took them): quit cleanly, as
+            // the default action would have, from the application's thread.
+            qCInfo(lcPad) << "asked to stop (SIGTERM/SIGINT); quitting";
+            QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
+            break;
         case SDL_EVENT_GAMEPAD_ADDED:
             if (auto *pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.insert(e.gdevice.which, pad);
