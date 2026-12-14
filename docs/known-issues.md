@@ -3,6 +3,41 @@
 Found in UAT and not fixed yet, newest first: the details. The prioritised
 list to work from is [backlog.md](backlog.md).
 
+## A game's first-run setup looks hung: Proton fixes download redistributables out of sight (2026-12-14, BC-250)
+
+Super Meat Boy (Steam, run through Proton: Aurelia picks the Windows build,
+"Platform: (auto: windows)", though a Linux build exists) sat on *Applying
+compatibility fixes… Preparing Proton configuration* for minutes. Behind the
+launch cover, GE-Proton's ProtonFixes ran `winetricks --unattended xact`,
+which downloads Microsoft's `directx_Jun2010_redist.exe` (~95 MB) with `curl`:
+**41 KB/s** from download.microsoft.com (other downloads were running, but
+Steam had managed 8 MB/s), so ~35 min, with a `zenity --progress --pulsate`
+window the cover hides. To the player it is hung, with no way to tell.
+
+Cached after once (`~/.cache/winetricks/<verb>/`), so it is a once-per-console
+cost per redistributable, but the first game needing each one pays it.
+
+Fix:
+1. **Say what is happening, with progress:** the launcher already knows the
+   game's scope. Watch it for `winetricks <verb>` and its `curl`/`cabextract`
+   children; show "Installing DirectX components (xact) for this game…" and,
+   while `curl` downloads into `~/.cache/winetricks/<verb>/`, the file's size
+   against the expected size (Content-Length, or winetricks' own size
+   table): a real progress bar and speed, as Downloads shows.
+2. **Fetch the common ones ahead of time:** the big, common redistributables
+   (`directx_Jun2010_redist.exe` for xact/d3dx9/xinput, `vcrun2022`,
+   `d3dcompiler_47`) downloaded once into `~/.cache/winetricks` in the
+   background (first setup's library build, or the first idle time with a
+   network), or shipped in the image. Then the first game only unpacks them.
+3. **Priority:** while a game is starting, Mudos's own background downloads
+   (RomM, store installs) could pause or slow down, so the launch has the line.
+
+Separately: **Aurelia's automatic platform choice** picked Windows for a game
+with a Linux build (likely its compatibility mapping, as SteamOS forces Proton
+for some old native ports; not confirmed). Fine, but it means "native Linux
+game" tests need a title Aurelia installs natively, and the game page could
+say which build is installed ("Windows version, through Proton").
+
 ## Home Saves from the seed is only half set up, and nothing says so (2026-12-14, BC-250)
 
 After a seeded install, Home Saves (System › Accounts & Cloud) is **off**:
