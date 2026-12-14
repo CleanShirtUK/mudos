@@ -862,6 +862,35 @@ class PortsProvider(Provider):
             })
         return out
 
+    # ---- updates -------------------------------------------------------------
+    async def updates(self) -> list[str]:
+        """Installed ports whose project has a newer release than the one
+        installed (an update keeps saves and settings: see install)."""
+        out, newer = [], {}
+        for game in self.ctx.db.games(self.id):
+            if not game["installed"]:
+                continue
+            slug = game["key"].partition("~")[0]
+            entry = self._chosen().get(slug)
+            if not entry:
+                continue
+            if slug not in newer:
+                state = _read_state(self._folder(entry)) or {}
+                try:
+                    release = await asyncio.to_thread(self._release, entry)
+                except Exception as err:  # noqa: BLE001 - offline, rate-limited: next time
+                    log.info("port %s: update check failed: %s", slug, err)
+                    newer[slug] = False
+                    continue
+                newer[slug] = bool(state.get("version") and release.get("version")
+                                   and state["version"] != release["version"])
+            if newer[slug]:
+                out.append(game["key"])
+        return out
+
+    async def update(self, game: dict, job) -> None:
+        await self.install(game, job)
+
     async def install(self, game: dict, job) -> None:
         slug, _, part = game["key"].partition("~")
         entry = self._chosen().get(slug)

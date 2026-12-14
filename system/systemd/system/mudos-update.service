@@ -1,0 +1,16 @@
+[Unit]
+Description=Mudos system update (System › Updates)
+Documentation=file:///usr/lib/mudos/mudos-update
+# The console user starts it (polkit, 50-mudos.rules); what it installs is
+# worked out here, from the channel root keeps in /etc/mudos/update.conf.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/mudos-update apply
+# Never cut short: a half-done pacman run is worse than a slow one.
+TimeoutStartSec=infinity
+KillMode=process
+Nice=5
+IOSchedulingClass=idle

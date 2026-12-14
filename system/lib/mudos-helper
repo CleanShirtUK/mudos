@@ -12,6 +12,7 @@
 #                 it boots the new kernel once; if it never finishes, the start
 #                 after uses the standard kernel and the console shows recovery
 #   trial-ok      the trial start finished: back to the normal default
+#   update-channel:<main|dev>  the release channel System › Updates follows
 #   remote-on     SSH on, keys only, home network (System › Remote access)
 #   remote-off    SSH off
 set -euo pipefail
@@ -282,6 +283,12 @@ storage_eject:*|storage-eject:*)
     for m in $(lsblk -nr -o MOUNTPOINT "$devpath" | grep -v '^$'); do
         umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
     done
+    ;;
+# ---- Updates (System › Updates): the release channel --------------------------
+update-channel:main|update-channel:dev)
+    install -d -m755 /etc/mudos
+    printf '# System › Updates: main = full releases, dev = pre-releases too\nCHANNEL=%s\n' "${action#update-channel:}" > /etc/mudos/update.conf
+    chmod 644 /etc/mudos/update.conf
     ;;
 # ---- Remote access (System › Remote access): SSH with keys only ---------------
 # Keys live in the console user's own ~/.ssh/authorized_keys (mudosd writes

@@ -145,6 +145,9 @@ async def main_async(args: argparse.Namespace) -> None:
         from .remote import RemoteAccess
         ctx.remote = RemoteAccess(ctx)
         ctx.rpc.register_object("remote", ctx.remote)
+        from .updates import Updates
+        ctx.updates = Updates(ctx)
+        ctx.rpc.register_object("updates", ctx.updates)
         streaming = ctx.streaming = Streaming(ctx)
         ctx.rpc.register_object("streaming", streaming)
     ctx.rpc.register("jobs.list", ctx.jobs.active)
@@ -161,6 +164,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.library.refresh()
     if mode == "console":
         ctx.social.start()
+        ctx.updates.start()
         steam = ctx.library.providers.get("steam")
         if steam is not None and hasattr(steam, "warm_client"):
             asyncio.get_running_loop().create_task(steam.warm_client())
@@ -186,6 +190,8 @@ async def main_async(args: argparse.Namespace) -> None:
         await companion.close()
     if streaming:
         await streaming.close()
+    if mode == "console":
+        await ctx.updates.close()
     await ctx.rpc.close()
 
 

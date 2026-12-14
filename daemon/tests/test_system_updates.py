@@ -1,0 +1,234 @@
+"""System › Updates: the root updater's choices, and the daemon's one flow."""
+
+import asyncio
+import importlib.machinery
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "daemon"))
+
+from mudosd import updates  # noqa: E402
+from mudosd.providers.epic import epic_build  # noqa: E402
+from mudosd.providers.gog import installed_build  # noqa: E402
+from mudosd.rpc import RpcError  # noqa: E402
+
+
+def load_tool():
+    loader = importlib.machinery.SourceFileLoader("mudos_update", str(ROOT / "system/lib/mudos-update"))
+    spec = importlib.util.spec_from_loader("mudos_update", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+tool = load_tool()
+A, B = "a" * 40, "b" * 40
+
+
+def releases(*items):
+    base = dict(draft=False, prerelease=False, target_commitish="main", name="", html_url="", body="", published_at="")
+    return [{**base, **i} for i in items]
+
+
+class Choosing(unittest.TestCase):
+    def fake_get(self, rels, sha=B, status="ahead"):
+        def get(url, timeout=20):
+            if url.endswith("/releases?per_page=25"):
+                return rels
+            if "/commits/" in url:
+                return {"sha": sha}
+            if "/compare/" in url:
+                return {"status": status}
+            raise AssertionError(url)
+        return get
+
+    def test_channels(self):
+        rels = releases({"tag_name": "v2-dev.1", "prerelease": True}, {"tag_name": "v1"})
+        with mock.patch.object(tool, "_get", self.fake_get(rels)):
+            self.assertEqual(tool.offered("main", {"commit": A})["tag"], "v1")
+            self.assertEqual(tool.offered("dev", {"commit": A})["tag"], "v2-dev.1")
+
+    def test_main_never_takes_dev_targets(self):
+        rels = releases({"tag_name": "v3", "target_commitish": "dev"}, {"tag_name": "v2-dev.1"})
+        with mock.patch.object(tool, "_get", self.fake_get(rels)):
+            self.assertIsNone(tool.offered("main", {"commit": A}))
+
+    def test_same_or_older_is_not_offered(self):
+        rels = releases({"tag_name": "v1"})
+        with mock.patch.object(tool, "_get", self.fake_get(rels, sha=A)):
+            self.assertIsNone(tool.offered("main", {"commit": A}))
+        with mock.patch.object(tool, "_get", self.fake_get(rels, status="behind")):
+            self.assertIsNone(tool.offered("main", {"commit": A}))     # dev ahead of main: no downgrade
+        with mock.patch.object(tool, "_get", self.fake_get(rels, status="diverged")):
+            self.assertEqual(tool.offered("main", {"commit": A})["commit"], B)
+
+    def test_unknown_install_takes_newest(self):
+        with mock.patch.object(tool, "_get", self.fake_get(releases({"tag_name": "v1"}))):
+            self.assertEqual(tool.offered("main", {})["tag"], "v1")
+
+    def test_restart(self):
+        self.assertEqual(tool.restart_for(["linux-cachyos-bc250", "python"], False), "reboot")
+        self.assertEqual(tool.restart_for(["mesa"], False), "reboot")
+        self.assertEqual(tool.restart_for(["python"], True), "session")
+        self.assertEqual(tool.restart_for(["python"], False), "")
+
+    def test_channel_file(self):
+        d = Path(tempfile.mkdtemp())
+        with mock.patch.object(tool, "CONF", d / "update.conf"):
+            self.assertEqual(tool.channel(), "main")
+            (d / "update.conf").write_text("# x\nCHANNEL=dev\n")
+            self.assertEqual(tool.channel(), "dev")
+            (d / "update.conf").write_text("CHANNEL=$(rm -rf /)\n")
+            self.assertEqual(tool.channel(), "main")
+
+
+class Swap(unittest.TestCase):
+    """update_mudos: the release's source replaces /opt/mudos, keeping what a
+    release does not carry; a failed install.sh puts the old source back."""
+
+    def setUp(self):
+        import io
+        import tarfile
+        self.d = Path(tempfile.mkdtemp())
+        self.src = self.d / "opt-mudos"
+        (self.src / "third_party/discord-social-sdk").mkdir(parents=True)
+        (self.src / "shell/build").mkdir(parents=True)
+        (self.src / "shell/build/mudos-shell").write_text("old build")
+        (self.src / "install.sh").write_text("old")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for name, data in (("mudos-b/install.sh", b"new"), ("mudos-b/shell/qml/Main.qml", b"x")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        self.archive = buf.getvalue()
+        self.status = tool.Status.__new__(tool.Status)
+        self.status.data = {"log": []}
+        self.status._write = lambda: None
+        self.rel = {"tag": "v2", "commit": B}
+
+    def update(self, install_ok=True):
+        import io
+
+        def urlopen(req, timeout=0):
+            return io.BytesIO(self.archive)
+
+        def run(status, argv, **kw):
+            if not install_ok:
+                raise RuntimeError("install.sh failed")
+        cache = self.d / "cache"
+        with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(tool, "run", run), mock.patch.object(tool, "Path", lambda p: cache if p == "/var/cache/mudos" else Path(p)), \
+             mock.patch.object(tool, "CONF", self.d / "none"):
+            tool.update_mudos(self.status, self.rel)
+
+    def test_swap_keeps_sdk_and_build(self):
+        self.update()
+        self.assertEqual((self.src / "install.sh").read_text(), "new")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+        self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], B)
+
+    def test_failed_install_restores(self):
+        with self.assertRaises(RuntimeError):
+            self.update(install_ok=False)
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertTrue((self.src / "shell/build/mudos-shell").is_file())
+
+
+class Builds(unittest.TestCase):
+    def test_epic_build(self):
+        game = {"asset_infos": {"Windows": {"build_version": "1.2"}}}
+        self.assertEqual(epic_build(game, "Windows"), "1.2")
+        self.assertEqual(epic_build(game, "windows"), "1.2")
+        self.assertEqual(epic_build(None, "Windows"), "")
+
+    def test_gog_build(self):
+        d = Path(tempfile.mkdtemp())
+        self.assertEqual(installed_build(d, "1"), "")
+        (d / "game").mkdir()
+        (d / "game" / "goggame-1.info").write_text(json.dumps({"buildId": "555"}))
+        self.assertEqual(installed_build(d, "1"), "555")
+
+
+class FakeProvider:
+    def __init__(self, pid, keys):
+        self.id, self._keys, self.updated = pid, keys, []
+
+    async def updates(self):
+        if isinstance(self._keys, Exception):
+            raise self._keys
+        return self._keys
+
+
+class Flow(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        home = Path(tempfile.mkdtemp())
+        games = {"steam:1": {"id": "steam:1", "title": "One", "installed": True},
+                 "steam:2": {"id": "steam:2", "title": "Two", "installed": False},
+                 "epic:x": {"id": "epic:x", "title": "Ex", "installed": True}}
+        self.queued, self.notes, self.settings = [], [], {}
+        db = SimpleNamespace(games=lambda pid=None: [g for g in games.values() if not pid or g["id"].startswith(pid + ":")],
+                             game=lambda gid: games.get(gid),
+                             setting=lambda k, d=None: self.settings.get(k, d),
+                             set_setting=lambda k, v: self.settings.__setitem__(k, v))
+        providers = {"steam": FakeProvider("steam", ["1", "2"]), "epic": FakeProvider("epic", RuntimeError("down"))}
+        library = SimpleNamespace(providers=providers, rpc_update=lambda gid: self.queued.append(gid),
+                                  refresh=lambda *_: None)
+        self.ctx = SimpleNamespace(db=db, library=library, launcher=SimpleNamespace(current=None),
+                                   paths=SimpleNamespace(libexec=home), jobs=SimpleNamespace(submit=mock.Mock()),
+                                   rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m)))
+        self.status = home / "update.json"
+        self.u = updates.Updates(self.ctx, status_file=self.status)
+
+    async def check(self):
+        with mock.patch.object(updates.Updates, "_check_apps", mock.AsyncMock(return_value=0)), \
+             mock.patch.object(updates.Updates, "_check_system",
+                               mock.AsyncMock(return_value={"channel": "dev", "release": {"tag": "v2"},
+                                                            "packages": [{"name": "mesa"}], "restart": "reboot",
+                                                            "installed": {"commit": A}})):
+            return await self.u.check()
+
+    async def test_games_update_by_themselves_one_store_down(self):
+        status = await self.check()
+        self.assertEqual(self.queued, ["steam:1"])        # installed only; Epic's failure kept out
+        self.assertTrue(status["systemAvailable"])
+        self.assertEqual(status["packages"], 1)
+        self.assertIn("updates.changed", self.notes)
+
+    async def test_not_while_playing(self):
+        self.ctx.launcher.current = {"gameId": "steam:9"}
+        status = await self.check()
+        self.assertEqual(self.queued, [])
+        self.assertTrue(status["gamesWaiting"])
+        self.ctx.launcher.current = None
+        self.u.install_games()
+        self.assertEqual(self.queued, ["steam:1"])
+
+    async def test_system_waits_for_the_player_and_not_in_game(self):
+        self.ctx.launcher.current = {"gameId": "steam:9"}
+        with self.assertRaises(RpcError):
+            await self.u.rpc_install_system()
+
+    async def test_restart_prompt_until_restarted(self):
+        self.status.write_text(json.dumps({"state": "done", "restart": "session", "finished": 100.0}))
+        self.assertEqual(self.u.rpc_status()["restart"], "session")
+        with mock.patch.object(updates.procutil, "run", mock.AsyncMock(return_value="")):
+            await self.u.rpc_restart("session")
+        self.assertEqual(self.u.rpc_status()["restart"], "")
+
+    async def test_bad_channel(self):
+        with self.assertRaises(RpcError):
+            await self.u.rpc_set_channel("nightly")
+
+
+if __name__ == "__main__":
+    unittest.main()

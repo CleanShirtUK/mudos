@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""mudos-update: the console's system update (System › Updates).
+
+  mudos-update check     what an update would bring, as JSON (any user)
+  mudos-update apply     do it (root; mudos-update.service)
+
+One update brings everything that is not a game:
+  * Mudos itself, from the channel in /etc/mudos/update.conf (CHANNEL=main for
+    full releases, the default; dev for pre-releases too). The release's source
+    replaces /opt/mudos and its install.sh runs, which also brings the pinned
+    store tools (Aurelia, legendary, gogdl, Comet, Ludusavi, Xodus) of that
+    release, each checked against its SHA-256.
+  * Every system package (pacman -Syu): kernel, drivers, emulators, the Steam
+    client's package, ... A kernel update arms the boot trial (pacman hook).
+  * System-wide Flatpaks (the player's own are the daemon's, as games).
+
+Before anything changes, a btrfs snapshot (Snapper), which the recovery menu
+can start. Progress goes to /run/mudos/update.json, readable by the console
+user; mudosd follows it. Nothing here takes input from the console user
+beyond the channel file root owns: what to install is worked out again here.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+REPO = os.environ.get("MUDOS_UPDATE_REPO", "CleanShirtUK/mudos")
+API = f"https://api.github.com/repos/{REPO}"
+SRC = Path(os.environ.get("MUDOS_UPDATE_SRC", "/opt/mudos"))
+CONF = Path(os.environ.get("MUDOS_UPDATE_CONF", "/etc/mudos/update.conf"))
+STATUS = Path(os.environ.get("MUDOS_UPDATE_STATUS", "/run/mudos/update.json"))
+RELEASE_FILE = ".mudos-release"
+# Kept from the old source tree: what a release does not carry (Discord's SDK
+# the ISO bundles) and the shell's build folder (a rebuild only of what changed).
+KEEP = ("third_party", "shell/build")
+# Packages whose new version only takes effect after a restart of the console.
+REBOOT = re.compile(r"^(linux.*|.*-firmware|amd-ucode|intel-ucode|systemd|glibc|mesa|lib32-mesa|vulkan-.*"
+                    r"|nvidia.*|gamescope|bc250-.*|cyan-skillfish.*)$")
+USER_AGENT = "mudos-update"
+
+
+# ---- what is installed, and what is offered ------------------------------------------
+def channel() -> str:
+    try:
+        for line in CONF.read_text().splitlines():
+            if line.strip().startswith("CHANNEL="):
+                value = line.split("=", 1)[1].strip().strip('"')
+                return value if value in ("main", "dev") else "main"
+    except OSError:
+        pass
+    return "main"
+
+
+def installed() -> dict:
+    try:
+        data = json.loads((SRC / RELEASE_FILE).read_text())
+        if isinstance(data, dict) and re.fullmatch(r"[0-9a-f]{40}", str(data.get("commit", ""))):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _get(url: str, timeout: float = 20) -> object:
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.load(resp)
+
+
+def matches(rel: dict, chan: str) -> bool:
+    """Same rule as the USB Creator: main takes full releases only; dev takes
+    pre-releases and full ones, whichever is newest."""
+    if rel.get("draft"):
+        return False
+    if chan == "dev":
+        return True
+    tag = str(rel.get("tag_name") or "").lower()
+    return not rel.get("prerelease") and str(rel.get("target_commitish") or "").lower() != "dev" and "-dev" not in tag
+
+
+def offered(chan: str, have: dict) -> dict | None:
+    """The newest release on the channel, if it is newer than what is installed:
+    {tag, commit, name, url, published, notes}."""
+    releases = _get(f"{API}/releases?per_page=25")
+    rel = next((r for r in releases if isinstance(r, dict) and matches(r, chan)), None) if isinstance(releases, list) else None
+    if not rel:
+        return None
+    tag = str(rel["tag_name"])
+    commit = str(_get(f"{API}/commits/{urllib.request.quote(tag, safe='')}")["sha"])
+    if have.get("commit") == commit:
+        return None
+    if have.get("commit"):
+        # Never go back: a console on dev that is ahead of main's newest
+        # release keeps what it has until main catches up.
+        status = _get(f"{API}/compare/{have['commit']}...{commit}").get("status")
+        if status not in ("ahead", "diverged"):
+            return None
+    return {"tag": tag, "commit": commit, "name": str(rel.get("name") or tag), "url": str(rel.get("html_url") or ""),
+            "published": str(rel.get("published_at") or ""), "notes": str(rel.get("body") or "")[:4000],
+            "prerelease": bool(rel.get("prerelease"))}
+
+
+def pending_packages() -> list[dict]:
+    """[{name, old, new}] from checkupdates (pacman-contrib: a copy of the
+    database, so no root and no partial upgrade)."""
+    if not shutil.which("checkupdates"):
+        return []
+    proc = subprocess.run(["checkupdates", "--nocolor"], capture_output=True, text=True, timeout=300)
+    out = []
+    for line in proc.stdout.splitlines():   # "name old -> new"
+        parts = line.split()
+        if len(parts) >= 4 and parts[2] == "->":
+            out.append({"name": parts[0], "old": parts[1], "new": parts[3]})
+    return out
+
+
+def restart_for(packages: list[str], mudos: bool) -> str:
+    if any(REBOOT.match(p) for p in packages):
+        return "reboot"
+    return "session" if mudos else ""
+
+
+def check() -> dict:
+    have = installed()
+    chan = channel()
+    result = {"channel": chan, "installed": {k: have.get(k, "") for k in ("tag", "commit")},
+              "release": None, "packages": [], "restart": "", "error": "", "checked": time.time()}
+    try:
+        result["release"] = offered(chan, have)
+    except Exception as err:            # offline, rate-limited: packages may still be known
+        result["error"] = f"Could not reach GitHub: {err}"
+    try:
+        result["packages"] = pending_packages()
+    except Exception as err:
+        result["error"] = result["error"] or f"Could not check packages: {err}"
+    result["restart"] = restart_for([p["name"] for p in result["packages"]], bool(result["release"]))
+    return result
+
+
+# ---- applying ----------------------------------------------------------------------------
+class Status:
+    def __init__(self) -> None:
+        self.data = {"state": "running", "stage": "Starting", "progress": -1, "log": [], "error": "",
+                     "restart": "", "started": time.time(), "finished": 0, "release": None, "packages": 0}
+
+    def set(self, **fields) -> None:
+        self.data.update(fields)
+        self._write()
+
+    def line(self, text: str) -> None:
+        text = text.rstrip()
+        if text:
+            self.data["log"] = (self.data["log"] + [text[-300:]])[-40:]
+            self._write()
+
+    def _write(self) -> None:
+        STATUS.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(STATUS.parent, 0o755)
+        tmp = STATUS.with_name(".update.json")
+        tmp.write_text(json.dumps(self.data))
+        os.chmod(tmp, 0o644)
+        tmp.replace(STATUS)
+
+
+def run(status: Status, argv: list[str], **kw) -> None:
+    status.line("$ " + " ".join(argv))
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace", bufsize=1, **kw)
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        status.line(line)
+        print(line, end="", flush=True)        # the journal keeps all of it
+    if proc.wait() != 0:
+        raise RuntimeError(f"{argv[0]} failed (exit {proc.returncode})")
+
+
+def snapshot(status: Status) -> None:
+    if not shutil.which("snapper") or subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "/"], capture_output=True,
+                                                     text=True).stdout.strip() != "btrfs":
+        status.line("No snapshot: the system is not on btrfs with Snapper.")
+        return
+    if not Path("/etc/snapper/configs/root").is_file():
+        run(status, ["snapper", "--no-dbus", "-c", "root", "create-config", "/"])
+    run(status, ["snapper", "--no-dbus", "-c", "root", "create", "--cleanup-algorithm", "number",
+                 "--description", "Before Mudos update"])
+
+
+def installed_versions() -> dict[str, str]:
+    out = subprocess.run(["pacman", "-Q"], capture_output=True, text=True).stdout
+    return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
+
+
+def update_mudos(status: Status, rel: dict) -> None:
+    status.set(stage=f"Downloading Mudos {rel['tag']}", progress=-1)
+    cache = Path("/var/cache/mudos")
+    cache.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="update-", dir=cache))
+    try:
+        archive = work / "src.tar.gz"
+        req = urllib.request.Request(f"https://github.com/{REPO}/archive/{rel['commit']}.tar.gz",
+                                     headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=120) as resp, archive.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+        with tarfile.open(archive) as tar:
+            tar.extractall(work / "x", filter="data")
+        tops = [p for p in (work / "x").iterdir() if p.is_dir()]
+        if len(tops) != 1 or not (tops[0] / "install.sh").is_file():
+            raise RuntimeError("the release's source has no install.sh")
+        new = tops[0]
+        for keep in KEEP:
+            if (SRC / keep).exists():
+                (new / keep).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(SRC / keep), str(new / keep))
+        (new / RELEASE_FILE).write_text(json.dumps({"tag": rel["tag"], "commit": rel["commit"],
+                                                    "channel": channel(), "installed": time.time()}))
+        prev = SRC.with_name(SRC.name + ".prev")
+        shutil.rmtree(prev, ignore_errors=True)
+        if SRC.exists():
+            SRC.rename(prev)
+        shutil.move(str(new), str(SRC))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    status.set(stage=f"Installing Mudos {rel['tag']}")
+    profile = "pc"
+    try:
+        profile = Path("/etc/mudos/profile").read_text().split("=", 1)[1].strip() or "pc"
+    except (OSError, IndexError):
+        pass
+    try:
+        run(status, ["bash", str(SRC / "install.sh"), "--profile", profile])
+    except Exception:
+        # Put the source that matches the installed console back: the next
+        # check offers the release again. (The snapshot holds the rest.)
+        prev = SRC.with_name(SRC.name + ".prev")
+        if prev.is_dir():
+            failed = SRC.with_name(SRC.name + ".failed")
+            shutil.rmtree(failed, ignore_errors=True)
+            SRC.rename(failed)
+            prev.rename(SRC)
+            for keep in KEEP:
+                if (failed / keep).exists() and not (SRC / keep).exists():
+                    shutil.move(str(failed / keep), str(SRC / keep))
+        raise
+
+
+def apply() -> int:
+    if os.geteuid() != 0:
+        print("mudos-update apply must run as root", file=sys.stderr)
+        return 1
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(STATUS.parent / "update.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("an update is already running", file=sys.stderr)
+        return 1
+    status = Status()
+    status.set(stage="Checking what is new")
+    try:
+        rel = offered(channel(), installed())
+    except Exception as err:
+        rel = None
+        status.line(f"Mudos release not checked: {err}")
+    before = installed_versions()
+    try:
+        status.set(stage="Taking a snapshot to go back to", progress=0.05, release=rel)
+        snapshot(status)
+        status.set(stage="Updating system packages", progress=0.15)
+        run(status, ["pacman", "-Syu", "--noconfirm"])
+        if rel:
+            status.set(progress=0.6)
+            update_mudos(status, rel)
+        if shutil.which("flatpak"):
+            status.set(stage="Updating system apps", progress=0.9)
+            run(status, ["flatpak", "update", "--system", "-y", "--noninteractive"])
+    except Exception as err:
+        after = installed_versions()
+        changed = [n for n, v in after.items() if before.get(n) != v]
+        status.set(state="failed", error=str(err), finished=time.time(), packages=len(changed),
+                   restart=restart_for(changed, False))
+        print(f"update failed: {err}", file=sys.stderr)
+        return 1
+    after = installed_versions()
+    changed = [n for n, v in after.items() if before.get(n) != v]
+    status.set(state="done", stage="Up to date", progress=1.0, finished=time.time(), packages=len(changed),
+               restart=restart_for(changed, bool(rel)))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else ""
+    if cmd == "check":
+        print(json.dumps(check()))
+        return 0
+    if cmd == "apply":
+        return apply()
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

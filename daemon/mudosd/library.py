@@ -580,6 +580,27 @@ class Library:
             job.update(total=game.get("download_size") or game.get("install_size") or 0, force=True)
         return job.public()
 
+    def rpc_update(self, game_id: str) -> dict:
+        """Bring an installed game up to date (System › Updates does this by
+        itself when no game is running). Saves are left as they are."""
+        game = self.game(game_id)
+        if not game["installed"]:
+            raise RpcError(f"{game['title']} is not installed", code=409)
+        provider = self.provider(game["provider"])
+
+        async def work(job):
+            # Never under a running game, nor before its saves are uploaded.
+            if getattr(self.ctx.launcher, "current", None) and self.ctx.launcher.current.get("gameId") == game_id:
+                raise RpcError(f"{game['title']} is running: it updates after you quit")
+            if hasattr(self.ctx, "saves"):
+                await self.ctx.saves.wait_pending(game_id)
+            await provider.update(game, job)
+            self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
+            self.touch(game_id)
+            self.refresh(provider.id)
+
+        return self.ctx.jobs.submit(game_id, game["title"], "update", work).public()
+
     def rpc_uninstall(self, game_id: str) -> dict:
         game = self.game(game_id)
         if not game["installed"] and VIA.get(game_id):

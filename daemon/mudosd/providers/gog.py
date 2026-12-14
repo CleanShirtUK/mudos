@@ -297,6 +297,43 @@ class GogProvider(Provider):
         if path:
             (Path(path) / ".mudos.json").write_text(json.dumps({"id": gid, "platform": platform}))
 
+    # ---- updates -------------------------------------------------------------
+    async def updates(self) -> list[str]:
+        """Installed games whose build differs from GOG's newest for that
+        platform (the build id in goggame-<id>.info against `gogdl info`)."""
+        if not self.has_credentials():
+            return []
+        out = []
+        for gid, inst in self._installed().items():
+            have = installed_build(Path(inst["path"]), gid)
+            if not have:
+                continue
+            try:
+                info = json.loads(await procutil.run(self._cli("info", gid, "--platform", inst["platform"]),
+                                                     timeout=120))
+            except (procutil.CommandError, ValueError) as err:
+                log.info("gog %s: update check failed: %s", gid, err)
+                continue
+            latest = str((info or {}).get("buildId") or "") if isinstance(info, dict) else ""
+            if latest and latest != have:
+                out.append(gid)
+        return out
+
+    async def update(self, game: dict, job: "Job") -> None:
+        gid = game["extra"]["gogId"]
+        inst = self._installed().get(gid)
+        if not inst:
+            raise ProviderError(f"{game['title']} is not installed")
+        job.update(stage="Preparing", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if fields := windows.parse_progress(line):
+                job.update(**fields)
+
+        # As Heroic does: update and repair take the game's own folder.
+        await procutil.stream(self._cli("update", gid, "--platform", inst["platform"], "--path", inst["path"],
+                                        "--skip-dlcs", "--lang", "en-US"), on_line)
+
     async def uninstall(self, game: dict) -> None:
         gid = game["extra"]["gogId"]
         inst = self._installed().get(gid)
@@ -351,3 +388,13 @@ def skip_launcher(path: Path, gid: str) -> int | None:
                 and (task.get("path") or "").lower().endswith(".exe") and not is_launcher(task)):
             return index
     return None
+
+
+def installed_build(folder: Path, gid: str) -> str:
+    """The build id GOG wrote beside an installed game, or ""."""
+    for info in (folder / f"goggame-{gid}.info", folder / "game" / f"goggame-{gid}.info"):
+        try:
+            return str(json.loads(info.read_text(encoding="utf-8", errors="replace")).get("buildId") or "")
+        except (OSError, ValueError, AttributeError):
+            continue
+    return ""

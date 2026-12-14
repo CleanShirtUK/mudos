@@ -393,10 +393,28 @@ class SteamProvider(Provider):
             raise ProviderError(_aurelia_error(err.output) or f"Could not move {game['title']}") from err
         return target_library / "steamapps" / "common"
 
-    async def _install(self, app_id: str, job: "Job", *options: str) -> None:
+    # ---- updates -------------------------------------------------------------
+    async def updates(self) -> list[str]:
+        if not self.has_credentials() or self.rejected():
+            return []
+        listing = await self._json("list", "--installed", "--check-updates", timeout=900)
+        items = listing.get("games", listing) if isinstance(listing, dict) else listing
+        keys = []
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict) and item.get("update_available"):
+                app = item.get("app_id", item.get("appid", item.get("id")))
+                if app is not None:
+                    keys.append(str(app))
+        return keys
+
+    async def update(self, game: dict, job: "Job") -> None:
+        await self._ensure_ready()
+        await self._install(game["extra"]["appId"], job, verb="update")
+
+    async def _install(self, app_id: str, job: "Job", *options: str, verb: str = "install") -> None:
         job.update(stage="Preparing", progress=-1, force=True)
         proc = await asyncio.create_subprocess_exec(
-            self.exe, "--json", "install", *options, app_id, env={**os.environ, **self._env()},
+            self.exe, "--json", verb, *options, app_id, env={**os.environ, **self._env()},
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE)
         assert proc.stdout is not None and proc.stderr is not None

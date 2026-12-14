@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .saves import CloudSaves
     from .companion import Companion
     from .remote import RemoteAccess
+    from .updates import Updates
     from .db import Database
     from .framegen import FrameGen
     from .gamepad_profiles import GamepadProfiles
@@ -49,6 +50,7 @@ class Context:
     social: "Social" = field(init=False)
     companion: "Companion" = field(init=False)
     remote: "RemoteAccess" = field(init=False)
+    updates: "Updates" = field(init=False)
     achievements: "Achievements" = field(init=False)
     saves: "CloudSaves" = field(init=False)
     seed: "SeedService" = field(init=False)

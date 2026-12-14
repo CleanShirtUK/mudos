@@ -179,6 +179,30 @@ class EpicProvider(Provider):
         # and a reinstall uses it again.
         await self._run("-y", "uninstall", game["extra"]["appName"], timeout=900)
 
+    # ---- updates -------------------------------------------------------------
+    async def updates(self) -> list[str]:
+        """Legendary's own test: the store's build version for the installed
+        platform differs from the installed one."""
+        if not self.has_credentials():
+            return []
+        installed = [g for g in await self._json("list-installed", "--json") if isinstance(g, dict)]
+        if not installed:
+            return []
+        owned = {g.get("app_name"): g for g in await self._json("list", "--json", timeout=600) if isinstance(g, dict)}
+        return [g["app_name"] for g in installed if g.get("app_name") and g.get("version")
+                and (latest := epic_build(owned.get(g["app_name"]), g.get("platform") or "Windows"))
+                and latest != g["version"]]
+
+    async def update(self, game: dict, job: "Job") -> None:
+        job.update(stage="Preparing", progress=-1, force=True)
+
+        def on_line(line: str) -> None:
+            if fields := windows.parse_progress(line):
+                job.update(**fields)
+
+        await procutil.stream([self.exe, "-y", "update", game["extra"]["appName"], "--skip-sdl"],
+                              on_line, env=self._env())
+
     async def launch(self, game: dict) -> LaunchSpec:
         if not windows.umu_run():
             raise ProviderError("Install umu-launcher to play Windows games from Epic Games.")
@@ -239,3 +263,10 @@ def _last_error(output: str) -> str:
         if "ERROR" in line or "CRITICAL" in line:
             return line.split(":", 2)[-1].strip()
     return ""
+
+
+def epic_build(game: dict | None, platform: str) -> str:
+    """The store's current build version of a `legendary list --json` entry."""
+    assets = (game or {}).get("asset_infos") or {}
+    asset = assets.get(platform) or assets.get(platform.capitalize()) or {}
+    return str(asset.get("build_version") or "") if isinstance(asset, dict) else ""

@@ -51,7 +51,31 @@ systemd --user (mudos)
 
 There is no root daemon. Privileged actions go through existing system services
 (NetworkManager, BlueZ, logind) using polkit rules scoped to the `mudos` user,
-plus two narrowly allow-listed system units (system update, factory reset).
+plus narrowly allow-listed system units (`mudos-update.service`, `mudos-helper@<action>`).
+
+## Updates
+
+System › Updates is one flow for everything that updates (`daemon/mudosd/updates.py`).
+It checks a few minutes after start, every six hours, and when asked.
+
+- **By themselves, when no game is running** (Downloads jobs): store games
+  through each store's own updater (Aurelia `update`, legendary `update`,
+  gogdl `update`), ports from their project's releases, the player's Flatpaks
+  and runtimes (`flatpak update --user`), and a newer GE-Proton when the
+  console already uses GE-Proton. Found during a game, they wait until it ends.
+- **When the player asks** (*Update now*): the system, by root, in
+  `mudos-update.service` (`system/lib/mudos-update apply`). It takes a Snapper
+  snapshot, runs `pacman -Syu`, and installs the newest Mudos release on the
+  channel in `/etc/mudos/update.conf`: `main` (full releases, the default) or
+  `dev` (pre-releases too; images built from `dev` start there). The release's
+  source replaces `/opt/mudos` (keeping `third_party/` and `shell/build/`) and
+  its `install.sh` runs, which also brings that release's pinned store tools.
+  If `install.sh` fails, the old source goes back. A commit already ahead of
+  the release (`compare` says *behind*) is never downgraded. Progress goes to
+  `/run/mudos/update.json`. When a kernel, driver or similar package changed,
+  the page asks for a restart; when only Mudos changed, a session restart is enough.
+- `mudos-update check` (no root) says what an update would bring: the release
+  (GitHub Releases API) and the packages (`checkupdates`).
 
 ## Starting up and recovery
 

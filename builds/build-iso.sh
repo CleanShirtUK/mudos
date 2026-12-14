@@ -258,6 +258,22 @@ rsync -a \
     --exclude='*.pyc' \
     "$SRC/" "$STAGED/airootfs/opt/mudos-src/"
 
+# What this source is, for System › Updates: the commit (updates compare
+# against it), its tag if any, and the channel to start on (a dev build: dev).
+GIT=(git -c safe.directory='*' -C "$SRC")
+if commit=$("${GIT[@]}" rev-parse HEAD 2>/dev/null); then
+    tag=$("${GIT[@]}" describe --tags --exact-match HEAD 2>/dev/null || true)
+    branch=$("${GIT[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    chan=main
+    [[ $branch == dev || $tag == *-dev* ]] && chan=dev
+    dirty=false
+    [[ -n $("${GIT[@]}" status --porcelain --untracked-files=no 2>/dev/null) ]] && dirty=true
+    printf '{"tag": "%s", "commit": "%s", "channel": "%s", "dirty": %s}\n' "$tag" "$commit" "$chan" "$dirty" \
+        > "$STAGED/airootfs/opt/mudos-src/.mudos-release"
+    log "source: ${tag:-$commit} (channel $chan)"
+    [[ $dirty == false ]] || log "note: uncommitted changes are bundled; updates compare by commit"
+fi
+
 # Discord's Social SDK (not in git): carried in the source bundle so the
 # installed system's install.sh builds mudos-discord and ships the SDK library
 # with it; players never install it. Found by shell/discord/find-sdk.

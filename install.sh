@@ -74,6 +74,7 @@ DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; Cachy
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
+DEPS+=(pacman-contrib snapper)   # System › Updates: checkupdates; a snapshot before each update
 BUILD_DEPS=(cmake ninja gcc pkgconf)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
@@ -199,6 +200,7 @@ install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-gam
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
 # What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).
 install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
 gcc -shared -fPIC -O2 -o "$PREFIX/lib/mudos/pick/libmudos-pick.so" "$SRC/system/pick/mudos-pick.c" -ldl
@@ -216,6 +218,22 @@ install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$PREFIX/lib/mudos/mudos-se
 install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" /etc/systemd/system/mudos-seed-apply.service
 install -d -m755 /etc/mudos
 printf 'MUDOS_PROFILE=%s\n' "$PROFILE" > /etc/mudos/profile
+# System › Updates follows a release channel: main (full releases) unless the
+# source came from a dev build, which starts on dev. The player changes it.
+if [[ ! -f /etc/mudos/update.conf ]]; then
+    chan=main
+    if [[ -f $SRC/.mudos-release ]] && grep -q '"channel": *"dev"' "$SRC/.mudos-release"; then chan=dev; fi
+    printf '# System › Updates: main = full releases, dev = pre-releases too\nCHANNEL=%s\n' "$chan" > /etc/mudos/update.conf
+fi
+# Snapshots to go back to (System › Updates takes one first; the recovery menu
+# starts them through Limine's entries): Snapper on a btrfs root, last 5 kept.
+if command -v snapper >/dev/null && [[ $(findmnt -n -o FSTYPE /) == btrfs ]]; then
+    [[ -f /etc/snapper/configs/root ]] || snapper --no-dbus -c root create-config / || true
+    if [[ -f /etc/snapper/configs/root ]]; then
+        sed -i -E 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT="5"/; s/^TIMELINE_CREATE=.*/TIMELINE_CREATE="no"/' /etc/snapper/configs/root
+    fi
+    systemctl enable limine-snapper-sync.service >/dev/null 2>&1 || true
+fi
 install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules

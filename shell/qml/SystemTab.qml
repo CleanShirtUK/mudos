@@ -14,9 +14,13 @@ FocusScope {
     readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
     property var storage: ({})
     property var remote: ({})
+    property var updates: ({})
     Connections {
         target: Backend
-        function onNotification(method, params) { if (method === "remote.changed") tab.remote = params }
+        function onNotification(method, params) {
+            if (method === "remote.changed") tab.remote = params
+            else if (method === "updates.changed") tab.updates = params
+        }
     }
     property var runnersInfo: ({ installed: [], defaultProton: "" })
     property var metadata: ({})
@@ -32,6 +36,7 @@ FocusScope {
     function refresh() {
         Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
         Backend.call("remote.status", {}, (r, e) => { if (!e && r) tab.remote = r })
+        Backend.call("updates.status", {}, (r, e) => { if (!e && r) tab.updates = r })
         Backend.call("runners.list", {}, (r, e) => { if (!e && r) tab.runnersInfo = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
@@ -161,6 +166,19 @@ FocusScope {
                              { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
+        { text: "Updates", icon: "download",
+          detail: (tab.updates.run || {}).state === "running" ? "Updating…"
+                  : tab.updates.restart ? "Restart to finish"
+                  : tab.updates.systemAvailable ? "Update available" : "",
+          action: () => tab.open("UpdatesPage.qml"),
+          panel: { title: "Updates",
+                   about: "Games, ports, apps and Proton update by themselves when nothing is playing. "
+                        + "Updates to the system itself wait for you.",
+                   facts: [
+                       { label: "Mudos", value: (tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—" },
+                       { label: "System", value: tab.updates.systemAvailable ? "Update available" : "Up to date",
+                         tone: tab.updates.systemAvailable ? "warn" : "good" },
+                   ] } },
         { text: "Remote access", icon: "tools",
           detail: tab.remote.enabled ? "On" : "",
           action: () => tab.open("RemoteAccessPage.qml"),
@@ -192,7 +210,7 @@ FocusScope {
                                         .map(t => row(t)).filter(x => x)
     readonly property var grouped: [
         { heading: "Console" },
-        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Power"), row("About this console"),
+        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Power"), row("About this console"),
         { heading: "Accounts & Cloud" },
         row("Accounts"), row("Saves"), row("Streaming"),
         { heading: "Look" },

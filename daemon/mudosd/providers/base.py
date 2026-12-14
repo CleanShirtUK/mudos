@@ -170,5 +170,13 @@ class Provider:
     async def uninstall(self, game: dict) -> None:
         raise ProviderError(f"{self.name} cannot uninstall games")
 
+    # ---- updates (System › Updates; they install by themselves) -----------
+    async def updates(self) -> list[str]:
+        """Keys of installed games with a newer version from the store."""
+        return []
+
+    async def update(self, game: dict, job: "Job") -> None:
+        raise ProviderError(f"{self.name} cannot update games")
+
     async def launch(self, game: dict) -> LaunchSpec:
         raise NotImplementedError
