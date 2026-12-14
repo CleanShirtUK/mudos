@@ -689,6 +689,18 @@ def _stage_for(game: list[str], client: list[str], title: str, home: Path | None
         return "Downloading GE-Proton runtime…", "First-time compatibility layer download — may take a couple of minutes"
     if any("rpcs3" in argv0(c) and "--installfw" in c for c in game):
         return "Installing PS3 system software…", "First-run firmware installation"
+    # ProtonFixes running winetricks for a redistributable: name it, and
+    # while it downloads (at 41 KB/s once, for minutes) how much is in.
+    for c in game:
+        if argv0(c) in _DOWNLOADERS and (m := re.search(r"/\.cache/winetricks/([\w.+-]+)/", c)):
+            got = _folder_bytes(home / ".cache" / "winetricks" / m.group(1)) if home is not None else 0
+            return (f"Downloading {_redist_name(m.group(1))}…",
+                    (f"{got / 1e6:.0f} MB so far. " if got >= 1e6 else "")
+                    + "A one-time download for this game's first start")
+    for c in game:
+        if argv0(c) == "winetricks" and (verbs := [w for w in c.split()[1:] if w in _REDISTS or w.isidentifier()
+                                                   and not w.startswith("-")]):
+            return f"Installing {_redist_name(verbs[-1])}…", "A one-time step for this game's first start"
     if any("protonfixes" in c for c in game):
         return "Applying compatibility fixes…", "Preparing Proton configuration for " + (title or "this game")
     if any(k in c for c in game for k in ("msiexec", "vc_redist", "vcredist", "dxsetup")):
@@ -701,6 +713,29 @@ def _stage_for(game: list[str], client: list[str], title: str, home: Path | None
     if any(argv0(c) == "umu-run" for c in game):
         return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
     return "", ""
+
+
+# winetricks verbs ProtonFixes asks for, by the names players know.
+_REDISTS = {"vcrun2022": "Visual C++ 2015–2022", "vcrun2019": "Visual C++ 2015–2019", "vcrun2017": "Visual C++ 2017",
+            "vcrun2015": "Visual C++ 2015", "vcrun2013": "Visual C++ 2013", "vcrun2012": "Visual C++ 2012",
+            "vcrun2010": "Visual C++ 2010", "vcrun2008": "Visual C++ 2008", "vcrun2005": "Visual C++ 2005",
+            "directx9": "DirectX (June 2010)", "d3dx9": "DirectX 9 (June 2010)", "d3dx10": "DirectX 10 (June 2010)",
+            "d3dx11_43": "DirectX 11 (June 2010)", "d3dcompiler_43": "DirectX (June 2010)",
+            "d3dcompiler_47": "DirectX shader compiler", "xact": "DirectX audio (XACT)", "xact_x64": "DirectX audio (XACT)",
+            "xinput": "DirectX controller support (XInput)", "dotnet48": ".NET Framework 4.8",
+            "dotnet40": ".NET Framework 4.0", "dotnet35": ".NET Framework 3.5", "dotnet20": ".NET Framework 2.0",
+            "physx": "NVIDIA PhysX", "openal": "OpenAL", "mfc42": "MFC 4.2", "quartz": "DirectShow"}
+
+
+def _redist_name(verb: str) -> str:
+    return _REDISTS.get(verb, verb)
+
+
+def _folder_bytes(folder: Path) -> int:
+    try:
+        return sum(f.stat().st_size for f in folder.iterdir() if f.is_file())
+    except OSError:
+        return 0
 
 
 def _client_sign_in_stage(game_id: str, title: str) -> tuple[str, str] | None:

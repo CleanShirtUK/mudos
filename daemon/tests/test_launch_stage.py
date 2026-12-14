@@ -103,6 +103,27 @@ class QuitHelpersTest(unittest.TestCase):
         self.assertFalse(helpers_only(["Amnesia"]))
         self.assertFalse(helpers_only(["python3"]))   # umu's launcher, or a game
 
+class RedistStageTest(unittest.TestCase):
+    """ProtonFixes' winetricks downloads say what and how much (B13)."""
+
+    def test_download_named_with_size(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as home:
+            cache = Path(home, ".cache/winetricks/directx9")
+            cache.mkdir(parents=True)
+            (cache / "directx_Jun2010_redist.exe").write_bytes(b"x" * 3_000_000)
+            game = ["python3 /x/umu-run game.exe",
+                    "/bin/sh /x/winetricks --unattended directx9",
+                    f"curl -L -o {home}/.cache/winetricks/directx9/directx_Jun2010_redist.exe https://download.microsoft.com/x"]
+            stage, detail = _stage_for(game, [], "Super Meat Boy", Path(home), False)
+        self.assertEqual(stage, "Downloading DirectX (June 2010)…")
+        self.assertTrue(detail.startswith("3 MB so far."), detail)
+
+    def test_install_named(self):
+        game = ["python3 /x/umu-run game.exe", "/bin/sh /x/protonfixes/winetricks --unattended vcrun2022"]
+        self.assertEqual(_stage_for(game, [], "X", None, False)[0], "Installing Visual C++ 2015–2022…")
+
 
 if __name__ == "__main__":
     unittest.main()
