@@ -80,11 +80,12 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | Menus with live data (BC-250 Hardware) no longer jump | a482757 |
 | Downloads page no longer jumps; the selection follows its download | e69355e |
 | RomM downloads cut short resume instead of starting over; no TypeError retry in installs | e237070 |
+| Home Saves: "Finish setting up" asks for the password once; a failed retry shows its error (part 2 of B12) | 30e9cea |
 
 ### State of the BC-250 UAT console (2026-12-14)
 
 - **Shell:** built on the console from `dev` (includes 9c2d889, a482757,
-  e69355e); the previous binary is `/usr/bin/mudos-shell.before-menufix`.
+  e69355e, 30e9cea); the previous binary is `/usr/bin/mudos-shell.before-menufix`.
 - **Daemon:** today's files are copied into `/usr/lib/mudos/daemon` (where
   the service actually runs from; not `/opt/mudos`), but they only take
   effect when `mudosd` restarts. Restart it between downloads.
