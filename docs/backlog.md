@@ -45,8 +45,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 |---|---|---|---|
 | P1 | The Amnesia Redux port ignores SIGTERM *and* the window's close request (checked on the console): only its own menu quits it cleanly, so Quit ends it after 6 s. Wine/runtime leftovers are fixed (see the fixed table) | Launcher | [Smaller findings…] |
 | P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
-| P5 | Aurelia reconfigured five times in a second while reading Steam | Steam | [Smaller findings…] |
-| P6 | Steam's catalogue is "slow, listed as checking" on the first read | Steam | [Smaller findings…] |
 | P7 | Proton 11 prefixes miss `amdxcffx64.dll` (AMD frame generation only) | Proton | [Smaller findings…] |
 
 ## From the overnight board and the earlier backlogs
@@ -85,6 +83,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P5 (and likely P6): Aurelia configured and restarted once at start-up instead of once per request (five, under the catalogue read). Unit-tested (reproduces the five on the old code); not yet deployed (waits for a daemon restart) | 93dbdbf |
 | F6: game cards show their store, or their system for emulated games (GBA, PS2…), left out where the page already says it. Checked on the console | bbe1210 |
 | B14: Steam games with both builds ask *Install which version?* (Linux recommended, or Windows through Proton); the pick is kept per game; the game page says which version is installed. Sheet checked on the console (Alien: Isolation); the game-page line not yet seen on screen | 382487b |
 | B5: onboarding's frame generation step asks Steam whether Lossless Scaling is owned while the library is held (the database is empty then). Unit-tested; Steam's list checked on the console; not yet seen in a fresh onboarding | c0c780e |
