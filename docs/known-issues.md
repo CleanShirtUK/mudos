@@ -2,6 +2,21 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## BC-250 guided tuning: wants a real progress bar; the 24-core step (2026-12-14, BC-250)
+
+Two requests from the first run of Bc250GuidePage, not bugs:
+
+- **Progress bar.** A running test shows its progress only as "NN%" in the
+  detail of the "Stop the test" row. Wanted: a proper bar (ProgressStrip) for
+  the step and the whole guide, ideally with time left (4 × 60 s cores +
+  3 × 90 s speeds ≈ 8½ minutes).
+- **The 24-core step.** The cores step runs 60 s at 24, 32, 36 and 40 CUs. 24
+  is stock, so that minute only shows the board is sound before anything is
+  unlocked. Probably unneeded: start at 32 (a failure there falls back to 24
+  anyway), saving a minute. Keep it only if a stock baseline is wanted to tell
+  "this board is unstable" from "this unlock is unstable": if so, say that in
+  the step's text, or make it a short (15-20 s) check.
+
 ## Onboarding: Lossless Scaling "not in your Steam library" (2026-12-14, BC-250)
 
 Signed in to Steam in onboarding, the frame generation step says Lossless
