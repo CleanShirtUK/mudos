@@ -48,7 +48,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | # | Item | Area | Details |
 |---|---|---|---|
 | P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill). The Amnesia Redux port ignores SIGTERM itself: Quit ends it with SIGKILL (exit -9) after the timeout | Launcher | [Smaller findings…] |
-| P2 | Library setup's artwork stage reads "0 of 0" at first | Setup | [Smaller findings…] |
 | P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
 | P4 | Missing covers (404s) are asked for again every time a card shows | Library | [Smaller findings…] |
 | P5 | Aurelia reconfigured five times in a second while reading Steam | Steam | [Smaller findings…] |
@@ -91,6 +90,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P2: no "0 of 0" while a look-up starts (System › Lookups and the Metadata page say *Looking up…* until the count is known; the setup screen already did) | (this commit) |
 | F5: a Downloads tile in Quick Settings ("40% · 4 downloads"); A lists every download with its stage, percentage and speed, live; at Home, *Open Downloads* goes to the full page (over a game, only the list: a game never shows full Home) | 8d29cbd |
 | B10: the shell quits cleanly on SIGTERM (0.2 s; SDL3 had taken the signal as a quit event the shell ignored) | 0b76261 |
 | B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | 058960a |

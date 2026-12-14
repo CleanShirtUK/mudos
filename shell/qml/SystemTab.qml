@@ -73,7 +73,7 @@ FocusScope {
                    facts: [
                        { label: "IGDB (optional)", value: metadata.igdb ? "Key saved" : "Not used", tone: metadata.igdb ? "good" : "" },
                        { label: "SteamGridDB (optional)", value: metadata.sgdb ? "Key saved" : "Not used", tone: metadata.sgdb ? "good" : "" },
-                       { label: "Lookups", value: metadata.running ? "Looking up " + metadata.done + " of " + metadata.total
+                       { label: "Lookups", value: metadata.running ? (metadata.total ? "Looking up " + metadata.done + " of " + metadata.total : "Looking up…")
                                                 : metadata.error ? metadata.error : "Up to date",
                          tone: metadata.error ? "bad" : "" },
                    ] } },
