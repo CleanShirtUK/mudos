@@ -2,6 +2,38 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## Onboarding: Lossless Scaling "not in your Steam library" (2026-12-14, BC-250)
+
+Signed in to Steam in onboarding, the frame generation step says Lossless
+Scaling is not in the Steam library, though it is.
+
+Cause: the first-setup change (76479da). Until onboarding is over the library
+is *held*: sign-ins are recorded but no store catalogue is read, so the
+library database is empty when the step runs (checked on the console: no
+games at all). `framegen.py` decides ownership with
+`ctx.db.game("steam:993090")` (`rpc_status` and `rpc_install`), which is
+always missing during onboarding now.
+
+Fix options, not done yet:
+- ask Steam about that one app while held (an ownership check for 993090
+  through the Steam provider / Aurelia) instead of the library database;
+- or, while the library is held, word the step as "we will check once your
+  library is set up" and offer frame generation again after the library build
+  (e.g. on LibrarySetupPage's "All set", or a reminder on Home).
+The first keeps onboarding as it was; it needs a cheap single-app query.
+
+## Steam client sign-in: window hidden behind the launch screen (2026-12-14, BC-250) — fixed in 9c2d889
+
+The hidden client's sign-in sat on "Starting Steam Linux Runtime…" for good.
+The shell never treats the Valve client's own windows as the game's, and Steam
+tags them `STEAM_GAME 769` itself, so the sign-in window never got focus and
+the launch cover stayed up. ("Starting Steam Linux Runtime" is chosen from the
+client's pressure-vessel processes, which live as long as the client does.)
+Fixed in the shell (`system:steam-client` uses app id 769 and the client's
+windows count as its own); not yet in an image. Worked round on the UAT
+console by tagging the windows by hand. Still to do: don't pick the
+"Steam Linux Runtime" launch text for the client's own sign-in.
+
 ## Live installer: restart after installing waits 1 min 30 s (2026-12-14, BC-250)
 
 Restarting from the live installer's "Installation complete" screen stops for
