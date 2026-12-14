@@ -19,6 +19,7 @@ from gi.repository import GLib
 
 # SDL3 constants (verified against SDL3 3.x ABI)
 SDL_INIT_GAMEPAD = 0x00002000
+SDL_INIT_EVENTS = 0x00004000
 
 SDL_GAMEPAD_BUTTON_SOUTH = 0   # A / Cross
 SDL_GAMEPAD_BUTTON_EAST = 1    # B / Circle
@@ -62,6 +63,7 @@ class GamepadListener:
         sdl.SDL_Init.restype = ctypes.c_bool
         sdl.SDL_Quit.argtypes = []
         sdl.SDL_UpdateGamepads.argtypes = []
+        sdl.SDL_PumpEvents.argtypes = []
         sdl.SDL_GetGamepads.argtypes = [ctypes.POINTER(ctypes.c_int)]
         sdl.SDL_GetGamepads.restype = ctypes.POINTER(ctypes.c_uint32)
         sdl.SDL_free.argtypes = [ctypes.c_void_p]
@@ -80,7 +82,7 @@ class GamepadListener:
         except AttributeError:
             pass
 
-        if not sdl.SDL_Init(SDL_INIT_GAMEPAD):
+        if not sdl.SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_EVENTS):
             return False
 
         self._sdl = sdl
@@ -122,6 +124,10 @@ class GamepadListener:
         try:
             while not self._stop.is_set():
                 now = time.monotonic()
+                # SDL3 only notices controllers connected after start-up while
+                # it processes events (udev/hidraw hotplug): without this, a pad
+                # plugged in or paired after boot never appears.
+                sdl.SDL_PumpEvents()
                 sdl.SDL_UpdateGamepads()
 
                 # Rescan for hotplugged controllers every 1s
@@ -187,10 +193,12 @@ class GamepadListener:
             gtype = int(self._sdl.SDL_GetGamepadType(handle))
         except Exception:  # noqa: BLE001
             return
-        # SDL3 SDL_GamepadType: 3=PS3, 4=PS4, 5=PS5, 6..9=Nintendo Switch
-        if gtype in (3, 4, 5):
+        # SDL3 SDL_GamepadType: 0 unknown, 1 standard, 2 Xbox 360, 3 Xbox One/
+        # Series, 4..6 PS3/PS4/PS5, 7..10 Switch Pro / Joy-Cons. (This said
+        # 3..5 = PlayStation, so an Xbox Series pad got PlayStation glyphs.)
+        if gtype in (4, 5, 6):
             style = "playstation"
-        elif gtype in (6, 7, 8, 9):
+        elif gtype in (7, 8, 9, 10):
             style = "nintendo"
         else:
             style = "xbox"
