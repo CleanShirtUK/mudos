@@ -156,7 +156,7 @@ Window {
     function install(gameId) {
         Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
             if (!error && ports) ports = ports.filter(p => !p.noBuild)
-            if (error || !ports || !ports.length) { installGame(gameId); return }
+            if (error || !ports || !ports.length) { installOriginal(gameId); return }
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
             installChoice.title = g.title || ""
@@ -167,7 +167,7 @@ Window {
                             detail: Format.bytes(g.downloadSize) }]
                          .concat(ports.map(p => ({ value: p.slug, text: p.project + " (native version)",
                                                    detail: portKind(p, pc) }))),
-                pick: (slug) => { if (slug) installPort(gameId, slug); else installGame(gameId) }
+                pick: (slug) => { if (slug) installPort(gameId, slug); else installOriginal(gameId) }
             })
         })
     }
@@ -175,9 +175,29 @@ Window {
         // One download either way: a port on a PC game fetches the game too.
         return port.installed ? "Installed" : pc ? "Fetches the game too" : "Uses your copy"
     }
-    function installGame(gameId, storageId) {
+    // A game with a Linux and a Windows build (Steam) asks which, Linux
+    // first: it is what installs when nothing is picked.
+    function installOriginal(gameId) {
+        Backend.call("library.builds", { gameId: gameId }, function (r, error) {
+            if (error || !r || !r.builds || r.builds.length < 2) { installGame(gameId); return }
+            const g = Backend.games.get(gameId) || {}
+            const about = { linux: { text: "Linux version", detail: "Runs natively" },
+                            windows: { text: "Windows version", detail: "Runs through Proton" } }
+            installChoice.title = g.title || ""
+            installChoice.returnFocus = home.activeFocusItem
+            installChoice.choose({
+                label: "Install which version?", current: r.chosen || r.builds[0],
+                choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
+                                              text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
+                pick: (platform) => installGame(gameId, undefined, platform)
+            })
+        })
+    }
+    function installGame(gameId, storageId, platform) {
         if (storageId !== undefined) {
-            Backend.call("library.install", { gameId: gameId, storageId: storageId }, function (result, error) {
+            const params = { gameId: gameId, storageId: storageId }
+            if (platform) params.platform = platform
+            Backend.call("library.install", params, function (result, error) {
                 if (error) notice(gameTitle(gameId) + " cannot be installed", error)
                 else toast("Added to downloads")
             })
@@ -197,10 +217,10 @@ Window {
                         text: d.name + (d.default ? " (Default)" : ""),
                         detail: Format.bytes(d.free || 0) + " free"
                     })),
-                    pick: (sid) => installGame(gameId, sid)
+                    pick: (sid) => installGame(gameId, sid, platform)
                 })
             } else {
-                installGame(gameId, (st && st.defaultId) || "internal")
+                installGame(gameId, (st && st.defaultId) || "internal", platform)
             }
         })
     }

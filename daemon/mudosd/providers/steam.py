@@ -406,12 +406,23 @@ class SteamProvider(Provider):
                 log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
                 await self._install(app_id, job, "--platform", "windows", *lib_opts)
 
+    async def builds(self, game: dict) -> list[str]:
+        """The store's builds of the game Mudos can install: "linux" and/or
+        "windows", Linux first (it is the default)."""
+        info = await self._json("info", game["extra"]["appId"], timeout=60)
+        platforms = {str(p).lower() for p in (info or {}).get("platforms") or []}
+        return [p for p in ("linux", "windows") if p in platforms]
+
     async def _choose_platform(self, app_id: str) -> str | None:
-        """The build to install. Linux when the game has a Linux version,
-        unless Aurelia explicitly chose Windows for it: a per-game platform, or
+        """The build to install. The one the player picked on the install
+        screen; otherwise Linux when the game has a Linux version, unless
+        Aurelia explicitly chose Windows for it: a per-game platform, or
         a Proton version pinned to it (a game Proton is forced for). Aurelia's
         *automatic* choice is not explicit (it says Windows for every game).
         With no Linux version, None: Aurelia installs the Windows build."""
+        picked = (self.ctx.db.setting("install_platform", {}) or {}).get(f"steam:{app_id}")
+        if picked in ("linux", "windows"):
+            return picked
         try:
             cfg = await self._json("config", "game", app_id, timeout=60) or {}
             chosen = str(cfg.get("platform_preference") or "").lower()

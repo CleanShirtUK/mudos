@@ -358,6 +358,9 @@ FocusScope {
                 if ((g.genres || []).length) parts.push(g.genres.slice(0, 3).join(", "))
                 if (g.developer) parts.push(g.developer)
                 if (g.rating) parts.push("Rated " + g.rating)
+                // Which build is on the console (Steam has both for some games).
+                if (g.provider === "steam" && g.installed)
+                    parts.push(g.platform === "windows" ? "Windows version, through Proton" : "Linux version")
                 if (g.compat && g.compat.label) {
                     // The plain answer, then the exact ratings it comes from.
                     let c = g.compat.plain || g.compat.label

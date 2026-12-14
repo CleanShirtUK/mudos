@@ -660,10 +660,34 @@ class Library:
         self.touch(game_id)
         self.refresh(provider.id)
 
-    def rpc_install(self, game_id: str, storage_id: str = "") -> dict:
+    async def rpc_builds(self, game_id: str) -> dict:
+        """The builds a game can be installed as, when there is a choice (a
+        Steam game with a Linux and a Windows version): the install screen
+        asks, Linux first. An empty list: nothing to ask."""
+        game = self.game(game_id)
+        provider = self.providers.get(game["provider"])
+        builds = []
+        if provider is not None and hasattr(provider, "builds") and not game["installed"]:
+            try:
+                builds = await provider.builds(game)
+            except ProviderError as err:
+                log.info("%s: builds unknown: %s", game_id, err)
+        return {"builds": builds if len(builds) > 1 else [],
+                "chosen": (self.ctx.db.setting("install_platform", {}) or {}).get(game_id, "")}
+
+    def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
+        if platform:
+            # The build the player picked on the install screen (see
+            # rpc_builds): the provider installs that one, this time and
+            # when it is installed again.
+            if platform not in ("linux", "windows"):
+                raise RpcError("platform must be linux or windows")
+            chosen = dict(self.ctx.db.setting("install_platform", {}) or {})
+            chosen[game_id] = platform
+            self.ctx.db.set_setting("install_platform", chosen)
 
         async def work(job):
             await self.install_now(game_id, job, storage_id)

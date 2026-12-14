@@ -14,10 +14,14 @@ from mudosd.providers.steam import SteamProvider  # noqa: E402
 GAME = {"extra": {"appId": "1262060"}, "title": "Battle Ram"}
 
 
-def provider(errors, *, platforms=None, preference=None, forced_proton=None):
+def provider(errors, *, platforms=None, preference=None, forced_proton=None, picked=None):
     """`platforms`: the store's list (None: no info, Aurelia picks);
-    `preference`: Aurelia's per-game platform."""
+    `preference`: Aurelia's per-game platform; `picked`: the build chosen on
+    Mudos's install screen."""
     p = SteamProvider.__new__(SteamProvider)
+    chosen = {"steam:" + GAME["extra"]["appId"]: picked} if picked else {}
+    p.ctx = mock.Mock()
+    p.ctx.db.setting = lambda key, default=None: chosen if key == "install_platform" else default
     p._ensure_ready = mock.AsyncMock()
     calls = []
 
@@ -100,6 +104,24 @@ class NativeByDefaultTest(unittest.TestCase):
         with self.assertRaises(ProviderError):
             asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [("--platform", "linux")])
+
+
+class InstallScreenChoiceTest(unittest.TestCase):
+    def test_picked_windows_beats_native_default(self):
+        p, calls = provider([None], platforms=["windows", "linux"], picked="windows")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "windows")])
+
+    def test_picked_linux(self):
+        p, calls = provider([None], platforms=["windows", "linux"], preference="windows", picked="linux")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux")])
+
+    def test_builds_linux_first(self):
+        p, _ = provider([], platforms=["Windows", "Linux", "macOS"])
+        self.assertEqual(asyncio.run(p.builds(GAME)), ["linux", "windows"])
+        p, _ = provider([], platforms=["windows"])
+        self.assertEqual(asyncio.run(p.builds(GAME)), ["windows"])
 
 
 if __name__ == "__main__":
