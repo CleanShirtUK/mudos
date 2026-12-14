@@ -391,8 +391,13 @@ class EmulationProvider(Provider):
             "savefile_directory": games / "saves",
             "savestate_directory": games / "states",
             "screenshot_directory": games / "screenshots",
+            # saves/<the content's folder>/<game>.srm, where save sync looks.
+            # Not also by core: RetroArch 1.22 sorts by core by default
+            # (saves/<folder>/mGBA/…), and those saves were never synced.
             "sort_savefiles_by_content_enable": "true",
             "sort_savestates_by_content_enable": "true",
+            "sort_savefiles_enable": "false",
+            "sort_savestates_enable": "false",
             "video_fullscreen": "true",
             "input_joypad_driver": "sdl2",
             "input_autodetect_enable": "true",

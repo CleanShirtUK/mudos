@@ -73,6 +73,57 @@ class HomeServerTest(unittest.TestCase):
                 check_folder(bad)
 
 
+class RetroSavePathTest(unittest.TestCase):
+    """RetroArch 1.22 sorted saves by core too (saves/145/mGBA/Apotris.srm),
+    where save sync never looked: Apotris's score never reached RomM."""
+
+    def _setup(self, tmp):
+        games = Path(tmp) / "Games"
+        rom_dir = games / "romm/gba/145"
+        rom_dir.mkdir(parents=True)
+        (rom_dir / "Apotris.gba").write_bytes(b"x" * 4096)
+        (rom_dir / "WINDOWS_build.bat").write_bytes(b"x")
+        saves = CloudSaves.__new__(CloudSaves)
+        saves.ctx = SimpleNamespace(paths=SimpleNamespace(games=games))
+        game = {"id": "romm:145", "provider": "romm", "install_path": str(rom_dir), "extra": {}}
+        return saves, game, games / "saves/145"
+
+    def test_save_in_a_core_folder_is_found_and_moved_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            (where / "mGBA/Apotris.srm").write_bytes(b"score")
+            stem, found = saves._retro_files(game)
+            self.assertEqual(found, {"autosave": where / "Apotris.srm"})
+            self.assertEqual((where / "Apotris.srm").read_bytes(), b"score")
+            self.assertFalse((where / "mGBA/Apotris.srm").exists())
+
+    def test_newer_copy_wins(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            (where / "mGBA").mkdir(parents=True)
+            (where / "Apotris.srm").write_bytes(b"newer")
+            (where / "mGBA/Apotris.srm").write_bytes(b"older")
+            os.utime(where / "mGBA/Apotris.srm", (1000, 1000))
+            stem, found = saves._retro_files(game)
+            self.assertEqual(found["autosave"].read_bytes(), b"newer")
+
+    def test_save_where_expected_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saves, game, where = self._setup(tmp)
+            where.mkdir(parents=True)
+            (where / "Apotris.srm").write_bytes(b"s")
+            self.assertEqual(saves._retro_files(game)[1], {"autosave": where / "Apotris.srm"})
+
+    def test_retroarch_config_turns_core_sorting_off(self):
+        import inspect
+        from mudosd.providers import emulation
+        src = inspect.getsource(emulation.EmulationProvider._retroarch_config)
+        self.assertIn('"sort_savefiles_enable": "false"', src)
+        self.assertIn('"sort_savestates_enable": "false"', src)
+
+
 class ZippedRomChecksumTest(unittest.TestCase):
     def test_inner_rom(self):
         import hashlib, zipfile

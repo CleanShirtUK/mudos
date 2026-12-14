@@ -111,6 +111,24 @@ def windows_dirs(drive_c: Path) -> dict[str, Path]:
             "programdata": drive_c / "ProgramData"}
 
 
+def _lift_core_sorted(where: Path, name: str) -> None:
+    """Saves RetroArch put in a core's folder (saves/<content>/<core>/<game>.srm:
+    its sort-by-core setting, on by default in 1.22, before the console turned
+    it off) move up to saves/<content>/, where they are synced from and where
+    RetroArch now reads them. Of two copies, the newer is kept."""
+    if not where.is_dir():
+        return
+    for sub in (d for d in where.iterdir() if d.is_dir()):
+        for path in sub.glob(glob_escape(name) + ".*"):
+            if path.suffix.lower() not in RETRO_SAVES or not path.is_file():
+                continue
+            dest = where / path.name
+            if dest.exists() and dest.stat().st_mtime >= path.stat().st_mtime:
+                continue
+            path.replace(dest)
+            log.info("save moved out of RetroArch's core folder: %s", dest)
+
+
 def epic_save_path(folder: str, drive_c: Path, install: str, account: str) -> Path | None:
     """An Epic cloud save folder ({AppData}/../LocalLow/Maker/Game) in a prefix."""
     d = windows_dirs(drive_c)
@@ -584,6 +602,7 @@ class CloudSaves:
                     name = Path(max(inner, key=lambda i: i.file_size).filename).stem
         # RetroArch: saves/<the content's folder name>/<content name>.<ext>
         where = self.ctx.paths.games / "saves" / folder.name
+        _lift_core_sorted(where, name)
         found = {}
         for path in sorted(where.glob(glob_escape(name) + ".*")) if where.is_dir() else []:
             if path.suffix.lower() in RETRO_SAVES:
