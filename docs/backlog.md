@@ -80,6 +80,14 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 
 (The earlier backlog's F6–F8 are numbered F8–F10 here, after this list's F1–F7.)
 
+## After v1
+
+Bigger ideas, deliberately not for the first release.
+
+| # | Idea | Area | Notes |
+|---|---|---|---|
+| L1 | **Shared settings that are known to work.** An online service players opt in to (off by default, asked once, revocable) that anonymously reports a game's settings profile (F18) with the frame rate it achieved (average, 1 % lows, stutter) and the hardware and software it ran on (CPU, GPU, RAM, driver, Mesa/Proton/emulator versions; no account, name or IP kept). Results pooled per game and configuration into known-good profiles, published as a public, read-only feed Mudos fetches: a new game starts from the best profile for this hardware, shown as *Recommended for your BC-250* and easy to undo. Needs: a privacy notice and data-retention policy, rate-limiting and outlier rejection, signed feed, works offline with a cached copy, and the BC-250's fixed hardware as the first target | Online / Emulation | User request, UAT 2026-12-14; builds on F18 |
+
 ## Fixed on `dev`, not yet in an image
 
 These need the next build. The BC-250 UAT console has some of them by hand
