@@ -21,6 +21,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
+| B14 | Every Steam game installs its Windows build, even with a native Linux one (Aurelia's automatic choice is Windows; Mudos doesn't pass `--platform`) | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress | Launcher / Proton | [A game's first-run setup looks hung…] |
 | B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 

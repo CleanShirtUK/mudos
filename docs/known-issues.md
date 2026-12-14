@@ -3,6 +3,35 @@
 Found in UAT and not fixed yet, newest first: the details. The prioritised
 list to work from is [backlog.md](backlog.md).
 
+## Every Steam game installs its Windows build, native versions included (2026-12-14, BC-250)
+
+Mudos installs Steam games with `aurelia install <app>` and no `--platform`
+(`steam.py` `install`; `--platform` only after a "would swap" error). Aurelia
+0.5.8's automatic choice is **Windows for every game tried**, native ports
+included: `aurelia install <id> --dry-run --json` → `"platform": "windows"` for
+Portal (400), FEZ (224760), Stardew Valley (413150), LIMBO (48000), Amnesia
+(57300), Half-Life 2 (220), Super Meat Boy (40800), all of which have Linux
+depots (`--platform linux` dry-runs fine; SMB Linux 172 MB vs Windows 362 MB).
+Aurelia has no global platform setting (`aurelia config show`), only per game
+(`config game <id> --platform`, `platform_preference`).
+
+So every Steam game runs through Proton: bigger downloads, a Proton prefix and
+first-run redistributables (the hidden DirectX download above), where Steam
+itself would install the native build. The Deck's overnight Steam "native"
+passes (Portal, FEZ…) were probably Proton runs too.
+
+Fix (proposed default: do what Steam does):
+- Install the **Linux build when the game has one** (`aurelia info` platforms
+  include Linux): `--platform linux`, falling back to Windows on "no native
+  Linux depots" (as for Battle Ram today).
+- Respect Valve's choice where it forces Proton for a native game (if Aurelia
+  exposes it; otherwise a small Mudos list), and a per-game *Version:
+  Linux / Windows* switch in Launch options (F4), for native ports worse than
+  their Windows build (Super Meat Boy's 2011 port is a candidate).
+- The game page says which build is installed ("Windows version, through
+  Proton").
+- Existing installs stay as they are (switching re-downloads).
+
 ## A game's first-run setup looks hung: Proton fixes download redistributables out of sight (2026-12-14, BC-250)
 
 Super Meat Boy (Steam, run through Proton: Aurelia picks the Windows build,
@@ -32,11 +61,6 @@ Fix:
 3. **Priority:** while a game is starting, Mudos's own background downloads
    (RomM, store installs) could pause or slow down, so the launch has the line.
 
-Separately: **Aurelia's automatic platform choice** picked Windows for a game
-with a Linux build (likely its compatibility mapping, as SteamOS forces Proton
-for some old native ports; not confirmed). Fine, but it means "native Linux
-game" tests need a title Aurelia installs natively, and the game page could
-say which build is installed ("Windows version, through Proton").
 
 ## Home Saves from the seed is only half set up, and nothing says so (2026-12-14, BC-250)
 
