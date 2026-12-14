@@ -121,7 +121,8 @@ bc250-ps5:on|bc250-ps5:off)
                 for q in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
                     [[ -f $q ]] && echo "qos:$q=$(cat "$q")"
                 done
-                scxctl get 2>/dev/null | grep -q "running" && echo "scx=$(scxctl get 2>/dev/null | head -1)"
+                # "running Lavd in Gaming mode" / "no scx scheduler running"
+                scxctl get 2>/dev/null | grep -q "^running" && echo "scx=$(scxctl get 2>/dev/null | head -1)"
             } > "$saved"
         fi
         echo N > /sys/module/zswap/parameters/enabled 2>/dev/null || true
