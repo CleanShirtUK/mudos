@@ -237,10 +237,11 @@ class Launcher:
         return self.state()  # type: ignore[return-value]
 
     async def _watch_launch_progress(self, game_id: str) -> None:
-        """Inspect active child/helper processes during the first 120s of a
-        launch and surface human-readable status (shader compilation, Proton
-        setup, redistributables) on the start screen."""
-        deadline = time.monotonic() + 300
+        """Inspect active child/helper processes during the first 10 minutes
+        of a launch and surface human-readable status (shader compilation,
+        Proton setup, redistributables, runtime downloads) on the start
+        screen. Portal's first launch spent ~6 minutes fetching runtimes."""
+        deadline = time.monotonic() + 600
         uid = str(os.getuid())
         home = self.ctx.paths.home
         while (self.current and self.current.get("gameId") == game_id
@@ -251,6 +252,10 @@ class Launcher:
             stage, detail = await asyncio.to_thread(
                 _detect_launch_activity, uid, self.current.get("title", ""), home,
                 self.current.get("unit", ""), game_id.startswith("steam:"))
+            if not stage and game_id.startswith("steam:"):
+                # Aurelia fetches a Steam Linux Runtime (or the like) inside
+                # its own process on a first launch: only its output says so.
+                stage, detail = _installing_stage(await _unit_log(self.current.get("unit", "")))
             if stage:
                 self.set_stage(stage, detail)
 
@@ -675,6 +680,42 @@ def _stage_for(game: list[str], client: list[str], title: str, home: Path | None
     if any(argv0(c) == "umu-run" for c in game):
         return "Preparing Proton runtime…", "Initializing UMU compatibility environment for " + (title or "this game")
     return "", ""
+
+
+_INSTALLING = re.compile(r"^Installing (.+?)\s*(?:\.\.\.|…)\s*$")
+_INSTALLED = re.compile(r"^Installed (.+?)\s*$")
+
+
+def _installing_stage(lines: list[str]) -> tuple[str, str]:
+    """The launch splash while Aurelia installs something it announced
+    ("Installing Steam Linux Runtime 1.0 (scout) ...") and has not yet
+    reported done ("Installed …"): a first launch of a native game fetched
+    two runtimes for ~6 minutes behind a plain "Launching" splash."""
+    pending = ""
+    for line in lines:
+        line = line.strip()
+        if m := _INSTALLING.match(line):
+            pending = m.group(1)
+        elif (m := _INSTALLED.match(line)) and m.group(1) == pending:
+            pending = ""
+    if not pending:
+        return "", ""
+    return f"Installing {pending}…", "A one-time download your games share; later launches skip it"
+
+
+async def _unit_log(unit: str, lines: int = 30) -> list[str]:
+    """The last lines a game's scope wrote to the journal."""
+    if not unit:
+        return []
+    scope = unit if unit.endswith((".scope", ".service")) else unit + ".scope"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "journalctl", "--user", "-u", scope, "-n", str(lines), "-o", "cat", "--no-pager",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+    except (OSError, asyncio.TimeoutError):
+        return []
+    return out.decode(errors="replace").splitlines()
 
 
 async def _set_manager_env(env: dict[str, str]) -> None:

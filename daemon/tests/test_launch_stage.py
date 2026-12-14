@@ -1,6 +1,6 @@
 import unittest
 
-from mudosd.launcher import _stage_for
+from mudosd.launcher import _installing_stage, _stage_for
 
 STEAM_CLIENT = [
     "/home/mudos/.local/share/steam/steamrt64/steam -srt-logger-opened -silent",
@@ -54,6 +54,26 @@ class LaunchStageTest(unittest.TestCase):
         client = STEAM_CLIENT + ["/home/mudos/.local/share/steam/ubuntu12_64/fossilize_replay --master-process"]
         self.assertEqual(_stage_for(["aurelia play 1 --steam"], client, "X", None, True)[0], "Compiling Vulkan shaders…")
         self.assertEqual(_stage_for(["retroarch"], client, "X", None, False), ("", ""))
+
+
+
+class InstallingStageTest(unittest.TestCase):
+    """Portal's first launch: Aurelia's own output, as the journal had it."""
+    LOG = ["Launching Portal ...", "Platform: native Linux", "Installing Steam Linux Runtime 1.0 (scout) ..."]
+
+    def test_while_installing(self):
+        self.assertEqual(_installing_stage(self.LOG)[0], "Installing Steam Linux Runtime 1.0 (scout)…")
+
+    def test_next_one(self):
+        log = self.LOG + ["Installed Steam Linux Runtime 1.0 (scout)", "Installing Steam Linux Runtime 2.0 (soldier) ..."]
+        self.assertEqual(_installing_stage(log)[0], "Installing Steam Linux Runtime 2.0 (soldier)…")
+
+    def test_done(self):
+        log = self.LOG + ["Installed Steam Linux Runtime 1.0 (scout)", "Running in Steam Linux Runtime 1.0 (scout)"]
+        self.assertEqual(_installing_stage(log), ("", ""))
+
+    def test_nothing(self):
+        self.assertEqual(_installing_stage(["Launching Portal ...", "Platform: native Linux"]), ("", ""))
 
 
 if __name__ == "__main__":
