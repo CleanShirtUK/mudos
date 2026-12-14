@@ -489,7 +489,10 @@ class EmulationProvider(Provider):
         if ra := ra_login(self.ctx.paths.config):
             settings.update({"cheevos_enable": "true", "cheevos_username": ra["username"],
                              "cheevos_token": ra["token"], "cheevos_hardcore_mode_enable": "false",
-                             "cheevos_auto_screenshot": "false", "cheevos_richpresence_enable": "true"})
+                             "cheevos_auto_screenshot": "false", "cheevos_richpresence_enable": "true",
+                             # Info: its "Awarding achievement" line, which the
+                             # console follows to show an unlock at once.
+                             "frontend_log_level": "1"})
         else:
             settings["cheevos_enable"] = "false"
         path = self.ctx.paths.provider_config(self.id) / "retroarch.cfg"

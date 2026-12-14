@@ -45,6 +45,9 @@ log = logging.getLogger("mudosd.achievements")
 
 FRESH = 15 * 60           # a game page asks again after this long
 WATCH_EVERY = 75          # seconds between looks while a game runs
+WATCH_TICK = 5            # how soon a game starting (or ending) is noticed
+# RetroArch's log line as it awards one (needs frontend_log_level 1: info).
+RA_AWARD = re.compile(r"\[RCHEEVOS\] Awarding achievement (\d+): (.*)")
 AGENT = "mudos/1.0 (games console)"
 
 EPIC_GRAPHQL = "https://store.epicgames.com/graphql"
@@ -510,31 +513,85 @@ class Achievements:
 
     async def _watch(self) -> None:
         """Look at the running game's achievements every so often; what is
-        new since the last look is shown over the game."""
+        new since the last look is shown over the game. A RetroArch game's
+        own log says the moment it awards one (see _follow): that is shown
+        at once, and the looks are the fallback (and all Steam, Epic and GOG
+        have)."""
         last_game, seen = "", set()
-        while True:
-            await asyncio.sleep(WATCH_EVERY)
-            state = self.ctx.launcher.state() or {}
-            game_id = state.get("gameId") or ""
-            if not game_id or game_id.startswith("system:"):
-                if last_game:   # once more after it ends: what came in at the end
-                    await self._look(last_game, seen)
-                last_game, seen = "", set()
-                continue
-            game = self.ctx.db.game(game_id)
-            if not game or not self.source(game) or (self.source(game) == "retroachievements"
-                                                    and not self._ra_account()):
-                continue
-            if game_id != last_game:
-                kept = self.ctx.db.achievements(game_id)
-                if not kept:     # never looked: what is already unlocked is not news
-                    try:
-                        kept = await self._fetch(game_id)
-                    except SourceError:
-                        continue
-                last_game, seen = game_id, {i["id"] for i in kept["items"] if i["unlocked"]}
-                continue
-            await self._look(game_id, seen)
+        follower: asyncio.Task | None = None
+        next_look = 0.0
+        try:
+            while True:
+                await asyncio.sleep(WATCH_TICK)
+                state = self.ctx.launcher.state() or {}
+                game_id = state.get("gameId") or ""
+                if game_id != last_game and follower:
+                    follower.cancel()
+                    follower = None
+                if not game_id or game_id.startswith("system:"):
+                    if last_game:   # once more after it ends: what came in at the end
+                        await self._look(last_game, seen)
+                    last_game, seen = "", set()
+                    continue
+                game = self.ctx.db.game(game_id)
+                if not game or not self.source(game) or (self.source(game) == "retroachievements"
+                                                        and not self._ra_account()):
+                    continue
+                if game_id != last_game:
+                    kept = self.ctx.db.achievements(game_id)
+                    if not kept:     # never looked: what is already unlocked is not news
+                        try:
+                            kept = await self._fetch(game_id)
+                        except SourceError:
+                            continue
+                    last_game, seen = game_id, {i["id"] for i in kept["items"] if i["unlocked"]}
+                    next_look = time.monotonic() + WATCH_EVERY
+                    if self.source(game) == "retroachievements" and state.get("unit"):
+                        follower = asyncio.create_task(self._follow(game_id, state["unit"], seen))
+                    continue
+                if time.monotonic() >= next_look:
+                    next_look = time.monotonic() + WATCH_EVERY
+                    await self._look(game_id, seen)
+        finally:
+            if follower:
+                follower.cancel()
+
+    async def _follow(self, game_id: str, unit: str, seen: set[str]) -> None:
+        """Read the running RetroArch game's log as it is written; an award
+        line ("[RCHEEVOS] Awarding achievement 12345: Title") is shown over
+        the game straight away, then the source is asked for the rest (the
+        count, and the time the server gives it)."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "journalctl", "--user", "--follow", "--lines=0", "--output=cat", "--unit", unit + ".scope",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        except OSError as err:
+            log.info("cannot follow %s's log for achievements: %s", game_id, err)
+            return
+        try:
+            assert proc.stdout is not None
+            while line := await proc.stdout.readline():
+                if not (m := RA_AWARD.search(line.decode(errors="replace"))):
+                    continue
+                ach_id, name = m.group(1), m.group(2).strip()
+                if ach_id in seen:
+                    continue
+                seen.add(ach_id)
+                kept = self.ctx.db.achievements(game_id) or {"items": []}
+                item = next((i for i in kept["items"] if i["id"] == ach_id), None) \
+                    or _item(ach_id, name, "", "", "", True, 0, -1, False, 0)
+                item = {**item, "unlocked": True, "unlockedAt": time.time()}
+                game = self.ctx.db.game(game_id) or {"title": ""}
+                log.info("achievement unlocked in %s: %r (shown 0 s after it was earned, from the game's log)",
+                         game_id, item["name"])
+                self.ctx.rpc.notify("achievements.unlocked", {"gameId": game_id, "title": game["title"], **item})
+                # The server has it a moment later: the count and the rest.
+                asyncio.get_running_loop().call_later(
+                    5, lambda: asyncio.ensure_future(self._look(game_id, seen)))
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+                await proc.wait()
 
     async def _look(self, game_id: str, seen: set[str]) -> None:
         try:
