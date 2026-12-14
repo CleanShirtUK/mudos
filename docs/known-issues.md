@@ -6,13 +6,13 @@ Found in UAT and not fixed yet. Newest first.
 
 Restarting from the live installer's "Installation complete" screen stops for
 the full systemd default (90 s) on "A stop job is running for Session 3" (and
-a second session, 320).
+a second session, 30).
 
 - Session 3 is the installer's own seat0 session on tty1
   (`mudos-live-installer.service` → `mudos-installer-session` → Gamescope →
   `mudos-installer-ui`). Something in it does not exit on SIGTERM: likely
   Gamescope or the installer UI's GLib loop / SDL gamepad thread.
-- Session 320 was probably the UAT SSH session (`root@` over the dev-SSH
+- Session 30 was probably the UAT SSH session (`root@` over the dev-SSH
   image), which had background probes running on the console. It may not
   happen on an ordinary install.
 
