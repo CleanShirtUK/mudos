@@ -2,6 +2,29 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## In-game quick pointer (Guide + right stick) is not built; Guide-hold is the power menu (2026-12-14, BC-250)
+
+Found with the Super Mario 64 port (Ghostship, from RomM): it wants a mouse
+for its menu, and the only way to a pointer is switching the whole controller
+to keyboard-and-mouse emulation (Guide › Gamepad mode) and back.
+
+A "hold Guide and use the right stick" pointer was expected, but it does not
+exist (nothing in the shell, the daemon or the history). Holding Guide does one
+thing: after 0.8 s, `Gamepad::guideHeld` → the power menu (as designed and
+shown in onboarding: "Hold Guide: sleep, restart, power off").
+
+Design, so the two do not clash (`shell/src/gamepad.cpp`, `onButton` for
+kGuide and the axis handler):
+- Guide down starts the 0.8 s hold timer as now.
+- If the right stick leaves its dead zone while Guide is down (before the
+  timer fires): stop the timer, enter a *temporary pointer*: right stick moves
+  the pointer (the existing mouse-mode path: `pointerMotion`, relative for
+  games), RT / A click left, LT / B click right, for as long as Guide is held.
+  On release: leave pointer mode, emit neither guidePressed nor guideHeld.
+- Guide held still for 0.8 s: power menu, as now. Tapped: Guide menu, as now.
+- Only while a game is in front (passthrough); at Home, keep things as they are.
+- A hint in the Guide menu: "Hold Guide + right stick: pointer".
+
 ## Smaller findings from the BC-250 run (2026-12-14)
 
 - **Game Pass: cloud-save upload after quitting may not run.** A Xodus game
