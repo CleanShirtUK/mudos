@@ -40,7 +40,7 @@ SubPage {
     }
     Connections {
         target: Backend
-        function onEvent(method, params) {
+        function onNotification(method, params) {
             if (method === "bc250.changed" && params) page.hw = params
             else if (method === "bc250.testProgress" && params) {
                 const next = Object.assign({}, page.hw)
@@ -94,9 +94,15 @@ SubPage {
         })
     }
 
+    readonly property var tools: hw.tools || {}
     readonly property var items: [
+        { text: "Guided tuning",
+          detail: hw.guideDone ? "Done" : "Recommended",
+          subtitle: "Unlocks graphics cores and finds safe speeds, testing each step",
+          action: () => page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell }) },
         { text: hw.test && hw.test.running && hw.test.kind === "cu-unlock" ? "Stop the graphics unlock test" : "Unlock more graphics power",
-          detail: (hw.cu ? hw.cu.activeCus : 24) + " of 40 cores",
+          detail: tools.cuUnlock === false ? "Needs an update" : (hw.cu ? hw.cu.activeCus : 24) + " of 40 cores",
+          enabled: tools.cuUnlock !== false || !!(hw.test && hw.test.running),
           subtitle: "Turns on spare graphics cores, testing each step",
           action: () => {
               if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
@@ -105,7 +111,9 @@ SubPage {
               })
           } },
         { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
-          detail: (hw.cpu ? hw.cpu.freqMhz : 3000) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+          detail: tools.cpuOc === false && tools.gpuGovernor === false ? "Needs an update"
+                  : (hw.cpu ? hw.cpu.freqMhz : 3000) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+          enabled: !(tools.cpuOc === false && tools.gpuGovernor === false) || !!(hw.test && hw.test.running),
           subtitle: "Faster speeds, kept only if stable and cool",
           action: () => {
               if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
@@ -118,11 +126,13 @@ SubPage {
           subtitle: "How hard it works as the console warms up",
           action: () => page.cycleFan() },
         { text: "Processor speed",
-          detail: (hw.cpu ? hw.cpu.freqMhz : 3000) + " MHz",
+          detail: tools.cpuOc === false ? "Needs an update" : (hw.cpu ? hw.cpu.freqMhz : 3000) + " MHz",
+          enabled: tools.cpuOc !== false,
           subtitle: "Press A for the next safe speed",
           action: () => page.cycleCpu() },
         { text: "Graphics top speed",
-          detail: (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+          detail: tools.gpuGovernor === false ? "Needs an update" : (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
+          enabled: tools.gpuGovernor !== false,
           subtitle: "How fast graphics may run when a game needs it",
           action: () => page.cycleGpu() },
         { text: "Graphics memory",

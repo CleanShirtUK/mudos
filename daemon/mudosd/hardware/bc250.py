@@ -30,6 +30,9 @@ SMU_CONF = Path("/etc/bc250-smu-oc.conf")
 GPU_GOV_CONF = Path("/etc/cyan-skillfish-governor-smu/config.toml")
 FAN_CONF = Path("/etc/bc250-fancurve.conf")
 PROC_CMDLINE = Path("/proc/cmdline")
+# Written by bc250-trial-check when a start found a test interrupted (a hang):
+# what it put back.
+ROLLBACK_FILE = Path("/var/lib/mudos/bc250-rollback.json")
 HWMON_ROOT = Path("/sys/class/hwmon")
 
 FAN_PRESETS: dict[str, dict[str, Any]] = {
@@ -270,6 +273,21 @@ class Bc250Hardware:
         self._state_dir = ctx.paths.home / ".local/state/mudos"
         self._trial_file = self._state_dir / "bc250-trial.json"
 
+    @staticmethod
+    def tools() -> dict[str, bool]:
+        """Which tuning tools this console has. A fresh image has none of the
+        three below yet (no repository carries them: builds/bc250/VENDOR.md),
+        and their config files alone change nothing."""
+        def unit(name: str) -> bool:
+            return any(Path(d, name).is_file() for d in ("/etc/systemd/system", "/usr/lib/systemd/system"))
+        return {
+            "cuUnlock": bool(shutil.which("bc250-cu-live-manager")) and bool(shutil.which("umr")),
+            "cpuOc": unit("bc250-smu-oc.service"),
+            "gpuGovernor": bool(shutil.which("cyan-skillfish-governor-smu")),
+            "gpuStress": _gpu_stress_argv() is not None,
+            "cpuStress": bool(shutil.which("stress-ng")),
+        }
+
     def _helper_available(self) -> bool:
         return bool(shutil.which("systemctl"))
 
@@ -308,13 +326,20 @@ class Bc250Hardware:
         gpu = parse_gpu_governor()
         sensors = read_sensors()
         known_good = self.ctx.db.setting("bc250.knownGood", {}) or {}
+        tools = self.tools()
         return {
             "supported": self.ctx.profile == "bc250" or is_bc250_hardware(),
             "sensors": sensors,
+            "tools": tools,
+            "guideDone": bool(self.ctx.db.setting("bc250.guideDone", False)),
+            "rollback": _read_json(ROLLBACK_FILE),
             "cu": {
                 "mask": wgp_mask,
-                "activeCus": count_cus_from_wgp_mask(wgp_mask),
+                # Without the unlock tool the masks in the file are not applied:
+                # the board runs its stock 24.
+                "activeCus": count_cus_from_wgp_mask(wgp_mask) if tools["cuUnlock"] else 24,
                 "maxCus": 40,
+                "available": tools["cuUnlock"],
             },
             "cpu": smu,
             "gpu": gpu,
@@ -389,7 +414,12 @@ class Bc250Hardware:
     async def rpc_cu_unlock_test(self, duration_sec: int = 15, target_mask: str = "") -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
             raise RpcError("A BC-250 tuning or stress test is already running.")
-        dur = max(5, min(120, int(duration_sec)))
+        dur = max(5, min(300, int(duration_sec)))
+        tools = self.tools()
+        if not tools["cuUnlock"]:
+            raise RpcError("Unlocking graphics cores needs the BC-250 unlock tool, which this console does not have yet.")
+        if not tools["gpuStress"]:
+            raise RpcError("Testing graphics cores needs memtest_vulkan, which is missing: update the console.")
         if target_mask and not WGP_MASK_RE.match(target_mask.strip()):
             raise RpcError("Invalid WGP mask format (expected e.g. 0x1f,0x1f,0x1f,0x1f).")
         self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target_mask.strip()))
@@ -456,7 +486,12 @@ class Bc250Hardware:
     async def rpc_auto_oc_test(self, duration_sec: int = 20) -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
             raise RpcError("A BC-250 tuning or stress test is already running.")
-        dur = max(5, min(180, int(duration_sec)))
+        dur = max(5, min(300, int(duration_sec)))
+        tools = self.tools()
+        if not (tools["cpuOc"] or tools["gpuGovernor"]):
+            raise RpcError("Overclocking needs the BC-250 speed tools, which this console does not have yet.")
+        if not (tools["gpuStress"] or tools["cpuStress"]):
+            raise RpcError("Testing speeds needs stress-ng and memtest_vulkan, which are missing: update the console.")
         self._test_task = asyncio.create_task(self._run_auto_oc_wizard(dur))
         return self.rpc_status()
 
@@ -481,12 +516,10 @@ class Bc250Hardware:
                     progress=base + 0.08,
                 )
                 self._arm_trial("auto-oc", best)
-                await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}")
-                await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{prof['maxTemp']}")
+                await self._apply_oc(prof)
                 ok, reason = await self._stress_cpu_gpu_and_check(duration_sec, max_temp_c=85.0)
                 if not ok:
-                    await self._run_helper(f"bc250-smu-apply:{best['cpuMhz']}:{best['scale']}:{best['maxTemp']}")
-                    await self._run_helper(f"bc250-gpu-apply:500:{best['gpuMaxMhz']}:{best['maxTemp']}")
+                    await self._apply_oc(best)
                     self._clear_trial()
                     self._set_test(
                         running=False, stage=f"Stabilized at {best['name']}",
@@ -508,8 +541,7 @@ class Bc250Hardware:
             self._push()
         except asyncio.CancelledError:
             try:
-                await self._run_helper(f"bc250-smu-apply:{best['cpuMhz']}:{best['scale']}:{best['maxTemp']}")
-                await self._run_helper(f"bc250-gpu-apply:500:{best['gpuMaxMhz']}:{best['maxTemp']}")
+                await self._apply_oc(best)
             except RpcError:
                 pass
             self._clear_trial()
@@ -521,11 +553,25 @@ class Bc250Hardware:
         finally:
             self._clear_trial()
 
+    async def _apply_oc(self, prof: dict[str, Any]) -> None:
+        tools = self.tools()
+        if tools["cpuOc"]:
+            await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}")
+        if tools["gpuGovernor"]:
+            await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{prof['maxTemp']}")
+
+    def rpc_guide_done(self, done: bool = True) -> dict[str, Any]:
+        self.ctx.db.set_setting("bc250.guideDone", bool(done))
+        return self.rpc_status()
+
     async def _dmesg_gpu_errors(self) -> int:
-        if not shutil.which("dmesg"):
+        """GPU errors in this boot's kernel log. Through the journal: dmesg
+        itself is root-only on Arch (kernel.dmesg_restrict), and the console
+        user reads the journal (systemd-journal group)."""
+        if not shutil.which("journalctl"):
             return 0
         try:
-            out = await procutil.run(["dmesg", "--level=err,crit,alert,emerg"], timeout=5)
+            out = await procutil.run(["journalctl", "-k", "-b", "0", "-p", "err", "--no-pager", "-o", "cat"], timeout=10)
             return sum(
                 1 for line in out.splitlines()
                 if any(tok in line.lower() for tok in ("gpu reset", "ring gfx", "amdgpu: ring", "ecc error", "vcn_dec"))
@@ -628,3 +674,11 @@ async def _stop_group(proc: asyncio.subprocess.Process | None) -> None:
         await asyncio.wait_for(proc.wait(), 3)
     except asyncio.TimeoutError:
         log.warning("bc250 stress: process %d did not exit", proc.pid)
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
