@@ -39,7 +39,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | # | Item | Area | Details |
 |---|---|---|---|
 | P1 | The Amnesia Redux port ignores SIGTERM *and* the window's close request (checked on the console): only its own menu quits it cleanly, so Quit ends it after 6 s. Wine/runtime leftovers are fixed (see the fixed table) | Launcher | [Smaller findings…] |
-| P7 | Proton 11 prefixes miss `amdxcffx64.dll` (AMD frame generation only) | Proton | [Smaller findings…] |
 
 ## From the overnight board and the earlier backlogs
 
@@ -75,6 +74,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P7: not a fault. Proton's script copies contrib/amdxcffx64.dll with `optional=True` ("redist versions may not have the contrib dir"); GE/nexus builds don't ship AMD's proprietary loader, so it logs the miss. Only games using AMD's own frame generation via that loader would care; Mudos's frame generation is Lossless Scaling | (none) |
 | O3: re-tested. RomM's own *Super Mario Odyssey* NSP on margaret is truncated (its PFS0 table needs 5,611,009,601 bytes; the file has 1,274,019,840): the console had downloaded all of it. Install is now refused before downloading, saying RomM's copy is incomplete (5.6 GB expected, 1.3 GB there). **Replace the file on margaret.** | e237070 |
 | B8: a PS5 title that fails to load: Kyty started directly exits instead of showing its window, and the player is told why from its log (seen with a placeholder: "not a decrypted PS5 dump") | f2dee01 |
 | F19: the native versions (recomps/ports) shelf in Available starts with View All like the store shelves (Y: See all); it opens a grid of all 318 (seen on the console) | 9301be1 |

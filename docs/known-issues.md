@@ -266,7 +266,9 @@ kGuide and the axis handler):
   thaw the stopping scope ("Failed to thaw … Unit has a pending job").
 - **Proton 11 prefix:** "Error while copying … amdxcffx64.dll: No such file"
   on prefix creation (AMD FidelityFX frame-generation DLL the runtime expects).
-  Only matters for games using AMD's frame generation.
+  Only matters for games using AMD's frame generation. Proton copies it with
+  `optional=True` (builds without the proprietary contrib folder skip it):
+  log noise, not a fault.
 - **The shell ignores SIGTERM** (`kill <pid>` did nothing; only SIGKILL
   restarted it). Restarting the session, and a clean shutdown, both want it
   to quit on SIGTERM.
