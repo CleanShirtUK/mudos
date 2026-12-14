@@ -28,7 +28,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F3 | Reconsider the 24-core stress step in guided tuning | BC-250 | [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Every guide panel drawn by each theme, matching that theme's guide menu, not only coloured by it: Quick Settings, Friends, and Achievements (F14) | Themes | [Smaller findings…] |
-| F6 | A store/platform badge on game cards (PS5, Xbox, RomM…) | Library | [Smaller findings…] |
 | F11 | Downloads: small downloads not stuck behind a big one (start them beside it, or order the queue smallest first). Pause, resume, move and Download next are done (see the fixed table). Also: a RomM multi-file game (zipped on request, no ETag) can't resume, so pausing it starts over | Downloads | [Smaller findings…] |
 | F12 | Home Saves to common cloud services (Google Drive, Dropbox, OneDrive, any WebDAV) as well as an SSH server: sign in on the phone by QR, like Discord. rclone could carry it (it handles all of these); it would sit beside the SSH target in `homesaves.py`, with the same per-game folders, snapshots and before/after-play sync | Saves | User request, UAT 2026-12-14 |
 | F13 | Controller face buttons: **by name by default** (the game's A is the pad's A, whatever the pad: Xbox, PlayStation, Nintendo), with a setting *Buttons: Match the names / Match the positions* (positions: a Nintendo game's A is the right-hand button, so on an Xbox pad it's B). Today RetroArch is mapped **by position** (`_retropad_binds`: SDL's bottom button → RetroPad B), so a SNES game's A is the Xbox pad's B, and a Nintendo pad depends on SDL's label handling. Needs in-depth testing across every runner (RetroArch, standalone emulators, Proton/Steam Input, Kyty, ports) and pad (Xbox, DualSense, Switch Pro, 8BitDo); per game override too | Controllers | User request, UAT 2026-12-14 |
@@ -86,6 +85,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F6: game cards show their store, or their system for emulated games (GBA, PS2…), left out where the page already says it. Checked on the console | bbe1210 |
 | B14: Steam games with both builds ask *Install which version?* (Linux recommended, or Windows through Proton); the pick is kept per game; the game page says which version is installed. Sheet checked on the console (Alien: Isolation); the game-page line not yet seen on screen | 382487b |
 | B5: onboarding's frame generation step asks Steam whether Lossless Scaling is owned while the library is held (the database is empty then). Unit-tested; Steam's list checked on the console; not yet seen in a fresh onboarding | c0c780e |
 | P1 (most): Quit ends Wine services and runtime keepers once the game itself has closed, instead of waiting out the 6 s stop: Yooka-Laylee 2.1 s → 0.3 s, cloud save still synced | 6441359 |
