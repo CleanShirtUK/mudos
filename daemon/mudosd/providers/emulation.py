@@ -139,6 +139,11 @@ class System:
     def flatpak(self) -> str:
         return self.emulator.get("flatpak", "")
 
+    @property
+    def kyty(self) -> bool:
+        """Played by KytyPS5-Native (the kyty_ps5 provider), not an emulator here."""
+        return bool(self.emulator.get("kyty"))
+
 
 def load_systems() -> dict[str, System]:
     systems: dict[str, System] = {}
@@ -223,6 +228,9 @@ class EmulationProvider(Provider):
         return entries
 
     def _emulator_ready(self, system: System, flatpaks: set[str], retroarch: bool) -> bool:
+        if system.kyty:
+            kyty = self._kyty()
+            return bool(kyty and self.ctx.profile == "bc250" and kyty.exe)
         if system.flatpak:
             return system.flatpak in flatpaks
         return retroarch and (CORES / f"{system.core}_libretro.so").is_file()
@@ -359,6 +367,12 @@ class EmulationProvider(Provider):
     async def install(self, game: dict, job) -> None:
         """Installing an emulated game means getting its emulator."""
         system = self._system(game)
+        if system.kyty:
+            kyty = self._kyty()
+            ready, why = await kyty.available() if kyty else (False, "Native PS5 emulation is not part of this console")
+            if not ready:
+                raise ProviderError(f"{game['title']}: {why}.")
+            return
         if not system.flatpak:
             self._runs = None  # look again: the system may have been updated since
             if await self._retroarch_runs() and (CORES / f"{system.core}_libretro.so").is_file():
@@ -384,7 +398,14 @@ class EmulationProvider(Provider):
         rom = Path(game["install_path"]) if game.get("install_path") and Path(game["install_path"]).exists() else (self.ctx.paths.roms / system.id / game["extra"]["rom"])
         if not rom.exists():
             raise ProviderError(f"{game['title']} is no longer in the library")
+        if system.kyty:
+            return await self._kyty().launch_file(rom)
         return self.launch_rom(system, rom, game["title"])
+
+    def _kyty(self):
+        """The KytyPS5-Native provider, when this console has it."""
+        library = getattr(self.ctx, "library", None)
+        return (getattr(library, "providers", None) or {}).get("kyty_ps5")
 
     def system_for(self, *names: str) -> System | None:
         """The system a platform name (id or alias, e.g. RomM's slug) refers to."""

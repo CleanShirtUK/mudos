@@ -34,6 +34,8 @@ log = logging.getLogger("mudosd.kyty_ps5")
 KYTY_RELEASES_API = "https://api.github.com/repos/MastaG/KytyPS5-Native/releases?per_page=5"
 MODPROBE_CONF = Path("/etc/modprobe.d/bc250-kyty.conf")
 TITLE_ID_RE = re.compile(r"^(PPSA\d{5}|CUSA\d{5})", re.IGNORECASE)
+# Anywhere in a file name ("Grand Theft Auto VI (PPSA38500).zar").
+TITLE_ID_ANYWHERE = re.compile(r"(?<![A-Za-z0-9])(PPSA\d{5}|CUSA\d{5})(?![0-9])", re.IGNORECASE)
 
 
 class KytyPs5Provider(Provider):
@@ -217,8 +219,22 @@ class KytyPs5Provider(Provider):
         game_dir = Path(game.get("install_path") or "")
         if not game_dir.is_dir():
             raise ProviderError(f"PS5 title folder missing: {game_dir}")
+        return await self._launch(game_dir, str((game.get("extra") or {}).get("titleId") or game["key"]))
 
-        title_id = str((game.get("extra") or {}).get("titleId") or game["key"])
+    async def launch_file(self, archive: Path) -> LaunchSpec:
+        """A game packed as one ZArchive (.zar, e.g. from RomM): Kyty reads
+        it as it is. Saves go by the title id in its name."""
+        if self.ctx.profile != "bc250":
+            raise ProviderError("Native PS5 emulation is exclusive to the ASRock BC-250.")
+        if not self.exe:
+            raise ProviderError("KytyPS5-Native is not installed. Install it from System › BC-250 Hardware.")
+        if not archive.is_file():
+            raise ProviderError(f"PS5 game missing: {archive}")
+        found = TITLE_ID_ANYWHERE.search(archive.stem)
+        return await self._launch(archive, found.group(1).upper() if found else archive.stem)
+
+    async def _launch(self, game_path: Path, title_id: str) -> LaunchSpec:
+        game_dir = game_path
         save_dir = self.ctx.paths.games / "saves" / "kyty_ps5" / title_id
         save_dir.mkdir(parents=True, exist_ok=True)
 
@@ -238,7 +254,12 @@ class KytyPs5Provider(Provider):
         extracted = self.ctx.paths.home / ".local/share/KytyPS5-Native/appimage"
         run_sh = extracted / "kytyps5-run.sh"
         emu_bin = extracted / "kyty_emulator"
-        if emu_bin.is_file() and os.access(emu_bin, os.X_OK):
+        if game_dir.is_file():
+            # A .zar: the AppImage takes "<game folder or .zar>" (--help);
+            # a bare kyty_emulator takes it as its --game.
+            argv = [self.exe, str(game_dir)] if self.exe.endswith(".AppImage") \
+                else [self.exe, "--game", str(game_dir)]
+        elif emu_bin.is_file() and os.access(emu_bin, os.X_OK):
             argv = [str(emu_bin), "--game", str(game_dir)]
         elif run_sh.is_file() and os.access(run_sh, os.X_OK):
             argv = [str(run_sh), str(game_dir), "--keep-steam"]
@@ -248,7 +269,7 @@ class KytyPs5Provider(Provider):
         return LaunchSpec(
             argv=argv,
             env=env,
-            cwd=str(game_dir),
+            cwd=str(game_dir if game_dir.is_dir() else game_dir.parent),
         )
 
     async def _boost_cooling(self) -> None:

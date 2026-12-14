@@ -287,7 +287,9 @@ class RommProvider(Provider):
                       "source": f"RomM · {system.title}",
                       "description": rom.get("summary") or "",
                       "info": _info(rom),
-                      **({"unsupported": why} if (why := _unplayable(rom, system)) else {})},
+                      **({"unsupported": why} if (why := _unplayable(rom, system) or (
+                          "PS5 games play on the ASRock BC-250 only"
+                          if system.kyty and getattr(self.ctx, "profile", "") != "bc250" else "")) else {})},
         }
 
     # ---- every ROM on the server, for PC ports that need one --------------
@@ -596,6 +598,8 @@ class RommProvider(Provider):
         rom = pick_boot(system, _games_in(folder))
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
+        if system.kyty:      # a PS5 game: KytyPS5-Native starts the .zar as it is
+            return await self._emulation._kyty().launch_file(rom)
         return self._emulation.launch_rom(system, rom, game["title"])
 
 

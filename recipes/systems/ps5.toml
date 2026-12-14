@@ -1,0 +1,14 @@
+id = "ps5"
+title = "PlayStation 5"
+released = "2020-11-12"   # first launch anywhere: newest systems are listed first
+libretro = "Sony - PlayStation 5"
+extensions = ["zar"]
+aliases = ["playstation5", "playstation-5"]
+
+# KytyPS5-Native on the ASRock BC-250 only (the kyty_ps5 provider: its own
+# install from System › BC-250 Hardware, GPU set-up, fans, saves). A game
+# is one ZArchive (.zar, a dump packed into a single file Kyty reads as it
+# is), so RomM serves it as one resumable download. Elsewhere these games
+# are listed with why they can't play.
+[emulator]
+kyty = true
