@@ -245,7 +245,9 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         txt = locale_gen.read_text(encoding="utf-8").replace("#en_US.UTF-8 UTF-8", "en_US.UTF-8 UTF-8")
         locale_gen.write_text(txt, encoding="utf-8")
     run(["arch-chroot", str(MOUNT_ROOT), "locale-gen"])
-    run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "sshd", "avahi-daemon"])
+    # SSH stays off: the player turns it on in System › Remote access (dev
+    # images with --dev-ssh turn it on below, with their key).
+    run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "NetworkManager", "bluetooth", "avahi-daemon"])
 
     emit("Setting up Limine bootloader & Snapper…", 0.68, f"Profile: {profile}")
     # Configure Limine + kernel cmdline
@@ -319,6 +321,7 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
             dst_sshd = MOUNT_ROOT / "etc/ssh/sshd_config.d/10-mudos-dev.conf"
             dst_sshd.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dev_sshd, dst_sshd)
+        run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "sshd"], check=False)
 
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")

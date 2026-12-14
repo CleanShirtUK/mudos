@@ -13,6 +13,11 @@ FocusScope {
     property bool showTitle: true
     readonly property real side: footer > 0 ? 6 : Theme.margin   // from the edges    // off where the layout names the space itself
     property var storage: ({})
+    property var remote: ({})
+    Connections {
+        target: Backend
+        function onNotification(method, params) { if (method === "remote.changed") tab.remote = params }
+    }
     property var runnersInfo: ({ installed: [], defaultProton: "" })
     property var metadata: ({})
     property var streaming: ({})
@@ -26,6 +31,7 @@ FocusScope {
     }
     function refresh() {
         Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
+        Backend.call("remote.status", {}, (r, e) => { if (!e && r) tab.remote = r })
         Backend.call("runners.list", {}, (r, e) => { if (!e && r) tab.runnersInfo = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
@@ -155,6 +161,13 @@ FocusScope {
                              { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
+        { text: "Remote access", icon: "tools",
+          detail: tab.remote.enabled ? "On" : "",
+          action: () => tab.open("RemoteAccessPage.qml"),
+          panel: { title: "Remote access",
+                   about: "Sign in to the console over SSH from a computer at home, and save its logs, "
+                        + "to look into a problem. Off until you turn it on.",
+                   facts: [{ label: "Status", value: tab.remote.enabled ? "On" : "Off", tone: tab.remote.enabled ? "good" : "" }] } },
         { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: "Power", about: tab.shell && tab.shell.canSuspend ? "Sleep, restart or turn off the console."
@@ -175,7 +188,7 @@ FocusScope {
     // flat for the layouts that draw their own list.)
     property bool showAdvanced: false
     function row(text) { return tab.items.find(r => r.text === text) }
-    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware"]
+    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware", "Remote access"]
                                         .map(t => row(t)).filter(x => x)
     readonly property var grouped: [
         { heading: "Console" },
@@ -191,7 +204,8 @@ FocusScope {
           panel: { title: "Advanced",
                    about: "Settings most people never need: Mudos chooses well by itself. "
                         + "Windows game compatibility, artwork lookup keys"
-                        + (tab.row("BC-250 Hardware") ? " and BC-250 hardware tuning." : ".") } },
+                        + (tab.row("BC-250 Hardware") ? ", BC-250 hardware tuning" : "")
+                        + " and remote access." } },
     ].concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
 
     Text {

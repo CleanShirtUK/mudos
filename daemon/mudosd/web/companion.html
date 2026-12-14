@@ -11,9 +11,9 @@
  header{position:sticky;top:0;background:var(--bg);padding:16px 0 8px;z-index:2}
  h1{font-size:20px;margin:0 0 12px} h2{font-size:17px;margin:24px 0 8px} p{color:var(--dim);line-height:1.5;margin:8px 0}
  nav{display:flex;gap:8px} nav button{flex:1}
- button,select,input{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
+ button,select,input,textarea{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}
  button{cursor:pointer} button.on{background:var(--text);color:var(--bg);border-color:var(--text)} button.danger{color:var(--bad)}
- input{width:100%}
+ input,textarea{width:100%;box-sizing:border-box} textarea{font-family:ui-monospace,monospace;font-size:13px}
  .drop{border:2px dashed var(--line);border-radius:14px;padding:32px;text-align:center;margin:16px 0;cursor:pointer}
  .drop.over{border-color:var(--accent);background:#1b2130}
  ul{list-style:none;padding:0;margin:0} li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
@@ -33,7 +33,7 @@
 <body>
 <header>
  <h1>Your console</h1>
- <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="keys">Keys</button></nav>
+ <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="keys">Keys</button><button data-tab="remote">Remote access</button></nav>
 </header>
 
 <section id="send">
@@ -89,6 +89,20 @@
  <p id="raMsg"></p>
 </section>
 
+<section id="remote" class="hidden">
+ <p>For looking into a problem: lets this computer sign in to the console over SSH. Turn it on on the console
+ (System › Advanced › Remote access); it stays off until you do. Paste this computer's <b>public</b> key: one line,
+ the contents of <code>~/.ssh/id_ed25519.pub</code> (make one with <code>ssh-keygen -t ed25519</code>). Never paste a private key.</p>
+ <h2>Status <span class="badge" id="remoteState"></span></h2>
+ <p id="remoteCmd"></p>
+ <label for="sshKey">Public key</label><textarea id="sshKey" rows="3" autocomplete="off" spellcheck="false"></textarea>
+ <div class="row"><button id="addSshKey">Add key</button></div>
+ <p id="remoteMsg"></p>
+ <h2>Keys on the console</h2>
+ <ul id="sshKeys"></ul>
+ <p>Remove keys on the console. Saved logs (System › Remote access › Save logs) are under Files › Logs.</p>
+</section>
+
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -103,9 +117,10 @@ async function call(method, url, body) {
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => showTab(b.dataset.tab);
 function showTab(tab) {
   for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
-  for (const s of ['send', 'files', 'keys']) $(s).classList.toggle('hidden', s !== tab);
+  for (const s of ['send', 'files', 'keys', 'remote']) $(s).classList.toggle('hidden', s !== tab);
   if (tab === 'files') browse(state.area, state.path);
   if (tab === 'keys') loadKeys();
+  if (tab === 'remote') loadRemote();
   history.replaceState(null, '', '#' + tab);
 }
 
@@ -244,8 +259,28 @@ $('saveKeys').onclick = async () => {
   } catch (e) { $('keysMsg').className = 'err'; $('keysMsg').textContent = e.message; }
 };
 
+// ---- remote access ---------------------------------------------------------------
+function remoteShow(s) {
+  $('remoteState').textContent = s.enabled ? 'on' : 'off'; $('remoteState').className = 'badge' + (s.enabled ? ' ok' : '');
+  $('remoteCmd').innerHTML = s.enabled && s.command ? 'Sign in with <code>' + esc(s.command) + '</code>'
+                                                    : 'Turn it on on the console to sign in.';
+  $('sshKeys').innerHTML = (s.keys || []).map(k => '<li>' + esc(k.name) + ' <small>' + esc(k.id) + '</small></li>').join('')
+                           || '<li>None yet</li>';
+}
+async function loadRemote() { try { remoteShow(await call('GET', '/api/remote')); } catch (e) {} }
+$('addSshKey').onclick = async () => {
+  const key = $('sshKey').value.trim();
+  if (!key) return;
+  $('remoteMsg').className = ''; $('remoteMsg').textContent = 'Adding…';
+  try {
+    remoteShow(await call('POST', '/api/remote/key', { key }));
+    $('sshKey').value = '';
+    $('remoteMsg').className = 'ok'; $('remoteMsg').textContent = 'Key added.';
+  } catch (e) { $('remoteMsg').className = 'err'; $('remoteMsg').textContent = e.message; }
+};
+
 refreshInbox(); setInterval(refreshInbox, 5000);
-showTab(['send', 'files', 'keys'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
+showTab(['send', 'files', 'keys', 'remote'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
 </script>
 </body>
 </html>

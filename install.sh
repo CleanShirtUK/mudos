@@ -226,10 +226,15 @@ install -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_lay
 # --- console user ------------------------------------------------------------
 if ! id "$CONSOLE_USER" >/dev/null 2>&1; then
     log "creating console user $CONSOLE_USER"
-    # A regular (not system) account: it gets a full seat session. No password,
-    # no login shell: it is only ever started by mudos-session.service.
-    useradd --create-home --user-group --shell /usr/bin/nologin --comment "Mudos console" "$CONSOLE_USER"
+    # A regular (not system) account: it gets a full seat session. No password:
+    # it is only ever started by mudos-session.service, or reached over SSH
+    # with a key the player added (System › Remote access, off by default).
+    useradd --create-home --user-group --shell /bin/bash --comment "Mudos console" "$CONSOLE_USER"
 fi
+# Remote access needs a shell to land in (no password, so no console login),
+# and its logs: the systemd-journal group reads system logs, nothing more.
+[[ "$(getent passwd "$CONSOLE_USER" | cut -d: -f7)" == /usr/bin/nologin ]] && usermod --shell /bin/bash "$CONSOLE_USER"
+usermod -aG systemd-journal "$CONSOLE_USER"
 home=$(getent passwd "$CONSOLE_USER" | cut -d: -f6)
 runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub \
     https://dl.flathub.org/repo/flathub.flatpakrepo

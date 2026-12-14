@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .compat import CompatibilityService
     from .saves import CloudSaves
     from .companion import Companion
+    from .remote import RemoteAccess
     from .db import Database
     from .framegen import FrameGen
     from .gamepad_profiles import GamepadProfiles
@@ -47,6 +48,7 @@ class Context:
     streaming: "Streaming" = field(init=False)
     social: "Social" = field(init=False)
     companion: "Companion" = field(init=False)
+    remote: "RemoteAccess" = field(init=False)
     achievements: "Achievements" = field(init=False)
     saves: "CloudSaves" = field(init=False)
     seed: "SeedService" = field(init=False)

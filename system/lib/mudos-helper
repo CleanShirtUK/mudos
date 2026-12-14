@@ -12,6 +12,8 @@
 #                 it boots the new kernel once; if it never finishes, the start
 #                 after uses the standard kernel and the console shows recovery
 #   trial-ok      the trial start finished: back to the normal default
+#   remote-on     SSH on, keys only, home network (System › Remote access)
+#   remote-off    SSH off
 set -euo pipefail
 
 GUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
@@ -280,6 +282,32 @@ storage_eject:*|storage-eject:*)
     for m in $(lsblk -nr -o MOUNTPOINT "$devpath" | grep -v '^$'); do
         umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
     done
+    ;;
+# ---- Remote access (System › Remote access): SSH with keys only ---------------
+# Keys live in the console user's own ~/.ssh/authorized_keys (mudosd writes
+# them), so this grants nothing beyond the console user's own rights.
+remote-on)
+    install -Dm644 /dev/stdin /etc/ssh/sshd_config.d/20-mudos-remote.conf <<'EOF'
+# Mudos: System › Remote access. Keys only: the console's accounts have no passwords.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
+        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+            ufw allow proto tcp from "$net" to any port 22 comment "mudos remote access" >/dev/null
+        done
+    fi
+    systemctl enable sshd.service >/dev/null 2>&1
+    systemctl restart sshd.service
+    ;;
+remote-off)
+    systemctl disable --now sshd.service >/dev/null 2>&1 || true
+    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
+        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+            ufw delete allow proto tcp from "$net" to any port 22 >/dev/null 2>&1 || true
+        done
+    fi
     ;;
 *)
     echo "unknown action: $action" >&2

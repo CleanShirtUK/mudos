@@ -142,6 +142,9 @@ async def main_async(args: argparse.Namespace) -> None:
     if mode == "console":
         companion = ctx.companion = Companion(ctx)
         ctx.rpc.register_object("companion", companion)
+        from .remote import RemoteAccess
+        ctx.remote = RemoteAccess(ctx)
+        ctx.rpc.register_object("remote", ctx.remote)
         streaming = ctx.streaming = Streaming(ctx)
         ctx.rpc.register_object("streaming", streaming)
     ctx.rpc.register("jobs.list", ctx.jobs.active)

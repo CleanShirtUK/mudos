@@ -371,6 +371,16 @@ class Companion:
                 await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
                 return
             await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
+        elif method == "GET" and path == "/api/remote":
+            await _json(writer, await self._remote_status())
+        elif method == "POST" and path == "/api/remote/key":
+            body = await _read_json(reader, headers)
+            try:
+                self.ctx.remote.add_key(str(body.get("key") or ""), self._devices()[device].get("name", ""))
+            except RpcError as err:
+                await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
+                return
+            await _json(writer, await self._remote_status())
         elif method == "GET" and path == "/api/retro":
             await _json(writer, self.ctx.achievements.rpc_retro_status())
         elif method == "POST" and path == "/api/retro":
@@ -467,7 +477,12 @@ class Companion:
                 "bios": ("BIOS & firmware", self.ctx.paths.bios), "saves": ("Saves", games / "saves"),
                 "states": ("Save states", games / "states"), "screenshots": ("Screenshots", games / "screenshots"),
                 "inbox": ("Inbox", self.ctx.paths.inbox),
-                "themes": ("Themes", self.ctx.paths.themes)}
+                "themes": ("Themes", self.ctx.paths.themes),
+                "logs": ("Logs", games / "logs")}
+
+    async def _remote_status(self) -> dict:
+        status = await self.ctx.remote.rpc_status()
+        return {k: status[k] for k in ("enabled", "keys", "command")}
 
     def _area_list(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)
