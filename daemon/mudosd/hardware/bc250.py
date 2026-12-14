@@ -485,7 +485,10 @@ class Bc250Hardware:
             for idx, (cus, mask) in enumerate(steps):
                 base = idx / max(1, len(steps))
                 self._set_test(
-                    stage=f"Testing {cus} CUs ({mask})…",
+                    # The first step is stock: a stability check of the board
+                    # itself, so a later failure is the unlock's, not the board's.
+                    stage=(f"Stability check at stock ({cus} CUs)…" if cus <= 24
+                           else f"Testing {cus} CUs ({mask})…"),
                     progress=base + 0.05,
                     summary=f"Arming boot-trial guard and validating {cus} CUs",
                 )

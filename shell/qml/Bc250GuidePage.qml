@@ -90,8 +90,9 @@ SubPage {
                                   + "An update will bring it; this step is skipped for now."
                : page.testing ? (page.test.stage || "Testing…")
                : page.stepDone ? (page.test.summary || page.test.stage || "")
-               : "Turns spare graphics cores on in steps (24, 32, 36, then all 40), running each under full load "
-                 + "for a minute while watching temperature and the graphics driver.",
+               : "First a stability check at stock (24 cores), so a later failure is the unlock's and not the "
+                 + "board's. Then turns spare graphics cores on in steps (32, 36, then all 40), running each under "
+                 + "full load for a minute while watching temperature and the graphics driver.",
           facts: [
               { label: "Cores", value: (page.hw.cu.activeCus || 24) + " of 40", tone: (page.hw.cu.activeCus || 24) > 24 ? "good" : "" },
               { label: "Processor temperature", value: page.hw.sensors.cpuTempC != null ? page.hw.sensors.cpuTempC + " °C" : "—",
