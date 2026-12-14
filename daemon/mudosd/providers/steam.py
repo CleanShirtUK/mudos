@@ -361,25 +361,53 @@ class SteamProvider(Provider):
             (lib / "steamapps").mkdir(parents=True, exist_ok=True)
             if lib.resolve() != self.library.resolve():
                 lib_opts = ["--library", str(lib)]
+        # Which build: as Steam does, the native one when the game has one.
+        # Aurelia's own automatic choice is Windows for every game (Portal,
+        # FEZ, Stardew Valley…), which put native games through Proton.
+        platform = await self._choose_platform(app_id)
+        if platform:
+            log.info("steam %s: installing the %s build", app_id, platform.capitalize())
         try:
-            await self._install(app_id, job, *lib_opts)
+            await self._install(app_id, job, *(["--platform", platform] if platform else []), *lib_opts)
         except ProviderError as err:
-            # Aurelia picked the Windows build of a game that has a Linux one,
-            # and Valve's client, running, would swap it for that: installing
-            # it as is needs Steam closed and restarted, which is a sign-in.
-            # The Linux build is what Steam expects, and plays natively.
-            if "would swap" not in str(err):
+            if platform == "linux" and _no_linux_build(err):
+                # The store lists Linux but Steam has no Linux depots for it
+                # (Battle Ram): the Windows build, through Proton.
+                log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
+                await self._install(app_id, job, "--platform", "windows", *lib_opts)
+                return
+            # With no platform asked for, Aurelia picked the Windows build of
+            # a game that has a Linux one, and Valve's client, running, would
+            # swap it for that: install the Linux build Steam expects.
+            if platform or "would swap" not in str(err):
                 raise
             log.info("steam %s: Steam expects the Linux build; installing that", app_id)
             try:
                 await self._install(app_id, job, "--platform", "linux", *lib_opts)
             except ProviderError as linux_err:
-                # ...unless it has none after all (Battle Ram): then the
-                # Windows build, asked for by name, through Proton.
-                if "no native linux depots" not in str(linux_err).lower():
+                if not _no_linux_build(linux_err):
                     raise
                 log.info("steam %s: no Linux build after all; installing the Windows one", app_id)
                 await self._install(app_id, job, "--platform", "windows", *lib_opts)
+
+    async def _choose_platform(self, app_id: str) -> str | None:
+        """The build to install: the player's own choice for this game if they
+        made one (Aurelia's per-game platform), else Linux when the game has a
+        Linux version, else None (Aurelia decides: the Windows build)."""
+        try:
+            cfg = await self._json("config", "game", app_id, timeout=60)
+            chosen = str((cfg or {}).get("platform_preference") or "").lower()
+            if chosen in ("linux", "windows"):
+                return chosen
+        except ProviderError as err:
+            log.info("steam %s: no per-game settings: %s", app_id, err)
+        try:
+            info = await self._json("info", app_id, timeout=60)
+        except ProviderError as err:
+            log.info("steam %s: store info unavailable, Aurelia picks the build: %s", app_id, err)
+            return None
+        platforms = {str(p).lower() for p in (info or {}).get("platforms") or []}
+        return "linux" if "linux" in platforms else None
 
     async def move_game(self, game: dict, target_library: Path, job: "Job") -> Path:
         app_id = game["extra"]["appId"]
@@ -884,6 +912,10 @@ def _steam_running() -> bool:
     import subprocess
     return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
                           stdout=subprocess.DEVNULL).returncode == 0
+
+
+def _no_linux_build(err: Exception) -> bool:
+    return "no native linux depots" in str(err).lower()
 
 
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper

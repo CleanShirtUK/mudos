@@ -1,4 +1,5 @@
-"""Steam installs: the Linux build when Steam expects it, else Windows by name."""
+"""Steam installs: the native build when the game has one (as Steam does), the
+player's per-game choice first; Windows by name when there is no Linux build."""
 import asyncio
 import sys
 import unittest
@@ -13,10 +14,22 @@ from mudosd.providers.steam import SteamProvider  # noqa: E402
 GAME = {"extra": {"appId": "1262060"}, "title": "Battle Ram"}
 
 
-def provider(errors):
+def provider(errors, *, platforms=None, preference=None):
+    """`platforms`: the store's list (None: no info, Aurelia picks);
+    `preference`: Aurelia's per-game platform."""
     p = SteamProvider.__new__(SteamProvider)
     p._ensure_ready = mock.AsyncMock()
     calls = []
+
+    async def json_(*args, **kw):
+        if args[:2] == ("config", "game"):
+            return {"platform_preference": preference}
+        if args[0] == "info":
+            if platforms is None:
+                raise ProviderError("no store info")
+            return {"platforms": platforms}
+        raise AssertionError(args)
+    p._json = json_
 
     async def install(app_id, job, *opts):
         calls.append(opts)
@@ -44,6 +57,44 @@ class PlatformTest(unittest.TestCase):
         with self.assertRaises(ProviderError):
             asyncio.run(p.install(GAME, mock.Mock()))
         self.assertEqual(calls, [()])
+
+
+
+class NativeByDefaultTest(unittest.TestCase):
+    """Aurelia alone picks Windows for every game; Mudos asks for the Linux
+    build of a game that has one."""
+
+    def test_game_with_a_linux_version_installs_linux(self):
+        p, calls = provider([None], platforms=["Windows", "macOS", "Linux"])   # FEZ
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux")])
+
+    def test_windows_only_game_lets_aurelia_pick(self):
+        p, calls = provider([None], platforms=["Windows"])
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [()])
+
+    def test_listed_linux_without_depots_installs_windows(self):
+        p, calls = provider(["No native Linux depots found. This game may only support Windows (Proton)."],
+                            platforms=["Windows", "Linux"])      # Battle Ram
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux"), ("--platform", "windows")])
+
+    def test_players_choice_of_windows_wins(self):
+        p, calls = provider([None], platforms=["Windows", "Linux"], preference="windows")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "windows")])
+
+    def test_players_choice_of_linux_wins(self):
+        p, calls = provider([None], platforms=["Windows"], preference="Linux")
+        asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux")])
+
+    def test_other_errors_with_a_platform_are_not_retried(self):
+        p, calls = provider(["Not enough space"], platforms=["Linux"])
+        with self.assertRaises(ProviderError):
+            asyncio.run(p.install(GAME, mock.Mock()))
+        self.assertEqual(calls, [("--platform", "linux")])
 
 
 if __name__ == "__main__":

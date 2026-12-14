@@ -21,7 +21,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
 | B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
 | B12 | Home Saves from the seed is only half set up (address filled in, never switched on, nothing says so); games without store cloud saves are not backed up | Saves | [Home Saves from the seed is only half set up…] |
-| B14 | Every Steam game installs its Windows build, even with a native Linux one (Aurelia's automatic choice is Windows; Mudos doesn't pass `--platform`) | Steam | [Every Steam game installs its Windows build…] |
+| B14 | Steam builds: **native by default is fixed** (see below); still to do: a per-game *Version: Linux / Windows* switch in Launch options, and the game page saying which build is installed | Steam | [Every Steam game installs its Windows build…] |
 | B13 | A game's first-run setup looks hung: ProtonFixes downloads redistributables (DirectX Jun2010, 95 MB at 41 KB/s) behind the launch cover with no progress | Launcher / Proton | [A game's first-run setup looks hung…] |
 | B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
 
@@ -84,6 +84,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | RomM downloads cut short resume instead of starting over; no TypeError retry in installs | e237070 |
 | Home Saves: "Finish setting up" asks for the password once; a failed retry shows its error (part 2 of B12) | 30e9cea |
 | Steam DRM race: games start only once Valve's client has *signed in* (the old check passed ~20 s early); the quick-exit retry waits too | 0635cd1 |
+| Steam installs the native Linux build when a game has one (Aurelia alone picked Windows for every game); a per-game platform set in Aurelia wins; Windows when there are no Linux depots | (this commit) |
 
 ### State of the BC-250 UAT console (2026-12-14)
 
