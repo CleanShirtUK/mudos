@@ -10,6 +10,7 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 
 | # | Item | Area | Details |
 |---|---|---|---|
+| B14 | Mario Kart WiiCompiled (port) never starts: Mudos runs its *setup* AppImage bare (it prints usage, exit 1). The tool builds the game from the disc (`install --game <rvz> --install-dir <dir> --skip-retro-wfc-payload --progress-json`; the console has clang, cmake, ninja) and then plays it with `launch-base`. Port recipes need a one-time setup step and run arguments for this | Ports | 2026-12-14, console |
 | B2 | Keyboard-and-mouse mode still sends the controller to the game (menus and game move together) | Controllers | [Keyboard-and-mouse mode still sends the controller…] |
 | B3 | The two spare CPU cores are never unlocked | BC-250 | [BC-250: the two spare CPU cores…] |
 | B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
