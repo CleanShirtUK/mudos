@@ -94,7 +94,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
-| B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | (this commit) |
+| B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | b0298be |
 | First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |
 | The Steam client's sign-in window comes to the front | 9c2d889 |
 | Menus with live data (BC-250 Hardware) no longer jump | a482757 |
