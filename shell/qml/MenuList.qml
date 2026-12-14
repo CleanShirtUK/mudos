@@ -8,15 +8,21 @@ ListView {
     id: list
     property var items: []
     property int rowHeight: 84
-    // Rows are rebuilt whenever what they show changes (a count, a status):
-    // keep the selection where it was rather than jumping back to the top.
+    // Pages rebuild `items` whenever what a row shows changes (a status, a
+    // live sensor every few seconds). The model is only the row count, and
+    // each row reads its entry from `items`, so a rebuild refreshes the rows
+    // in place: the list is reset (rows recreated, scrolled to the top, then
+    // animated back to the selection, which looked like the menu jumping)
+    // only when the number of rows changes.
     onItemsChanged: {
+        if (model === items.length) return
         const keep = currentIndex
-        model = items
+        model = items.length
         currentIndex = Math.max(0, Math.min(keep, items.length - 1))
+        positionViewAtIndex(currentIndex, ListView.Contain)
         skipHeading(1)
     }
-    Component.onCompleted: { model = items; skipHeading(1) }
+    Component.onCompleted: { model = items.length; skipHeading(1) }
     // Never rest on a heading: go on the way the selection was moving (or
     // back, at either end).
     property int lastIndex: 0
@@ -65,8 +71,8 @@ ListView {
 
     delegate: Rectangle {
         id: row
-        required property var modelData
         required property int index
+        readonly property var modelData: list.items[index] || ({})
         readonly property bool current: ListView.isCurrentItem && list.activeFocus
         readonly property bool heading: !!modelData.heading
         width: list.width
