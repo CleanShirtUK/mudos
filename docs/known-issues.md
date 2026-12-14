@@ -77,6 +77,16 @@ kGuide and the axis handler):
 
 ## Smaller findings from the BC-250 run (2026-12-14)
 
+- **To do: Quick Settings follows the theme only in colour.** Each theme has
+  its own in-game Guide (`layouts/<theme>/<Theme>Guide.qml`: Liquid's glass
+  slab, XMB's bar, Teletext's page…), but Quick Settings is one shared
+  `QuickSettingsOverlay.qml` (a two-across tile grid) that only picks up
+  `Theme` colours. Wanted: it looks like it belongs to each theme (shape,
+  type, motion, backdrop: Liquid glass and lens, Teletext blocks, XMB's
+  rows). Approach: keep the settings logic in one place (a non-visual model
+  of the tiles and their actions) and give each layout its own view of it,
+  as the Guides already do; themes without one fall back to the grid.
+
 - **To do: Downloads in Quick Settings.** Downloads is only reachable from
   its own page today; a Quick Settings tile (Guide) showing the running
   download and its progress, opening the Downloads page, would make it one
