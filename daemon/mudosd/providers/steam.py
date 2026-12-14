@@ -80,6 +80,16 @@ class SteamProvider(Provider):
             return
         if self._configured:
             return
+        # One at a time: the catalogue, account and art reads arrive together
+        # at start-up, and each used to pass the check above before any had
+        # finished, so Aurelia was configured and restarted five times in a
+        # second (under the catalogue read it was meant for: P5, P6).
+        lock = self.__dict__.setdefault("_ready_lock", asyncio.Lock())
+        async with lock:
+            if not self._configured:
+                await self._configure()
+
+    async def _configure(self) -> None:
         self.library.mkdir(parents=True, exist_ok=True)
         config_dir = _aurelia_config_dir()
         path = config_dir / "config.json"
