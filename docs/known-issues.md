@@ -1,6 +1,7 @@
 # Known issues
 
-Found in UAT and not fixed yet. Newest first.
+Found in UAT and not fixed yet, newest first: the details. The prioritised
+list to work from is [backlog.md](backlog.md).
 
 ## BC-250 processor speeds below 3,500 MHz never apply; the start-up service fails (2026-12-14)
 
@@ -76,6 +77,21 @@ kGuide and the axis handler):
 - A hint in the Guide menu: "Hold Guide + right stick: pointer".
 
 ## Smaller findings from the BC-250 run (2026-12-14)
+
+- **Live installer: seeded Wi-Fi does not connect until the Wi-Fi screen.**
+  With `MUDOS-SEED` Wi-Fi credentials, the live installer stays offline
+  until its Wi-Fi step is reached; only then does it join. It should join the
+  seeded network as soon as the seed is read (at boot), so the network is up
+  for everything before that screen, and that screen just confirms it.
+- **RomM: prefer the server's local address.** The console reached RomM
+  through its public, Cloudflare-proxied address
+  (`https://romm.…`), which cut large transfers short (20 MB of 2.8 GB; 109 MB
+  of 338 MB) and crawled. Pointed at the LAN address
+  (`http://192.168.0.197:8090`) by hand, transfers are direct. Wanted: an
+  optional *local address* beside the public one in RomM's sign-in, tried
+  first and fallen back from (or found on the network); downloads always use
+  whichever answers. (The remaining slowness in UAT was the RomM server's own
+  Wi-Fi, busy with another download: not Mudos.)
 
 - **To do: Quick Settings follows the theme only in colour.** Each theme has
   its own in-game Guide (`layouts/<theme>/<Theme>Guide.qml`: Liquid's glass

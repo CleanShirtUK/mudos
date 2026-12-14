@@ -1,0 +1,71 @@
+# Backlog
+
+One line per item, most important first. The details (what was seen, the
+cause, a suggested fix) are in [known-issues.md](known-issues.md), under the
+heading given in brackets. Add new findings there, and a line here.
+
+Last reviewed: 2026-12-14, after the BC-250 UAT run.
+
+## Bugs: something works wrongly
+
+| # | Item | Area | Details |
+|---|---|---|---|
+| B1 | Processor speeds below 3,500 MHz never apply, the page shows them anyway, the speed test's first two stages test stock speed, and `bc250-smu-oc.service` fails at every boot | BC-250 | [BC-250 processor speeds below 3,500 MHz…] |
+| B2 | Keyboard-and-mouse mode still sends the controller to the game (menus and game move together) | Controllers | [Keyboard-and-mouse mode still sends the controller…] |
+| B3 | The two spare CPU cores are never unlocked | BC-250 | [BC-250: the two spare CPU cores…] |
+| B4 | Guided tuning's "36 cores" step applies 32 (wrong mask) | BC-250 | [BC-250 guided tuning: the "36 cores" step is 32] |
+| B5 | Onboarding says Lossless Scaling isn't in your Steam library (ownership checked while the library is still held) | Onboarding | [Onboarding: Lossless Scaling…] |
+| B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
+| B7 | Live installer: restarting after install waits 90 s on a stop job | Installer | [Live installer: restart after installing…] |
+| B8 | KytyPS5: a title that fails to load leaves Kyty's own mouse-driven window up | PS5 | [Smaller findings…] |
+| B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
+| B10 | The shell ignores SIGTERM (only SIGKILL restarts it) | Shell | [Smaller findings…] |
+| B11 | The Steam client's own sign-in shows the "Starting Steam Linux Runtime" launch text | Steam | [Steam client sign-in…] (the rest is fixed) |
+
+## Features and design changes
+
+| # | Item | Area | Details |
+|---|---|---|---|
+| F1 | Quick pointer in games: hold Guide + right stick (Guide-hold alone stays the power menu) | Controllers | [In-game quick pointer…] |
+| F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
+| F3 | Reconsider the 24-core stress step in guided tuning | BC-250 | [BC-250 guided tuning: wants a real progress bar…] |
+| F4 | Quick Settings drawn by each theme, not only coloured by it | Themes | [Smaller findings…] |
+| F5 | A Downloads tile in Quick Settings | Downloads | [Smaller findings…] |
+| F6 | A store/platform badge on game cards (PS5, Xbox, RomM…) | Library | [Smaller findings…] |
+| F7 | RomM: an optional local address, tried before the public one | RomM | [Smaller findings…] |
+
+## Polish and performance
+
+| # | Item | Area | Details |
+|---|---|---|---|
+| P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill) | Launcher | [Smaller findings…] |
+| P2 | Library setup's artwork stage reads "0 of 0" at first | Setup | [Smaller findings…] |
+| P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
+| P4 | Missing covers (404s) are asked for again every time a card shows | Library | [Smaller findings…] |
+| P5 | Aurelia reconfigured five times in a second while reading Steam | Steam | [Smaller findings…] |
+| P6 | Steam's catalogue is "slow, listed as checking" on the first read | Steam | [Smaller findings…] |
+| P7 | Proton 11 prefixes miss `amdxcffx64.dll` (AMD frame generation only) | Proton | [Smaller findings…] |
+
+## Fixed on `dev`, not yet in an image
+
+These need the next build. The BC-250 UAT console has some of them by hand
+(see below).
+
+| Fix | Commit |
+|---|---|
+| First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |
+| The Steam client's sign-in window comes to the front | 9c2d889 |
+| Menus with live data (BC-250 Hardware) no longer jump | a482757 |
+| Downloads page no longer jumps; the selection follows its download | e69355e |
+| RomM downloads cut short resume instead of starting over; no TypeError retry in installs | e237070 |
+
+### State of the BC-250 UAT console (2026-12-14)
+
+- **Shell:** built on the console from `dev` (includes 9c2d889, a482757,
+  e69355e); the previous binary is `/usr/bin/mudos-shell.before-menufix`.
+- **Daemon:** today's files are copied into `/usr/lib/mudos/daemon` (where
+  the service actually runs from; not `/opt/mudos`), but they only take
+  effect when `mudosd` restarts. Restart it between downloads.
+- **RomM address:** changed by hand to `http://192.168.0.197:8090`.
+- **Processor speed:** `/etc/bc250-smu-oc.conf` holds 3,000 MHz, so
+  `bc250-smu-oc.service` fails at boot (B1). Harmless.
