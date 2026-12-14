@@ -93,7 +93,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
-| B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | (this commit) |
+| B4: guided tuning's 36-core step is really 36 (`0x1f,0x1f,0x0f,0x0f`; was 0x17 x4 = 32); a test checks every step's label against its mask. Not yet run on the hardware | 058960a |
 | B15: `mudosd` stops in 0.5 s, not 90 s: stopping no longer waits on worker threads stuck on a download (asyncio.run joined the executor; a RomM download on a slow server never returned) | b0298be |
 | First setup: the "Setting up your library" screen shows and the library builds after onboarding | 7290532 |
 | The Steam client's sign-in window comes to the front | 9c2d889 |
