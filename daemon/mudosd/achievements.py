@@ -546,5 +546,8 @@ class Achievements:
         for item in data["items"]:
             if item["unlocked"] and item["id"] not in seen:
                 seen.add(item["id"])
+                lag = time.time() - item["unlockedAt"] if item["unlockedAt"] else 0
+                log.info("achievement unlocked in %s: %r (shown %.0f s after it was earned)",
+                         game_id, item["name"], lag)
                 self.ctx.rpc.notify("achievements.unlocked", {"gameId": game_id, "title": game["title"], **item})
         self.ctx.rpc.notify("achievements.changed", {"gameId": game_id, **data})
