@@ -2,6 +2,32 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## BC-250: the two spare CPU cores are never unlocked (2026-12-14, BC-250)
+
+Guided tuning unlocks graphics cores and raises speeds, but the processor
+stays at 6 of its 8 cores (lscpu on the console: 6 cores, 12 threads). The
+community toolkit the first BC-250 was set up with offered a CPU core unlock
+in two stages, both from MIT-licensed projects, so Mudos can ship them:
+
+1. **Try it (volatile):** `rw-r-r-0644/bc250-core-unlock`
+   (`bc250-unlock-cores.py`): one SMU mailbox write that enables the extra
+   cores until the next *cold* boot (a warm reboot keeps it; a full power-off
+   clears it, which is also the recovery if it is unstable). The toolkit then
+   asked for a reboot and an all-core stress test.
+2. **Make it permanent:** `Hexxeh/bc250-efi-core-unlock` (built on
+   `yoppeh/efi`): `COREUNLOCK.EFI` as a UEFI boot entry ("CoreUnlock") that
+   runs before the bootloader on every boot. The entry must stay first in
+   BootOrder: `limine-update` and friends can put theirs back in front, so
+   the toolkit re-pinned it after bootloader updates.
+
+To do: vendor both (pinned commits, LICENSE kept), add a "Processor cores"
+step to guided tuning (and BC-250 Hardware): try → warm reboot → all-core
+stress (stress-ng on 16 threads) → make permanent; and keep the boot entry
+first after every `limine-update` (a pacman hook, or in mudos-update /
+setup-bc250.sh). bc250-trial-check's rollback cannot undo stage 1 by itself
+(it survives a warm reboot): the recovery text must say "turn it fully off".
+Needs care: a bad CoreUnlock entry is a boot problem, not a settings one.
+
 ## BC-250 guided tuning: the "36 cores" step is 32 (2026-12-14, BC-250)
 
 `CU_LADDER` in `daemon/mudosd/hardware/bc250.py` gives 36 CUs as
