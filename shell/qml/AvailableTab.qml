@@ -104,12 +104,19 @@ FocusScope {
             readonly property bool onViewAll: row.visible && row.currentIndex === 0 && games.count > 0
             readonly property var focusGame: row.visible && row.currentIndex > 0 && games.count
                                              ? games.get(row.currentIndex - 1) : null
-            readonly property var focusPort: portsShelf && portRow.currentIndex >= 0 ? tab.readyPorts[portRow.currentIndex] : null
+            // The native versions row starts with View All too (index 0): every
+            // native version, not only those ready for games at hand.
+            readonly property bool onPortsAll: portsShelf && portRow.currentIndex === 0
+            readonly property var focusPort: portsShelf && portRow.currentIndex > 0 ? tab.readyPorts[portRow.currentIndex - 1] : null
             width: shelves.width
             height: 64 + (portsShelf ? 448 : signedOut || !provider.available || games.count === 0 ? 150 : 448)
             focus: ListView.isCurrentItem
 
             function openAll() {
+                if (shelf.portsShelf) {
+                    tab.shell.push(Qt.resolvedUrl("PortsBrowsePage.qml"), { shell: tab.shell })
+                    return
+                }
                 tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                     shell: tab.shell,
                     title: Sources.shelfName(shelf),
@@ -268,7 +275,7 @@ FocusScope {
                 leftMargin: tab.side
                 rightMargin: tab.side
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
-                model: shelf.portsShelf ? tab.readyPorts : []
+                model: shelf.portsShelf ? tab.readyPorts.length + 1 : 0
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: tab.side
@@ -276,24 +283,39 @@ FocusScope {
                 highlightMoveDuration: Theme.normal
                 delegate: Item {
                     id: pslot
-                    required property var modelData
                     required property int index
+                    readonly property bool isViewAll: index === 0
+                    readonly property var port: index > 0 ? tab.readyPorts[index - 1] : null
                     readonly property bool isSel: ListView.isCurrentItem && portRow.activeFocus
                     width: 240
                     height: portRow.height
                     z: isSel ? 2 : 1
+                    ViewAllCard {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: pslot.isViewAll
+                        title: "View All"
+                        count: tab.readyPorts.length
+                        selected: pslot.isSel
+                    }
                     StoreCard {
                         anchors.verticalCenter: parent.verticalCenter
-                        game: pslot.modelData
+                        visible: !pslot.isViewAll
+                        game: pslot.port || ({})
                         selected: pslot.isSel
                         onActivated: {
                             portRow.currentIndex = pslot.index
-                            tab.openPort(pslot.modelData)
+                            if (pslot.port) tab.openPort(pslot.port)
                         }
                     }
                 }
                 Keys.onPressed: (event) => {
-                    if (Buttons.is(event, Buttons.a) && shelf.focusPort) { tab.openPort(shelf.focusPort); event.accepted = true }
+                    if ((Buttons.is(event, Buttons.a) && shelf.onPortsAll) || event.key === Buttons.y) {
+                        shelf.openAll()
+                        event.accepted = true
+                    } else if (Buttons.is(event, Buttons.a) && shelf.focusPort) {
+                        tab.openPort(shelf.focusPort)
+                        event.accepted = true
+                    }
                 }
             }
             EdgeFade {
@@ -321,8 +343,10 @@ FocusScope {
         hints: {
             const sh = shelf, g = sh ? sh.focusGame : null
             const refreshHint = { button: "x", text: tab.anyRefreshing ? "Refreshing…" : "Refresh" }
+            if (sh && sh.onPortsAll)
+                return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.portsShelf)
-                return [{ button: "a", text: "Open" }, refreshHint, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Open" }, refreshHint, { button: "y", text: "See all" }, { button: "start", text: "Browse by…" }]
             if (sh && sh.onViewAll)
                 return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
             if (g && g.id)
