@@ -5,10 +5,14 @@ import Mudos
 // with a silky double-buffered hero crossfade for the focused game on Home.
 Item {
     id: root
+    // The first art not known to fail (Ui.missingArt): a 404 is asked for once
+    // a session, then the next kind of art is used.
+    property int failures: 0
     property string pendingHeroUrl: {
+        failures
         const g = Ui.liquidHero
         if (!g || !g.art) return ""
-        return g.art.hero || g.art.landscape || g.art.cover || ""
+        return [g.art.hero, g.art.landscape, g.art.cover].find(u => u && !Ui.artMissing(u)) || ""
     }
     property bool useSlotB: false
     property string heroUrlA: ""
@@ -79,7 +83,10 @@ Item {
                 cache: true
                 sourceSize: Qt.size(1920, 1080)
                 opacity: (!root.useSlotB && status === Image.Ready) ? 1.0 : 0.0
-                onStatusChanged: if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB) root.useSlotB = false
+                onStatusChanged: {
+                    if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB) root.useSlotB = false
+                    if (status === Image.Error) { Ui.markArtMissing(root.heroUrlA); root.failures++ }
+                }
                 Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
             }
             Image {
@@ -91,7 +98,10 @@ Item {
                 cache: true
                 sourceSize: Qt.size(1920, 1080)
                 opacity: (root.useSlotB && status === Image.Ready) ? 1.0 : 0.0
-                onStatusChanged: if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB) root.useSlotB = true
+                onStatusChanged: {
+                    if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB) root.useSlotB = true
+                    if (status === Image.Error) { Ui.markArtMissing(root.heroUrlB); root.failures++ }
+                }
                 Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
             }
         }

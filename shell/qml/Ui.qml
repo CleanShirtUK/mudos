@@ -18,5 +18,11 @@ QtObject {
     // Active hardware profile ("pc" | "bc250" | "handheld") and touch/handheld state.
     property string hardwareProfile: "pc"
     property bool touchMode: hardwareProfile === "handheld"
+    // Artwork addresses that failed to load (404s: some Steam library art and
+    // libretro thumbnails), remembered for the session so a card never asks
+    // for them again each time it is shown. Plain object: no bindings fire.
+    property var missingArt: ({})
+    function artMissing(url) { return !!url && missingArt[url] === true }
+    function markArtMissing(url) { if (url) missingArt[url] = true }
     property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, watts: 0, minutesRemaining: -1 } })
 }

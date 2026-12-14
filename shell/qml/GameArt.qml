@@ -15,10 +15,14 @@ Item {
     // tiles (like Aqua's swelling dock icons) never reload/flicker mid-animation.
     property size decodeSize: kind === "hero" ? Qt.size(1920, 1080) : Qt.size(300, 450)
 
+    // The first choice not known to fail (Ui.missingArt): a 404 is asked for
+    // once a session, then the next kind of art, or the placeholder, is used.
+    property int failures: 0
     readonly property string source: {
+        failures   // re-evaluated after a failure
         const a = art || {}
-        if (kind === "hero") return a.hero || a.landscape || a.cover || ""
-        return a.cover || ""
+        const choices = kind === "hero" ? [a.hero, a.landscape, a.cover] : [a.cover]
+        return choices.find(u => u && !Ui.artMissing(u)) || ""
     }
     readonly property bool ready: image.status === Image.Ready
 
@@ -75,6 +79,7 @@ Item {
         asynchronous: true
         cache: true
         sourceSize: root.decodeSize
+        onStatusChanged: if (status === Image.Error) { Ui.markArtMissing(root.source); root.failures++ }   // the address as chosen (Qt reports it re-encoded)
         opacity: ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
     }

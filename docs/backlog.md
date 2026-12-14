@@ -48,7 +48,6 @@ Last reviewed: 2026-12-14, after the BC-250 UAT run.
 |---|---|---|---|
 | P1 | Quit leaves Wine/AppImage helpers for the 6 s stop timeout (a slower quit, not a hard kill). The Amnesia Redux port ignores SIGTERM itself: Quit ends it with SIGKILL (exit -9) after the timeout | Launcher | [Smaller findings…] |
 | P3 | Artwork for a big library is slow (~1 game/s, ~1 hour for 3,466) | Library | [Smaller findings…] |
-| P4 | Missing covers (404s) are asked for again every time a card shows | Library | [Smaller findings…] |
 | P5 | Aurelia reconfigured five times in a second while reading Steam | Steam | [Smaller findings…] |
 | P6 | Steam's catalogue is "slow, listed as checking" on the first read | Steam | [Smaller findings…] |
 | P7 | Proton 11 prefixes miss `amdxcffx64.dll` (AMD frame generation only) | Proton | [Smaller findings…] |
@@ -89,6 +88,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P4: art that fails to load (404) is remembered for the session and not asked for again; the next kind of art is used instead (cards, Home's hero, Liquid's backdrop). Builds and runs; a live 404 not reproduced in the check | (this commit) |
 | B11: Steam's own sign-in says "Opening Steam… Sign in on Steam's window", not "Starting Steam Linux Runtime…" (not tried live: it needs Steam signed out) | b4b7311 |
 | P2: no "0 of 0" while a look-up starts (System › Lookups and the Metadata page say *Looking up…* until the count is known; the setup screen already did) | 4d7d5ea |
 | F5: a Downloads tile in Quick Settings ("40% · 4 downloads"); A lists every download with its stage, percentage and speed, live; at Home, *Open Downloads* goes to the full page (over a game, only the list: a game never shows full Home) | 8d29cbd |

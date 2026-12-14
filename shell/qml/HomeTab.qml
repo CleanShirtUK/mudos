@@ -19,7 +19,13 @@ FocusScope {
     }
 
     // Smooth double-buffered hero crossfade (debounced slightly on fast scroll)
-    property string pendingHeroUrl: current && current.art ? (current.art.hero || current.art.landscape || current.art.cover || "") : ""
+    // The first art not known to fail (Ui.missingArt), as GameArt does.
+    property int heroFailures: 0
+    property string pendingHeroUrl: {
+        heroFailures
+        const a = current && current.art
+        return a ? [a.hero, a.landscape, a.cover].find(u => u && !Ui.artMissing(u)) || "" : ""
+    }
     property bool useSlotB: false
     property string heroUrlA: ""
     property string heroUrlB: ""
@@ -50,7 +56,10 @@ FocusScope {
         cache: true
         sourceSize: Qt.size(1920, 1080)
         opacity: (!tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
-        onStatusChanged: if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB) tab.useSlotB = false
+        onStatusChanged: {
+            if (status === Image.Ready && tab.heroUrlA === tab.pendingHeroUrl && tab.useSlotB) tab.useSlotB = false
+            if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlA); tab.heroFailures++ }
+        }
         Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
     }
     Image {
@@ -62,7 +71,10 @@ FocusScope {
         cache: true
         sourceSize: Qt.size(1920, 1080)
         opacity: (tab.useSlotB && status === Image.Ready) ? 1.0 : 0.0
-        onStatusChanged: if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB) tab.useSlotB = true
+        onStatusChanged: {
+            if (status === Image.Ready && tab.heroUrlB === tab.pendingHeroUrl && !tab.useSlotB) tab.useSlotB = true
+            if (status === Image.Error) { Ui.markArtMissing(tab.heroUrlB); tab.heroFailures++ }
+        }
         Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
     }
 
