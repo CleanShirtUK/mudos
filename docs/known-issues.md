@@ -2,6 +2,42 @@
 
 Found in UAT and not fixed yet. Newest first.
 
+## Smaller findings from the BC-250 run (2026-12-14)
+
+- **Game Pass: cloud-save upload after quitting may not run.** A Xodus game
+  (9PK087LNGJC5) launched cleanly (decrypted view, new Proton 11 prefix,
+  `xodus-savesync: cloud 1 downloaded 2`, shown, guide pause/resume). Quit
+  from the guide sends SIGTERM to `xodus-cli run` itself (`exited with -15`),
+  and no upload was logged afterwards. If xodus-cli uploads after the game
+  exits, a quit kills that step. To check: play, save, Quit, then look for an
+  upload / compare the cloud. Fix would be to stop the game's own processes
+  and let xodus-cli finish (as the Steam/Epic paths wait for save uploads).
+- **Quit leaves `winedevice.exe` behind:** the game scope's stop timed out and
+  systemd SIGKILLed it after ~6 s. Harmless, but quitting takes longer than it
+  should; `wineserver -k` on quit would end it promptly.
+- **Proton 11 prefix:** "Error while copying … amdxcffx64.dll: No such file"
+  on prefix creation (AMD FidelityFX frame-generation DLL the runtime expects).
+  Only matters for games using AMD's frame generation.
+- **The shell ignores SIGTERM** (`kill <pid>` did nothing; only SIGKILL
+  restarted it). Restarting the session, and a clean shutdown, both want it
+  to quit on SIGTERM.
+- **Setup's artwork stage shows "0 of 0"** while only the free-art pass runs
+  (it reports no counts) and while the main pass starts: LibrarySetupPage
+  then shows an indeterminate bar, fine, but the text should not read 0 of 0.
+- **Artwork for a big library is slow:** ~1 game/s, so ~1 hour for 3,466
+  games (3,234 RomM). Batching the per-game art lookups would help; "Start to
+  play now" covers it meanwhile.
+- **Aurelia reconfigured five times in a second** while Steam's catalogue was
+  read (`mudosd.steam: Aurelia configured: …` ×5): wants de-duplicating.
+- **Steam catalogue "state slow, listed as checking"** at the start of the
+  build: it then completed (114 games), but the first read is slow.
+- **Missing covers:** some Steam library art and libretro thumbnail URLs 404
+  (logged per attempt by QML Image). They fall back to the placeholder, but
+  the misses should be remembered rather than retried every time a card shows.
+
+Memory during the build and afterwards: the shell stayed under 700 MB (382 MB
+after the 3,466-game reset), against 12.7 GiB before the first-setup change.
+
 ## BC-250: the two spare CPU cores are never unlocked (2026-12-14, BC-250)
 
 Guided tuning unlocks graphics cores and raises speeds, but the processor
