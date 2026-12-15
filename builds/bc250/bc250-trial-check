@@ -165,6 +165,8 @@ def edit_governor(text: str, lo: int, hi: int, tc: int) -> str:
             line = f"max = {hi}\n"
         elif section == "temperature" and re.match(r"^throttling\s*=", line):
             line = f"throttling = {tc}\n"
+        elif section == "temperature" and re.match(r"^throttling_recovery\s*=", line):
+            line = f"throttling_recovery = {tc - 5}\n"
         out.append(line)
     return "".join(out)
 

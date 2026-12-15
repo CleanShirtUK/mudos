@@ -70,6 +70,13 @@ CU_LADDER: list[tuple[int, str]] = [
 # stable. cpuMhz 0 = stock: no overclock config at all.
 STOCK_MHZ = 3500
 OC_MAX_MHZ = 3800
+# The GPU's throttle temperature (edge sensor), apart from the processor's
+# maxTemp. 83 °C: community figures put this board's safe range under load at
+# 70-85 °C and instability above 90 °C; the governor lowers the clock in steps,
+# so the GPU peaks a few degrees over it (GTA VI at 85: 87-88 °C). It recovers
+# 5 °C below. 80 held GTA VI's GPU at 1220 of 1850 MHz with the fans at full.
+GPU_THROTTLE_C = 83
+
 OC_LADDER: list[dict[str, Any]] = [
     {"name": "Stock", "cpuMhz": 0, "scale": 0, "gpuMaxMhz": 1500, "maxTemp": 80},
     {"name": "Efficient", "cpuMhz": 3500, "scale": -16, "gpuMaxMhz": 1550, "maxTemp": 80},
@@ -230,7 +237,7 @@ def _read_smu_conf(path: Path) -> dict[str, Any]:
 
 
 def parse_gpu_governor(path: Path = GPU_GOV_CONF) -> dict[str, Any]:
-    out = {"minMhz": 500, "maxMhz": 1600, "throttleC": 80}
+    out = {"minMhz": 500, "maxMhz": 1600, "throttleC": GPU_THROTTLE_C}
     if not path.is_file():
         return out
     try:
@@ -426,7 +433,7 @@ class Bc250Hardware:
         self._push()
         return self.rpc_status()
 
-    async def rpc_set_gpu_ceiling(self, max_mhz: int, min_mhz: int = 500, throttle_c: int = 80) -> dict[str, Any]:
+    async def rpc_set_gpu_ceiling(self, max_mhz: int, min_mhz: int = 500, throttle_c: int = GPU_THROTTLE_C) -> dict[str, Any]:
         lo, hi, tc = int(min_mhz), int(max_mhz), int(throttle_c)
         if not (300 <= lo <= 1200) or not (1000 <= hi <= 2200) or lo >= hi or not (70 <= tc <= 90):
             raise RpcError("GPU governor parameters out of safe range.")
@@ -609,7 +616,7 @@ class Bc250Hardware:
             await self._run_helper(f"bc250-smu-apply:{prof['cpuMhz']}:{prof['scale']}:{prof['maxTemp']}"
                                    if prof["cpuMhz"] else "bc250-smu-stock")
         if tools["gpuGovernor"]:
-            await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{prof['maxTemp']}")
+            await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{GPU_THROTTLE_C}")
 
     def rpc_guide_done(self, done: bool = True) -> dict[str, Any]:
         self.ctx.db.set_setting("bc250.guideDone", bool(done))

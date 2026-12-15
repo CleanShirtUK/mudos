@@ -18,7 +18,7 @@ SubPage {
         sensors: {},
         cu: { mask: "", activeCus: 24, maxCus: 40 },
         cpu: { freqMhz: 3500, scale: 0, maxTemp: 80, stock: true },
-        gpu: { minMhz: 500, maxMhz: 1600, throttleC: 80 },
+        gpu: { minMhz: 500, maxMhz: 1600, throttleC: 83 },
         fan: { preset: "balanced", presets: [] },
         memory: { gttGb: 14, optionsGb: [4, 8, 12, 14], rebootRequired: false },
         test: { running: false, stage: "", progress: 0, passed: null, summary: "" },
@@ -89,7 +89,7 @@ SubPage {
         const cur = (hw.gpu && hw.gpu.maxMhz) || 1600
         const idx = gpuSteps.indexOf(cur)
         const nxt = gpuSteps[(idx + 1) % gpuSteps.length]
-        Backend.call("bc250.setGpuCeiling", { maxMhz: nxt, minMhz: 500, throttleC: 80 }, (r, e) => {
+        Backend.call("bc250.setGpuCeiling", { maxMhz: nxt, minMhz: 500, throttleC: (hw.gpu && hw.gpu.throttleC) || 83 }, (r, e) => {
             if (e) page.shell.toast(e, "bad")
             else { if (r) page.hw = r; page.shell.toast("Graphics top speed: " + nxt + " MHz", "good") }
         })

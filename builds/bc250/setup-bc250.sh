@@ -125,6 +125,14 @@ fi
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable bc250-trial-check.service >/dev/null 2>&1 || true
 
+# GPU throttle at 83 °C, recovering at 78 (the package ships 80/75, which held
+# heavy games' GPU at about 1220 of 1850 MHz with the fans at full). Same value
+# as GPU_THROTTLE_C in daemon/mudosd/hardware/bc250.py.
+gov_conf=/etc/cyan-skillfish-governor-smu/config.toml
+if [[ -f "$gov_conf" ]]; then
+    sed -i -E -e '/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = 83|; s|^throttling_recovery[[:space:]]*=.*|throttling_recovery = 78|}' "$gov_conf"
+fi
+
 # 4. Enable BC-250 tuning services when installed
 for svc in bc250-cu-apply.service bc250-smu-oc.service cyan-skillfish-governor-smu.service bc250-fancurve.service ananicy-cpp.service; do
     if systemctl list-unit-files "$svc" >/dev/null 2>&1; then

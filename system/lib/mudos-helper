@@ -173,7 +173,7 @@ bc250-gpu-apply:*)
     if [[ -f "$conf" ]]; then
         sed -i -E \
             -e "/^\[frequency-range\]/,/^\[/{s|^min[[:space:]]*=.*|min = $lo|; s|^max[[:space:]]*=.*|max = $hi|}" \
-            -e "/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = $tc|}" \
+            -e "/^\[temperature\]/,/^\[/{s|^throttling[[:space:]]*=.*|throttling = $tc|; s|^throttling_recovery[[:space:]]*=.*|throttling_recovery = $((tc - 5))|}" \
             -e "s|^min_frequency[[:space:]]*=.*|min_frequency = $lo|; s|^max_frequency[[:space:]]*=.*|max_frequency = $hi|; s|^throttle_temp[[:space:]]*=.*|throttle_temp = $tc|" \
             "$conf"
         systemctl restart cyan-skillfish-governor-smu.service 2>/dev/null || true
