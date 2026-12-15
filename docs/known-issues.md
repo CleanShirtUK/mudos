@@ -3,6 +3,37 @@
 Found in UAT and not fixed yet, newest first: the details. The prioritised
 list to work from is [backlog.md](backlog.md).
 
+## GTA VI on the BC-250: works end to end, held back by heat (2026-12-15, BC-250)
+
+The user's own dump (PPSA38500 v01.002.001), converted with Packwright, is in
+RomM (ps5, rom 3582). It downloads, is re-packed as LZ4 on the console
+(243.6 GB zstd -> 272.6 GB LZ4), starts through `kytyps5-run.sh`, comes to the
+front, takes the pad, plays, and quits back to Mudos with PS5 mode undone
+(scx stopped, GPU back on its governor, sysctls and zswap restored). Fixed on
+the way: the window's app id (a358067), Guide opening both menus (569ee7b).
+
+What limits it is heat, not Mudos or Kyty:
+- At the governor's 80 °C the GPU sat at about 1220 of 1850 MHz, 100 % busy,
+  fans at full; in a cutscene 18.7 fps rendered (37 shown with FSR 3 frame
+  generation), 1 % low 14.4. CPU about 55 % a core, memory not waiting (0.4 %).
+- At 85 °C the clock came back to 1830 MHz and the shown frame rate to 55-59,
+  but the GPU peaked at 87-88 °C and the CPU at 91. The limit is now 83/78
+  (d9ea069): community figures for this board are 70-85 °C under load,
+  instability over 90.
+- Better airflow (case redesign, user, pending) is what raises it further.
+
+Still open:
+- The seeded "60 FPS" patch doesn't lift the 30 fps cap at 60 Hz (its note
+  wants 120 Hz forced on); Kyty's shipped patch file has no "Unlock FPS",
+  which the community post used. To try: 720p instead of 1080p, and the
+  frame-rate patch question, once cooling is settled.
+- `amdgpu: Failed to create signal event notification slot` (and Kyty's
+  `KfdEopEvent: CREATE_EVENT failed`) at every launch: Kyty falls back, the
+  game runs. Noise.
+- The first GTA VI launch put the pad on player 2: a virtual test pad (UAT
+  tooling, now gone) was player 1. A real second pad would do the same; Kyty
+  has `KYTY_PAD_FOLLOW` for that, not tried.
+
 ## Every Steam game installs its Windows build, native versions included (2026-12-14, BC-250)
 
 Mudos installs Steam games with `aurelia install <app>` and no `--platform`
