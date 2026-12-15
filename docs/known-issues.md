@@ -441,3 +441,38 @@ restarting to see what is left; then give the installer a clean exit on
 SIGTERM (stop the gamepad thread, quit the main loop) and/or a short
 `TimeoutStopSec` on `mudos-live-installer.service`. The "Restart" action could
 also stop the installer service itself before asking for the reboot.
+
+## BC-250 guided tuning: state when paused (2026-12-15)
+
+Paused at the user's request (the fans at full are loud during calls).
+
+**The console now:** 8 processor cores (mudos-coreunlock.efi, mode on,
+confirmed), 40 graphics cores, processor 3,500 MHz with a -22 undervolt and
+80 °C cap, graphics top speed 1,600 MHz (Performance, from before 8 cores:
+not yet tested on 8 cores). Fan preset as the player left it.
+
+**Run on the console and working:**
+- Spare cores: trial start, 5-minute test on 16 threads (passed twice; 81 °C
+  peak with an 80 °C cap), confirmation two minutes into a start.
+- Recovery: a start marked unconfirmed, then a full power-off, came up on 6
+  cores with the recovery screen; Reset to stock performance put the cores,
+  graphics cores, speeds and fan back to stock.
+- Guided tuning run by the daemon: Start turns the cores on and restarts,
+  the guide carries on by itself after the restart, the test screen shows
+  each step and ends on the results.
+
+**Fixed on the way (each seen on the console):** a guide from stock failed
+the core test at 91 °C in 4 s (no cap at stock: the test now holds a stock
+processor at 80 °C) and the graphics test started hot and called a failed
+stock check a pass (it now cools first and says so); the speed test failed
+on single readings (now the limit must hold 10 s, or one reading reach
+95 °C: the user's decision).
+
+**Left to do:**
+1. Re-run guided tuning on 8 cores (no restart now): speeds with the
+   sustained-heat rule; Maximum (1,850 MHz) has not passed yet.
+2. Watch whether home shows for a moment before the test screen after the
+   guide's restart (not seen; the next fresh install with the guide in setup).
+3. The GPU clock readout after the unlock (upstream reports 18-60 MHz at idle
+   from amdgpu): check the overlay and sysfs.
+4. Add these checks to the UAT checklist.
