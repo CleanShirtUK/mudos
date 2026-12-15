@@ -492,18 +492,22 @@ class EmulationProvider(Provider):
         return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
                            "-L", str(core), str(rom)], cwd=str(rom.parent))
 
+    def _by_name(self) -> bool:
+        pad = getattr(self.ctx, "gamepad", None)
+        return not hasattr(pad, "buttons") or pad.buttons() == "names"
+
     def _button_names_config(self, system: System) -> Path | None:
         """Face buttons by name (F13, the default): for a system whose pads
         are labelled A/B/X/Y the Nintendo way, the pad's A is the game's A
         (RetroPad's A is the right-hand button, so by position an Xbox pad's
         A was a SNES game's B). None when by position, or another system."""
-        gamepad = getattr(self.ctx, "gamepad", None)
-        mode = gamepad.buttons() if gamepad is not None and hasattr(gamepad, "buttons") else "names"
-        if mode != "names" or system.id not in NINTENDO_LABELS:
+        if not self._by_name() or system.id not in NINTENDO_LABELS:
             return None
         path = self.ctx.paths.provider_config(self.id) / "buttons-by-name.cfg"
+        pads = _probe_gamepads()
         text = "".join(f'input_player{n}_{k}_btn = "{v}"\n'
-                       for n in range(1, 5) for k, v in BY_NAME.items())
+                       for n in range(1, 5)
+                       for k, v in _face_buttons(pads[n-1] if n <= len(pads) else {}).items())
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.is_file() or path.read_text() != text:
             path.write_text(text)
@@ -658,7 +662,7 @@ class EmulationProvider(Provider):
                                          "ChallengeMode": "false", "Notifications": "false"}
                                         if ra else {"Enabled": "false"})
         if system.flatpak == "dev.eden_emu.eden":
-            eden_controls = _eden_controls_ini()
+            eden_controls = _eden_controls_ini(names=self._by_name())
             if eden_controls:
                 sections.setdefault("Controls", {}).update(eden_controls)
         changed = False
@@ -683,9 +687,20 @@ class EmulationProvider(Provider):
 
 # Systems whose pads say A, B, X, Y as Nintendo's do (A right, B bottom,
 # X top, Y left), run in RetroArch.
-NINTENDO_LABELS = frozenset({"nes", "snes", "gb", "gbc", "gba", "nds"})
+NINTENDO_LABELS = frozenset({"nes", "snes", "gb", "gbc", "gba", "nds", "gamecube", "wii"})
 # RetroPad button -> SDL button, by name: A0 B1 X2 Y3 to RetroPad a b x y.
 BY_NAME = {"a": 0, "b": 1, "x": 2, "y": 3}
+
+
+def _face_buttons(pad: dict, names: bool = True) -> dict[str, int]:
+    if not names:
+        return {"a": 1, "b": 0, "x": 3, "y": 2}
+    # SDL button labels A through Y have enum values 1..4. Unknown labels
+    # (including PlayStation symbols) retain the Xbox convention.
+    labels = pad.get("labels") or []
+    if sorted(labels) == [1, 2, 3, 4]:
+        return {key: labels.index(index + 1) for key, index in BY_NAME.items()}
+    return BY_NAME
 
 
 def _retropad_binds(players: int = 4) -> dict[str, str]:
@@ -786,6 +801,7 @@ sdl.SDL_GetGamepadGUIDForID.argtypes = [ctypes.c_uint32]
 sdl.SDL_GetGamepadGUIDForID.restype = GUID
 sdl.SDL_OpenGamepad.argtypes = [ctypes.c_uint32]
 sdl.SDL_OpenGamepad.restype = ctypes.c_void_p
+sdl.SDL_GetGamepadButtonLabel.argtypes = [ctypes.c_void_p, ctypes.c_int]
 sdl.SDL_GetGamepadBindings.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
 sdl.SDL_GetGamepadBindings.restype = ctypes.POINTER(ctypes.POINTER(GamepadBinding))
 sdl.SDL_CloseGamepad.argtypes = [ctypes.c_void_p]
@@ -807,6 +823,7 @@ for i in range(count.value):
     buttons = {}
     axes = {}
     gp = sdl.SDL_OpenGamepad(jid)
+    labels = [sdl.SDL_GetGamepadButtonLabel(gp, i) for i in range(4)] if gp else []
     if gp:
         bcount = ctypes.c_int(0)
         binds = sdl.SDL_GetGamepadBindings(gp, ctypes.byref(bcount))
@@ -830,7 +847,7 @@ for i in range(count.value):
         if binds:
             sdl.SDL_free(binds)
         sdl.SDL_CloseGamepad(gp)
-    out.append({"guid": guid, "buttons": buttons, "axes": axes})
+    out.append({"guid": guid, "labels": labels, "buttons": buttons, "axes": axes})
 if ids:
     sdl.SDL_free(ids)
 sdl.SDL_Quit()
@@ -907,7 +924,7 @@ def _eden_bind_token(prefix: str, spec: dict | None, *, trigger: bool = False) -
     return ""
 
 
-def _eden_controls_ini(pads: list[dict] | None = None) -> dict[str, str]:
+def _eden_controls_ini(pads: list[dict] | None = None, *, names: bool = True) -> dict[str, str]:
     """Build Eden's [Controls] INI entries for every connected gamepad (up to 4).
     Eden assigns `port` per normalized GUID and binds raw SDL joystick inputs."""
     if pads is None:
@@ -915,7 +932,6 @@ def _eden_controls_ini(pads: list[dict] | None = None) -> dict[str, str]:
     if not pads:
         return {}
     btn_map = {
-        "a": "0", "b": "1", "x": "2", "y": "3",
         "minus": "4", "plus": "6", "lstick": "7", "rstick": "8",
         "l": "9", "r": "10",
         "dup": "11", "ddown": "12", "dleft": "13", "dright": "14",
@@ -940,7 +956,8 @@ def _eden_controls_ini(pads: list[dict] | None = None) -> dict[str, str]:
         out[f"player_{player}_vibration_enabled"] = "true"
         buttons = pad.get("buttons") or {}
         axes = pad.get("axes") or {}
-        for eden_key, sdl_btn in btn_map.items():
+        faces = {k: str(v) for k, v in _face_buttons(pad, names).items()}
+        for eden_key, sdl_btn in (btn_map | faces).items():
             tok = _eden_bind_token(prefix, buttons.get(sdl_btn))
             if tok:
                 out[f"player_{player}_button_{eden_key}\\default"] = "false"

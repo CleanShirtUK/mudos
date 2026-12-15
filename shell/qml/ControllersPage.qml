@@ -120,7 +120,7 @@ SubPage {
                      + "Match the positions: a game's buttons sit where its own console had them, so a "
                      + "Nintendo game's A is the right-hand button (B on an Xbox controller).",
                 facts: [{ label: "Now", value: page.buttons === "names" ? "Match the names" : "Match the positions" }],
-                note: "Applies to NES, SNES, Game Boy and DS games from their next start. Press A to switch.",
+                note: "Applies to NES, SNES, Game Boy, DS, GameCube, Wii and Switch games from their next start. Press A to switch.",
             }
         }
         if (r.kind === "profile") {
