@@ -76,11 +76,18 @@ OC_MAX_MHZ = 3800
 # so the GPU peaks a few degrees over it (GTA VI at 85: 87-88 °C). It recovers
 # 5 °C below. 80 held GTA VI's GPU at 1220 of 1850 MHz with the fans at full.
 GPU_THROTTLE_C = 83
-# Before each speed step the board cools to this (fans at Performance), or
-# for at most SETTLE_MAX_SEC: a step that starts hot from the one before
-# trips the 85 °C limit in seconds on heat that is not its own.
-SETTLE_C = 60.0
-SETTLE_MAX_SEC = 180
+# Before each speed step the board cools (fans at Performance): a step that
+# starts hot from the one before trips the 85 °C limit in seconds on heat
+# that is not its own. Cooling differs from board to board, so there is no
+# fixed target: the processor's temperature as the tuning began (the
+# baseline) plus a margin, or, if the cooling cannot get it there, until it
+# stops falling (under 1 °C over 30 s); at most 5 minutes either way.
+SETTLE_MARGIN_C = 5.0
+SETTLE_SAMPLE_SEC = 2.0
+SETTLE_FLAT_SAMPLES = 15          # 30 s
+SETTLE_FLAT_C = 1.0
+SETTLE_MAX_SAMPLES = 150          # 5 min
+BASELINE_KEEP_SEC = 1800          # a baseline this recent covers the guide's next part
 
 OC_LADDER: list[dict[str, Any]] = [
     {"name": "Stock", "cpuMhz": 0, "scale": 0, "gpuMaxMhz": 1500, "maxTemp": 80},
@@ -310,6 +317,7 @@ class Bc250Hardware:
             "summary": "",
         }
         self._reboot_required = False
+        self._baseline: tuple[float, float] | None = None    # (°C, monotonic time taken)
         self._stale_cleared = False
         self._state_dir = ctx.paths.home / ".local/state/mudos"
         self._trial_file = self._state_dir / "bc250-trial.json"
@@ -481,6 +489,7 @@ class Bc250Hardware:
             raise RpcError("Testing graphics cores needs memtest_vulkan, which is missing: update the console.")
         if target_mask and not WGP_MASK_RE.match(target_mask.strip()):
             raise RpcError("Invalid WGP mask format (expected e.g. 0x1f,0x1f,0x1f,0x1f).")
+        self._note_baseline()
         self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target_mask.strip()))
         return self.rpc_status()
 
@@ -554,6 +563,7 @@ class Bc250Hardware:
             raise RpcError("Overclocking needs the BC-250 speed tools, which this console does not have yet.")
         if not (tools["gpuStress"] or tools["cpuStress"]):
             raise RpcError("Testing speeds needs stress-ng and memtest_vulkan, which are missing: update the console.")
+        self._note_baseline()
         self._test_task = asyncio.create_task(self._run_auto_oc_wizard(dur))
         return self.rpc_status()
 
@@ -634,17 +644,36 @@ class Bc250Hardware:
                 except RpcError as err:
                     log.warning("could not put the fans back to %s: %s", fans, err)
 
+    def _note_baseline(self) -> None:
+        """The processor's temperature as a test starts: the guide's speed
+        part, started hot after its core part, keeps the cooler reading taken
+        before the cores (a recent lower one wins)."""
+        t = read_sensors().get("cpuTempC")
+        if t is None:
+            return
+        now = time.monotonic()
+        if self._baseline is None or now - self._baseline[1] > BASELINE_KEEP_SEC or t < self._baseline[0]:
+            self._baseline = (t, now)
+
     async def _settle(self, prof: dict[str, Any], progress: float) -> None:
-        """Wait for the processor to cool to SETTLE_C (at most SETTLE_MAX_SEC)."""
-        deadline = time.monotonic() + SETTLE_MAX_SEC
-        while time.monotonic() < deadline:
+        """Wait for the processor to cool back near its baseline, or until
+        it stops falling (see SETTLE_MARGIN_C)."""
+        target = self._baseline[0] + SETTLE_MARGIN_C if self._baseline else None
+        seen: list[float] = []
+        for _ in range(SETTLE_MAX_SAMPLES):
             t = read_sensors().get("cpuTempC")
-            if t is None or t <= SETTLE_C:
+            if t is None or target is not None and t <= target:
                 return
-            self._set_test(stage=f"Letting the console cool before {prof['name']} ({t:.0f} °C)…",
+            seen.append(t)
+            if len(seen) > SETTLE_FLAT_SAMPLES and seen[-SETTLE_FLAT_SAMPLES - 1] - t < SETTLE_FLAT_C:
+                log.info("bc250 speed test: settled at %.0f °C (baseline %s)", t,
+                         f"{self._baseline[0]:.0f} °C" if self._baseline else "unknown")
+                return
+            self._set_test(stage=f"Letting the console cool before {prof['name']} ({t:.0f} °C"
+                                 + (f", started at {self._baseline[0]:.0f} °C" if self._baseline else "") + ")…",
                            progress=progress + 0.02)
-            await asyncio.sleep(2.0)
-        log.info("bc250 speed test: still above %s °C after %s s; testing anyway", SETTLE_C, SETTLE_MAX_SEC)
+            await asyncio.sleep(SETTLE_SAMPLE_SEC)
+        log.info("bc250 speed test: still cooling after 5 min; testing anyway")
 
     async def _apply_oc(self, prof: dict[str, Any]) -> None:
         tools = self.tools()
