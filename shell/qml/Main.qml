@@ -113,7 +113,11 @@ Window {
                 return jobs[i]
         return null
     }
-    function toast(text, kind) { toasts.show(text, kind || "info") }
+    function toast(text, kind, artwork) { toasts.show(text, kind || "info", artwork) }
+    function gameImage(id) {
+        const g = id && Backend.games.get(id)
+        return g && g.art && (g.art.cover || g.art.landscape || g.art.hero)
+    }
     // Friends on every network (social.overview), kept current for Tools and the Guide.
     property var social: ({ networks: [], friends: [], unread: 0, ready: false })
     readonly property int friendsOnline: (social.friends || []).filter(f => f.state === "ingame" || f.state === "online").length
@@ -161,8 +165,10 @@ Window {
         let text = p.text
         if (inGame && (p.kind === "message" || p.kind === "invite")) text += "  ·  Guide › Friends"
         const kind = p.kind === "invite" || p.kind === "achievement" ? "good" : "info"
-        if (inGame) gameToasts.show(text, kind)
-        else toasts.show(text, kind)
+        const friend = p.key && (social.friends || []).find(f => f.key === p.key)
+        const image = p.icon || (friend && friend.avatar) || ""
+        if (inGame) gameToasts.show(text, kind, image)
+        else toasts.show(text, kind, image)
     }
     // A failure the player can act on: in full, until dismissed (not a toast that fades).
     function notice(title, body) { notices.show(title, body) }
@@ -250,7 +256,7 @@ Window {
             if (platform) params.platform = platform
             Backend.call("library.install", params, function (result, error) {
                 if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-                else toast("Added to downloads")
+                else toast("Added to downloads", "info", gameImage(gameId))
             })
             return
         }
@@ -279,7 +285,7 @@ Window {
     function installPort(gameId, slug) {
         Backend.call("ports.installFor", { gameId: gameId, slug: slug }, function (result, error) {
             if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-            else toast("Added to downloads")
+            else toast("Added to downloads", "info", gameImage(gameId))
         })
     }
     function resumeGame() {
@@ -722,7 +728,7 @@ Window {
             else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
             else if (method === "social.toast") home.socialToast(params)
             else if (method === "achievements.unlocked")
-                home.socialToast({ kind: "achievement", text: "Achievement unlocked  ·  " + params.name })
+                home.socialToast({ kind: "achievement", icon: params.icon, text: "Achievement unlocked  ·  " + params.name })
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)
                 home.runningAchievements = Object.assign({}, home.runningAchievements || {}, params)
             if (method === "notice") home.notice(params.title || "", params.text || "")
@@ -736,7 +742,7 @@ Window {
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install") {
                 notices.withdraw(params.title + " was not installed")
-                home.toast(params.title + " is ready to play", "good")
+                home.toast(params.title + " is ready to play", "good", gameImage(params.gameId))
             }
             else if (method === "job.changed" && params.state === "failed")
                 home.notice(params.title + (params.kind === "install" ? " was not installed" : ": something went wrong"),
