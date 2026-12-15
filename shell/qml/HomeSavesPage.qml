@@ -7,7 +7,7 @@ import Mudos
 // password is used once, to add the console's own key there; it is not kept.
 SubPage {
     id: page
-    title: "Saves on your home server"
+    title: "Home Saves"
     property var status: ({})
     property bool editing: false
     property bool working: false
@@ -58,19 +58,19 @@ SubPage {
     }
 
     aside: page.editing ? null : {
-        title: "Saves no store keeps",
-        about: "Steam, and most Epic and GOG games, keep your saves in their own cloud, and emulated games keep "
+        title: page.status.cloud || "Saves no store keeps",
+        about: page.status.cloud ? "Backups go to " + page.status.cloud + " before and after play. A local copy stays on this console." : "Steam, and most Epic and GOG games, keep your saves in their own cloud, and emulated games keep "
              + "theirs in RomM. For the rest, the console backs saves up to a computer at home after you play, "
              + "and brings them back before you play, with Ludusavi. Your password is used once, to let the "
              + "console in with its own key; it is not kept.",
         facts: [
             { label: "Status", value: page.status.on ? "On" : page.status.host && !page.status.hostKey ? "Not finished: needs your password once"
-                                    : page.status.host ? "Off" : "Not set up",
+                                    : (page.status.cloud || page.status.host) ? "Off" : "Not set up",
               tone: page.status.on ? "good" : page.status.host && !page.status.hostKey ? "warn" : "" },
-            { label: "Server", value: page.status.host ? page.status.user + "@" + page.status.host : "—" },
-            { label: "Folder", value: page.status.host ? page.status.folder : "—" },
+            { label: "Server", value: page.status.cloud || (page.status.host ? page.status.user + "@" + page.status.host : "—") },
+            { label: "Folder", value: (page.status.cloud || page.status.host) ? page.status.folder : "—" },
         ].concat(page.status.hostKey ? [{ label: "Server's key", value: page.status.hostKey.replace("SHA256:", "").slice(0, 16) + "…" }] : []),
-        note: "Your server needs SSH turned on. Backups also stay on the console, in Games › saves › home." }
+        note: page.status.cloud ? "Choose a destination to reconnect or switch services." : "Your server needs SSH turned on. Backups also stay on the console, in Games › saves › home." }
     asideMinHeight: 520
 
     MenuList {
@@ -79,7 +79,11 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: !page.editing
-        items: [{ text: page.status.host ? "Change server" : "Set up", action: () => page.editing = true }]
+        items: [{ text: page.status.host ? "Change server" : "Set up SSH server", action: () => page.editing = true }]
+               .concat((page.status.services || []).map(service => ({
+                   text: "Connect " + service.name,
+                   action: () => page.shell.push(Qt.resolvedUrl("CloudSavesPage.qml"), {shell: page.shell, service: service})
+               })))
                // Set up before (the console's key is on the server): turn back on
                // with the key. Never finished (filled in from the seed, so no
                // key there yet): ask for the password once, in the form.
@@ -89,7 +93,7 @@ SubPage {
                    : { text: "Finish setting up", detail: "Needs your password once", action: () => { page.error = ""; page.editing = true } }] : [])
                .concat(page.status.on ? [{ text: "Turn off", danger: true,
                    action: () => Backend.call("saves.homeTurnOff", {}, (r, err) => {
-                       if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Home server backups off", "good") }
+                       if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Home Saves off", "good") }
                    }) }] : [])
     }
 

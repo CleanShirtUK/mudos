@@ -179,6 +179,7 @@ class CloudSaves:
         self._locks: dict[str, asyncio.Lock] = {}
         self._gog_cache: dict[str, list[dict]] = {}
         self.home = HomeSaves(ctx)
+        self._home_lock = asyncio.Lock()
 
     # ---- what a game's saves are -------------------------------------------------
     def service(self, game: dict) -> str:
@@ -262,9 +263,23 @@ class CloudSaves:
     async def rpc_home_set_up(self, host: str, user: str, password: str = "", folder: str = "mudos-saves") -> dict:
         """The player's home server for saves no store keeps: their password,
         once, adds the console's key there (and is not kept)."""
-        status = await self.home.set_up(host, user, password, folder)
+        async with self._home_lock:
+            status = await self.home.set_up(host, user, password, folder)
         self.ctx.rpc.notify("saves.homeChanged", status)
         return status
+
+    async def rpc_home_cloud_start(self, kind: str, address: str = "", user: str = "", password: str = "") -> dict:
+        return await self.home.start_cloud(kind, address, user, password)
+
+    async def rpc_home_cloud_poll(self, code: str = "") -> dict:
+        async with self._home_lock:
+            if not await self.home.poll_cloud(code):
+                return {"ready": False}
+        self.ctx.rpc.notify("saves.homeChanged", self.home.status())
+        return {"ready": True}
+
+    def rpc_home_cloud_cancel(self) -> None:
+        self.home.cancel_login()
 
     async def rpc_home_console_key(self) -> dict:
         """For Mudos Desktop's seed: a key for the console being made, already
@@ -390,7 +405,11 @@ class CloudSaves:
                 self._set_state(game["id"], state="syncing", message="")
                 try:
                     run = {"epic": self._epic, "gog": self._gog, "romm": self._romm, "home": self._home}[service]
-                    files = await run(game, direction, force)
+                    if service == "home":
+                        async with self._home_lock:
+                            files = await run(game, direction, force)
+                    else:
+                        files = await run(game, direction, force)
                 except NotKnown as err:
                     self._set_state(game["id"], state="none", homeName="", message=str(err))
                     return
@@ -582,7 +601,9 @@ class CloudSaves:
         prefix = self._home_prefix(game)
         live = check(await home.api("backup", "--preview", *prefix, name)).get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
-        pending = self._state(game["id"]).get("homePending", False)
+        state = self._state(game["id"])
+        target = getattr(home, "target", "")
+        pending = state.get("homePending", False) and state.get("homeTarget", "") == target
         if force:
             action = "pull" if direction == "down" else "push"
         else:
@@ -606,7 +627,7 @@ class CloudSaves:
             self._set_state(game["id"], homePending=False)
         elif action == "push":
             check(await home.api("backup", "--force", *prefix, name))
-            self._set_state(game["id"], homePending=True)
+            self._set_state(game["id"], homePending=True, homeTarget=target)
             check(await home.api("cloud", "upload", "--force", name))
             self._set_state(game["id"], homePending=False)
         return len(files)

@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import procutil
+from . import cloud_login, procutil
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -65,10 +65,18 @@ class HomeSaves:
         self.dir = ctx.paths.config / "home-saves"
         self.key = self.dir / "id_ed25519"
         self.known_hosts = self.dir / "known_hosts"
-        self.rclone_conf = self.dir / "rclone.conf"
-        self.config = self.dir / "ludusavi"
-        self.local = ctx.paths.games / "saves" / "home"
         self._lock = asyncio.Lock()
+        self._login = None
+        self._select(self.settings().get("target", ""))
+
+    def _select(self, target):
+        if not isinstance(target, str) or not re.fullmatch("cloud-[0-9a-f]{24}", target):
+            target = ""
+        self.target = target
+        base = self.dir / target
+        self.rclone_conf = base / "rclone.conf"
+        self.config = base / "ludusavi"
+        self.local = self.ctx.paths.games / "saves" / (target or "home")
 
     # ---- what is set up ---------------------------------------------------------------
     def settings(self) -> dict:
@@ -89,11 +97,13 @@ class HomeSaves:
     @property
     def on(self) -> bool:
         s = self.settings()
-        return bool(s.get("host") and s.get("on")) and Path(self._ludusavi_bin()).exists()
+        return bool((s.get("host") or s.get("cloud")) and s.get("on")) and Path(self._ludusavi_bin()).exists()
 
     def status(self) -> dict:
         s = self.settings()
-        return {"on": self.on, "host": s.get("host", ""), "port": s.get("port", 22), "user": s.get("user", ""),
+        return {"on": self.on, "cloud": cloud_login.NAMES.get(s.get("cloud"), ""),
+                "services": [{"id": k, "name": cloud_login.NAMES[k]} for k in self.clients()],
+                "host": s.get("host", ""), "port": s.get("port", 22), "user": s.get("user", ""),
                 "folder": s.get("folder", "mudos-saves"), "hostKey": s.get("hostKey", ""),
                 "available": Path(self._ludusavi_bin()).exists() and Path(self._rclone_bin()).exists(),
                 "publicKey": self.key.with_suffix(".pub").read_text().strip() if self.key.with_suffix(".pub").exists() else ""}
@@ -142,9 +152,11 @@ class HomeSaves:
             # another server (or folder) they mean nothing, so they go aside
             # and the first sync with it starts as on a new console.
             before = self.settings()
-            if before and (before.get("host"), before.get("folder")) != (host, folder) and self.local.is_dir() \
-                    and any(self.local.iterdir()):
-                self.local.rename(self.local.with_name(f"home-{before.get('host', 'old')}-{int(time.time())}"))
+            self._select("")
+            changed = (before.get("host"), before.get("port", 22), before.get("user"), before.get("folder")) != (
+                host, port, user, folder)
+            if before and changed and self.local.is_dir() and any(self.local.iterdir()):
+                self.local.rename(self.local.with_name(f"home-{time.time_ns()}"))
             self._write_config(host, port, user, folder)
             settings = {"on": True, "host": host, "port": port, "user": user, "folder": folder, "hostKey": fingerprint}
             (self.dir / "settings.json").write_text(json.dumps(settings))
@@ -249,6 +261,9 @@ class HomeSaves:
             # files compare by size and time.
             "shell_type = none\n")
         self.rclone_conf.chmod(0o600)
+        self._write_ludusavi(folder)
+
+    def _write_ludusavi(self, folder):
         self.config.mkdir(parents=True, exist_ok=True)
         self.local.mkdir(parents=True, exist_ok=True)
         q = json.dumps   # YAML reads JSON strings
@@ -258,9 +273,81 @@ class HomeSaves:
             "cloud:\n  remote:\n    Custom:\n      id: home\n"
             f"  path: {q(folder)}\n  synchronize: false\n"
             f"apps:\n  rclone:\n    path: {q(self._rclone_bin())}\n"
-            f"    arguments: {q('--config ' + str(self.rclone_conf) + ' --fast-list --ignore-checksum --contimeout 15s')}\n")
+            f"    arguments: {q('--config ' + str(self.rclone_conf) + ' --user-agent mudos --fast-list --ignore-checksum --contimeout 15s')}\n")
+
+    def clients(self):
+        try:
+            data = json.loads((self.dir / "clients.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items() if k in cloud_login.NAMES and isinstance(v, dict)}
+
+    async def start_cloud(self, kind, address, user, password):
+        client = self.clients().get(kind)
+        if client is None or not self.status()["available"]:
+            raise RpcError("That service is not configured.")
+        login = cloud_login.Login(kind, client, self._rclone_bin())
+        self._login = login
+        try:
+            return await login.start(address, user, password)
+        except Exception:
+            if self._login is login:
+                self._login = None
+            raise RpcError("Could not start sign-in. Check the service and its address.") from None
+
+    async def poll_cloud(self, code):
+        async with self._lock:
+            login = self._login
+            if not login:
+                raise RpcError("Start sign-in again.")
+            pending = False
+            try:
+                fields = await login.poll(code)
+                if fields is None:
+                    pending = True
+                    return False
+                await self._activate_cloud(login, fields)
+            except Exception:
+                raise RpcError("Could not connect. Your previous destination is unchanged.") from None
+            finally:
+                if self._login is login and not pending:
+                    self._login = None
+        asyncio.create_task(self._refresh_manifest())
+        return True
+
+    async def _activate_cloud(self, login, fields):
+        # Probe a separate remote. A refusal or B must leave the old key,
+        # sync baseline, destination and backups together.
+        target = "cloud-" + os.urandom(12).hex()
+        folder = "mudos-saves"
+        base = self.dir / target
+        base.mkdir(mode=0o700, parents=True)
+        old = self.settings().get("target", "")
+        try:
+            conf = base / "rclone.conf"
+            conf.touch(mode=0o600)
+            conf.write_text("[home]\n" + "".join(f"{k} = {cloud_login.field(v)}\n" for k, v in fields.items()))
+            await procutil.run([self._rclone_bin(), "--config", str(conf), "--user-agent", "mudos",
+                                "--retries", "1", "mkdir", "home:" + folder], timeout=30)
+            if self._login is not login:
+                raise RpcError("Sign-in cancelled.")
+            self._select(target)
+            self._write_ludusavi(folder)
+            tmp = base / "settings.tmp"
+            tmp.write_text(json.dumps({"on": True, "folder": folder, "cloud": login.kind, "target": target}))
+            tmp.replace(self.dir / "settings.json")
+        except BaseException:
+            self._select(old)
+            shutil.rmtree(base, ignore_errors=True)
+            raise
+
+    def cancel_login(self):
+        self._login = None
 
     def turn_off(self) -> dict:
+        self.cancel_login()
         s = self.settings()
         if s:
             s["on"] = False
