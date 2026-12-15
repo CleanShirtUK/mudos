@@ -48,6 +48,11 @@ class LaunchSpec:
     # Handoff to an already-running desktop launcher (e.g. desktop Steam via steam://)
     # rather than owning the process lifetime in a console systemd scope.
     detached: bool = False
+    # Quit ends it at once, still frozen under the Guide: no thaw, no grace.
+    # For an emulator that does not finish closing when asked (RPCS3 hangs
+    # in its shutdown) and has nothing left to write: thawed through the
+    # grace, it would play on and read the pad under the Guide.
+    end_at_once: bool = False
 
 
 @dataclass

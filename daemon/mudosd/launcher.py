@@ -222,6 +222,7 @@ class Launcher:
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
+                        "endAtOnce": spec.end_at_once,
                         "gamepadProfile": gp_profile,
                         "stage": f"Launching {game['title']}…",
                         "detail": "Waiting for game window",
@@ -535,6 +536,12 @@ class Launcher:
         self.current["detail"] = "Stopping game"
         self._push()
         units = self._units()
+        if self.current.get("endAtOnce"):
+            # SIGKILL reaches frozen processes; stop then thaws what is left.
+            for unit in units:
+                await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
+                await _systemctl("stop", unit, check=False)
+            return
         if self.current["frozen"]:
             for unit in units:
                 await _systemctl("thaw", unit, check=False)

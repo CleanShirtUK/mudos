@@ -32,7 +32,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import integrity, procutil, recipes
+from .. import flatpak_layers, integrity, procutil, recipes
 from ..recipes import Requirement
 from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
@@ -409,6 +409,7 @@ class EmulationProvider(Provider):
 
         await procutil.stream(["flatpak", "install", "--user", "--noninteractive", "-y",
                                "flathub", system.flatpak], on_line)
+        await flatpak_layers.ensure_mangohud(system.flatpak)   # the performance overlay
 
     async def uninstall(self, game: dict) -> None:
         rom = Path(game["install_path"]) if game.get("install_path") else (self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"])
@@ -457,10 +458,13 @@ class EmulationProvider(Provider):
                                                     "start it again"))
         if system.flatpak:
             self._seed_flatpak_config(system)
+            if system.flatpak == "net.rpcs3.RPCS3":
+                self._seed_rpcs3_pads()
             self._link_flatpak_dirs(system)
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
             fail = system.emulator.get("fatal_log")
             fatal = (fail["process"], fail["pattern"]) if fail else None
+            at_once = system.emulator.get("quit") == "at_once"
             run = ["flatpak", "run", "--device=all", f"--filesystem={self.ctx.paths.games}",
                    f"--filesystem={self.ctx.paths.config}:ro", system.flatpak]
             if first := self._firmware_install(system):
@@ -468,8 +472,8 @@ class EmulationProvider(Provider):
                 # the game. The installer's windows are answered by the launcher
                 # (launcher.SETUP_WINDOWS), which also ends it when it is done.
                 script = shlex.join([*run, *first]) + "; exec " + shlex.join([*run, *args])
-                return LaunchSpec(["sh", "-c", script], fatal_log=fatal)
-            return LaunchSpec([*run, *args], fatal_log=fatal)
+                return LaunchSpec(["sh", "-c", script], fatal_log=fatal, end_at_once=at_once)
+            return LaunchSpec([*run, *args], fatal_log=fatal, end_at_once=at_once)
         core = CORES / f"{system.core}_libretro.so"
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
@@ -598,6 +602,20 @@ class EmulationProvider(Provider):
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to(dest, target_is_directory=True)
 
+    def _seed_rpcs3_pads(self) -> None:
+        """RPCS3 starts with no pad config, and then Player 1 is the keyboard:
+        a controller does nothing. Bind each connected pad to a player through
+        SDL. With no pad connected, the last file is kept."""
+        text = rpcs3_pad_config(_pad_names())
+        if not text:
+            return
+        path = (self.ctx.paths.home / ".var/app/net.rpcs3.RPCS3"
+                / "config/rpcs3/input_configs/global/Default.yml")
+        if path.is_file() and path.read_text(encoding="utf-8") == text:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
     def _seed_flatpak_config(self, system: System) -> None:
         """Write the recipe's ini keys into the emulator's own config, keeping
         everything else the emulator stores there."""
@@ -658,6 +676,38 @@ def _retropad_binds(players: int = 4) -> dict[str, str]:
         binds.update({f"input_player{n}_{k}_axis": v for k, v in axes.items()})
         binds[f"input_player{n}_joypad_index"] = str(n - 1)
     return binds
+
+
+# ---- RPCS3 (PS3) controller provisioning ----------------------------------
+
+def _pad_names() -> list[str]:
+    """Connected pads' SDL names, in SDL's order (sdl_pads.py --names, in a
+    process of its own so SDL never loads into mudosd); empty if none."""
+    helper = Path(__file__).resolve().parent.parent / "sdl_pads.py"
+    try:
+        done = subprocess.run([sys.executable, str(helper), "--names"], capture_output=True,
+                              text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+
+
+def rpcs3_pad_config(names: list[str], players: int = 4) -> str:
+    """RPCS3's input_configs/global/Default.yml for these pads. RPCS3 names
+    an SDL pad "<name> <n>", n counting pads of the same name from 1, and
+    fills every bind left out with its SDL defaults. Its default PS button
+    is Guide (and Back+Start), which would open RPCS3's home menu under the console's own
+    Guide menu: "PS Button" is Back+Start only."""
+    if not names:
+        return ""
+    seen: dict[str, int] = {}
+    lines: list[str] = []
+    for player, name in enumerate(names[:players], start=1):
+        seen[name] = seen.get(name, 0) + 1
+        device = f"{name} {seen[name]}".replace("\\", "\\\\").replace('"', '\\"')
+        lines += [f"Player {player} Input:", "  Handler: SDL", f'  Device: "{device}"',
+                  "  Config:", "    PS Button: Back&Start"]
+    return "\n".join(lines) + "\n"
 
 
 # ---- Eden (Switch) controller provisioning ---------------------------------

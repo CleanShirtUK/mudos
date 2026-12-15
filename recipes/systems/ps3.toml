@@ -22,6 +22,10 @@ key_files = { ext = "dkey", dir = "ps3/keys" }
 # A failed boot (a wrong disc key, a broken image) leaves an error dialog
 # only a mouse can close: its "Reason:" line ends the game instead.
 fatal_log = { process = "rpcs3", pattern = "^Reason: (.+)" }
+# Asked to close, RPCS3 starts its shutdown and hangs in it, playing on (and
+# reading the pad under the Guide) until it is killed. Games write their
+# saves as they make them, so Quit ends it at once, frozen.
+quit = "at_once"
 
 [emulator.links]
 "config/rpcs3/data/redump" = "{bios}/ps3/keys"

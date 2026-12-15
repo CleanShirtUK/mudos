@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import shutil
 
-from .. import procutil, recipes
+from .. import flatpak_layers, procutil, recipes
 from ..recipes import Recipe
 from .base import LaunchSpec, Provider, ProviderError
 
@@ -68,6 +68,7 @@ class FlatpakProvider(Provider):
 
         await procutil.stream(["flatpak", "install", "--user", "--noninteractive", "-y",
                                "flathub", recipe.flatpak], on_line)
+        await flatpak_layers.ensure_mangohud(recipe.flatpak)   # the performance overlay
 
     async def uninstall(self, game: dict) -> None:
         await procutil.run(["flatpak", "uninstall", "--user", "--noninteractive", "-y",

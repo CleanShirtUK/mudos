@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import procutil
+from . import flatpak_layers, procutil
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -181,6 +181,7 @@ class Updates:
                     if (value := procutil.percent(line)) is not None:
                         job.update(progress=value)
                 await procutil.stream(["flatpak", "update", "--user", "-y", "--noninteractive"], on_line)
+                await flatpak_layers.ensure_mangohud_all()   # a runtime may have moved base
                 self.ctx.library.refresh("flatpak")
             jobs.submit("flatpak:updates", "Apps and their runtimes", "update", apps)
             self._apps = 0

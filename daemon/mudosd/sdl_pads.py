@@ -10,6 +10,10 @@ once. A mapping without "guide:" hides that button from Kyty only; the
 console reads the pad itself and keeps it. Kyty's menu still opens with
 Share+Options (Back+Start).
 
+With --names it prints each connected pad's SDL name instead, one per line
+and in SDL's order (a second pad of the same kind is listed again): RPCS3
+binds a player to "<name> <n>", so its pad config needs them.
+
 Pads are not opened (no rumble, no lights): SDL gives the mapping by id.
 """
 from __future__ import annotations
@@ -28,7 +32,7 @@ def strip_guide(mapping: str) -> str:
     return ",".join(p for i, p in enumerate(parts) if i < 2 or not p.startswith("guide:"))
 
 
-def mappings() -> list[str]:
+def _sdl():
     name = ctypes.util.find_library("SDL3") or "libSDL3.so.0"
     sdl = ctypes.CDLL(name)
     sdl.SDL_SetHint.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
@@ -38,10 +42,32 @@ def mappings() -> list[str]:
     sdl.SDL_GetGamepads.restype = ctypes.POINTER(ctypes.c_uint32)
     sdl.SDL_GetGamepadMappingForID.argtypes = [ctypes.c_uint32]
     sdl.SDL_GetGamepadMappingForID.restype = ctypes.c_void_p
+    sdl.SDL_GetGamepadNameForID.argtypes = [ctypes.c_uint32]
+    sdl.SDL_GetGamepadNameForID.restype = ctypes.c_char_p
     sdl.SDL_free.argtypes = [ctypes.c_void_p]
     # No window or video: only the joystick and gamepad subsystems.
     sdl.SDL_SetHint(b"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", b"1")
-    if not sdl.SDL_Init(SDL_INIT_GAMEPAD):
+    return sdl if sdl.SDL_Init(SDL_INIT_GAMEPAD) else None
+
+
+def names() -> list[str]:
+    sdl = _sdl()
+    if sdl is None:
+        return []
+    count = ctypes.c_int(0)
+    ids = sdl.SDL_GetGamepads(ctypes.byref(count))
+    try:
+        found = [sdl.SDL_GetGamepadNameForID(ids[i]) for i in range(count.value)]
+    finally:
+        if ids:
+            sdl.SDL_free(ids)
+        sdl.SDL_Quit()
+    return [n.decode("utf-8", "replace") for n in found if n]
+
+
+def mappings() -> list[str]:
+    sdl = _sdl()
+    if sdl is None:
         return []
     count = ctypes.c_int(0)
     ids = sdl.SDL_GetGamepads(ctypes.byref(count))
@@ -65,7 +91,7 @@ def mappings() -> list[str]:
 
 if __name__ == "__main__":
     try:
-        for line in mappings():
+        for line in (names() if "--names" in sys.argv[1:] else mappings()):
             print(line)
     except OSError:
         pass        # no SDL3: Kyty keeps its own mappings
