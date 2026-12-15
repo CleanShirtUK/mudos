@@ -140,13 +140,15 @@ FocusScope {
     Item {
         id: chipBar
         visible: browser.shownChips.length > 0
-        anchors { left: parent.left; leftMargin: browser.side; right: countLabel.left; rightMargin: 32
+        anchors { left: parent.left; leftMargin: browser.side
+                  right: countLabel.visible ? countLabel.left : parent.right
+                  rightMargin: countLabel.visible ? 32 : browser.side
                   top: parent.top; topMargin: browser.topInset }
         height: 52
         ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
         ListView {
             id: chipList
-            anchors { left: lt.right; leftMargin: 16; right: parent.right; rightMargin: rt.width + 16
+            anchors { left: lt.right; leftMargin: 24; right: parent.right; rightMargin: rt.width + 24
                       top: parent.top; bottom: parent.bottom }
             orientation: ListView.Horizontal
             spacing: 16
@@ -154,6 +156,9 @@ FocusScope {
             readonly property bool overflows: contentWidth > width + 1
             // Keep LiquidGlass chips out of an offscreen FBO so screen-space refraction stays aligned.
             layer.enabled: overflows && Theme.surfaceStyle.material !== "liquid"
+            // Without the fade (Liquid), chips past the ends are cut at the
+            // list's edge, not drawn under the LT/RT hints (B16).
+            clip: overflows && !layer.enabled
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: chipFade
@@ -226,11 +231,13 @@ FocusScope {
             id: rt
             button: "rt"
             anchors.verticalCenter: parent.verticalCenter
-            x: Math.min(chipList.x + chipList.contentWidth + 16, parent.width - width)
+            x: Math.min(chipList.x + chipList.contentWidth + 24, parent.width - width)
         }
     }
     Text {
         id: countLabel
+        // The Library needs no count beside its filters (B16): its grid says it.
+        visible: browser.availableMode || browser.show !== "all" || browser.grouped
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
         text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
               + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
