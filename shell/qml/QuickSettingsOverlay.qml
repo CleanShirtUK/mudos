@@ -329,7 +329,7 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
 
-    Glass {
+    PanelSurface {
         id: panel
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
         width: 780
@@ -516,7 +516,8 @@ FocusScope {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: kb.top; bottomMargin: 20 }
         width: kb.width; height: 84
         radius: Theme.pill(height)
-        color: Theme.glass
+        color: "transparent"
+        PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
         border.color: Theme.accent; border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }

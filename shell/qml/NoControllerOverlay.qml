@@ -87,7 +87,7 @@ FocusScope {
         color: Theme.fade(Theme.background, 0.92)
     }
 
-    Glass {
+    PanelSurface {
         anchors.centerIn: parent
         width: 1220
         height: 620

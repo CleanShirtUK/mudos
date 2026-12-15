@@ -81,7 +81,7 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
 
-    Glass {
+    PanelSurface {
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
         width: 900
 

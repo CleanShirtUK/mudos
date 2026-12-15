@@ -72,7 +72,7 @@ FocusScope {
     width: 1360
     height: 610   // keys, then the button hints, all inside the panel
 
-    Glass { anchors.fill: parent; solid: true }
+    PanelSurface { anchors.fill: parent; solid: true }
     Column {
         anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 30 }
         spacing: 12

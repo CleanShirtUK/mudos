@@ -28,11 +28,12 @@ Item {
             Rectangle {
                 required property string text
                 required property string kind
+                PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
                 width: Math.min(720, label.implicitWidth + 64)
                 height: label.implicitHeight + 36
                 // A pill for one line; wrapped text needs corners it fits in.
                 radius: label.lineCount > 1 ? Theme.radius : Theme.pill(height)
-                color: Theme.glass
+                color: "transparent"
                 border.width: 2
                 border.color: kind === "bad" ? Theme.bad : kind === "good" ? Theme.good
                             : kind === "warn" ? Theme.warn : Theme.glassRim

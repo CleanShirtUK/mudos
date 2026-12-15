@@ -73,7 +73,7 @@ FocusScope {
             }
         }
     }
-    Glass {
+    PanelSurface {
         anchors { top: parent.top; right: parent.right; margins: 24 }
         width: 720
         // As tall as its rows and hints, up to the full screen (then the list scrolls).

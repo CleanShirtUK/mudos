@@ -9,7 +9,8 @@ Rectangle {
     property string mode: "starting"     // "starting" | "stopping"
     property string stage: ""
     property string detail: ""
-    color: "#0a0c12"
+    color: Theme.background
+    PanelSurface { anchors.fill: parent }
 
     GameArt {
         anchors.fill: parent

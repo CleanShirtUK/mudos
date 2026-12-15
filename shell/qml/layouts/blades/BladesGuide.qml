@@ -199,11 +199,11 @@ FocusScope {
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "a"; text: "Select" }
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "guide"; text: "Hold: Power" }
             }
-            Row {
+            Column {
                 anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 36 }
                 spacing: 12
-                ButtonHint { button: "lb" }
-                ButtonHint { button: "rb" }
+                ButtonHint { button: "lb"; text: "Guide" }
+                ButtonHint { button: "rb"; text: "Power" }
             }
         }
 
@@ -220,6 +220,7 @@ FocusScope {
                 x: 72; y: 170
                 width: face.width - 120
                 height: face.height - y - 230
+                clip: true
                 model: modelData.items
                 interactive: false
                 keyNavigationEnabled: true
