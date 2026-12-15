@@ -37,10 +37,7 @@ not tagged post-v1 is meant to be done before round 2, or checked in it.
 7. **O7:** port the BC-250 harness's guards into `deck_stress.py` (both
    harnesses are outside the repo, in `~/mudos-overnight/` on the dev
    machine).
-8. **O1:** reproduce the gamescope crash with Sunshine connected during a
-   game on the BC-250; if it reproduces, keep screencast clients off during
-   games or find the gamescope fix.
-9. Build **pc, handheld and bc250 images** from `dev` as pre-releases for
+8. Build **pc, handheld and bc250 images** from `dev` as pre-releases for
    round 2, once the user says go.
 
 **Decisions waiting on the user:**
@@ -67,7 +64,10 @@ F21 (no windows flashing up), F23 (Reset and Factory restore for real, at the
 end of the round), B23, F15, F17's runtime and Proton jobs, and the other
 "not yet seen" notes in the fixed table.
 
-**Paused or blocked:** B3 (guided tuning re-run on 8 cores: paused by the
+**Paused or blocked:** O1 (the gamescope crash when a screencast client
+connects during a game: reproducing it means doing exactly that, which can
+end the session, so the owner does it in round 2, section 6, and the fix
+follows what they see), B3 (guided tuning re-run on 8 cores: paused by the
 user for fan noise; resume only when they say), O5 (upstream core).
 
 **After v1 (not to be worked on now):** F8, F9, F10, L1, L2, the case
