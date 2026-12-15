@@ -9,6 +9,7 @@ import Mudos
 // ring of light. The bumpers turn to the power blade, stood beside it.
 FocusScope {
     id: root
+    readonly property bool hasHints: true   // its own, in the blade's foot (GuideMenu adds none)
     property var shell
     property var game: ({})
     property var frameGen: null
@@ -180,8 +181,9 @@ FocusScope {
             Column {
                 anchors { right: parent.right; rightMargin: 46; top: parent.top; topMargin: 36 }
                 spacing: 10
-                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "b"; text: "Back to the game" }
+                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "b"; text: "Back to game" }
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "a"; text: "Select" }
+                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "guide"; text: "Hold: Power" }
             }
             Row {
                 anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 36 }
