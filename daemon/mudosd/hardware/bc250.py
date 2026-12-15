@@ -330,6 +330,12 @@ class Bc250Hardware:
         }
         self._reboot_required = False
         self._baseline: tuple[float, float] | None = None    # (°C, monotonic time taken)
+        # Guided tuning interrupted by its own restart (the spare cores turn
+        # on at a start) carries on as the console comes back.
+        try:
+            asyncio.get_running_loop().call_later(3, self._resume_guide)
+        except RuntimeError:
+            pass
         self._stale_cleared = False
         self._state_dir = ctx.paths.home / ".local/state/mudos"
         self._trial_file = self._state_dir / "bc250-trial.json"
@@ -519,6 +525,7 @@ class Bc250Hardware:
         if not self.tools()["cpuStress"]:
             raise RpcError("Testing the processor needs stress-ng, which is missing: update the console.")
         self._note_baseline()
+        self._test_state.pop("guide", None)       # a test on its own: no guide result on screen
         self._test_task = asyncio.create_task(self._run_cores_test(max(30, min(3600, int(duration_sec)))))
         return self.rpc_status()
 
@@ -620,6 +627,7 @@ class Bc250Hardware:
         if target_mask and not WGP_MASK_RE.match(target_mask.strip()):
             raise RpcError("Invalid WGP mask format (expected e.g. 0x1f,0x1f,0x1f,0x1f).")
         self._note_baseline()
+        self._test_state.pop("guide", None)       # a test on its own: no guide result on screen
         self._test_task = asyncio.create_task(self._run_cu_unlock_wizard(dur, target_mask.strip()))
         return self.rpc_status()
 
@@ -694,6 +702,7 @@ class Bc250Hardware:
         if not (tools["gpuStress"] or tools["cpuStress"]):
             raise RpcError("Testing speeds needs stress-ng and memtest_vulkan, which are missing: update the console.")
         self._note_baseline()
+        self._test_state.pop("guide", None)       # a test on its own: no guide result on screen
         self._test_task = asyncio.create_task(self._run_auto_oc_wizard(dur))
         return self.rpc_status()
 
@@ -813,6 +822,101 @@ class Bc250Hardware:
         if tools["gpuGovernor"]:
             await self._run_helper(f"bc250-gpu-apply:500:{prof['gpuMaxMhz']}:{GPU_THROTTLE_C}")
 
+    # ---- Guided tuning, run here from start to end ---------------------------
+    # Its parts, in order: the spare processor cores (they need a restart to
+    # turn on, so the guide asks for one and carries on after it), the
+    # graphics cores, the speeds. The shell shows it all on the test screen;
+    # the result stays there until the player acknowledges it.
+    GUIDE_KEY = "bc250.guideRun"
+
+    def _guide_parts(self) -> list[str]:
+        tools = self.tools()
+        parts = []
+        cores = cores_status()
+        if tools["coreUnlock"] and tools["cpuStress"] and cores["mode"] == "trial" and cores["cpus"] >= 16:
+            parts.append("cores")
+        if tools["cuUnlock"] and tools["gpuStress"]:
+            parts.append("graphics")
+        if (tools["cpuOc"] or tools["gpuGovernor"]) and (tools["gpuStress"] or tools["cpuStress"]):
+            parts.append("speeds")
+        return parts
+
+    async def rpc_guide_start(self) -> dict[str, Any]:
+        """Start guided tuning. With spare cores to turn on, it turns them on
+        and answers restart: true (the shell restarts the console); the guide
+        then runs as the console comes back."""
+        if self._test_task and not self._test_task.done():
+            raise RpcError("A BC-250 tuning or stress test is already running.")
+        cores = cores_status()
+        self._note_baseline()
+        if self.tools()["coreUnlock"] and cores["mode"] == "off" and cores["cpus"] < 16 \
+                and cores["state"] not in ("refused", "failed"):
+            await self._run_helper("bc250-cores:trial")
+            self.ctx.db.set_setting(self.GUIDE_KEY, {"boot": _boot_id(), "at": time.time()})
+            return {**self.rpc_status(), "restart": True}
+        parts = self._guide_parts()
+        if not parts:
+            raise RpcError("This console doesn't have the BC-250 tuning tools yet; an update will bring them.")
+        self._test_task = asyncio.create_task(self._run_guide(parts, []))
+        return self.rpc_status()
+
+    def _resume_guide(self) -> None:
+        run = self.ctx.db.setting(self.GUIDE_KEY, None)
+        if not run or run.get("boot") == _boot_id():
+            return                                   # nothing waiting, or the restart has not happened
+        self.ctx.db.set_setting(self.GUIDE_KEY, None)
+        if time.time() - float(run.get("at", 0)) > 86400:
+            return                                   # asked for a day ago or more: not now
+        results = []
+        cores = cores_status()
+        if cores["cpus"] < 16:
+            why = {"refused": "this board's cores look faulty, so they were not turned on",
+                   "fellBack": "the start with them did not finish",
+                   "failed": "they could not be turned on"}.get(cores["state"], "they did not turn on")
+            results.append({"part": "cores", "passed": False, "summary": f"Spare processor cores: {why}."})
+        parts = self._guide_parts()
+        if parts or results:
+            self._note_baseline()
+            self._test_task = asyncio.create_task(self._run_guide(parts, results))
+
+    def rpc_guide_ack(self) -> dict[str, Any]:
+        """The player has seen the result: the test screen closes."""
+        if not self._test_state.get("running"):
+            self._test_state.pop("guide", None)
+            self._set_test()
+        return self.rpc_status()
+
+    async def _run_guide(self, parts: list[str], results: list[dict[str, Any]]) -> None:
+        names = {"cores": "Spare processor cores", "graphics": "Graphics cores", "speeds": "Speeds"}
+        total = len(parts) + len(results)
+
+        def guide(**more: Any) -> dict[str, Any]:
+            return {"active": True, "done": False, "step": len(results) + 1, "of": total,
+                    "results": list(results), **more}
+        try:
+            for part in parts:
+                self._set_test(guide=guide(part=part, name=names[part]))
+                if part == "cores":
+                    await self._run_cores_test(CORES_TEST_SEC)
+                elif part == "graphics":
+                    await self._run_cu_unlock_wizard(60, "")
+                else:
+                    await self._run_auto_oc_wizard(90)
+                t = self._test_state
+                results.append({"part": part, "passed": bool(t.get("passed")),
+                                "summary": f"{names[part]}: {t.get('summary') or t.get('stage') or ''}"})
+            self.ctx.db.set_setting("bc250.guideDone", True)
+            self._set_test(running=False, kind="guide", stage="Guided tuning finished", progress=1.0,
+                           passed=all(r["passed"] for r in results), summary="",
+                           guide={"active": False, "done": True, "step": total, "of": total, "results": results})
+            self._push()
+        except asyncio.CancelledError:
+            self._set_test(running=False, kind="guide", stage="Guided tuning stopped", passed=False,
+                           summary="Stopped. What passed before is kept; the rest is as it was.",
+                           guide={"active": False, "done": True, "step": len(results) + 1, "of": total,
+                                  "results": results, "stopped": True})
+            raise
+
     def rpc_guide_done(self, done: bool = True) -> dict[str, Any]:
         self.ctx.db.set_setting("bc250.guideDone", bool(done))
         return self.rpc_status()
@@ -868,6 +972,13 @@ class Bc250Hardware:
         finally:
             for p in procs:
                 await _stop_group(p)
+
+
+def _boot_id() -> str:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
 
 
 def cores_status() -> dict[str, Any]:

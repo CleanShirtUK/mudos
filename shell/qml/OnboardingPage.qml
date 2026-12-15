@@ -194,7 +194,7 @@ FocusScope {
                      action: () => page.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: page.shell }) }]
                 : page.at === "bc250"
                 ? [{ text: "Skip for now", detail: "Optional", action: () => page.step++ },
-                   { text: "Tune my BC-250", detail: "About 9 min",
+                   { text: "Tune my BC-250", detail: "About 15 min",
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
                 : [{ text: "Start playing", action: () => page.finish() }]

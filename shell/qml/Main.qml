@@ -800,6 +800,8 @@ Window {
                     && !home.runningId && Backend.connected && !Backend.previewValue("SEQ")
                     && !Backend.previewValue("TAB") && !Backend.previewValue("OPEN")
         }
+        // A BC-250 tuning test, while it runs: its own full screen (F2).
+        Bc250TestScreen { anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
 
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
