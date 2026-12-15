@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil
+from ..gamescope import app_id_for
 from ..recipes import recipe_dirs
 from ..rpc import RpcError
 from .base import LaunchSpec, Provider, ProviderError
@@ -282,9 +283,9 @@ class KytyPs5Provider(Provider):
         game_dir = Path(game.get("install_path") or "")
         if not game_dir.is_dir():
             raise ProviderError(f"PS5 title folder missing: {game_dir}")
-        return await self._launch(game_dir, str((game.get("extra") or {}).get("titleId") or game["key"]))
+        return await self._launch(game_dir, str((game.get("extra") or {}).get("titleId") or game["key"]), game["id"])
 
-    async def launch_file(self, archive: Path) -> LaunchSpec:
+    async def launch_file(self, archive: Path, game_id: str = "") -> LaunchSpec:
         """A game packed as one ZArchive (.zar, e.g. from RomM): Kyty reads
         it as it is. Saves go by the title id in its name."""
         if self.ctx.profile != "bc250":
@@ -294,9 +295,9 @@ class KytyPs5Provider(Provider):
         if not archive.is_file():
             raise ProviderError(f"PS5 game missing: {archive}")
         found = TITLE_ID_ANYWHERE.search(archive.stem)
-        return await self._launch(archive, found.group(1).upper() if found else archive.stem)
+        return await self._launch(archive, found.group(1).upper() if found else archive.stem, game_id)
 
-    async def _launch(self, game_path: Path, title_id: str) -> LaunchSpec:
+    async def _launch(self, game_path: Path, title_id: str, game_id: str = "") -> LaunchSpec:
         game_dir = game_path
         save_dir = self.ctx.paths.games / "saves" / "kyty_ps5" / title_id
         save_dir.mkdir(parents=True, exist_ok=True)
@@ -313,6 +314,12 @@ class KytyPs5Provider(Provider):
             "PULSE_LATENCY_MSEC": "60",
             "APPIMAGE_EXTRACT_AND_RUN": "1",
         }
+        if game_id:
+            # kytyps5-run.sh tags Kyty's windows with SteamAppId (0 without
+            # it), over the console's own tag: gamescope then kept the console
+            # in front ("Waiting for game window") while the game ran unseen.
+            # Its id is the one the console shows (it is no Steam id).
+            env["SteamAppId"] = str(app_id_for(game_id))
         # Prefer extracted kyty_emulator / kytyps5-run.sh --keep-steam so games
         # launch directly instead of opening the mouse-only Qt kyty_launcher GUI.
         extracted = self.unpacked_dir

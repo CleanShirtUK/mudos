@@ -602,7 +602,7 @@ class RommProvider(Provider):
         if rom is None:
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
         if system.kyty:      # a PS5 game: KytyPS5-Native starts the .zar as it is
-            return await self._emulation._kyty().launch_file(rom)
+            return await self._emulation._kyty().launch_file(rom, game["id"])
         return self._emulation.launch_rom(system, rom, game["title"])
 
 

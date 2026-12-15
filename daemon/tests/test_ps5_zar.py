@@ -30,10 +30,12 @@ class Ps5ZarTest(unittest.TestCase):
             zar = root / "Games/romm/ps5/9/Grand Theft Auto VI (PPSA38500).zar"
             zar.parent.mkdir(parents=True)
             zar.write_bytes(b"zar")
-            spec = asyncio.run(self.kyty(root).launch_file(zar))
+            spec = asyncio.run(self.kyty(root).launch_file(zar, "romm:3582"))
             self.assertEqual(spec.argv, [str(root / "KytyPS5-Native-x86_64.AppImage"), str(zar)])
             self.assertEqual(spec.cwd, str(zar.parent))
             self.assertTrue(spec.env["KYTY_SAVE_DIR"].endswith("saves/kyty_ps5/PPSA38500"))
+            # Kyty tags its window with SteamAppId: the id the console shows.
+            self.assertEqual(spec.env["SteamAppId"], "2054164836")
 
     def test_other_consoles_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:

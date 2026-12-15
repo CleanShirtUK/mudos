@@ -421,7 +421,7 @@ class EmulationProvider(Provider):
         if not rom.exists():
             raise ProviderError(f"{game['title']} is no longer in the library")
         if system.kyty:
-            return await self._kyty().launch_file(rom)
+            return await self._kyty().launch_file(rom, game["id"])
         return self.launch_rom(system, rom, game["title"])
 
     def _kyty(self):
