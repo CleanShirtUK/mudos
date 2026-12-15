@@ -374,6 +374,10 @@ storage_eject:*|storage-eject:*)
     done
     ;;
 # ---- Updates (System › Updates): the release channel --------------------------
+mudos-reset:settings|mudos-reset:factory)
+    # System › Reset and the recovery menu (F23): both end in a restart.
+    exec /usr/lib/mudos/mudos-reset "${action#mudos-reset:}"
+    ;;
 timezone:*)
     # Onboarding / System › Date & time (B23). Only a zone tzdata has.
     zone="${action#timezone:}"

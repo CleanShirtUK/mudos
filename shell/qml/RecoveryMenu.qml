@@ -51,6 +51,12 @@ FocusScope {
               action: () => { Boot.resetAppearance(); menu.say("The look is back to the standard theme.") } },
             { text: "Restart the console", detail: "Start the console and its services afresh",
               action: () => Boot.restartConsole() },
+            { text: "Reset Mudos", detail: "Settings and preferences back to the start, and setup again. Games, saves and sign-ins stay.",
+              action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, "Reset and restart",
+                                                () => { Boot.resetMudos(); menu.say("Resetting. The console restarts by itself.") })) },
+            { text: "Factory restore", detail: "Erase everything of yours and start as a new console",
+              action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, "Erase everything and restart",
+                                                () => { Boot.factoryRestore(); menu.say("Erasing. The console restarts by itself.") })) },
             { text: "Show the boot menu on the next start", detail: "Needs a keyboard: press any key while the screen is still black",
               action: () => menu.open(confirmPage("Restart and show the boot menu?", () => Boot.showBootMenuNextTime())) },
             { text: "Open a text console", detail: "Needs a keyboard. Sign in as your own user.",
@@ -68,6 +74,24 @@ FocusScope {
         return { title: "Start an earlier version",
                  note: "Only the next start uses it. The one after goes back to normal.",
                  items: items.length ? items : [{ text: "There is nothing else to start", action: () => menu.back() }] }
+    }
+    // Asked twice (F23): what it does, then a last chance.
+    readonly property string resetQuestion: "Reset Mudos?"
+    readonly property string resetNote: "Mudos's settings and preferences go back to how they were at the start (theme, layout, "
+        + "frame generation, the overlay, the home screen; on a BC-250 its tuning, back to stock), and setup runs again. "
+        + "Your games, saves, sign-ins and downloads stay."
+    readonly property string factoryQuestion: "Factory restore?"
+    readonly property string factoryNote: "Everything of yours is erased from this console: games, saves kept only here, "
+        + "sign-ins, Wi-Fi networks, paired controllers and all settings. Saves in a store's cloud or on your home server are not touched. "
+        + "The console then starts as new, at setup."
+    function twicePage(question, note, yesText, yes) {
+        return { title: question, note: note, items: [
+            { text: "Continue", action: () => menu.open({ title: "Are you sure?", note: "This cannot be undone.", items: [
+                { text: "No, keep everything", action: () => { menu.back(); menu.back() } },
+                { text: yesText, action: yes },
+            ] }) },
+            { text: "No", action: () => menu.back() },
+        ] }
     }
     function confirmPage(question, yes) {
         return { title: question, items: [

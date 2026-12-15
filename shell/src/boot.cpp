@@ -203,6 +203,9 @@ void Boot::coresStock() {
     helper("bc250-safe-defaults");
 }
 void Boot::coresRetry() { helper("bc250-cores:retry"); }
+// Both run as root (mudos-reset through mudos-helper) and end in a restart.
+void Boot::resetMudos() { helper("mudos-reset:settings"); }
+void Boot::factoryRestore() { helper("mudos-reset:factory"); }
 
 void Boot::restart() {
     if (readOnly("reboot")) return;

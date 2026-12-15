@@ -201,6 +201,7 @@ install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
 install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
+install -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"
 # What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).
 install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"
 gcc -shared -fPIC -O2 -o "$PREFIX/lib/mudos/pick/libmudos-pick.so" "$SRC/system/pick/mudos-pick.c" -ldl

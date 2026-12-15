@@ -191,6 +191,11 @@ FocusScope {
                    about: "The console's clock follows it: the time on Home, in saves and in games.",
                    facts: [{ label: "Now", value: tab.timezone.zone ? tab.timezone.zone.replace(/_/g, " ") : "Not set (UTC)",
                              tone: tab.timezone.chosen ? "good" : "" }] } },
+        { text: "Reset", icon: "power",
+          action: () => tab.open("ResetPage.qml"),
+          panel: { title: "Reset",
+                   about: "Reset Mudos (settings back to the start, setup again; games, saves and sign-ins stay), "
+                        + "or a factory restore (everything of yours erased)." } },
         { text: "Remote access", icon: "tools",
           detail: tab.remote.enabled ? "On" : "",
           action: () => tab.open("RemoteAccessPage.qml"),
@@ -218,7 +223,7 @@ FocusScope {
     // flat for the layouts that draw their own list.)
     property bool showAdvanced: false
     function row(text) { return tab.items.find(r => r.text === text) }
-    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware", "Remote access"]
+    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware", "Remote access", "Reset"]
                                         .map(t => row(t)).filter(x => x)
     readonly property var grouped: [
         { heading: "Console" },
@@ -235,7 +240,7 @@ FocusScope {
                    about: "Settings most people never need: Mudos chooses well by itself. "
                         + "Windows game compatibility, artwork lookup keys"
                         + (tab.row("BC-250 Hardware") ? ", BC-250 hardware tuning" : "")
-                        + " and remote access." } },
+                        + ", remote access and reset." } },
     ].concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
 
     Text {

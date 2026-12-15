@@ -48,6 +48,8 @@ public:
     // stock everything (6 cores, graphics cores and speeds), or try 8 again.
     Q_INVOKABLE void coresStock();
     Q_INVOKABLE void coresRetry();
+    Q_INVOKABLE void resetMudos();        // settings and preferences; setup again (F23)
+    Q_INVOKABLE void factoryRestore();    // everything of the player's (F23)
     Q_INVOKABLE void powerOff();
 
 signals:
