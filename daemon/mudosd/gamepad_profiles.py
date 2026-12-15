@@ -155,6 +155,24 @@ class GamepadProfiles:
     def _notify(self) -> None:
         self.ctx.rpc.notify("gamepad.changed", self.rpc_profiles())
 
+    # ---- face buttons: by name or by position (F13) -------------------------
+    def buttons(self) -> str:
+        """"names": a game's A is the pad's A, whatever the pad (the default);
+        "positions": a game's buttons where its own console had them (a
+        Nintendo game's A is the right-hand button)."""
+        mode = self.ctx.db.setting("buttons_layout", "names")
+        return mode if mode in ("names", "positions") else "names"
+
+    def rpc_buttons(self) -> dict:
+        return {"mode": self.buttons()}
+
+    def rpc_set_buttons(self, mode: str) -> dict:
+        if mode not in ("names", "positions"):
+            raise ValueError("mode is names or positions")
+        self.ctx.db.set_setting("buttons_layout", mode)
+        self.ctx.rpc.notify("gamepad.buttonsChanged", {"mode": mode})
+        return self.rpc_buttons()
+
     # ---- RPC ---------------------------------------------------------------
     def rpc_profiles(self) -> dict:
         return {

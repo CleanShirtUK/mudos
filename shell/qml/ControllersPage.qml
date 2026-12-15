@@ -10,14 +10,19 @@ SubPage {
         .sort((a, b) => (a.player < 0 ? 99 : a.player) - (b.player < 0 ? 99 : b.player))
     property var profiles: (shell && shell.gamepadProfiles) ? shell.gamepadProfiles : []
 
+    // Face buttons by name or by position (F13).
+    property string buttons: "names"
     Component.onCompleted: {
         if (shell) shell.loadGamepadProfiles()
+        Backend.call("gamepad.buttons", {}, (r, err) => { if (!err && r) page.buttons = r.mode })
     }
     Connections {
         target: Backend
         function onNotification(method, params) {
             if (method === "gamepad.changed" && params && params.profiles)
                 page.profiles = params.profiles
+            if (method === "gamepad.buttonsChanged" && params)
+                page.buttons = params.mode
         }
     }
 
@@ -42,6 +47,14 @@ SubPage {
                 action: () => {},
             })
         }
+        rows.push({
+            kind: "buttons",
+            text: "Buttons",
+            subtitle: page.buttons === "names" ? "A is A, whatever the controller" : "Where the game's console had them",
+            detail: page.buttons === "names" ? "Match the names" : "Match the positions",
+            action: () => Backend.call("gamepad.setButtons", { mode: page.buttons === "names" ? "positions" : "names" },
+                                       (r, err) => { if (err) shell.toast(err, "bad"); else page.buttons = r.mode }),
+        })
         rows.push({
             kind: "add",
             text: "+ Add gamepad profile",
@@ -98,6 +111,16 @@ SubPage {
                       tone: !pad.wired && pad.battery >= 0 && pad.battery <= 15 ? "bad" : "" },
                 ],
                 note: "Press A to rumble and identify this controller.",
+            }
+        }
+        if (r.kind === "buttons") {
+            return {
+                title: "Buttons",
+                about: "Match the names: a game's A is your controller's A, whatever the controller. "
+                     + "Match the positions: a game's buttons sit where its own console had them, so a "
+                     + "Nintendo game's A is the right-hand button (B on an Xbox controller).",
+                facts: [{ label: "Now", value: page.buttons === "names" ? "Match the names" : "Match the positions" }],
+                note: "Applies to NES, SNES, Game Boy and DS games from their next start. Press A to switch.",
             }
         }
         if (r.kind === "profile") {

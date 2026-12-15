@@ -483,9 +483,31 @@ class EmulationProvider(Provider):
             adopt_shared_vmu(self.ctx.paths.bios, self.ctx.paths.games / "saves", rom)
         # Optional local tweaks (e.g. player order), applied after ours.
         override = config.with_name("override.cfg")
-        configs = f"{config}|{override}" if override.is_file() else str(config)
+        layers = [str(config)]
+        if names := self._button_names_config(system):
+            layers.append(str(names))
+        if override.is_file():
+            layers.append(str(override))
+        configs = "|".join(layers)
         return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
                            "-L", str(core), str(rom)], cwd=str(rom.parent))
+
+    def _button_names_config(self, system: System) -> Path | None:
+        """Face buttons by name (F13, the default): for a system whose pads
+        are labelled A/B/X/Y the Nintendo way, the pad's A is the game's A
+        (RetroPad's A is the right-hand button, so by position an Xbox pad's
+        A was a SNES game's B). None when by position, or another system."""
+        gamepad = getattr(self.ctx, "gamepad", None)
+        mode = gamepad.buttons() if gamepad is not None and hasattr(gamepad, "buttons") else "names"
+        if mode != "names" or system.id not in NINTENDO_LABELS:
+            return None
+        path = self.ctx.paths.provider_config(self.id) / "buttons-by-name.cfg"
+        text = "".join(f'input_player{n}_{k}_btn = "{v}"\n'
+                       for n in range(1, 5) for k, v in BY_NAME.items())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file() or path.read_text() != text:
+            path.write_text(text)
+        return path
 
     # ---- emulator configuration -------------------------------------------
     def _retroarch_config(self) -> Path:
@@ -657,6 +679,13 @@ class EmulationProvider(Provider):
             spaces = not path.name.endswith("qt-config.ini")
             with open(path, "w", encoding="utf-8") as fh:
                 parser.write(fh, space_around_delimiters=spaces)
+
+
+# Systems whose pads say A, B, X, Y as Nintendo's do (A right, B bottom,
+# X top, Y left), run in RetroArch.
+NINTENDO_LABELS = frozenset({"nes", "snes", "gb", "gbc", "gba", "nds"})
+# RetroPad button -> SDL button, by name: A0 B1 X2 Y3 to RetroPad a b x y.
+BY_NAME = {"a": 0, "b": 1, "x": 2, "y": 3}
 
 
 def _retropad_binds(players: int = 4) -> dict[str, str]:
