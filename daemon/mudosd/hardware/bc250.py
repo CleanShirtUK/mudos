@@ -587,11 +587,12 @@ class Bc250Hardware:
         argv = [shutil.which("stress-ng") or "stress-ng", "--cpu", "0", "--cpu-method", "all", "--verify",
                 "--timeout", f"{duration_sec}s", "--quiet"]
         proc = await _spawn_group(argv, duration_sec)
+        heat = ThermalWatch(85.0)
         try:
             start = time.monotonic()
             while proc.returncode is None and time.monotonic() - start < duration_sec + 30:
-                if (t := read_sensors().get("cpuTempC")) is not None and t >= 85.0:
-                    return False, f"The processor reached {t:.0f} °C"
+                if why := heat.check(read_sensors().get("cpuTempC")):
+                    return False, why[0].upper() + why[1:]
                 if await self._machine_checks() > before:
                     return False, "The processor reported a hardware error"
                 self._set_test(progress=0.1 + 0.85 * min(1.0, (time.monotonic() - start) / duration_sec))
@@ -963,12 +964,12 @@ class Bc250Hardware:
     async def _stress_gpu_and_check(self, duration_sec: int, *, max_temp_c: float) -> tuple[bool, str]:
         before_errs = await self._dmesg_gpu_errors()
         proc = await _spawn_group(_gpu_stress_argv(), duration_sec)
+        heat = ThermalWatch(max_temp_c)
         try:
             deadline = time.monotonic() + duration_sec
             while time.monotonic() < deadline:
-                sensors = read_sensors()
-                if (t := sensors.get("cpuTempC")) is not None and t >= max_temp_c:
-                    return False, f"thermal limit reached ({t}°C >= {max_temp_c}°C)"
+                if why := heat.check(read_sensors().get("cpuTempC")):
+                    return False, why
                 if await self._dmesg_gpu_errors() > before_errs:
                     return False, "GPU hang/reset detected in kernel log"
                 await asyncio.sleep(1.0)
@@ -983,12 +984,12 @@ class Bc250Hardware:
             procs.append(await _spawn_group([stress, "--cpu", "0", "--timeout", f"{duration_sec}s", "--quiet"],
                                             duration_sec))
         procs.append(await _spawn_group(_gpu_stress_argv(), duration_sec))
+        heat = ThermalWatch(max_temp_c)
         try:
             deadline = time.monotonic() + duration_sec
             while time.monotonic() < deadline:
-                sensors = read_sensors()
-                if (t := sensors.get("cpuTempC")) is not None and t >= max_temp_c:
-                    return False, f"thermal limit reached ({t}°C >= {max_temp_c}°C)"
+                if why := heat.check(read_sensors().get("cpuTempC")):
+                    return False, why
                 if await self._dmesg_gpu_errors() > before_errs:
                     return False, "GPU/SMU error detected in kernel log"
                 await asyncio.sleep(1.0)
@@ -996,6 +997,38 @@ class Bc250Hardware:
         finally:
             for p in procs:
                 await _stop_group(p)
+
+
+# A test fails on heat only when it lasts: the limit held for THERMAL_SUSTAIN_SEC
+# (the speed settings' own 80 °C cap lets readings overshoot for a moment; UAT
+# 2026-12-15, the user's decision), or one reading at THERMAL_CEILING_C.
+THERMAL_SUSTAIN_SEC = 10.0
+THERMAL_CEILING_C = 95.0
+
+
+class ThermalWatch:
+    def __init__(self, limit_c: float) -> None:
+        self.limit = limit_c
+        self.since: float | None = None
+        self.peak = 0.0
+
+    def check(self, t: float | None, now: float | None = None) -> str:
+        """Why the test fails on this reading, or "" (also "" with no reading)."""
+        if t is None:
+            return ""
+        now = time.monotonic() if now is None else now
+        self.peak = max(self.peak, t)
+        if t >= THERMAL_CEILING_C:
+            return f"thermal limit reached ({t:.0f} °C, the {THERMAL_CEILING_C:.0f} °C ceiling)"
+        if t < self.limit:
+            self.since = None
+            return ""
+        if self.since is None:
+            self.since = now
+        if now - self.since >= THERMAL_SUSTAIN_SEC:
+            return (f"thermal limit reached (at or above {self.limit:.0f} °C for "
+                    f"{THERMAL_SUSTAIN_SEC:.0f} s, peak {self.peak:.0f} °C)")
+        return ""
 
 
 def _boot_id() -> str:
