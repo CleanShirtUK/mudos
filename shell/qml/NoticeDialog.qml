@@ -27,6 +27,12 @@ FocusScope {
         visible = true
         menu.forceActiveFocus()
     }
+    // News that is no longer true (an install that failed, then succeeded on
+    // the retry: B15) goes, whether showing or waiting its turn.
+    function withdraw(title) {
+        queue = queue.filter(n => n.title !== title)
+        if (visible && dialog.title === title) close()
+    }
     function close() {
         if (queue.length) {
             const next = queue[0]

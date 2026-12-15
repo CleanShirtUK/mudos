@@ -691,8 +691,10 @@ Window {
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
-            if (method === "job.changed" && params.state === "done" && params.kind === "install")
+            if (method === "job.changed" && params.state === "done" && params.kind === "install") {
+                notices.withdraw(params.title + " was not installed")
                 home.toast(params.title + " is ready to play", "good")
+            }
             else if (method === "job.changed" && params.state === "failed")
                 home.notice(params.title + (params.kind === "install" ? " was not installed" : ": something went wrong"),
                             params.error)
