@@ -244,6 +244,7 @@ fi
 install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
+install -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
 # lsfg-vk's own manifest names its library without a path, which the Steam
 # Linux Runtime cannot resolve; this one (same layer name, found first) can.
 install -Dm644 -t /etc/vulkan/implicit_layer.d "$SRC"/system/vulkan/implicit_layer.d/*.json
