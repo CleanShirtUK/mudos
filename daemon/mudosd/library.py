@@ -592,6 +592,10 @@ class Library:
                     await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
                 except asyncio.TimeoutError:
                     log.warning("saves of %s took too long to come down; starting anyway", game_id)
+                if self.ctx.saves.in_conflict(game_id):
+                    # Not started over saves the player may not want: the
+                    # shell asks which to keep, then starts it.
+                    raise RpcError("Its saves changed in two places: choose which to keep.", code=409)
             spec.env.update(self.ctx.framegen.env_for(game))
             if hasattr(self.ctx, "perfoverlay"):
                 spec.env.update(self.ctx.perfoverlay.env_for(game))

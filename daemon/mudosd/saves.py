@@ -302,6 +302,9 @@ class CloudSaves:
         if game and self.service(game) and self.service(game) != "steam":
             await self._run(game, "down", quiet=quiet)
 
+    def in_conflict(self, game_id: str) -> bool:
+        return self._state(game_id).get("state") == "conflict"
+
     async def after(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)
         if not game or not self.service(game):
@@ -391,8 +394,11 @@ class CloudSaves:
                     continue
                 except SyncConflict as err:
                     self._set_state(game["id"], state="conflict", message=str(err))
+                    # Before play, the shell asks which to keep and starts
+                    # the game after; otherwise it is a notice.
                     self.ctx.rpc.notify("saves.conflict", {"gameId": game["id"], "title": game["title"],
-                                                           "service": SERVICE_NAMES[service], "message": str(err)})
+                                                           "service": SERVICE_NAMES[service], "message": str(err),
+                                                           "starting": direction == "down" and not quiet})
                     return
                 except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
                     if direction == "up":

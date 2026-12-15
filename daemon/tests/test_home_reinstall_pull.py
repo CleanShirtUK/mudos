@@ -56,5 +56,33 @@ class ReinstallPullTest(unittest.TestCase):
                 asyncio.run(cloud._home(GAME, "up", False))
 
 
+class ConflictBeforePlayTest(unittest.TestCase):
+    def _run(self, direction, quiet):
+        sent = []
+        cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=Path("/nonexistent"), config=Path("/nonexistent")),
+                                           rpc=SimpleNamespace(notify=lambda m, p: sent.append((m, p)))))
+        state = {"nocloud": True, "homeName": NAME}
+        cloud._state = lambda game_id: state
+        cloud._set_state = lambda game_id, **kw: state.update(kw)
+        cloud.home = SimpleNamespace(on=True)
+
+        async def conflict(game, direction, force):
+            raise SyncConflict("both")
+        cloud._home = conflict
+        asyncio.run(cloud._run(GAME, direction, quiet=quiet))
+        return cloud, sent
+
+    def test_starting_game_asks(self):
+        cloud, sent = self._run("down", quiet=False)
+        self.assertTrue(cloud.in_conflict(GAME["id"]))
+        self.assertEqual(sent[-1][0], "saves.conflict")
+        self.assertTrue(sent[-1][1]["starting"])
+
+    def test_sync_now_and_after_play_only_tell(self):
+        for direction, quiet in (("down", True), ("up", False)):
+            _, sent = self._run(direction, quiet)
+            self.assertFalse(sent[-1][1]["starting"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -165,9 +165,28 @@ Window {
         if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
         if (startingId) return
         startingId = gameId
+        savesChoiceId = ""
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
             home.startingId = ""
-            if (error) notice(gameTitle(gameId) + " did not start", error)
+            if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
+        })
+    }
+    // Saves changed here and on the server since the last sync, found as
+    // the game was starting: which to keep is asked, then it starts.
+    property string savesChoiceId: ""
+    function chooseSaves(p) {
+        savesChoiceId = p.gameId
+        installChoice.title = p.title + ": saves changed in two places"
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose({
+            label: "Which saves should " + p.title + " start with?", current: "",
+            choices: [{ value: "cloud", text: "Use " + p.service + "'s saves", detail: "This console's are kept aside" },
+                      { value: "local", text: "Keep this console's saves", detail: "Replaces " + p.service + "'s" }],
+            pick: (keep) => Backend.call("saves.resolve", { gameId: p.gameId, keep: keep }, (r, err) => {
+                home.savesChoiceId = ""
+                if (err) notice(p.title + ": saves did not sync", err)
+                else launch(p.gameId)
+            })
         })
     }
     // Installing a game that a PC port or recompilation also plays asks which:
@@ -664,7 +683,8 @@ Window {
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)
                 home.runningAchievements = Object.assign({}, home.runningAchievements || {}, params)
             if (method === "notice") home.notice(params.title || "", params.text || "")
-            if (method === "saves.conflict")
+            if (method === "saves.conflict" && params.starting) home.chooseSaves(params)
+            else if (method === "saves.conflict")
                 home.notice(params.title + ": saves changed in two places",
                             params.message + " Nothing was overwritten. Choose which to keep on the game's page, under Cloud saves.")
             if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
