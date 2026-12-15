@@ -8,7 +8,7 @@ type and motion from the current theme, through `shell/qml/Theme.qml`.
 
 | Where | What |
 | --- | --- |
-| built into the shell (`shell/themes/`) | `aqua-glass`, the default; always present |
+| built into the shell (`shell/themes/`) | `liquid`, the default, and `blades`; `aqua-glass`, the base every theme is laid over, always present |
 | `/usr/share/mudos/themes/<id>/` | installed with the system |
 | `~/.local/share/mudos/themes/<id>/` | the player's own: **Themes** in *Manage files from your phone* |
 
@@ -19,14 +19,17 @@ current theme updates live when its file changes.
 
 ## Writing one
 
-State only what you change. Everything is laid over the default theme
+State only what you change. Everything is laid over the base theme
 (`shell/themes/aqua-glass/theme.json`, which lists every value). A value of the
 wrong kind, or a colour that is not a colour, is ignored and the default is
 used. Appearance lists what was ignored. A broken theme can never leave the
 console unusable.
 
 `shell/themes/` holds the built-in themes (Aqua, Metalheart, Blades, Crossbar,
-Teletext, Liquid), each a fuller example; Metalheart is after the Metalheart aesthetic
+Teletext, Liquid), each a fuller example. For v1 only Liquid and Blades are
+offered: the others carry `"archived": true`, which hides a built-in theme from
+Appearance (a console set to one gets the default) while its files and layout
+stay in the tree. Remove the flag to bring one back. Metalheart is after the Metalheart aesthetic
 (late-90s/early-2000s chrome): clipped corners, chrome selection, corner-bracket
 focus, a perspective grid, and its own display font (Chakra Petch, SIL OFL; the
 licence is in its `fonts/`).

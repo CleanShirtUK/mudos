@@ -1,7 +1,8 @@
 # Known issues
 
-Found in UAT and not fixed yet, newest first: the details. The prioritised
-list to work from is [backlog.md](backlog.md).
+Found in UAT, newest first: the details. Each heading (or bullet) says when
+it was fixed; an entry with no fix noted is still open. The prioritised list
+to work from, with what is still to do, is [backlog.md](backlog.md).
 
 ## GTA VI on the BC-250: works end to end, held back by heat (2026-12-15, BC-250)
 
@@ -34,7 +35,7 @@ Still open:
   tooling, now gone) was player 1. A real second pad would do the same; Kyty
   has `KYTY_PAD_FOLLOW` for that, not tried.
 
-## Every Steam game installs its Windows build, native versions included (2026-12-14, BC-250)
+## Every Steam game installs its Windows build, native versions included (2026-12-14, BC-250) — fixed in fa544ef, 382487b
 
 Mudos installs Steam games with `aurelia install <app>` and no `--platform`
 (`steam.py` `install`; `--platform` only after a "would swap" error). Aurelia
@@ -63,7 +64,7 @@ Fix (proposed default: do what Steam does):
   Proton").
 - Existing installs stay as they are (switching re-downloads).
 
-## A game's first-run setup looks hung: Proton fixes download redistributables out of sight (2026-12-14, BC-250)
+## A game's first-run setup looks hung: Proton fixes download redistributables out of sight (2026-12-14, BC-250) — fixed in 817d365, 34b717c (F17)
 
 Super Meat Boy (Steam, run through Proton: Aurelia picks the Windows build,
 "Platform: (auto: windows)", though a Linux build exists) sat on *Applying
@@ -93,7 +94,7 @@ Fix:
    (RomM, store installs) could pause or slow down, so the launch has the line.
 
 
-## Home Saves from the seed is only half set up, and nothing says so (2026-12-14, BC-250)
+## Home Saves from the seed is only half set up, and nothing says so (2026-12-14, BC-250) — fixed in 30e9cea, 31705e4 (B12; end to end in round 2)
 
 After a seeded install, Home Saves (System › Accounts & Cloud) is **off**:
 `saves.homeStatus` → `on: false, host 192.168.0.197, user josh, folder
@@ -127,7 +128,7 @@ Fix (both parts):
 Also: the runbook's *Seed Auto-Import* step should list Home Saves as needing
 part 1 (or the one password prompt) until this lands.
 
-## BC-250 processor speeds below 3,500 MHz never apply; the start-up service fails (2026-12-14)
+## BC-250 processor speeds below 3,500 MHz never apply; the start-up service fails (2026-12-14) — fixed in c8edf67 (B1)
 
 After the reboot, `bc250-smu-oc.service` failed: `ValueError: Frequency out of
 range`. `/etc/bc250-smu-oc.conf` held `frequency = 3000` (written when the
@@ -157,7 +158,7 @@ Fix:
 3. The helper fails loudly when the apply fails (no `|| true`), and the
    daemon reads the result back before showing the new speed.
 
-## Keyboard-and-mouse mode still sends the controller to the game (2026-12-14, BC-250)
+## Keyboard-and-mouse mode still sends the controller to the game (2026-12-14, BC-250) — fixed in ffb881d (B2)
 
 In Guide › Gamepad mode → keyboard & mouse, the shell turns stick/buttons into
 pointer and key events, but the game keeps reading the controller itself
@@ -177,7 +178,7 @@ Fix options, in order of preference:
    using SDL's HIDAPI driver (most Xbox/PlayStation pads under SDL ≥ 2.0.12),
    so on its own it is not enough.
 
-## In-game quick pointer (Guide + right stick) is not built; Guide-hold is the power menu (2026-12-14, BC-250)
+## In-game quick pointer (Guide + right stick) is not built; Guide-hold is the power menu (2026-12-14, BC-250) — built in 67ceba8 (F1)
 
 Found with the Super Mario 64 port (Ghostship, from RomM): it wants a mouse
 for its menu, and the only way to a pointer is switching the whole controller
@@ -203,7 +204,7 @@ kGuide and the axis handler):
 ## Smaller findings from the BC-250 run (2026-12-14)
 
 - **Downloads: one big file blocks every small one behind it, and there is
-  no reordering.** RomM installs run one at a time in queue order: *Skate 3*
+  no reordering.** *Fixed: F11 (be16105, f99b27d, 10bfcaf).* RomM installs run one at a time in queue order: *Skate 3*
   (7 GB, stalled at 0 MB/s by the RomM server's Wi-Fi) held up ~15 ROMs of
   a few KB to 70 MB (Super Mario World, Pokémon Blue, GoldenEye, Crazy
   Taxi). The only way round was Cancel and install again, and a cancel by
@@ -214,7 +215,7 @@ kGuide and the axis handler):
   lets a small download (under ~100 MB) start beside a large one, per store;
   (3) *Pause* that keeps what arrived (as an interruption does).
 
-- **`mudosd` ignores SIGTERM for 90 s.** `systemctl --user restart mudosd`
+- **`mudosd` ignores SIGTERM for 90 s.** *Fixed: b0298be, 36660ea.* `systemctl --user restart mudosd`
   (16:02:09): "INFO mudosd: stopping", then nothing until "State
   'stop-sigterm' timed out. Killing." at 16:03:39, SIGKILL to `python3` and
   `mudos-discord`. Something in shutdown waits forever (a running job's
@@ -223,12 +224,12 @@ kGuide and the axis handler):
   Find the waiting task (`py-spy dump` during the stop), bound shutdown
   (stop jobs, terminate helpers, then exit), and set `TimeoutStopSec=15`.
 
-- **Live installer: seeded Wi-Fi does not connect until the Wi-Fi screen.**
+- **Live installer: seeded Wi-Fi does not connect until the Wi-Fi screen.** *Fixed: 1417caa (B6; needs an ISO).*
   With `MUDOS-SEED` Wi-Fi credentials, the live installer stays offline
   until its Wi-Fi step is reached; only then does it join. It should join the
   seeded network as soon as the seed is read (at boot), so the network is up
   for everything before that screen, and that screen just confirms it.
-- **RomM: prefer the server's local address.** The console reached RomM
+- **RomM: prefer the server's local address.** *Fixed: F7 (51a24d5).* The console reached RomM
   through its public, Cloudflare-proxied address
   (`https://romm.…`), which cut large transfers short (20 MB of 2.8 GB; 109 MB
   of 338 MB) and crawled. Pointed at the LAN address
@@ -238,7 +239,7 @@ kGuide and the axis handler):
   whichever answers. (The remaining slowness in UAT was the RomM server's own
   Wi-Fi, busy with another download: not Mudos.)
 
-- **To do: Quick Settings follows the theme only in colour.** Each theme has
+- **To do: Quick Settings follows the theme only in colour.** *Open: F4 (Liquid and Blades only now).* Each theme has
   its own in-game Guide (`layouts/<theme>/<Theme>Guide.qml`: Liquid's glass
   slab, XMB's bar, Teletext's page…), but Quick Settings is one shared
   `QuickSettingsOverlay.qml` (a two-across tile grid) that only picks up
@@ -248,12 +249,12 @@ kGuide and the axis handler):
   of the tiles and their actions) and give each layout its own view of it,
   as the Guides already do; themes without one fall back to the grid.
 
-- **To do: Downloads in Quick Settings.** Downloads is only reachable from
+- **To do: Downloads in Quick Settings.** *Done: F5 (8d29cbd).* Downloads is only reachable from
   its own page today; a Quick Settings tile (Guide) showing the running
   download and its progress, opening the Downloads page, would make it one
   press away, in a game too.
 
-- **To do: tests run on a full-screen progress screen, B cancels.** *Find a
+- **To do: tests run on a full-screen progress screen, B cancels.** *Built: F2 (31416be), not yet seen on screen.* *Find a
   safe overclock* and *Unlock more graphics power* run inside the BC-250
   Hardware menu today, with progress only in the side panel. Leaving the page
   (B) does cancel the test ("Stress test cancelled by user", workers gone, no
@@ -263,14 +264,14 @@ kGuide and the axis handler):
   returns. Share it with guided tuning, which wants the same progress bar
   (see the guided-tuning note).
 
-- **To do: a store/platform badge on game cards** (e.g. "PS5", "Xbox",
+- **To do: a store/platform badge on game cards** *Done: F6 (bbe1210).* (e.g. "PS5", "Xbox",
   "RomM · SNES"). Cards show only status badges today (Installed, New,
   Playing, Drive unplugged); the source is only visible via Menu › Group by ›
   Source. Keep it small and secondary so the plain-badges look (P2) holds;
   `Format.providerName` already has the names (kyty_ps5 → "PS5 (Native)").
 
 - **KytyPS5: a title that fails to load drops into Kyty's own (mouse-driven)
-  window.** Tested with a placeholder title (PPSA99999, a fake eboot): launch
+  window.** *Fixed: B8 (f2dee01).* Tested with a placeholder title (PPSA99999, a fake eboot): launch
   is direct (`--game <dir>`), the fan goes Performance → back to Quiet on exit,
   Guide pause/quit and exit are clean. Kyty showed its "needs game files"
   error and then its standard launcher UI. A real game should start directly
@@ -286,7 +287,23 @@ kGuide and the axis handler):
   exits, a quit kills that step. To check: play, save, Quit, then look for an
   upload / compare the cloud. Fix would be to stop the game's own processes
   and let xodus-cli finish (as the Steam/Epic paths wait for save uploads).
-- **Quit leaves helpers behind for ~6 s:** the game's main process exits on
+  *Changed in 7ed5e18 (B9), to check in round 2.* What B9 found on the
+  console (Balatro, 9PK087LNGJC5): xodus-cli does **not** upload after the
+  game: it exits 143 at once and logs nothing more. Its only
+  `xodus-savesync` line is the download at launch. The upload code is in the
+  Nexus runtime's `xgameruntime.dll` (`files/lib/wine/x86_64-windows/` in the
+  runtime under `compatibilitytools.d`), inside the game's own Wine process:
+  `upload_worker`, `cloud_upload`, `NexusRegisterCloudShutdown`,
+  `nexus::DrainCloudShutdown`. So saves go up in the background as the game
+  submits them, and what is pending is drained only at a clean exit. Quit now
+  sends the game a Windows close (`wine taskkill /IM <exe>`, no /F: WM_CLOSE)
+  and waits 2 s, then signals the game's processes but not xodus-cli
+  (LaunchSpec `close_request`, `quit_keeps`; launcher `_ask_to_close`,
+  `_quit_sparing`). Balatro (LÖVE) ignores WM_CLOSE, so for it this changes
+  nothing: a save made in the last moments before Quit may still be lost if
+  its upload had not finished. To check: save, wait a few seconds, Quit,
+  compare the cloud.
+- **Quit leaves helpers behind for ~6 s:** *Fixed: P1 (6441359).* the game's main process exits on
   SIGTERM (`exited with -15`), but helpers do not, so the scope's stop times out
   and systemd SIGKILLs them: `winedevice.exe` (Game Pass) and the AppImage
   runtime's `AppRun` (Super Mario 64 / Ghostship port, RomM). Not a hard kill
@@ -295,32 +312,32 @@ kGuide and the axis handler):
   games, and signalling the AppImage's child rather than AppRun, would end
   them promptly. Also harmless noise after a Quit: the Guide closing asks to
   thaw the stopping scope ("Failed to thaw … Unit has a pending job").
-- **Proton 11 prefix:** "Error while copying … amdxcffx64.dll: No such file"
+- **Proton 11 prefix:** *Not a fault: P7.* "Error while copying … amdxcffx64.dll: No such file"
   on prefix creation (AMD FidelityFX frame-generation DLL the runtime expects).
   Only matters for games using AMD's frame generation. Proton copies it with
   `optional=True` (builds without the proprietary contrib folder skip it):
   log noise, not a fault.
-- **The shell ignores SIGTERM** (`kill <pid>` did nothing; only SIGKILL
+- **The shell ignores SIGTERM** *Fixed: B10 (0b76261).* (`kill <pid>` did nothing; only SIGKILL
   restarted it). Restarting the session, and a clean shutdown, both want it
   to quit on SIGTERM.
-- **Setup's artwork stage shows "0 of 0"** while only the free-art pass runs
+- **Setup's artwork stage shows "0 of 0"** *Fixed: P2 (4d7d5ea).* while only the free-art pass runs
   (it reports no counts) and while the main pass starts: LibrarySetupPage
   then shows an indeterminate bar, fine, but the text should not read 0 of 0.
-- **Artwork for a big library is slow:** ~1 game/s, so ~1 hour for 3,466
+- **Artwork for a big library is slow:** *Fixed: P3 (070f3b3).* ~1 game/s, so ~1 hour for 3,466
   games (3,234 RomM). Batching the per-game art lookups would help; "Start to
   play now" covers it meanwhile.
-- **Aurelia reconfigured five times in a second** while Steam's catalogue was
+- **Aurelia reconfigured five times in a second** *Fixed: P5 (93dbdbf).* while Steam's catalogue was
   read (`mudosd.steam: Aurelia configured: …` ×5): wants de-duplicating.
-- **Steam catalogue "state slow, listed as checking"** at the start of the
+- **Steam catalogue "state slow, listed as checking"** *Likely fixed with P5 (93dbdbf).* at the start of the
   build: it then completed (114 games), but the first read is slow.
-- **Missing covers:** some Steam library art and libretro thumbnail URLs 404
+- **Missing covers:** *Fixed: P4 (02dba8b).* some Steam library art and libretro thumbnail URLs 404
   (logged per attempt by QML Image). They fall back to the placeholder, but
   the misses should be remembered rather than retried every time a card shows.
 
 Memory during the build and afterwards: the shell stayed under 700 MB (382 MB
 after the 3,466-game reset), against 12.7 GiB before the first-setup change.
 
-## BC-250: the two spare CPU cores are never unlocked (2026-12-14, BC-250)
+## BC-250: the two spare CPU cores are never unlocked (2026-12-14, BC-250) — built in 502d8c4 (B3; tuning re-run paused)
 
 Guided tuning unlocks graphics cores and raises speeds, but the processor
 stays at 6 of its 8 cores (lscpu on the console: 6 cores, 12 threads). The
@@ -358,7 +375,7 @@ gone after the reinstall) is removed when the cores are first turned on.
 After the unlock, upstream reports amdgpu misreporting the GPU clock (18-60
 MHz at idle): the overlay's GPU MHz may be wrong; to check on the console.
 
-## BC-250 guided tuning: the "36 cores" step is 32 (2026-12-14, BC-250)
+## BC-250 guided tuning: the "36 cores" step is 32 (2026-12-14, BC-250) — fixed in 058960a (B4)
 
 `CU_LADDER` in `daemon/mudosd/hardware/bc250.py` gives 36 CUs as
 `0x17,0x17,0x17,0x17`. 0x17 has four bits set: four WGPs, 8 CUs per shader
@@ -375,7 +392,7 @@ Otherwise the core unlock (Mudos's own bc250-cu-apply through umr) worked on
 real hardware for the first time here: 24 → 32 applied live, register writes
 accepted.
 
-## BC-250 guided tuning: wants a real progress bar; the 24-core step (2026-12-14, BC-250)
+## BC-250 guided tuning: wants a real progress bar; the 24-core step (2026-12-14, BC-250) — built in 31416be (F2, not yet seen on screen); 24-core step kept (F3)
 
 Two requests from the first run of Bc250GuidePage, not bugs:
 
@@ -422,7 +439,7 @@ windows count as its own); not yet in an image. Worked round on the UAT
 console by tagging the windows by hand. Still to do: don't pick the
 "Steam Linux Runtime" launch text for the client's own sign-in.
 
-## Live installer: restart after installing waits 1 min 30 s (2026-12-14, BC-250)
+## Live installer: restart after installing waits 1 min 30 s (2026-12-14, BC-250) — fixed in 1417caa (B7; needs an ISO)
 
 Restarting from the live installer's "Installation complete" screen stops for
 the full systemd default (90 s) on "A stop job is running for Session 3" (and
