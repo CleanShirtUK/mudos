@@ -39,7 +39,6 @@ Last reviewed: 2026-12-15, guided tuning paused (B3).
 
 | # | Item | Area | Details |
 |---|---|---|---|
-| P1 | The Amnesia Redux port ignores SIGTERM *and* the window's close request (checked on the console): only its own menu quits it cleanly, so Quit ends it after 6 s. Wine/runtime leftovers are fixed (see the fixed table) | Launcher | [Smaller findings…] |
 
 ## From the overnight board and the earlier backlogs
 
@@ -75,6 +74,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| P1: Amnesia (port) quits at once: its recipe ends it frozen (`quit = "at_once"`; it ignores SIGTERM and the close request, and saves at checkpoints). Timed on the console: Quit to closed in 0.1 s | 6cb8890 |
 | B12: Home Saves from the seed needs no password. When Mudos Desktop writes a seed (flash or save) and its own Home Saves is on, it makes the console a new key and adds it to the server with its own access (`restrict`, comment `mudos-console <date>`); the seed carries the key and the server's host key; the console installs them and turns Home Saves on once the server answers (retries 20 min; otherwise the one-password prompt, as before). Unit-tested; not yet run end to end (round 2) | 31705e4 |
 | F1: quick pointer in a game: hold Guide and move the right stick; the right stick moves the pointer, A/RT click, B/LT right-click, until Guide is let go (then neither the guide nor the power menu opens; Guide held still is the power menu as before). The pads are grabbed meanwhile, so the game sees none of it. Seen on the console over Apotris with the virtual pad; onboarding's tips list it | 67ceba8 |
 | B2: keyboard-and-mouse mode over a game grabs the pads (EVIOCGRAB) so the game no longer reads them; the shell reads the grabbed node itself through SDL's own mapping. Released when the guide opens or the mode changes. Seen on the console over Apotris: another reader of the pad saw 0 events while grabbed, 4 after; X/Y arrived as SDL's West/North. A pad SDL reads through hidraw (none on the BC-250) is not grabbed | ffb881d |
