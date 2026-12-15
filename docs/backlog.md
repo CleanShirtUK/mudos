@@ -45,7 +45,7 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 |---|---|---|---|
 | O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
 | O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
-| O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games | Test tooling | BOARD, Claude 04:10 |
+| O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games **Blocked (2026-12-15):** `deck_stress.py` is in neither checkout nor on the BC-250; it lives on the Steam Deck test machine, so it is ported when that machine is to hand | Test tooling | BOARD, Claude 04:10 |
 | F8 | Mudos Desktop USB Creator: a Cancel button for the ISO download and the write | Feature (post-v1.0) | features_backlog.md |
 | F9 | Built-in Mod Manager and per-game Mod Store (Thunderstore, Nexus, GameBanana / mod.io, Workshop) | Feature (post-v1.0) | features_backlog.md "F6" |
 | F10 | Managed external launchers (Battle.net, EA App, Ubisoft Connect) in their own prefixes, games found and listed | Feature (post-v1.0) | features_backlog.md "F7" |
