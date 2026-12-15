@@ -597,8 +597,9 @@ class Bc250Hardware:
             out = await procutil.run(["journalctl", "-k", "-b", "0", "--no-pager", "-o", "cat"], timeout=10)
         except procutil.CommandError:
             return 0
+        # Errors only: "MCE: In-kernel MCE decoding enabled." starts every boot.
         return sum(1 for line in out.splitlines()
-                   if re.search(r"\bmce\b|machine check|hardware error", line, re.I))
+                   if re.search(r"hardware error|machine check events? logged|\bmce:.*\b(cpu|bank)\b", line, re.I))
 
     def rpc_cancel_test(self) -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
