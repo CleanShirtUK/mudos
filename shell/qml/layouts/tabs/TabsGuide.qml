@@ -13,10 +13,11 @@ FocusScope {
     onActiveFocusChanged: if (activeFocus) {
         menu.currentIndex = 0
         Backend.call("framegen.status", {}, (r, err) => {
-            root.frameGen = !err && r.running && r.running.active ? r : null
+            root.frameGen = !err && r.running ? r : null
         })
     }
     function nextMultiplier() {
+        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
         const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
         const next = list[(list.indexOf(now) + 1) % list.length]
         Backend.call("framegen.set", { multiplier: next }, (r, err) => {
@@ -81,8 +82,8 @@ FocusScope {
                     { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
                     root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
                     root.frameGen
-                        ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
-                            subtitle: "A changes it, live", action: () => root.nextMultiplier() }
+                        ? { text: root.shell.frameGenText(root.frameGen),
+                            subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() }
                         : null,
                     { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
                       subtitle: "A cycles controller profiles",

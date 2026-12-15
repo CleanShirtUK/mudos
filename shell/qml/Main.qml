@@ -82,7 +82,11 @@ Window {
     // From "Play" until gamescope shows the game itself, the start screen covers
     // everything else; during quit/exit, a clean "Closing…" cover shows instead.
     readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown && !hasShownGame && !isStopping
-    readonly property bool stopCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || hasShownGame)
+    // Quit chosen: the cover goes up at once, over the game while it closes
+    // (B18: a game that takes its grace to close showed and played on).
+    property bool quitting: false
+    readonly property bool stopCover: runningId !== "" && (quitting
+        || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || hasShownGame))
     // Gamescope draws the overlay window above the game: the Guide, quick menus, power, or splash.
     readonly property bool overlayShown: guideOpen || overlayPowerOpen || !!overlayGameLink || launchCover || stopCover
     onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
@@ -305,11 +309,39 @@ Window {
         overlayGameLink = null
         resumeGame()
     }
+    // Frame generation in the guide (B21), for every theme: its multiplier
+    // while it runs; otherwise Off, and A turns it on for this game and
+    // starts the game again (it is set up at launch, never mid-game).
+    function frameGenActive(fg) { return !!(fg && fg.running && fg.running.active) }
+    function frameGenText(fg) {
+        return "Frame generation: " + (frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
+    }
+    function frameGenHint(fg) {
+        if (frameGenActive(fg)) return "A changes it, live"
+        return fg && fg.reason ? fg.reason : "A turns it on and restarts the game"
+    }
+    function restartWithFrameGen(fg) {
+        if (fg && fg.reason) { toast(fg.reason, "bad"); return }
+        quitting = true
+        overlayPowerOpen = false
+        closeGuide(false)
+        Gamepad.target = overlay
+        Gamepad.passthrough = false
+        toast("Restarting " + (runningGame && runningGame.title ? runningGame.title : "the game") + " with frame generation")
+        Backend.call("framegen.turnOnAndRestart", {}, (r, err) => {
+            if (err) { quitting = false; toast(err, "bad") }
+        })
+    }
     function quitGame() {
+        quitting = true
         overlayPowerOpen = false
         overlayGameLink = null
         closeGuide(false)
-        Backend.call("library.quit", {})
+        // The shell keeps the controller while the game closes: nothing is
+        // passed on, and the cover is in front.
+        Gamepad.target = overlay
+        Gamepad.passthrough = false
+        Backend.call("library.quit", {}, (r, err) => { if (err) quitting = false })
     }
     // Guide at Home (no game running): Quick Settings over Home, nothing about
     // a game. Guide again, or B, closes it.
@@ -421,6 +453,8 @@ Window {
             }
         } else {
             closeGuide(true)
+            quitting = false
+            Gamepad.target = home   // back from the closing cover (B18)
             autoPointer = false
             applyGamepadProfile(gamepadProfiles[0])
             Gamepad.passthrough = false

@@ -11,9 +11,10 @@ FocusScope {
     property int chosen: 0
     onActiveFocusChanged: if (activeFocus) {
         chosen = 0
-        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
     function nextMultiplier() {
+        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
         const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
         Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
             if (err) root.shell.toast(err, "bad"); else root.frameGen = r
@@ -25,7 +26,7 @@ FocusScope {
         { text: "Overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"), action: () => root.shell.cyclePerfOverlay() },
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
         root.shell && root.shell.achievementsLine() ? { text: "Achievements: " + root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
-        root.frameGen ? { text: "Frame gen " + root.frameGen.running.settings.multiplier + "×", action: () => root.nextMultiplier() } : null,
+        root.frameGen ? { text: root.shell.frameGenText(root.frameGen).replace("Frame generation:", "Frame gen"), action: () => root.nextMultiplier() } : null,
         { text: "Mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"), action: () => root.shell.cycleGamepadMode() },
         { text: "Quit game", action: () => root.shell.quitGame() },
     ].filter(x => x)

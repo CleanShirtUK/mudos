@@ -34,7 +34,7 @@ FocusScope {
         keepRow = 0
         lists.itemAt(0) && lists.itemAt(0).reset()
         Qt.callLater(focusList)
-        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
     function focusList() { const l = lists.itemAt(current); if (l) l.forceActiveFocus() }
     function turn(i) {
@@ -44,6 +44,7 @@ FocusScope {
         focusList()
     }
     function nextMultiplier() {
+        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
         const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
         Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
             if (err) root.shell.toast(err, "bad"); else root.frameGen = r
@@ -60,8 +61,8 @@ FocusScope {
               subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
             { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },
             root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
-            root.frameGen ? { text: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
-                              subtitle: "A changes it, live", action: () => root.nextMultiplier() } : null,
+            root.frameGen ? { text: root.shell.frameGenText(root.frameGen),
+                              subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() } : null,
             { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
               subtitle: "A cycles controller profiles",
               action: () => root.shell.cycleGamepadMode() },

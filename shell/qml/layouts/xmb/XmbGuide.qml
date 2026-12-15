@@ -11,9 +11,10 @@ FocusScope {
     property var frameGen: null
     onActiveFocusChanged: if (activeFocus) {
         bar.closeAll(); bar.cat = 0
-        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
+        Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
     function nextMultiplier() {
+        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
         const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
         Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
             if (err) root.shell.toast(err, "bad"); else root.frameGen = r
@@ -41,8 +42,8 @@ FocusScope {
                   action: () => root.shell.openSocial() },
                   root.shell && root.shell.achievementsLine() ? { title: "Achievements", subtitle: root.shell.achievementsLine(),
                                                          icon: "star", action: () => root.shell.openAchievements() } : null,
-                root.frameGen ? { title: "Frame generation: " + root.frameGen.running.settings.multiplier + "×",
-                                  subtitle: "A changes it, live", icon: "sparkle", action: () => root.nextMultiplier() } : null,
+                root.frameGen ? { title: root.shell.frameGenText(root.frameGen),
+                                  subtitle: root.shell.frameGenHint(root.frameGen), icon: "sparkle", action: () => root.nextMultiplier() } : null,
                 { title: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
                   subtitle: "A cycles controller profiles", icon: "pointer",
                   action: () => root.shell.cycleGamepadMode() },
