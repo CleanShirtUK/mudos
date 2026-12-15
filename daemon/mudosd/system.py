@@ -424,7 +424,11 @@ class System:
                     try:
                         await self.rpc_bluetooth_connect(addr)
                         self.ctx.rpc.notify("bluetooth.paired", {"address": addr, "name": dev["name"]})
-                        return
+                        # Keep looking until the shell turns this off: it ended
+                        # here, and with the no-controller screen still up (a
+                        # controller removed, or a second one) the screen said
+                        # "Searching…" while nothing searched.
+                        attempted.pop(addr, None)
                     except RpcError as err:
                         log.info("auto-pair %s failed: %s", addr, err)
                 await asyncio.sleep(2)
