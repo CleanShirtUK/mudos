@@ -10,6 +10,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -341,6 +342,9 @@ class System:
 
     async def rpc_bluetooth_connect(self, address: str) -> dict:
         addr = _check_bt_addr(address)
+        # A pairing agent for this device only, while it pairs (bt_agent.py):
+        # without one BlueZ refused the controller's confirmation request.
+        agent = await _start_bt_agent(addr)
         try:
             await procutil.run(["bluetoothctl", "power", "on"], timeout=6)
             info = ""
@@ -354,6 +358,8 @@ class System:
             await procutil.run(["bluetoothctl", "--timeout", "15", "connect", addr], timeout=20)
         except procutil.CommandError as err:
             raise RpcError(f"Could not connect to {addr}: {str(err)[-160:]}") from err
+        finally:
+            await _stop_bt_agent(agent)
         return await self.rpc_bluetooth_status()
 
     async def rpc_bluetooth_disconnect(self, address: str) -> dict:
@@ -424,6 +430,45 @@ class System:
                 await asyncio.sleep(2)
         except asyncio.CancelledError:
             return
+
+
+async def _start_bt_agent(addr: str) -> "asyncio.subprocess.Process | None":
+    """bt_agent.py for one device, ready before pairing starts (it prints
+    "agent ready"); None if it can't run (no PyGObject): pairing then goes on
+    without it, as before."""
+    helper = Path(__file__).resolve().parent / "bt_agent.py"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, str(helper), addr, "90",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT)
+    except OSError:
+        return None
+    try:
+        line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
+    except asyncio.TimeoutError:
+        line = b""
+    if b"agent ready" not in line:
+        log.warning("Bluetooth pairing agent did not start: %s", line.decode(errors="replace").strip())
+        await _stop_bt_agent(proc)
+        return None
+    asyncio.create_task(_log_bt_agent(proc))
+    return proc
+
+
+async def _log_bt_agent(proc: "asyncio.subprocess.Process") -> None:
+    while line := await proc.stdout.readline():
+        log.info("bluetooth agent: %s", line.decode(errors="replace").strip())
+
+
+async def _stop_bt_agent(proc: "asyncio.subprocess.Process | None") -> None:
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        proc.stdin.close()          # it unregisters and exits
+        await asyncio.wait_for(proc.wait(), timeout=5)
+    except (asyncio.TimeoutError, OSError):
+        proc.kill()
 
 
 def _address() -> str:
