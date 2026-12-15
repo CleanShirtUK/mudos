@@ -101,15 +101,33 @@ SubPage {
             hints: page.hints
         }
     }
+    BusyDots {
+        parent: page.full ? cinema : preview
+        anchors.centerIn: parent
+        visible: video.active && !page.clip
+    }
+    property string clip: ""
+    property bool loadingClip: false
     Loader {
+        id: video
         parent: page.full ? cinema : preview
         anchors.fill: parent
         active: page.movie && page.visible
         source: active ? Qt.resolvedUrl("Trailer.qml") : ""
-        onLoaded: item.source = page.trailer
+        onLoaded: {
+            if (page.clip) { item.source = page.clip; return }
+            if (page.loadingClip) return
+            page.loadingClip = true
+            Backend.call("store.trailer", {gameId: page.game.id}, (url, err) => {
+                page.loadingClip = false
+                if (err || !url) { page.dropTrailer(); return }
+                page.clip = url
+                if (video.item) video.item.source = url
+            })
+        }
         onStatusChanged: if (status === Loader.Error) page.dropTrailer()
         Connections {
-            target: parent.item
+            target: video.item
             function onErrorOccurred(error, errorString) { page.dropTrailer() }
         }
     }

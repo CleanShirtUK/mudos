@@ -28,6 +28,10 @@ Item {
         verticalAlignment: Text.AlignVCenter
         text: frame.page ? frame.page.title : ""
         color: "white"
+        fontSizeMode: Text.Fit
+        minimumPixelSize: Theme.textSmall
+        wrapMode: Text.WordWrap
+        maximumLineCount: 2
         elide: Text.ElideRight
         font.family: Theme.displayFont
         font.pixelSize: Theme.textTitle

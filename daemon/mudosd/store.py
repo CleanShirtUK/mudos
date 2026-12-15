@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import logging
+import tempfile
 import re
 import time
 import urllib.parse
+from pathlib import Path
 from typing import Any
+
+from . import procutil
 
 from .metadata import IGDB_IMAGE, Http, Igdb, best_match, norm_loose
 
@@ -84,12 +89,23 @@ def merge(items: list[dict]) -> list[dict]:
     return list(out.values())
 
 
+def trailer_url(movies):
+    for movie in movies:
+        for url in ((movie.get("mp4") or {}).get("480"), movie.get("hls_h264"),
+                    (movie.get("mp4") or {}).get("max"), (movie.get("webm") or {}).get("480"),
+                    movie.get("dash_h264"), (movie.get("webm") or {}).get("max")):
+            if isinstance(url, str) and url.startswith("https://"):
+                return url
+    return ""
+
+
 class Store:
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self.steam = Http(0.35)
         self.gog = Http(0.2)
         self.epic = Http(0.5)
+        self._clip_lock = asyncio.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
         self._igdb: Igdb | None = None
         self._igdb_keys: tuple[str, str] = ("", "")
@@ -199,11 +215,7 @@ class Store:
                 "developer": ", ".join(d.get("developers") or []),
                 "released": (d.get("release_date") or {}).get("date", ""),
                 "genres": [g["description"] for g in d.get("genres") or []][:4],
-                "trailer": next((url for movie in d.get("movies") or []
-                                 for fmt in ("mp4", "webm")
-                                 for size in ("480", "max")
-                                 if isinstance(url := (movie.get(fmt) or {}).get(size), str)
-                                 and url.startswith("https://")), ""),
+                "trailer": trailer_url(d.get("movies") or []),
                 "screenshots": [s["path_full"] for s in d.get("screenshots") or []][:6]}
 
     # ---- GOG ---------------------------------------------------------------------
@@ -387,7 +399,37 @@ class Store:
                 if m := best_match(game["title"], await self._steam_search(game["title"]), key="title"):
                     shots = (await self._steam_details(m["offers"][0]["id"]) or {}).get("screenshots") or []
             return {"screenshots": shots[:8], "trailer": trailer}
-        return await self._cached("media2", game_id, make)
+        return await self._cached("media", game_id, make)
+
+    async def rpc_trailer(self, game_id: str) -> str:
+        """Remux the first 30 seconds on demand. Loop locally, without
+        reopening a stream, decoding audio or transcoding on the console."""
+        url = (await self.rpc_media(game_id)).get("trailer") or ""
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != "https" or not (parsed.hostname or "").endswith((".steamstatic.com", ".akamaihd.net")):
+            return ""
+        folder = self.ctx.paths.runtime / "mudos-trailers"
+        async with self._clip_lock:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target = folder / (hashlib.sha256(url.encode()).hexdigest() + ".mkv")
+            if target.exists():
+                return target.as_uri()
+            try:
+                with tempfile.TemporaryDirectory(dir=folder) as work:
+                    temp = Path(work) / "clip.mkv"
+                    await procutil.run(["ffmpeg", "-v", "error", "-nostdin", "-user_agent", "mudos",
+                                        "-protocol_whitelist", "https,tls,tcp,crypto", "-i", url,
+                                        "-map", "0:v:0", "-an", "-c:v", "copy", "-t", "30", "-fs", "16000000",
+                                        str(temp)], timeout=40)
+                    if temp.stat().st_size < 1024:
+                        return ""
+                    temp.replace(target)
+                for old in sorted(folder.glob("*.mkv"), key=lambda p: p.stat().st_mtime)[:-3]:
+                    old.unlink(missing_ok=True)
+                return target.as_uri()
+            except (OSError, procutil.CommandError):
+                log.warning("Could not prepare a store trailer")
+                return ""
 
     async def rpc_game(self, title: str, offers: list | None = None, art: dict | None = None) -> dict:
         """A game's page: every store that sells it, with its price, and what it is."""

@@ -56,7 +56,7 @@ FocusScope {
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [
             { text: "Resume", action: () => root.shell.resumeGame() },
             root.shell && root.shell.emulatorRows.length ? { text: "Game settings", action: () => root.shell.openEmulatorSettings() } : null,
-        { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
+            { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
               action: () => root.shell.openQuickSettings() },
             { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
               subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
@@ -164,6 +164,10 @@ FocusScope {
             x: 92; y: 0; height: 132
             verticalAlignment: Text.AlignVCenter
             width: parent.width - 330
+            fontSizeMode: Text.Fit
+            minimumPixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
             text: root.blades[root.current].title
             color: "white"
@@ -181,7 +185,7 @@ FocusScope {
 
         Item {   // the band at the foot
             anchors.bottom: parent.bottom
-            width: parent.width; height: 210
+            width: parent.width; height: 190
             clip: true
             Rectangle {
                 width: parent.width; height: parent.height + 50
@@ -194,14 +198,14 @@ FocusScope {
             }
             Rectangle { width: parent.width - 40; height: 2; color: Qt.rgba(1, 1, 1, 0.5) }
             Column {
-                anchors { right: parent.right; rightMargin: 46; top: parent.top; topMargin: 36 }
+                anchors { right: parent.right; rightMargin: 46; top: parent.top; topMargin: 24 }
                 spacing: 10
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "b"; text: "Back to game" }
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "a"; text: "Select" }
                 ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "guide"; text: "Hold: Power" }
             }
             Column {
-                anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 36 }
+                anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 24 }
                 spacing: 12
                 ButtonHint { button: "lb"; text: "Guide" }
                 ButtonHint { button: "rb"; text: "Power" }
@@ -220,7 +224,7 @@ FocusScope {
                 opacity: visible ? reveal.value : 0
                 x: 72; y: 170
                 width: face.width - 120
-                height: face.height - y - 230
+                height: face.height - y - 210
                 clip: true
                 model: modelData.items
                 interactive: false

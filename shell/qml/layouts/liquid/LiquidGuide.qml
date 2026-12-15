@@ -51,7 +51,8 @@ FocusScope {
         id: list
         focus: true
         x: 80; y: 300
-        width: 560; height: contentHeight
+        width: 560; height: Math.min(contentHeight, parent.height - y - 72)
+        clip: true
         model: root.items
         interactive: false
         keyNavigationEnabled: true
@@ -62,7 +63,11 @@ FocusScope {
             required property var modelData
             width: list.width; height: 84
             Text {
-                anchors { left: parent.left; leftMargin: 34; verticalCenter: parent.verticalCenter }
+                anchors { left: parent.left; right: parent.right; rightMargin: 24; leftMargin: 34; verticalCenter: parent.verticalCenter }
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
                 text: parent.modelData.text
                 color: "white"; font.family: Theme.font; font.pixelSize: Theme.textBody; font.weight: Font.DemiBold
             }
