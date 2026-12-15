@@ -55,6 +55,13 @@ keeps every screen readable from the sofa.
 
 ## For the shell's own code
 
+- **Rule: every surface Mudos draws follows the active theme, all of it.** A
+  panel, dialog, sheet, toast, overlay or page uses the same materials and
+  conventions as that theme's own guide menu (its surface texture, backing,
+  shape and motion), not just its colours. A new surface is built from the
+  theme's layout parts and material components so every theme draws it its
+  own way; if a theme has a part for it (its Guide, Frame, Backdrop…), use it.
+  No surface may look the same in every theme. (User rule, 2026-12-15; F4.)
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
   `GameArt` (placeholder tiles), with `ChamferRect` and `Brackets` beneath them.
