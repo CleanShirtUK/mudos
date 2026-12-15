@@ -17,8 +17,21 @@ FocusScope {
     readonly property real sheetW: Math.round(width * 0.415)
     readonly property real strip: 64
     readonly property real bulge: 22
+    // The row to stand on after the blades are built again: any change to
+    // them (frame generation's status arriving just after the guide opens,
+    // A on a line whose text changes) makes the Repeater build new lists and
+    // drops the one that had focus, which left the guide deaf to the pad.
+    property int keepRow: 0
+    onBladesChanged: Qt.callLater(restoreList)
+    function restoreList() {
+        const l = lists.itemAt(current)
+        if (!l) return
+        l.currentIndex = Math.max(0, Math.min(keepRow, l.count - 1))
+        if (root.activeFocus) l.forceActiveFocus()
+    }
     onActiveFocusChanged: if (activeFocus) {
         current = 0
+        keepRow = 0
         lists.itemAt(0) && lists.itemAt(0).reset()
         Qt.callLater(focusList)
         Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running && r.running.active ? r : null })
@@ -247,6 +260,7 @@ FocusScope {
                 }
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a)) {
+                        root.keepRow = currentIndex
                         const it = modelData.items[currentIndex]
                         if (it && it.action) it.action()
                         event.accepted = true
