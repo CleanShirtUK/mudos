@@ -31,6 +31,21 @@ QtObject {
     function sourceName(game) {
         return (game && game.source) || providerName((game && game.provider) || "")
     }
+    // Text cut to whole sentences (F22): as many as fit in `max` characters,
+    // ending at a full stop, never mid-word. With no sentence end in reach,
+    // the first sentence whole.
+    function sentences(text, max) {
+        const t = (text || "").replace(/\s+/g, " ").trim()
+        if (t.length <= max) return t
+        const re = /[.!?…]["')\]]?(?=\s|$)/g
+        let end = -1, m
+        while ((m = re.exec(t)) !== null) {
+            const at = m.index + m[0].length
+            if (at > max) { if (end < 0) end = at; break }
+            end = at
+        }
+        return end > 0 ? t.slice(0, end) : t
+    }
     function bytes(n) {
         if (!n || n <= 0) return ""
         const units = ["B", "KB", "MB", "GB", "TB"]

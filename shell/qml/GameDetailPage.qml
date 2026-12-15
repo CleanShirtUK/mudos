@@ -27,6 +27,19 @@ FocusScope {
         loadCompat()
         loadAchievements()
         loadSaves()
+        loadMedia()
+    }
+    // Screenshots for About this game (store.media, fetched as the page opens).
+    property var shots: []
+    function loadMedia() {
+        Backend.call("store.media", { gameId: gameId }, (r, err) => { if (!err && r) page.shots = r.screenshots || [] })
+    }
+    // The description on the page: whole sentences only (F22); the rest is
+    // in About this game.
+    readonly property string fullText: (game && game.description || "").replace(/\s+/g, " ").trim()
+    readonly property string shortText: Format.sentences(fullText, 360)
+    function openAbout() {
+        shell.push(Qt.resolvedUrl("GameAboutPage.qml"), { shell: shell, game: page.game, shots: page.shots })
     }
     property var perfGame: null
     function loadPerfOverlay() {
@@ -172,6 +185,11 @@ FocusScope {
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
+        if (page.shots.length || page.shortText.length < page.fullText.length)
+            items.push({ text: "About this game",
+                         subtitle: [page.shortText.length < page.fullText.length ? "The full description" : "",
+                                    page.shots.length ? page.shots.length + " screenshots" : ""].filter(x => x).join("  ·  "),
+                         action: () => page.openAbout() })
         items.push({ text: "More…", action: () => page.openMore() })
         return items
     }
@@ -341,11 +359,10 @@ FocusScope {
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps
             font.letterSpacing: Theme.displaySpacing
-            font.pixelSize: Theme.textHero
+            // Whole, never cut (F22): a long title is set smaller instead.
+            font.pixelSize: (page.game.title || "").length > 34 ? Theme.textTitle : Theme.textHero
             font.weight: Font.Bold
             wrapMode: Text.WordWrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
         }
         Text {   // what the game is: year, genres, maker, rating
             visible: text !== ""
@@ -373,9 +390,11 @@ FocusScope {
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textBody
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap
         }
         Text {
+            width: parent.width
+            wrapMode: Text.WordWrap
             text: {
                 const g = page.game
                 const parts = []
@@ -395,14 +414,12 @@ FocusScope {
         }
         Text {
             width: parent.width
-            visible: !!page.game.description
-            text: page.game.description || ""
+            visible: !!page.shortText
+            text: page.shortText
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
             wrapMode: Text.WordWrap
-            maximumLineCount: 4
-            elide: Text.ElideRight
             lineHeight: 1.15
         }
         Rectangle {   // anti-cheat or disconnected drive warning

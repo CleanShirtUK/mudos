@@ -19,7 +19,7 @@ import time
 import urllib.parse
 from typing import Any
 
-from .metadata import Http, Igdb, best_match, norm_loose
+from .metadata import IGDB_IMAGE, Http, Igdb, best_match, norm_loose
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ CURRENCIES = {"GB": "GBP", "US": "USD", "CA": "CAD", "AU": "AUD", "JP": "JPY", "
 # Not games: soundtracks, artbooks and the like that Steam lists as apps.
 EXTRAS = re.compile(r"\b(soundtrack|ost|artbook|art book|wallpapers?|season pass|dlc)\b"
                     r"|^(steam (machine|deck|controller|frame|link)|valve index)\b", re.I)
-TTL = {"home": 1800.0, "search": 600.0, "game": 900.0}
+TTL = {"home": 1800.0, "search": 600.0, "game": 900.0, "media": 86400.0}
 
 
 def money(cents: int, currency: str) -> str:
@@ -349,6 +349,37 @@ class Store:
                 raise items
             items = []
         return {"items": port_hits + self._mark_owned([dict(i) for i in items])}
+
+    async def rpc_media(self, game_id: str) -> dict:
+        """A library game's screenshots for its page (F22), fetched when the
+        page opens: the store's own (Steam, GOG; public, no keys), else
+        Steam's for the same title, else IGDB's (with the player's keys)."""
+        game = self.ctx.db.game(game_id)
+        if not game:
+            return {"screenshots": []}
+
+        async def make() -> dict:
+            provider, _, own = game_id.partition(":")
+            shots: list[str] = []
+            if provider == "steam":
+                shots = (await self._steam_details(own) or {}).get("screenshots") or []
+            elif provider == "gog":
+                shots = (await self._gog_details(own) or {}).get("screenshots") or []
+            meta = game.get("meta") or {}
+            gid = meta.get("igdbId") or (game["extra"].get("info") or {}).get("igdbId") or 0
+            if not shots and gid and (igdb := self._igdb_client()):
+                try:
+                    rows = await asyncio.to_thread(
+                        igdb.query, "screenshots", f"fields image_id; where game = {int(gid)}; limit 8;")
+                    shots = [IGDB_IMAGE.format(size="t_1080p", id=r["image_id"]) for r in rows if r.get("image_id")]
+                except Exception as err:  # noqa: BLE001
+                    log.warning("IGDB screenshots for %s: %s", game_id, err)
+            if not shots and provider not in ("steam", "romm", "flatpak"):
+                # A PC game from another store is usually on Steam too.
+                if m := best_match(game["title"], await self._steam_search(game["title"]), key="title"):
+                    shots = (await self._steam_details(m["offers"][0]["id"]) or {}).get("screenshots") or []
+            return {"screenshots": shots[:8]}
+        return await self._cached("media", game_id, make)
 
     async def rpc_game(self, title: str, offers: list | None = None, art: dict | None = None) -> dict:
         """A game's page: every store that sells it, with its price, and what it is."""

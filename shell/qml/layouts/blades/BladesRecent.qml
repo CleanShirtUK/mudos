@@ -143,7 +143,7 @@ FocusScope {
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
             font.weight: Font.Bold
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap   // the whole title, never cut (F22)
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.25)
         }
         Text {

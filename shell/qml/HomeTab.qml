@@ -165,7 +165,7 @@ FocusScope {
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
             width: parent.width - Theme.margin
-            elide: Text.ElideRight
+            wrapMode: Text.WordWrap   // the whole title, never cut (F22)
         }
         Text {
             text: {

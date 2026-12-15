@@ -96,12 +96,13 @@ SubPage {
         width: page.listWidth - 56
         height: parent.height - y
         visible: page.info !== null
-        text: page.full.summary || ""
+        // Whole sentences that fit, never cut mid-word (F22).
+        text: Format.sentences(page.full.summary || "", 420)
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textBody
         lineHeight: 1.15
         wrapMode: Text.WordWrap
-        elide: Text.ElideRight
+        clip: true
     }
 }
