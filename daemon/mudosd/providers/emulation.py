@@ -247,6 +247,28 @@ class EmulationProvider(Provider):
     def missing_bios(self, system: System) -> list[str]:
         return self._missing_bios(system)
 
+    def _bios_from_disc(self, system: System, rom: Path) -> None:
+        """A PS3 disc carries the system software it needs (PS3_UPDATE/PS3UPDAT.PUP):
+        with none installed, the game's own copy is used rather than asking."""
+        rule = system.emulator.get("firmware_install")
+        if not rule:
+            return
+        want = Path(rule["file"].replace("{bios}", str(self.ctx.paths.bios)))
+        if want.is_file():
+            return
+        for folder in [rom.parent, *rom.parents][:4]:
+            disc = next((p for p in (folder / "PS3_UPDATE" / want.name, folder / "ps3_update" / want.name.lower())
+                         if p.is_file()), None)
+            if disc is not None and disc.stat().st_size > 1 << 20:
+                try:
+                    want.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(disc, want.with_suffix(".part"))
+                    want.with_suffix(".part").replace(want)
+                    log.info("%s: system software from the game's disc (%s)", system.id, disc)
+                except OSError as err:
+                    log.warning("could not copy %s: %s", disc, err)
+                return
+
     def _missing_bios(self, system: System) -> list[str]:
         """Names of BIOS files the player still has to supply (one per group)."""
         bios = self.ctx.paths.bios
@@ -420,6 +442,7 @@ class EmulationProvider(Provider):
 
     def launch_rom(self, system: System, rom: Path, title: str = "") -> LaunchSpec:
         """Start any ROM file (ours or another provider's) in the system's emulator."""
+        self._bios_from_disc(system, rom)
         if missing := self._missing_bios(system):
             raise ProviderError("Needs " + ", ".join(missing)
                                 + ". Add it to the Inbox from your phone or a USB stick.")
