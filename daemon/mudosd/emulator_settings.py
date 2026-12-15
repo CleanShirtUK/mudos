@@ -10,7 +10,10 @@ from .providers.base import ProviderError
 # Each setting lists the title, emulator section, exact key and display -> file
 # values. The first choice is the console default.
 SCALE = {"1×": "1", "2×": "2", "3×": "3", "4×": "4"}
+DOLPHIN = {"scale": ("Internal resolution", "dolphin-emu", "dolphin_efb_scale", SCALE)}
 OPTIONS = {
+    "gamecube": DOLPHIN,
+    "wii": DOLPHIN,
     "ps2": {
         "scale": ("Internal resolution", "EmuCore/GS", "upscale_multiplier", SCALE),
         "aspect": ("Aspect ratio", "EmuCore/GS", "AspectRatio",
@@ -69,7 +72,6 @@ def settings(paths, system: str, game_id: str, action="", scope="game") -> list[
     path = game if scope == "game" else base
     own = read_profile(path, system)
     if action == "reset":
-        path.unlink(missing_ok=True)
         own = {}
     elif action:
         if action not in OPTIONS[system]:
@@ -77,6 +79,7 @@ def settings(paths, system: str, game_id: str, action="", scope="game") -> list[
         choices = list(OPTIONS[system][action][3])
         value = own.get(action, inherited[action])
         own[action] = choices[(choices.index(value) + 1) % len(choices)]
+    if action:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(own))

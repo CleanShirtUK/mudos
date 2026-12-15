@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import procutil
+from . import emulator_settings, procutil, profile_sync
 from .homesaves import HomeSaves
 from .providers import windows
 from .providers.base import ProviderError
@@ -325,8 +325,22 @@ class CloudSaves:
     def in_conflict(self, game_id: str) -> bool:
         return self._state(game_id).get("state") == "conflict"
 
+    async def sync_profile(self, game, upload):
+        if emulator_settings.system_for(game) not in emulator_settings.OPTIONS or not self.home.on:
+            return
+        try:
+            async with self._home_lock:
+                if self.home.on:
+                    await profile_sync.sync(self, game, upload)
+        except (OSError, ValueError, KeyError, procutil.CommandError):
+            self.ctx.rpc.notify("notice", {"title": "Game settings did not sync",
+                "text": "Kept this console's choices for " + game["title"] +
+                        ". Check Home Saves and any changes on another console."})
+
     async def after(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)
+        if game:
+            await self.sync_profile(game, upload=True)
         if not game or not self.service(game):
             return
         if self.service(game) == "steam":
