@@ -47,6 +47,17 @@ FocusScope {
     }
 
     Loader {
+        anchors.fill: parent
+        active: root.subPanel === "emulator"
+        focus: active
+        sourceComponent: EmulatorOverlay {
+            shell: root.shell
+            onClosed: root.closeSubPanel()
+        }
+        onLoaded: item.forceActiveFocus()
+    }
+
+    Loader {
         id: friendsLoader
         anchors.fill: parent
         active: root.subPanel === "friends"

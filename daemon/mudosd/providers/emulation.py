@@ -32,7 +32,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import flatpak_layers, integrity, procutil, recipes
+from .. import emulator_settings, flatpak_layers, integrity, procutil, recipes
 from ..recipes import Requirement
 from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
@@ -56,11 +56,12 @@ def retroarch_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "retroarch"
 
 
-def set_core_options(core: str, home: Path | None = None) -> None:
+def set_core_options(core: str, home: Path | None = None, overrides: dict | None = None) -> None:
     """Make RetroArch's options file for `core` hold CORE_OPTIONS[core]."""
-    if core not in CORE_OPTIONS:
+    if core not in CORE_OPTIONS and not overrides:
         return
-    folder, wanted = CORE_OPTIONS[core]
+    folder, defaults = CORE_OPTIONS.get(core, (next(iter(overrides or {}), ""), {}))
+    wanted = defaults | (overrides or {}).get(folder, {})
     path = (home or retroarch_home()) / "config" / folder / f"{folder}.opt"
     try:
         lines = path.read_text().splitlines()
@@ -423,7 +424,7 @@ class EmulationProvider(Provider):
             raise ProviderError(f"{game['title']} is no longer in the library")
         if system.kyty:
             return await self._kyty().launch_file(rom, game["id"])
-        return self.launch_rom(system, rom, game["title"])
+        return self.launch_rom(system, rom, game["title"], game["id"])
 
     def _kyty(self):
         """The KytyPS5-Native provider, when this console has it."""
@@ -441,7 +442,7 @@ class EmulationProvider(Provider):
                     return system
         return None
 
-    def launch_rom(self, system: System, rom: Path, title: str = "") -> LaunchSpec:
+    def launch_rom(self, system: System, rom: Path, title: str = "", game_id: str = "") -> LaunchSpec:
         """Start any ROM file (ours or another provider's) in the system's emulator."""
         self._bios_from_disc(system, rom)
         if missing := self._missing_bios(system):
@@ -456,12 +457,15 @@ class EmulationProvider(Provider):
             if problem:
                 raise ProviderError(ps3_key_message(problem, title or rom.stem, rom.stem, key_file,
                                                     "start it again"))
+        options = emulator_settings.sections(self.ctx.paths, system.id, game_id) if game_id else {}
         if system.flatpak:
-            self._seed_flatpak_config(system)
+            self._seed_flatpak_config(system, options)
             if system.flatpak == "net.rpcs3.RPCS3":
                 self._seed_rpcs3_pads()
             self._link_flatpak_dirs(system)
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
+            if system.id == "ps3" and options:
+                args[:0] = ["--config", str(emulator_settings.rpcs3_config(self.ctx.paths.home, options))]
             fail = system.emulator.get("fatal_log")
             fatal = (fail["process"], fail["pattern"]) if fail else None
             at_once = system.emulator.get("quit") == "at_once"
@@ -478,7 +482,7 @@ class EmulationProvider(Provider):
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
         config = self._retroarch_config()
-        set_core_options(system.core)
+        set_core_options(system.core, overrides=options)
         if system.core == "flycast":
             adopt_shared_vmu(self.ctx.paths.bios, self.ctx.paths.games / "saves", rom)
         # Optional local tweaks (e.g. player order), applied after ours.
@@ -642,7 +646,7 @@ class EmulationProvider(Provider):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def _seed_flatpak_config(self, system: System) -> None:
+    def _seed_flatpak_config(self, system: System, overrides: dict | None = None) -> None:
         """Write the recipe's ini keys into the emulator's own config, keeping
         everything else the emulator stores there."""
         relative, sections = system.emulator.get("config"), system.emulator.get("ini")
@@ -656,6 +660,8 @@ class EmulationProvider(Provider):
         values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games),
                   "{bios_file}": self._pick_bios(system.emulator.get("bios_file", {}))}
         sections = {k: dict(v) for k, v in sections.items()}
+        for section, fields in (overrides or {}).items():
+            sections.setdefault(section, {}).update(fields)
         if system.flatpak == "net.pcsx2.PCSX2":     # RetroAchievements (see _retroarch_config)
             ra = ra_login(self.ctx.paths.config)
             sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],

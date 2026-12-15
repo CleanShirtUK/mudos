@@ -146,6 +146,15 @@ Window {
         const a = runningAchievements
         return a && a.total ? a.unlocked + " of " + a.total + " unlocked" : ""
     }
+    property var emulatorRows: []
+    function refreshEmulatorSettings() {
+        const id = runningId
+        emulatorRows = []
+        if (id) Backend.call("library.emulatorSettings", { gameId: id }, (r, err) => {
+            if (!err && id === home.runningId) home.emulatorRows = r
+        })
+    }
+    function openEmulatorSettings() { guideMenu.openSubPanel("emulator") }
     function openAchievements() {
         if (runningId === "") return
         if (!guideOpen) openGuide()
@@ -441,6 +450,7 @@ Window {
     }
 
     onRunningIdChanged: {
+        refreshEmulatorSettings()
         loadRunningAchievements()
         hasShownGame = false
         overlayPowerOpen = false

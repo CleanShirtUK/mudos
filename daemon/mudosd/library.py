@@ -8,7 +8,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from . import anticheat
+from . import anticheat, emulator_settings
 from .providers.base import Provider, ProviderError
 from .rpc import RpcError
 
@@ -433,6 +433,10 @@ class Library:
         self.refresh(provider)
 
     # ---- RPC: the player's choices -------------------------------------------
+    def rpc_emulator_settings(self, game_id: str, action: str = "", scope: str = "game") -> list:
+        system = emulator_settings.system_for(self.game(game_id))
+        return emulator_settings.settings(self.ctx.paths, system, game_id, action, scope)
+
     def rpc_set_favourite(self, game_id: str, favourite: bool) -> None:
         self.game(game_id)
         self.ctx.db.set_user(game_id, favourite=favourite)

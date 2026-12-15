@@ -21,6 +21,7 @@ FocusScope {
     }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
+        root.shell && root.shell.emulatorRows.length ? { text: "Game settings", action: () => root.shell.openEmulatorSettings() } : null,
         { text: "Quick settings", action: () => root.shell.openQuickSettings() },
         { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"), action: () => root.shell.cyclePerfOverlay() },
         { text: "Friends" + (root.shell && root.shell.social.unread ? " (" + root.shell.social.unread + " new)" : ""), action: () => root.shell.openSocial() },

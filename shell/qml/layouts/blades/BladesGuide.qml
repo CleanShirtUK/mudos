@@ -55,7 +55,8 @@ FocusScope {
     readonly property var blades: [
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [
             { text: "Resume", action: () => root.shell.resumeGame() },
-            { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
+            root.shell && root.shell.emulatorRows.length ? { text: "Game settings", action: () => root.shell.openEmulatorSettings() } : null,
+        { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",
               action: () => root.shell.openQuickSettings() },
             { text: "Performance overlay: " + (root.shell ? root.shell.perfLevelName() : "Off"),
               subtitle: "A cycles detail views live", action: () => root.shell.cyclePerfOverlay() },
