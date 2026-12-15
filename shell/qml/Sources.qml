@@ -48,9 +48,10 @@ QtObject {
                 if (p.needsAccount) list.push({ provider: p, platform: null, first: true })
                 continue
             }
-            // ROMs on the console are installed once their emulator is: only
-            // systems still missing one get a shelf.
-            platforms.filter(pl => p.needsAccount || pl.games > pl.installed)
+            // A system with nothing left to install has no shelf (B19: PS5,
+            // its one game installed); it is back when a new game appears.
+            // ROMs on the console are installed once their emulator is.
+            platforms.filter(pl => pl.games > pl.installed)
                 .forEach(pl => perSystem.push({ provider: p, platform: pl }))
         }
         perSystem.sort((a, b) => newestFirst(a.platform, b.platform))
