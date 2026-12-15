@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from ..metadata import Http, best_match, norm
-from ..recipes import load_port_adapters
+from ..recipes import load_port_adapters, load_port_setups
 from .base import LaunchSpec, Provider, ProviderError
 from ..jobs import file_lock
 
@@ -907,7 +907,7 @@ class PortsProvider(Provider):
             launch.append(await self._provide(entry, setup, folder, job))
         state = {"slug": entry["slug"], "version": release.get("version", ""),
                  "exe": str(exe.relative_to(folder)), "launch": launch}
-        manifest = await asyncio.to_thread(self._manifest, release, settings)
+        manifest = await asyncio.to_thread(self._manifest, release, settings, entry["slug"])
         if manifest:
             # The port says itself how it is set up and started
             # (RecompLauncher's recomplauncher.json): that, with the inputs
@@ -1064,9 +1064,12 @@ class PortsProvider(Provider):
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    def _manifest(self, release: dict, settings: dict) -> dict | None:
+    def _manifest(self, release: dict, settings: dict, slug: str = "") -> dict | None:
         """The port's recomplauncher.json, at the release's own tag (its repo
-        and tag are in the download's address), if it has one."""
+        and tag are in the download's address), if it has one; else one
+        Mudos's recipes give for it (recipes/port-setup)."""
+        if own := load_port_setups().get(slug):
+            return own
         asset = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/", (asset or {}).get("url") or "")
         if not m:
@@ -1678,6 +1681,14 @@ async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
                 m = re.match(r"progress\s+([0-9.]+)\s*(.*)", text)
                 if m:
                     job.update(progress=min(1.0, float(m.group(1))), **({"stage": m.group(2)} if m.group(2) else {}))
+                elif (event := _json_line(text)) is not None:
+                    # --progress-json kind: {"type":"progress","message","percent"},
+                    # then {"type":"result","success","error"}.
+                    if event.get("type") == "progress" and isinstance(event.get("percent"), (int, float)):
+                        job.update(progress=min(1.0, max(0.0, event["percent"] / 100)),
+                                   **({"stage": event["message"]} if event.get("message") else {}))
+                    elif event.get("type") == "result" and event.get("error"):
+                        tail[:] = (tail + [str(event["error"]).splitlines()[0]])[-5:]
                 elif text:
                     tail[:] = (tail + [text])[-5:]
             await proc.wait()
@@ -1698,6 +1709,16 @@ async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
         if xvfb and xvfb.returncode is None:
             xvfb.kill()
             await xvfb.wait()
+
+
+def _json_line(text: str) -> dict | None:
+    if not text.startswith("{"):
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 async def _crashes_at_start(argv: list[str], cwd: Path, seconds: float = 6) -> int:

@@ -16,6 +16,7 @@ Adding a Flatpak game is adding a file; no code changes.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import tomllib
@@ -122,3 +123,23 @@ def load_port_adapters() -> dict[str, dict]:
                 continue
             adapters.setdefault(adapter["slug"], adapter)
     return adapters
+
+
+def load_port_setups() -> dict[str, dict]:
+    """How a port is set up and started, for ports whose own repository has
+    no recomplauncher.json: the same format (1), with the port's catalogue
+    slug beside it, in recipes/port-setup/*.json. Earlier dirs win."""
+    setups: dict[str, dict] = {}
+    for base in recipe_dirs():
+        for path in sorted((base / "port-setup").glob("*.json")):
+            try:
+                data = json.loads(path.read_text())
+                slug = data.pop("slug")
+                if data.get("format") != 1 or not (data.get("start") or data.get("prepare")):
+                    raise ValueError("not a format 1 setup with a start or prepare step")
+            except (OSError, KeyError, ValueError, AttributeError) as err:
+                log.error("ignoring bad port setup %s: %s", path, err)
+                continue
+            setups.setdefault(slug, data)
+    return setups
+

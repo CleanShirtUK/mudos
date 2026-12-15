@@ -1,0 +1,16 @@
+{
+  "slug": "mariokartwii-mariokartwiicompiled",
+  "format": 1,
+  "_about": "WiiCompiled-Setup builds the game from the player's disc (clang, cmake and ninja are on the console) into {install}/game, which then starts on its own. The AppImage alone only prints its usage.",
+  "inputs": [{"id": "game", "role": "game", "label": "Mario Kart Wii disc image"}],
+  "prepare": {
+    "label": "Building Mario Kart Wii from your disc",
+    "program": ["WiiCompiled-Setup-x86_64.AppImage"],
+    "args": ["install", "--game", "{input:game}", "--install-dir", "{install}/game", "--progress-json"],
+    "done": ["{install}/game/WiiCompiled"]
+  },
+  "start": {
+    "program": ["WiiCompiled"],
+    "args": []
+  }
+}
