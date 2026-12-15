@@ -88,8 +88,11 @@ def call_mudosd_apply(seed_copy: Path) -> bool:
         sock.sendall((json.dumps(req) + "\n").encode())
         rf = sock.makefile("r", encoding="utf-8")
         line = rf.readline()
-        return bool(line and '"ok": true' in line.lower())
-    except OSError:
+        # mudosd answers compactly ({"result":{"ok":true,...}}): a text match for
+        # '"ok": true' never matched, so the seed was applied again at every boot.
+        reply = json.loads(line) if line else {}
+        return bool(isinstance(reply, dict) and (reply.get("result") or {}).get("ok") is True)
+    except (OSError, ValueError):
         return False
     finally:
         sock.close()
