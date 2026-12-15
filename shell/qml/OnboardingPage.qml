@@ -125,6 +125,7 @@ FocusScope {
               { label: "Guide during a game", value: "Resume, quick settings, quit" },
               { label: "Guide at Home", value: "Quick settings" },
               { label: "Hold Guide", value: page.shell && page.shell.canSuspend ? "Sleep, restart, power off" : "Restart, power off" },
+              { label: "Guide + right stick", value: "A pointer in a game, A clicks" },
               { label: "Library", value: "Installed: play now" },
               { label: "Available", value: "Install in one press" },
               { label: "Store", value: "Find new games" },

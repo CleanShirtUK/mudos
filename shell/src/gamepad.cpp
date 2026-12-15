@@ -270,7 +270,9 @@ private:
     void out(SDL_JoystickID id, Grabbed &g, const SDL_GamepadBinding &b, bool pressed, int value) {
         if (b.output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
             const int btn = b.output.button;
-            if (g.down.value(btn) == pressed) return;
+            // A release of a button held from before the grab (Guide, for
+            // the quick pointer) still goes through.
+            if (g.down.value(btn) == pressed && (pressed || g.down.contains(btn))) return;
             g.down[btn] = pressed;
             emit button(btn, pressed, style(id));
         } else if (b.output_type == SDL_GAMEPAD_BINDTYPE_AXIS) {
@@ -553,6 +555,12 @@ void Gamepad::setMouseMode(bool v) {
 
 void Gamepad::setProfile(const QVariantMap &p) {
     if (p == m_profile) return;
+    if (m_quickPointer) {   // takes effect when Guide is let go
+        m_savedProfile = p;
+        m_savedMouseMode = p.value(QStringLiteral("mode")).toString() == QStringLiteral("kbm");
+        emit profileChanged();
+        return;
+    }
     releaseAllVirtual();
     m_profile = p;
     const bool kbm = p.value(QStringLiteral("mode")).toString() == QStringLiteral("kbm");
@@ -880,6 +888,8 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
         if (pressed) {
             m_guideHeldFired = false;
             m_guideHold.start();
+        } else if (m_quickPointer) {
+            endQuickPointer();      // neither the guide nor the power menu
         } else if (m_guideHold.isActive() || !m_guideHeldFired) {
             m_guideHold.stop();
             if (!m_guideHeldFired) emit guidePressed();
@@ -887,6 +897,11 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
         return;
     }
     if (m_passthrough) {
+        // Guide held and the right stick moved (F1): a pointer for as long
+        // as Guide is held, before its hold opens the power menu.
+        if (pressed && !m_quickPointer && m_guideHold.isActive()
+            && button >= kRStickUp && button <= kRStickRight)
+            startQuickPointer();
         if (m_mouseMode) mouseButton(button, pressed);
         return;
     }
@@ -915,6 +930,38 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     default: return;
     }
     pressed ? press(key) : release(key);
+}
+
+void Gamepad::startQuickPointer() {
+    m_guideHold.stop();
+    m_guideHeldFired = true;
+    releaseAllVirtual();
+    m_savedProfile = m_profile;
+    m_savedMouseMode = m_mouseMode;
+    m_profile = QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("quick-pointer")},
+        {QStringLiteral("mode"), QStringLiteral("kbm")},
+        {QStringLiteral("leftStick"), QStringLiteral("none")},
+        {QStringLiteral("rightStick"), QStringLiteral("mouse")},
+        {QStringLiteral("relativeMouse"), false},
+        {QStringLiteral("mouseSpeed"), 1200},
+        {QStringLiteral("bindings"), QVariantMap{
+            {QStringLiteral("a"), QStringLiteral("mouse:1")}, {QStringLiteral("rt"), QStringLiteral("mouse:1")},
+            {QStringLiteral("b"), QStringLiteral("mouse:3")}, {QStringLiteral("lt"), QStringLiteral("mouse:3")}}},
+    };
+    m_mouseMode = true;
+    m_quickPointer = true;
+    qCInfo(lcPad) << "quick pointer on";
+    updatePointerTimer();   // grabs the pads too: the game sees none of it
+}
+
+void Gamepad::endQuickPointer() {
+    releaseAllVirtual();
+    m_profile = m_savedProfile;
+    m_mouseMode = m_savedMouseMode;
+    m_quickPointer = false;
+    qCInfo(lcPad) << "quick pointer off";
+    updatePointerTimer();
 }
 
 void Gamepad::press(int key) {

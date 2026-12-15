@@ -121,6 +121,8 @@ private:
     void emitTrackedKey(quint32 keysym, bool down);
     void emitTrackedButton(int button, bool down);
     void releaseAllVirtual();
+    void startQuickPointer();
+    void endQuickPointer();
     void updatePointerTimer();
     bool itemPointer() const;
     void sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button);
@@ -139,6 +141,10 @@ private:
     bool m_guideHeldFired = false;
     bool m_mouseMode = false;
     QVariantMap m_profile;
+    // Guide + right stick in a game (F1): the profile and mode it replaced.
+    bool m_quickPointer = false;
+    QVariantMap m_savedProfile;
+    bool m_savedMouseMode = false;
     QSet<quint32> m_heldKeys;
     QSet<int> m_heldButtons;
     QTimer m_pointer;
