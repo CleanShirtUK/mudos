@@ -46,7 +46,6 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 |---|---|---|---|
 | O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
 | O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
-| O6 | Mudos Desktop onboarding copy for P4 (optional IGDB/SteamGridDB keys) and P2 (plain compatibility labels), to match Console OS | Verify | BOARD, P2/P4 note |
 | O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games | Test tooling | BOARD, Claude 04:10 |
 | F8 | Mudos Desktop USB Creator: a Cancel button for the ISO download and the write | Feature (post-v1.0) | features_backlog.md |
 | F9 | Built-in Mod Manager and per-game Mod Store (Thunderstore, Nexus, GameBanana / mod.io, Workshop) | Feature (post-v1.0) | features_backlog.md "F6" |
@@ -70,6 +69,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| O6: checked, nothing to change: Mudos Desktop's onboarding calls the IGDB and SteamGridDB keys optional and recommended, skippable, as the console does, and its Available filter uses the same plain compatibility answers (Runs great, Runs well, Won't run) from compat.VERDICTS | (verified) |
 | B6: the live installer joins the seeded Wi-Fi as soon as it starts (in the background, rescanning for it for up to about two minutes while the radio comes up), not when its Wi-Fi screen is reached; the screen then shows it connected. Needs the next ISO (round 2) | 1417caa |
 | B7: Restart (or Power off) after installing no longer waits 90 s: the live system's stop timeout is 8 s, the installer service's 5 s, and the installer stops its gamepad thread and queues the restart (`--no-block`) before closing. Needs the next ISO (round 2) | 1417caa |
 | F17 (and B13): what games share is fetched before any game needs it, in Downloads: Steam Linux Runtime 1.0/2.0/3.0 (Steam signed in), GE-Proton with umu's runtime, and the DirectX June 2010, VC++ 2015-2022 and d3dcompiler_47 redistributables into winetricks's cache (installed once into a scratch prefix through umu, which is then removed), queued after the library build and at each start for anything missing. Seen on the console: with d3dcompiler_47 moved aside, the job fetched it again in about a minute, byte for byte the same; the runtime and Proton jobs not yet seen (all were there). The splash still names any that a game installs itself (817d365) | 34b717c |
