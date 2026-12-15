@@ -1,0 +1,21 @@
+id = "psvita"
+title = "PlayStation Vita"
+released = "2011-12-17"
+extensions = ["vpk"]
+aliases = ["vita", "ps-vita", "playstation-vita"]
+firmware_dir = "psvita"
+
+[emulator]
+args = ["--frontend", "sdl", "-F", "{rom}"]
+
+[emulator.native]
+url = "https://github.com/Vita3K/Vita3K/releases/download/continuous/Vita3K-x86_64.AppImage"
+sha256 = "e899ed3b83bf3ef7537c38e6f1ff248d7a6998f0de2a78d30c35c8d583b4df7e"
+
+[[bios]]
+name = "PS Vita system software (PSVUPDAT.PUP)"
+dest = "psvita/PSVUPDAT.PUP"
+
+[[bios]]
+name = "PS Vita fonts package (PSP2UPDAT.PUP)"
+dest = "psvita/PSP2UPDAT.PUP"

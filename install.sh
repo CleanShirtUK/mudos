@@ -62,7 +62,7 @@ DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-multimedia qt6-multimedia-f
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
        libretro-ppsspp libretro-flycast libretro-beetle-pce-fast libretro-dolphin
-       libretro-kronos libretro-mame)
+       libretro-kronos libretro-mame libretro-picodrive libretro-beetle-supergrafx)
 # Prefer FBNeo for Arcade when available (e.g. CachyOS repo provides libretro-fbneo-git).
 pacman -Si libretro-fbneo-git >/dev/null 2>&1 && DEPS+=(libretro-fbneo-git)
 # Steam games that need Valve's client: Aurelia (AUR, built separately)

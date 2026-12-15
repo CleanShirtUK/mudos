@@ -1,0 +1,9 @@
+id = "sega32x"
+title = "Sega 32X"
+released = "1994-11-21"
+libretro = "Sega - 32X"
+extensions = ["32x"]
+aliases = ["32x", "sega-32x"]
+
+[emulator]
+core = "picodrive"

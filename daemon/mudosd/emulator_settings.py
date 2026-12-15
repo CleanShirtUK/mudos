@@ -10,6 +10,11 @@ from .providers.base import ProviderError
 # Each setting lists the title, emulator section, exact key and display -> file
 # values. The first choice is the console default.
 SCALE = {"1×": "1", "2×": "2", "3×": "3", "4×": "4"}
+RETROARCH = "RetroArch"
+RETROARCH_VIDEO = {
+    "integerScale": ("Integer scaling", RETROARCH, "video_scale_integer", {"Off": "false", "On": "true"}),
+    "smooth": ("Smooth scaling", RETROARCH, "video_smooth", {"Off": "false", "On": "true"}),
+}
 DOLPHIN = {"scale": ("Internal resolution", "dolphin-emu", "dolphin_efb_scale", SCALE)}
 OPTIONS = {
     "gamecube": DOLPHIN,
@@ -36,6 +41,18 @@ OPTIONS = {
         "scale": ("Internal resolution", "PPSSPP", "ppsspp_internal_resolution",
                   {"1×": "480x272", "2×": "960x544", "3×": "1440x816", "4×": "1920x1088"}),
     },
+}
+
+
+# These installed systems use a RetroArch core. The frontend options are
+# shared by every core and do not depend on a core's own version.
+for category in ("arcade", "gamecube", "wii", "gb", "gbc", "gba", "nds", "nes", "snes",
+                 "n64", "psx", "psp", "genesis", "gamegear", "mastersystem", "segacd",
+                 "saturn", "dreamcast", "pcengine", "pcecd", "supergrafx", "sega32x"):
+    OPTIONS[category] = OPTIONS.get(category, {}) | RETROARCH_VIDEO
+
+OPTIONS["atari2600"] = {
+    "filter": ("TV filter", "Arguments", "-tv.filter", {"Off": "0", "Composite": "2", "S-Video": "3"}),
 }
 
 

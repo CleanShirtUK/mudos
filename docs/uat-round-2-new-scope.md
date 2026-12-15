@@ -1,0 +1,50 @@
+# Round 2 follow-up
+
+## Test order
+
+1. Build a test ISO and use a disposable UEFI VM disk of at least 48 GiB.
+   Confirm the 24 GiB recovery partition is separate and absent from the
+   installed system's fstab. Use disposable player data.
+2. In that VM, try Factory Restore. Cancel once in the installer and
+   verify the data stays. Disconnect networking and try again. Verify the
+   reinstall erases the player data, comes up at setup and leaves the
+   recovery partition intact. Import additional clean images and verify
+   replacement retains three distinct complete versions once available.
+   Try a damaged image and a disk-selection mismatch. Keep the physical
+   console out of this test until the VM pass succeeds.
+3. Start Portal, Half-Life 2 and Amnesia: The Dark Descent. In Guide ›
+   Controls, check the assigned keyboard and mouse profile and the pad
+   diagram. Test movement, aim, use, pause and menu navigation. Change
+   one binding, then quit and relaunch. Check a different game remains
+   unaffected. Switch to native Gamepad and test the two active themes.
+4. Verify Google Drive and Dropbox with disposable accounts. See
+   [Home Saves](home-saves-cloud.md). Try sign-in, save, logout/expiry
+   during a sync, and restore onto another test installation. Use the
+   existing Home Saves checklist for SSH.
+5. Start with one owned game dump per row below. Use a title known to
+   run in the listed emulator. Check install, controller input, saving,
+   Guide and Quit from the Mudos UI. The new launch paths are first passes.
+
+## Game dumps to prepare
+
+| Platform | First test format and other inputs |
+|---|---|
+| Wii U | Cemu. A WUA dump is the simplest starting point. |
+| Original Xbox | xemu. An XISO disc dump, plus a compatible BIOS, MCPX boot ROM and a starter HDD image. |
+| Xbox 360 | Xenia Canary Linux. An extracted game folder containing `default.xex`. |
+| PlayStation 4 | shadPS4. An extracted game folder with `eboot.bin` and `sce_sys`. |
+| Switch 2 | Lichii. A Switch 2 game matched to its compatibility list, with the required system files from your own console. Keep these separate from the Switch library. |
+| Nintendo 3DS | Azahar. A playable decrypted CCI dump from your own console. |
+| PlayStation Vita | Vita3K. A supported VPK from your own console and the Vita firmware and fonts PUPs. |
+| Sega 32X | A `.32x` dump. |
+| PC Engine SuperGrafx | A `.sgx` dump. |
+| PC Engine CD | A disc image with its CUE or a CHD, and System Card v3. |
+
+Use RomM or the named system folder in Inbox. Keep dumps, firmware and
+keys private. For generic extensions such as ISO, use the platform's folder
+rather than relying on file extensions. Mudos does not include those files.
+
+BC-250 package signing is ready to exercise with a test key. See the
+[signing steps](bc250-package-signing.md) for the release owner. The live
+repository switches once the production public key and signed package
+bundle are available.

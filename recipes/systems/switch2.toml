@@ -1,0 +1,20 @@
+id = "switch2"
+title = "Nintendo Switch 2"
+released = "2025-06-05"
+# NSP and XCI are shared with Switch. Route using the RomM platform or an
+# explicitly named Inbox folder.
+extensions = []
+aliases = ["ns2", "switch-2", "nintendo-switch-2"]
+firmware_dir = "switch2"
+
+[emulator]
+args = ["-f", "-g", "{rom}"]
+boot_largest = true
+
+[emulator.native]
+url = "https://github.com/zortos293/Lichii/releases/download/build-650/lichii-linux-x86_64.AppImage"
+sha256 = "cb3927b245f9f9d8f030dde6055942de4d14a11f16242a315f8e9e1dddc8359e"
+
+[[bios]]
+name = "Switch 2 keys (prod.keys)"
+dest = "switch2/keys/prod.keys"

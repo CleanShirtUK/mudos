@@ -64,9 +64,7 @@ FocusScope {
             root.shell && root.shell.achievementsLine() ? { text: "Achievements", subtitle: root.shell.achievementsLine(), action: () => root.shell.openAchievements() } : null,
             root.frameGen ? { text: root.shell.frameGenText(root.frameGen),
                               subtitle: root.shell.frameGenHint(root.frameGen), action: () => root.nextMultiplier() } : null,
-            { text: "Gamepad mode: " + (root.shell ? root.shell.gamepadModeName() : "Gamepad"),
-              subtitle: "A cycles controller profiles",
-              action: () => root.shell.cycleGamepadMode() },
+            { text: "Controls", action: () => root.shell.openGameControls() },
             { text: "Quit game", danger: true, action: () => root.shell.quitGame() },
         ].filter(x => x) },
         { name: "Power", title: "Power", items: [

@@ -282,7 +282,15 @@ class HomeSaves:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {k: v for k, v in data.items() if k in cloud_login.NAMES and isinstance(v, dict)}
+        clients = {}
+        for service in ("drive", "dropbox"):
+            client = data.get(service)
+            if not isinstance(client, dict) or not client.get("clientId"):
+                continue
+            if service == "drive" and not client.get("clientSecret"):
+                continue
+            clients[service] = client
+        return clients
 
     async def start_cloud(self, kind, address, user, password):
         client = self.clients().get(kind)

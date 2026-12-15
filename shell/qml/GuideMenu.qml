@@ -58,6 +58,18 @@ FocusScope {
     }
 
     Loader {
+        anchors.fill: parent
+        active: root.subPanel === "controls"
+        focus: active
+        sourceComponent: GameControlsOverlay {
+            shell: root.shell
+            gameTitle: root.game.title || ""
+            onClosed: root.closeSubPanel()
+        }
+        onLoaded: item.focusMenu()
+    }
+
+    Loader {
         id: friendsLoader
         anchors.fill: parent
         active: root.subPanel === "friends"

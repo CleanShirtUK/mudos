@@ -10,6 +10,7 @@ SubPage {
     property string gameTitle: ""
     property bool isNew: false
     property var onSaved: null
+    property var onClose: () => shell.pop()
 
     title: gameId ? ("Custom Controls · " + (gameTitle || "Game"))
                   : (isNew ? "New Gamepad Profile" : ("Edit Profile · " + profName))
@@ -33,7 +34,8 @@ SubPage {
             Qt.callLater(() => menu.forceActiveFocus())
             return true
         }
-        return false
+        onClose()
+        return true
     }
 
     Component.onCompleted: {
@@ -96,6 +98,7 @@ SubPage {
         { value: "key:v", text: "V" },
         { value: "key:m", text: "M (Map)" },
         { value: "key:i", text: "I (Inventory)" },
+        { value: "key:j", text: "J" },
         { value: "key:b", text: "B" },
         { value: "key:t", text: "T" },
         { value: "key:w", text: "W" },
@@ -164,7 +167,7 @@ SubPage {
                 if (err) { shell.toast(err, "bad"); return }
                 shell.toast("Saved custom controls for " + (gameTitle || "game"), "good")
                 if (page.onSaved) page.onSaved(r)
-                shell.pop()
+                page.onClose()
             })
         } else {
             Backend.call("gamepad.saveProfile", { profile: payload }, (r, err) => {
@@ -172,7 +175,7 @@ SubPage {
                 if (err) { shell.toast(err, "bad"); return }
                 shell.toast("Saved profile: " + payload.name, "good")
                 if (page.onSaved) page.onSaved(r)
-                shell.pop()
+                page.onClose()
             })
         }
     }

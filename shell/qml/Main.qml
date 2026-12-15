@@ -53,9 +53,18 @@ Window {
         home.activeGamepadProfileId = p.id || "gamepad"
         Gamepad.profile = p
     }
+    property var gameControlsOverride: null
+    function rememberGameControls(result) {
+        if (result.gameId !== runningId || !result.profile) return
+        // Store the current game's newly saved choice alongside the runtime state.
+        gameControlsOverride = result.profile
+        autoPointer = false
+        applyGamepadProfile(result.profile)
+    }
+    function openGameControls() { guideMenu.openSubPanel("controls") }
     function gamepadCycleList() {
         const list = home.gamepadProfiles.slice()
-        const gp = home.running && home.running.gamepadProfile
+        const gp = home.gameControlsOverride || (home.running && home.running.gamepadProfile)
         if (gp && gp.id && !list.some(p => p.id === gp.id)) list.push(gp)
         return list
     }
@@ -450,6 +459,7 @@ Window {
     }
 
     onRunningIdChanged: {
+        gameControlsOverride = null
         refreshEmulatorSettings()
         loadRunningAchievements()
         hasShownGame = false

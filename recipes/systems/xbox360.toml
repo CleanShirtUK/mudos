@@ -1,0 +1,13 @@
+id = "xbox360"
+title = "Xbox 360"
+released = "2005-11-22"
+extensions = ["xex"]
+aliases = ["xbox-360", "microsoft-xbox-360"]
+
+[emulator]
+args = ["--gpu=vulkan", "--apu=sdl", "--fullscreen=true", "{rom}"]
+boot = ["default.xex"]
+
+[emulator.native]
+url = "https://github.com/peerloomllc/xenia-canary/releases/download/linux-native-2026.10.20/xenia_canary_linux-native-2026.10.20-x86_64.AppImage"
+sha256 = "4c7b838d5ddb9a5cc30b479a763641291ab9f49f47604b62dad1ae7e55b7993a"

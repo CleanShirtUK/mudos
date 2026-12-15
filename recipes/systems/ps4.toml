@@ -1,0 +1,15 @@
+id = "ps4"
+title = "PlayStation 4"
+released = "2013-11-15"
+extensions = []
+aliases = ["playstation4", "playstation-4"]
+firmware_dir = "ps4"
+
+[emulator]
+args = ["--fullscreen", "true", "-g", "{rom}"]
+boot = ["eboot.bin"]
+
+[emulator.native]
+url = "https://github.com/shadps4-emu/shadPS4/releases/download/v.0.21.0/shadps4-linux-sdl-0.21.0.zip"
+sha256 = "7c41c58254461d742b5edf564e23795697b63e9e46de11d0e1ed67bd2cbaae68"
+member = "Shadps4-sdl.AppImage"

@@ -1,0 +1,14 @@
+id = "wiiu"
+title = "Wii U"
+released = "2012-11-18"
+libretro = "Nintendo - Wii U"
+extensions = ["wua", "wud", "wux", "rpx", "wuhb"]
+aliases = ["wii-u", "nintendo-wii-u"]
+firmware_dir = "wiiu"
+
+[emulator]
+flatpak = "info.cemu.Cemu"
+args = ["-f", "-g", "{rom}"]
+
+[emulator.file_links]
+"data/Cemu/keys.txt" = "{bios}/wiiu/keys.txt"

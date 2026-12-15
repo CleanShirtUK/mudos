@@ -1,0 +1,9 @@
+id = "supergrafx"
+title = "PC Engine SuperGrafx"
+released = "1989-12-08"
+libretro = "NEC - PC Engine SuperGrafx"
+extensions = ["sgx"]
+aliases = ["sgx", "pc-engine-supergrafx"]
+
+[emulator]
+core = "mednafen_supergrafx"

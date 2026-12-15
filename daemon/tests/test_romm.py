@@ -129,7 +129,7 @@ class Catalogue(unittest.TestCase):
                                           {"id": 2, "slug": "ps4", "fs_slug": "ps4", "rom_count": 1}]}
             romm._get_json = lambda path, auth=None: answers.get(path) or {"items": [rom, other], "total": 2}
             entries = asyncio.run(romm.catalogue())
-            self.assertEqual([e["title"] for e in entries], ["Banjo-Kazooie"])
+            self.assertEqual([e["title"] for e in entries], ["Banjo-Kazooie", "Some PS4 Game"])
             index = romm.rom_index()
             self.assertEqual([(r["platform"], r["sha1"]) for r in index], [("n64", "ded6ee"), ("ps4", "ded6ee")])
             self.assertEqual(json.loads((root / "romm-index.json").read_text()), index)

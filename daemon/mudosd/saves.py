@@ -203,7 +203,7 @@ class CloudSaves:
     def _retroarch(self, game: dict) -> bool:
         emulation = self.ctx.library.providers.get("emulation")
         system = getattr(emulation, "systems", {}).get(game["extra"].get("system", ""))
-        return bool(system) and not getattr(system, "flatpak", "")
+        return bool(system and getattr(system, "core", "") and not getattr(system, "flatpak", ""))
 
     def _state(self, game_id: str) -> dict:
         return self.ctx.db.setting(f"saves:{game_id}", {}) or {}

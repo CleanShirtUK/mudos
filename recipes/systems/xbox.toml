@@ -1,0 +1,25 @@
+id = "xbox"
+title = "Xbox"
+released = "2001-11-15"
+extensions = ["xiso"]
+aliases = ["xbox-original", "microsoft-xbox"]
+firmware_dir = "xbox"
+
+[emulator]
+args = ["-full-screen", "-dvd_path", "{rom}"]
+
+[emulator.native]
+url = "https://github.com/xemu-project/xemu/releases/download/v0.8.140/xemu-0.8.140-x86_64.AppImage"
+sha256 = "99f620d51e95d757348665073acdcb7c6ab41119322841a23f0379203016479f"
+
+[[bios]]
+name = "MCPX boot ROM (mcpx_1.0.bin)"
+dest = "xbox/mcpx_1.0.bin"
+
+[[bios]]
+name = "xemu-compatible BIOS (xbox-bios.bin)"
+dest = "xbox/xbox-bios.bin"
+
+[[bios]]
+name = "Xbox hard disk image (xbox_hdd.qcow2)"
+dest = "xbox/xbox_hdd.qcow2"

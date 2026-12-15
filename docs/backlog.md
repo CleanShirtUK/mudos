@@ -21,20 +21,18 @@ on the BC-250 and the [round 2 checklist additions](uat-round-2-additions.md)
 for the new checks. Scope still to decide is below. Build pc, handheld and
 bc250 images from `dev` once the user says go.
 
-**Decisions waiting on the user:**
+**Round 2 decisions (2026-12-15):** F23 keeps an offline installer on a
+separate partition and retains three complete versions as they become
+available. Test the reinstall on a disposable disk first. F13b is in v1
+with a controller diagram in the Guide. F18 covers the installed
+emulators and first attempts at the missing platforms. Google Drive and
+Dropbox are the v1 Home Saves services alongside SSH. A dedicated Mudos
+key will sign the BC-250 package repo. See the
+[follow-up checklist](uat-round-2-new-scope.md) for dumps and inputs.
 
-- **F23:** Factory restore erases the player's data and starts setup on the
-  installed system. Going back to the *installer* would need the installer
-  kept on the disk or a USB stick. Keep it as is for v1?
-- **F13b:** per-game keyboard-and-mouse layouts (Valve templates, community
-  layouts): v1 or after?
-- **F12:** rclone as the carrier for cloud Home Saves, and which services
-  first.
-- **F18:** which emulators are in scope for v1.
-- **Signing `[mudos-bc250]`** (the BC-250 tool repository) with a Mudos key
-  before a release candidate (builds/bc250/VENDOR.md).
-- **O3:** RomM's *Super Mario Odyssey* file on the user's server is
-  truncated; the user replaces it.
+**Inputs still needed:** Google Drive and Dropbox app registrations and
+test accounts, the release signing public key, game dumps for new
+platforms, and approval to build the round 2 images.
 
 **Built, waiting for a person to check (round 2):** B6, B7 (need an ISO),
 B9 (a save made just before Quit reaches the Game Pass cloud), B12 (Home
@@ -49,7 +47,7 @@ end of the round), B23, F15, F17's runtime and Proton jobs, and the other
 connects during a game: reproducing it means doing exactly that, which can
 end the session, so the owner does it in round 2, section 6, and the fix
 follows what they see), B3 (guided tuning re-run on 8 cores: paused by the
-user for fan noise; resume only when they say), O5 (upstream core).
+user earlier for fan noise; cleared to re-run 2026-12-15), O5 (upstream core).
 
 **After v1 (not to be worked on now):** F8, F9, F10, L1, L2, the case
 redesign with better cooling.
@@ -60,7 +58,7 @@ redesign with better cooling.
 |---|---|---|---|
 | B14 | Mario Kart Wii (WiiCompiled port): **built, the full build not yet run.** A recipe (recipes/port-setup) now gives the port its setup and start, as a recomplauncher.json would: install runs `WiiCompiled-Setup install --game <disc> --install-dir <port>/game --progress-json` (its progress shown on the install) and Play starts the built `WiiCompiled`. On the console the disc was accepted and extracted and translation began (stopped there: the build runs every core for a long while, loud). Still to do: one full install (reinstall the port) and a race | Ports | 2026-12-14, console |
 | B22 | **Likely fixed, to confirm:** the adapter's USB autosuspend is now off (`options btusb enable_autosuspend=0`, system/modprobe.d; it was `auto` with a 2 s delay, so a pad held still let the adapter sleep and the next press waited for it to wake). Applied on the console by hand (and at next boot). Before that: intermittent Bluetooth "hiccups" with the Xbox Series pad (input stutters or drops for a moment), seen through UAT 2026-12-15; may be hardware. What the console says: the adapter is a Realtek RTL8761BU USB dongle (0bda:8771, `rtl8761bu_fw` 0xdfc6d922) on the xHCI's USB 2 half; no hci0 errors or timeouts in the kernel log this boot; the pad connects over LE (HID over GATT, `hid-microsoft`). Wi-Fi is on 5 GHz (ch 44, RTL8811AU), so 2.4 GHz Wi-Fi interference is unlikely; an Xbox 360 wireless receiver (2.4 GHz) is also plugged in. Next time it happens, note the time: then check `btmon` / `journalctl -k` around it. Candidates: dongle placement in or behind the case (a short USB extension clear of the metal), the 360 receiver, LE connection interval (`/sys/kernel/debug/bluetooth/hci0/conn_{min,max}_interval`, which handhelds lower for pads), USB autosuspend on the dongle | Hardware, system | User, UAT 2026-12-15 |
-| B3 | The two spare CPU cores, and guided tuning around them: **built and run on the console; paused 2026-12-15** (fan noise during the user's calls). Works: 8 cores / 16 threads, the core test, recovery on a failed start (Reset to stock performance), the guide's restart-and-resume, the full-screen test view. Left: re-run the guide on 8 cores with the sustained-heat rule (f6f05ea; the last run stopped at Efficient on a one-reading 85 °C spike); see whether home shows before the test screen after the restart (next fresh install); the GPU clock misreport upstream describes | BC-250 | [BC-250 guided tuning: state when paused (2026-12-15)] |
+| B3 | The two spare CPU cores, and guided tuning around them: **built and run on the console; cleared to re-run 2026-12-15**. Works: 8 cores / 16 threads, the core test, recovery on a failed start (Reset to stock performance), the guide's restart-and-resume, the full-screen test view. Left: re-run the guide on 8 cores with the sustained-heat rule (f6f05ea; the last run stopped at Efficient on a one-reading 85 °C spike); see whether home shows before the test screen after the restart (next fresh install); the GPU clock misreport upstream describes | BC-250 | [BC-250 guided tuning: state when paused (2026-12-15)] |
 | B9 | Game Pass: cloud saves on Quit. **Changed, to confirm:** the Nexus runtime's xgameruntime uploads each save in the background as the game submits it and drains what is pending only at a clean exit, which Quit's SIGTERM skipped (and it SIGTERMed xodus-cli too). Now Quit asks the game to close as Windows would (taskkill, WM_CLOSE; 2 s), then ends the game's processes but not xodus-cli, which is given 90 s to finish ("Saving to the cloud" on the cover). Seen on the console with Balatro: it ignores WM_CLOSE, so it is ended after 2 s; xodus-cli left alone, exits by itself. Still to see: a save made just before Quit arriving in the cloud | Game Pass | [Smaller findings…] |
 
 ## Features and design changes
@@ -69,14 +67,14 @@ redesign with better cooling.
 |---|---|---|---|
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels. **Built 2026-12-15** (Bc250TestScreen: stage, progress, temperatures, B stops; guided tuning's steps and results); not yet seen on screen | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
-| F12 | Built behind [per-service configuration](home-saves-cloud.md). Google Drive, OneDrive, Dropbox and Nextcloud use phone approval. Plain WebDAV takes an HTTPS server and app password. Choose which services to enable for v1. | Saves | User request, UAT 2026-12-14 |
+| F12 | Google Drive and Dropbox selected for v1, alongside SSH. Live OAuth needs the two app registrations and test accounts. | Saves | User request, UAT 2026-12-14 |
 | F13 | Match the names or positions in System › Controllers. RetroArch's Nintendo systems and Eden read SDL button labels per pad. GameCube and Wii run the Dolphin core and PSP runs the PPSSPP core. PlayStation keeps its symbol layout. Mixed real pads and Switch still need a round 2 check. | Controllers | User request, UAT 2026-12-14 |
-| F13b | Per-game controller layouts for games with little or no pad support (Steam Input's job, which Mudos's Aurelia launches don't get): the pad mapped to keyboard and mouse for that game only, right stick as mouse with gyro-free aim tuning, menus usable. Start from Valve's official templates and community layouts where licensed; ship layouts for the common native Source / older games (Portal, Half-Life 2, Amnesia…); chosen automatically by game, editable from the guide; same name/position face-button rule as F13. UAT: Portal native runs well, but only its basic joystick option exists | Controllers | User request, UAT 2026-12-14 |
+| F13b | Original presets for Portal, Half-Life 2 and Amnesia. Guide › Controls shows the selected mode on a pad diagram and edits or saves a game's mapping. First hardware pass still due. | Controllers | User request, UAT 2026-12-14 |
 | F20 | Toasts take an optional achievement badge, game art or friend's avatar. Both themes need a round 2 check with real notifications. | Shell / Themes | User request, UAT 2026-12-15 |
 | F22 | About this game plays muted Steam trailers when available. Long labels fit before eliding, with wrapping where the surface has room. Facts keep the middle dot with the next word. Check the game page and longest labels on the TV. | Shell, metadata | User, UAT 2026-12-15 |
-| F23 | **Reset and Factory restore: run for real.** Built (see fixed), walked to the last confirmation on the console and cancelled; neither has run on hardware. Also decide: Factory restore today erases everything of the player's and starts at setup on the installed system; a console has no installer on its disk (no snapper baseline either), so going back to the installer itself would need the installer kept on the disk or a USB stick | System / Recovery | User request, UAT 2026-12-15 |
+| F23 | Existing images have a data reset. An offline installer on a separate recovery partition is now the target. The new recovery writer and reinstall need a disposable VM pass before going into the images. | System / Recovery | User request, UAT 2026-12-15 |
 | F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
-| F18 | Guide › Game settings has per-game choices, system defaults and reset for PS3, Switch, PS2, PSP, GameCube, Wii and Dreamcast. Choices apply on restart and follow Home Saves. Wii U has no recipe in this checkout. More emulators and options depend on v1 scope. | Emulation / Guide | User request, UAT 2026-12-14 |
+| F18 | Game settings for PS3, Switch, PS2 and all configured RetroArch systems, plus a Stella TV filter. Added Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes for testing. PS5 and further options remain open. | Emulation / Guide | User request, UAT 2026-12-14 |
 
 ## Polish and performance
 
@@ -154,7 +152,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | F3: the 24-core step stays, labelled a stability check at stock (decided 2026-12-14) | 599ac32 |
 | O2: GOG games get the redistributables their manifest lists (PhysX, Visual C++, DirectX…) installed in their prefix once, before the first start; Mirror's Edge now runs (seen on the console) | 2a3aede |
 | P7: not a fault. Proton's script copies contrib/amdxcffx64.dll with `optional=True` ("redist versions may not have the contrib dir"); GE/nexus builds don't ship AMD's proprietary loader, so it logs the miss. Only games using AMD's own frame generation via that loader would care; Mudos's frame generation is Lossless Scaling | (none) |
-| O3: re-tested. RomM's own *Super Mario Odyssey* NSP on margaret is truncated (its PFS0 table needs 5,611,009,601 bytes; the file has 1,274,019,840): the console had downloaded all of it. Install is now refused before downloading, saying RomM's copy is incomplete (5.6 GB expected, 1.3 GB there). **Replace the file on margaret.** | e237070 |
+| O3 (source only, closed 2026-12-15): RomM held a truncated Super Mario Odyssey NSP. The console detects it before downloading and explains why it cannot install. No Mudos fix outstanding. | e237070 |
 | B8: a PS5 title that fails to load: Kyty started directly exits instead of showing its window, and the player is told why from its log (seen with a placeholder: "not a decrypted PS5 dump") | f2dee01 |
 | F19: the native versions (recomps/ports) shelf in Available starts with View All like the store shelves (Y: See all); it opens a grid of all 318 (seen on the console) | 9301be1 |
 | B1: processor speeds: stock is no config; steps are Stock / 3,500 efficient / 3,500 performance (undervolts, the only range the tool takes below per-board tuning); the helper fails loudly; trial rollback is stock. The console's stale 3,000 config was removed and the boot failure is gone; no speed applied or tested on the hardware | c8edf67 |

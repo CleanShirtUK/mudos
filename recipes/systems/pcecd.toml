@@ -1,0 +1,14 @@
+id = "pcecd"
+title = "PC Engine CD"
+released = "1988-12-04"
+libretro = "NEC - PC Engine CD - TurboGrafx-CD"
+extensions = []
+aliases = ["pcenginecd", "pc-engine-cd", "turbografx-cd", "tg-cd"]
+
+[emulator]
+core = "mednafen_pce_fast"
+
+[[bios]]
+name = "PC Engine CD System Card v3"
+dest = "syscard3.pce"
+md5 = ["38179df8f4ac870017db21ebcbf53114"]

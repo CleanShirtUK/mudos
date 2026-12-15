@@ -68,7 +68,25 @@ BUILTIN_KBM: dict = {
     },
 }
 
-BUILTINS = [BUILTIN_GAMEPAD, BUILTIN_KBM]
+def _preset(profile_id: str, name: str, bindings: dict) -> dict:
+    return {**BUILTIN_KBM, "id": profile_id, "name": name,
+            "description": "Keyboard and mouse bindings for this game's default controls.",
+            "bindings": {**BUILTIN_KBM["bindings"], **bindings}}
+
+
+# Original bindings for keyboard/mouse defaults. Match Steam app IDs so a
+# port, remaster or unrelated game with the same title keeps its own input.
+SOURCE = _preset("source-fps", "Source keyboard & mouse",
+                 {"b": "key:Control_L", "rb": "key:f", "select": "key:Tab",
+                  "up": "key:1", "down": "key:2", "left": "key:3", "right": "key:q"})
+AMNESIA = _preset("amnesia-kbm", "Amnesia keyboard & mouse",
+                   {"rb": "key:f", "select": "key:Tab", "y": "key:j"})
+GAME_DEFAULTS = {
+    "steam:220": SOURCE,       # Half-Life 2
+    "steam:400": SOURCE,       # Portal
+    "steam:57300": AMNESIA,     # Amnesia: The Dark Descent
+}
+BUILTINS = [BUILTIN_GAMEPAD, BUILTIN_KBM, SOURCE, AMNESIA]
 BUILTIN_IDS = {p["id"] for p in BUILTINS}
 VALID_STICKS = {"none", "mouse", "wasd", "arrows", "scroll"}
 VALID_BUTTONS = {
@@ -150,7 +168,7 @@ class GamepadProfiles:
             found = self.by_id(entry)
             if found:
                 return found
-        return copy.deepcopy(BUILTIN_GAMEPAD)
+        return copy.deepcopy(GAME_DEFAULTS.get(game_id, BUILTIN_GAMEPAD))
 
     def _notify(self) -> None:
         self.ctx.rpc.notify("gamepad.changed", self.rpc_profiles())
@@ -177,7 +195,7 @@ class GamepadProfiles:
     def rpc_profiles(self) -> dict:
         return {
             "profiles": self.all_profiles(),
-            "builtins": [copy.deepcopy(BUILTIN_GAMEPAD), copy.deepcopy(BUILTIN_KBM)],
+            "builtins": copy.deepcopy(BUILTINS),
             "custom": self._custom_list(),
         }
 

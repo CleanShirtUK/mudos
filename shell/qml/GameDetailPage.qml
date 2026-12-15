@@ -280,12 +280,12 @@ FocusScope {
               }) },
             { label: "Gamepad mode",
               value: !page.gamepadGame ? "Gamepad (default)"
-                     : page.gamepadGame.mode === "default" ? "Default (Gamepad)"
+                     : page.gamepadGame.mode === "default" ? "Recommended (" + page.gamepadGame.profile.name + ")"
                      : page.gamepadGame.mode === "custom" ? "Custom (remapped)"
                      : (page.gamepadGame.profile ? page.gamepadGame.profile.name : page.gamepadGame.mode),
               current: page.gamepadGame ? page.gamepadGame.mode : "default",
               choices: (() => {
-                  const list = [{ value: "default", text: "Default (Gamepad)", detail: "Standard controller" }]
+                  const list = [{ value: "default", text: "Recommended for this game" }]
                   const profs = (page.gamepadGame && page.gamepadGame.profiles) || (shell && shell.gamepadProfiles) || []
                   for (const p of profs)
                       list.push({ value: p.id, text: p.name, detail: p.builtin ? "Built-in" : "Custom profile" })

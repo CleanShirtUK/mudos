@@ -32,7 +32,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import emulator_settings, flatpak_layers, integrity, procutil, recipes
+from .. import emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes
 from ..recipes import Requirement
 from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
@@ -210,6 +210,10 @@ class EmulationProvider(Provider):
                 ready = self._emulator_ready(system, flatpaks, retroarch)
                 missing = self._missing_bios(system)
                 for rom in _games_in(folder):
+                    if system.emulator.get("boot") and not any(
+                        rom.name.casefold() == Path(name).name.casefold() for name in system.emulator["boot"]
+                    ) and rom.suffix.lower().lstrip(".") not in system.extensions:
+                        continue
                     rel = rom.relative_to(folder).as_posix()
                     key = f"{system.id}/{_short_hash(rel)}"
                     if key in seen_keys:
@@ -234,6 +238,8 @@ class EmulationProvider(Provider):
             return bool(kyty and self.ctx.profile == "bc250" and kyty.exe)
         if system.flatpak:
             return system.flatpak in flatpaks
+        if system.emulator.get("native"):
+            return native_emulators.binary(self.ctx.paths, system).is_file()
         return retroarch and (CORES / f"{system.core}_libretro.so").is_file()
 
     async def _installed_flatpaks(self) -> set[str]:
@@ -299,7 +305,9 @@ class EmulationProvider(Provider):
                 for digest in req.md5 + req.sha1:
                     known_bios[digest.lower()] = req.dest
                 if not (req.md5 or req.sha1):   # per-console files (Switch keys): by name
-                    known_bios["name:" + Path(req.dest).name.lower()] = req.dest
+                    name = Path(req.dest).name.lower()
+                    known_bios[f"name:{system.id}/{name}"] = req.dest
+                    known_bios.setdefault(f"name:{name}", req.dest)
         files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith("."))
         # Tracks referenced by a .cue/.gdi/.m3u travel with that file only.
         moved: set[Path] = {ref for p in files for ref in _referenced(p)}
@@ -328,12 +336,15 @@ class EmulationProvider(Provider):
         hint = rel.parts[0].lower() if len(rel.parts) > 1 else ""
         ext = path.suffix.lower().lstrip(".")
         bios_dir = self.ctx.paths.bios
-        if dest := known_bios.get("name:" + path.name.lower()) or \
+        nested_bios = hint == "bios" and len(rel.parts) > 2
+        named_system = self._system_for_hint(rel.parts[1].lower() if nested_bios else hint)
+        specific_name = f"name:{named_system.id}/{path.name.lower()}" if named_system else ""
+        if dest := known_bios.get(specific_name) or known_bios.get("name:" + path.name.lower()) or \
                 known_bios.get("name:" + _undup(path.name).lower()):
             target = bios_dir / dest
             return target.parent, [path] if path.name == target.name else _renamed(path, target)
         if hint == "bios":
-            return bios_dir, [path]
+            return bios_dir.joinpath(*rel.parts[1:-1]), [path]
         for system in self.systems.values():
             keys = system.emulator.get("key_files") or {}
             if keys.get("ext") and ext == keys["ext"].lower():
@@ -395,6 +406,9 @@ class EmulationProvider(Provider):
             ready, why = await kyty.available() if kyty else (False, "Native PS5 emulation is not part of this console")
             if not ready:
                 raise ProviderError(f"{game['title']}: {why}.")
+            return
+        if system.emulator.get("native"):
+            await native_emulators.install(self.ctx.paths, system, job)
             return
         if not system.flatpak:
             self._runs = None  # look again: the system may have been updated since
@@ -464,6 +478,8 @@ class EmulationProvider(Provider):
                 self._seed_rpcs3_pads()
             self._link_flatpak_dirs(system)
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
+            if system.id == "atari2600" and options:
+                args[:0] = [arg for option in options["Arguments"].items() for arg in option]
             if system.id == "ps3" and options:
                 args[:0] = ["--config", str(emulator_settings.rpcs3_config(self.ctx.paths.home, options))]
             fail = system.emulator.get("fatal_log")
@@ -478,10 +494,13 @@ class EmulationProvider(Provider):
                 script = shlex.join([*run, *first]) + "; exec " + shlex.join([*run, *args])
                 return LaunchSpec(["sh", "-c", script], fatal_log=fatal, end_at_once=at_once)
             return LaunchSpec([*run, *args], fatal_log=fatal, end_at_once=at_once)
+        if system.emulator.get("native"):
+            return self._launch_native(system, rom)
         core = CORES / f"{system.core}_libretro.so"
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
         config = self._retroarch_config()
+        frontend = options.pop(emulator_settings.RETROARCH, {})
         set_core_options(system.core, overrides=options)
         if system.core == "flycast":
             adopt_shared_vmu(self.ctx.paths.bios, self.ctx.paths.games / "saves", rom)
@@ -492,9 +511,64 @@ class EmulationProvider(Provider):
             layers.append(str(names))
         if override.is_file():
             layers.append(str(override))
+        if frontend:
+            prefs = config.with_name("game-video.cfg")
+            prefs.write_text("".join(f'{key} = "{value}"\n' for key, value in frontend.items()))
+            layers.append(str(prefs))
         configs = "|".join(layers)
         return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
                            "-L", str(core), str(rom)], cwd=str(rom.parent))
+
+    def _launch_native(self, system: System, rom: Path) -> LaunchSpec:
+        paths = self.ctx.paths
+        app = native_emulators.binary(paths, system)
+        if not app.is_file():
+            raise ProviderError(f"The {system.title} emulator is missing. Install the game again.")
+        # Keep experimenting with a new emulator from changing another
+        # emulator's keys, shader cache, saves or configuration.
+        state = paths.games / "emulator-data" / system.id
+        config, data, cache = (state / name for name in ("config", "data", "cache"))
+        for folder in (config, data, cache):
+            folder.mkdir(parents=True, exist_ok=True)
+        env = {"XDG_CONFIG_HOME": str(config), "XDG_DATA_HOME": str(data),
+               "XDG_CACHE_HOME": str(cache), "APPIMAGE_EXTRACT_AND_RUN": "1"}
+        args = [arg.replace("{rom}", str(rom)) for arg in system.emulator.get("args", ["{rom}"])]
+        if system.id == "xbox":
+            bios = paths.bios / "xbox"
+            # xemu writes this disk while a game runs. The Inbox copy of a
+            # player's own disk is kept as the initial image.
+            disk = state / "xbox_hdd.qcow2"
+            if not disk.exists():
+                staging = disk.with_suffix(".part")
+                shutil.copyfile(bios / "xbox_hdd.qcow2", staging)
+                staging.replace(disk)
+            q = json.dumps
+            settings = config / "mudos-xemu.toml"
+            settings.write_text("[sys.files]\n"
+                                f"bootrom_path = {q(str(bios / 'mcpx_1.0.bin'))}\n"
+                                f"flashrom_path = {q(str(bios / 'xbox-bios.bin'))}\n"
+                                f"hdd_path = {q(str(disk))}\n")
+            args[:0] = ["-config_path", str(settings)]
+        elif system.id == "switch2":
+            bios = paths.bios / "switch2"
+            # Lichii uses its own XDG data dir, as a separate installation.
+            root = data / "lichii"
+            root.mkdir(exist_ok=True)
+            keys = root / "keys"
+            if not keys.exists() and not keys.is_symlink():
+                keys.symlink_to(bios / "keys", target_is_directory=True)
+        elif system.id == "psvita":
+            bios = paths.bios / "psvita"
+            # The SDL frontend can install and run VPKs from the command
+            # line. Install system software before invoking it.
+            marker = state / "firmware-installed"
+            if not marker.exists():
+                script = shlex.join([str(app), "--frontend", "sdl", "--firmware", str(bios / "PSVUPDAT.PUP")])
+                fonts = shlex.join([str(app), "--frontend", "sdl", "--firmware", str(bios / "PSP2UPDAT.PUP")])
+                script += " && " + fonts + " && " + shlex.join(["touch", str(marker)])
+                script += " && exec " + shlex.join([str(app), *args])
+                return LaunchSpec(["sh", "-c", script], env=env, cwd=str(state))
+        return LaunchSpec([str(app), *args], env=env, cwd=str(state))
 
     def _by_name(self) -> bool:
         pad = getattr(self.ctx, "gamepad", None)
@@ -616,6 +690,12 @@ class EmulationProvider(Provider):
         """Point folders inside the emulator's sandbox data at our BIOS folder
         (Switch keys and firmware), so files from RomM or the Inbox just work.
         A real folder already holding files is left alone."""
+        for relative, target in system.emulator.get("file_links", {}).items():
+            link = self.ctx.paths.home / ".var/app" / system.flatpak / relative
+            dest = Path(target.replace("{bios}", str(self.ctx.paths.bios)))
+            if dest.is_file() and not link.exists() and not link.is_symlink():
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(dest)
         for relative, target in system.emulator.get("links", {}).items():
             link = self.ctx.paths.home / ".var/app" / system.flatpak / relative
             dest = Path(target.replace("{bios}", str(self.ctx.paths.bios)))
