@@ -74,6 +74,9 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| Bluetooth automatic pairing: controllers pair (a pairing agent for the controller being paired; BlueZ refused the Xbox Wireless Controller without one), the search keeps going until the screen closes, and Home takes the pad at once (it needed B). Retested by the user on the console, 2026-12-15 | 5306d67, 60dd20b, f687b9a |
+| GTA VI (Kyty): the game comes to the front (window app id), Guide opens only the console's menu; GPU throttle 83/78 °C | a358067, 569ee7b, d9ea069 |
+| The seed is applied once, not at every boot | e306d00 |
 | F3: the 24-core step stays, labelled a stability check at stock (decided 2026-12-14) | 599ac32 |
 | O2: GOG games get the redistributables their manifest lists (PhysX, Visual C++, DirectX…) installed in their prefix once, before the first start; Mirror's Edge now runs (seen on the console) | 2a3aede |
 | P7: not a fault. Proton's script copies contrib/amdxcffx64.dll with `optional=True` ("redist versions may not have the contrib dir"); GE/nexus builds don't ship AMD's proprietary loader, so it logs the miss. Only games using AMD's own frame generation via that loader would care; Mudos's frame generation is Lossless Scaling | (none) |
