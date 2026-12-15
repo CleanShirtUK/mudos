@@ -725,7 +725,16 @@ class XodusProvider(Provider):
         chosen_exe = explicit_exe or (detected_exe if has_mat else "")
         if chosen_exe:
             argv += ["--exe", chosen_exe.replace("/", "\\")]
-        return LaunchSpec(argv=argv, env=env, cwd=str(install_path))
+        # Quit (B9): the game asked to close as Windows would (taskkill
+        # without /F: WM_CLOSE), so xgameruntime drains its cloud save
+        # uploads at exit; xodus-cli is left to finish after it.
+        close = None
+        exe_name = Path((explicit_exe or detected_exe).replace("\\", "/")).name
+        wine = Path(proton_path) / "files" / "bin" / "wine" if proton_path else None
+        if exe_name and wine and wine.is_file():
+            close = {"argv": [str(wine), "taskkill", "/IM", exe_name], "env": {"WINEPREFIX": str(prefix / "pfx")}}
+        return LaunchSpec(argv=argv, env=env, cwd=str(install_path), quit_keeps=(Path(self.exe).name[:15],),
+                          close_request=close)
 
 
 def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: str) -> dict[str, Any] | None:

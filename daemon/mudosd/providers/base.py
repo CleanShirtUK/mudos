@@ -53,6 +53,15 @@ class LaunchSpec:
     # in its shutdown) and has nothing left to write: thawed through the
     # grace, it would play on and read the pad under the Guide.
     end_at_once: bool = False
+    # Processes Quit does not ask to close with the game: they finish their
+    # own work once the game has gone, and are given QUIT_KEEP_WAIT for it
+    # (xodus-cli uploads a Game Pass game's saves after the game exits; asked
+    # to close with it, it was killed before the upload, B9).
+    quit_keeps: tuple[str, ...] = ()
+    # Asked first on Quit, before any signal: the game closing the way it
+    # would by itself (a Windows game's WM_CLOSE through taskkill, so the
+    # Game Pass runtime drains its save uploads at exit). {argv, env}.
+    close_request: dict | None = None
 
 
 @dataclass

@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import shutil
 import re
 import time
@@ -223,6 +224,8 @@ class Launcher:
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
                         "endAtOnce": spec.end_at_once,
+                        "quitKeeps": list(spec.quit_keeps),
+                        "closeRequest": spec.close_request,
                         "gamepadProfile": gp_profile,
                         "stage": f"Launching {game['title']}…",
                         "detail": "Waiting for game window",
@@ -545,6 +548,12 @@ class Launcher:
         if self.current["frozen"]:
             for unit in units:
                 await _systemctl("thaw", unit, check=False)
+        keeps = set(self.current.get("quitKeeps") or ())
+        if request := self.current.get("closeRequest"):
+            await self._ask_to_close(request, units, keeps)
+        if keeps:
+            await self._quit_sparing(units, keeps)
+            return
         # Ask everything to close, then wait for the game itself, not its
         # helpers: once only Wine services and runtime keepers are left they
         # end at once. A game that ignores the request (Amnesia's port only
@@ -559,6 +568,58 @@ class Launcher:
                 break
         else:
             log.info("%s did not close when asked; ending it", self.current.get("gameId"))
+        for unit in units:
+            await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
+            await _systemctl("stop", unit, check=False)
+
+    async def _ask_to_close(self, request: dict, units: list[str], keeps: set[str]) -> bool:
+        """The game's own way of closing, then up to CLOSE_GRACE for it.
+        Whether it closed (anything left is ended by the usual path)."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *request["argv"], env={**os.environ, **(request.get("env") or {})},
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(proc.wait(), 10)
+        except (OSError, asyncio.TimeoutError) as err:
+            log.info("close request for %s: %r", self.current.get("gameId") if self.current else "", err)
+            return False
+        deadline = time.monotonic() + CLOSE_GRACE
+        while time.monotonic() < deadline:
+            left = [n for unit in units for _, n in await _unit_pids(unit) if n not in keeps]
+            if helpers_only(left):
+                return True
+            await asyncio.sleep(0.2)
+        return False
+
+    async def _quit_sparing(self, units: list[str], keeps: set[str]) -> None:
+        """Quit with some processes left to finish their own work: the rest
+        asked to close (then ended after the grace), the spared ones given
+        QUIT_KEEP_WAIT to exit by themselves, then everything stops."""
+        game_id = self.current.get("gameId") if self.current else ""
+
+        async def others() -> list[tuple[int, str]]:
+            return [(p, n) for unit in units for p, n in await _unit_pids(unit) if n not in keeps]
+
+        for pid, _ in await others():
+            _signal(pid, signal.SIGTERM)
+        deadline = time.monotonic() + QUIT_GRACE
+        while time.monotonic() < deadline and not helpers_only([n for _, n in await others()]):
+            await asyncio.sleep(0.2)
+        for pid, _ in await others():
+            _signal(pid, signal.SIGKILL)
+        if self.current:
+            self.current["detail"] = "Saving to the cloud"
+            self._push()
+        deadline = time.monotonic() + QUIT_KEEP_WAIT
+        while time.monotonic() < deadline:
+            if not [n for unit in units for _, n in await _unit_pids(unit) if n in keeps]:
+                log.info("%s: closed, its saves handed over", game_id)
+                break
+            await asyncio.sleep(0.5)
+        else:
+            log.warning("%s: %s still running after %.0f s; ending it", game_id, ", ".join(sorted(keeps)),
+                        QUIT_KEEP_WAIT)
         for unit in units:
             await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
             await _systemctl("stop", unit, check=False)
@@ -854,6 +915,10 @@ def _unit_of(pid: int) -> str:
 # own services and the runtime's process keepers. They linger after the game
 # (winedevice.exe and pv-adverb held a Yooka-Laylee quit for 2 s).
 QUIT_GRACE = 6.0
+# A close request is answered at once or not at all (Balatro ignores
+# WM_CLOSE): a short wait, then the usual path.
+CLOSE_GRACE = 2.0
+QUIT_KEEP_WAIT = 90.0    # a spared process (a save upload) finishing by itself
 QUIT_HELPERS = frozenset({
     "wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe",
     "explorer.exe", "rpcss.exe", "tabtip.exe", "xalia.exe", "lsass.exe", "conhost.exe",
@@ -866,8 +931,19 @@ def helpers_only(names: list[str]) -> bool:
     return all(n in QUIT_HELPERS for n in names)
 
 
+def _signal(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 async def _unit_processes(unit: str) -> list[str]:
-    """Names of the processes in a unit's cgroup, sub-groups included."""
+    return [name for _, name in await _unit_pids(unit)]
+
+
+async def _unit_pids(unit: str) -> list[tuple[int, str]]:
+    """(pid, name) of the processes in a unit's cgroup, sub-groups included."""
     proc = await asyncio.create_subprocess_exec(
         "systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
@@ -876,8 +952,8 @@ async def _unit_processes(unit: str) -> list[str]:
     if not group:
         return []
 
-    def read() -> list[str]:
-        names = []
+    def read() -> list[tuple[int, str]]:
+        found = []
         for root, _, _ in os.walk("/sys/fs/cgroup" + group):
             try:
                 pids = Path(root, "cgroup.procs").read_text().split()
@@ -885,10 +961,10 @@ async def _unit_processes(unit: str) -> list[str]:
                 continue
             for pid in pids:
                 try:
-                    names.append(Path("/proc", pid, "comm").read_text().strip())
-                except OSError:
+                    found.append((int(pid), Path("/proc", pid, "comm").read_text().strip()))
+                except (OSError, ValueError):
                     pass
-        return names
+        return found
     return await asyncio.to_thread(read)
 
 
