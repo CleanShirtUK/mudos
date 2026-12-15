@@ -218,6 +218,12 @@ install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$PREFIX/lib/mudos/mudos-se
 install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" /etc/systemd/system/mudos-seed-apply.service
 install -d -m755 /etc/mudos
 printf 'MUDOS_PROFILE=%s\n' "$PROFILE" > /etc/mudos/profile
+# A time zone, UTC unless one is set: installs before the installer set one
+# have no /etc/localtime, and FEZ's Mono (TimeZoneNotFoundException) and
+# others then fail to start. Never replaces a zone the player chose.
+if [ ! -e /etc/localtime ]; then
+    ln -sfn ../usr/share/zoneinfo/UTC /etc/localtime
+fi
 # System › Updates follows a release channel: main (full releases) unless the
 # source came from a dev build, which starts on dev. The player changes it.
 if [[ ! -f /etc/mudos/update.conf ]]; then

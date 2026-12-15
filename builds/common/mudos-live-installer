@@ -254,6 +254,12 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     (MOUNT_ROOT / "etc/hostname").write_text(hostname + "\n", encoding="utf-8")
     (MOUNT_ROOT / "etc/locale.conf").write_text("LANG=en_US.UTF-8\n", encoding="utf-8")
     (MOUNT_ROOT / "etc/vconsole.conf").write_text("KEYMAP=us\n", encoding="utf-8")
+    # A time zone, UTC until the player picks one: with no /etc/localtime
+    # some games' runtimes fail outright (FEZ's Mono: TimeZoneNotFoundException).
+    localtime = MOUNT_ROOT / "etc/localtime"
+    if not localtime.exists():
+        localtime.unlink(missing_ok=True)   # a dangling link
+        localtime.symlink_to("../usr/share/zoneinfo/UTC")
     locale_gen = MOUNT_ROOT / "etc/locale.gen"
     if locale_gen.is_file():
         txt = locale_gen.read_text(encoding="utf-8").replace("#en_US.UTF-8 UTF-8", "en_US.UTF-8 UTF-8")
