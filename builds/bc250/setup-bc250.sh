@@ -115,6 +115,18 @@ install -d /usr/lib/bc250-smu-oc
 cp -r "$HERE/vendor/bc250_smu_oc/." /usr/lib/bc250-smu-oc/
 find /usr/lib/bc250-smu-oc -type f -exec chmod 644 {} +
 install -Dm644 "$HERE/bc250-smu-oc.service" /etc/systemd/system/bc250-smu-oc.service
+# The two spare CPU cores (BC-250 Hardware › Processor cores): the EFI program
+# that turns them on before the bootloader, and its Linux side. Nothing is put
+# in the boot order until the player asks for it (bc250-cores trial).
+install -Dm644 "$HERE/coreunlock/mudos-coreunlock.efi" /usr/lib/mudos/mudos-coreunlock.efi
+install -Dm755 "$HERE/bc250-cores" /usr/lib/mudos/bc250-cores
+install -Dm644 "$HERE/bc250-cores-confirm.service" /etc/systemd/system/bc250-cores-confirm.service
+install -Dm644 "$HERE/bc250-cores-confirm.timer" /etc/systemd/system/bc250-cores-confirm.timer
+install -Dm644 "$HERE/99-mudos-bc250-cores.hook" /etc/pacman.d/hooks/99-mudos-bc250-cores.hook
+# An entry already in place (an earlier install) gets the new program.
+if [[ -f /boot/EFI/mudos/coreunlock.efi ]]; then
+    install -m644 /usr/lib/mudos/mudos-coreunlock.efi /boot/EFI/mudos/coreunlock.efi
+fi
 rm -rf /etc/systemd/system/bc250-smu-oc.service.d
 # The community toolkit's copies (an older hand set-up) give way to these.
 [[ -f /usr/local/bin/bc250-fancurve ]] && mv -f /usr/local/bin/bc250-fancurve /usr/local/bin/bc250-fancurve.toolkit
@@ -124,6 +136,7 @@ if [[ -f /etc/systemd/system/bc250-cu-live-manager.service ]]; then
 fi
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable bc250-trial-check.service >/dev/null 2>&1 || true
+systemctl enable bc250-cores-confirm.timer >/dev/null 2>&1 || true
 
 # GPU throttle at 83 °C, recovering at 78 (the package ships 80/75, which held
 # heavy games' GPU at about 1220 of 1850 MHz with the fans at full). Same value

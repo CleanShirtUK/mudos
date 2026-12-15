@@ -15,7 +15,7 @@ Inventoried on `lulu` (CachyOS, kernel 7.3.7-2.478-cachyos-bc250) on 2026-12-13.
 | `cyan-skillfish-governor-smu` | pacman 0.4.12-1, **"Unknown Packager"** (local makepkg) | pacman | **no** | GPU clock governor (`[frequency-range]`, `[temperature]`) | Not in any repo. Files: `/usr/bin/cyan-skillfish-governor-smu`, `/usr/bin/cyan-skillfish-performance-mode`, `config.toml`, the unit, the D-Bus policy, LICENSE. |
 | `umr` | pacman 1.0.11-1, "Unknown Packager" (AUR build) | pacman | **no** | `bc250-cu-live-manager` reads and writes `mmSPI_PG_ENABLE_STATIC_WGP_MASK` / `mmRLC_PG_ALWAYS_ON_WGP_MASK` with it | **Was listed in `builds/bc250/packages.x86_64`, so mkarchiso pacstrap would abort.** Removed from the list (this branch). |
 | `memtest_vulkan` | pacman 0.5.0-1.1 | pacman | **yes** (`extra`, `cachyos-extra-v3`) | headless GPU load for the CU and OC stress tests | The old note wrongly said it was unpackaged. Now in `packages.x86_64`. |
-| `bc250-efi-core-unlock` | source only, `~/.cache/bc250-toolkit/bc250-efi-core-unlock` | none | no | not used by Mudos | Out of scope. |
+| `bc250-efi-core-unlock` | source only, `~/.cache/bc250-toolkit/bc250-efi-core-unlock` | none | no | not used by Mudos | Replaced by Mudos's own `coreunlock` (below). |
 
 ## What this branch already does
 
@@ -55,3 +55,16 @@ unlocked untested cores on every fresh install once an applier was present.)
 **Existing installs:** `setup-bc250.sh` (run by every Mudos update) adds
 `[mudos-bc250]` to `/etc/pacman.conf`, installs both packages, and puts the
 toolkit's `bc250-cu-live-manager.service` aside (`.toolkit`).
+
+## The spare CPU cores (2026-12-15)
+
+| Piece | Shipped as | Source and licence |
+|---|---|---|
+| `mudos-coreunlock.efi` | `builds/bc250/coreunlock/` (source, Makefile, and the built 3 KB file, committed: the image build has no Windows-target linker; `make check` proves it rebuilds byte for byte with clang + lld) | **Mudos's own** C. The unlock is rw-r-r-0644's `bc250-core-unlock` (MIT, commit 569785a): queue 3 message 0x98 writing 0xFF to the core presence mask, then a warm reset. Running first in BootOrder follows Hexxeh's `bc250-efi-core-unlock` (MIT, 671936b), but Mudos does not use its SMU exploit or SMU firmware patches (BIOS 3 only, per bc250-smu-unlock's README), and keeps the refusal of a mask other than 0x77 that its commit 234e8fa removed. |
+| `efi/` headers | `builds/bc250/coreunlock/efi/` | yoppeh/efi (MIT, 761b114), LICENSE kept. |
+| `bc250-cores` | `/usr/lib/mudos/bc250-cores`, `bc250-cores-confirm.{service,timer}`, `99-mudos-bc250-cores.hook` | Mudos's own: installs the program and its boot entry (first in BootOrder; re-pinned after Limine updates and at every start), and changes its firmware variable. |
+
+The way back: a firmware variable counts unconfirmed eight-core starts. A
+start that never finishes (the player turns the console off) leaves the cores
+off at the next start, and the console opens recovery with **Reset to stock
+performance** or **Try 8 cores again**. Not yet run on the hardware.

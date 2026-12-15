@@ -24,7 +24,8 @@ FocusScope {
         held: "You held View and Menu while the console started.",
         unfinished: "The console didn't finish starting last time.",
         update: "The console didn't start after an update, so this time it started with the standard kernel.",
-        crashed: "The console's screen stopped working and couldn't start again."
+        crashed: "The console's screen stopped working and couldn't start again.",
+        cores: "The console didn't finish starting with all 8 processor cores, so this time it started with 6."
     })
     property string reason: Boot.reason
 
@@ -35,7 +36,13 @@ FocusScope {
     function back() { if (pages.length > 1) { pages = pages.slice(0, -1); list.currentIndex = 0 } }
 
     function mainPage() {
-        return { title: "Recovery", items: [
+        const cores = menu.reason !== "cores" ? [] : [
+            { text: "Reset to stock performance", detail: "6 processor cores, and the standard graphics cores and speeds",
+              action: () => { Boot.coresStock(); menu.say("Back to stock. The spare cores stay off.") } },
+            { text: "Try 8 cores again", detail: "From the next full start. If it fails again, this screen comes back.",
+              action: () => { Boot.coresRetry(); menu.say("The spare cores will be tried at the next start.") } },
+        ]
+        return { title: "Recovery", items: cores.concat([
             { text: Boot.standalone ? "Start the console" : "Continue to the console",
               detail: "Carry on as normal", action: () => menu.continued() },
             { text: "Start an earlier version", detail: "Another kernel, or the system as it was before a change. Only for the next start.",
@@ -50,7 +57,7 @@ FocusScope {
               action: () => Boot.textConsole() },
             { text: "Restart", action: () => Boot.restart() },
             { text: "Turn off", action: () => Boot.powerOff() },
-        ] }
+        ]) }
     }
     function versionsPage() {
         const items = Boot.entries().filter(e => !e.current).map(e => ({

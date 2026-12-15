@@ -1,0 +1,12 @@
+# A Limine update can put its own boot entry back in front: the core unlock
+# (mudos-coreunlock.efi) must run first, before the bootloader.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = limine
+
+[Action]
+Description = Keeping the BC-250 core unlock first in the boot order...
+When = PostTransaction
+Exec = /usr/lib/mudos/bc250-cores pin

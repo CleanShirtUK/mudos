@@ -346,6 +346,18 @@ setup-bc250.sh). bc250-trial-check's rollback cannot undo stage 1 by itself
 (it survives a warm reboot): the recovery text must say "turn it fully off".
 Needs care: a bad CoreUnlock entry is a boot problem, not a settings one.
 
+**Built 2026-12-15, not yet run on the hardware** (see builds/bc250/VENDOR.md).
+The player's requirement: no extra Linux boot per start (the console has no
+sleep and is powered off when not in use), and a recovery menu with a reset
+to stock if a start with the cores fails. So Mudos ships its own EFI program
+(the original's unlock message only: no SMU exploit or firmware patches, the
+0x77 check kept), first in BootOrder, with a firmware-variable boot counter:
+an unconfirmed eight-core start leaves the cores off next time and opens the
+recovery screen. The toolkit's stale `CoreUnlock` entry (Boot0001, its file
+gone after the reinstall) is removed when the cores are first turned on.
+After the unlock, upstream reports amdgpu misreporting the GPU clock (18-60
+MHz at idle): the overlay's GPU MHz may be wrong; to check on the console.
+
 ## BC-250 guided tuning: the "36 cores" step is 32 (2026-12-14, BC-250)
 
 `CU_LADDER` in `daemon/mudosd/hardware/bc250.py` gives 36 CUs as

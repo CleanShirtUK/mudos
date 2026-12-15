@@ -57,6 +57,53 @@ SubPage {
         { label: "3500 MHz, efficient", freq: 3500, scale: -16 },
         { label: "3500 MHz, performance", freq: 3500, scale: -22 },
     ]
+    // The two spare processor cores (bc250.cores*): turned on before the
+    // bootloader at every start, on trial until the processor test passes.
+    function coresItem() {
+        const c = hw.cores || {}
+        const running = !!(hw.test && hw.test.running && hw.test.kind === "cores")
+        const done = (r, e, ok) => { if (e) page.shell.toast(e, "bad"); else { if (r) page.hw = r; if (ok) ok() } }
+        const restart = () => resetConfirm.ask("Restart now?",
+            "The spare cores turn on as the console starts. It restarts twice, quickly, before Mudos appears.",
+            "Restart", () => Boot.restart(), false)
+        if (tools.coreUnlock === false)
+            return { text: "Spare processor cores", detail: "Needs an update", enabled: false,
+                     subtitle: "Two more processor cores, tested before they are kept" }
+        if (running)
+            return { text: "Stop the processor test", detail: "8 cores · on trial",
+                     subtitle: hw.test.stage || "Testing all 16 threads",
+                     action: () => Backend.call("bc250.cancelTest", {}) }
+        if (c.state === "refused")
+            return { text: "Spare processor cores", detail: "Not available",
+                     subtitle: "This board's cores were turned off at the factory in a way that suggests a fault",
+                     action: () => Backend.call("bc250.coresStock", {}, done) }
+        if (c.state === "fellBack" || c.state === "failed")
+            return { text: "Spare processor cores", detail: (c.cpus >= 16 ? 8 : 6) + " of 8 · didn't start",
+                     subtitle: c.state === "failed" ? "They could not be turned on" : "The last start with them did not finish",
+                     action: () => resetConfirm.ask("Try the spare cores again?",
+                         "They turn on at the next start. If it does not finish, the console starts with 6 and shows recovery.",
+                         "Try again", () => Backend.call("bc250.coresRetry", {}, (r, e) => done(r, e, restart)), false) }
+        if (c.mode === "trial" && c.cpus >= 16)
+            return { text: "Test the spare processor cores", detail: "8 cores · on trial",
+                     subtitle: "Five minutes on all 16 threads; kept only if every result is right",
+                     action: () => Backend.call("bc250.coresTest", {}, done) }
+        if (c.mode === "trial" || c.mode === "on" && c.cpus < 16)
+            return { text: "Spare processor cores", detail: "Restart to turn on",
+                     subtitle: "They turn on as the console starts", action: restart }
+        if (c.mode === "on")
+            return { text: "Spare processor cores", detail: "8 of 8 cores",
+                     subtitle: "On at every start. Press A to turn them off",
+                     action: () => resetConfirm.ask("Turn the spare cores off?",
+                         "From the next full power-off the console uses 6 cores.",
+                         "Turn off", () => Backend.call("bc250.coresStock", {}, done)) }
+        return { text: "Turn on the spare processor cores", detail: (c.cpus || 12) / 2 + " of 8 cores",
+                 subtitle: "Two more processor cores, tested before they are kept",
+                 action: () => resetConfirm.ask("Turn on the spare processor cores?",
+                     "The BC-250 has 8 processor cores with 2 turned off at the factory. They are turned on at every "
+                     + "start, then tested before they are kept. If a start with them fails, turn the console off "
+                     + "and on: it starts with 6 and offers a reset to stock.",
+                     "Turn on", () => Backend.call("bc250.coresTrial", {}, (r, e) => done(r, e, restart)), false) }
+    }
     readonly property var gpuSteps: [1400, 1500, 1600, 1700]
     readonly property var fanOrder: ["quiet", "balanced", "performance"]
 
@@ -120,6 +167,7 @@ SubPage {
                   if (e) page.shell.toast(e, "bad"); else if (r) page.hw = r
               })
           } },
+        coresItem(),
         { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
           detail: tools.cpuOc === false && tools.gpuGovernor === false ? "Needs an update"
                   : (hw.cpu ? hw.cpu.freqMhz : 3500) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",

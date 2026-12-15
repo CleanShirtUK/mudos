@@ -1,0 +1,9 @@
+[Unit]
+Description=BC-250 spare CPU cores: confirm a start once it has run two minutes
+
+[Timer]
+OnBootSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

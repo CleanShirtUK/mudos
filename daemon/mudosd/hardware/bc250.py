@@ -33,6 +33,15 @@ PROC_CMDLINE = Path("/proc/cmdline")
 # Written by bc250-trial-check when a start found a test interrupted (a hang):
 # what it put back.
 ROLLBACK_FILE = Path("/var/lib/mudos/bc250-rollback.json")
+# The two spare CPU cores: mudos-coreunlock.efi turns them on before the
+# bootloader; bc250-cores (root, through mudos-helper) installs it and changes
+# its firmware variable, which anyone may read (layout in coreunlock.c).
+CORES_TOOL = Path("/usr/lib/mudos/bc250-cores")
+CORES_VAR = Path("/sys/firmware/efi/efivars/MudosCoreUnlock-d17920d8-2d4e-4722-8b62-dba098fc304d")
+CORES_EFI = Path("/boot/EFI/mudos/coreunlock.efi")
+CORES_MODES = {0: "off", 1: "trial", 2: "on"}
+CORES_STATES = {0: "ok", 1: "pending", 2: "fellBack", 3: "refused", 4: "failed"}
+CORES_TEST_SEC = 300
 HWMON_ROOT = Path("/sys/class/hwmon")
 
 FAN_PRESETS: dict[str, dict[str, Any]] = {
@@ -336,6 +345,7 @@ class Bc250Hardware:
             "gpuGovernor": bool(shutil.which("cyan-skillfish-governor-smu")),
             "gpuStress": _gpu_stress_argv() is not None,
             "cpuStress": bool(shutil.which("stress-ng")),
+            "coreUnlock": CORES_TOOL.is_file(),
         }
 
     def _helper_available(self) -> bool:
@@ -398,6 +408,7 @@ class Bc250Hardware:
             "tools": tools,
             "guideDone": bool(self.ctx.db.setting("bc250.guideDone", False)),
             "rollback": _read_json(ROLLBACK_FILE),
+            "cores": cores_status(),
             "cu": {
                 "mask": wgp_mask,
                 # Without the unlock tool the masks in the file are not applied:
@@ -473,6 +484,121 @@ class Bc250Hardware:
         self._clear_trial()
         self._push()
         return self.rpc_status()
+
+    # ---- The two spare CPU cores ---------------------------------------------
+    async def rpc_cores_trial(self) -> dict[str, Any]:
+        """Install the unlock and turn it on: the next start has 8 cores
+        (the shell asks to restart)."""
+        if not self.tools()["coreUnlock"]:
+            raise RpcError("Turning on the spare cores needs an update of the console.")
+        await self._run_helper("bc250-cores:trial")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_cores_retry(self) -> dict[str, Any]:
+        await self._run_helper("bc250-cores:retry")
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_cores_stock(self, everything: bool = False) -> dict[str, Any]:
+        """Six cores from the next full power-off; with everything, stock
+        graphics cores and speeds too (the recovery screen's reset)."""
+        if self.tools()["coreUnlock"]:
+            await self._run_helper("bc250-cores:stock")
+        if everything:
+            return await self.rpc_safe_defaults()
+        self._push()
+        return self.rpc_status()
+
+    async def rpc_cores_test(self, duration_sec: int = CORES_TEST_SEC) -> dict[str, Any]:
+        if self._test_task and not self._test_task.done():
+            raise RpcError("A BC-250 tuning or stress test is already running.")
+        cores = cores_status()
+        if cores["mode"] == "off" or cores["cpus"] < 16:
+            raise RpcError("The spare cores are not on: turn them on and restart first.")
+        if not self.tools()["cpuStress"]:
+            raise RpcError("Testing the processor needs stress-ng, which is missing: update the console.")
+        self._note_baseline()
+        self._test_task = asyncio.create_task(self._run_cores_test(max(30, min(3600, int(duration_sec)))))
+        return self.rpc_status()
+
+    async def _run_cores_test(self, duration_sec: int) -> None:
+        self._set_test(running=True, kind="cores", stage="Preparing the processor test…",
+                       progress=0.02, passed=None, summary="")
+        fans = self.current_fan_preset()
+        try:
+            if fans != "performance":
+                try:
+                    await self._run_helper("bc250-fan-apply:performance")
+                except RpcError as err:
+                    log.warning("could not turn the fans up for the core test: %s", err)
+            await self._settle({"name": "the test"}, 0.0)
+            self._set_test(stage=f"Testing all 16 threads for {duration_sec // 60} minutes…", progress=0.1)
+            ok, reason = await self._stress_all_cores(duration_sec)
+            if ok:
+                await self._run_helper("bc250-cores:keep")
+                self._set_test(running=False, stage="Passed: 8 cores", progress=1.0, passed=True,
+                               summary="All 8 cores passed. They turn on at every start from now on.")
+            else:
+                await self._run_helper("bc250-cores:stock")
+                self._set_test(running=False, stage="The spare cores failed", progress=1.0, passed=False,
+                               summary=f"{reason}. They stay off from the next start: turn the console "
+                                       "fully off and on again to go back to 6 cores now.")
+            self._push()
+        except asyncio.CancelledError:
+            self._set_test(running=False, stage="Cancelled", passed=False,
+                           summary="The core test was stopped. The spare cores stay on trial.")
+            raise
+        except Exception as err:  # noqa: BLE001
+            log.exception("bc250 core test failed")
+            self._set_test(running=False, stage="Failed", progress=1.0, passed=False, summary=str(err))
+            self._push()
+        finally:
+            if fans != "performance":
+                try:
+                    await self._run_helper(f"bc250-fan-apply:{fans}")
+                except RpcError as err:
+                    log.warning("could not put the fans back to %s: %s", fans, err)
+
+    async def _stress_all_cores(self, duration_sec: int) -> tuple[bool, str]:
+        """stress-ng on every thread with its results checked (--verify: a
+        wrong answer fails it), the processor under 85 °C and no machine-check
+        errors in the kernel log."""
+        before = await self._machine_checks()
+        argv = [shutil.which("stress-ng") or "stress-ng", "--cpu", "0", "--cpu-method", "all", "--verify",
+                "--timeout", f"{duration_sec}s", "--quiet"]
+        proc = await _spawn_group(argv, duration_sec)
+        try:
+            start = time.monotonic()
+            while proc.returncode is None and time.monotonic() - start < duration_sec + 30:
+                if (t := read_sensors().get("cpuTempC")) is not None and t >= 85.0:
+                    return False, f"The processor reached {t:.0f} °C"
+                if await self._machine_checks() > before:
+                    return False, "The processor reported a hardware error"
+                self._set_test(progress=0.1 + 0.85 * min(1.0, (time.monotonic() - start) / duration_sec))
+                try:
+                    await asyncio.wait_for(proc.wait(), 2.0)
+                except asyncio.TimeoutError:
+                    pass
+            if proc.returncode is None:
+                return False, "The test did not finish"
+            if proc.returncode != 0:
+                return False, "A core gave wrong results"
+            if await self._machine_checks() > before:
+                return False, "The processor reported a hardware error"
+            return True, ""
+        finally:
+            await _stop_group(proc)
+
+    async def _machine_checks(self) -> int:
+        if not shutil.which("journalctl"):
+            return 0
+        try:
+            out = await procutil.run(["journalctl", "-k", "-b", "0", "--no-pager", "-o", "cat"], timeout=10)
+        except procutil.CommandError:
+            return 0
+        return sum(1 for line in out.splitlines()
+                   if re.search(r"\bmce\b|machine check|hardware error", line, re.I))
 
     def rpc_cancel_test(self) -> dict[str, Any]:
         if self._test_task and not self._test_task.done():
@@ -741,6 +867,27 @@ class Bc250Hardware:
         finally:
             for p in procs:
                 await _stop_group(p)
+
+
+def cores_status() -> dict[str, Any]:
+    """The spare cores: mode (off, trial, on), state (ok; pending: a start
+    with 8 cores not yet confirmed; fellBack: the last one never was, so this
+    start has 6; refused: the board's mask suggests faulty cores; failed: the
+    unlock did not take), and the threads running now (12, or 16 unlocked)."""
+    import os
+    try:
+        data = CORES_VAR.read_bytes()[4:] + b"\0\0\0"
+        mode, state, mask, known = data[0], data[1], data[2], True
+    except OSError:
+        mode = state = mask = 0
+        known = False
+    return {
+        "mode": CORES_MODES.get(mode, "off"),
+        "state": CORES_STATES.get(state, "ok"),
+        "mask": f"0x{mask:02x}" if known else "",
+        "installed": CORES_EFI.is_file(),
+        "cpus": os.cpu_count() or 0,
+    }
 
 
 def _gpu_stress_argv() -> list[str] | None:

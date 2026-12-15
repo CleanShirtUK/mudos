@@ -15,6 +15,8 @@
 #   update-channel:<main|dev>  the release channel System › Updates follows
 #   remote-on     SSH on, keys only, home network (System › Remote access)
 #   remote-off    SSH off
+#   bc250-cores:<trial|keep|retry|stock>  the BC-250's two spare CPU cores
+#                 (bc250-cores: the EFI program that turns them on, its state)
 #   bc250-ps5:on|off  a PS5 game's session settings (zswap, VM, NVMe, CPU
 #                 scheduler, GPU clock): on at its start, put back at its end
 set -euo pipefail
@@ -82,6 +84,14 @@ bc250-cu-apply:*)
     [[ "$mask" =~ ^0x[0-9a-fA-F]{1,2}(,0x[0-9a-fA-F]{1,2}){3}$ ]] || { echo "invalid WGP mask" >&2; exit 2; }
     printf '# Managed by Mudos BC-250 Hardware Tuning\nBC250_WGP_MASKS=%s\n' "$mask" > /etc/bc250-cu-live-manager.conf
     /usr/lib/mudos/bc250-cu-apply
+    ;;
+bc250-cores:*)
+    # The two spare CPU cores (/usr/lib/mudos/bc250-cores): trial, keep,
+    # retry, stock. remove is not offered to the console user.
+    cmd=${action#bc250-cores:}
+    [[ "$cmd" =~ ^(trial|keep|retry|stock)$ ]] || { echo "invalid cores command" >&2; exit 2; }
+    [[ -x /usr/lib/mudos/bc250-cores ]] || { echo "bc250-cores is not installed" >&2; exit 2; }
+    /usr/lib/mudos/bc250-cores "$cmd"
     ;;
 bc250-smu-apply:*)
     spec=${action#bc250-smu-apply:}

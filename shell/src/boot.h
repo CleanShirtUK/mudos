@@ -44,6 +44,10 @@ public:
     Q_INVOKABLE void resetAppearance();
     Q_INVOKABLE void restartConsole();                     // the session, afresh
     Q_INVOKABLE void restart();
+    // BC-250, after a start with the spare CPU cores failed (reason "cores"):
+    // stock everything (6 cores, graphics cores and speeds), or try 8 again.
+    Q_INVOKABLE void coresStock();
+    Q_INVOKABLE void coresRetry();
     Q_INVOKABLE void powerOff();
 
 signals:

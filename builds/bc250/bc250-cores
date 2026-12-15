@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""The BC-250's two spare CPU cores: Linux's side of mudos-coreunlock.efi.
+
+The EFI program (builds/bc250/coreunlock) runs first in BootOrder and turns
+the cores on at every start; this keeps it installed and first, and changes
+its firmware variable (layout in coreunlock.c):
+
+  status   the state, as JSON
+  trial    install, put it first, mode trial: the next start has 8 cores
+  keep     the guided test passed: mode on
+  confirm  (bc250-cores-confirm.timer, 2 min after a start) this start
+           finished: a pending eight-core start is confirmed; the entry is
+           put first again (a bootloader update may have moved it)
+  pin      put the entry first (pacman hook, after limine updates)
+  retry    after a start that fell back: try eight cores at the next start
+  stock    six cores from the next full power-off (mode off; the program
+           stays installed and does nothing)
+  remove   the program, its boot entry and its variable, gone
+
+Run as root (mudos-helper bc250-cores:<command>, the timer, the hook).
+"""
+import fcntl
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+GUID = "d17920d8-2d4e-4722-8b62-dba098fc304d"
+VAR = Path(f"/sys/firmware/efi/efivars/MudosCoreUnlock-{GUID}")
+ATTRS = 0x7                                   # non-volatile, boot service, runtime
+SOURCE = Path("/usr/lib/mudos/mudos-coreunlock.efi")
+ESP = Path("/boot")
+TARGET_REL = "EFI/mudos/coreunlock.efi"
+LABEL = "Mudos core unlock"
+STALE_LABELS = {"CoreUnlock"}                 # the toolkit's entry (bc250-efi-core-unlock)
+MODES = {0: "off", 1: "trial", 2: "on"}
+STATES = {0: "ok", 1: "pending", 2: "fellBack", 3: "refused", 4: "failed"}
+FS_IOC_GETFLAGS, FS_IOC_SETFLAGS, IMMUTABLE = 0x80086601, 0x40086602, 0x10
+
+
+def read_var() -> tuple[int, int, int] | None:
+    try:
+        data = VAR.read_bytes()[4:]
+    except OSError:
+        return None
+    data = data + b"\0" * (3 - len(data))
+    return data[0], data[1], data[2]
+
+
+def write_var(mode: int, state: int, mask: int) -> None:
+    if VAR.exists():                          # efivarfs files are immutable by default
+        with open(VAR, "rb") as f:
+            flags = struct.unpack("i", fcntl.ioctl(f, FS_IOC_GETFLAGS, b"\0" * 4))[0]
+            if flags & IMMUTABLE:
+                fcntl.ioctl(f, FS_IOC_SETFLAGS, struct.pack("i", flags & ~IMMUTABLE))
+    payload = struct.pack("<I", ATTRS) + bytes([mode, state, mask & 0xFF])
+    fd = os.open(VAR, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, payload)                 # one write: efivarfs takes attributes + data at once
+    finally:
+        os.close(fd)
+
+
+def efibootmgr(*args: str) -> str:
+    return subprocess.run(["efibootmgr", *args], check=True, capture_output=True, text=True).stdout
+
+
+def entries() -> tuple[list[str], dict[str, str]]:
+    """BootOrder, and {number: label}."""
+    out = efibootmgr()
+    order = []
+    if m := re.search(r"^BootOrder:\s*(\S+)", out, re.M):
+        order = m.group(1).split(",")
+    labels = {m.group(1): m.group(2).strip()
+              for m in re.finditer(r"^Boot([0-9A-Fa-f]{4})\*?\s+(.*?)(?:\t|$)", out, re.M)}
+    return order, labels
+
+
+def ours() -> str | None:
+    _, labels = entries()
+    return next((n for n, label in labels.items() if label == LABEL), None)
+
+
+def esp_disk() -> tuple[str, str]:
+    source = subprocess.run(["findmnt", "-no", "SOURCE", str(ESP)], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    name = Path(source).name
+    part = (Path("/sys/class/block") / name / "partition").read_text().strip()
+    parent = Path(os.path.realpath(Path("/sys/class/block") / name)).parent.name
+    return f"/dev/{parent}", part
+
+
+def install() -> None:
+    target = ESP / TARGET_REL
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists() or target.read_bytes() != SOURCE.read_bytes():
+        shutil.copyfile(SOURCE, target)
+    _, labels = entries()
+    for number, label in labels.items():      # the toolkit's entry: its file is gone, or it is not ours
+        if label in STALE_LABELS:
+            efibootmgr("-b", number, "-B")
+    if not ours():
+        disk, part = esp_disk()
+        loader = "\\" + TARGET_REL.replace("/", "\\")
+        efibootmgr("--create", "--disk", disk, "--part", part, "--label", LABEL, "--loader", loader)
+    pin()
+
+
+def pin() -> None:
+    number = ours()
+    if not number:
+        return
+    order, _ = entries()
+    if order and order[0] == number:
+        return
+    efibootmgr("-o", ",".join([number] + [n for n in order if n != number]))
+
+
+def status() -> dict:
+    var = read_var()
+    mode, state, mask = var if var else (0, 0, 0)
+    order, labels = entries()
+    number = next((n for n, label in labels.items() if label == LABEL), None)
+    return {
+        "installed": bool(number) and (ESP / TARGET_REL).is_file(),
+        "first": bool(number) and bool(order) and order[0] == number,
+        "mode": MODES.get(mode, "off"),
+        "state": STATES.get(state, "ok"),
+        "mask": f"0x{mask:02x}" if var else "",
+        "cpus": os.cpu_count() or 0,
+    }
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    var = read_var()
+    mode, state, mask = var if var else (0, 0, 0)
+    if cmd == "status":
+        print(json.dumps(status()))
+    elif cmd == "trial":
+        install()
+        write_var(1, 0, mask)
+    elif cmd == "keep":
+        if mode == 0:
+            return 1
+        write_var(2, 0, mask)
+    elif cmd == "confirm":
+        pin()
+        if var and state == 1:              # pending: eight cores, or the unlock did not take
+            write_var(mode, 0 if (os.cpu_count() or 0) >= 16 else 4, mask)
+    elif cmd == "pin":
+        pin()
+    elif cmd == "retry":
+        if var and mode:
+            write_var(mode, 0, mask)
+    elif cmd == "stock":
+        if var:
+            write_var(0, 0, mask)
+    elif cmd == "remove":
+        if number := ours():
+            efibootmgr("-b", number, "-B")
+        (ESP / TARGET_REL).unlink(missing_ok=True)
+        if VAR.exists():
+            write_var(0, 0, mask)             # (an efivarfs file can be removed once mutable)
+            VAR.unlink()
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

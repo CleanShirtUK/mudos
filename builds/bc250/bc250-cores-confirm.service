@@ -1,0 +1,7 @@
+[Unit]
+Description=BC-250 spare CPU cores: confirm this start, keep the unlock first in BootOrder
+ConditionPathExists=/boot/EFI/mudos/coreunlock.efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/bc250-cores confirm

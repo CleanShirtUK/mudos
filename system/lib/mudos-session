@@ -37,7 +37,8 @@ fi
 # shell removes it when the boot splash finishes. Still there from an earlier
 # boot: that start never finished. recovery-next: the player asked for it.
 # update-trial: the first start after a kernel update (mudos-helper); if the
-# loader fell back to another kernel, that start failed.
+# loader fell back to another kernel, that start failed. cores: the BC-250's
+# spare CPU cores were left off after a start with them failed.
 state="${XDG_STATE_HOME:-$HOME/.local/state}/mudos"
 mkdir -p "$state"
 boot_id=$(cat /proc/sys/kernel/random/boot_id)
@@ -50,6 +51,11 @@ if [ -e "$state/recovery-next" ]; then
 elif [ -e /var/lib/mudos/update-trial ] && [ -n "$selected" ] \
      && [ "$selected" != "$(cat /var/lib/mudos/update-trial)" ]; then
     MUDOS_RECOVERY=update
+elif [ "$(od -An -tu1 -j5 -N1 /sys/firmware/efi/efivars/MudosCoreUnlock-d17920d8-2d4e-4722-8b62-dba098fc304d 2>/dev/null \
+          | tr -d ' ')" = 2 ]; then
+    # BC-250: the last start with the spare CPU cores on never finished, so
+    # mudos-coreunlock.efi left them off this time (state byte 2, coreunlock.c).
+    MUDOS_RECOVERY=cores
 elif [ -e "$state/boot-pending" ] && [ "$(cat "$state/boot-pending")" != "$boot_id" ]; then
     MUDOS_RECOVERY=unfinished
 fi

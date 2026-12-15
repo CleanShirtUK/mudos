@@ -198,6 +198,12 @@ void Boot::restartConsole() {
     }
 }
 
+void Boot::coresStock() {
+    helper("bc250-cores:stock");
+    helper("bc250-safe-defaults");
+}
+void Boot::coresRetry() { helper("bc250-cores:retry"); }
+
 void Boot::restart() {
     if (readOnly("reboot")) return;
     QProcess::startDetached("systemctl", {"reboot"});
