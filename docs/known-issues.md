@@ -253,6 +253,10 @@ kGuide and the axis handler):
   looped a Portal 2 clip in a separate test window. On the installed shell,
   the bumpers moved between Get To Work screenshots and its full-screen
   trailer. Still check the other games and long labels from the sofa.
+  Switching away from the Library during a theme change also exposed an
+  error from a card looking up its download after the shell was gone. The
+  lookup now waits for a shell and a game. Library and Home took input
+  after the rebuild.
 
 - **To do: Downloads in Quick Settings.** *Done: F5 (8d29cbd).* Downloads is only reachable from
   its own page today; a Quick Settings tile (Guide) showing the running
