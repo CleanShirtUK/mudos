@@ -208,6 +208,8 @@ SubPage {
                 Text {
                     anchors { top: pic.bottom; topMargin: 14; left: pic.left; right: pic.right }
                     text: card.modelData.name + (card.inUse ? "  ·  In use" : "")
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                     color: card.current ? Theme.text : Theme.textDim
@@ -232,6 +234,8 @@ SubPage {
             height: Theme.textBody * 2 + 16
             wrapMode: Text.WordWrap
             maximumLineCount: 2
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
             text: {
                 const t = themes.focused

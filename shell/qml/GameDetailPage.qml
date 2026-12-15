@@ -31,15 +31,16 @@ FocusScope {
     }
     // Screenshots for About this game (store.media, fetched as the page opens).
     property var shots: []
+    property string trailer: ""
     function loadMedia() {
-        Backend.call("store.media", { gameId: gameId }, (r, err) => { if (!err && r) page.shots = r.screenshots || [] })
+        Backend.call("store.media", { gameId: gameId }, (r, err) => { if (!err && r) { page.shots = r.screenshots || []; page.trailer = r.trailer || "" } })
     }
     // The description on the page: whole sentences only (F22); the rest is
     // in About this game.
     readonly property string fullText: (game && game.description || "").replace(/\s+/g, " ").trim()
     readonly property string shortText: Format.sentences(fullText, 360)
     function openAbout() {
-        shell.push(Qt.resolvedUrl("GameAboutPage.qml"), { shell: shell, game: page.game, shots: page.shots })
+        shell.push(Qt.resolvedUrl("GameAboutPage.qml"), { shell: shell, game: page.game, shots: page.shots, trailer: page.trailer })
     }
     property var perfGame: null
     function loadPerfOverlay() {
@@ -172,7 +173,7 @@ FocusScope {
         if (a && a.supported && (a.total > 0 || a.signIn))
             items.push({ text: "Achievements",
                          subtitle: a.signIn ? a.signIn
-                                   : a.unlocked + " of " + a.total + " unlocked  ·  " + a.sourceName,
+                                   : a.unlocked + " of " + a.total + " unlocked  ·\u00a0" + a.sourceName,
                          detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
                          action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) })
         const sv = page.saves
@@ -185,10 +186,10 @@ FocusScope {
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
-        if (page.shots.length || page.shortText.length < page.fullText.length)
+        if (page.trailer || page.shots.length || page.shortText.length < page.fullText.length)
             items.push({ text: "About this game",
                          subtitle: [page.shortText.length < page.fullText.length ? "The full description" : "",
-                                    page.shots.length ? page.shots.length + " screenshots" : ""].filter(x => x).join("  ·  "),
+                                    page.trailer ? "Trailer" : "", page.shots.length ? page.shots.length + " screenshots" : ""].filter(x => x).join("  ·\u00a0"),
                          action: () => page.openAbout() })
         items.push({ text: "More…", action: () => page.openMore() })
         return items
@@ -382,10 +383,10 @@ FocusScope {
                     // The plain answer, then the exact ratings it comes from.
                     let c = g.compat.plain || g.compat.label
                     if (g.compat.upstream) c += " (" + g.compat.upstream + ")"
-                    else if (g.compat.deckLabel) c += " · " + g.compat.deckLabel
+                    else if (g.compat.deckLabel) c += " ·\u00a0" + g.compat.deckLabel
                     parts.push(c)
                 }
-                return parts.join("  ·  ")
+                return parts.join("  ·\u00a0")
             }
             color: Theme.text
             font.family: Theme.font
@@ -406,7 +407,7 @@ FocusScope {
                     parts.push(g.driveDisconnected ? g.storageName + " (Disconnected)" : "On " + g.storageName)
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")
                 if (g.lastPlayed) parts.push("Last played " + Format.ago(g.lastPlayed))
-                return parts.join("  ·  ")
+                return parts.join("  ·\u00a0")
             }
             color: Theme.textDim
             font.family: Theme.font
@@ -446,7 +447,7 @@ FocusScope {
             spacing: 10
             Text {
                 text: page.job ? page.job.stage + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
-                                 + (page.job.rate > 0 ? "  ·  " + Format.bytes(page.job.rate) + "/s" : "") : ""
+                                 + (page.job.rate > 0 ? "  ·\u00a0" + Format.bytes(page.job.rate) + "/s" : "") : ""
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

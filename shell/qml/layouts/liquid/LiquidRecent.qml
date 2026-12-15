@@ -38,13 +38,13 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return "Paused · " + Format.sourceName(g)
+                if (tab.currentRunning) return "Paused ·\u00a0" + Format.sourceName(g)
                 const parts = [Format.sourceName(g)]
-                if (!g.installed) parts.push("Recently added · Available to install")
+                if (!g.installed) parts.push("Recently added ·\u00a0Available to install")
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
                 if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
-                return parts.join("  ·  ")
+                return parts.join("  ·\u00a0")
             }
             color: Qt.rgba(1, 1, 1, 0.88)
             font.family: Theme.font

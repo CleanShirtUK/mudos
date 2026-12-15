@@ -145,6 +145,8 @@ SubPage {
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                     font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
                 Text {
@@ -154,6 +156,8 @@ SubPage {
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
             }

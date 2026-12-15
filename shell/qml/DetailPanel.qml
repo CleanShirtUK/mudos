@@ -25,6 +25,8 @@ Glass {
             font.family: Theme.font
             font.pixelSize: Theme.textLarge
             font.weight: Font.DemiBold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
         Text {
@@ -61,6 +63,8 @@ Glass {
                         color: Theme.textDim
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
                     Text {
@@ -73,6 +77,8 @@ Glass {
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
                         font.weight: Font.DemiBold
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
                 }

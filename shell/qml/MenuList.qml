@@ -111,6 +111,8 @@ ListView {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 font.weight: row.current ? Font.DemiBold : Font.Normal
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
             }
             Text {
@@ -120,6 +122,8 @@ ListView {
                 color: row.current ? Theme.selectedTextDim : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
             }
         }

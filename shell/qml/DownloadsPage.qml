@@ -124,6 +124,8 @@ SubPage {
                         color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textBody
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
                     Text {
@@ -139,6 +141,8 @@ SubPage {
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
                         width: Math.min(implicitWidth, 900)
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
                 }
@@ -160,6 +164,8 @@ SubPage {
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
                 ProgressStrip {

@@ -49,6 +49,8 @@ FocusScope {
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textTitle
                 font.weight: Font.DemiBold
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 width: parent.width
             }
@@ -57,6 +59,8 @@ FocusScope {
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 width: parent.width
             }

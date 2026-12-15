@@ -89,6 +89,8 @@ FocusScope {
             font.pixelSize: Theme.textTitle
             font.weight: Font.DemiBold
             width: parent.width - 2 * x   // a long game title ends in "…", not off the panel
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
         MenuList {

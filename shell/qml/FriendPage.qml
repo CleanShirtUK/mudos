@@ -132,6 +132,8 @@ SubPage {
                 width: parent.width
                 text: page.friend.name || ""
                 color: Theme.text
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -140,6 +142,8 @@ SubPage {
                 width: parent.width
                 text: page.status(page.friend) + " · " + Format.providerName(page.friend.network)
                 color: page.friend.state === "ingame" ? Theme.good : Theme.textDim
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

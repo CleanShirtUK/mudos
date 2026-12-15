@@ -49,6 +49,8 @@ Rectangle {
             font.letterSpacing: Theme.displaySpacing
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
         Row {

@@ -186,6 +186,8 @@ FocusScope {
                         font.family: Theme.font
                         font.pixelSize: Theme.textBody - 2
                         font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
                     Text {

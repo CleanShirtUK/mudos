@@ -188,6 +188,8 @@ FocusScope {
                         width: parent.width
                         text: row.f ? row.f.name : view.networkName(row.modelData.network.id)
                         color: row.current ? Theme.selectedText : Theme.text
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                         font.family: Theme.font
                         font.pixelSize: Theme.textBody
@@ -201,6 +203,8 @@ FocusScope {
                               : row.modelData.network.state === "setup" ? "Needs setup" : "Not signed in"
                         color: row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
                         opacity: row.current ? 0.8 : 1
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall

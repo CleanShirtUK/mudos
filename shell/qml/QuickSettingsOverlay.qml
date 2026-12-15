@@ -439,6 +439,8 @@ FocusScope {
                             color: Theme.textDim
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
                         }
                         Text {
@@ -460,6 +462,8 @@ FocusScope {
                             font.family: Theme.font
                             font.pixelSize: Theme.textBody
                             font.weight: Font.DemiBold
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
                         }
                         Rectangle {   // the slider's track and fill

@@ -80,6 +80,8 @@ Item {
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold
                 horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
             }
         }

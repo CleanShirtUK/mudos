@@ -8,31 +8,34 @@ SubPage {
     id: page
     property var game: ({})
     property var shots: []
+    property string trailer: ""
+    readonly property bool movie: !!trailer && at === shots.length
+    readonly property int count: shots.length + (trailer ? 1 : 0)
     property int at: 0
     property bool full: false
     title: game.title || ""
     subtitle: "About this game"
-    hints: (shots.length > 1 ? [{ button: "lb", text: "Previous" }, { button: "rb", text: "Next" }] : [])
-           .concat(shots.length ? [{ button: "a", text: full ? "Smaller" : "Full screen" }] : [])
+    hints: (count > 1 ? [{ button: "lb", text: "Previous" }, { button: "rb", text: "Next" }] : [])
+           .concat(count ? [{ button: "a", text: full ? "Smaller" : "Full screen" }] : [])
            .concat([{ button: "b", text: "Back" }])
     onBack: function() { if (page.full) { page.full = false; return true } return false }
 
-    function step(d) { if (shots.length) at = (at + d + shots.length) % shots.length }
+    function step(d) { if (count) at = (at + d + count) % count }
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Left || event.key === Buttons.lb) { step(-1); event.accepted = true }
         else if (event.key === Qt.Key_Right || event.key === Buttons.rb) { step(1); event.accepted = true }
-        else if (Buttons.is(event, Buttons.a) && shots.length) { full = !full; event.accepted = true }
+        else if (Buttons.is(event, Buttons.a) && count) { full = !full; event.accepted = true }
         else if (event.key === Qt.Key_Down) { text.flick(1); event.accepted = true }
         else if (event.key === Qt.Key_Up) { text.flick(-1); event.accepted = true }
     }
     Component.onCompleted: forceActiveFocus()
 
     readonly property real gap: 48
-    readonly property real shotWidth: shots.length ? Math.round(width * 0.5) : 0
+    readonly property real shotWidth: count ? Math.round(width * 0.5) : 0
 
     Flickable {
         id: text
-        width: (parent ? parent.width : 0) - (page.shots.length ? page.shotWidth + page.gap : 0)
+        width: (parent ? parent.width : 0) - (page.count ? page.shotWidth + page.gap : 0)
         height: parent ? parent.height : 0
         contentHeight: body.implicitHeight
         clip: true
@@ -52,11 +55,12 @@ SubPage {
         }
     }
     Column {
-        visible: page.shots.length > 0
+        visible: page.count > 0
         x: text.width + page.gap
         width: page.shotWidth
         spacing: 16
         Rectangle {
+            id: preview
             width: parent.width
             height: Math.round(width * 9 / 16)
             radius: Theme.radius
@@ -71,7 +75,7 @@ SubPage {
             }
         }
         Text {
-            text: page.shots.length > 1 ? (page.at + 1) + " of " + page.shots.length : ""
+            text: page.count > 1 ? (page.at + 1) + " of " + page.count : ""
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -79,6 +83,7 @@ SubPage {
     }
     // A: the screenshot on the whole screen.
     Rectangle {
+        id: cinema
         visible: page.full
         parent: page
         anchors.fill: parent
@@ -91,8 +96,27 @@ SubPage {
             asynchronous: true
         }
         HintBar {
+            z: 2
             anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin }
             hints: page.hints
         }
+    }
+    Loader {
+        parent: page.full ? cinema : preview
+        anchors.fill: parent
+        active: page.movie && page.visible
+        source: active ? Qt.resolvedUrl("Trailer.qml") : ""
+        onLoaded: item.source = page.trailer
+        onStatusChanged: if (status === Loader.Error) page.dropTrailer()
+        Connections {
+            target: parent.item
+            function onErrorOccurred(error, errorString) { page.dropTrailer() }
+        }
+    }
+    function dropTrailer() {
+        trailer = ""
+        at = 0
+        full = false
+        shell.toast("Trailer unavailable")
     }
 }

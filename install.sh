@@ -55,7 +55,7 @@ log "installing Mudos console profile: $PROFILE"
 # --- packages ---------------------------------------------------------------
 # Runtime dependencies only. Installed together with a full upgrade so the
 # system is never partially upgraded.
-DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-webengine qt6-shadertools sdl3 qrencode
+DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-multimedia qt6-webengine qt6-shadertools sdl3 qrencode
       python flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms
       gnome-keyring)
 # Emulation: RetroArch and the cores the system recipes name (recipes/systems).

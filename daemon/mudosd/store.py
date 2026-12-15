@@ -199,6 +199,11 @@ class Store:
                 "developer": ", ".join(d.get("developers") or []),
                 "released": (d.get("release_date") or {}).get("date", ""),
                 "genres": [g["description"] for g in d.get("genres") or []][:4],
+                "trailer": next((url for movie in d.get("movies") or []
+                                 for fmt in ("mp4", "webm")
+                                 for size in ("480", "max")
+                                 if isinstance(url := (movie.get(fmt) or {}).get(size), str)
+                                 and url.startswith("https://")), ""),
                 "screenshots": [s["path_full"] for s in d.get("screenshots") or []][:6]}
 
     # ---- GOG ---------------------------------------------------------------------
@@ -361,8 +366,11 @@ class Store:
         async def make() -> dict:
             provider, _, own = game_id.partition(":")
             shots: list[str] = []
+            trailer = ""
             if provider == "steam":
-                shots = (await self._steam_details(own) or {}).get("screenshots") or []
+                details = await self._steam_details(own) or {}
+                shots = details.get("screenshots") or []
+                trailer = details.get("trailer", "")
             elif provider == "gog":
                 shots = (await self._gog_details(own) or {}).get("screenshots") or []
             meta = game.get("meta") or {}
@@ -378,8 +386,8 @@ class Store:
                 # A PC game from another store is usually on Steam too.
                 if m := best_match(game["title"], await self._steam_search(game["title"]), key="title"):
                     shots = (await self._steam_details(m["offers"][0]["id"]) or {}).get("screenshots") or []
-            return {"screenshots": shots[:8]}
-        return await self._cached("media", game_id, make)
+            return {"screenshots": shots[:8], "trailer": trailer}
+        return await self._cached("media2", game_id, make)
 
     async def rpc_game(self, title: str, offers: list | None = None, art: dict | None = None) -> dict:
         """A game's page: every store that sells it, with its price, and what it is."""

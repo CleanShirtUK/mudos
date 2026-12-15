@@ -80,14 +80,18 @@ FocusScope {
                     color: row.chosen ? "#1d2328" : "white"
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
                 Text {
                     width: parent.width
-                    text: Format.sourceName(row.game) + (row.badge ? " · " + row.badge : "")
+                    text: Format.sourceName(row.game) + (row.badge ? " ·\u00a0" + row.badge : "")
                     color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
             }
@@ -150,11 +154,11 @@ FocusScope {
             text: {
                 const g = blade.current
                 if (!g) return ""
-                if (blade.currentRunning) return "Paused · " + Format.sourceName(g)
+                if (blade.currentRunning) return "Paused ·\u00a0" + Format.sourceName(g)
                 const parts = [Format.sourceName(g)]
                 if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
-                return parts.join("  ·  ")
+                return parts.join("  ·\u00a0")
             }
             color: Qt.rgba(1, 1, 1, 0.85)
             font.family: Theme.font

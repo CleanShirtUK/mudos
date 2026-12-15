@@ -1,5 +1,6 @@
 # Shared packages for the Mudos OS live installer ISO (all profiles)
 base
+qt6-multimedia
 cachyos-keyring
 cachyos-mirrorlist
 mkinitcpio

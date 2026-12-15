@@ -109,6 +109,8 @@ FocusScope {
             width: shelves.width - 2 * view.sideMargin
             height: implicitHeight + 20
             text: "Find new games: buy them from your phone, or bring your own game files for a native version."
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
             color: Theme.textDim
             font.family: Theme.font
@@ -136,6 +138,8 @@ FocusScope {
                     width: parent.width
                     text: shelf.modelData.title
                     color: Theme.text
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
@@ -146,6 +150,8 @@ FocusScope {
                     width: parent.width
                     text: shelf.modelData.subtitle || ""
                     color: Theme.textDim
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -239,6 +245,8 @@ FocusScope {
             verticalAlignment: Text.AlignVCenter
             text: view.results && view.results.length ? "Results for “" + view.query + "”" : "Nothing found for “" + view.query + "”"
             color: Theme.text
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

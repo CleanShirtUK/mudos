@@ -67,6 +67,8 @@ Item {
             font.weight: Font.DemiBold
             wrapMode: Text.WordWrap
             maximumLineCount: 3
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
             horizontalAlignment: icon.status === Image.Ready ? Text.AlignHCenter : Text.AlignLeft
         }

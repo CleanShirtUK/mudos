@@ -166,6 +166,8 @@ Item {
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 5
             font.weight: Font.DemiBold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
     }
@@ -197,6 +199,8 @@ Item {
                 font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
                 maximumLineCount: 2
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
             }
@@ -207,6 +211,8 @@ Item {
                 color: Qt.rgba(1, 1, 1, 0.78)
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 4
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
             }

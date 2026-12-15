@@ -86,6 +86,8 @@ FocusScope {
             width: shelves.width - 2 * tab.side
             height: implicitHeight + 20
             text: "Ready to install: the games you own, native versions of them, and free games. One press installs any of them."
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
             color: Theme.textDim
             font.family: Theme.font
@@ -187,6 +189,8 @@ FocusScope {
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
                 Keys.onPressed: (event) => {
