@@ -346,20 +346,29 @@ class RommProvider(Provider):
 
         folder = self._folder(system.id, extra["rom_id"], install_root=install_root)
         name = extra["fs_name"]
-        # A download the console stopped (a restart, a reboot) carries on from
-        # its .part; anything else left in the folder goes.
-        keep = {folder / (name + ".part"), folder / (name + ".part.tag")}
+        # A game of several files comes a file at a time when the server can
+        # send them so (F11): each carries on from where it stopped, and the
+        # files done stay done. Otherwise it comes as one zip.
+        plan = await asyncio.to_thread(self._file_plan, game) if extra.get("folder") else None
+        # A download the console stopped (a restart, a reboot, a pause) carries
+        # on from its .part (and files already whole); anything else goes.
+        if plan:
+            keep = {folder / rel for _, rel, _, _ in plan["files"]}
+        else:
+            keep = {folder / name}
+        keep = {k.with_name(k.name + ext) for k in keep for ext in (".part", ".part.tag")} | (keep if plan else set())
         if folder.is_dir():
-            for item in folder.iterdir():
-                if item not in keep:
-                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
+            _clear_except(folder, keep)
         folder.mkdir(parents=True, exist_ok=True)
         path = f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(name)}"
         job.update(stage="Downloading", progress=0.0, total=game.get("download_size") or 0, force=True)
         try:
-            # Named as the server names it (a folder game arrives as its file or a zip).
-            dest = await asyncio.to_thread(self._download, path, folder / name, job, extra.get("sha1", ""))
-            if extra.get("folder", extra.get("multi")) and dest.suffix.lower() == ".zip":
+            if plan:
+                dest = await asyncio.to_thread(self._download_files, extra["rom_id"], plan, folder, job)
+            else:
+                # Named as the server names it (a folder game arrives as its file or a zip).
+                dest = await asyncio.to_thread(self._download, path, folder / name, job, extra.get("sha1", ""))
+            if not plan and extra.get("folder", extra.get("multi")) and dest.suffix.lower() == ".zip":
                 job.update(stage="Unpacking", progress=-1, force=True)
                 await asyncio.to_thread(_unzip, dest, folder)
             job.update(stage="Checking", progress=-1, force=True)
@@ -374,9 +383,7 @@ class RommProvider(Provider):
             raise
         except _Interrupted:
             # What arrived stays for the next try; the rest of the folder goes.
-            for item in folder.iterdir():
-                if not item.name.endswith((".part", ".part.tag")):
-                    shutil.rmtree(item, ignore_errors=True) if item.is_dir() else item.unlink(missing_ok=True)
+            _clear_except(folder, keep)
             raise
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -385,6 +392,74 @@ class RommProvider(Provider):
         # Populate install_path immediately so saves & launch work before async catalogue refresh finishes.
         if game.get("id"):
             self.ctx.db.update_game(game["id"], install_path=str(folder))
+
+    def _file_plan(self, game: dict) -> dict | None:
+        """A multi-file game's files, to fetch one at a time: [(file id, path
+        in the game folder, size, sha1)] and the playlist name RomM's zip
+        would carry. None when it should come as the zip: no files listed, very many
+        (a request each), paths outside the game's own folder, or a server
+        that answers a file's request with the whole zip (older RomM)."""
+        extra = game["extra"]
+        try:
+            rom = self._get_json(f"/api/roms/{extra['rom_id']}")
+        except ProviderError:
+            return None
+        files = rom.get("files") or []
+        if not 1 <= len(files) <= PER_FILE_MAX:
+            return None
+        root = "/".join(p.strip("/") for p in (rom.get("fs_path") or "", rom.get("fs_name") or "") if p)
+        plan = []
+        for f in files:
+            fid, name = f.get("id"), f.get("file_name") or ""
+            sub = (f.get("file_path") or "").strip("/")
+            if not fid or not name or "/" in name or "\\" in name:
+                return None
+            if sub == root:
+                rel = name
+            elif sub.startswith(root + "/"):
+                rel = f"{sub[len(root) + 1:]}/{name}"
+            else:
+                return None
+            if any(part in ("", ".", "..") for part in rel.split("/")):
+                return None
+            plan.append((fid, rel, int(f.get("file_size_bytes") or 0), f.get("sha1_hash") or ""))
+        fid, rel = plan[0][0], plan[0][1]
+        first = Path(rel).name
+        request = self._request(f"/api/roms/{extra['rom_id']}/content/{urllib.parse.quote(first)}?file_ids={fid}")
+        request.add_header("Range", "bytes=0-0")
+        try:
+            with urllib.request.urlopen(request, timeout=30) as resp:
+                served = _served_name(resp.headers.get("Content-Disposition", ""))
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
+            log.info("%s: no file-at-a-time download (%s); as one zip", game["title"], err)
+            return None
+        if served and served != first:
+            log.info("%s: RomM sends %s for one file; as one zip", game["title"], served)
+            return None
+        return {"files": plan, "m3u": f"{rom.get('fs_name') or game['title']}.m3u"}
+
+    def _download_files(self, rom_id, plan: dict, folder: Path, job) -> Path:
+        """Each file of the plan into the game folder, skipping those already
+        whole; then RomM's playlist (its zip carries one) when the files hold
+        none. Progress is over the whole game. Returns the folder."""
+        files = plan["files"]
+        total = sum(size for _, _, size, _ in files)
+        base = 0
+        for fid, rel, size, sha1 in files:
+            dest = folder / rel
+            whole = dest.is_file() and (not size or dest.stat().st_size == size)
+            if not whole:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                path = f"/api/roms/{rom_id}/content/{urllib.parse.quote(dest.name)}?file_ids={fid}"
+                got = self._download(path, dest, _GameProgress(job, base, total), sha1)
+                if got != dest:
+                    got.replace(dest)
+            base += size or dest.stat().st_size
+            job.update(downloaded=base, total=total, progress=base / total if total else -1)
+        rels = [rel for _, rel, _, _ in files]
+        if len(rels) > 1 and not any(r.lower().endswith(".m3u") for r in rels):
+            (folder / plan["m3u"]).write_text("\n".join(rels) + "\n")
+        return folder
 
     def _download(self, path: str, dest: Path, job, sha1: str = "") -> Path:
         """Download to ``dest``, renamed to the file name the server gives. Returns the file.
@@ -824,6 +899,45 @@ def _write_json(path: Path, data: Any) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data))
     tmp.replace(path)
+
+
+PER_FILE_MAX = 500   # more files than this come as one zip (a request each)
+
+
+class _GameProgress:
+    """A job seen by one file's download: its progress counted over the game."""
+
+    def __init__(self, job, base: int, total: int) -> None:
+        object.__setattr__(self, "_job", job)
+        object.__setattr__(self, "_base", base)
+        object.__setattr__(self, "_total", total)
+
+    @property
+    def total(self) -> int:
+        return 0   # the file's own length comes from the server
+
+    def update(self, *, force: bool = False, **fields) -> None:
+        if "downloaded" in fields:
+            done = self._base + fields["downloaded"]
+            fields.update(downloaded=done, total=self._total or fields.get("total", 0),
+                          progress=done / self._total if self._total else -1)
+        self._job.update(force=force, **fields)
+
+    def __getattr__(self, name):
+        return getattr(self._job, name)
+
+    def __setattr__(self, name, value) -> None:
+        setattr(self._job, name, value)
+
+
+def _clear_except(folder: Path, keep: set) -> None:
+    """Every file in the folder not in keep goes, then the folders left empty."""
+    for item in sorted(folder.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        if item.is_symlink() or item.is_file():
+            if item not in keep:
+                item.unlink(missing_ok=True)
+        elif item.is_dir() and not any(item.iterdir()):
+            item.rmdir()
 
 
 def _unzip(archive: Path, folder: Path) -> None:
