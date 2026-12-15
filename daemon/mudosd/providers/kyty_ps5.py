@@ -19,6 +19,7 @@ import shutil
 import tempfile
 import subprocess
 import stat
+import sys
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -51,6 +52,18 @@ KYTY_FAILURES = (
 )
 # Anywhere in a file name ("Grand Theft Auto VI (PPSA38500).zar").
 TITLE_ID_ANYWHERE = re.compile(r"(?<![A-Za-z0-9])(PPSA\d{5}|CUSA\d{5})(?![0-9])", re.IGNORECASE)
+
+
+def _pads_without_guide() -> str:
+    """The connected pads' SDL mappings, Guide left out (sdl_pads.py, run in
+    a process of its own); empty when SDL3 or the pads cannot say."""
+    helper = Path(__file__).resolve().parent.parent / "sdl_pads.py"
+    try:
+        done = subprocess.run([sys.executable, str(helper)], capture_output=True,
+                              text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return "\n".join(line for line in done.stdout.splitlines() if line.count(",") >= 2)
 
 
 class KytyPs5Provider(Provider):
@@ -320,6 +333,10 @@ class KytyPs5Provider(Provider):
             # in front ("Waiting for game window") while the game ran unseen.
             # Its id is the one the console shows (it is no Steam id).
             env["SteamAppId"] = str(app_id_for(game_id))
+        # Guide is the console's menu: Kyty gets the pads' mappings without
+        # it (its own menu: Share+Options). See sdl_pads.py.
+        if pads := await asyncio.to_thread(_pads_without_guide):
+            env["SDL_GAMECONTROLLERCONFIG"] = pads
         # Prefer extracted kyty_emulator / kytyps5-run.sh --keep-steam so games
         # launch directly instead of opening the mouse-only Qt kyty_launcher GUI.
         extracted = self.unpacked_dir
