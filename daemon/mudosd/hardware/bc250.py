@@ -76,6 +76,11 @@ OC_MAX_MHZ = 3800
 # so the GPU peaks a few degrees over it (GTA VI at 85: 87-88 °C). It recovers
 # 5 °C below. 80 held GTA VI's GPU at 1220 of 1850 MHz with the fans at full.
 GPU_THROTTLE_C = 83
+# Before each speed step the board cools to this (fans at Performance), or
+# for at most SETTLE_MAX_SEC: a step that starts hot from the one before
+# trips the 85 °C limit in seconds on heat that is not its own.
+SETTLE_C = 60.0
+SETTLE_MAX_SEC = 180
 
 OC_LADDER: list[dict[str, Any]] = [
     {"name": "Stock", "cpuMhz": 0, "scale": 0, "gpuMaxMhz": 1500, "maxTemp": 80},
@@ -565,11 +570,21 @@ class Bc250Hardware:
             running=True, kind="auto-oc", stage="Starting automated CPU/GPU OC validation…",
             progress=0.05, passed=None, summary="",
         )
+        # Stock is what a failed step falls back to, not a candidate: the
+        # steps are the faster settings only.
+        ladder = [p for p in OC_LADDER if p["cpuMhz"]]
+        fans = self.current_fan_preset()
         try:
-            for idx, prof in enumerate(OC_LADDER):
-                base = idx / max(1, len(OC_LADDER))
+            if fans != "performance":
+                try:
+                    await self._run_helper("bc250-fan-apply:performance")
+                except RpcError as err:
+                    log.warning("could not turn the fans up for the speed test: %s", err)
+            for idx, prof in enumerate(ladder):
+                base = idx / max(1, len(ladder))
+                await self._settle(prof, base)
                 self._set_test(
-                    stage=f"Validating {prof['name']} ({_cpu_label(prof)} / {prof['gpuMaxMhz']} MHz GPU)…",
+                    stage=f"Testing {prof['name']} ({_cpu_label(prof)} / {prof['gpuMaxMhz']} MHz GPU)…",
                     progress=base + 0.08,
                 )
                 self._arm_trial("auto-oc", best)
@@ -578,10 +593,14 @@ class Bc250Hardware:
                 if not ok:
                     await self._apply_oc(best)
                     self._clear_trial()
+                    kept = f"{_cpu_label(best)} / {best['gpuMaxMhz']} MHz GPU"
                     self._set_test(
-                        running=False, stage=f"Stabilized at {best['name']}",
-                        progress=1.0, passed=True,
-                        summary=f"{prof['name']} tripped ({reason}); reverted to stable {_cpu_label(best)} / {best['gpuMaxMhz']} MHz GPU.",
+                        running=False, progress=1.0, passed=idx > 0,
+                        stage=(f"Speed test stopped at {prof['name']}" if idx == 0
+                               else f"Passed: {best['name']} verified"),
+                        summary=(f"{prof['name']} failed: {reason}. "
+                                 + ("Your speeds are unchanged" if idx == 0 else f"Kept {best['name']}")
+                                 + f" ({kept})."),
                     )
                     self._push()
                     return
@@ -609,6 +628,23 @@ class Bc250Hardware:
             self._push()
         finally:
             self._clear_trial()
+            if fans != "performance":
+                try:
+                    await self._run_helper(f"bc250-fan-apply:{fans}")
+                except RpcError as err:
+                    log.warning("could not put the fans back to %s: %s", fans, err)
+
+    async def _settle(self, prof: dict[str, Any], progress: float) -> None:
+        """Wait for the processor to cool to SETTLE_C (at most SETTLE_MAX_SEC)."""
+        deadline = time.monotonic() + SETTLE_MAX_SEC
+        while time.monotonic() < deadline:
+            t = read_sensors().get("cpuTempC")
+            if t is None or t <= SETTLE_C:
+                return
+            self._set_test(stage=f"Letting the console cool before {prof['name']} ({t:.0f} °C)…",
+                           progress=progress + 0.02)
+            await asyncio.sleep(2.0)
+        log.info("bc250 speed test: still above %s °C after %s s; testing anyway", SETTLE_C, SETTLE_MAX_SEC)
 
     async def _apply_oc(self, prof: dict[str, Any]) -> None:
         tools = self.tools()
