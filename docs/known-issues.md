@@ -239,15 +239,20 @@ kGuide and the axis handler):
   whichever answers. (The remaining slowness in UAT was the RomM server's own
   Wi-Fi, busy with another download: not Mudos.)
 
-- **To do: Quick Settings follows the theme only in colour.** *Open: F4 (Liquid and Blades only now).* Each theme has
-  its own in-game Guide (`layouts/<theme>/<Theme>Guide.qml`: Liquid's glass
-  slab, XMB's bar, Teletext's page…), but Quick Settings is one shared
-  `QuickSettingsOverlay.qml` (a two-across tile grid) that only picks up
-  `Theme` colours. Wanted: it looks like it belongs to each theme (shape,
-  type, motion, backdrop: Liquid glass and lens, Teletext blocks, XMB's
-  rows). Approach: keep the settings logic in one place (a non-visual model
-  of the tiles and their actions) and give each layout its own view of it,
-  as the Guides already do; themes without one fall back to the grid.
+- **Quick Settings follows the theme only in colour.** *Changed 2026-12-15
+  (F4/F16, 4d0d11b).* Liquid uses its glass, Blades uses the Guide's
+  brushed metal. The panels share their controller navigation. The same
+  materials now back dialogs, notifications, launch and the keyboard. The
+  shell booted on the BC-250 and the Blades settings panel took input in a
+  game. The TV check in both themes is still due in round 2.
+
+- **The About page needs Steam trailers and the facts line can end in a
+  dot.** *Changed 2026-12-15 (F22, 085659c, 3fb75b8).* Steam now gives
+  Portal HLS video. Mudos prepares a short local clip when selected, to
+  loop without another request. The console fetched Portal's clip and Qt
+  looped a Portal 2 clip in a separate test window. On the installed shell,
+  the bumpers moved between Get To Work screenshots and its full-screen
+  trailer. Still check the other games and long labels from the sofa.
 
 - **To do: Downloads in Quick Settings.** *Done: F5 (8d29cbd).* Downloads is only reachable from
   its own page today; a Quick Settings tile (Guide) showing the running

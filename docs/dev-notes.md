@@ -162,8 +162,7 @@ as `mudos`. Method names are the camelCase of `rpc_snake_case` methods
 
 ## Test harnesses
 
-The stress and fuzz harnesses from the overnight runs are not in the repo:
-`~/mudos-overnight/` on the dev machine holds `bc250_stress.py`,
-`deck_stress.py`, `ui_fuzzer.py`, `xodus_stress.py` and their logs, and
-`BOARD.md` (the overnight board). O7 ports the BC-250 harness's guards to
-the Deck one.
+The Deck stress harness is in `tools/deck_stress.py` (O7, 2026-12-15).
+It checks the foreground app, captures a frame with kmsgrab and checks the
+system journal for session crashes. The other overnight harnesses and
+logs stay in `~/mudos-overnight/` on the dev machine.

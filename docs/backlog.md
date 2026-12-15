@@ -15,30 +15,11 @@ UAT round 1 ran on the BC-250 on 2026-12-14 and 15. Its findings are fixed on
 **round 3** is expected before a release candidate. Every item below that is
 not tagged post-v1 is meant to be done before round 2, or checked in it.
 
-**Development still to do before round 2** (no input needed; in this order):
-
-1. **F4 + F16: theming of every surface, Liquid and Blades only** (the other
-   four themes are archived, see the fixed table). Dialogs and sheets, Quick
-   Settings, Friends and Achievements panels, toasts and notices, Downloads,
-   the no-controller and launch screens, keyboards; the Blades guide clean-up
-   notes in F4. Then a check (test or lint) that flags a surface not built
-   from the theme's own components.
-2. **F20:** images on toasts (achievement badge, game art, avatar), after F4.
-3. **F22 (rest):** trailers (add `qt6-multimedia` to the images, a muted
-   looping Video in GameAboutPage), the ~45 texts that still elide, the "·"
-   separator ending a line.
-4. **F13 (rest):** buttons by name for the standalone emulators (Dolphin,
-   Eden, PPSSPP, PCSX2, RPCS3 where it applies), and Nintendo-labelled pads
-   through SDL. F13b only if the user puts it in v1 (see decisions).
-5. **F18:** emulator settings per game in the guide, demanding systems first
-   (PS3, Switch, Wii U, PS2).
-6. **F12:** Home Saves to cloud services through rclone (Google Drive,
-   Dropbox, OneDrive, WebDAV), signed in on the phone by QR.
-7. **O7:** port the BC-250 harness's guards into `deck_stress.py` (both
-   harnesses are outside the repo, in `~/mudos-overnight/` on the dev
-   machine).
-8. Build **pc, handheld and bc250 images** from `dev` as pre-releases for
-   round 2, once the user says go.
+**Development handed to round 2 (2026-12-15):** F4/F16, F20, F22, F13,
+F18, F12 and O7 have changes on `dev`. See the fixed table for what ran
+on the BC-250 and the [round 2 checklist additions](uat-round-2-additions.md)
+for the new checks. Scope still to decide is below. Build pc, handheld and
+bc250 images from `dev` once the user says go.
 
 **Decisions waiting on the user:**
 
@@ -87,15 +68,15 @@ redesign with better cooling.
 | # | Item | Area | Details |
 |---|---|---|---|
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels. **Built 2026-12-15** (Bc250TestScreen: stage, progress, temperatures, B stops; guided tuning's steps and results); not yet seen on screen | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
-| F4 | **Rule: every surface Mudos draws follows the active theme's materials and conventions, in every theme.** Not only coloured by the theme: the same surface textures, backings and shapes as that theme's own guide menu (Blades' blade backing, Liquid's glass). Covers the guide's panels (Quick Settings, Friends, Achievements: in Blades the Achievements panel has no blade backing, UAT 2026-12-15), dialogs and sheets, notifications and toasts (F16), the no-controller and launch screens, Downloads, settings sub-pages, keyboards. To do: an audit of every Mudos-owned surface in Liquid and Blades (the other themes are archived for v1), fixes, and a check that keeps it so (a test or lint that flags a surface not built from the theme's material components) **Blades guide (UAT 2026-12-15):** feels messy. The LB/RB hints should say what they do (switch between the guide and the Power blade), not stand bare; the glass backing of the foot band overlaps the whole menu instead of sitting under the hints. Clean up with the rest of this item. | Themes | User rule, 2026-12-15; [Smaller findings…] |
-| F12 | Home Saves to common cloud services (Google Drive, Dropbox, OneDrive, any WebDAV) as well as an SSH server: sign in on the phone by QR, like Discord. rclone could carry it (it handles all of these); it would sit beside the SSH target in `homesaves.py`, with the same per-game folders, snapshots and before/after-play sync | Saves | User request, UAT 2026-12-14 |
-| F13 | Controller face buttons. **Started:** System › Controllers › *Buttons: Match the names* (default) / *Match the positions* (`gamepad.buttons` / `gamepad.setButtons`). By name, RetroArch gets a layer (buttons-by-name.cfg) for NES, SNES, Game Boy/Color/Advance and DS: the pad's A is the game's A; by position, the old mapping. Seen on the console: Super Mario World starts with the layer. **Still open:** standalone emulators (Dolphin, Eden, Citra-likes), Nintendo pads through SDL's label handling, Proton/Steam Input, per-game override (F13b), checking on screen with an Xbox pad and a Nintendo-labelled pad | Controllers | User request, UAT 2026-12-14 |
+| F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
+| F12 | Built behind [per-service configuration](home-saves-cloud.md). Google Drive, OneDrive, Dropbox and Nextcloud use phone approval. Plain WebDAV takes an HTTPS server and app password. Choose which services to enable for v1. | Saves | User request, UAT 2026-12-14 |
+| F13 | Match the names or positions in System › Controllers. RetroArch's Nintendo systems and Eden read SDL button labels per pad. GameCube and Wii run the Dolphin core and PSP runs the PPSSPP core. PlayStation keeps its symbol layout. Mixed real pads and Switch still need a round 2 check. | Controllers | User request, UAT 2026-12-14 |
 | F13b | Per-game controller layouts for games with little or no pad support (Steam Input's job, which Mudos's Aurelia launches don't get): the pad mapped to keyboard and mouse for that game only, right stick as mouse with gyro-free aim tuning, menus usable. Start from Valve's official templates and community layouts where licensed; ship layouts for the common native Source / older games (Portal, Half-Life 2, Amnesia…); chosen automatically by game, editable from the guide; same name/position face-button rule as F13. UAT: Portal native runs well, but only its basic joystick option exists | Controllers | User request, UAT 2026-12-14 |
-| F20 | Toasts can carry an image: the achievement's badge on an unlock (RetroAchievements and Steam give one), a game's art for downloads and installs, a friend's avatar. Optional per toast, drawn per theme. **After F4** (all surfaces themed), with F16 | Shell / Themes | User request, UAT 2026-12-15 |
-| F22 | **Game details page: the rest.** Done (see fixed): whole text on the game page, the store page and the home previews; About this game with screenshots. Left: (1) short trailers: Steam's movies, muted and looping, need QtMultimedia (qt6-multimedia is not on the image; add it, then a Video in GameAboutPage); (2) about 45 other texts across the shell still elide (list rows, cards, chips): go through them, wrapping or setting smaller where a reader loses words; (3) the facts line can end a line on its "·" separator | Shell, metadata | User, UAT 2026-12-15 |
+| F20 | Toasts take an optional achievement badge, game art or friend's avatar. Both themes need a round 2 check with real notifications. | Shell / Themes | User request, UAT 2026-12-15 |
+| F22 | About this game plays muted Steam trailers when available. Long labels fit before eliding, with wrapping where the surface has room. Facts keep the middle dot with the next word. Check the game page and longest labels on the TV. | Shell, metadata | User, UAT 2026-12-15 |
 | F23 | **Reset and Factory restore: run for real.** Built (see fixed), walked to the last confirmation on the console and cancelled; neither has run on hardware. Also decide: Factory restore today erases everything of the player's and starts at setup on the installed system; a console has no installer on its disk (no snapper baseline either), so going back to the installer itself would need the installer kept on the disk or a USB stick | System / Recovery | User request, UAT 2026-12-15 |
-| F16 | Notifications drawn by each theme: in-game toasts, home toasts, the full notices and achievement unlocks styled like that theme's guide menu and panels (see F4), not one shared style | Themes | User request, UAT 2026-12-14 |
-| F18 | **Emulator settings in the guide, saved per game.** A *Game settings* panel in the guide (themed, F4) with each emulator's key settings: internal resolution, renderer, frame skip / speed hacks, shader cache, CPU timing, aspect ratio, controller type, memory cards, and the like, chosen per emulator (Flycast, PCSX2, Dolphin, RPCS3, Cemu, Ryujinx/Eden, PPSSPP, Kyty, RetroArch cores; Proton options for Windows games). Changes apply live where the emulator allows (RetroArch core options do; others restart the game, said so first), and save as a **profile for that game**, falling back to a per-system default, then Mudos's. Reset to defaults; profiles kept with the game's saves (Home Saves) so they follow the player. Built on the per-core options file Mudos now writes (`CORE_OPTIONS` in `emulation.py`, f92ab01), extended to standalone emulators' config files. Most needed for the demanding systems (PS3, Switch, Wii U, PS2) | Emulation / Guide | User request, UAT 2026-12-14 |
+| F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
+| F18 | Guide › Game settings has per-game choices, system defaults and reset for PS3, Switch, PS2, PSP, GameCube, Wii and Dreamcast. Choices apply on restart and follow Home Saves. Wii U has no recipe in this checkout. More emulators and options depend on v1 scope. | Emulation / Guide | User request, UAT 2026-12-14 |
 
 ## Polish and performance
 
@@ -112,7 +93,7 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 |---|---|---|---|
 | O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
 | O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
-| O7 | `deck_stress.py`: port the BC-250 harness's guards (fail a game with no captured frame; fail on gamescope / shell core dumps); kmsgrab instead of PipeWire capture during games Both harnesses live outside the repo, on the dev machine: `~/mudos-overnight/deck_stress.py` and `bc250_stress.py` | Test tooling | BOARD, Claude 04:10 |
+| O7 | Deck harness now requires the game in front and a scanout frame. It flags compositor and shell core dumps from the journal. It already used kmsgrab. Local guards tested, Deck run pending. | Test tooling | BOARD, Claude 04:10 |
 | F8 | Mudos Desktop USB Creator: a Cancel button for the ISO download and the write | Feature (post-v1.0) | features_backlog.md |
 | F9 | Built-in Mod Manager and per-game Mod Store (Thunderstore, Nexus, GameBanana / mod.io, Workshop) | Feature (post-v1.0) | features_backlog.md "F6" |
 | F10 | Managed external launchers (Battle.net, EA App, Ubisoft Connect) in their own prefixes, games found and listed | Feature (post-v1.0) | features_backlog.md "F7" |
@@ -135,6 +116,13 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F4/F16 (2026-12-15) Liquid glass and Blades metal for panels, dialogs and notices. Blades Guide hints and scrolling separated. The shell built and booted on the BC-250. Saw Quick Settings in both themes in screenshots. The other surfaces still need the TV check. | 4d0d11b, 3fb75b8 |
+| F20 (2026-12-15) Optional toast badges, game art and avatars. Deployed to the BC-250. Real notifications still to check. | 432324c |
+| F22 (2026-12-15) Short muted Steam clips in About. Portal metadata and clip retrieval worked through the console daemon. A Portal 2 clip played and looped in Qt on the BC-250 test display. Get To Work played full-screen from About on the installed shell. Long labels still to check on the TV. | 085659c, 3fb75b8 |
+| F13 (2026-12-15) SDL labels for Nintendo games, including GameCube, Wii and Eden. The BC-250 read Xbox labels. Nintendo and mixed pads tested with simulated SDL bindings, real pads still to check. | 3ce7fe3 |
+| F18 (2026-12-15) Game settings and Home Saves profiles. Crazy Taxi changed to 1280×960 and reset to 640×480 with the Blades guide and two launches. Two local rclone clients tested profile transfer, reset and conflict. | e56caa6, 2f2533d |
+| F12 (2026-12-15) Optional cloud sign-in and isolated backups. Simulated approvals tested. The BC-250 kept its active SSH destination with no cloud apps configured. | 5f225e0 |
+| O7 (2026-12-15) Deck foreground, frame and journal guards. Verified locally with simulated failures. No Deck run yet. | 5d3fbef |
 | B9 (changed, to check): Quit asks a Game Pass game to close (taskkill, 2 s), then ends its processes but leaves xodus-cli up to 90 s ("Saving to the cloud"). See B9 above for what is known about where the upload happens | 7ed5e18 |
 | F13 (first part): Buttons: Match the names (default) / Match the positions, in System › Controllers; RetroArch's Nintendo systems get the by-name layer | 889b33a |
 | B14 (part): ports can take their setup from a local recipe (`recipes/port-setup/*.json`) with JSON progress; Mario Kart Wii's recipe | 7a9b45a |
