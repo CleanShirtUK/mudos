@@ -3,6 +3,7 @@
     "author": "Mudos",
     "description": "A desktop for the sofa: brushed metal and pinstripe windows, gel buttons, a dock that swells.",
     "schema": 1,
+    "archived": true,
     "flavours": [
         {
             "id": "blue",

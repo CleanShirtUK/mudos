@@ -21,11 +21,9 @@ from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
 
 THEMES = [
     ("Liquid (Default)", "liquid"),
-    ("Aqua", "aqua-glass"),
     ("Blades", "blades"),
-    ("Crossbar (XMB)", "crossbar"),
-    ("Metalheart", "metalheart"),
-    ("Teletext", "teletext"),
+    # Archived for now: Aqua (aqua-glass), Crossbar (crossbar), Metalheart
+    # (metalheart), Teletext (teletext).
 ]
 
 

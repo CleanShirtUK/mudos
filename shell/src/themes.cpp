@@ -52,6 +52,11 @@ void Themes::rescan()
             if (!f.open(QIODevice::ReadOnly))
                 continue;
             const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+            // Archived for now (2026-12-15: v1 is tested with Liquid and
+            // Blades): kept, and aqua-glass still underlies every theme's
+            // tokens, but not offered; a console set to one gets the default.
+            if (builtin && o.value("archived").toBool())
+                continue;
             m_dirs.insert(id, dir);
             // Enough of the look to draw a preview card on Appearance: its
             // background, its colours, and which of them it starts with.
