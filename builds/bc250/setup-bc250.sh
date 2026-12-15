@@ -12,13 +12,19 @@ HERE_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f /etc/pacman.conf ]] && ! grep -q '^\[mudos-bc250\]' /etc/pacman.conf; then
     log "adding the [mudos-bc250] package repository"
     printf '\n' >> /etc/pacman.conf
-    sed -n '/^\[mudos-bc250\]/,$p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
+    sed -n '/^\[mudos-bc250\]/,/^$/p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
+fi
+if [[ -f /etc/pacman.conf ]] && ! grep -q '^\[bc250-emulators\]' /etc/pacman.conf; then
+    log "adding the [bc250-emulators] package repository"
+    printf '\n' >> /etc/pacman.conf
+    sed -n '/^\[bc250-emulators\]/,$p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
 fi
 missing=()
 # bc250-fixes: ksoftirqd above Kyty's real-time game threads, MGLRU min_ttl_ms 0 (the
 # CachyOS default had the OOM killer end PS5 games with memory free), no compaction of
 # locked pages. scx-scheds / scx-tools: scx_lavd for a PS5 game's session (mudos-helper bc250-ps5).
-for pkg in umr cyan-skillfish-governor-smu bc250-fixes scx-scheds scx-tools; do pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
+# kytyps5-native-git: kyty-lodhw (see pacman.extra.conf).
+for pkg in umr cyan-skillfish-governor-smu bc250-fixes scx-scheds scx-tools kytyps5-native-git; do pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
 if ((${#missing[@]})); then
     log "installing ${missing[*]} (with a full system upgrade)"
     pacman -Syu --needed --noconfirm "${missing[@]}" || log "could not install ${missing[*]}: tuning stays at stock until the next update"
@@ -27,7 +33,7 @@ fi
 # 0a. KytyPS5-Native's kyty-lodhw (the controller's touch pad while a game runs) needs
 #     the console user in "render"; bc250-ksoftirqd-rt is bc250-fixes' service.
 id mudos >/dev/null 2>&1 && usermod -aG render mudos
-systemctl enable bc250-ksoftirqd-rt.service 2>/dev/null || true
+systemctl enable bc250-ksoftirqd-rt.service kyty-lodhw.service 2>/dev/null || true
 
 # 0b. The fan/sensor chip (NCT6686D) has no ACPI or PCI id, so nothing loads
 #     its driver: without nct6687 (linux-cachyos-bc250) there is no "nct6686"
@@ -67,6 +73,13 @@ if [[ -f /etc/default/limine ]]; then
     if ! grep -q 'amdgpu\.bc250_cc_write_mode' /etc/default/limine; then
         log "adding BC-250 per-kernel amdgpu parameters to /etc/default/limine"
         printf '\nKERNEL_CMDLINE[linux-cachyos-bc250]+=" amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"\n' >> /etc/default/limine
+        limine_changed=1
+    fi
+    # KytyPS5-Native's (MastaG) amdgpu options for its KFD queues: compute scheduling,
+    # page-table updates, end-of-frame events. Vulkan games measured the same with them.
+    if ! grep -q 'amdgpu\.bc250_gfx_eop_events' /etc/default/limine; then
+        log "adding KytyPS5-Native's amdgpu parameters to /etc/default/limine"
+        printf '\nKERNEL_CMDLINE[linux-cachyos-bc250]+="%s"\n' " amdgpu.sched_policy=2 amdgpu.vm_update_mode=0 amdgpu.cwsr_enable=0 amdgpu.bc250_gfx_eop_events=2" >> /etc/default/limine
         limine_changed=1
     fi
     if (( limine_changed == 1 )) && command -v limine-update >/dev/null 2>&1; then

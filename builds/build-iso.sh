@@ -118,7 +118,7 @@ case "$PROFILE" in
     bc250)
         KERNEL_NAME="vmlinuz-linux-cachyos-bc250"
         INITRD_NAME="initramfs-linux-cachyos-bc250.img"
-        EXTRA_CMDLINE="ttm.pages_limit=3670016 amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"
+        EXTRA_CMDLINE="ttm.pages_limit=3670016 amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3 amdgpu.sched_policy=2 amdgpu.vm_update_mode=0 amdgpu.cwsr_enable=0 amdgpu.bc250_gfx_eop_events=2"
         ;;
     handheld)
         KERNEL_NAME="vmlinuz-linux-cachyos-deckify"

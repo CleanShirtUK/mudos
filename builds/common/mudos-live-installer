@@ -274,6 +274,9 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
             " systemd.zram=0 zswap.enabled=1 zswap.max_pool_percent=25 zswap.compressor=lz4"
             " loglevel=0 ttm.pages_limit=3670016"
             " amdgpu.bc250_cc_write_mode=3 amdgpu.bc250_tlb_flush_type=0 amdgpu.bc250_flush_by_runlist=3"
+            # KytyPS5-Native's (MastaG): compute scheduling, page tables and end-of-frame
+            # events for its KFD queues; Vulkan games measured the same with them (2026-12-14)
+            " amdgpu.sched_policy=2 amdgpu.vm_update_mode=0 amdgpu.cwsr_enable=0 amdgpu.bc250_gfx_eop_events=2"
         )
     limine_default.write_text(
         f'ESP_PATH="/boot"\n'
