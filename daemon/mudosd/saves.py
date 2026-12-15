@@ -311,6 +311,52 @@ class CloudSaves:
         else:
             await self._run(game, "up")
 
+    async def after_uninstall(self, game: dict) -> str:
+        """A Windows game's Wine prefix (its saves are in it) and Home Saves'
+        local copy go with the game once its saves are safe elsewhere: the
+        last sync succeeded and nothing is still owed. The first start after
+        a reinstall then brings them back from the server or the store's
+        cloud. Otherwise both stay, as before Home Saves. Returns what was
+        done, for the log."""
+        if game["provider"] not in ("epic", "gog") or (
+                game["provider"] == "gog" and game["extra"].get("platform", "windows") != "windows"):
+            return ""
+        key = str(game["extra"]["gogId"]) if game["provider"] == "gog" else game["extra"]["appName"]
+        prefix = windows.prefix_path(self.ctx.paths.games, game["provider"], key)
+        if not prefix.exists():
+            return ""
+        state, service = self._state(game["id"]), self.service(game)
+        if service not in ("home", "epic", "gog") or state.get("state") != "synced" or state.get("homePending"):
+            log.info("%s: Wine prefix kept, its saves are not known to be safe elsewhere (%s, %s)",
+                     game["id"], service or "no cloud", state.get("state", "never synced"))
+            return "kept"
+        await asyncio.to_thread(shutil.rmtree, prefix, True)
+        if service == "home" and (name := state.get("homeName")):
+            if local := await asyncio.to_thread(self._home_backup, name):
+                await asyncio.to_thread(shutil.rmtree, local, True)
+        log.info("%s: Wine prefix and local save copy removed; its saves are on %s",
+                 game["id"], SERVICE_NAMES.get(service, service))
+        return "removed"
+
+    def _home_backup(self, name: str) -> Path | None:
+        """Ludusavi's local backup folder of a game: its mapping.yaml names it
+        (the folder's own name has characters a file name can't hold replaced)."""
+        root = self.home.local
+        if not root.is_dir():
+            return None
+        for folder in root.iterdir():
+            try:
+                text = (folder / "mapping.yaml").read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                if line.startswith("name:"):
+                    value = line[5:].strip().strip("'\"")
+                    if value == name:
+                        return folder
+                    break
+        return None
+
     async def wait_pending(self, game_id: str, timeout: float = 30.0) -> None:
         """Wait for any in-flight save sync on ``game_id`` before uninstall removes its files."""
         lock = self._locks.get(game_id)
@@ -531,6 +577,11 @@ class CloudSaves:
         else:
             here = live.get("change") in ("New", "Different")
             there = bool(check(await home.api("cloud", "upload", "--preview", name)).get("cloud")) and not pending
+            if there and direction == "down" and not await asyncio.to_thread(self._home_backup, name):
+                # No local copy to compare with (a reinstall, a new console):
+                # everything here looks new, but the server's copy is the
+                # game's saves. They come down; what is here is kept aside.
+                here = False
             if here and there:
                 raise SyncConflict("Saves changed both on this console and on your home server.")
             action = "pull" if there else "push" if here or pending else ""

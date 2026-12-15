@@ -15,6 +15,7 @@ import shutil
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil
@@ -175,9 +176,16 @@ class EpicProvider(Provider):
                                "--platform", "Windows", "--skip-sdl"], on_line, env=self._env())
 
     async def uninstall(self, game: dict) -> None:
-        # The Wine prefix stays: most Windows games keep their saves in it,
-        # and a reinstall uses it again.
+        # The Wine prefix (saves are in it) is the saves' to clear: see
+        # CloudSaves.after_uninstall.
         await self._run("-y", "uninstall", game["extra"]["appName"], timeout=900)
+        # Legendary removes only the files it installed; what the game wrote
+        # into its own folder (logs, crash reports) stays behind. The folder
+        # is the console's (<install root>/epic/<game>), so it goes, whole.
+        if (path := game.get("install_path")) and Path(path).is_dir():
+            folder = Path(path).resolve()
+            if folder.parent.name == self.id and folder.name not in ("", self.id):
+                shutil.rmtree(folder, ignore_errors=True)
 
     # ---- updates -------------------------------------------------------------
     async def updates(self) -> list[str]:

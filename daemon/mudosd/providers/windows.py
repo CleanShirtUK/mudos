@@ -68,9 +68,14 @@ async def ensure_proton(home: Path, games_root: Path) -> Path | None:
     return proton_dir(home)
 
 
-def prefix_for(games_root: Path, provider: str, key: str) -> Path:
+def prefix_path(games_root: Path, provider: str, key: str) -> Path:
+    """Where a game's Wine prefix is, without making it."""
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", key)
-    path = games_root / "prefixes" / f"{provider}-{safe}"
+    return games_root / "prefixes" / f"{provider}-{safe}"
+
+
+def prefix_for(games_root: Path, provider: str, key: str) -> Path:
+    path = prefix_path(games_root, provider, key)
     path.mkdir(parents=True, exist_ok=True)
     return path
 

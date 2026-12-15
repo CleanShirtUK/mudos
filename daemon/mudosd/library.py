@@ -732,6 +732,8 @@ class Library:
                 await self.ctx.saves.wait_pending(game_id)
             job.update(stage="Removing", progress=-1, force=True)
             await provider.uninstall(game)
+            if hasattr(self.ctx, "saves"):
+                await self.ctx.saves.after_uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
             self.ctx.db.update_game(game_id, installed=False)
             self.touch(game_id)

@@ -341,8 +341,8 @@ class GogProvider(Provider):
     async def uninstall(self, game: dict) -> None:
         gid = game["extra"]["gogId"]
         inst = self._installed().get(gid)
-        # The Wine prefix stays: most Windows games keep their saves in it,
-        # and a reinstall uses it again.
+        # The Wine prefix (saves are in it) is the saves' to clear: see
+        # CloudSaves.after_uninstall.
         if inst and inst["path"] and Path(inst["path"]).exists():
             await procutil.run(["rm", "-rf", "--", inst["path"]], timeout=900)
 
