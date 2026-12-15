@@ -10,7 +10,12 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 Q_LOGGING_CATEGORY(lcPad, "mudos.gamepad")
 
@@ -115,6 +120,10 @@ class SdlWorker : public QObject {
 public:
     std::atomic_bool stop{false};
     std::atomic_int rumbleMs{0};
+    // Keyboard-and-mouse mode over a game (B2): the pads are grabbed so the
+    // game no longer receives them, and read here instead (SDL's own handle
+    // goes quiet while another holds the grab).
+    std::atomic_bool grab{false};
 
 signals:
     void button(int button, bool pressed, const QString &style);
@@ -151,6 +160,8 @@ public slots:
                 handle(e);
                 lastInput = SDL_GetTicks();
             }
+            syncGrab();
+            if (readGrabbed()) lastInput = SDL_GetTicks();
             if (!announced) {
                 announced = true;
                 emit ready();
@@ -158,6 +169,7 @@ public slots:
             pollBattery();
             SDL_Delay(SDL_GetTicks() - lastInput < 3000 ? 4 : 16);
         }
+        releaseGrabs();
         for (auto *pad : pads) SDL_CloseGamepad(pad);
         SDL_Quit();
     }
@@ -169,6 +181,172 @@ private:
     QHash<quint64, TouchState> touchState;
     QHash<SDL_JoystickID, int> lastBattery;
     quint64 lastBatteryPoll = 0;
+
+    // A pad read straight from its event node while grabbed, turned into
+    // SDL gamepad buttons and axes through SDL's own mapping for it. SDL's
+    // Linux joystick numbers buttons, axes and hats in event-code order
+    // (buttons from BTN_JOYSTICK up, then the codes below it); the same
+    // numbering is rebuilt here so its bindings apply.
+    struct Grabbed {
+        int fd = -1;
+        QHash<int, int> keyIndex, absIndex, hatIndex;
+        QHash<int, input_absinfo> absInfo;
+        int hats[4] = {0, 0, 0, 0};
+        QList<SDL_GamepadBinding> bindings;
+        QHash<int, bool> down;          // output buttons held
+        QSet<int> axes;                 // output axes moved
+    };
+    QHash<SDL_JoystickID, Grabbed> grabbed;
+    QSet<SDL_JoystickID> grabTried;
+
+    static bool testBit(const unsigned long *bits, int n) {
+        return bits[n / (8 * sizeof(long))] & (1UL << (n % (8 * sizeof(long))));
+    }
+
+    void syncGrab() {
+        if (!grab) {
+            if (!grabbed.isEmpty() || !grabTried.isEmpty()) releaseGrabs();
+            return;
+        }
+        for (auto [id, pad] : pads.asKeyValueRange()) {
+            if (grabTried.contains(id)) continue;
+            grabTried.insert(id);
+            const char *path = SDL_GetGamepadPath(pad);
+            if (!path || qstrncmp(path, "/dev/input/event", 16) != 0) {
+                qCInfo(lcPad) << "not grabbed (no event node):" << SDL_GetGamepadName(pad);
+                continue;
+            }
+            const int fd = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            if (fd < 0) continue;
+            if (ioctl(fd, EVIOCGRAB, 1) != 0) {
+                qCWarning(lcPad) << "could not grab" << path << strerror(errno);
+                ::close(fd);
+                continue;
+            }
+            Grabbed g;
+            g.fd = fd;
+            unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = {};
+            unsigned long abs[ABS_MAX / (8 * sizeof(long)) + 1] = {};
+            ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+            ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs);
+            int n = 0;
+            for (int i = BTN_JOYSTICK; i < KEY_MAX; ++i) if (testBit(keys, i)) g.keyIndex[i] = n++;
+            for (int i = 0; i < BTN_JOYSTICK; ++i) if (testBit(keys, i)) g.keyIndex[i] = n++;
+            n = 0;
+            for (int i = 0; i < ABS_MAX; ++i) {
+                if (i == ABS_HAT0X) { i = ABS_HAT3Y; continue; }
+                if (!testBit(abs, i)) continue;
+                input_absinfo info{};
+                if (ioctl(fd, EVIOCGABS(i), &info) == 0 && info.maximum != info.minimum) {
+                    g.absInfo[i] = info;
+                    g.absIndex[i] = n++;
+                }
+            }
+            n = 0;
+            for (int i = ABS_HAT0X; i <= ABS_HAT3Y; i += 2)
+                if (testBit(abs, i) || testBit(abs, i + 1)) g.hatIndex[(i - ABS_HAT0X) / 2] = n++;
+            int count = 0;
+            if (SDL_GamepadBinding **b = SDL_GetGamepadBindings(pad, &count)) {
+                for (int i = 0; i < count; ++i) g.bindings.append(*b[i]);
+                SDL_free(b);
+            }
+            grabbed.insert(id, g);
+            qCInfo(lcPad) << "grabbed for keyboard-and-mouse mode:" << SDL_GetGamepadName(pad) << path;
+        }
+    }
+
+    void releaseGrabs() {
+        for (auto [id, g] : grabbed.asKeyValueRange()) {
+            for (auto [b, isDown] : g.down.asKeyValueRange())
+                if (isDown) emit button(b, false, style(id));
+            for (int a : g.axes) axis(id, a, 0);
+            ::close(g.fd);   // ends the grab: the game has the pad again
+        }
+        if (!grabbed.isEmpty()) qCInfo(lcPad) << "pads released to the game";
+        grabbed.clear();
+        grabTried.clear();
+    }
+
+    void out(SDL_JoystickID id, Grabbed &g, const SDL_GamepadBinding &b, bool pressed, int value) {
+        if (b.output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+            const int btn = b.output.button;
+            if (g.down.value(btn) == pressed) return;
+            g.down[btn] = pressed;
+            emit button(btn, pressed, style(id));
+        } else if (b.output_type == SDL_GAMEPAD_BINDTYPE_AXIS) {
+            g.axes.insert(b.output.axis.axis);
+            axis(id, b.output.axis.axis, value);
+        }
+    }
+
+    bool readGrabbed() {
+        bool any = false;
+        QList<SDL_JoystickID> gone;
+        for (auto [id, g] : grabbed.asKeyValueRange()) {
+            input_event ev[64];
+            for (;;) {
+                const ssize_t r = ::read(g.fd, ev, sizeof ev);
+                if (r < 0) {
+                    if (errno == ENODEV) gone.append(id);
+                    break;
+                }
+                if (r == 0) break;
+                for (size_t i = 0; i < size_t(r) / sizeof(input_event); ++i) {
+                    any = true;
+                    handleRaw(id, g, ev[i]);
+                }
+            }
+        }
+        for (auto id : gone) ::close(grabbed.take(id).fd);
+        return any;
+    }
+
+    void handleRaw(SDL_JoystickID id, Grabbed &g, const input_event &ev) {
+        if (ev.type == EV_KEY && ev.value != 2) {
+            const int idx = g.keyIndex.value(ev.code, -1);
+            if (idx < 0) return;
+            for (const auto &b : g.bindings) {
+                if (b.input_type != SDL_GAMEPAD_BINDTYPE_BUTTON || b.input.button != idx) continue;
+                const bool on = ev.value != 0;
+                out(id, g, b, on, on ? b.output.axis.axis_max : b.output.axis.axis_min);
+            }
+        } else if (ev.type == EV_ABS && ev.code >= ABS_HAT0X && ev.code <= ABS_HAT3Y) {
+            const int base = (ev.code - ABS_HAT0X) / 2;
+            if (!g.hatIndex.contains(base)) return;
+            const bool isX = (ev.code - ABS_HAT0X) % 2 == 0;
+            int &h = g.hats[base];
+            if (isX) h = (h & ~(SDL_HAT_LEFT | SDL_HAT_RIGHT)) | (ev.value < 0 ? SDL_HAT_LEFT : ev.value > 0 ? SDL_HAT_RIGHT : 0);
+            else h = (h & ~(SDL_HAT_UP | SDL_HAT_DOWN)) | (ev.value < 0 ? SDL_HAT_UP : ev.value > 0 ? SDL_HAT_DOWN : 0);
+            const int hat = g.hatIndex.value(base);
+            for (const auto &b : g.bindings) {
+                if (b.input_type != SDL_GAMEPAD_BINDTYPE_HAT || b.input.hat.hat != hat) continue;
+                const bool on = (h & b.input.hat.hat_mask) != 0;
+                out(id, g, b, on, on ? b.output.axis.axis_max : b.output.axis.axis_min);
+            }
+        } else if (ev.type == EV_ABS) {
+            const int idx = g.absIndex.value(ev.code, -1);
+            if (idx < 0) return;
+            const auto &info = g.absInfo[ev.code];
+            // To SDL's joystick range, -32768..32767.
+            const double t = double(ev.value - info.minimum) / double(info.maximum - info.minimum);
+            const int v = std::clamp(int(std::lround(t * 65535.0 - 32768.0)), -32768, 32767);
+            for (const auto &b : g.bindings) {
+                if (b.input_type != SDL_GAMEPAD_BINDTYPE_AXIS || b.input.axis.axis != idx) continue;
+                const int inMin = b.input.axis.axis_min, inMax = b.input.axis.axis_max;
+                const bool valid = inMin < inMax ? (v >= inMin && v <= inMax) : (v >= inMax && v <= inMin);
+                if (b.output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+                    const int mid = inMin + (inMax - inMin) / 2;
+                    out(id, g, b, valid && (inMin < inMax ? v >= mid : v <= mid), 0);
+                } else {
+                    // A half axis outside its range is the other half's to set.
+                    if (!valid || inMax == inMin) continue;
+                    const int oMin = b.output.axis.axis_min, oMax = b.output.axis.axis_max;
+                    const int value = int(oMin + double(v - inMin) * (oMax - oMin) / double(inMax - inMin));
+                    out(id, g, b, false, std::clamp(value, -32768, 32767));
+                }
+            }
+        }
+    }
 
     void handle(const SDL_Event &e) {
         switch (e.type) {
@@ -472,6 +650,9 @@ void Gamepad::pointerClick() {
 }
 
 void Gamepad::updatePointerTimer() {
+    // Over a game in keyboard-and-mouse mode the game must not also read the
+    // pad (B2): the worker grabs it for as long as that lasts.
+    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode && m_passthrough;
     const bool live = (m_mouseMode && m_passthrough) || itemPointer();
     if (live && !m_pointer.isActive()) {
         m_accX = m_accY = m_accScroll = 0;
