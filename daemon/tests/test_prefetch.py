@@ -1,0 +1,83 @@
+"""F17: what games share is queued once the library is built."""
+
+import asyncio
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mudosd import prefetch  # noqa: E402
+
+
+class Provider:
+    def __init__(self, signed_in=True, library=None):
+        self.signed_in = signed_in
+        self.library = library
+
+    async def available(self):
+        return True, ""
+
+    def has_credentials(self):
+        return self.signed_in
+
+
+class Jobs:
+    def __init__(self):
+        self.submitted = []
+
+    def submit(self, game_id, title, kind, work):
+        self.submitted.append((game_id, title, kind))
+
+
+def make(tmp: Path, providers):
+    ctx = SimpleNamespace(jobs=Jobs(), library=SimpleNamespace(providers=providers),
+                          paths=SimpleNamespace(home=tmp, games=tmp / "Games"))
+    return prefetch.Prefetch(ctx)
+
+
+class PrefetchTest(unittest.TestCase):
+    def run_queue(self, pf, proton=None, redists=(), umu="/usr/bin/umu-run"):
+        with mock.patch.object(prefetch.windows, "proton_dir", return_value=proton), \
+                mock.patch.object(prefetch.windows, "umu_run", return_value=umu), \
+                mock.patch.object(prefetch, "missing_redists", return_value=list(redists)):
+            asyncio.run(pf._queue())
+        return [s[0] for s in pf.ctx.jobs.submitted]
+
+    def test_queues_what_is_missing(self):
+        tmp = Path(tempfile.mkdtemp())
+        lib = tmp / "steam"
+        (lib / "steamapps").mkdir(parents=True)
+        (lib / "steamapps/appmanifest_1070560.acf").write_text("")
+        pf = make(tmp, {"steam": Provider(library=lib), "epic": Provider(signed_in=False)})
+        got = self.run_queue(pf, proton=None, redists=["vcrun2022"])
+        self.assertEqual(got, ["steam:1391110", "steam:1628350", "umu:proton", "umu:redistributables"])
+        self.assertTrue(all(kind == "setup" for _, _, kind in pf.ctx.jobs.submitted))
+
+    def test_nothing_when_all_there(self):
+        tmp = Path(tempfile.mkdtemp())
+        lib = tmp / "steam"
+        (lib / "steamapps").mkdir(parents=True)
+        for app, _ in prefetch.STEAM_RUNTIMES:
+            (lib / f"steamapps/appmanifest_{app}.acf").write_text("")
+        pf = make(tmp, {"steam": Provider(library=lib)})
+        self.assertEqual(self.run_queue(pf, proton=tmp, redists=[]), [])
+
+    def test_nobody_signed_in(self):
+        tmp = Path(tempfile.mkdtemp())
+        pf = make(tmp, {"steam": Provider(signed_in=False, library=tmp), "gog": Provider(signed_in=False)})
+        self.assertEqual(self.run_queue(pf, proton=None, redists=["directx9"]), [])
+
+    def test_missing_redists_reads_the_cache(self):
+        cache = Path(tempfile.mkdtemp())
+        (cache / "directx9").mkdir()
+        (cache / "directx9" / "directx_Jun2010_redist.exe").write_bytes(b"x")
+        (cache / "vcrun2022").mkdir()        # empty: not fetched
+        self.assertEqual(prefetch.missing_redists(cache), ["vcrun2022", "d3dcompiler_47"])
+
+
+if __name__ == "__main__":
+    unittest.main()

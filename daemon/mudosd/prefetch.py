@@ -1,0 +1,140 @@
+"""What games share, fetched before any game needs it (F17).
+
+A game's first start used to wait on things every game shares: Portal sat
+for about six minutes while Steam installed two of its Linux runtimes, and a
+Windows game's ProtonFixes downloaded the DirectX and Visual C++
+redistributables at whatever speed Microsoft's servers gave. Once the library
+is built (and again at start-up, for anything still missing), these are
+queued in Downloads, one job each, in the background:
+
+- Steam Linux Runtime 1.0, 2.0 and 3.0 (scout, soldier, sniper), when Steam
+  is signed in;
+- GE-Proton and umu's runtime, when any store with Windows games is;
+- the common redistributables (DirectX June 2010, which d3dx9 and XACT come
+  from; Visual C++ 2015-2022; d3dcompiler_47) into winetricks's cache, which
+  every prefix's ProtonFixes reads, by installing them once into a scratch
+  prefix that is then removed.
+
+Each is skipped when already there, so this costs nothing once done; Updates
+keeps them current afterwards (Steam updates its runtimes itself).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from .providers import windows
+
+if TYPE_CHECKING:
+    from .context import Context
+    from .jobs import Job
+
+log = logging.getLogger("mudosd.prefetch")
+
+STEAM_RUNTIMES = (
+    ("1070560", "Steam Linux Runtime 1.0"),
+    ("1391110", "Steam Linux Runtime 2.0"),
+    ("1628350", "Steam Linux Runtime 3.0"),
+)
+# winetricks verb -> the cache folder it leaves behind.
+REDISTS = ("directx9", "vcrun2022", "d3dcompiler_47")
+WINDOWS_STORES = ("epic", "gog", "steam", "xodus")
+
+
+def winetricks_cache() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "winetricks"
+
+
+def missing_redists(cache: Path | None = None) -> list[str]:
+    cache = cache or winetricks_cache()
+    return [v for v in REDISTS if not (cache / v).is_dir() or not any((cache / v).iterdir())]
+
+
+class Prefetch:
+    def __init__(self, ctx: "Context") -> None:
+        self.ctx = ctx
+        self._task: asyncio.Task | None = None
+
+    def schedule(self) -> None:
+        """Queue what is missing (once at a time; safe to call often)."""
+        if self._task and not self._task.done():
+            return
+        self._task = asyncio.get_running_loop().create_task(self._queue())
+
+    async def _signed_in(self, provider_id: str) -> bool:
+        provider = self.ctx.library.providers.get(provider_id)
+        if provider is None:
+            return False
+        try:
+            ok, _ = await provider.available()
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(ok and provider.has_credentials())
+
+    async def _queue(self) -> None:
+        try:
+            jobs = self.ctx.jobs
+            steam = self.ctx.library.providers.get("steam")
+            if steam is not None and await self._signed_in("steam"):
+                apps = Path(getattr(steam, "library", "")) / "steamapps"
+                for app_id, title in STEAM_RUNTIMES:
+                    if not (apps / f"appmanifest_{app_id}.acf").exists():
+                        jobs.submit(f"steam:{app_id}", title, "setup", self._steam_app(app_id))
+            windows_games = [p for p in WINDOWS_STORES if await self._signed_in(p)]
+            if windows_games and windows.umu_run():
+                home = self.ctx.paths.home
+                if windows.proton_dir(home) is None:
+                    jobs.submit("umu:proton", "Proton for Windows games", "setup", self._proton)
+                if missing_redists():
+                    jobs.submit("umu:redistributables", "Windows game redistributables", "setup", self._redists)
+        except Exception:  # noqa: BLE001 - never in the way of anything else
+            log.exception("prefetch: could not queue")
+
+    def _steam_app(self, app_id: str):
+        async def work(job: "Job") -> None:
+            steam = self.ctx.library.providers["steam"]
+            await steam._ensure_ready()
+            await steam._install(app_id, job, "--platform", "linux")
+        return work
+
+    async def _proton(self, job: "Job") -> None:
+        job.update(stage="Downloading Proton", progress=-1, force=True)
+        if await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games) is None:
+            raise RuntimeError("Proton could not be downloaded; it is fetched again when a game needs it.")
+
+    async def _redists(self, job: "Job") -> None:
+        """winetricks in a scratch prefix, through umu (the runtime games
+        use), so its downloads land in the shared cache; the prefix goes."""
+        if windows.proton_dir(self.ctx.paths.home) is None:
+            await self._proton(job)
+        verbs = missing_redists()
+        if not verbs:
+            return
+        prefix = windows.prefix_for(self.ctx.paths.games, "umu", "redistributables")
+        env = {**os.environ, "WINEPREFIX": str(prefix), "GAMEID": "umu-default",
+               "PROTONPATH": windows.proton_path(self.ctx.paths.home), "WINEDEBUG": "-all"}
+        try:
+            for i, verb in enumerate(verbs):
+                job.update(stage=f"Fetching {verb}", progress=i / len(verbs), force=True)
+                proc = await asyncio.create_subprocess_exec(
+                    windows.umu_run(), "winetricks", "-q", verb, env=env,
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+                try:
+                    code = await asyncio.wait_for(proc.wait(), 1800)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    proc.kill()
+                    await proc.wait()
+                    raise
+                if code != 0 and verb in missing_redists():
+                    log.warning("prefetch: winetricks %s exited %s", verb, code)
+            if left := missing_redists():
+                raise RuntimeError(f"Not fetched: {', '.join(left)}; games fetch them when they need them.")
+        finally:
+            await asyncio.to_thread(shutil.rmtree, prefix, True)

@@ -92,6 +92,8 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.library = Library(ctx, build_providers(ctx))
     ctx.metadata = Metadata(ctx)
     ctx.framegen = FrameGen(ctx)
+    from .prefetch import Prefetch
+    ctx.prefetch = Prefetch(ctx)
     ctx.perfoverlay = PerfOverlay(ctx)
     ctx.gamepad = GamepadProfiles(ctx)
     ctx.system = System(ctx)
@@ -176,6 +178,8 @@ async def main_async(args: argparse.Namespace) -> None:
             ctx.library.hold()
             if ctx.db.setting("onboarding_done", False):
                 ctx.library.start_build()
+        else:
+            ctx.prefetch.schedule()     # what games share, anything still missing (F17)
     ctx.library.refresh()
     if mode == "console":
         ctx.social.start()

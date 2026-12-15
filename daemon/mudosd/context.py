@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .prefetch import Prefetch
     from .achievements import Achievements
     from .compat import CompatibilityService
     from .saves import CloudSaves
@@ -43,6 +44,7 @@ class Context:
     library: "Library" = field(init=False)
     metadata: "Metadata" = field(init=False)
     framegen: "FrameGen" = field(init=False)
+    prefetch: "Prefetch" = field(init=False)
     perfoverlay: "PerfOverlay" = field(init=False)
     gamepad: "GamepadProfiles" = field(init=False)
     system: "System" = field(init=False)

@@ -369,6 +369,8 @@ class Library:
             log.info("library setup done: %d games", len(self.ctx.db.games()))
             self.ctx.rpc.notify("library.reset", {})
             self._push_setup(state="done", stage="done")
+            if (prefetch := getattr(self.ctx, "prefetch", None)) and getattr(self.ctx, "mode", "") == "console":
+                prefetch.schedule()       # what games share, before any needs it (F17)
 
     def rpc_setup_status(self) -> dict:
         return dict(self.setup)
