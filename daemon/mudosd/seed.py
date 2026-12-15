@@ -10,6 +10,7 @@ OAuth/Steam login tokens are NEVER exported or copied.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -44,6 +45,7 @@ def build_seed_payload(
     homesaves_user: str = "",
     homesaves_path: str = "",
     homesaves_password: str = "",
+    homesaves_key: dict | None = None,
     wifi_ssid: str = "",
     wifi_psk: str = "",
     theme: str = "liquid",
@@ -80,6 +82,9 @@ def build_seed_payload(
             "user": homesaves_user.strip(),
             "path": homesaves_path.strip(),
             "password": homesaves_password,
+            # A key made for this console and already on the server (B12):
+            # {key, publicKey, knownHosts}; Home Saves then needs no password.
+            **({"consoleKey": dict(homesaves_key)} if homesaves_key and homesaves_key.get("key") else {}),
         },
         "wifi": {
             "ssid": wifi_ssid.strip(),
@@ -238,6 +243,17 @@ class SeedService:
                 })
                 self._write_secret_json(hs_file, existing_hs)
                 applied.append("homesaves")
+                # With a key made for this console: finished without a
+                # password, once the server answers (B12).
+                ck = hs.get("consoleKey") or {}
+                home = getattr(getattr(self.ctx, "saves", None), "home", None)
+                if ck.get("key") and ck.get("publicKey") and ck.get("knownHosts") and home is not None:
+                    try:
+                        home.install_key(str(ck["key"]), str(ck["publicKey"]), str(ck["knownHosts"]))
+                        asyncio.get_running_loop().create_task(home.finish_from_seed())
+                        applied.append("homesaves-key")
+                    except OSError as err:
+                        log.warning("seed: home saves key skipped: %s", err)
 
         # 4. Defaults (PerfOverlay, FrameGen)
         defaults = seed.get("defaults") or {}

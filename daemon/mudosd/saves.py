@@ -266,6 +266,11 @@ class CloudSaves:
         self.ctx.rpc.notify("saves.homeChanged", status)
         return status
 
+    async def rpc_home_console_key(self) -> dict:
+        """For Mudos Desktop's seed: a key for the console being made, already
+        on the home server (B12). Asked only when a seed is written."""
+        return await self.home.mint_console_key()
+
     async def rpc_home_turn_off(self) -> dict:
         status = self.home.turn_off()
         self.ctx.rpc.notify("saves.homeChanged", status)

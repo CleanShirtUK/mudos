@@ -16,7 +16,6 @@ Last reviewed: 2026-12-15, guided tuning paused (B3).
 | B6 | Live installer: seeded Wi-Fi doesn't connect until the Wi-Fi screen | Installer | [Smaller findings…] |
 | B7 | Live installer: restarting after install waits 90 s on a stop job | Installer | [Live installer: restart after installing…] |
 | B9 | Game Pass: cloud-save upload after a Guide Quit may not run (unconfirmed; the user's test looked fine) | Game Pass | [Smaller findings…] |
-| B12 | Home Saves from the seed: the console now says it is unfinished (4618014); still to do: Mudos Desktop puts a console key in the seed so no password is needed. Games without store cloud saves are not backed up until then | Saves | [Home Saves from the seed is only half set up…] |
 | B13 | A game's first-run setup: the splash now names Steam runtime installs and ProtonFixes' redistributable downloads with MB so far (817d365; redistributables not yet seen live). Better still, fetch them beforehand (F17) | Launcher / Proton | [A game's first-run setup looks hung…] |
 
 ## Features and design changes
@@ -76,6 +75,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B12: Home Saves from the seed needs no password. When Mudos Desktop writes a seed (flash or save) and its own Home Saves is on, it makes the console a new key and adds it to the server with its own access (`restrict`, comment `mudos-console <date>`); the seed carries the key and the server's host key; the console installs them and turns Home Saves on once the server answers (retries 20 min; otherwise the one-password prompt, as before). Unit-tested; not yet run end to end (round 2) | B12 commit |
 | F1: quick pointer in a game: hold Guide and move the right stick; the right stick moves the pointer, A/RT click, B/LT right-click, until Guide is let go (then neither the guide nor the power menu opens; Guide held still is the power menu as before). The pads are grabbed meanwhile, so the game sees none of it. Seen on the console over Apotris with the virtual pad; onboarding's tips list it | 67ceba8 |
 | B2: keyboard-and-mouse mode over a game grabs the pads (EVIOCGRAB) so the game no longer reads them; the shell reads the grabbed node itself through SDL's own mapping. Released when the guide opens or the mode changes. Seen on the console over Apotris: another reader of the pad saw 0 events while grabbed, 4 after; X/Y arrived as SDL's West/North. A pad SDL reads through hidraw (none on the BC-250) is not grabbed | ffb881d |
 | B21: every theme's guide always has Frame generation while a game runs: its multiplier when on (A cycles it, live), "Off" otherwise; A then turns it on for that game, closes it and starts it again (framegen.turnOnAndRestart; it is set up at launch). Restart seen on the console over Apotris (about 1 s, back with it active) | 07a0eed |

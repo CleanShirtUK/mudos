@@ -428,6 +428,26 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             framegen_enabled=self.s_fg.get_active(),
         )
 
+    def _console_key(self) -> dict | None:
+        """A Home Saves key for the console being seeded (B12), made and put on
+        the server by this machine's own Home Saves; None when that is not set
+        up or the server can't be reached (the console then asks once). Called
+        off the main loop: it waits for the answer."""
+        if not self.daemon or not self.e_hs_host.get_text().strip():
+            return None
+        got: dict[str, Any] = {}
+        done = threading.Event()
+
+        def answer(r, err) -> bool:
+            got.update(result=r, error=err)
+            done.set()
+            return False
+
+        self.daemon.call("saves.homeConsoleKey", {}, answer)
+        if not done.wait(60) or got.get("error") or not isinstance(got.get("result"), dict):
+            return None
+        return got["result"]
+
     def _save_seed_only(self) -> None:
         dlg = Gtk.FileDialog(title="Save mudos-seed.json", initial_name="mudos-seed.json")
 
@@ -440,9 +460,15 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 return
             dst = Path(gf.get_path())
             payload = self.build_seed()
-            dst.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-            os.chmod(dst, 0o600)
-            self.on_toast(f"Saved seed config to {dst.name}")
+
+            def write() -> None:
+                if key := self._console_key():
+                    payload["homesaves"]["consoleKey"] = key
+                dst.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                os.chmod(dst, 0o600)
+                GLib.idle_add(lambda: self.on_toast(f"Saved seed config to {dst.name}") and False)
+
+            threading.Thread(target=write, daemon=True).start()
 
         dlg.save(self.parent_win, None, done)
 
@@ -532,7 +558,12 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
                     )
 
-                # Step 2: Write temporary restricted seed file
+                # Step 2: Write temporary restricted seed file, with a Home
+                # Saves key made for this console (B12) when Home Saves is on here.
+                if seed_payload.get("homesaves", {}).get("host"):
+                    self._set_progress(0.46, "Adding the console to Home Saves…", "")
+                    if key := self._console_key():
+                        seed_payload["homesaves"]["consoleKey"] = key
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)

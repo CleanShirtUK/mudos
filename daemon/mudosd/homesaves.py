@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import socket
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -149,6 +150,63 @@ class HomeSaves:
             (self.dir / "settings.json").write_text(json.dumps(settings))
         asyncio.create_task(self._refresh_manifest())
         return self.status()
+
+    # ---- a key for another console (the seed, B12) ---------------------------------
+    async def mint_console_key(self) -> dict:
+        """A new key for a console being seeded (Mudos Desktop's USB stick):
+        added to the server with this machine's own working access, marked
+        restrict and mudos-console so it can be found and removed. Each
+        console its own key, never this machine's. {key, publicKey, knownHosts}."""
+        s = self.settings()
+        if not (s.get("on") and s.get("host") and self.key.exists() and self.known_hosts.exists()):
+            raise RpcError("Home Saves is not set up here.")
+        stamp = time.strftime("%Y-%m-%d")
+        with tempfile.TemporaryDirectory(prefix="mudos-console-key-") as tmp:
+            key = Path(tmp) / "id_ed25519"
+            await procutil.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"mudos-console {stamp}",
+                                "-f", str(key)], timeout=30)
+            private, public = key.read_text(), key.with_suffix(".pub").read_text().strip()
+        body = public.split()[1]
+        script = ('umask 077; mkdir -p "$HOME/.ssh" && touch "$HOME/.ssh/authorized_keys" && '
+                  f'{{ grep -qF "{body}" "$HOME/.ssh/authorized_keys" || '
+                  f'printf "%s\\n" "restrict {public}" >> "$HOME/.ssh/authorized_keys"; }}')
+        target = [*SSH_OPTIONS, "-o", f"UserKnownHostsFile={self.known_hosts}", "-o", "StrictHostKeyChecking=yes",
+                  "-p", str(s.get("port") or 22), f"{s['user']}@{s['host']}"]
+        try:
+            await procutil.run(["ssh", "-i", str(self.key), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", *target,
+                                "sh -c " + shlex.quote(script)], timeout=40)
+        except procutil.CommandError as err:
+            raise RpcError(f"Could not add the console's key to {s['host']}: {str(err)[-160:]}") from None
+        return {"key": private, "publicKey": public, "knownHosts": self.known_hosts.read_text()}
+
+    def install_key(self, private: str, public: str, known_hosts: str) -> None:
+        """A key the seed brought: this console's from now on."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.dir.chmod(0o700)
+        for path, text, mode in ((self.key, private, 0o600), (self.key.with_suffix(".pub"), public + "\n", 0o644),
+                                 (self.known_hosts, known_hosts, 0o644)):
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text if text.endswith("\n") else text + "\n")
+            tmp.chmod(mode)
+            tmp.replace(path)
+
+    async def finish_from_seed(self, attempts: int = 40, wait: float = 30) -> bool:
+        """Turn Home Saves on with the seeded key once the server answers
+        (first boot may be before the network): the normal set-up, without
+        a password. Left unfinished (the console then asks once) if it never does."""
+        for _ in range(attempts):
+            s = self.settings()
+            if s.get("on") or not s.get("host"):
+                return bool(s.get("on"))
+            host = f"{s['host']}:{s['port']}" if int(s.get("port") or 22) != 22 else s["host"]
+            try:
+                await self.set_up(host, s.get("user", ""), "", s.get("folder") or "mudos-saves")
+                log.info("home saves: set up with the seeded key")
+                return True
+            except RpcError as err:
+                log.info("home saves from the seed: not yet (%s)", err)
+            await asyncio.sleep(wait)
+        return False
 
     async def _refresh_manifest(self) -> None:
         try:
