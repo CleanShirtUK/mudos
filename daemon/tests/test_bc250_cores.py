@@ -81,3 +81,41 @@ class CoresTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoresTestCapped(unittest.IsolatedAsyncioTestCase):
+    async def test_stock_processor_is_capped_during_the_test(self):
+        hw = hardware()
+        actions = []
+
+        async def helper(action):
+            actions.append(action)
+        tools = {"cuUnlock": True, "cpuOc": True, "gpuGovernor": True, "gpuStress": True, "cpuStress": True,
+                 "coreUnlock": True}
+        with mock.patch.object(hw, "_run_helper", helper), \
+             mock.patch.object(bc250.Bc250Hardware, "tools", staticmethod(lambda: tools)), \
+             mock.patch.object(hw, "rpc_status", lambda: {"cpu": {"stock": True}}), \
+             mock.patch.object(hw, "current_fan_preset", lambda: "performance"), \
+             mock.patch.object(hw, "_settle", mock.AsyncMock()), \
+             mock.patch.object(hw, "_stress_all_cores", mock.AsyncMock(return_value=(True, ""))):
+            await hw._run_cores_test(300)
+        self.assertEqual(actions, ["bc250-smu-apply:3500:0:80", "bc250-smu-stock", "bc250-cores:keep"])
+
+
+class GraphicsStockCheck(unittest.IsolatedAsyncioTestCase):
+    async def test_stock_check_failing_is_not_a_pass(self):
+        hw = hardware()
+
+        async def helper(action):
+            pass
+        with mock.patch.object(hw, "_run_helper", helper), \
+             mock.patch.object(hw, "rpc_status", lambda: {"cu": {"mask": "0x07,0x07,0x07,0x07"}}), \
+             mock.patch.object(hw, "_settle", mock.AsyncMock()) as settle, \
+             mock.patch.object(hw, "_arm_trial", lambda *a: None), \
+             mock.patch.object(hw, "_clear_trial", lambda: None), \
+             mock.patch.object(hw, "_stress_gpu_and_check",
+                               mock.AsyncMock(return_value=(False, "thermal limit reached (91.1°C >= 88.0°C)"))):
+            await hw._run_cu_unlock_wizard(60, "")
+        settle.assert_awaited()
+        self.assertFalse(hw._test_state["passed"])
+        self.assertIn("unchanged", hw._test_state["summary"])

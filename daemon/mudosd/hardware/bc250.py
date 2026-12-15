@@ -540,8 +540,20 @@ class Bc250Hardware:
                 except RpcError as err:
                     log.warning("could not turn the fans up for the core test: %s", err)
             await self._settle({"name": "the test"}, 0.0)
+            # At stock the processor has no temperature cap of its own below
+            # its firmware's, and 16 threads pass 85 °C in seconds (UAT: 91 °C
+            # in 4 s). The test runs with the cap the speed settings have
+            # (stock speed, no undervolt, held at 80 °C), and stock after.
+            cpu = self.rpc_status().get("cpu") or {}
+            capped = bool(self.tools()["cpuOc"] and cpu.get("stock"))
+            if capped:
+                await self._run_helper("bc250-smu-apply:3500:0:80")
             self._set_test(stage=f"Testing all 16 threads for {duration_sec // 60} minutes…", progress=0.1)
-            ok, reason = await self._stress_all_cores(duration_sec)
+            try:
+                ok, reason = await self._stress_all_cores(duration_sec)
+            finally:
+                if capped:
+                    await self._run_helper("bc250-smu-stock")
             if ok:
                 await self._run_helper("bc250-cores:keep")
                 self._set_test(running=False, stage="Passed: 8 cores", progress=1.0, passed=True,
@@ -641,6 +653,9 @@ class Bc250Hardware:
             progress=0.05, passed=None, summary="",
         )
         try:
+            # Cool first: started hot (after another test), the 88 °C limit
+            # trips on heat that is not this test's.
+            await self._settle({"name": "the graphics test"}, 0.0)
             for idx, (cus, mask) in enumerate(steps):
                 base = idx / max(1, len(steps))
                 self._set_test(
@@ -658,11 +673,20 @@ class Bc250Hardware:
                     log.warning("bc250 CU test failed at %d CUs (%s): %s — rolling back to %s", cus, mask, reason, best_mask)
                     await self._run_helper(f"bc250-cu-apply:{best_mask}")
                     self._clear_trial()
-                    self._set_test(
-                        running=False, stage=f"Stabilized at {best_cus} CUs",
-                        progress=1.0, passed=True,
-                        summary=f"Stopped at {cus} CUs ({reason}); rolled back to known-good {best_cus} CUs ({best_mask}).",
-                    )
+                    if idx == 0 and cus <= 24:
+                        # The stability check at stock failed: nothing was
+                        # tested, and that is not a pass.
+                        self._set_test(
+                            running=False, stage="Stability check failed", progress=1.0, passed=False,
+                            summary=f"The check at stock {cus} cores failed ({reason}), so no more were tried. "
+                                    f"The graphics cores are unchanged ({best_cus}).",
+                        )
+                    else:
+                        self._set_test(
+                            running=False, stage=f"Stabilized at {best_cus} CUs",
+                            progress=1.0, passed=True,
+                            summary=f"Stopped at {cus} CUs ({reason}); rolled back to known-good {best_cus} CUs ({best_mask}).",
+                        )
                     self._push()
                     return
                 best_mask, best_cus = mask, cus
