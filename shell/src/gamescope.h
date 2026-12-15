@@ -5,6 +5,7 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QTimer>
 #include <QSet>
 #include <xcb/xcb.h>
 
@@ -28,6 +29,10 @@ class Gamescope : public QObject {
     // Gamescope is showing the game itself (its window, or a question for the
     // player): not the console, and not one of quietWindows.
     Q_PROPERTY(bool gameShown READ gameShown NOTIFY gameShownChanged)
+    // Shown, and the same window in front for a moment (F21): launchers,
+    // setup and splash windows that come and go before the game's own are
+    // covered, and the cover lifts once the window has settled.
+    Q_PROPERTY(bool gameSettled READ gameSettled NOTIFY gameSettledChanged)
     // Title patterns of the game's windows that need nothing from the player
     // (answered by the console, progress boxes): they never count as shown.
     Q_PROPERTY(QStringList quietWindows READ quietWindows WRITE setQuietWindows NOTIFY quietWindowsChanged)
@@ -54,6 +59,7 @@ public:
     bool gameInFront() const { return m_gameInFront; }
     void setGameInFront(bool v);
     bool gameShown() const { return m_gameShown; }
+    bool gameSettled() const { return m_gameSettled; }
     QStringList quietWindows() const { return m_quietPatterns; }
     void setQuietWindows(const QStringList &patterns);
 
@@ -77,6 +83,7 @@ signals:
     void gameChanged();
     void gameInFrontChanged();
     void gameShownChanged();
+    void gameSettledChanged();
     void quietWindowsChanged();
 
 private:
@@ -103,6 +110,11 @@ private:
     quint32 m_gameAppId = 0;
     bool m_gameInFront = false;
     bool m_gameShown = false;
+    bool m_gameSettled = false;
+    quint32 m_shownWindow = 0;     // the focused window when last looked at
+    QTimer m_settle;
+    QTimer m_settleCap;            // shown this long: settled, whatever comes and goes
+    void setSettled(bool v);
     QStringList m_quietPatterns;
     QList<QRegularExpression> m_quiet;
     // The game's top-level windows, newest last: the controller pointer stays

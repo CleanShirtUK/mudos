@@ -21,6 +21,12 @@ Gamescope *Gamescope::create(QQmlEngine *, QJSEngine *) {
 
 Gamescope::Gamescope(QObject *parent) : QObject(parent) {
     s_instance = this;
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(1200);   // the window in front unchanged this long: settled
+    connect(&m_settle, &QTimer::timeout, this, [this] { setSettled(m_gameShown); });
+    m_settleCap.setSingleShot(true);
+    m_settleCap.setInterval(6000);
+    connect(&m_settleCap, &QTimer::timeout, this, [this] { setSettled(m_gameShown); });
     if (!std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
         qCInfo(lcGs) << "not running under gamescope; focus control disabled";
         return;
@@ -178,18 +184,37 @@ QString Gamescope::windowName(xcb_window_t window) {
 
 void Gamescope::updateShown() {
     bool shown = false;
+    quint32 window = 0;
     if (m_conn && m_gameAppId && rootCardinal(m_focusedApp) == m_gameAppId) {
         shown = true;
+        window = rootCardinal(m_focusedWindow);
         if (!m_quiet.isEmpty()) {
-            const QString name = windowName(rootCardinal(m_focusedWindow));
+            const QString name = windowName(window);
             for (const auto &re : m_quiet)
                 if (re.match(name).hasMatch()) { shown = false; break; }
         }
     }
     if (shown != m_gameShown) {
         m_gameShown = shown;
+        if (shown) m_settleCap.start(); else m_settleCap.stop();
         emit gameShownChanged();
     }
+    // A different window in front (or none): unsettled until it stays.
+    if (!shown) {
+        m_settle.stop();
+        m_shownWindow = 0;
+        setSettled(false);
+    } else if (window != m_shownWindow) {
+        m_shownWindow = window;
+        setSettled(false);
+        m_settle.start();
+    }
+}
+
+void Gamescope::setSettled(bool v) {
+    if (v == m_gameSettled) return;
+    m_gameSettled = v;
+    emit gameSettledChanged();
 }
 
 // The Valve Steam client's own windows (WM_CLASS "steam", including the

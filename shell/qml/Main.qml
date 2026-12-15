@@ -81,7 +81,15 @@ Window {
     readonly property bool isStopping: !!(running && running.state === "stopping")
     // From "Play" until gamescope shows the game itself, the start screen covers
     // everything else; during quit/exit, a clean "Closing…" cover shows instead.
-    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameShown && !hasShownGame && !isStopping
+    // Held until the game's window has settled (F21): launchers and splash
+    // windows that come and go first are never seen.
+    readonly property bool launchCover: runningId !== "" && Gamescope.gameInFront && !Gamescope.gameSettled && !hasShownGame && !isStopping
+    // The game's window changing mid-session (a launcher handing over to the
+    // game, a setup window): black until the new one settles, then a fade.
+    onLaunchCoverChanged: console.info("cover: launch", launchCover, "settled", Gamescope.gameSettled)
+    onSwitchCoverChanged: console.info("cover: switch", switchCover, "settled", Gamescope.gameSettled)
+    readonly property bool switchCover: runningId !== "" && Gamescope.gameInFront && hasShownGame && !isStopping && !quitting
+        && Gamescope.gameShown && !Gamescope.gameSettled
     // Quit chosen: the cover goes up at once, over the game while it closes
     // (B18: a game that takes its grace to close showed and played on).
     property bool quitting: false
@@ -89,11 +97,12 @@ Window {
         || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || hasShownGame))
     // Gamescope draws the overlay window above the game: the Guide, quick menus, power, or splash.
     readonly property bool overlayShown: guideOpen || overlayPowerOpen || !!overlayGameLink || launchCover || stopCover
+        || transitionCover.opacity > 0
     onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
     Connections {
         target: Gamescope
-        function onGameShownChanged() {
-            if (Gamescope.gameShown && home.runningId !== "") home.hasShownGame = true
+        function onGameSettledChanged() {
+            if (Gamescope.gameSettled && home.runningId !== "") home.hasShownGame = true
         }
     }
 
@@ -953,6 +962,17 @@ Window {
         visible: Gamescope.available
         Component.onCompleted: Gamescope.registerOverlay(overlay)
 
+        // Black under the launch screen while a window switch settles, then
+        // faded out over the game (F21).
+        Rectangle {
+            id: transitionCover
+            anchors.fill: parent
+            color: "black"
+            opacity: (home.launchCover || home.switchCover) ? 1 : 0
+            visible: opacity > 0 && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
+            // In at once (from clear), out slowly (from black).
+            Behavior on opacity { NumberAnimation { duration: transitionCover.opacity > 0.5 ? 450 : 0; easing.type: Easing.InOutQuad } }
+        }
         LaunchScreen {
             visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
             width: stage.width
