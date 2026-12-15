@@ -374,6 +374,13 @@ storage_eject:*|storage-eject:*)
     done
     ;;
 # ---- Updates (System › Updates): the release channel --------------------------
+timezone:*)
+    # Onboarding / System › Date & time (B23). Only a zone tzdata has.
+    zone="${action#timezone:}"
+    [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$ && "$zone" != *..* && -f "/usr/share/zoneinfo/$zone" ]] \
+        || { echo "unknown time zone: $zone" >&2; exit 2; }
+    timedatectl set-timezone "$zone"
+    ;;
 update-channel:main|update-channel:dev)
     install -d -m755 /etc/mudos
     printf '# System › Updates: main = full releases, dev = pre-releases too\nCHANNEL=%s\n' "${action#update-channel:}" > /etc/mudos/update.conf

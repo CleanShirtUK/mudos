@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .context import Context
 
+from .system import current_zone  # noqa: E402
+
 log = logging.getLogger("mudosd.seed")
 
 SEED_VERSION = 1
@@ -49,6 +51,7 @@ def build_seed_payload(
     perf_overlay_level: int = 0,
     framegen_enabled: bool = False,
     framegen_multiplier: int = 2,
+    timezone: str = "",
 ) -> dict[str, Any]:
     """Create a validated, portable mudos-seed.json dictionary."""
     b = build if build in VALID_BUILDS else "pc"
@@ -82,6 +85,8 @@ def build_seed_payload(
             "ssid": wifi_ssid.strip(),
             "psk": wifi_psk,
         },
+        # The seeding machine's zone (B23): a seeded console skips the step.
+        "timezone": timezone.strip(),
         "appearance": {
             "theme": theme.strip(),
             "flavour": flavour.strip(),
@@ -137,6 +142,7 @@ class SeedService:
             perf_overlay_level=int(po.get("level") or 0),
             framegen_enabled=bool(fg.get("enabled", False)),
             framegen_multiplier=int(fg.get("multiplier") or 2),
+            timezone=current_zone(),
         )
 
     @staticmethod
@@ -250,5 +256,14 @@ class SeedService:
                 applied.append("framegen")
             except Exception as err:  # noqa: BLE001
                 log.warning("seed: framegen skipped: %s", err)
+
+        # 5. Time zone (B23): the seeding machine's, so onboarding skips the step.
+        if (zone := str(seed.get("timezone") or "").strip()) and hasattr(self.ctx, "system"):
+            self.ctx.db.set_setting("timezone_seed", zone)
+            try:
+                await self.ctx.system.rpc_set_timezone(zone)
+                applied.append("timezone")
+            except Exception as err:  # noqa: BLE001
+                log.warning("seed: time zone skipped: %s", err)
 
         return {"ok": True, "applied": applied, "build": seed.get("build", "pc")}

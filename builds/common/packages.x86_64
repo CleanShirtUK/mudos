@@ -18,6 +18,7 @@ gptfdisk
 snapper
 limine
 networkmanager
+iw
 iwd
 bluez
 bluez-utils

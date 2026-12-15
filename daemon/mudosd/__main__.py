@@ -119,6 +119,8 @@ async def main_async(args: argparse.Namespace) -> None:
     if mode == "desktop":
         ctx.rpc.register_object("steamDesktop", ctx.library.providers["steam"])
         ctx.rpc.register("system.info", ctx.system.rpc_info)
+        ctx.rpc.register("system.timezone", ctx.system.rpc_timezone)
+        ctx.rpc.register("system.setTimezone", ctx.system.rpc_set_timezone)
         ctx.rpc.register("system.storage", ctx.system.rpc_storage)
     else:
         ctx.rpc.register_object("system", ctx.system)

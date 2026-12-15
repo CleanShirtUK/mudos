@@ -27,6 +27,7 @@ FocusScope {
     property var streaming: ({})
     property var homeSaves: ({})
     property var perfOverlay: ({ level: 0, installed: false })
+    property var timezone: ({})
     property var netStatus: ({ connection: "", address: "", kind: "", signal: 0 })   // online: unknown until answered
     property var bc250: ({ sensors: {}, cu: { activeCus: 24 }, fan: { preset: "balanced" } })
 
@@ -43,6 +44,7 @@ FocusScope {
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
         Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r })
         Backend.call("network.status", {}, (r, e) => { if (!e && r) tab.netStatus = r })
+        Backend.call("system.timezone", {}, (r, e) => { if (!e && r) tab.timezone = { zone: r.zone, chosen: r.chosen } })
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) tab.bc250 = r })
     }
@@ -182,6 +184,13 @@ FocusScope {
                        { label: "System", value: tab.updates.systemAvailable ? "Update available" : "Up to date",
                          tone: tab.updates.systemAvailable ? "warn" : "good" },
                    ] } },
+        { text: "Time zone", icon: "about",
+          detail: tab.timezone.zone ? tab.timezone.zone.split("/").pop().replace(/_/g, " ") : "UTC",
+          action: () => tab.open("TimeZonePage.qml"),
+          panel: { title: "Time zone",
+                   about: "The console's clock follows it: the time on Home, in saves and in games.",
+                   facts: [{ label: "Now", value: tab.timezone.zone ? tab.timezone.zone.replace(/_/g, " ") : "Not set (UTC)",
+                             tone: tab.timezone.chosen ? "good" : "" }] } },
         { text: "Remote access", icon: "tools",
           detail: tab.remote.enabled ? "On" : "",
           action: () => tab.open("RemoteAccessPage.qml"),
@@ -213,7 +222,7 @@ FocusScope {
                                         .map(t => row(t)).filter(x => x)
     readonly property var grouped: [
         { heading: "Console" },
-        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Power"), row("About this console"),
+        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row("Power"), row("About this console"),
         { heading: "Accounts & Cloud" },
         row("Accounts"), row("Saves"), row("Streaming"),
         { heading: "Look" },

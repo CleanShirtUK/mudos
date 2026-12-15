@@ -48,6 +48,30 @@ class System:
             raise RpcError("Sleep is not supported on this hardware.")
         await self._power("suspend")
 
+    # ---- time zone (B23) -----------------------------------------------------
+    async def rpc_timezone(self) -> dict:
+        """The zone set, whether the player chose it, a suggestion, and every
+        zone by region with its offset now. The suggestion sends nothing out:
+        a seed's zone, else the country the Wi-Fi's regulatory domain names."""
+        zones = await asyncio.to_thread(zone_list)
+        current = current_zone()
+        suggested = str(self.ctx.db.setting("timezone_seed", "") or "")
+        if not suggested and (country := await _wifi_country()):
+            suggested = zone_for_country(zones, country)
+        return {"zone": current, "chosen": bool(self.ctx.db.setting("timezone_chosen", False)),
+                "suggested": suggested, "zones": zones}
+
+    async def rpc_set_timezone(self, zone: str) -> dict:
+        if zone not in {z["id"] for z in await asyncio.to_thread(zone_list)}:
+            raise RpcError(f"Unknown time zone: {zone}")
+        try:
+            await procutil.run_helper(f"timezone:{zone}", timeout=30)
+        except procutil.CommandError as err:
+            raise RpcError(f"The time zone could not be set: {err}") from err
+        self.ctx.db.set_setting("timezone_chosen", True)
+        self.ctx.rpc.notify("system.timezoneChanged", {"zone": zone})
+        return {"zone": current_zone() or zone, "chosen": True}
+
     # ---- first-run setup ----------------------------------------------------
     def rpc_onboarding(self) -> dict:
         return {"done": bool(self.ctx.db.setting("onboarding_done", False)),
@@ -633,3 +657,74 @@ def library_built(db) -> bool:
     """The first library build has run. Consoles set up before it existed
     (onboarding done, no flag) count as built."""
     return bool(db.setting("library_built", db.setting("onboarding_done", False)))
+
+
+# ---- time zones ---------------------------------------------------------------
+ZONEINFO = Path("/usr/share/zoneinfo")
+
+
+def current_zone() -> str:
+    """The zone /etc/localtime points at, or "" when it is missing."""
+    try:
+        target = os.readlink("/etc/localtime")
+    except OSError:
+        return ""
+    return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else ""
+
+
+def zone_list(tab: Path | None = None) -> list[dict]:
+    """One row per zone that has its own clocks (zone1970.tab), plus UTC:
+    {id, region, city, countries, offset ("UTC+01:00")}, by region then city."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    tab = tab or ZONEINFO / "zone1970.tab"
+    zones: dict[str, list[str]] = {}
+    try:
+        for line in tab.read_text().splitlines():
+            parts = line.split("\t")
+            if line.startswith("#") or len(parts) < 3:
+                continue
+            zones[parts[2]] = parts[0].split(",")
+    except OSError:
+        pass
+    zones.setdefault("UTC", [])
+    now = dt.datetime.now(dt.timezone.utc)
+    rows = []
+    for n, (zone, countries) in enumerate(zones.items()):
+        try:
+            offset = now.astimezone(ZoneInfo(zone)).utcoffset() or dt.timedelta()
+        except Exception:  # noqa: BLE001 (a zone this tzdata lacks)
+            continue
+        minutes = int(offset.total_seconds() // 60)
+        sign = "+" if minutes >= 0 else "-"
+        region, _, city = zone.partition("/")
+        rows.append({"id": zone, "region": region if city else "Other",
+                     "city": (city or zone).replace("_", " ").replace("/", " · "),
+                     "countries": countries, "n": n,   # its place in the table (see zone_for_country)
+                     "offset": f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"})
+    rows.sort(key=lambda r: (r["region"], r["city"]))
+    return rows
+
+
+def zone_for_country(zones: list[dict], country: str) -> str:
+    """The zone a country is best known by: the first listing it first
+    (zone1970.tab puts the most populous first: US, America/New_York)."""
+    country = country.upper()
+    listed = sorted((z for z in zones if country in z["countries"]),
+                    key=lambda z: (z["countries"][0] != country, z.get("n", 0)))
+    return listed[0]["id"] if listed else ""
+
+
+async def _wifi_country() -> str:
+    """The country of the Wi-Fi's regulatory domain (learned from the access
+    point's beacons, nothing sent out), or "" ("00" is the world default)."""
+    if not shutil.which("iw"):
+        return ""
+    try:
+        out = await procutil.run(["iw", "reg", "get"], timeout=5)
+    except procutil.CommandError:
+        return ""
+    for code in re.findall(r"^country ([A-Z]{2}):", out, re.M):
+        if code != "00":
+            return code
+    return ""
