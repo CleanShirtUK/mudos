@@ -53,7 +53,7 @@ class Job:
     rate: float = 0.0  # bytes/s
     error: str = ""
     # False when a stopped download starts over (the source gives nothing to
-    # carry on from): Pause says so, and Download next waits for it instead.
+    # carry on from): Pause says so, and Download now waits for it instead.
     resumable: bool = True
     created: float = field(default_factory=time.time)
     _notify: Callable[["Job"], None] | None = field(default=None, repr=False)

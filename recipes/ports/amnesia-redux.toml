@@ -5,6 +5,10 @@ slug = "amnesia-the-dark-descent-amnesia-the-dark-descent-redux"
 exe = ["Amnesia"]
 asset = "^Amnesia-linux"
 layout = "overlay"
+# The port ignores SIGTERM and its window's close request (only its own menu
+# quits it), so Quit always ended it after the grace, playing on under the
+# Guide meanwhile: end it at once, frozen. It saves at checkpoints.
+quit = "at_once"
 
 [[games]]
 id = "tdd"

@@ -94,6 +94,7 @@ def load_port_adapters() -> dict[str, dict]:
         exe = ["relive"]                 # its program, as file-name globs
         asset = "^Amnesia-linux"         # which Linux download, when several (a regex)
         layout = "overlay"               # optional: see below
+        quit = "at_once"                 # optional: Quit ends it frozen, no grace
         [[games]]                        # each game it plays: a library entry
         id = "ao"
         title = "Oddworld: Abe's Oddysee"   # as the stores name it
@@ -114,7 +115,8 @@ def load_port_adapters() -> dict[str, dict]:
                 games = [{"id": g["id"], "title": g["title"], "files": list(g.get("files", [])),
                           "args": list(g.get("args", [])), "ids": list(g.get("ids", []))} for g in data["games"]]
                 adapter = {"slug": data["slug"], "exe": list(data.get("exe", [])), "games": games,
-                           "asset": data.get("asset", ""), "layout": data.get("layout", "")}
+                           "asset": data.get("asset", ""), "layout": data.get("layout", ""),
+                           "quit": data.get("quit", "")}
             except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as err:
                 log.error("ignoring bad recipe %s: %s", path, err)
                 continue

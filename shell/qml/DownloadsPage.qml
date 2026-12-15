@@ -27,11 +27,13 @@ SubPage {
         const running = Backend.jobs.find(j => j.state === "running" && j.id !== job.id
                                                  && j.gameId.split(":")[0] === job.gameId.split(":")[0])
         if (job.state !== "running" && job.kind === "install")
-            c.push({ label: "Download next",
+            c.push({ label: "Download now",
                      // Short: it shares the row with the label.
                      value: !running ? "" : running.resumable === false ? "After the current one"
                                                                         : "Pauses the current one",
-                     action: () => page.order("jobs.prioritise", { jobId: job.id }, job.title + " is next") })
+                     action: () => page.order("jobs.prioritise", { jobId: job.id },
+                                              running && running.resumable === false ? job.title + " is next"
+                                                                                     : job.title + " is downloading now") })
         if (job.state === "queued" || job.state === "paused") {
             c.push({ label: "Move to front", action: () => page.order("jobs.move", { jobId: job.id, to: "front" }) })
             c.push({ label: "Move to back", action: () => page.order("jobs.move", { jobId: job.id, to: "back" }) })

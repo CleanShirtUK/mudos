@@ -27,6 +27,7 @@ Browsed in the Store; once installed a port is in the Library as "PC Ports".
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import io
 import json
@@ -1344,6 +1345,15 @@ class PortsProvider(Provider):
         self._save_chosen(chosen)
 
     async def launch(self, game: dict) -> LaunchSpec:
+        spec = await self._launch(game)
+        entry = self._chosen().get(game["key"].partition("~")[0]) or {}
+        # A port that ignores every close request (Amnesia) is ended frozen
+        # under the Guide rather than played on through the grace.
+        if (self.adapters.get(entry.get("slug", "")) or {}).get("quit") == "at_once":
+            spec = replace(spec, end_at_once=True)
+        return spec
+
+    async def _launch(self, game: dict) -> LaunchSpec:
         slug, _, part = game["key"].partition("~")
         entry = self._chosen().get(slug)
         folder = self._folder(entry) if entry else None
