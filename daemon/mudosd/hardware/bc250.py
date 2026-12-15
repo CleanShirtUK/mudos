@@ -93,6 +93,9 @@ OC_LADDER: list[dict[str, Any]] = [
     {"name": "Stock", "cpuMhz": 0, "scale": 0, "gpuMaxMhz": 1500, "maxTemp": 80},
     {"name": "Efficient", "cpuMhz": 3500, "scale": -16, "gpuMaxMhz": 1550, "maxTemp": 80},
     {"name": "Performance", "cpuMhz": 3500, "scale": -22, "gpuMaxMhz": 1600, "maxTemp": 80},
+    # The GPU ceiling the console ran at before guided tuning (the user's
+    # choice, 2026-12-15): tested, not just kept; the processor as Performance.
+    {"name": "Maximum", "cpuMhz": 3500, "scale": -22, "gpuMaxMhz": 1850, "maxTemp": 80},
 ]
 
 MEM_SPLITS_GB = [4, 8, 12, 14]

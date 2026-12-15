@@ -44,8 +44,8 @@ class SpeedSettle(unittest.IsolatedAsyncioTestCase):
         return hw._test_state, helpers, tested
 
     async def test_cools_first_and_skips_stock(self):
-        state, helpers, tested = await self.run_wizard([80.0, 70.0, 59.0], [(True, ""), (True, "")])
-        self.assertEqual(tested, ["oc:Efficient", "oc:Performance"])
+        state, helpers, tested = await self.run_wizard([80.0, 70.0, 59.0], [(True, "")] * 3)
+        self.assertEqual(tested, ["oc:Efficient", "oc:Performance", "oc:Maximum"])
         self.assertNotIn("oc:Stock", helpers)
         self.assertEqual(helpers[0], "bc250-fan-apply:performance")
         self.assertEqual(helpers[-1], "bc250-fan-apply:balanced")
@@ -53,14 +53,14 @@ class SpeedSettle(unittest.IsolatedAsyncioTestCase):
 
     async def test_cools_to_baseline_not_a_fixed_number(self):
         # Baseline 40: 58 °C is not cool enough yet; 45 is.
-        await self.run_wizard([70.0, 58.0, 45.0], [(True, ""), (True, "")], baseline=40.0)
-        self.assertEqual(self.sampled, 3 + 1)      # 3 to settle before Efficient, 1 before Performance
+        await self.run_wizard([70.0, 58.0, 45.0], [(True, "")] * 3, baseline=40.0)
+        self.assertEqual(self.sampled, 3 + 1 + 1)  # 3 to settle before Efficient, 1 each after
 
     async def test_weak_cooling_stops_waiting_once_flat(self):
         # Never reaches 60 (baseline 55 + 5): it holds at 72, so the wait ends
         # once 30 s pass without a 1 °C drop, not after 5 minutes.
-        await self.run_wizard([72.0] * 400, [(True, ""), (True, "")])
-        self.assertLess(self.sampled, 2 * (bc250.SETTLE_FLAT_SAMPLES + 2) + 1)
+        await self.run_wizard([72.0] * 400, [(True, "")] * 3)
+        self.assertLess(self.sampled, 3 * (bc250.SETTLE_FLAT_SAMPLES + 2) + 1)
 
     async def test_first_step_failing_is_not_a_pass(self):
         state, helpers, _ = await self.run_wizard([], [(False, "thermal limit reached (86.9°C >= 85.0°C)")])
