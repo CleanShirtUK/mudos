@@ -34,12 +34,20 @@ FocusScope {
         Backend.call("system.bluetoothAutoPair", { active: false })
     }
 
+    // Set while this screen holds the focus it took: when it closes on its
+    // own (a controller connected), Home gets it back. Only B did that, so a
+    // newly paired controller didn't reach Home until B was pressed.
+    property bool tookFocus: false
+
     onVisibleChanged: {
         if (visible) {
             startPairing()
             forceActiveFocus()
+            tookFocus = true
         } else {
             stopPairing()
+            if (tookFocus && shell) shell.focusContent()
+            tookFocus = false
         }
     }
     Component.onDestruction: if (visible) stopPairing()
@@ -67,6 +75,7 @@ FocusScope {
     // Keyboard escape hatch for testing / keyboard-only users
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape || Buttons.is(event, Buttons.b)) {
+            root.tookFocus = false
             root.dismissed = true
             if (shell) shell.focusContent()
             event.accepted = true
