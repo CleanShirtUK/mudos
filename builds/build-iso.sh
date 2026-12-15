@@ -243,6 +243,10 @@ install -Dm644 "$SRC/builds/common/mudos-installer-gamepad.py" "$STAGED/airootfs
 install -Dm755 "$SRC/builds/common/mudos-installer-session" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-session"
 install -Dm644 "$SRC/builds/common/mudos-live-installer.service" \
     "$STAGED/airootfs/etc/systemd/system/mudos-live-installer.service"
+# The live system stops quickly (B7): Restart after installing waited the
+# default 90 s on the installer's own session (Gamescope and the installer UI).
+install -d "$STAGED/airootfs/etc/systemd/system.conf.d"
+printf '[Manager]\nDefaultTimeoutStopSec=8s\n' > "$STAGED/airootfs/etc/systemd/system.conf.d/10-mudos-live-stop.conf"
 ln -sf /etc/systemd/system/mudos-live-installer.service \
     "$STAGED/airootfs/etc/systemd/system/graphical.target.wants/mudos-live-installer.service"
 install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$STAGED/airootfs/usr/lib/mudos/mudos-seed-apply"

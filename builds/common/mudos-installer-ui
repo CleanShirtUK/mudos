@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -479,6 +480,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._focus_idx = 0
         self._wifi_auto_tried = False
         self._gamepad_style = "xbox"
+        if not preview_mode and (self.seed.get("wifi") or {}).get("ssid"):
+            threading.Thread(target=self._join_seeded_wifi, daemon=True).start()
         self._current_hints: list[tuple[str, str]] = []
 
         # Always set explicit 1280x800 default + maximize before fullscreen so Gamescope
@@ -918,6 +921,31 @@ class InstallerWindow(Adw.ApplicationWindow):
         btn.connect("clicked", lambda *_: on_click())
         return btn
 
+    def _join_seeded_wifi(self) -> None:
+        """The seeded network, joined as soon as the installer starts (B6),
+        not when its Wi-Fi screen is reached: the radio may need a few
+        seconds to come up and see it, so a short while of tries."""
+        self._wifi_auto_tried = True
+        wifi = self.seed.get("wifi") or {}
+        ssid, psk = str(wifi["ssid"]), str(wifi.get("psk") or "")
+        for _ in range(12):
+            if check_network()[0]:
+                break
+            subprocess.run(["nmcli", "dev", "wifi", "rescan", "ssid", ssid], capture_output=True, timeout=15)
+            cmd = ["nmcli", "dev", "wifi", "connect", ssid] + (["password", psk] if psk else [])
+            try:
+                if subprocess.run(cmd, capture_output=True, timeout=40).returncode == 0:
+                    break
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(5)
+        def show() -> bool:      # on the main loop: the screen, if it is up
+            stack = getattr(self, "stack", None)
+            if stack is not None and stack.get_visible_child_name() == "network":
+                self._refresh_network(scan=False)
+            return False
+        GLib.idle_add(show)
+
     def _refresh_network(self, *, scan: bool = False) -> None:
         self.net_status_lbl.set_text("Checking network & scanning Wi-Fi…")
         self._clear_box(self.wifi_list_box)
@@ -1118,7 +1146,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         if self.preview_mode:
             self.close()
             return
-        subprocess.run(["systemctl", verb], check=False)
+        # Nothing of the installer left to wait for (B7): the gamepad thread
+        # stops, the restart is queued, and the window goes.
+        if self._gamepad:
+            self._gamepad.stop()
+        subprocess.run(["systemctl", "--no-block", verb], check=False)
+        self.get_application().quit()
 
     def do_close_request(self) -> bool:
         if self._gamepad:

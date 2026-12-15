@@ -20,6 +20,8 @@ ExecStartPre=/usr/bin/chvt 1
 ExecStart=/usr/lib/mudos/mudos-installer-session
 Restart=always
 RestartSec=2
+# Ends with the restart that follows an install, not after 90 s (B7).
+TimeoutStopSec=5
 
 [Install]
 WantedBy=graphical.target
