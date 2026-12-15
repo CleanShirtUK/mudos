@@ -15,9 +15,10 @@ FocusScope {
 
     function reset() {
         show = "all"
-        list.currentIndex = 0
+        at = 0
+        first = 0
         load(false)
-        Qt.callLater(() => list.forceActiveFocus())
+        Qt.callLater(() => root.forceActiveFocus())
     }
     function load(refresh) {
         if (!gameId) return
@@ -46,10 +47,36 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) { root.closed(); event.accepted = true }
         else if (event.key === Buttons.x) {
             show = show === "all" ? "unlocked" : show === "unlocked" ? "locked" : "all"
-            list.currentIndex = 0
+            root.at = 0; root.first = 0
             console.info("guide: achievements showing", show + ":", shown.length)
             event.accepted = true
         } else if (event.key === Buttons.y) { load(true); event.accepted = true }
+        else if (event.key === Qt.Key_Down && at < shown.length - 1) { at++; event.accepted = true }
+        else if (event.key === Qt.Key_Up && at > 0) { at--; event.accepted = true }
+    }
+    // Only whole rows are ever shown (B17): the list starts at row `first`
+    // and ends at the last row that fits whole; it moves a row at a time to
+    // keep the selected one (opened to its whole description) in view.
+    property int at: 0
+    property int first: 0
+    onAtChanged: Qt.callLater(reveal)
+    onShownChanged: { at = Math.min(at, Math.max(0, shown.length - 1)); first = Math.min(first, at); Qt.callLater(reveal) }
+    function rowAt(i) { return rowsRepeater.itemAt(i) }
+    function bottomOf(i) { const r = rowAt(i), f = rowAt(first); return r && f ? r.y + r.height - f.y : 0 }
+    function reveal() {
+        if (at < first) first = at
+        while (first < at && bottomOf(at) > viewport.height) first++
+    }
+    // Rows from `first` that fit whole: the visible height ends after the last.
+    readonly property real wholeHeight: {
+        rowsColumn.height; first; viewport.height
+        let h = 0
+        for (let i = first; i < shown.length; i++) {
+            const b = bottomOf(i)
+            if (!rowAt(i) || b > viewport.height) break
+            h = b
+        }
+        return h
     }
 
     Rectangle { anchors.fill: parent; color: Theme.scrim }
@@ -93,19 +120,28 @@ FocusScope {
             }
         }
 
-        ListView {
-            id: list
+        Item {
+            id: viewport
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: hints.top
                       leftMargin: 44; rightMargin: 44; topMargin: 24; bottomMargin: 20 }
-            focus: true
+        Item {
+            id: list
+            width: parent.width
+            height: root.wholeHeight
             clip: true
+            Column {
+            id: rowsColumn
+            width: parent.width
             spacing: 8
-            keyNavigationEnabled: true
-            highlightMoveDuration: Theme.fast
+            y: root.rowAt(root.first) ? -root.rowAt(root.first).y : 0
+            Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+            Repeater {
+            id: rowsRepeater
             model: root.shown
             delegate: Rectangle {
                 required property var modelData
-                readonly property bool current: ListView.isCurrentItem && list.activeFocus
+                required property int index
+                readonly property bool current: index === root.at
                 readonly property bool hiddenOne: root.secret(modelData)
                 width: list.width
                 // The selected one opens up to its whole description.
@@ -173,10 +209,13 @@ FocusScope {
                     font.pixelSize: Theme.textSmall - 2
                 }
             }
+            }
+            }
+        }
         }
         Text {
             visible: !root.info
-            anchors.centerIn: list
+            anchors.centerIn: viewport
             text: "Looking up achievements…"
             color: Theme.textDim
             font.family: Theme.font
