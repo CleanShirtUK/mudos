@@ -222,14 +222,21 @@ class KytyPs5Provider(Provider):
         }
 
     def _count_titles(self) -> int:
-        """Fast directory count without recursive size walk (safe for event-loop RPCs)."""
-        count = 0
+        """Installed PS5 games: the library's (RomM downloads, which are not
+        in Games/PS5) and any loose folders in Games/PS5 it has not listed
+        yet. Fast: one query and a directory listing (safe for event-loop RPCs)."""
+        listed: set[str] = set()
+        conn = getattr(getattr(self.ctx, "db", None), "conn", None)
+        if conn is not None:
+            for (path,) in conn.execute("SELECT install_path FROM games WHERE platform = 'ps5' AND installed = 1"):
+                listed.add(str(path))
+        count = len(listed)
         for root in self.ps5_roots():
             if not root.is_dir():
                 continue
             try:
                 for folder in root.iterdir():
-                    if folder.is_dir() and _is_ps5_game_dir(folder):
+                    if folder.is_dir() and _is_ps5_game_dir(folder) and str(folder) not in listed:
                         count += 1
             except OSError:
                 continue

@@ -151,7 +151,7 @@ SubPage {
           action: () => page.cycleMemory() },
         { text: kyty.installed ? "Update the PS5 emulator" : "Install the PS5 emulator",
           detail: kyty.installed ? "Installed" : "Download",
-          subtitle: "Kyty. PS5 games go in Games › PS5 (" + (kyty.gamesCount || 0) + " found)",
+          subtitle: "Kyty. " + (kyty.gamesCount || 0) + (kyty.gamesCount === 1 ? " PS5 game installed" : " PS5 games installed"),
           action: () => Backend.call("kyty.install", {}, (r, e) => {
               page.shell.toast(e ? e : "Downloading the PS5 emulator (see Downloads)…", e ? "bad" : "info")
           }) },
