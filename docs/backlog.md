@@ -93,7 +93,7 @@ with better cooling.
 | F23 | Fresh images keep an offline installer on a separate recovery partition, with three complete versions once available. A disposable UEFI VM passed offline reinstall and retention checks. A full install and reinstall from the new images still need a pass. | System / Recovery | [On-disk installer](on-disk-recovery.md) |
 | F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
 | F18 | Game settings for installed RetroArch cores, Stella, PCSX2, RPCS3, Eden and Kyty PS5, plus options on the new emulators. Added first-pass Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes. Game compatibility and controller checks remain. | Emulation / Guide | [Round 2 game dumps](uat-round-2-new-scope.md#game-dumps-to-prepare) |
-| L2 | Regional date, time, number and unit formats, chosen in setup or System settings. Provide Qt translation catalogues, with language selection when catalogues are available. | Onboarding, shell | Regional formats and translation support are pre-v1 |
+| L2 | Regional date, time, number and unit formats, chosen in setup or System settings. The shell loads Qt translation catalogues and offers installed languages. Deployed to the BC-250. | Onboarding, shell | Round 2 controller check; catalogue content after v1 |
 
 ## Polish and performance
 
@@ -130,6 +130,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| L2 (2026-12-16) Regional formats in Setup and System. Checked the selector and examples in Blades and Liquid on the BC-250 and deployed the shell there. A test catalogue verified switching the shell language independently and restoring both choices on restart. | 523a39c |
 | F18 (2026-12-16) RetroArch display scaling, supported core options and Stella TV filters apply on resume. Verified in the normal BC-250 launch flow, including GameCube and Wii at 2× using Vulkan. The console build keeps the shader compiler symbols private. Game profiles stay in the same format. | 186d02f |
 | F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |
 | F4/F16 (2026-12-15) Liquid glass and Blades metal for panels, dialogs and notices. Blades Guide hints and scrolling separated. The shell built and booted on the BC-250. Saw Quick Settings in both themes in screenshots. The other surfaces still need the TV check. | 4d0d11b, 3fb75b8 |

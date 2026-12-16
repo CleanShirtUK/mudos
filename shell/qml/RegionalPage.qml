@@ -47,13 +47,11 @@ SubPage {
             const next = page.onChosen
             shell.pop()
             next()
-        } else {
-            showView(hasLanguages ? "" : "formats")
         }
     }
 
     aside: ({
-        title: qsTr("Regional formats"),
+        title: qsTr("Format preview"),
         about: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
         facts: [
             { label: qsTr("Date"), value: Format.date(page.example, Locale.ShortFormat, page.preview) },
