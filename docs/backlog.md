@@ -133,6 +133,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| System Updates (2026-12-16) reports failed package checks and installs fakeroot. The BC-250 checker found 66 pending packages after the dependency was restored. | c30fdca |
 | L2 (2026-12-16) Regional formats in Setup and System. Checked the selector and examples in Blades and Liquid on the BC-250 and deployed the shell there. A test catalogue verified switching the shell language independently and restoring both choices on restart. | 523a39c |
 | F18 (2026-12-16) RetroArch display scaling, supported core options and Stella TV filters apply on resume. Verified in the normal BC-250 launch flow, including GameCube and Wii at 2× using Vulkan. The console build keeps the shader compiler symbols private. Game profiles stay in the same format. | 186d02f |
 | F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |
