@@ -26,6 +26,16 @@
    run in the listed emulator. Check install, controller input, saving,
    Guide and Quit from the Mudos UI. The new launch paths are first passes.
 
+## USB Creator
+
+- [ ] In Mudos Desktop, cancel an ISO download and start it again. Check the
+  ISO verifies and the USB Creator goes back to its ready state after cancel.
+- [ ] With a disposable USB stick, start writing the image and press Cancel
+  while it is writing. Wait for Mudos Desktop to report that it has stopped.
+  Repeat during verification, then write again without cancelling and boot
+  the finished stick. Check that a cancelled write leaves the stick selected
+  for retry and that a complete write still handles the seed and eject option.
+
 ## Game dumps to prepare
 
 | Platform | First test format and other inputs |

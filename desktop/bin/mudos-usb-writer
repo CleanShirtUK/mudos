@@ -16,12 +16,28 @@ import errno
 import hashlib
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Callable
+
+
+class WriteCancelled(Exception):
+    pass
+
+
+def check_cancelled() -> None:
+    # The creator holds stdin open while it wants the write to continue.
+    if select.select([sys.stdin], [], [], 0)[0]:
+        raise WriteCancelled()
+
+
+def continue_write() -> None:
+    """The standalone CLI does not monitor stdin unless requested."""
 
 
 def emit(stage: str, progress: float, detail: str = "") -> None:
@@ -83,7 +99,7 @@ def eject_usb(device: str) -> bool:
     return False
 
 
-def write_iso(iso_path: Path, device: str) -> tuple[int, str]:
+def write_iso(iso_path: Path, device: str, check: Callable[[], None] = continue_write) -> tuple[int, str]:
     total = iso_path.stat().st_size
     if total <= 0:
         raise RuntimeError("ISO file is empty.")
@@ -94,28 +110,37 @@ def write_iso(iso_path: Path, device: str) -> tuple[int, str]:
     t0 = time.monotonic()
     last_emit = 0.0
     src_hash = hashlib.sha256()
+    check()
     try:
         with open(iso_path, "rb") as src, open(device, "wb", buffering=0) as dst:
             fd = dst.fileno()
-            while buf := src.read(chunk_size):
-                src_hash.update(buf)
-                dst.write(buf)
-                n = len(buf)
-                written += n
-                since_sync += n
-                if since_sync >= sync_every:
-                    os.fdatasync(fd)
-                    since_sync = 0
-                now = time.monotonic()
-                if now - last_emit >= 0.4 or written >= total:
-                    mb_s = (written / (1024 * 1024)) / max(0.1, now - t0)
-                    emit(
-                        "Flashing Mudos OS image…",
-                        0.72 * (written / total),
-                        f"{written / (1024**2):.0f} / {total / (1024**2):.0f} MB ({mb_s:.1f} MB/s)",
-                    )
-                    last_emit = now
-            os.fsync(fd)
+            try:
+                while buf := src.read(chunk_size):
+                    src_hash.update(buf)
+                    remaining = memoryview(buf)
+                    while remaining:
+                        check()
+                        n = dst.write(remaining)
+                        if not n:
+                            raise OSError(errno.EIO, "Short write to USB device")
+                        remaining = remaining[n:]
+                        written += n
+                        since_sync += n
+                    if since_sync >= sync_every:
+                        os.fdatasync(fd)
+                        since_sync = 0
+                    now = time.monotonic()
+                    if now - last_emit >= 0.4 or written >= total:
+                        mb_s = (written / (1024 * 1024)) / max(0.1, now - t0)
+                        emit(
+                            "Flashing Mudos OS image…",
+                            0.72 * (written / total),
+                            f"{written / (1024**2):.0f} / {total / (1024**2):.0f} MB ({mb_s:.1f} MB/s)",
+                        )
+                        last_emit = now
+            finally:
+                if written:
+                    os.fsync(fd)
     except OSError as err:
         at_mb = written / (1024 * 1024)
         if err.errno in (errno.EIO, errno.ENODEV, errno.ENXIO):
@@ -131,7 +156,8 @@ def write_iso(iso_path: Path, device: str) -> tuple[int, str]:
     return total, src_hash.hexdigest()
 
 
-def verify_written_iso(device: str, expected_bytes: int, expected_sha256: str) -> None:
+def verify_written_iso(device: str, expected_bytes: int, expected_sha256: str,
+                       check: Callable[[], None] = continue_write) -> None:
     """Drop page cache and read back written ISO bytes from USB to catch silent media corruption."""
     emit("Verifying flashed USB image (SHA-256)…", 0.74, "Flushing cache & reading back")
     if shutil.which("blockdev"):
@@ -147,6 +173,7 @@ def verify_written_iso(device: str, expected_bytes: int, expected_sha256: str) -
         except (AttributeError, OSError):
             pass
         while read_total < expected_bytes:
+            check()
             want = min(chunk_size, expected_bytes - read_total)
             buf = fh.read(want)
             if not buf:
@@ -214,6 +241,7 @@ def main() -> int:
     parser.add_argument("--iso", required=True)
     parser.add_argument("--device", required=True)
     parser.add_argument("--seed", default="")
+    parser.add_argument("--cancel-on-stdin", action="store_true")
     args = parser.parse_args()
 
     if os.geteuid() != 0:
@@ -225,16 +253,31 @@ def main() -> int:
         print(f"ISO not found: {iso}", file=sys.stderr)
         return 2
 
-    emit("Verifying USB device safety…", 0.02, args.device)
-    verify_usb_target(args.device)
-    emit("Unmounting existing USB partitions…", 0.05, args.device)
-    unmount_children(args.device)
-    total_bytes, expected_sha = write_iso(iso, args.device)
-    verify_written_iso(args.device, total_bytes, expected_sha)
-    if args.seed:
-        write_seed_partition(args.device, Path(args.seed))
-    emit("Syncing buffers…", 0.96, "Finalizing write")
-    os.sync()
+    check = check_cancelled if args.cancel_on_stdin else continue_write
+    writing = False
+    try:
+        check()
+        emit("Verifying USB device safety…", 0.02, args.device)
+        verify_usb_target(args.device)
+        check()
+        emit("Unmounting existing USB partitions…", 0.05, args.device)
+        unmount_children(args.device)
+        check()
+        writing = True
+        total_bytes, expected_sha = write_iso(iso, args.device, check)
+        check()
+        verify_written_iso(args.device, total_bytes, expected_sha, check)
+        check()
+        if args.seed:
+            write_seed_partition(args.device, Path(args.seed))
+        emit("Syncing buffers…", 0.96, "Finalizing write")
+        os.sync()
+        check()
+    except WriteCancelled:
+        detail = ("The USB may contain an incomplete image. Create the USB again before using it."
+                  if writing else "Cancelled before writing to the USB.")
+        emit("Cancelled", 0.0, detail)
+        return 130
     emit("Safely ejecting USB drive…", 0.99, args.device)
     ejected = eject_usb(args.device)
     msg = (

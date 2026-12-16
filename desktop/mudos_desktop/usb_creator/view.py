@@ -16,6 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..daemon import DaemonClient
 from ..guides import make_link_button
+from .cancel import WRITER_CANCELLED, Cancelled, FlashCancellation
 from .disks import UsbDrive, list_usb_drives
 from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
 
@@ -77,6 +78,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
         self._flashing = False
+        self._flash_cancel: FlashCancellation | None = None
+        self._close_after_flash = False
         self._ra_token: str = ""
         self._hs_port: int = 22
         self._auto_imported = False
@@ -233,6 +236,11 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.flash_btn.add_css_class("pill")
         self.flash_btn.connect("clicked", lambda *_: self._confirm_flash())
         self.progress_row.add_suffix(self.flash_btn)
+        self.cancel_btn = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER, visible=False)
+        self.cancel_btn.set_tooltip_text("Stop creation. A USB write may leave an incomplete image.")
+        self.cancel_btn.connect("clicked", lambda *_: self._cancel_flash())
+        self.progress_row.add_suffix(self.cancel_btn)
+        self.parent_win.connect("close-request", self._close_during_flash)
         usb_grp.add(self.progress_row)
 
         self.progress_bar = Gtk.ProgressBar(show_text=True, visible=False, margin_top=6, margin_bottom=6)
@@ -492,8 +500,11 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
     def _set_progress(self, frac: float, title: str, subtitle: str = "") -> None:
         def apply() -> bool:
+            if self._flash_cancel is not None and self._flash_cancel.event.is_set():
+                return False
             self.progress_bar.set_visible(True)
             if frac < 0:
+                self.progress_bar.set_text("")
                 self.progress_bar.pulse()
             else:
                 self.progress_bar.set_fraction(max(0.0, min(1.0, frac)))
@@ -504,17 +515,40 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return False
         GLib.idle_add(apply)
 
-    def _finish_flash(self, ok: bool, message: str) -> None:
+    def _cancel_flash(self) -> None:
+        if self._flash_cancel is not None:
+            self._flash_cancel.cancel()
+            self.cancel_btn.set_sensitive(False)
+            self.progress_row.set_title("Cancelling USB creation…")
+            self.progress_row.set_subtitle("Waiting for the current operation to stop.")
+
+    def _close_during_flash(self, _window: Gtk.Window) -> bool:
+        if self._flash_cancel is None:
+            return False
+        self._close_after_flash = True
+        self._cancel_flash()
+        return True
+
+    def _finish_flash(self, ok: bool, message: str, *, cancelled: bool = False) -> None:
         def apply() -> bool:
             self._flashing = False
+            self._flash_cancel = None
+            self.cancel_btn.set_visible(False)
             self.flash_btn.set_sensitive(bool(self.drives))
-            self.progress_row.set_title("USB Stick Ready &amp; Ejected!" if ok else "USB Creation Failed")
+            title = "USB Stick Ready" if ok else "USB Creation Cancelled" if cancelled else "USB Creation Failed"
+            self.progress_row.set_title(title)
             self.progress_row.set_subtitle(GLib.markup_escape_text(message))
             if ok:
                 self.progress_bar.set_fraction(1.0)
                 self.progress_bar.set_text("100%")
                 self.refresh_drives()
             else:
+                self.progress_bar.set_visible(False)
+            if self._close_after_flash:
+                self._close_after_flash = False
+                self.parent_win.close()
+                return False
+            if not (ok or cancelled):
                 dlg = Adw.AlertDialog(heading="USB Creation Failed", body=message)
                 dlg.add_response("ok", "OK")
                 dlg.set_default_response("ok")
@@ -524,20 +558,29 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         GLib.idle_add(apply)
 
     def _start_flash(self, drive: UsbDrive) -> None:
+        if self._flashing:
+            return
         writer = _find_usb_writer()
         if not writer:
             self.on_toast("mudos-usb-writer helper not found.")
             return
-        self._flashing = True
-        self.flash_btn.set_sensitive(False)
         seed_payload = self.build_seed()
         build_id = self.selected_build
         channel = self.selected_channel
         local_iso = self.local_iso
+        cancel = FlashCancellation()
+        self._flashing = True
+        self._flash_cancel = cancel
+        self.flash_btn.set_sensitive(False)
+        self.cancel_btn.set_sensitive(True)
+        self.cancel_btn.set_visible(True)
 
         def worker() -> None:
             seed_file = None
+            success = stopped = False
+            message = "USB creation failed."
             try:
+                cancel.check()
                 # Step 1: Locate or download ISO
                 if local_iso is not None:
                     iso_path = local_iso
@@ -546,6 +589,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     chan_label = next((lbl for lbl, cid in CHANNELS if cid == channel), channel)
                     self._set_progress(-1.0, "Checking GitHub Releases…", f"Looking up latest {build_id} ISO ({chan_label})")
                     asset = fetch_latest_iso_asset(build_id, channel=channel)
+                    cancel.check()
                     if not asset:
                         raise RuntimeError(
                             f"No published '{build_id}' ISO release found on GitHub ({chan_label}) yet. "
@@ -554,14 +598,17 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     iso_path = download_iso(
                         asset,
                         lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
+                        cancel.event,
                     )
 
+                cancel.check()
                 # Step 2: Write temporary restricted seed file, with a Home
                 # Saves key made for this console (B12) when Home Saves is on here.
                 if seed_payload.get("homesaves", {}).get("host"):
                     self._set_progress(0.46, "Adding the console to Home Saves…", "")
                     if key := self._console_key():
                         seed_payload["homesaves"]["consoleKey"] = key
+                cancel.check()
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)
@@ -572,36 +619,57 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 self._set_progress(0.48, "Waiting for administrator authorization…", f"Target: {drive.path}")
                 pkexec = shutil.which("pkexec")
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
-                    str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file)
+                    str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
+                    "--cancel-on-stdin",
                 ]
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                assert proc.stdout is not None
+                cancel.check()
                 last_err = ""
                 done_detail = ""
-                for line in proc.stdout:
-                    line = line.strip()
-                    if not line:
-                        continue
+                cancelled_detail = ""
+                with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True, errors="replace") as proc:
+                    assert proc.stdout is not None
+                    cancel.watch_writer(proc)
                     try:
-                        ev = json.loads(line)
-                        frac = 0.50 + 0.50 * float(ev.get("progress", 0.0))
-                        detail = str(ev.get("detail") or "")
-                        if ev.get("stage") == "Done" and detail:
-                            done_detail = detail
-                        self._set_progress(frac, str(ev.get("stage") or "Writing USB…"), detail)
-                    except ValueError:
-                        last_err = line
-                rc = proc.wait()
-                if rc != 0:
+                        for line in proc.stdout:
+                            line = line.strip()
+                            if not line:
+                                continue
+                            try:
+                                ev = json.loads(line)
+                                if not isinstance(ev, dict):
+                                    last_err = line
+                                    continue
+                                stage = str(ev.get("stage") or "Writing USB…")
+                                detail = str(ev.get("detail") or "")
+                                frac = 0.50 + 0.50 * float(ev.get("progress", 0.0))
+                                if stage == "Done":
+                                    done_detail = detail
+                                elif stage == "Cancelled":
+                                    cancelled_detail = detail
+                                self._set_progress(frac, stage, detail)
+                            except (TypeError, ValueError):
+                                last_err = line
+                        rc = proc.wait()
+                    finally:
+                        cancel.close()
+                if rc == WRITER_CANCELLED or (rc == 126 and cancel.event.is_set()):
+                    raise Cancelled(cancelled_detail)
+                if rc:
                     raise RuntimeError(last_err or f"USB writer exited with status {rc}")
-                self._finish_flash(True, done_detail or f"Bootable Mudos ({build_id}) USB stick created and safely ejected!")
+                success = True
+                message = done_detail or f"Bootable Mudos ({build_id}) USB stick created."
+            except Cancelled as err:
+                stopped = True
+                message = str(err) or "Cancelled before writing to the USB."
             except Exception as err:  # noqa: BLE001
-                self._finish_flash(False, str(err))
+                message = str(err)
             finally:
                 if seed_file:
                     try:
                         seed_file.unlink(missing_ok=True)
                     except OSError:
                         pass
+                self._finish_flash(success, message, cancelled=stopped)
 
         threading.Thread(target=worker, name="mudos-usb-flash", daemon=True).start()

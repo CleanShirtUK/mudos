@@ -15,7 +15,7 @@ UAT round 1 ran on the BC-250 on 2026-12-14 and 15. Its findings are fixed on
 **round 3** is expected before a release candidate. The pre-v1 items
 below are in scope for the first release.
 
-**Development handed to round 2:** F4/F16, F20, F22, F13/F13b, F18, F12,
+**Development handed to round 2:** F4/F16, F8, F20, F22, F13/F13b, F18, F12,
 F23 and O7 have changes on `dev`. See the fixed table for what ran
 on the BC-250 and the [round 2 checklist additions](uat-round-2-additions.md)
 for the new checks. Build pc, handheld and bc250 images from `dev` once the
@@ -60,9 +60,10 @@ follows what they see), B3 (fan noise cleared. The remaining guided run on
 8 cores can exercise graphics-core and clock changes and needs the owner),
 O5 (upstream core).
 
-**Before v1:** USB Creator cancellation (F8), the mod manager (F9),
-managed external launchers (F10), and regional formats and translation
-support (L2). Translation text can be added after v1.
+**Pre-v1 development still open:** the mod manager (F9) and managed external
+launchers (F10). USB Creator cancellation (F8) and regional formats and
+translation support (L2) are ready for round 2. Translation text can be added
+after v1.
 
 **After v1:** L1, translation catalogue content, and the case redesign
 with better cooling.
@@ -82,7 +83,7 @@ with better cooling.
 |---|---|---|---|
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels. **Built 2026-12-15** (Bc250TestScreen: stage, progress, temperatures, B stops; guided tuning's steps and results); not yet seen on screen | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
-| F8 | USB Creator cancellation. Cancel an ISO download or an in-progress write in Mudos Desktop. | Desktop | Promoted to pre-v1 |
+| F8 | Cancel an ISO download, write or verification in Mudos Desktop. Checked with a stalled download, a file-backed writer fixture and the GTK UI. Try it on a disposable USB stick in round 2. | Desktop | [Round 2 USB check](uat-round-2-new-scope.md#usb-creator) |
 | F9 | Built-in mod manager and per-game mod catalogue. Candidate sources include Thunderstore, Nexus Mods, GameBanana, mod.io and Steam Workshop. | Library / mods | Promoted to pre-v1; features_backlog.md "F6" |
 | F10 | Managed Battle.net, EA App and Ubisoft Connect in separate prefixes, with their games in the library. | Library / launchers | Promoted to pre-v1; features_backlog.md "F7" |
 | F12 | Google Drive and Dropbox selected for v1, alongside SSH. Live OAuth needs the two app registrations and test accounts. | Saves | User request, UAT 2026-12-14 |
