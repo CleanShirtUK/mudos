@@ -3,28 +3,29 @@ import Mudos
 
 SubPage {
     id: page
-    title: qsTr("Mods")
+    title: browsing ? qsTr("Mod store") : qsTr("Manage mods")
     property string gameId: ""
     property string gameTitle: ""
     property var profile: ({ mods: [], archives: [], canApply: true })
     property bool busy: false
-    property bool browsing: false
+    property bool browsing: true
     property string search: ""
     property string typed: ""
     property var packages: []
+    property string catalogueError: ""
     property bool pendingInstallRefresh: false
     readonly property var download: shell.jobFor("mods:" + gameId)
     onBack: () => {
-        if (!browsing) return false
-        browsing = false
+        if (browsing) return false
+        browsing = true
         return true
     }
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: (browsing && (menu.items[menu.currentIndex] || {}).panel) || ({
         title: page.gameTitle,
-        about: qsTr("Put a ZIP in Inbox/Mods with paths relative to the game folder. Enable an imported mod to use it on the next launch."),
+        about: browsing ? "" : qsTr("Put a compatible mod file in Inbox/Mods. Enable an imported mod to use it on the next launch."),
         note: !page.profile.canApply ? qsTr("Bubblewrap is required to apply mods.")
-              : qsTr("When mods replace the same file, the one lower in the list takes priority.")
+              : browsing ? "" : qsTr("When mods replace the same file, the one lower in the list takes priority.")
     })
     asideMinHeight: menu.contentHeight
 
@@ -48,9 +49,10 @@ SubPage {
         if (busy) return
         search = query
         busy = true
+        catalogueError = ""
         Backend.call("mods.catalogue", { gameId: page.gameId, query: query }, (result, error) => {
-            if (error) page.shell.toast(error, "bad")
-            else page.packages = result
+            page.catalogueError = error || ""
+            page.packages = error ? [] : result
             busy = false
             refreshAfterInstall()
         })
@@ -65,16 +67,39 @@ SubPage {
     }
 
     function install(mod) {
-        const action = mod.installed ? qsTr("Update") : qsTr("Install")
-        confirm.ask(qsTr("%1 %2?").arg(action).arg(mod.name),
-            qsTr("Downloads and enables this mod and any required mods."), action, () => {
-                Backend.call("mods.installPackage", { gameId: page.gameId, package: mod.id }, (result, error) => {
-                    if (error) page.shell.toast(error, "bad")
-                })
-            }, false)
+        if (!mod.chooseFile) {
+            confirmInstall(mod, "", "")
+            return
+        }
+        busy = true
+        Backend.call("mods.files", { gameId: gameId, package: mod.id }, (files, error) => {
+            busy = false
+            if (error || !files.length) {
+                shell.toast(error || qsTr("This mod has no compatible downloads."), "bad")
+            } else {
+                options.title = qsTr("Choose a download")
+                options.rows = files.map(file => ({
+                    label: file.name,
+                    action: () => page.confirmInstall(mod, file.id, file.name)
+                }))
+                options.show()
+            }
+            refreshAfterInstall()
+        })
     }
 
-    Component.onCompleted: call("status", {})
+    function confirmInstall(mod, fileId, fileName) {
+        const action = mod.installed ? qsTr("Update") : qsTr("Install")
+        const detail = fileName || (mod.source === "Steam Workshop" ? qsTr("Installs and subscribes to this Workshop item.")
+                                     : qsTr("Downloads and enables this mod and any required mods."))
+        confirm.ask(qsTr("%1 %2?").arg(action).arg(mod.name), detail, action, () => {
+            Backend.call("mods.installPackage", { gameId: page.gameId, package: mod.id, fileId: fileId }, (result, error) => {
+                if (error) page.shell.toast(error, "bad")
+            })
+        }, false)
+    }
+
+    Component.onCompleted: call("status", {}, () => find(""))
     Connections {
         target: Backend
         function onNotification(method, params) {
@@ -99,23 +124,32 @@ SubPage {
                                 keyboard.visible = true
                                 keyboard.forceActiveFocus()
                             } })
+                rows.push({ text: qsTr("Manage installed mods"), enabled: !page.busy,
+                            action: () => { page.browsing = false; page.call("status", {}) } })
                 if (page.download) rows.push({ text: qsTr("Cancel download"), subtitle: page.download.stage,
                     action: () => Backend.call("jobs.cancel", { jobId: page.download.id }) })
                 for (const mod of page.packages) {
-                    const ready = mod.installed && mod.version === mod.installed
-                    rows.push({ text: mod.name, subtitle: mod.author,
-                                detail: ready ? qsTr("Installed") : mod.installed ? qsTr("Update") : qsTr("Install"),
-                                enabled: !page.busy && !page.download && !ready,
+                    const ready = mod.installed && (mod.chooseFile || !mod.version || mod.version === mod.installed)
+                    rows.push({ text: mod.name, subtitle: [mod.author, mod.source].filter(Boolean).join(" · "),
+                                detail: ready ? qsTr("Installed") : mod.chooseFile ? qsTr("Choose file")
+                                        : mod.installed ? qsTr("Update") : qsTr("Install"),
+                                enabled: !page.busy && !page.download && (!ready || mod.chooseFile),
                                 panel: { title: mod.name, about: mod.description,
-                                         facts: [{ label: qsTr("Version"), value: mod.version }] },
+                                         facts: mod.version ? [{ label: qsTr("Version"), value: mod.version }] : [] },
                                 action: () => page.install(mod) })
                 }
-                if (!page.busy && !page.packages.length)
-                    rows.push({ text: qsTr("No results"), enabled: false })
+                if (page.busy && !page.packages.length)
+                    rows.push({ text: qsTr("Looking for mods…"), enabled: false })
+                else if (page.catalogueError)
+                    rows.push({ text: qsTr("Retry catalogue"), subtitle: page.catalogueError,
+                                action: () => page.find(page.search) })
+                else if (!page.packages.length)
+                    rows.push({ text: page.search ? qsTr("No results") : qsTr("No catalogue mods found for this game"),
+                                enabled: false })
                 return rows
             }
-            if (page.profile.hasCatalogue) rows.push({ text: qsTr("Browse mods"), enabled: !page.busy,
-                action: () => { page.browsing = true; page.find("") } })
+            rows.push({ text: qsTr("Mod store"), enabled: !page.busy,
+                        action: () => { page.browsing = true; page.find(page.search) } })
             for (let i = 0; i < page.profile.mods.length; ++i) {
                 const mod = page.profile.mods[i]
                 rows.push({
@@ -123,6 +157,11 @@ SubPage {
                     detail: mod.enabled ? qsTr("Enabled") : qsTr("Disabled"),
                     enabled: !page.busy,
                     action: () => {
+                        if (mod.kind === "workshop") {
+                            confirm.ask(qsTr("Remove %1?").arg(mod.name), qsTr("Unsubscribes and removes the Workshop download."),
+                                qsTr("Remove"), () => page.call("removeWorkshop", { modId: mod.id }))
+                            return
+                        }
                         options.title = mod.name
                         options.rows = [{
                             label: mod.enabled ? qsTr("Disable") : qsTr("Enable"),
@@ -134,13 +173,14 @@ SubPage {
                         }] : []).concat([{
                             label: qsTr("Remove"),
                             action: () => confirm.ask(qsTr("Remove %1?").arg(mod.name),
-                                qsTr("The archive remains in Inbox/Mods."), qsTr("Remove"),
+                                "", qsTr("Remove"),
                                 () => page.edit(mod.id, "remove"))
                         }])
                         options.show()
                     }
                 })
             }
+            if (page.profile.archives.length) rows.push({ text: qsTr("Import from Inbox"), enabled: false })
             for (const archive of page.profile.archives) {
                 rows.push({
                     text: archive, detail: qsTr("Import"), enabled: !page.busy,

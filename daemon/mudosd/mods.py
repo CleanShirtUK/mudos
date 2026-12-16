@@ -1,4 +1,4 @@
-"""Per-game mod profiles and launch-time overlays for managed PC games."""
+"""Per-game mod catalogues, profiles and launch-time overlays."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -14,19 +15,37 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from threading import Event
 
-from . import thunderstore
+from . import emulator_mods, gamebanana, thunderstore
+from .emulator_settings import system_for
 from .jobs import Job
+from .providers.base import ProviderError
 from .rpc import RpcError
 
-SUPPORTED_PROVIDERS = {"epic", "gog"}
+OVERLAY_PROVIDERS = {"battlenet", "ea", "epic", "gog", "ports", "ubisoft"}
 MAX_FILES = 20_000
 MAX_BYTES = 2 << 30
+WORKSHOP_PACKAGE = re.compile(r"workshop:([1-9][0-9]{0,19})")
+
+
+def _workshop_app(game: dict) -> str:
+    extra = game.get("extra") or {}
+    app_id = str(extra.get("appId") or "")
+    return app_id if game.get("provider") == "steam" and not extra.get("desktopSteam") and app_id.isdecimal() else ""
 
 
 def supported(game: dict) -> bool:
-    return (game.get("provider") in SUPPORTED_PROVIDERS
-            and game.get("platform") in {"linux", "windows"}
-            and bool(game.get("installed") and game.get("install_path")))
+    if not game.get("installed") or not game.get("install_path"):
+        return False
+    system = system_for(game)
+    return (bool(_workshop_app(game)) or system in emulator_mods.PATCH_SYSTEMS or system in emulator_mods.TEXTURE_IDS
+            or system in emulator_mods.CONTENT_ROOTS or system == "wiiu"
+            or (game.get("provider") in OVERLAY_PROVIDERS and game.get("platform") in {"linux", "windows"}))
+
+
+def _extensions(game: dict) -> set[str]:
+    if _workshop_app(game):
+        return set()
+    return {".zip"} | (emulator_mods.PATCH_EXTENSIONS if system_for(game) in emulator_mods.PATCH_SYSTEMS else set())
 
 
 class Mods:
@@ -34,6 +53,7 @@ class Mods:
         self.ctx = ctx
         self._importing: set[str] = set()
         self.store = thunderstore.Thunderstore()
+        self.gamebanana = gamebanana.GameBanana()
 
     def _game(self, game_id: str) -> dict:
         game = self.ctx.library.game(game_id)
@@ -79,55 +99,110 @@ class Mods:
 
     def rpc_status(self, game_id: str) -> dict:
         game = self._game(game_id)
+        extensions = _extensions(game)
         self.inbox.mkdir(parents=True, exist_ok=True)
         return {
             "mods": self._profile(game_id),
             "archives": sorted(p.name for p in self.inbox.iterdir()
-                               if p.suffix.lower() == ".zip" and p.is_file() and not p.is_symlink()),
+                               if p.suffix.lower() in extensions and p.is_file() and not p.is_symlink()),
             "inbox": str(self.inbox),
-            "canApply": bool(shutil.which("bwrap")),
-            "hasCatalogue": bool(thunderstore.community_for(game) and game["platform"] == "windows"),
+            "canApply": bool(_workshop_app(game) or shutil.which("bwrap")) or system_for(game) in emulator_mods.PATCH_SYSTEMS,
+            "extensions": sorted(extensions),
+            "hasCatalogue": True,
         }
 
     async def rpc_import(self, game_id: str, archive: str = "", local_path: str = "") -> dict:
-        self._game(game_id)
+        game = self._game(game_id)
         self._check_idle(game_id)
         if local_path and self.ctx.mode == "desktop" and Path(local_path).is_absolute():
             source = Path(local_path)
         elif archive and archive == Path(archive).name:
             source = self.inbox / archive
         else:
-            raise RpcError("Choose a ZIP from Inbox/Mods.", code=412)
-        if source.suffix.lower() != ".zip":
-            raise RpcError("Choose a ZIP file.", code=412)
+            raise RpcError("Choose a file from Inbox/Mods.", code=412)
+        if source.suffix.lower() not in _extensions(game):
+            raise RpcError("Choose a supported mod file.", code=412)
         if not source.is_file() or source.is_symlink():
-            raise RpcError("The ZIP is unavailable.", code=404)
-        mod_id = uuid.uuid4().hex
+            raise RpcError("The mod file is unavailable.", code=404)
         folder = self._dir(game_id)
         folder.mkdir(parents=True, exist_ok=True)
         self._importing.add(game_id)
         try:
             with tempfile.TemporaryDirectory(prefix="import-", dir=folder) as pending:
                 staged = Path(pending) / "files"
-                staged.mkdir()
                 try:
-                    await _stage_in_thread(extract_mod, source, staged)
+                    details = await _stage_in_thread(_stage_payload, game, source, staged)
                 except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
                     raise RpcError(f"Could not import this mod: {err}", code=412) from err
-                profile = self._profile(game_id)
-                profile.append({"id": mod_id, "name": source.stem, "enabled": False})
-                dest = folder / mod_id
-                staged.replace(dest)
-                try:
-                    self._save(game_id, profile)
-                except OSError:
-                    shutil.rmtree(dest)
-                    raise
+                self._publish(game_id, staged, {"name": source.stem, "enabled": False, **details})
         finally:
             self._importing.discard(game_id)
         return self.rpc_status(game_id)
 
+    def _publish(self, game_id: str, staged: Path, entry: dict) -> None:
+        profile = self._profile(game_id)
+        folder = self._dir(game_id)
+        entry["id"] = uuid.uuid4().hex
+        previous = next((mod for mod in profile if entry.get("source")
+                         and mod.get("source") == entry["source"]), None)
+        if entry["enabled"]:
+            _select_patch(profile, entry)
+        if previous is None:
+            profile.append(entry)
+        else:
+            profile[profile.index(previous)] = entry
+        dest = folder / entry["id"]
+        staged.replace(dest)
+        try:
+            self._save(game_id, profile)
+        except OSError:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
+        if previous is not None:
+            shutil.rmtree(folder / previous["id"], ignore_errors=True)
+
     async def rpc_catalogue(self, game_id: str, query: str = "") -> list[dict]:
+        game = self._game(game_id)
+        query = query.strip()[:160]
+        if app_id := _workshop_app(game):
+            return await self._workshop_results(game_id, app_id, query)
+        requests = [asyncio.to_thread(self.gamebanana.search, game["title"], query)]
+        if game["platform"] == "windows" and thunderstore.community_for(game):
+            requests.insert(0, self._thunderstore_results(game_id, query))
+        parts = await asyncio.gather(*requests, return_exceptions=True)
+        results = [mod for part in parts if isinstance(part, list) for mod in part]
+        if not results and any(isinstance(part, Exception) for part in parts):
+            raise RpcError("Could not load the mod catalogue. Try again.")
+        installed = {mod.get("source"): mod for mod in self._profile(game_id)}
+        for mod in results:
+            if mod.get("chooseFile"):
+                mod["installed"] = installed.get(mod["id"], {}).get("fileId", "")
+        return results
+
+    async def _workshop(self, *args: str, timeout: float = 30):
+        workshop = getattr(self.ctx.library.provider("steam"), "workshop", None)
+        if workshop is None:
+            raise RpcError("Steam Workshop is unavailable on this installation.", code=412)
+        try:
+            return await workshop(*args, timeout=timeout)
+        except ProviderError as err:
+            raise RpcError(f"Steam Workshop: {err}") from err
+
+    async def _workshop_results(self, game_id: str, app_id: str, query: str) -> list[dict]:
+        args = ["browse", app_id, "--count", "30"]
+        if query:
+            args.extend(["--search", query, "--sort", "text"])
+        response = await self._workshop(*args)
+        if not isinstance(response, dict) or not isinstance(response.get("items"), list):
+            raise RpcError("Steam Workshop returned an unexpected response.")
+        installed = {mod.get("source") for mod in self._profile(game_id)}
+        return [{"id": key, "name": item["title"], "description": "", "author": item.get("creator_name", ""),
+                 "source": "Steam Workshop", "version": "", "installed": "Workshop" if key in installed else ""}
+                for item in response["items"]
+                if str(item.get("app_id")) == app_id and item.get("kind") == "Item" and item.get("title")
+                and WORKSHOP_PACKAGE.fullmatch(key := f"workshop:{item.get('id')}")]
+
+    async def _thunderstore_results(self, game_id: str, query: str) -> list[dict]:
         catalogue = await self._catalogue(game_id)
         installed = {mod.get("source"): mod for mod in self._profile(game_id)}
         results = []
@@ -144,10 +219,21 @@ class Mods:
             results.append({
                 "id": key, "name": label, "author": package["owner"],
                 "description": description, "version": version["version_number"],
-                "installed": current, "downloads": version.get("downloads", 0),
+                "installed": current, "downloads": version.get("downloads", 0), "source": "Thunderstore",
             })
         results.sort(key=lambda item: (-item["downloads"], item["name"].casefold()))
         return results[:30]
+
+    async def rpc_files(self, game_id: str, package: str) -> list[dict]:
+        game = self._game(game_id)
+        _, files = await self._gamebanana_files(game, package)
+        return [{k: file[k] for k in ("id", "name", "size", "version")} for file in files]
+
+    async def _gamebanana_files(self, game: dict, package: str) -> tuple[str, list[dict]]:
+        try:
+            return await asyncio.to_thread(self.gamebanana.files, game["title"], package, _extensions(game))
+        except (OSError, ValueError, TypeError, KeyError) as err:
+            raise RpcError(f"Could not load files for this mod: {err}", code=412) from err
 
     async def _catalogue(self, game_id: str) -> dict:
         game = self._game(game_id)
@@ -159,19 +245,103 @@ class Mods:
         except (OSError, ValueError, TypeError, KeyError) as err:
             raise RpcError("Could not load the Thunderstore catalogue. Try again.") from err
 
-    async def rpc_install_package(self, game_id: str, package: str) -> dict:
+    async def rpc_install_package(self, game_id: str, package: str, file_id: str = "") -> dict:
         game = self._game(game_id)
         self._check_idle(game_id)
-        if not thunderstore.PACKAGE.fullmatch(package):
+        from_workshop = WORKSHOP_PACKAGE.fullmatch(package)
+        from_gamebanana = bool(gamebanana.PACKAGE.fullmatch(package))
+        if not (from_workshop or from_gamebanana or thunderstore.PACKAGE.fullmatch(package)):
             raise RpcError("Choose a mod from the catalogue.", code=412)
+        if bool(from_workshop) != bool(_workshop_app(game)):
+            raise RpcError("Choose a download from this game's mod catalogue.", code=412)
+        if from_gamebanana and not file_id:
+            raise RpcError("Choose a file to install.", code=412)
+        if not from_workshop and not from_gamebanana and (
+            game["platform"] != "windows" or not thunderstore.community_for(game)
+        ):
+            raise RpcError("There is no Thunderstore catalogue for this game.", code=412)
 
         async def install(job: Job) -> None:
-            await self._install_package(game_id, package, job)
+            if from_workshop:
+                await self._install_workshop(game_id, package, from_workshop[1], job)
+            elif from_gamebanana:
+                await self._install_gamebanana(game_id, package, file_id, job)
+            else:
+                await self._install_package(game_id, package, job)
 
-        name = package.partition("-")[2].replace("_", " ")
+        name = "Mods" if from_gamebanana or from_workshop else package.partition("-")[2].replace("_", " ")
         job = self.ctx.jobs.submit(f"mods:{game_id}", f"{name} · {game['title']}", "mod", install)
         job.update(resumable=False, force=True)
         return job.public()
+
+    async def _workshop_item(self, game: dict, item_id: str) -> dict:
+        response = await self._workshop("info", item_id)
+        if isinstance(response, list) and len(response) == 1:
+            item = response[0]
+            if (str(item.get("app_id")) == _workshop_app(game) and str(item.get("id")) == item_id
+                    and item.get("kind") == "Item"):
+                return item
+        raise RpcError("That Workshop mod belongs to a different game or is unavailable.", code=412)
+
+    async def _install_workshop(self, game_id: str, package: str, item_id: str, job: Job) -> None:
+        game = self._game(game_id)
+        self._check_idle(game_id)
+        self._importing.add(game_id)
+        try:
+            item = await self._workshop_item(game, item_id)
+            name = item.get("title") or "Workshop mod"
+            job.update(stage=f"Installing {name}", force=True)
+            await self._workshop("install", "--no-recurse", item_id, timeout=3600)
+            await self._workshop("subscribe", item_id)
+            profile = [mod for mod in self._profile(game_id) if mod.get("source") != package]
+            profile.append({"id": uuid.uuid4().hex, "name": name, "source": package,
+                            "kind": "workshop", "enabled": True})
+            self._save(game_id, profile)
+        finally:
+            self._importing.discard(game_id)
+
+    async def rpc_remove_workshop(self, game_id: str, mod_id: str) -> dict:
+        game = self._game(game_id)
+        self._check_idle(game_id)
+        profile = self._profile(game_id)
+        entry = next((mod for mod in profile if mod["id"] == mod_id), None)
+        match = WORKSHOP_PACKAGE.fullmatch(entry.get("source", "")) if entry else None
+        if not match or not _workshop_app(game):
+            raise RpcError("That Workshop mod is no longer available.", code=404)
+        self._importing.add(game_id)
+        try:
+            await self._workshop_item(game, match[1])
+            await self._workshop("unsubscribe", match[1])
+            await self._workshop("uninstall", "--no-recurse", match[1])
+            self._save(game_id, [mod for mod in profile if mod["id"] != mod_id])
+        finally:
+            self._importing.discard(game_id)
+        return self.rpc_status(game_id)
+
+    async def _install_gamebanana(self, game_id: str, package: str, file_id: str, job: Job) -> None:
+        game = self._game(game_id)
+        self._check_idle(game_id)
+        self._importing.add(game_id)
+        try:
+            name, files = await self._gamebanana_files(game, package)
+            file = next((file for file in files if file["id"] == file_id), None)
+            if file is None:
+                raise RpcError("That mod file is no longer available.", code=404)
+            folder = self._dir(game_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="download-", dir=folder) as pending:
+                source = Path(pending) / ("download" + Path(file["name"]).suffix.lower())
+                staged = Path(pending) / "files"
+                job.update(stage=f"Downloading {name}", total=file["size"], force=True)
+                await _stage_in_thread(gamebanana.download, file, source)
+                job.update(stage=f"Preparing {name}", downloaded=file["size"], force=True)
+                details = await _stage_in_thread(_stage_payload, game, source, staged)
+                self._publish(game_id, staged, {"name": name, "source": package, "fileId": file_id,
+                                              "version": file["version"], "enabled": True, **details})
+        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
+            raise RpcError(f"Could not install this mod: {err}", code=412) from err
+        finally:
+            self._importing.discard(game_id)
 
     async def _install_package(self, game_id: str, package: str, job: Job) -> None:
         self._game(game_id)
@@ -234,6 +404,8 @@ class Mods:
         if pos is None:
             raise RpcError("That mod is no longer installed.", code=404)
         mod = profile[pos]
+        if mod.get("kind") == "workshop":
+            raise RpcError("Manage this mod through Steam Workshop.", code=412)
         if (action == "remove" or (action == "toggle" and mod["enabled"])) and mod.get("source"):
             needed = next((p for p in profile if p["enabled"] and mod["source"] in p.get("dependencies", [])), None)
             if needed:
@@ -243,6 +415,7 @@ class Mods:
                 missing = set(mod.get("dependencies", [])) - {p.get("source") for p in profile if p["enabled"]}
                 if missing:
                     raise RpcError("Enable the required mods first, or install them again from the catalogue.", code=412)
+                _select_patch(profile, mod)
             mod["enabled"] = not mod["enabled"]
         elif action == "remove":
             profile.pop(pos)
@@ -258,11 +431,13 @@ class Mods:
         return self.rpc_status(game_id)
 
     def prepare(self, game: dict, spec) -> None:
-        if not supported(game):
+        if not supported(game) or system_for(game):
             return
         game_id = game["id"]
         if game_id in self._importing:
             raise RpcError("Wait for the mod installation to finish before playing.", code=409)
+        if _workshop_app(game):
+            return
         folder = self._dir(game_id)
         active = [folder / mod["id"] for mod in self._profile(game_id) if mod["enabled"]]
         runtime = folder / "runtime"
@@ -289,8 +464,49 @@ class Mods:
                 overrides = ";".join(part for part in overrides.split(";") if part)
                 spec.env["WINEDLLOVERRIDES"] = ";".join(filter(None, [overrides, f"{','.join(loaddll)}=native,builtin"]))
 
+    def emulator_profile(self, game_id: str) -> tuple[Path | None, list[Path]]:
+        if game_id in self._importing:
+            raise RpcError("Wait for the mod installation to finish before playing.", code=409)
+        folder = self._dir(game_id)
+        patch = None
+        overlays = []
+        for mod in self._profile(game_id):
+            if not mod["enabled"]:
+                continue
+            directory = folder / mod["id"]
+            if mod.get("kind") == "patch":
+                patch = directory / mod["file"]
+            elif mod.get("kind") in {"textures", "content"}:
+                overlays.append(directory)
+        return patch, overlays
 
-async def _stage_in_thread(stage, *args) -> None:
+
+def _select_patch(profile: list[dict], entry: dict) -> None:
+    if entry.get("kind") == "patch":
+        for mod in profile:
+            if mod is not entry and mod.get("kind") == "patch":
+                mod["enabled"] = False
+
+
+def _stage_payload(game: dict, source: Path, dest: Path, check) -> dict:
+    system = system_for(game)
+    if not system:
+        dest.mkdir()
+        extract_mod(source, dest, check)
+        return {}
+    with tempfile.TemporaryDirectory(prefix="unpack-", dir=dest.parent) as folder:
+        raw = Path(folder)
+        if source.suffix.lower() == ".zip":
+            extract_mod(source, raw, check)
+        else:
+            if source.stat().st_size > emulator_mods.MAX_PATCH_SIZE:
+                raise ValueError("The ROM patch is larger than 64 MiB.")
+            shutil.copyfile(source, raw / ("patch" + source.suffix.lower()))
+        title_id = emulator_mods.title_id_for(system, Path(game["install_path"])) if system in emulator_mods.CONTENT_ROOTS else ""
+        return emulator_mods.stage_payload(raw, dest, system, check, title_id)
+
+
+async def _stage_in_thread(stage, *args):
     """Let staging stop before its caller removes the temporary directory."""
     stop = Event()
 
@@ -300,7 +516,7 @@ async def _stage_in_thread(stage, *args) -> None:
 
     task = asyncio.create_task(asyncio.to_thread(stage, *args, check_stop))
     try:
-        await asyncio.shield(task)
+        return await asyncio.shield(task)
     except asyncio.CancelledError:
         stop.set()
         await asyncio.gather(task, return_exceptions=True)

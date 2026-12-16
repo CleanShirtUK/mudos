@@ -161,6 +161,10 @@ class SteamProvider(Provider):
         return value
 
     # ---- status ------------------------------------------------------------
+    async def workshop(self, *args: str, timeout: float = 30):
+        """Use the console's signed-in Steam session for Workshop operations."""
+        return await self._json("workshop", *args, timeout=timeout)
+
     async def available(self) -> tuple[bool, str]:
         if not self.exe:
             return False, "Aurelia is not installed"

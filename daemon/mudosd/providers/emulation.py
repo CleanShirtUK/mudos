@@ -35,7 +35,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes, retroarch_live
+from .. import emulator_mods, emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes, retroarch_live
 from ..recipes import Requirement
 from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
@@ -483,9 +483,97 @@ class EmulationProvider(Provider):
         rows = emulator_settings.settings(self.ctx.paths, system.id, game_id) if game_id else []
         values = emulator_settings.choice_values(rows)
         spec = self._launch_rom_configured(system, rom, emulator_settings.sections_for_values(system.id, values))
+        if game_id and (mods := getattr(self.ctx, "mods", None)) is not None:
+            patch, overlays = mods.emulator_profile(game_id)
+            try:
+                if patch:
+                    if system.id not in emulator_mods.PATCH_SYSTEMS or not system.core:
+                        raise ValueError("The selected emulator cannot apply this ROM patch.")
+                    spec.argv.insert(-1, emulator_mods.patch_arg(patch, rom, system.extensions))
+                if overlays:
+                    self._mount_mod_packs(system, rom, spec, overlays)
+            except (OSError, ValueError, zipfile.BadZipFile) as err:
+                raise ProviderError(f"Could not apply mods for {title or rom.stem}: {err}") from err
         spec.option_system = system.id
         spec.option_values = values
         return spec
+
+    def _mount_mod_packs(self, system: System, rom: Path, spec: LaunchSpec, packs: list[Path]) -> None:
+        bwrap = shutil.which("bwrap")
+        if not bwrap or any(not path.is_dir() for path in packs):
+            raise ValueError("Check that the mod files and bubblewrap are installed.")
+        mount = [bwrap, "--bind", "/", "/"]
+        if system.flatpak and (relative := emulator_mods.CONTENT_ROOTS.get(system.id)):
+            title_id = emulator_mods.title_id_for(system.id, rom)
+            if title_id and any(not (pack / title_id).is_dir() for pack in packs):
+                raise ValueError("A mod identifies a different game title ID.")
+            target = self.ctx.paths.home / ".var/app" / system.flatpak / relative
+        elif system.id == "wiiu" and system.flatpak == "info.cemu.Cemu":
+            target, scoped, config = self._cemu_pack_config(system, packs)
+            mount.extend(["--ro-bind", str(scoped), str(config)])
+        else:
+            target, scoped, config = self._texture_config(system, rom, packs[-1].parent / "texture-config")
+            mount.extend(["--ro-bind", str(scoped), str(config)])
+        target.mkdir(parents=True, exist_ok=True)
+        for pack in (target, *packs):
+            mount.extend(["--overlay-src", str(pack)])
+        spec.argv = [*mount, "--ro-overlay", str(target), "--", *spec.argv]
+
+    def _cemu_pack_config(self, system: System, packs: list[Path]) -> tuple[Path, Path, Path]:
+        state = self.ctx.paths.home / ".var/app" / system.flatpak / "data/cemu"
+        config, target = state / "settings.xml", state / "graphicPacks"
+        if not config.exists():
+            emulator_settings.cemu_config(config, {})
+        try:
+            doc = ET.parse(config)
+        except ET.ParseError as err:
+            raise ValueError("Could not read the Wii U configuration.") from err
+        root = doc.getroot()
+        if root.tag != "content":
+            raise ValueError("Unrecognized Wii U configuration.")
+        entries = root.find("GraphicPack")
+        if entries is None:
+            entries = ET.SubElement(root, "GraphicPack")
+        for pack in packs:
+            for rules in pack.rglob("rules.txt"):
+                ET.SubElement(entries, "Entry", filename=str(target / rules.relative_to(pack)))
+        scoped = packs[-1].parent / "pack-settings.xml"
+        doc.write(scoped, encoding="utf-8", xml_declaration=True)
+        return target, scoped, config
+
+    def _texture_config(self, system: System, rom: Path, scratch: Path) -> tuple[Path, Path, Path]:
+        scratch.mkdir(exist_ok=True)
+        saves = self.ctx.paths.games / "saves" / rom.parent.name
+        if system.id == "ps2" and system.flatpak == "net.pcsx2.PCSX2":
+            app = self.ctx.paths.home / ".var/app" / system.flatpak
+            config = app / system.emulator["config"]
+            target = config.parent.parent / "textures"
+            scoped = scratch / "PCSX2.ini"
+            shutil.copyfile(config, scoped)
+            self._mkdir_and_merge_ini(scoped, {"Folders": {"Textures": target},
+                                              "EmuCore/GS": {"LoadTextureReplacements": "true"}})
+        elif system.core in {"dolphin", "ppsspp", "mupen64plus_next"}:
+            if system.core == "dolphin":
+                folder, target = "dolphin-emu", saves / "User/Load/Textures"
+                options = {"dolphin_load_custom_textures": "enabled"}
+            elif system.core == "ppsspp":
+                folder, target = "PPSSPP", saves / "PSP/TEXTURES"
+                options = {"ppsspp_texture_replacement": "enabled"}
+            else:
+                folder, target = "Mupen64Plus-Next", self.ctx.paths.bios / "Mupen64plus/cache"
+                options = {"mupen64plus-txHiresEnable": "True", "mupen64plus-EnableTextureCache": "True"}
+            relative = Path("config") / folder / f"{folder}.opt"
+            config = retroarch_home() / relative
+            config.parent.mkdir(parents=True, exist_ok=True)
+            if not config.exists():
+                config.touch()
+            scoped = scratch / relative
+            scoped.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(config, scoped)
+            set_core_options(system.core, home=scratch, overrides={folder: options})
+        else:
+            raise ValueError("The selected emulator cannot apply this texture pack.")
+        return target, scoped, config
 
     def _launch_rom_configured(self, system: System, rom: Path, options: dict) -> LaunchSpec:
         console = getattr(self.ctx, "mode", "console") == "console"

@@ -671,8 +671,8 @@ class Library:
                 self.ctx.runners.apply_to_spec(target, spec, extra_env=tuning_env)
                 if hasattr(self.ctx, "tuning"):
                     self.ctx.tuning.wrap_spec(target, spec)
-            if not port and hasattr(self.ctx, "mods"):
-                self.ctx.mods.prepare(game, spec)
+            if hasattr(self.ctx, "mods"):
+                self.ctx.mods.prepare(target, spec)
             self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
             result = await self.ctx.launcher.launch(game, spec)
             if port and self.ctx.launcher.current:

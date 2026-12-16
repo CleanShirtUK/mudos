@@ -41,6 +41,20 @@ new platform formats and recovery test order.
 
 ### Mods (F9)
 
+- [ ] Open Mods from a game in both frontends. Check the Mod store appears
+  first, search returns results for that game, and Manage installed mods
+  opens the profile and local import options.
+- [ ] On an installed cartridge game, choose a game-matched patch from
+  GameBanana and check it changes the next launch. Try a BPS or UPS patch
+  for a different ROM revision, then disable it and launch the original.
+- [ ] Launch with a game-matched texture pack on Dolphin, PCSX2, PPSSPP and
+  Mupen64Plus-Next. Check that disabling it restores the original textures
+  on the next launch. In Eden and Azahar, try a ZIP containing one title ID
+  and its `romfs` or `exefs` files. In Cemu, enable a ZIP with a compatible
+  `rules.txt`, then disable it and verify the original graphics return.
+- [ ] Open the Steam Workshop catalogue for a Steam game on console.
+  Install an item, check it appears in the game, then remove it from the
+  profile and confirm it is unsubscribed.
 - [ ] For an installed Epic or GOG game, import a game-relative ZIP from
   `Inbox/Mods` on console and from the file picker in Mudos Desktop. Enable
   it, launch, then disable it and relaunch. Check the original files and
