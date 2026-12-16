@@ -146,10 +146,14 @@ class GameDetailDialog(Adw.Dialog):
         refresh_meta.add_css_class("pill")
         refresh_meta.connect("clicked", lambda *_: self._refresh_meta())
         actions.append(refresh_meta)
-        if self.game.get("supportsMods") and not self.game.get("unsupported"):
-            mods_btn = Gtk.Button(label="Mods")
+        steam_workshop = self.game.get("provider") == "steam" and self.game.get("installedOwn", installed)
+        if steam_workshop or (self.game.get("supportsMods") and not self.game.get("unsupported")):
+            mods_btn = Gtk.Button(label="Steam Workshop" if steam_workshop else "Mods")
             mods_btn.add_css_class("pill")
-            mods_btn.connect("clicked", lambda *_: ModsDialog(self.daemon, self.game, self.on_toast).present(self))
+            if steam_workshop:
+                mods_btn.connect("clicked", self._open_workshop)
+            else:
+                mods_btn.connect("clicked", lambda *_: ModsDialog(self.daemon, self.game, self.on_toast).present(self))
             actions.append(mods_btn)
         inner.append(actions)
 
@@ -345,6 +349,13 @@ class GameDetailDialog(Adw.Dialog):
         fav = btn.get_active()
         btn.set_icon_name("starred-symbolic" if fav else "non-starred-symbolic")
         self.daemon.call("library.setFavourite", {"gameId": self.game_id, "favourite": fav})
+
+    def _open_workshop(self, _button) -> None:
+        def opened(_result, error):
+            if error:
+                self.on_toast(error)
+
+        self.daemon.call("steamDesktop.openWorkshop", {"gameId": self.game_id}, opened)
 
     def _launch(self) -> None:
         self.daemon.call("library.launch", {"gameId": self.game_id},

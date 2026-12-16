@@ -13,6 +13,11 @@ PATCH_SYSTEMS = {
     "nes", "pcengine", "sega32x", "snes", "supergrafx",
 }
 PATCH_EXTENSIONS = {".bps", ".ips", ".ups"}
+N64_CACHE_EXTENSIONS = {".htc", ".hts"}
+N64_RICE_PNG = re.compile(
+    r"([^#]+)#[0-9a-f]{8}#[0-9a-f]#[0-9a-f](?:#[0-9a-f]{8})?_(?:all(?:ciByRGBA)?|ci(?:ByRGBA)?|rgb|a)\.png",
+    re.IGNORECASE,
+)
 TEXTURE_IDS = {
     "gamecube": re.compile(r"[A-Z0-9]{6}"),
     "wii": re.compile(r"[A-Z0-9]{6}"),
@@ -166,15 +171,27 @@ def stage_payload(raw: Path, dest: Path, system: str, check, title_id: str = "")
 
     if system == "n64":
         for path in files:
-            if path.suffix.lower() == ".htc":
+            if path.suffix.lower() in N64_CACHE_EXTENSIONS:
                 check()
-                target = dest / path.name
+                target = dest / (path.stem + path.suffix.lower())
                 if target.exists():
                     raise ValueError("The texture pack contains duplicate cache files.")
                 path.replace(target)
         if any(dest.iterdir()):
             return {"kind": "textures"}
-        raise ValueError("Nintendo 64 texture packs need a precompiled .htc file.")
+        for path in files:
+            check()
+            match = N64_RICE_PNG.fullmatch(path.name)
+            if not match or match[1] in {".", ".."}:
+                continue
+            target = dest / "hires_texture" / match[1] / (path.stem + ".png")
+            if target.exists():
+                raise ValueError("The texture pack contains duplicate texture files.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.replace(target)
+        if (dest / "hires_texture").is_dir():
+            return {"kind": "textures"}
+        raise ValueError("Nintendo 64 texture packs need a precompiled .htc or .hts file or Rice PNG textures.")
 
     if system not in TEXTURE_IDS:
         raise ValueError("This download does not contain a supported ROM patch.")

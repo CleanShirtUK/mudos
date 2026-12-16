@@ -45,7 +45,13 @@ def supported(game: dict) -> bool:
 def _extensions(game: dict) -> set[str]:
     if _workshop_app(game):
         return set()
-    return {".zip"} | (emulator_mods.PATCH_EXTENSIONS if system_for(game) in emulator_mods.PATCH_SYSTEMS else set())
+    system = system_for(game)
+    extensions = {".zip"}
+    if system in emulator_mods.PATCH_SYSTEMS:
+        extensions.update(emulator_mods.PATCH_EXTENSIONS)
+    if system == "n64":
+        extensions.update(emulator_mods.N64_CACHE_EXTENSIONS)
+    return extensions
 
 
 class Mods:
@@ -330,7 +336,7 @@ class Mods:
             folder = self._dir(game_id)
             folder.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="download-", dir=folder) as pending:
-                source = Path(pending) / ("download" + Path(file["name"]).suffix.lower())
+                source = Path(pending) / Path(file["name"]).name
                 staged = Path(pending) / "files"
                 job.update(stage=f"Downloading {name}", total=file["size"], force=True)
                 await _stage_in_thread(gamebanana.download, file, source)
@@ -496,12 +502,22 @@ def _stage_payload(game: dict, source: Path, dest: Path, check) -> dict:
         return {}
     with tempfile.TemporaryDirectory(prefix="unpack-", dir=dest.parent) as folder:
         raw = Path(folder)
-        if source.suffix.lower() == ".zip":
+        suffix = source.suffix.lower()
+        if suffix == ".zip":
             extract_mod(source, raw, check)
         else:
-            if source.stat().st_size > emulator_mods.MAX_PATCH_SIZE:
-                raise ValueError("The ROM patch is larger than 64 MiB.")
-            shutil.copyfile(source, raw / ("patch" + source.suffix.lower()))
+            is_cache = suffix in emulator_mods.N64_CACHE_EXTENSIONS
+            limit = MAX_BYTES if is_cache else emulator_mods.MAX_PATCH_SIZE
+            if source.stat().st_size > limit:
+                raise ValueError(f"The mod file is larger than {limit >> 20} MiB.")
+            with source.open("rb") as content, (raw / source.name).open("wb") as staged:
+                total = 0
+                while chunk := content.read(1 << 20):
+                    check()
+                    total += len(chunk)
+                    if total > limit:
+                        raise ValueError(f"The mod file is larger than {limit >> 20} MiB.")
+                    staged.write(chunk)
         title_id = emulator_mods.title_id_for(system, Path(game["install_path"])) if system in emulator_mods.CONTENT_ROOTS else ""
         return emulator_mods.stage_payload(raw, dest, system, check, title_id)
 

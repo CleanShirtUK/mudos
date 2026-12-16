@@ -512,8 +512,14 @@ class EmulationProvider(Provider):
             target, scoped, config = self._cemu_pack_config(system, packs)
             mount.extend(["--ro-bind", str(scoped), str(config)])
         else:
-            target, scoped, config = self._texture_config(system, rom, packs[-1].parent / "texture-config")
+            target, scoped, config = self._texture_config(system, rom, packs[-1])
             mount.extend(["--ro-bind", str(scoped), str(config)])
+            if system.core == "mupen64plus_next":
+                # The last enabled pack selects the format for this launch.
+                if target.name == "hires_texture":
+                    packs = [pack / target.name for pack in packs if (pack / target.name).is_dir()]
+                else:
+                    packs = [pack for pack in packs if not (pack / "hires_texture").is_dir()]
         target.mkdir(parents=True, exist_ok=True)
         for pack in (target, *packs):
             mount.extend(["--overlay-src", str(pack)])
@@ -541,7 +547,8 @@ class EmulationProvider(Provider):
         doc.write(scoped, encoding="utf-8", xml_declaration=True)
         return target, scoped, config
 
-    def _texture_config(self, system: System, rom: Path, scratch: Path) -> tuple[Path, Path, Path]:
+    def _texture_config(self, system: System, rom: Path, last_pack: Path) -> tuple[Path, Path, Path]:
+        scratch = last_pack.parent / "texture-config"
         scratch.mkdir(exist_ok=True)
         saves = self.ctx.paths.games / "saves" / rom.parent.name
         if system.id == "ps2" and system.flatpak == "net.pcsx2.PCSX2":
@@ -560,8 +567,19 @@ class EmulationProvider(Provider):
                 folder, target = "PPSSPP", saves / "PSP/TEXTURES"
                 options = {"ppsspp_texture_replacement": "enabled"}
             else:
-                folder, target = "Mupen64Plus-Next", self.ctx.paths.bios / "Mupen64plus/cache"
-                options = {"mupen64plus-txHiresEnable": "True", "mupen64plus-EnableTextureCache": "True"}
+                folder = "Mupen64Plus-Next"
+                rice = (last_pack / "hires_texture").is_dir()
+                target = self.ctx.paths.bios / "Mupen64plus" / ("hires_texture" if rice else "cache")
+                enhanced = any(last_pack.glob("*.hts"))
+                options = {
+                    "mupen64plus-rdp-plugin": "gliden64",
+                    "mupen64plus-txHiresEnable": "True",
+                    "mupen64plus-EnableTextureCache": str(not rice),
+                    "mupen64plus-EnableEnhancedHighResStorage": str(enhanced),
+                    "mupen64plus-EnableEnhancedTextureStorage": str(enhanced),
+                }
+                if enhanced:
+                    options["mupen64plus-txHiresFullAlphaChannel"] = "True"
             relative = Path("config") / folder / f"{folder}.opt"
             config = retroarch_home() / relative
             config.parent.mkdir(parents=True, exist_ok=True)

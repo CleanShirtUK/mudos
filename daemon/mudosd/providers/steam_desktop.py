@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..rpc import RpcError
 from .base import LaunchSpec, Provider, ProviderError
 
 if TYPE_CHECKING:
@@ -256,6 +257,22 @@ class DesktopSteamProvider(Provider):
         return {"name": label, "steamId": cfg["steamId"], "hasApiKey": bool(cfg["apiKey"])}
 
     # ---- RPC helpers (exposed as steamDesktop.*) ---------------------------
+
+    async def rpc_open_workshop(self, game_id: str) -> None:
+        game = self.ctx.library.game(game_id)
+        app_id = str((game.get("extra") or {}).get("appId") or "")
+        if game.get("provider") != self.id or not game.get("installed") or not re.fullmatch(r"[1-9][0-9]{0,9}", app_id):
+            raise RpcError("Choose an installed Steam game to open its Workshop.", code=412)
+        cmd = await asyncio.to_thread(self._steam_cmd)
+        if not cmd:
+            raise RpcError("Install desktop Steam to open the Workshop.", code=412)
+        try:
+            await asyncio.create_subprocess_exec(
+                *cmd, f"steam://url/SteamWorkshopPage/{app_id}",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError as err:
+            raise RpcError("Could not open Steam Workshop.") from err
     def rpc_status(self) -> dict:
         root = find_steam_root(self.ctx.paths.home)
         cfg = self._config()

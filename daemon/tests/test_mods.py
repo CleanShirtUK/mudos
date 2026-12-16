@@ -171,6 +171,43 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         _, packs = self.mods.emulator_profile(game_id)
         self.assertEqual((packs[0] / "GAME NAME_HIRESTEXTURES.htc").read_bytes(), b"cache")
 
+    async def test_nintendo_64_launch_uses_the_enabled_texture_pack_format(self):
+        rom = self._rom("n64", "game.z64")
+        game_id = self.game["id"]
+        hts = "GAME NAME_HIRESTEXTURES.hts"
+        (self.mods.inbox / hts).write_bytes(b"enhanced cache")
+        cache = (await self.mods.rpc_import(game_id, hts))["mods"][0]
+        png = "GAME NAME#12345678#0#2_all.png"
+        rice = (await self._import("Rice", f"Texture pack/{png}", b"texture"))["mods"][1]
+        self.mods.rpc_edit(game_id, cache["id"], "toggle")
+        self.ctx.mods = self.mods
+        emulation = EmulationProvider(self.ctx)
+        system = System("n64", "Nintendo 64", "", ["z64"], [], {"core": "mupen64plus_next"})
+        options = self.root / "retroarch/config/Mupen64Plus-Next/Mupen64Plus-Next.opt"
+        options.parent.mkdir(parents=True)
+        defaults = 'mupen64plus-txHiresEnable = "False"\n'
+        options.write_text(defaults)
+
+        with (patch.object(emulation, "_launch_rom_configured", side_effect=lambda *_: LaunchSpec(["retroarch", str(rom)])),
+              patch("mudosd.providers.emulation.retroarch_home", return_value=self.root / "retroarch"),
+              patch("mudosd.providers.emulation.shutil.which", return_value="/usr/bin/bwrap")):
+            spec = emulation.launch_rom(system, rom, game_id=game_id)
+            bound_options = Path(spec.argv[spec.argv.index("--ro-bind") + 1])
+            self.assertIn('mupen64plus-EnableEnhancedHighResStorage = "True"', bound_options.read_text())
+            self.assertIn(str(self.ctx.paths.bios / "Mupen64plus/cache"), spec.argv)
+
+            self.mods.rpc_edit(game_id, rice["id"], "toggle")
+            spec = emulation.launch_rom(system, rom, game_id=game_id)
+            rice_pack = self.mods._dir(game_id) / rice["id"] / "hires_texture"
+            self.assertEqual((rice_pack / "GAME NAME" / png).read_bytes(), b"texture")
+            self.assertIn(str(rice_pack), spec.argv)
+            self.assertIn('mupen64plus-EnableTextureCache = "False"', bound_options.read_text())
+
+            self.mods.rpc_edit(game_id, cache["id"], "toggle")
+            self.mods.rpc_edit(game_id, rice["id"], "toggle")
+            self.assertEqual(emulation.launch_rom(system, rom, game_id=game_id).argv, ["retroarch", str(rom)])
+        self.assertEqual(options.read_text(), defaults)
+
     async def test_catalogue_download_goes_through_patch_profile(self):
         self._rom("snes", "game.sfc")
         game_id = self.game["id"]
