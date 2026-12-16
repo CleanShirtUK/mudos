@@ -18,7 +18,7 @@ Row {
 
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        text: Qt.formatTime(row.now, Qt.locale().timeFormat(Locale.ShortFormat))
+        text: Format.time(row.now)
         color: Theme.text
         font.family: Theme.font
         font.pixelSize: Theme.textBody
@@ -59,7 +59,7 @@ Row {
         }
         Text {
             text: (batRow.bat.charging ? "+" : "") + batRow.bat.percent + "%"
-                  + (batRow.bat.watts > 0 ? " · " + batRow.bat.watts.toFixed(0) + "W" : "")
+                  + (batRow.bat.watts > 0 ? " · " + Format.number(batRow.bat.watts) + " W" : "")
             color: batRow.tone
             font.family: Theme.font
             font.pixelSize: Theme.textSmall

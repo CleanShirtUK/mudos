@@ -151,9 +151,9 @@ Item {
         Text {
             id: tag
             anchors.centerIn: parent
-            text: card.game.freeFrom ? "Free " + Qt.formatDate(new Date(card.game.freeFrom), "d MMM")
+            text: card.game.freeFrom ? qsTr("Free %1").arg(Format.date(new Date(card.game.freeFrom)))
                 : card.best.free && card.best.freeToKeep
-                    ? "Free until " + Qt.formatDate(new Date(card.best.until), "d MMM") : "−" + card.game.discount + "%"
+                    ? qsTr("Free until %1").arg(Format.date(new Date(card.best.until))) : "−" + card.game.discount + "%"
             color: "white"
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2

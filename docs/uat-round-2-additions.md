@@ -6,6 +6,10 @@ new platform formats and recovery test order.
 
 ## Home, Guide and System
 
+- [ ] In setup or System › Language and region, choose a regional format
+  and verify the date, clock, decimal separator and temperature unit in
+  Blades and Liquid. Restart the shell, check the choice stayed saved,
+  then return to the system default.
 - [ ] With Liquid and again with Blades, open Quick Settings, Friends and
   Achievements in a game. Check that the panel uses the Guide's material and
   that the rows, focus and button hints read clearly from the sofa.

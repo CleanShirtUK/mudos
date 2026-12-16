@@ -2,7 +2,7 @@ import QtQuick
 import Mudos
 
 // First start, a few quick steps: (1) welcome, and Wi-Fi if offline; the time
-// zone, unless a seed set it (B23); (2) store
+// zone, unless a seed set it (B23), and regional formats; (2) store
 // accounts (each sign-in shows a code for the phone, and Y opens the phone
 // companion for keys and logins); (3) frame generation, optional, skipped
 // with one press; on a BC-250, guided tuning, the same; (last) ready, with
@@ -21,10 +21,15 @@ FocusScope {
             if (e || !r) return
             const first = !page.tz.zones
             page.tz = r
-            if (first) page.askTime = !r.chosen
+            if (first) {
+                const current = page.at
+                page.askTime = !r.chosen
+                const index = page.ids.indexOf(current)
+                if (index >= 0) page.step = index
+            }
         })
     }
-    readonly property var ids: ["welcome"].concat(askTime ? ["time"] : []).concat(["accounts", "framegen"])
+    readonly property var ids: ["welcome"].concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
                                .concat(Ui.hardwareProfile === "bc250" ? ["bc250"] : []).concat(["ready"])
     readonly property string at: ids[step] || "ready"
     property var frameGen: ({})
@@ -38,6 +43,10 @@ FocusScope {
     function openZones() {
         page.shell.push(Qt.resolvedUrl("TimeZonePage.qml"), { shell: page.shell,
                         onChosen: () => { page.refreshTime(); page.step++ } })
+    }
+    function openRegional() {
+        page.shell.push(Qt.resolvedUrl("RegionalPage.qml"), { shell: page.shell,
+                        view: "formats", onChosen: () => { page.step++ } })
     }
 
     function finish() {
@@ -69,12 +78,13 @@ FocusScope {
     }
 
     // The theme's page frame round it, as for every settings page (SubPage).
-    readonly property string title: "Setup"
+    readonly property string title: qsTr("Setup")
     readonly property var hints: at === "accounts"
-        ? [{ button: "a", text: "Select" }, { button: "y", text: "Use your phone" }, { button: "start", text: "Continue" }, { button: "b", text: "Back" }]
-        : at === "framegen" || at === "bc250" ? [{ button: "a", text: "Select" }, { button: "start", text: "Skip" }, { button: "b", text: "Back" }]
-        : at === "ready" ? [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
-                         : [{ button: "a", text: "Select" }]
+        ? [{ button: "a", text: qsTr("Select") }, { button: "y", text: qsTr("Use your phone") },
+           { button: "start", text: qsTr("Continue") }, { button: "b", text: qsTr("Back") }]
+        : at === "framegen" || at === "bc250"
+        ? [{ button: "a", text: qsTr("Select") }, { button: "start", text: qsTr("Skip") }, { button: "b", text: qsTr("Back") }]
+        : [{ button: "a", text: qsTr("Select") }].concat(step > 0 ? [{ button: "b", text: qsTr("Back") }] : [])
     readonly property rect area: frame.item ? frame.item.area : Qt.rect(Theme.margin, 120, width - 2 * Theme.margin, height - 280)
     layer.enabled: Theme.pixelate > 1
     layer.smooth: false
@@ -87,51 +97,55 @@ FocusScope {
     }
 
     readonly property var panels: ({
-        welcome: { title: "What is here",
+        welcome: { title: qsTr("What is here"),
           facts: [
-              { label: "Network", value: Boot.online ? "Online" : "Offline: connect first", tone: Boot.online ? "good" : "warn" },
-              { label: "Stores", value: "Steam, Epic Games, GOG" },
-              { label: "Your collection", value: "RomM, played in its emulators" },
-              { label: "Free games", value: "Hundreds, from Flathub" },
-              { label: "Controls", value: "Only the controller, always" },
+              { label: qsTr("Network"), value: Boot.online ? qsTr("Online") : qsTr("Offline. Connect first."), tone: Boot.online ? "good" : "warn" },
+              { label: qsTr("Stores"), value: "Steam, Epic Games, GOG" },
+              { label: qsTr("Your collection"), value: qsTr("RomM, played in its emulators") },
+              { label: qsTr("Free games"), value: qsTr("Hundreds, from Flathub") },
+              { label: qsTr("Controls"), value: qsTr("Only the controller, always") },
           ],
-          note: "Every game starts from this screen. No store launcher ever opens." },
-        framegen: { title: "Frame generation (optional)",
+          note: qsTr("Every game starts from this screen.") },
+        framegen: { title: qsTr("Frame generation (optional)"),
           facts: [
-              { label: "Status", value: page.frameGen.available ? "Ready" : (page.frameGen.reason || "Needs Lossless Scaling"),
+              { label: qsTr("Status"), value: page.frameGen.available ? qsTr("Ready") : (page.frameGen.reason || qsTr("Needs Lossless Scaling")),
                 tone: page.frameGen.available ? "good" : "" },
-              { label: "Default", value: page.frameGen.settings && page.frameGen.settings.enabled
-                                         ? (page.frameGen.settings.multiplier || 2) + "× on" : "Per-game" },
+              { label: qsTr("Default"), value: page.frameGen.settings && page.frameGen.settings.enabled
+                                         ? qsTr("%1× on").arg(Format.number(page.frameGen.settings.multiplier || 2)) : qsTr("Per-game") },
           ],
-          note: "Skip it if unsure: Tools › Frame generation has it anytime." },
-        time: { title: "Time zone",
+          note: qsTr("You can set this up later in Tools › Frame generation.") },
+        time: { title: qsTr("Time zone"),
           facts: [
-              { label: "Now", value: page.tz.zone && page.tz.chosen ? page.zoneLabel(page.tz.zone) : "Not set (UTC)",
+              { label: qsTr("Now"), value: page.tz.zone && page.tz.chosen ? page.zoneLabel(page.tz.zone) : qsTr("Not set (UTC)"),
                 tone: page.tz.chosen ? "good" : "" },
-              { label: "Suggested", value: page.tz.suggested ? page.zoneLabel(page.tz.suggested) : "Choose yours" },
+              { label: qsTr("Suggested"), value: page.tz.suggested ? page.zoneLabel(page.tz.suggested) : qsTr("Choose yours") },
           ],
-          note: "Change it any time in System › Time zone." },
-        bc250: { title: "BC-250 tuning (optional)",
+          note: qsTr("Change it any time in System › Time zone.") },
+        region: { title: qsTr("Regional formats"),
           facts: [
-              { label: "What it does", value: "More graphics cores, faster speeds" },
-              { label: "How", value: "Each step tested under load" },
-              { label: "Takes", value: "About 15 minutes" },
-          ],
-          note: "Skip it if unsure: System › BC-250 Hardware › Guided tuning has it anytime." },
-        ready: { title: "Good to know",
+              { label: qsTr("Current"), value: Regional.formatId ? Regional.formatLabel : qsTr("System default") },
+          ] },
+        bc250: { title: qsTr("BC-250 tuning (optional)"),
           facts: [
-              { label: "Guide during a game", value: "Resume, quick settings, quit" },
-              { label: "Guide at Home", value: "Quick settings" },
-              { label: "Hold Guide", value: page.shell && page.shell.canSuspend ? "Sleep, restart, power off" : "Restart, power off" },
-              { label: "Guide + right stick", value: "A pointer in a game, A clicks" },
-              { label: "Library", value: "Installed: play now" },
-              { label: "Available", value: "Install in one press" },
-              { label: "Store", value: "Find new games" },
-              { label: "Your own files", value: "Tools › Files from your phone" },
-              { label: "Saves", value: "Follow you, through the clouds" },
-              { label: "Later", value: "System: accounts, Wi-Fi, streaming, saves" },
+              { label: qsTr("What it does"), value: qsTr("More graphics cores, faster speeds") },
+              { label: qsTr("How"), value: qsTr("Each step tested under load") },
+              { label: qsTr("Takes"), value: qsTr("About 15 minutes") },
           ],
-          note: "Saves stay with the console when a game is uninstalled." },
+          note: qsTr("You can run it later in System › BC-250 Hardware › Guided tuning.") },
+        ready: { title: qsTr("Good to know"),
+          facts: [
+              { label: qsTr("Guide during a game"), value: qsTr("Resume, quick settings, quit") },
+              { label: qsTr("Guide at Home"), value: qsTr("Quick settings") },
+              { label: qsTr("Hold Guide"), value: page.shell && page.shell.canSuspend ? qsTr("Sleep, restart, power off") : qsTr("Restart, power off") },
+              { label: qsTr("Guide + right stick"), value: qsTr("Move the pointer in a game. Press A to click.") },
+              { label: qsTr("Library"), value: qsTr("Play your installed games") },
+              { label: qsTr("Available"), value: qsTr("Install in one press") },
+              { label: qsTr("Store"), value: qsTr("Find new games") },
+              { label: qsTr("Your own files"), value: qsTr("Tools › Files from your phone") },
+              { label: qsTr("Saves"), value: qsTr("Follow you through the cloud") },
+              { label: qsTr("Later"), value: qsTr("Accounts, Wi-Fi, streaming and saves are in System") },
+          ],
+          note: qsTr("Saves stay with the console when a game is uninstalled.") },
     })
 
     FocusScope {
@@ -146,15 +160,16 @@ FocusScope {
             width: Theme.hubListWidth
             spacing: 28
             Text {
-                text: "Step " + (page.step + 1) + " of " + page.ids.length
+                text: qsTr("Step %1 of %2").arg(Format.number(page.step + 1)).arg(Format.number(page.ids.length))
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold
             }
             Text {
-                text: ({ welcome: "Welcome", time: "Time zone", accounts: "Your accounts", framegen: "Frame generation",
-                         bc250: "BC-250 tuning", ready: "Ready to play" })[page.at]
+                text: ({ welcome: qsTr("Welcome"), time: qsTr("Time zone"), region: qsTr("Language and region"),
+                         accounts: qsTr("Your accounts"), framegen: qsTr("Frame generation"),
+                         bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -170,23 +185,14 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 text: ({
-                    welcome: (Boot.online ? "" : "First, connect to Wi-Fi. ")
-                    + "This console is run entirely with the controller. Your Steam, Epic Games and GOG "
-                    + "libraries, your RomM collection and native versions of classics sit side by side in one library; "
-                    + "games start straight from here, with no store launchers.",
-                    time: "Where are you? The console's clock follows your time zone: the time on Home, "
-                    + "in saves and in games.",
-                    accounts: "Sign in to each store you use, once each. Most sign-ins show a code to scan with your phone, "
-                    + "so you type passwords there, not with the controller. Keys and other logins can come "
-                    + "from your phone too (Y). Skip any you do not use.",
-                    framegen: "Optional. Lossless Scaling makes motion smoother by drawing extra frames between the ones a "
-                    + "game draws (2×, 3× or 4×). If you own it on Steam, set it up here; or skip, and find it later "
-                    + "in Tools › Frame generation.",
-                    bc250: "Optional. Your BC-250 can run more graphics cores and faster than it ships with. "
-                    + "Guided tuning finds how far yours safely goes, testing each step and keeping only what passes. "
-                    + "Skip it, and find it later in System › BC-250 Hardware.",
-                    ready: "Everything is set. Your library fills in as each store answers, and game "
-                    + "artwork follows by itself."
+                    welcome: (Boot.online ? "" : qsTr("First, connect to Wi-Fi.") + " ")
+                    + qsTr("Control the console with your gamepad. Play games from Steam, Epic Games, GOG, your RomM collection and native ports from one library."),
+                    time: qsTr("Choose the time zone for the clock on Home, in saves and in games."),
+                    region: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
+                    accounts: qsTr("Sign in to each store you use. Most sign-ins show a code to scan with your phone. Press Y to use your phone for keys and other logins."),
+                    framegen: qsTr("Lossless Scaling makes motion smoother by drawing extra frames. If you own it on Steam, set it up here or later in Tools › Frame generation."),
+                    bc250: qsTr("Guided tuning tests higher speeds and more graphics cores on your BC-250. You can run it here or later in System › BC-250 Hardware."),
+                    ready: qsTr("Your library fills in as each store answers, and game artwork follows automatically.")
                 })[page.at]
             }
         }
@@ -215,31 +221,38 @@ FocusScope {
             focus: page.at !== "accounts"
             items: page.at === "welcome"
                 ? (!Boot.online
-                    ? [{ text: "Connect to Wi-Fi", detail: "Offline", action: () => page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }) },
-                       { text: "Get started", action: () => page.step = 1 }]
-                    : [{ text: "Get started", action: () => page.step = 1 }])
+                    ? [{ text: qsTr("Connect to Wi-Fi"), detail: qsTr("Offline"), action: () => page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }) },
+                       { text: qsTr("Get started"), action: () => page.step = 1 }]
+                    : [{ text: qsTr("Get started"), action: () => page.step = 1 }])
                 : page.at === "time"
                 ? (page.tz.chosen
-                    ? [{ text: "Continue", detail: page.zoneLabel(page.tz.zone), action: () => page.step++ },
-                       { text: "Choose another", action: () => page.openZones() }]
+                    ? [{ text: qsTr("Continue"), detail: page.zoneLabel(page.tz.zone), action: () => page.step++ },
+                       { text: qsTr("Choose another"), action: () => page.openZones() }]
                     : page.tz.suggested
-                    ? [{ text: "Use " + page.zoneLabel(page.tz.suggested), detail: "Suggested",
+                    ? [{ text: qsTr("Use %1").arg(page.zoneLabel(page.tz.suggested)), detail: qsTr("Suggested"),
                          action: () => Backend.call("system.setTimezone", { zone: page.tz.suggested }, (r, e) => {
                              if (e) { page.shell.toast(e, "bad"); return }
                              page.refreshTime(); page.step++ }) },
-                       { text: "Choose another", action: () => page.openZones() }]
-                    : [{ text: "Choose your time zone", action: () => page.openZones() }])
+                       { text: qsTr("Choose another"), action: () => page.openZones() }]
+                    : [{ text: qsTr("Choose your time zone"), action: () => page.openZones() }])
+                : page.at === "region"
+                ? [{ text: qsTr("Continue"), action: () => page.step++ },
+                   { text: qsTr("Choose regional formats"), action: () => page.openRegional() }]
+                    .concat(Regional.languages.length > 1 ? [{
+                        text: qsTr("Choose language"),
+                        action: () => page.shell.push(Qt.resolvedUrl("RegionalPage.qml"), { shell: page.shell, view: "language" })
+                    }] : [])
                 : page.at === "framegen"
-                ? [{ text: "Skip for now", detail: "Optional", action: () => page.step++ },
-                   { text: page.frameGen.available ? "Turn on frame generation" : "Set up Lossless Scaling",
-                     detail: page.frameGen.available ? "Ready" : "Install",
+                ? [{ text: qsTr("Skip for now"), detail: qsTr("Optional"), action: () => page.step++ },
+                   { text: page.frameGen.available ? qsTr("Turn on frame generation") : qsTr("Set up Lossless Scaling"),
+                     detail: page.frameGen.available ? qsTr("Ready") : qsTr("Install"),
                      action: () => page.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: page.shell }) }]
                 : page.at === "bc250"
-                ? [{ text: "Skip for now", detail: "Optional", action: () => page.step++ },
-                   { text: "Tune my BC-250", detail: "About 15 min",
+                ? [{ text: qsTr("Skip for now"), detail: qsTr("Optional"), action: () => page.step++ },
+                   { text: qsTr("Tune my BC-250"), detail: qsTr("About 15 min"),
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
-                : [{ text: "Start playing", action: () => page.finish() }]
+                : [{ text: qsTr("Start playing"), action: () => page.finish() }]
         }
 
         DetailPanel {

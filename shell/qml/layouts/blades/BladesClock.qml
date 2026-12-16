@@ -10,7 +10,7 @@ Text {
         running: true; repeat: true
         onTriggered: { clock.now = new Date(); interval = 60000 }
     }
-    text: Qt.formatTime(now, Qt.locale().timeFormat(Locale.ShortFormat))
+    text: Format.time(now)
     color: Theme.t.blades ? Theme.t.blades.ink : "#2a3138"
     font.family: Theme.font
     font.pixelSize: Theme.textLarge

@@ -3,6 +3,7 @@
 #include "gamepad.h"
 #include "gamescope.h"
 #include "qrprovider.h"
+#include "regional.h"
 
 #include <QDir>
 #include <QEvent>
@@ -80,6 +81,7 @@ int main(int argc, char *argv[]) {
 
     CachingNamFactory namFactory;   // before the engine: it must outlive it
     QQmlApplicationEngine engine;
+    engine.setUiLanguage(Regional::savedLanguage());
     engine.setNetworkAccessManagerFactory(&namFactory);
     engine.addImageProvider("qr", new QrProvider);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,

@@ -17,7 +17,7 @@ SubPage {
 
     readonly property var storeNames: ({ steam: "Steam", epic: "Epic Games Store", gog: "GOG" })
     function storeName(id) { return storeNames[id] || Format.providerName(id) }
-    function date(iso) { return iso ? Qt.formatDate(new Date(iso), "d MMMM") : "" }
+    function date(iso) { return iso ? Format.date(new Date(iso)) : "" }
 
     function subtitle(o) {
         if (owned.indexOf(o.store) >= 0) return "In your library"

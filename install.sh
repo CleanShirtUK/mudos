@@ -80,6 +80,9 @@ DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settin
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 DEPS+=(pacman-contrib snapper)   # System › Updates: checkupdates; a snapshot before each update
 BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat)
+if compgen -G "$SRC/shell/i18n/qml_*.ts" >/dev/null; then
+    BUILD_DEPS+=(qt6-tools)
+fi
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
     pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg")

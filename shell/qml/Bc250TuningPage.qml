@@ -233,9 +233,9 @@ SubPage {
                  ? hw.test.summary
                  : "Temperatures, power and cooling, as they are this moment.",
         facts: [
-            { label: "Processor", value: hw.sensors && hw.sensors.cpuTempC != null ? hw.sensors.cpuTempC + " °C" : "—",
+            { label: qsTr("Processor"), value: hw.sensors && hw.sensors.cpuTempC != null ? Format.temperature(hw.sensors.cpuTempC) : "—",
               tone: hw.sensors && hw.sensors.cpuTempC >= 80 ? "warn" : "good" },
-            { label: "Power board", value: hw.sensors && hw.sensors.vrmTempC != null ? hw.sensors.vrmTempC + " °C" : "—" },
+            { label: qsTr("Power board"), value: hw.sensors && hw.sensors.vrmTempC != null ? Format.temperature(hw.sensors.vrmTempC) : "—" },
             { label: "Power draw", value: (hw.sensors && hw.sensors.cpuPowerW != null ? hw.sensors.cpuPowerW + " W" : "—")
                                                + " / " + (hw.sensors && hw.sensors.gpuPowerW != null ? hw.sensors.gpuPowerW + " W" : "—") },
             { label: "Fan", value: (hw.sensors && hw.sensors.fanRpm != null ? hw.sensors.fanRpm + " RPM" : "—")

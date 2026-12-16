@@ -212,7 +212,7 @@ FocusScope {
                     id: status
                     anchors { right: parent.right; rightMargin: 20; top: parent.top; topMargin: 18 }
                     text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
-                        : modelData.rarity >= 0 ? modelData.rarity.toFixed(1) + "% have it" : "Locked"
+                        : modelData.rarity >= 0 ? qsTr("%1% have it").arg(Format.number(modelData.rarity, 1)) : qsTr("Locked")
                     color: modelData.unlocked ? (root.blade ? "#275a23" : Theme.good) : root.secondaryText
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall - 2

@@ -156,7 +156,7 @@ FocusScope {
                     model: [
                         { label: "Processor", value: root.sensors.cpuTempC },
                         { label: "Graphics", value: root.sensors.gpuTempC },
-                        { label: "Fan", value: root.sensors.fanRpm, unit: " rpm" },
+                        { label: qsTr("Fan"), value: root.sensors.fanRpm, speed: true },
                     ]
                     delegate: Column {
                         required property var modelData
@@ -169,7 +169,8 @@ FocusScope {
                         }
                         Text {
                             text: modelData.value === undefined || modelData.value === null ? "–"
-                                  : Math.round(modelData.value) + (modelData.unit || " °C")
+                                  : modelData.speed ? qsTr("%1 rpm").arg(Format.number(modelData.value))
+                                  : Format.temperature(modelData.value)
                             color: Theme.text
                             font.family: Theme.font
                             font.pixelSize: Theme.textLarge

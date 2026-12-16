@@ -4,6 +4,22 @@ import QtQuick
 // How things are said: store names, sizes, durations, dates. Nothing here is
 // about the look (that is Theme), so themes never need to touch it.
 QtObject {
+    readonly property var region: Qt.locale(Regional.format)
+
+    function number(value, decimals = 0, locale = region) {
+        return Number(value).toLocaleString(locale, "f", decimals)
+    }
+    function date(value, style = Locale.ShortFormat, locale = region) {
+        return value.toLocaleDateString(locale, style)
+    }
+    function time(value, locale = region) {
+        return value.toLocaleTimeString(locale, Locale.ShortFormat)
+    }
+    function temperature(celsius, locale = region) {
+        if (locale.measurementSystem === Locale.ImperialUSSystem)
+            return qsTr("%1 °F").arg(number(celsius * 9 / 5 + 32, 0, locale))
+        return qsTr("%1 °C").arg(number(celsius, 0, locale))
+    }
     function providerName(id) {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", xodus: "Xbox / Game Pass",
                   flatpak: "Flatpak", ports: "PC Ports", emulation: "This console", romm: "RomM",
@@ -51,21 +67,21 @@ QtObject {
         const units = ["B", "KB", "MB", "GB", "TB"]
         let i = 0
         while (n >= 1024 && i < units.length - 1) { n /= 1024; i++ }
-        return (n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)) + " " + units[i]
+        return number(n, n >= 10 || i === 0 ? 0 : 1) + " " + units[i]
     }
     function duration(seconds) {
         if (!seconds || seconds < 60) return ""
         const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60)
-        return h > 0 ? h + " h " + m + " min" : m + " min"
+        return h > 0 ? qsTr("%1 h %2 min").arg(number(h)).arg(number(m)) : qsTr("%1 min").arg(number(m))
     }
     // Lower case: it always follows "Played".
     function ago(epoch) {
         if (!epoch) return ""
         const s = Date.now() / 1000 - epoch
-        if (s < 3600) return "just now"
-        if (s < 86400) return Math.floor(s / 3600) + " h ago"
-        if (s < 86400 * 2) return "yesterday"
-        if (s < 86400 * 30) return Math.floor(s / 86400) + " days ago"
-        return new Date(epoch * 1000).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+        if (s < 3600) return qsTr("just now")
+        if (s < 86400) return qsTr("%1 h ago").arg(number(Math.floor(s / 3600)))
+        if (s < 86400 * 2) return qsTr("yesterday")
+        if (s < 86400 * 30) return qsTr("%1 days ago").arg(number(Math.floor(s / 86400)))
+        return date(new Date(epoch * 1000))
     }
 }

@@ -161,13 +161,13 @@ FocusScope {
                              tone: homeSaves.on ? "good" : homeSaves.host && !homeSaves.hostKey ? "warn" : "" }] } },
         Ui.hardwareProfile === "bc250"
             ? { text: "BC-250 Hardware", icon: "sparkle",
-                detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Math.round(bc250.sensors.cpuTempC) + "°C" : "",
+                detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "",
                 action: () => tab.open("Bc250TuningPage.qml"),
                 panel: { title: "BC-250 Hardware",
                          about: "Unlock more graphics power, tune speeds and cooling, and choose how much memory games get for graphics. Every change is tested, and one reset puts it back.",
                          facts: [
                              { label: "Graphics cores", value: (bc250.cu ? bc250.cu.activeCus : 24) + " of 40" },
-                             { label: "Processor temperature", value: bc250.sensors && bc250.sensors.cpuTempC != null ? bc250.sensors.cpuTempC + " °C" : "—" },
+                             { label: qsTr("Processor temperature"), value: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "—" },
                              { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
@@ -191,6 +191,11 @@ FocusScope {
                    about: "The console's clock follows it: the time on Home, in saves and in games.",
                    facts: [{ label: "Now", value: tab.timezone.zone ? tab.timezone.zone.replace(/_/g, " ") : "Not set (UTC)",
                              tone: tab.timezone.chosen ? "good" : "" }] } },
+        { text: qsTr("Language and region"), icon: "about",
+          detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
+          action: () => tab.open("RegionalPage.qml"),
+          panel: { title: qsTr("Language and region"),
+                   about: qsTr("Choose how the console shows dates, times, numbers and temperatures.") } },
         { text: "Reset", icon: "power",
           action: () => tab.open("ResetPage.qml"),
           panel: { title: "Reset",

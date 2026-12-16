@@ -21,6 +21,7 @@ qt_add_executable(mudos-shell
     src/gamepad.cpp src/gamepad.h
     src/gamescope.cpp src/gamescope.h
     src/qrprovider.cpp src/qrprovider.h
+    src/regional.cpp src/regional.h
     src/requestheaders.cpp src/requestheaders.h
     src/themes.cpp src/themes.h
 )
@@ -41,6 +42,15 @@ qt_add_qml_module(mudos-shell
     QML_FILES ${QML_FILES}
     RESOURCES ${ASSET_FILES}
 )
+
+# Build catalogues when translations are present. English lives in the source.
+file(GLOB MUDOS_TRANSLATIONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/i18n/qml_*.ts")
+if(MUDOS_TRANSLATIONS)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS LinguistTools)
+    qt_add_translations(TARGETS mudos-shell TS_FILES ${MUDOS_TRANSLATIONS}
+        RESOURCE_PREFIX /qt/qml/Mudos/i18n
+        LRELEASE_OPTIONS -nounfinished)
+endif()
 
 # Effects the themes draw with (wave light, refraction), compiled for every
 # graphics API: qrc:/shaders/<name>.qsb

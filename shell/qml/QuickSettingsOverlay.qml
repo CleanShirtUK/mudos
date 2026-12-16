@@ -68,8 +68,8 @@ FocusScope {
     }
     function jobLine(j) {
         if (j.state === "queued") return "Waiting"
-        const pct = j.progress >= 0 ? Math.round(j.progress * 100) + "%" : ""
-        const rate = j.rate > 0 ? (j.rate / 1e6).toFixed(1) + " MB/s" : ""
+        const pct = j.progress >= 0 ? qsTr("%1%").arg(Format.number(j.progress * 100)) : ""
+        const rate = j.rate > 0 ? qsTr("%1 MB/s").arg(Format.number(j.rate / 1e6, 1)) : ""
         return [j.stage || "Downloading", pct, rate].filter(x => x).join(" · ")
     }
     // Progress as it happens, while the panel is open.
@@ -232,7 +232,7 @@ FocusScope {
         bc250
             ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
                 value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))((bc250.fan && bc250.fan.preset) || "balanced")
-                       + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + Math.round(bc250.sensors.cpuTempC) + "°C" : ""),
+                       + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + Format.temperature(bc250.sensors.cpuTempC) : ""),
                 hint: "Change", action: () => root.cycleBc250Fan() } : null,
         handheld.supported
             ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,

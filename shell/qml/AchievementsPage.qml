@@ -34,7 +34,7 @@ SubPage {
     }
     readonly property var selected: shown[list.currentIndex] || null
     function secret(a) { return a.hidden && !a.unlocked }
-    function day(t) { return new Date(t * 1000).toLocaleDateString(Qt.locale(), "d MMM yyyy") }
+    function day(t) { return Format.date(new Date(t * 1000)) }
 
     hints: [{ button: "x", text: show === "all" ? "Unlocked only" : show === "unlocked" ? "Locked only" : "Show all" },
             { button: "y", text: "Check again" }, { button: "b", text: "Back" }]
@@ -44,7 +44,7 @@ SubPage {
         facts: [{ label: "Status", value: selected.unlocked ? (selected.unlockedAt ? "Unlocked " + day(selected.unlockedAt) : "Unlocked")
                                                             : "Locked",
                   tone: selected.unlocked ? "good" : "" }]
-               .concat(selected.rarity >= 0 ? [{ label: "Players who have it", value: selected.rarity.toFixed(1) + "%" }] : [])
+               .concat(selected.rarity >= 0 ? [{ label: qsTr("Players who have it"), value: qsTr("%1%").arg(Format.number(selected.rarity, 1)) }] : [])
                .concat(selected.points ? [{ label: page.info.source === "epic" ? "XP" : "Points", value: String(selected.points) }] : []),
         note: page.info ? "From " + page.info.sourceName : ""
     } : null
@@ -165,7 +165,7 @@ SubPage {
                 id: status
                 anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
                 text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
-                    : modelData.rarity >= 0 ? modelData.rarity.toFixed(1) + "%" : ""
+                    : modelData.rarity >= 0 ? qsTr("%1%").arg(Format.number(modelData.rarity, 1)) : ""
                 color: modelData.unlocked ? Theme.good : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

@@ -67,6 +67,26 @@ ready": wait ~15 s.
 
 **Recipes** go to `/usr/share/mudos/recipes`.
 
+### Language and region
+
+The console shell stores regional formats separately from the interface
+language. `Format.qml` applies the selected locale to displayed dates,
+times, numbers and temperatures. Use the existing formatters when adding
+those values to a screen. The operating system time zone follows the
+separate Time zone preference.
+
+Use `qsTr()` for new shell copy and placeholders for values inside a
+sentence. To start a catalogue, run this from the repository root with Qt
+Linguist tools installed.
+
+```sh
+mkdir -p shell/i18n
+/usr/lib/qt6/bin/lupdate shell/qml shell/src -source-language en -target-language fr_FR -ts shell/i18n/qml_fr_FR.ts
+```
+
+The shell build embeds the generated QM files. Language and region
+offers the languages present in the build.
+
 **Calling the daemon:** `python3 /opt/mudos/daemon/mudosctl <object.method> key=value …`
 as `mudos`. Method names are the camelCase of `rpc_snake_case` methods
 (`library.launch game_id=…`, `library.quit`, `library.running`,
