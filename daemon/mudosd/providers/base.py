@@ -65,6 +65,7 @@ class LaunchSpec:
     # The Guide choices used to build this launch, with the system that consumed them.
     option_system: str = ""
     option_values: dict[str, str] = field(default_factory=dict)
+    option_driver: str = ""
 
 
 @dataclass

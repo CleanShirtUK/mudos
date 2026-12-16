@@ -436,8 +436,12 @@ class Library:
     def rpc_emulator_settings(self, game_id: str, action: str = "", scope: str = "game",
                               value: str | None = None) -> list:
         system = emulator_settings.system_for(self.game(game_id))
-        rows = emulator_settings.settings(self.ctx.paths, system, game_id, action, scope, value)
         running = self.ctx.launcher.current or {}
+        if running.get("gameId") == game_id and running.get("via"):
+            if action:
+                raise RpcError("Game settings are unavailable for this launch.", code=412)
+            return []
+        rows = emulator_settings.settings(self.ctx.paths, system, game_id, action, scope, value)
         same_game = running.get("gameId") == game_id and running.get("optionSystem") == system
         active = running.get("activeOptions", {}) if same_game else {}
         live = running.get("resumeOptions", set()) if same_game else set()

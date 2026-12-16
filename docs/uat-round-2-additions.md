@@ -50,22 +50,31 @@ new platform formats and recovery test order.
   internal resolution in Guide › Game settings. Check that 2× shows
   1280×896 as the example target. The native size can vary with the video
   mode. Resume and compare the running picture. Open the Guide again,
-  change both back, and verify
-  progress was retained and the saved and in-use values agree.
+  change both back, and verify progress was retained and the saved and
+  in-use values agree.
 - [ ] Change blending accuracy in Burnout 3 or resolution in a game
   that requires a restart. Resume and check the old value remains in
   use. Open Restart game, confirm Cancel is selected, then confirm a
   restart after saving. Check the game relaunches and uses the saved choice.
   Check a second game still uses its own choice or the system default.
   Change a system default and check resetting the game uses it.
-- [ ] Compare the timing shown in Game settings on RPCS3, Eden, Flycast,
-  PPSSPP and Dolphin, and in a PC game's Launch options. Check the saved
-  choices are picked up after restart.
+- [ ] In Apotris and one other RetroArch game, turn on Integer scaling
+  and Smooth scaling in the Guide. Resume and check the image. Switch
+  them back and check that the same game session continues.
+- [ ] Change internal resolution during play in Crazy Taxi, a PSP game,
+  a GameCube game, a Wii game and Crash Bandicoot 2. In Crazy Taxi also
+  change Widescreen. Check that starting a game through a native port
+  shows the controls for that launch.
+- [ ] In Yars' Revenge, switch between Off, Composite and S-Video,
+  resuming after each choice. Check the picture and that each saved
+  choice survives a relaunch.
+- [ ] Compare the timing shown in Game settings on RPCS3 and Eden, and
+  in a PC game's Launch options. Check the saved choices after restart.
 - [ ] Try Kyty's output resolution and start one owned dump for each new
   emulator in the follow-up list. Check install, input, save, Guide and Quit.
 - [ ] Try side-by-side screens in Mario Kart DS and the geometry option
-  in Crash Bandicoot 2. Compare the choice picker and the text explaining
-  each option in both themes.
+  in Crash Bandicoot 2. Resume in the same session, then compare the choice
+  picker and timing in both themes.
 
 ## Home Saves
 

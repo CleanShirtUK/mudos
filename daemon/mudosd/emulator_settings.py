@@ -82,7 +82,7 @@ OPTIONS = {
     "dreamcast": {
         "scale": ("Internal resolution", "Flycast", "reicast_internal_resolution",
                   {"1×": "640x480", "2×": "1280x960", "3×": "1920x1440"}),
-        "widescreen": ("Widescreen", "Flycast", "reicast_widescreen_hack", {"Off": "Off", "On": "On"}),
+        "widescreen": ("Widescreen", "Flycast", "reicast_widescreen_hack", {"Off": "disabled", "On": "enabled"}),
     },
     "psp": {
         "scale": ("Internal resolution", "PPSSPP", "ppsspp_internal_resolution",
@@ -101,7 +101,7 @@ for category in ("arcade", "gamecube", "wii", "gb", "gbc", "gba", "nds", "nes", 
     OPTIONS[category] = OPTIONS.get(category, {}) | RETROARCH_VIDEO
 
 OPTIONS["atari2600"] = {
-    "filter": ("TV filter", "Arguments", "-tv.filter", {"Off": "0", "Composite": "2", "S-Video": "3"}),
+    "filter": ("TV filter", "Arguments", "-tv.filter", {"Off": "0", "Composite": "3", "S-Video": "2"}),
 }
 
 DEFAULTS = {"ps2": {"blend": "Basic"}}
@@ -249,12 +249,27 @@ def sections_for_values(system: str, values: dict[str, str]) -> dict:
 
 # PCSX2 2.8.2 Graphics hotkeys. This order includes modes the Guide omits.
 PCSX2_ASPECT_CYCLE = ("Stretch", "Automatic", "4:3", "16:9", "10:7")
+STELLA_FILTER_EVENTS = {"Off": "VidmodeStd", "S-Video": "VidmodeSVideo", "Composite": "VidModeComposite"}
+STELLA_FILTER_KEYS = {value: str(index) for index, value in enumerate(STELLA_FILTER_EVENTS, 1)}
+RETROARCH_LIVE_CORE_OPTIONS = {
+    "dreamcast": {"scale", "widescreen"},
+    "gamecube": {"scale"},
+    "nds": {"screenLayout"},
+    "psp": {"scale"},
+    "psx": {"scale", "geometry"},
+    "wii": {"scale"},
+}
 
 
-def resume_options(system: str, active: dict[str, str]) -> set[str]:
-    if system != "ps2" or not active:
+def resume_options(system: str, active: dict[str, str], driver: str = "") -> set[str]:
+    if driver == "retroarch":
+        supported = set(RETROARCH_VIDEO) | RETROARCH_LIVE_CORE_OPTIONS.get(system, set())
+    elif driver == "stella":
+        supported = {"filter"}
+    elif system == "ps2":
+        supported = {"aspect"} if active.get("renderer") == "Software" else {"aspect", "scale"}
+    else:
         return set()
-    supported = {"aspect"} if active.get("renderer") == "Software" else {"aspect", "scale"}
     return supported.intersection(active)
 
 

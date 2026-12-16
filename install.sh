@@ -79,7 +79,7 @@ DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance ov
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
 DEPS+=(pacman-contrib snapper)   # System › Updates: checkupdates; a snapshot before each update
-BUILD_DEPS=(cmake ninja gcc pkgconf)
+BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat)
 missing=()
 for pkg in "${DEPS[@]}" $([[ $BUILD == 1 ]] && echo "${BUILD_DEPS[@]}"); do
     pacman -Qq "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
@@ -102,6 +102,10 @@ if [[ $BUILD == 1 ]]; then
 fi
 [[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
+if [[ $BUILD == 1 ]] &&
+   ! bash "$SRC/builds/common/retroarch/build.sh" "$PREFIX/lib/mudos/bin/retroarch-mudos"; then
+    log "RetroArch live settings build unavailable. The system build is available for games."
+fi
 # Discord in Friends: the helper and Discord's SDK library beside it, so a
 # player never installs anything (see shell/discord/CMakeLists.txt). Built
 # only where the SDK was found; without it Discord is simply not offered.

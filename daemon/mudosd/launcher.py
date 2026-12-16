@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .context import Context
     from .providers.base import LaunchSpec
 
-from . import emulator_settings, procutil
+from . import emulator_settings, procutil, retroarch_live
 from .gamescope import app_id_for
 
 log = logging.getLogger("mudosd.launcher")
@@ -216,15 +216,19 @@ class Launcher:
         self._write_game_file(unit + ".scope", env)
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
-        self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None)
+        pipes = {}
+        if spec.option_driver == "retroarch":
+            pipes = {"stdin": asyncio.subprocess.PIPE, "stdout": asyncio.subprocess.PIPE}
+        self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None, **pipes)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self._failure_reasons = spec.failure_reasons
         self._after_exit = spec.after_exit
         self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
         gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
         resume_options = set()
-        if spec.option_values and not desktop and shutil.which("xprop") and shutil.which("xdotool"):
-            resume_options = emulator_settings.resume_options(spec.option_system, spec.option_values)
+        option_pipe = retroarch_live.SettingsPipe(self._proc) if pipes else None
+        if option_pipe or (spec.option_values and not desktop and shutil.which("xprop") and shutil.which("xdotool")):
+            resume_options = emulator_settings.resume_options(spec.option_system, spec.option_values, spec.option_driver)
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
@@ -233,6 +237,8 @@ class Launcher:
                         "closeRequest": spec.close_request,
                         "gamepadProfile": gp_profile,
                         "optionSystem": spec.option_system,
+                        "optionDriver": spec.option_driver,
+                        "optionPipe": option_pipe,
                         "activeOptions": dict(spec.option_values),
                         "resumeOptions": resume_options,
                         "stage": f"Launching {game['title']}…",
@@ -667,30 +673,16 @@ class Launcher:
         pending = [row for row in rows if row["key"] in available and row["value"] != active[row["key"]]]
         if not pending:
             return
-        env = self.session_env.copy()
-        app_id = app_id_for(game_id)
         deferred = False
         for row in pending:
             if self.current is not current or current["state"] != "running":
                 return
             key = row["key"]
             try:
-                # The shell may still be releasing the Guide's keyboard focus.
-                for attempt in range(5):
-                    if self.current is not current or current["state"] != "running":
-                        return
-                    if await _game_has_keyboard(app_id, env):
-                        break
-                    await asyncio.sleep(0.08)
-                else:
+                if not await self._apply_game_option(current, key, row["value"]):
                     available.discard(key)
                     deferred = True
                     continue
-                if self.current is not current or current["state"] != "running":
-                    return
-                keys = emulator_settings.pcsx2_live_keys(key, active[key], row["value"])
-                await procutil.run(["xdotool", "key", "--clearmodifiers", "--delay", "65", *keys],
-                                   env=env, timeout=2)
             except (OSError, procutil.CommandError) as err:
                 # A partial sequence leaves the emulator's new value unknown.
                 log.info("could not apply %s in %s: %s", key, game_id, err)
@@ -702,6 +694,31 @@ class Launcher:
                 active[key] = row["value"]
         if deferred and self.current is current:
             self.ctx.rpc.notify("gameSettings.deferred", {"gameId": game_id})
+
+    async def _apply_game_option(self, current: dict, key: str, selected: str) -> bool:
+        if pipe := current.get("optionPipe"):
+            _, _, native_key, choices = emulator_settings.OPTIONS[current["optionSystem"]][key]
+            return await pipe.apply(native_key, choices[selected])
+        env = self.session_env.copy()
+        app_id = app_id_for(current["gameId"])
+        # The shell may still be releasing the Guide's keyboard focus.
+        for attempt in range(5):
+            if self.current is not current or current["state"] != "running":
+                return False
+            if await _game_has_keyboard(app_id, env):
+                break
+            await asyncio.sleep(0.08)
+        else:
+            return False
+        if self.current is not current or current["state"] != "running":
+            return False
+        if current.get("optionDriver") == "stella":
+            keys = ["ctrl+alt+" + emulator_settings.STELLA_FILTER_KEYS[selected]]
+        else:
+            keys = emulator_settings.pcsx2_live_keys(key, current["activeOptions"][key], selected)
+        await procutil.run(["xdotool", "key", "--clearmodifiers", "--delay", "65", *keys],
+                           env=env, timeout=2)
+        return True
 
 
 async def _game_has_keyboard(app_id: int, env: dict) -> bool:

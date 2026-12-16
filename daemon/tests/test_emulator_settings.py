@@ -9,6 +9,7 @@ from mudosd.emulator_settings import ProviderError, choice_values, resume_option
 from mudosd.launcher import Launcher
 from mudosd.library import Library
 from mudosd.providers.emulation import set_core_options
+from mudosd.rpc import RpcError
 
 
 class Profiles(unittest.TestCase):
@@ -85,13 +86,13 @@ class Profiles(unittest.TestCase):
             with self.subTest(system=system):
                 self.assertEqual(settings(self.paths, system, "a")[0]["choiceLabels"][value], expected)
 
-    def running_game(self, system="ps2"):
+    def running_game(self, system="ps2", driver=""):
         ctx = SimpleNamespace(paths=self.paths, rpc=Mock())
         ctx.launcher = Launcher(ctx)
         active = choice_values(settings(self.paths, system, "a"))
         ctx.launcher.current = {"gameId": "a", "state": "running", "frozen": True,
-                                "optionSystem": system, "activeOptions": active,
-                                "resumeOptions": resume_options(system, active)}
+                                "optionSystem": system, "optionDriver": driver, "activeOptions": active,
+                                "resumeOptions": resume_options(system, active, driver)}
         library = Library.__new__(Library)
         library.ctx = ctx
         library.game = lambda game_id: {"provider": "romm", "extra": {"system": system}}
@@ -134,6 +135,32 @@ class Profiles(unittest.TestCase):
         self.assertTrue(row["pending"])
         self.assertEqual((row["timing"], row["activeValue"]), ("restart", "100%"))
 
+    def test_retroarch_uses_the_running_process_and_its_acknowledgement(self):
+        launcher, library = self.running_game("nds", "retroarch")
+        pipe = Mock()
+        pipe.apply = AsyncMock(side_effect=[True, True, False])
+        launcher.current["optionPipe"] = pipe
+        library.rpc_emulator_settings("a", "screenLayout", value="Side by side")
+        library.rpc_emulator_settings("a", "integerScale", value="On")
+        library.rpc_emulator_settings("a", "smooth", value="On")
+        asyncio.run(launcher._resume_game_options(launcher.current))
+        self.assertEqual([call.args for call in pipe.apply.await_args_list],
+                         [("melonds_screen_layout", "Left/Right"), ("video_scale_integer", "true"), ("video_smooth", "true")])
+        rows = {row["key"]: row for row in library.rpc_emulator_settings("a")}
+        self.assertEqual((rows["integerScale"]["activeValue"], rows["integerScale"]["pending"]), ("On", False))
+        self.assertEqual((rows["smooth"]["activeValue"], rows["smooth"]["timing"]), ("Off", "restart"))
+        self.assertEqual(rows["screenLayout"]["activeValue"], "Side by side")
+
+    def test_stella_maps_display_names_to_matching_presets(self):
+        launcher, library = self.running_game("atari2600", "stella")
+        library.rpc_emulator_settings("a", "filter", value="Composite")
+        with (patch("mudosd.launcher._game_has_keyboard", new_callable=AsyncMock, return_value=True),
+              patch("mudosd.launcher.procutil.run", new_callable=AsyncMock) as send):
+            asyncio.run(launcher._resume_game_options(launcher.current))
+        self.assertEqual(send.await_args.args[0][-1], "ctrl+alt+3")
+        self.assertEqual(sections(self.paths, "atari2600", "a")["Arguments"]["-tv.filter"], "3")
+        self.assertEqual(library.rpc_emulator_settings("a")[0]["activeValue"], "Composite")
+
     def test_focus_loss_leaves_the_change_pending_for_restart(self):
         launcher, library = self.running_game()
         library.rpc_emulator_settings("a", "scale", value="2×")
@@ -145,6 +172,14 @@ class Profiles(unittest.TestCase):
         row = library.rpc_emulator_settings("a")[0]
         self.assertTrue(row["pending"])
         self.assertEqual((row["timing"], row["activeValue"]), ("restart", "1×"))
+
+    def test_playing_through_a_port_uses_its_own_launch(self):
+        launcher, library = self.running_game("wii", "retroarch")
+        launcher.current["via"] = "ports:wii"
+        self.assertEqual(library.rpc_emulator_settings("a"), [])
+        with self.assertRaises(RpcError):
+            library.rpc_emulator_settings("a", "scale", value="2×")
+        self.assertEqual(sections(self.paths, "wii", "a")["dolphin-emu"]["dolphin_efb_scale"], "1")
 
     def test_restart_waits_for_exit_cleanup_before_launch(self):
         launcher, library = self.running_game()

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build the console variant beside the distribution's RetroArch.
+set -euo pipefail
+
+source_dir=$(cd "$(dirname "$0")" && pwd)
+destination=${1:?destination required}
+cache=${2:-/var/cache/mudos/retroarch}
+version=1.22.2
+checksum=245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232
+archive="$cache/RetroArch-$version.tar.gz"
+codec=$(pkg-config --modversion libavcodec 2>/dev/null || true)
+revision=$(cat "$source_dir/build.sh" "$source_dir/"*.patch | sha256sum | cut -d' ' -f1)
+stamp="$version $revision $codec"
+if [[ -x "$destination" && -f "$destination.build" && $(cat "$destination.build") == "$stamp" ]] &&
+   "$destination" --version >/dev/null 2>&1; then
+    exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$cache"
+if ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status; then
+    curl --user-agent mudos -fsSL --retry 3 -o "$work/source.tar.gz" \
+        "https://codeload.github.com/libretro/RetroArch/tar.gz/refs/tags/v$version"
+    printf '%s  %s\n' "$checksum" "$work/source.tar.gz" | sha256sum --check
+    install -m644 "$work/source.tar.gz" "$archive"
+fi
+tar -xzf "$archive" --strip-components=1 -C "$work"
+cd "$work"
+patch -p1 < "$source_dir/live-settings.patch"
+if [[ ${codec%%.*} =~ ^[0-9]+$ ]] && (( ${codec%%.*} >= 63 )); then
+    patch -p1 < "$source_dir/ffmpeg-9.patch"
+fi
+# Keep the frontend's own symbols private. In particular, a Vulkan core must
+# be able to use its own shaders' compiler libraries when it is loaded.
+printf '{ local: *; };\n' > "$work/exports.map"
+LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--version-script=$work/exports.map" \
+    ./configure --prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt
+nice -n 10 make -j"${MUDOS_RETROARCH_JOBS:-2}"
+install -Dm755 retroarch "$destination.new"
+mv -f "$destination.new" "$destination"
+printf '%s\n' "$stamp" > "$destination.build"

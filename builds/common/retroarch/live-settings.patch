@@ -1,0 +1,72 @@
+--- a/command.c
++++ b/command.c
+@@ -299,6 +299,59 @@
+    free(handle);
+ }
+
++/* Console settings travel on the launcher's private stdin pipe. Keep this
++ * separate from the standard network command table. */
++static bool command_mudos_setting(command_t *handle, char *line)
++{
++   char reply[128];
++   char *key, *value;
++   size_t len;
++   bool ok = false;
++   settings_t *settings;
++   static const char prefix[] = "MUDOS_SET ";
++
++   if (strncmp(line, prefix, sizeof(prefix) - 1) != 0)
++      return false;
++
++   key = line + sizeof(prefix) - 1;
++   value = strchr(key, ' ');
++   if (!value || value == key || (value - key) > 64)
++      return true;
++   *value++ = '\0';
++   settings = config_get_ptr();
++
++   if (string_is_equal(key, "video_smooth") ||
++       string_is_equal(key, "video_scale_integer"))
++   {
++      bool enabled = string_is_equal(value, "true");
++      if (enabled || string_is_equal(value, "false"))
++      {
++         if (string_is_equal(key, "video_smooth"))
++         {
++            settings->bools.video_smooth = enabled;
++            video_driver_set_filtering(1, enabled, settings->bools.video_ctx_scaling);
++         }
++         else
++         {
++            settings->bools.video_scale_integer = enabled;
++            video_driver_apply_state_changes();
++         }
++         ok = true;
++      }
++   }
++   else
++   {
++      struct retro_variable option;
++      option.key   = key;
++      option.value = value;
++      ok = runloop_environment_cb(RETRO_ENVIRONMENT_SET_VARIABLE, &option);
++   }
++
++   len = snprintf(reply, sizeof(reply), "MUDOS_SET %s %s\n", key, ok ? "ok" : "error");
++   handle->replier(handle, reply, len);
++   return true;
++}
++
+ static void command_stdin_poll(command_t *handle)
+ {
+    command_stdin_t *stdincmd = (command_stdin_t*)handle->userptr;
+@@ -330,7 +383,8 @@
+          *last_newline++ = '\0';
+          msg_len         = last_newline - stdincmd->stdin_buf;
+
+-         command_parse_msg(handle, stdincmd->stdin_buf);
++         if (!command_mudos_setting(handle, stdincmd->stdin_buf))
++            command_parse_msg(handle, stdincmd->stdin_buf);
+
+          memmove(stdincmd->stdin_buf, last_newline,
+                stdincmd->stdin_buf_ptr - msg_len);

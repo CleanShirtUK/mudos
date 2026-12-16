@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -30,10 +31,11 @@ import tomllib
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes
+from .. import emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes, retroarch_live
 from ..recipes import Requirement
 from ..achievements import ra_login
 from .base import LaunchSpec, Provider, ProviderError
@@ -485,7 +487,9 @@ class EmulationProvider(Provider):
         return spec
 
     def _launch_rom_configured(self, system: System, rom: Path, options: dict) -> LaunchSpec:
+        console = getattr(self.ctx, "mode", "console") == "console"
         if system.flatpak:
+            driver = ""
             if system.id == "wiiu":
                 state = self.ctx.paths.home / ".var/app" / system.flatpak / "data/cemu"
                 if options:
@@ -499,6 +503,9 @@ class EmulationProvider(Provider):
             args = [a.replace("{rom}", str(rom)) for a in system.emulator.get("args", ["{rom}"])]
             if system.id == "atari2600" and options:
                 args[:0] = [arg for option in options["Arguments"].items() for arg in option]
+                if console and (bindings := self._stella_filter_bindings(system.flatpak)) is not None:
+                    args[:0] = ["-event_ver", "6", "-keymap_emu", bindings]
+                    driver = "stella"
             if system.id == "ps3" and options:
                 args[:0] = ["--config", str(emulator_settings.rpcs3_config(self.ctx.paths.home, options))]
             fail = system.emulator.get("fatal_log")
@@ -515,7 +522,7 @@ class EmulationProvider(Provider):
                 # (launcher.SETUP_WINDOWS), which also ends it when it is done.
                 script = shlex.join([*run, *first]) + "; exec " + shlex.join([*run, *args])
                 return LaunchSpec(["sh", "-c", script], fatal_log=fatal, end_at_once=at_once)
-            return LaunchSpec([*run, *args], fatal_log=fatal, end_at_once=at_once)
+            return LaunchSpec([*run, *args], fatal_log=fatal, end_at_once=at_once, option_driver=driver)
         if system.emulator.get("native"):
             return self._launch_native(system, rom, options)
         core = CORES / f"{system.core}_libretro.so"
@@ -523,6 +530,9 @@ class EmulationProvider(Provider):
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
         config = self._retroarch_config()
         frontend = options.pop(emulator_settings.RETROARCH, {})
+        live = console and bool(frontend) and os.access(retroarch_live.EXE, os.X_OK)
+        if live:
+            frontend["stdin_cmd_enable"] = "true"
         set_core_options(system.core, overrides=options)
         if system.core == "flycast":
             adopt_shared_vmu(self.ctx.paths.bios, self.ctx.paths.games / "saves", rom)
@@ -538,8 +548,36 @@ class EmulationProvider(Provider):
             prefs.write_text("".join(f'{key} = "{value}"\n' for key, value in frontend.items()))
             layers.append(str(prefs))
         configs = "|".join(layers)
-        return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
-                           "-L", str(core), str(rom)], cwd=str(rom.parent))
+        return LaunchSpec([str(retroarch_live.EXE) if live else "retroarch", "--fullscreen",
+                           "--appendconfig", configs, "-L", str(core), str(rom)],
+                          cwd=str(rom.parent), option_driver="retroarch" if live else "")
+
+    def _stella_filter_bindings(self, app_id: str) -> str | None:
+        """Add direct filter bindings to Stella's existing common key map."""
+        db = self.ctx.paths.home / ".var/app" / app_id / "config/stella/stella.sqlite3"
+        mappings = []
+        if db.is_file():
+            try:
+                with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as connection:
+                    rows = dict(connection.execute(
+                        "SELECT setting,value FROM settings WHERE setting IN ('event_ver','keymap_emu')"))
+                if rows.get("keymap_emu"):
+                    if rows.get("event_ver") != "6":
+                        return None
+                    mappings = json.loads(rows["keymap_emu"])
+                    if not isinstance(mappings, list) or not all(isinstance(item, dict) for item in mappings):
+                        return None
+            except (sqlite3.Error, ValueError):
+                return None
+        reserved = {key: emulator_settings.STELLA_FILTER_EVENTS[value]
+                    for value, key in emulator_settings.STELLA_FILTER_KEYS.items()}
+        for mapping in mappings:
+            key = mapping.get("key")
+            if isinstance(key, str) and key in reserved and mapping.get("mod") in (["ctrl", "alt"], ["alt", "ctrl"]):
+                if mapping.get("event") != reserved[key]:
+                    return None
+        mappings.extend({"event": event, "key": key, "mod": ["ctrl", "alt"]} for key, event in reserved.items())
+        return json.dumps(mappings, separators=(",", ":"))
 
     def _launch_native(self, system: System, rom: Path, options: dict) -> LaunchSpec:
         paths = self.ctx.paths
