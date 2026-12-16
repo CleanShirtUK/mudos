@@ -74,9 +74,16 @@ class GamepadProfilesTest(unittest.TestCase):
         ctx = SimpleNamespace(db=FakeDb(), rpc=rpc)
         gp = gamepad_profiles.GamepadProfiles(ctx)
 
-        all_p = gp.rpc_profiles()["profiles"]
-        self.assertEqual([p["id"] for p in all_p], ["gamepad", "kbm"])
+        profiles = gp.rpc_profiles()
+        self.assertEqual([p["id"] for p in profiles["profiles"]], ["gamepad", "kbm"])
+        self.assertEqual([p["id"] for p in profiles["builtins"]],
+                         ["gamepad", "kbm", "source-fps", "amnesia-kbm"])
         self.assertEqual(gp.resolve_for_game("steam:1")["id"], "gamepad")
+        self.assertEqual(gp.resolve_for_game("steam:400")["id"], "source-fps")
+        gp.rpc_set_game("steam:400", "gamepad")
+        self.assertEqual(gp.resolve_for_game("steam:400")["id"], "gamepad")
+        gp.rpc_set_game("steam:400", "default")
+        self.assertEqual(gp.resolve_for_game("steam:400")["id"], "source-fps")
 
         saved = gp.rpc_save_profile({
             "name": "FPS Custom",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .providers.base import ProviderError
@@ -18,6 +19,30 @@ RETROARCH_VIDEO = {
 DOLPHIN = {"scale": ("Internal resolution", "dolphin-emu", "dolphin_efb_scale", SCALE)}
 OPTIONS = {
     "gamecube": DOLPHIN,
+    "ps5": {
+        "output": ("Output resolution", "Environment", "KYTYPS5_SCREEN",
+                   {"Automatic": "", "720p": "1280x720", "1080p": "1920x1080"}),
+    },
+    "ps4": {
+        "fps": ("Emulator FPS counter", "Flags", "--show-fps", {"Off": "", "On": "true"}),
+    },
+    "wiiu": {
+        "renderer": ("Renderer", "Graphic", "api", {"Vulkan": "1", "OpenGL": "0"}),
+        "aspect": ("Aspect ratio", "Graphic", "FullscreenScaling", {"Keep original": "0", "Stretch": "1"}),
+    },
+    "3ds": {
+        "scale": ("Internal resolution", "Renderer", "resolution_factor", SCALE),
+        "cache": ("Disk shader cache", "Renderer", "use_disk_shader_cache", {"On": "true", "Off": "false"}),
+    },
+    "xbox": {
+        "scale": ("Internal resolution", "display.quality", "surface_scale", SCALE),
+    },
+    "xbox360": {
+        "vsync": ("Vertical sync", "Arguments", "--vsync", {"On": "true", "Off": "false"}),
+    },
+    "psvita": {
+        "renderer": ("Renderer", "Arguments", "--backend-renderer", {"Vulkan": "Vulkan", "OpenGL": "OpenGL"}),
+    },
     "wii": DOLPHIN,
     "ps2": {
         "scale": ("Internal resolution", "EmuCore/GS", "upscale_multiplier", SCALE),
@@ -46,6 +71,8 @@ OPTIONS = {
 
 # These installed systems use a RetroArch core. The frontend options are
 # shared by every core and do not depend on a core's own version.
+OPTIONS["switch2"] = dict(OPTIONS["switch"])
+
 for category in ("arcade", "gamecube", "wii", "gb", "gbc", "gba", "nds", "nes", "snes",
                  "n64", "psx", "psp", "genesis", "gamegear", "mastersystem", "segacd",
                  "saturn", "dreamcast", "pcengine", "pcecd", "supergrafx", "sega32x"):
@@ -57,6 +84,8 @@ OPTIONS["atari2600"] = {
 
 
 def system_for(game: dict) -> str:
+    if game.get("provider") == "kyty_ps5":
+        return "ps5"
     if game.get("provider") not in ("romm", "emulation"):
         return ""
     return (game.get("extra") or {}).get("system", "")
@@ -111,7 +140,7 @@ def sections(paths, system: str, game_id: str) -> dict:
         _, section, key, choices = OPTIONS[system][item["key"]]
         fields = result.setdefault(section, {})
         fields[key] = choices[item["value"]]
-        if system == "switch":
+        if system in ("switch", "3ds", "switch2"):
             fields[key + "\\default"] = "false"
     return result
 
@@ -133,3 +162,27 @@ def rpcs3_config(home: Path, overrides: dict) -> Path:
     target = folder / "mudos.yml"
     target.write_text(yaml.safe_dump(config, sort_keys=False))
     return target
+
+
+def cemu_config(path: Path, overrides: dict) -> None:
+    """Update the fields exposed in the Guide and retain Cemu's other settings."""
+    try:
+        doc = ET.parse(path) if path.exists() else ET.ElementTree(ET.Element("content"))
+    except ET.ParseError as err:
+        raise ProviderError("Could not read the Wii U configuration.") from err
+    root = doc.getroot()
+    if root.tag != "content":
+        raise ProviderError("Unrecognized Wii U configuration.")
+    for section, values in overrides.items():
+        node = root.find(section)
+        if node is None:
+            node = ET.SubElement(root, section)
+        for key, value in values.items():
+            field = node.find(key)
+            if field is None:
+                field = ET.SubElement(node, key)
+            field.text = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_suffix(".tmp")
+    doc.write(staging, encoding="utf-8", xml_declaration=True)
+    staging.replace(path)

@@ -34,7 +34,7 @@ from ..integrity import bytes_text
 from .base import Provider, ProviderError, SignIn
 from ..jobs import file_lock
 from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_problem,
-                        ps3_key_check, ps3_key_message)
+                        launch_extensions, ps3_key_check, ps3_key_message)
 
 log = logging.getLogger(__name__)
 
@@ -772,10 +772,12 @@ def pick_boot(system, roms: list[Path]) -> Path | None:
         for rom in roms:
             if rom.match(pattern) or rom.name.lower() == pattern.lower():
                 return rom
-    exts = {e.lower() for e in system.extensions}
+    exts = launch_extensions(system)
     # Shallowest first: a bundle's tools/ or extras/ can hold more ROMs.
     playable = sorted((r for r in roms if r.suffix.lower().lstrip(".") in exts),
-                      key=lambda r: len(r.parts)) or roms
+                      key=lambda r: len(r.parts))
+    if not playable and "launch_extensions" not in system.emulator:
+        playable = roms
     # RomM writes an .m3u for any multi-file game, listing everything in it
     # (scripts, audio): only a playlist of discs is one to start from.
     if (m3u := next((r for r in roms if r.suffix.lower() == ".m3u" and TRIMMED not in r.parts), None)) \

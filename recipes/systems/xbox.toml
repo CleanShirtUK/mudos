@@ -6,6 +6,7 @@ aliases = ["xbox-original", "microsoft-xbox"]
 firmware_dir = "xbox"
 
 [emulator]
+launch_extensions = ["xiso", "iso"]
 args = ["-full-screen", "-dvd_path", "{rom}"]
 
 [emulator.native]

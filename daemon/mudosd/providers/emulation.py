@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tomllib
 import urllib.parse
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -210,9 +211,8 @@ class EmulationProvider(Provider):
                 ready = self._emulator_ready(system, flatpaks, retroarch)
                 missing = self._missing_bios(system)
                 for rom in _games_in(folder):
-                    if system.emulator.get("boot") and not any(
-                        rom.name.casefold() == Path(name).name.casefold() for name in system.emulator["boot"]
-                    ) and rom.suffix.lower().lstrip(".") not in system.extensions:
+                    if (system.emulator.get("boot") or "launch_extensions" in system.emulator) and not (
+                            boot_file(system, rom) or rom.suffix.lower().lstrip(".") in launch_extensions(system)):
                         continue
                     rel = rom.relative_to(folder).as_posix()
                     key = f"{system.id}/{_short_hash(rel)}"
@@ -358,7 +358,10 @@ class EmulationProvider(Provider):
         if not system:
             return None
         members = [path] + [p for p in _referenced(path) if p.exists()]
-        return self.ctx.paths.roms / system.id, members
+        dest_dir = self.ctx.paths.roms / system.id
+        if system.emulator.get("inbox_tree") and named_system is system:
+            dest_dir = dest_dir.joinpath(*rel.parts[1:-1])
+        return dest_dir, members
 
     def _system_for_hint(self, hint: str) -> System | None:
         if not hint:
@@ -458,6 +461,9 @@ class EmulationProvider(Provider):
 
     def launch_rom(self, system: System, rom: Path, title: str = "", game_id: str = "") -> LaunchSpec:
         """Start any ROM file (ours or another provider's) in the system's emulator."""
+        if "launch_extensions" in system.emulator and not (
+                boot_file(system, rom) or rom.suffix.lower().lstrip(".") in launch_extensions(system)):
+            raise ProviderError(f"{title or rom.stem} is not in a playable {system.title} format.")
         self._bios_from_disc(system, rom)
         if missing := self._missing_bios(system):
             raise ProviderError("Needs " + ", ".join(missing)
@@ -473,7 +479,13 @@ class EmulationProvider(Provider):
                                                     "start it again"))
         options = emulator_settings.sections(self.ctx.paths, system.id, game_id) if game_id else {}
         if system.flatpak:
-            self._seed_flatpak_config(system, options)
+            if system.id == "wiiu":
+                state = self.ctx.paths.home / ".var/app" / system.flatpak / "data/cemu"
+                if options:
+                    emulator_settings.cemu_config(state / "settings.xml", options)
+                self._seed_cemu_pads(state)
+            else:
+                self._seed_flatpak_config(system, options)
             if system.flatpak == "net.rpcs3.RPCS3":
                 self._seed_rpcs3_pads()
             self._link_flatpak_dirs(system)
@@ -486,7 +498,10 @@ class EmulationProvider(Provider):
             fatal = (fail["process"], fail["pattern"]) if fail else None
             at_once = system.emulator.get("quit") == "at_once"
             run = ["flatpak", "run", "--device=all", f"--filesystem={self.ctx.paths.games}",
-                   f"--filesystem={self.ctx.paths.config}:ro", system.flatpak]
+                   f"--filesystem={self.ctx.paths.config}:ro"]
+            if not rom.resolve().is_relative_to(self.ctx.paths.games.resolve()):
+                run.append(f"--filesystem={rom.parent}:ro")
+            run.append(system.flatpak)
             if first := self._firmware_install(system):
                 # Installed into the emulator once, in the game's own scope, then
                 # the game. The installer's windows are answered by the launcher
@@ -495,7 +510,7 @@ class EmulationProvider(Provider):
                 return LaunchSpec(["sh", "-c", script], fatal_log=fatal, end_at_once=at_once)
             return LaunchSpec([*run, *args], fatal_log=fatal, end_at_once=at_once)
         if system.emulator.get("native"):
-            return self._launch_native(system, rom)
+            return self._launch_native(system, rom, options)
         core = CORES / f"{system.core}_libretro.so"
         if not core.is_file():
             raise ProviderError(f"The {system.title} emulator is missing; update the console.")
@@ -519,7 +534,7 @@ class EmulationProvider(Provider):
         return LaunchSpec(["retroarch", "--fullscreen", "--appendconfig", configs,
                            "-L", str(core), str(rom)], cwd=str(rom.parent))
 
-    def _launch_native(self, system: System, rom: Path) -> LaunchSpec:
+    def _launch_native(self, system: System, rom: Path, options: dict) -> LaunchSpec:
         paths = self.ctx.paths
         app = native_emulators.binary(paths, system)
         if not app.is_file():
@@ -544,11 +559,16 @@ class EmulationProvider(Provider):
                 staging.replace(disk)
             q = json.dumps
             settings = config / "mudos-xemu.toml"
-            settings.write_text("[sys.files]\n"
+            scale = options.get("display.quality", {}).get("surface_scale", "1")
+            settings.write_text(f"[display.quality]\nsurface_scale = {scale}\n\n[sys.files]\n"
                                 f"bootrom_path = {q(str(bios / 'mcpx_1.0.bin'))}\n"
                                 f"flashrom_path = {q(str(bios / 'xbox-bios.bin'))}\n"
                                 f"hdd_path = {q(str(disk))}\n")
             args[:0] = ["-config_path", str(settings)]
+        elif system.id == "ps4":
+            args[:0] = [flag for flag, enabled in options.get("Flags", {}).items() if enabled]
+        elif system.id == "xbox360":
+            args[:0] = [f"{arg}={value}" for arg, value in options.get("Arguments", {}).items()]
         elif system.id == "switch2":
             bios = paths.bios / "switch2"
             # Lichii uses its own XDG data dir, as a separate installation.
@@ -557,7 +577,15 @@ class EmulationProvider(Provider):
             keys = root / "keys"
             if not keys.exists() and not keys.is_symlink():
                 keys.symlink_to(bios / "keys", target_is_directory=True)
+            firmware = root / "nand/system/Contents/registered"
+            if (bios / "firmware").is_dir() and not firmware.exists() and not firmware.is_symlink():
+                firmware.parent.mkdir(parents=True, exist_ok=True)
+                firmware.symlink_to(bios / "firmware", target_is_directory=True)
+            local = config / "lichii/qt-config.ini"
+            self._mkdir_and_merge_ini(local, options | {"Controls": _eden_controls_ini(names=self._by_name())})
+
         elif system.id == "psvita":
+            args[:0] = [arg for option in options.get("Arguments", {}).items() for arg in option]
             bios = paths.bios / "psvita"
             # The SDL frontend can install and run VPKs from the command
             # line. Install system software before invoking it.
@@ -712,6 +740,21 @@ class EmulationProvider(Provider):
             link.parent.mkdir(parents=True, exist_ok=True)
             link.symlink_to(dest, target_is_directory=True)
 
+    def _seed_cemu_pads(self, state: Path) -> None:
+        """Create Wii U controller profiles from the detected SDL pads."""
+        controllers = state / "controllerProfiles"
+        counts = {}
+        for index, pad in enumerate(_probe_gamepads()[:4]):
+            guid = pad.get("rawGuid") or pad.get("guid")
+            if not guid or not re.fullmatch("[0-9a-f]{32}", guid):
+                continue
+            ordinal = counts.get(guid, 0)
+            counts[guid] = ordinal + 1
+            profile = _cemu_pad(pad, f"{ordinal}_{guid}", self._by_name(), index)
+            controllers.mkdir(parents=True, exist_ok=True)
+            ET.ElementTree(profile).write(controllers / f"controller{index}.xml",
+                                          encoding="utf-8", xml_declaration=True)
+
     def _seed_rpcs3_pads(self) -> None:
         """RPCS3 starts with no pad config, and then Player 1 is the keyboard:
         a controller does nothing. Bind each connected pad to a player through
@@ -730,16 +773,12 @@ class EmulationProvider(Provider):
         """Write the recipe's ini keys into the emulator's own config, keeping
         everything else the emulator stores there."""
         relative, sections = system.emulator.get("config"), system.emulator.get("ini")
-        if not relative or not sections:
+        if not relative or (not sections and not overrides):
             return
         path = self.ctx.paths.home / ".var/app" / system.flatpak / relative
-        parser = configparser.ConfigParser(interpolation=None, strict=False)
-        parser.optionxform = str  # keys are case-sensitive
-        if path.exists():
-            parser.read(path, encoding="utf-8")
         values = {"{bios}": str(self.ctx.paths.bios), "{games}": str(self.ctx.paths.games),
                   "{bios_file}": self._pick_bios(system.emulator.get("bios_file", {}))}
-        sections = {k: dict(v) for k, v in sections.items()}
+        sections = {k: dict(v) for k, v in (sections or {}).items()}
         for section, fields in (overrides or {}).items():
             sections.setdefault(section, {}).update(fields)
         if system.flatpak == "net.pcsx2.PCSX2":     # RetroAchievements (see _retroarch_config)
@@ -747,17 +786,30 @@ class EmulationProvider(Provider):
             sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],
                                          "ChallengeMode": "false", "Notifications": "false"}
                                         if ra else {"Enabled": "false"})
+        if system.id == "3ds":
+            pads = _probe_gamepads()
+            if pads:
+                sections.setdefault("Controls", {}).update(_azahar_controls_ini(pads[0], self._by_name()))
         if system.flatpak == "dev.eden_emu.eden":
             eden_controls = _eden_controls_ini(names=self._by_name())
             if eden_controls:
                 sections.setdefault("Controls", {}).update(eden_controls)
+        self._mkdir_and_merge_ini(path, sections, values)
+
+    @staticmethod
+    def _mkdir_and_merge_ini(path: Path, sections: dict, values: dict | None = None) -> None:
+        values = values or {}
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str  # keys are case-sensitive
+        if path.exists():
+            parser.read(path, encoding="utf-8")
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):
                 parser.add_section(section)
             for key, value in keys.items():
                 value = str(value)
-                if "{bios_file}" in value and not values["{bios_file}"]:
+                if "{bios_file}" in value and not values.get("{bios_file}"):
                     continue   # no BIOS yet: the emulator says so itself
                 for token, real in values.items():
                     value = value.replace(token, real)
@@ -806,6 +858,50 @@ def _retropad_binds(players: int = 4) -> dict[str, str]:
         binds.update({f"input_player{n}_{k}_axis": v for k, v in axes.items()})
         binds[f"input_player{n}_joypad_index"] = str(n - 1)
     return binds
+
+
+def _cemu_pad(pad: dict, uuid: str, names: bool, index: int):
+    # Mapping IDs follow Cemu's VPAD and ProController button enums.
+    profile = ET.Element("emulated_controller")
+    ET.SubElement(profile, "type").text = "Wii U Pro Controller" if index else "Wii U GamePad"
+    controller = ET.SubElement(profile, "controller")
+    ET.SubElement(controller, "api").text = "SDLController"
+    ET.SubElement(controller, "uuid").text = uuid
+    mappings = ET.SubElement(controller, "mappings")
+    faces = _face_buttons(pad, names)
+    controls = [faces[key] for key in ("a", "b", "x", "y")]
+    controls.extend([9, 10, 42, 43, 6, 4])
+    if index:
+        controls.append(None)  # Pro Controller Home belongs to the Mudos Guide
+    controls.extend([11, 12, 13, 14, 7, 8, 45, 39, 44, 38, 47, 41, 46, 40])
+    for emulated, physical in enumerate(controls, start=1):
+        if physical is None:
+            continue
+        entry = ET.SubElement(mappings, "entry")
+        ET.SubElement(entry, "mapping").text = str(emulated)
+        ET.SubElement(entry, "button").text = str(physical)
+    return profile
+
+
+def _azahar_controls_ini(pad: dict, names: bool) -> dict[str, str]:
+    guid = pad.get("rawGuid") or pad.get("guid")
+    if not guid or not re.fullmatch("[0-9a-f]{32}", guid):
+        return {}
+    controls = {**_face_buttons(pad, names), "select": 4, "start": 6, "l": 9, "r": 10,
+                "up": 11, "down": 12, "left": 13, "right": 14}
+    entries = {"profile": "0", r"profiles\size": "1", r"profiles\1\name": "Mudos"}
+    prefix = f"engine:sdl,guid:{guid},port:0"
+    for control, number in controls.items():
+        token = _eden_bind_token(prefix, (pad.get("buttons") or {}).get(str(number)))
+        if token:
+            entries[f"profiles\\1\\button_{control}"] = '"' + token + '"'
+            entries[f"profiles\\1\\button_{control}\\default"] = "false"
+    axes = pad.get("axes") or {}
+    left = axes.get("0"), axes.get("1")
+    if all(axis and axis["type"] == "axis" for axis in left):
+        entries[r"profiles\1\circle_pad"] = f'"{prefix},axis_x:{left[0]["index"]},axis_y:{left[1]["index"]}"'
+        entries[r"profiles\1\circle_pad\default"] = "false"
+    return entries
 
 
 # ---- RPCS3 (PS3) controller provisioning ----------------------------------
@@ -933,7 +1029,7 @@ for i in range(count.value):
         if binds:
             sdl.SDL_free(binds)
         sdl.SDL_CloseGamepad(gp)
-    out.append({"guid": guid, "labels": labels, "buttons": buttons, "axes": axes})
+    out.append({"guid": guid, "rawGuid": raw_guid, "labels": labels, "buttons": buttons, "axes": axes})
 if ids:
     sdl.SDL_free(ids)
 sdl.SDL_Quit()
@@ -1065,6 +1161,17 @@ def _eden_controls_ini(pads: list[dict] | None = None, *, names: bool = True) ->
 
 
 # ---- ROM folders ------------------------------------------------------------
+def launch_extensions(system: System) -> set[str]:
+    return set(system.emulator.get("launch_extensions", system.extensions))
+
+
+def boot_file(system: System, rom: Path) -> bool:
+    """Whether a file matches a recipe's exact boot filename or path."""
+    path = rom.as_posix().casefold()
+    return any(path == pattern.casefold() or path.endswith("/" + pattern.casefold())
+               for pattern in system.emulator.get("boot", []))
+
+
 def _games_in(folder: Path) -> list[Path]:
     """Playable entries: files not referenced by a .cue/.gdi/.m3u next to them."""
     files = [p for p in folder.rglob("*") if p.is_file() and not p.name.startswith(".")]

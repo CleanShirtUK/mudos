@@ -24,7 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import procutil
+from .. import emulator_settings, procutil
 from ..gamescope import app_id_for
 from ..recipes import recipe_dirs
 from ..rpc import RpcError
@@ -334,7 +334,12 @@ class KytyPs5Provider(Provider):
             "PULSE_LATENCY_MSEC": "60",
             "APPIMAGE_EXTRACT_AND_RUN": "1",
         }
+        output = ""
         if game_id:
+            settings = emulator_settings.sections(self.ctx.paths, "ps5", game_id)
+            output = settings.get("Environment", {}).get("KYTYPS5_SCREEN", "")
+            if output:
+                env["KYTYPS5_SCREEN"] = output
             # kytyps5-run.sh tags Kyty's windows with SteamAppId (0 without
             # it), over the console's own tag: gamescope then kept the console
             # in front ("Waiting for game window") while the game ran unseen.
@@ -371,6 +376,10 @@ class KytyPs5Provider(Provider):
                 else [self.exe, "--game", str(game_dir)]
         else:
             argv = [self.exe, "--game", str(game_dir)]
+
+        if output and "--game" in argv:
+            width, height = output.split("x")
+            argv += ["--screen-width", width, "--screen-height", height]
 
         return LaunchSpec(
             argv=argv,

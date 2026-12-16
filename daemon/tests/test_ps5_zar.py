@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from mudosd import emulator_settings
 from mudosd.providers.emulation import load_systems
 from mudosd.providers.kyty_ps5 import KytyPs5Provider
 from mudosd.providers.base import ProviderError
@@ -14,7 +15,9 @@ from mudosd.providers.base import ProviderError
 class Ps5ZarTest(unittest.TestCase):
     def kyty(self, root, profile="bc250"):
         k = KytyPs5Provider.__new__(KytyPs5Provider)
-        k.ctx = SimpleNamespace(profile=profile, paths=SimpleNamespace(games=root / "Games", home=root, data=root))
+        k.ctx = SimpleNamespace(profile=profile,
+                                paths=SimpleNamespace(games=root / "Games", home=root,
+                                                      data=root, config=root / "config"))
         k._exe_override = str(root / "KytyPS5-Native-x86_64.AppImage")
         k._prior_fan_preset = ""
         return k
@@ -30,12 +33,17 @@ class Ps5ZarTest(unittest.TestCase):
             zar = root / "Games/romm/ps5/9/Grand Theft Auto VI (PPSA38500).zar"
             zar.parent.mkdir(parents=True)
             zar.write_bytes(b"zar")
-            spec = asyncio.run(self.kyty(root).launch_file(zar, "romm:3582"))
+            kyty = self.kyty(root)
+            spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
             self.assertEqual(spec.argv, [str(root / "KytyPS5-Native-x86_64.AppImage"), str(zar)])
             self.assertEqual(spec.cwd, str(zar.parent))
             self.assertTrue(spec.env["KYTY_SAVE_DIR"].endswith("saves/kyty_ps5/PPSA38500"))
             # Kyty tags its window with SteamAppId: the id the console shows.
             self.assertEqual(spec.env["SteamAppId"], "2054164836")
+            self.assertNotIn("KYTYPS5_SCREEN", spec.env)
+            emulator_settings.settings(kyty.ctx.paths, "ps5", "romm:3582", "output")
+            spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
+            self.assertEqual(spec.env["KYTYPS5_SCREEN"], "1280x720")
 
     def test_other_consoles_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:

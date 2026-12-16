@@ -72,6 +72,17 @@ class Boot(unittest.TestCase):
             roms = self.make(root, {"MK8 [v0].nsp": 50, "MK8 [v1.7].nsp": 9, "MK8 DLC.nsp": 20})
             self.assertEqual(pick_boot(self.systems().system_for("switch"), roms).name, "MK8 [v0].nsp")
 
+    def test_experimental_platforms_select_only_supported_game_files(self):
+        emu = self.systems()
+        with tempfile.TemporaryDirectory() as root:
+            roms = self.make(root, {"data.bin": 80, "default.xex": 3, "other.xex": 3,
+                                    "Game.iso": 60, "Game.xci": 20, "eboot.bin": 2})
+            for system, filename in (("ps4", "eboot.bin"), ("xbox360", "default.xex"),
+                                     ("xbox", "Game.iso"), ("switch2", "Game.xci")):
+                with self.subTest(system=system):
+                    self.assertEqual(pick_boot(emu.system_for(system), roms).name, filename)
+            self.assertIsNone(pick_boot(emu.system_for("ps4"), roms[:1]))
+
     def test_playlist_first(self):
         with tempfile.TemporaryDirectory() as root:
             roms = self.make(root, {"G (Disc 1).chd": 5, "G.m3u": 1})

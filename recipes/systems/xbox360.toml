@@ -5,6 +5,8 @@ extensions = ["xex"]
 aliases = ["xbox-360", "microsoft-xbox-360"]
 
 [emulator]
+launch_extensions = []
+inbox_tree = true
 args = ["--gpu=vulkan", "--apu=sdl", "--fullscreen=true", "{rom}"]
 boot = ["default.xex"]
 

@@ -6,6 +6,8 @@ aliases = ["playstation4", "playstation-4"]
 firmware_dir = "ps4"
 
 [emulator]
+launch_extensions = []
+inbox_tree = true
 args = ["--fullscreen", "true", "-g", "{rom}"]
 boot = ["eboot.bin"]
 
