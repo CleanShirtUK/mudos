@@ -479,6 +479,14 @@ SIGTERM (stop the gamepad thread, quit the main loop) and/or a short
 `TimeoutStopSec` on `mudos-live-installer.service`. The "Restart" action could
 also stop the installer service itself before asking for the reboot.
 
+## Burnout 3: Takedown native port failure (B24)
+
+The user reported a failure with the native port on 2026-12-16. The build
+and failure stage are still unknown. Identify the exact port and revision,
+then capture the first error during setup, launch or play. The earlier
+[Burnout 3 checks](round-2-ux-audit.md#applying-changes-during-play) ran
+the PS2 copy in PCSX2.
+
 ## BC-250 guided tuning: state when paused (2026-12-15)
 
 Initially paused at the user's request because the fans ran at full speed
