@@ -12,8 +12,8 @@ Last reviewed: 2026-12-16.
 UAT round 1 ran on the BC-250 on 2026-12-14 and 15. Its findings are fixed on
 `dev` or listed below. **Round 2** is a full end-to-end pass from fresh images
 (checklist: the *Mudos end-to-end UAT, round 2* doc, kept by the user);
-**round 3** is expected before a release candidate. Every item below that is
-not tagged post-v1 is meant to be done before round 2, or checked in it.
+**round 3** is expected before a release candidate. The pre-v1 items
+below are in scope for the first release.
 
 **Development handed to round 2:** F4/F16, F20, F22, F13/F13b, F18, F12,
 F23 and O7 have changes on `dev`. See the fixed table for what ran
@@ -60,8 +60,12 @@ follows what they see), B3 (fan noise cleared. The remaining guided run on
 8 cores can exercise graphics-core and clock changes and needs the owner),
 O5 (upstream core).
 
-**After v1 (not to be worked on now):** F8, F9, F10, L1, L2, the case
-redesign with better cooling.
+**Before v1:** USB Creator cancellation (F8), the mod manager (F9),
+managed external launchers (F10), and regional formats and translation
+support (L2). Translation text can be added after v1.
+
+**After v1:** L1, translation catalogue content, and the case redesign
+with better cooling.
 
 ## Bugs: something works wrongly
 
@@ -78,6 +82,9 @@ redesign with better cooling.
 |---|---|---|---|
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels. **Built 2026-12-15** (Bc250TestScreen: stage, progress, temperatures, B stops; guided tuning's steps and results); not yet seen on screen | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
+| F8 | USB Creator cancellation. Cancel an ISO download or an in-progress write in Mudos Desktop. | Desktop | Promoted to pre-v1 |
+| F9 | Built-in mod manager and per-game mod catalogue. Candidate sources include Thunderstore, Nexus Mods, GameBanana, mod.io and Steam Workshop. | Library / mods | Promoted to pre-v1; features_backlog.md "F6" |
+| F10 | Managed Battle.net, EA App and Ubisoft Connect in separate prefixes, with their games in the library. | Library / launchers | Promoted to pre-v1; features_backlog.md "F7" |
 | F12 | Google Drive and Dropbox selected for v1, alongside SSH. Live OAuth needs the two app registrations and test accounts. | Saves | User request, UAT 2026-12-14 |
 | F13 | Match the names or positions in System › Controllers. RetroArch's Nintendo systems and Eden read SDL button labels per pad. GameCube and Wii run the Dolphin core and PSP runs the PPSSPP core. PlayStation keeps its symbol layout. Mixed real pads and Switch still need a round 2 check. | Controllers | User request, UAT 2026-12-14 |
 | F13b | Original presets for Portal, Half-Life 2 and Amnesia. Guide › Controls shows the selected mode on a pad diagram and edits or saves a game's mapping. First hardware pass still due. | Controllers | User request, UAT 2026-12-14 |
@@ -86,6 +93,7 @@ redesign with better cooling.
 | F23 | Fresh images keep an offline installer on a separate recovery partition, with three complete versions once available. A disposable UEFI VM passed offline reinstall and retention checks. A full install and reinstall from the new images still need a pass. | System / Recovery | [On-disk installer](on-disk-recovery.md) |
 | F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
 | F18 | Game settings for installed RetroArch cores, Stella, PCSX2, RPCS3, Eden and Kyty PS5, plus options on the new emulators. Added first-pass Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes. Game compatibility and controller checks remain. | Emulation / Guide | [Round 2 game dumps](uat-round-2-new-scope.md#game-dumps-to-prepare) |
+| L2 | Regional date, time, number and unit formats, chosen in setup or System settings. Provide Qt translation catalogues, with language selection when catalogues are available. | Onboarding, shell | Regional formats and translation support are pre-v1 |
 
 ## Polish and performance
 
@@ -103,9 +111,6 @@ else there is done: all 40 polish items, UX P1–P8, features F0–F5.
 | O1 | gamescope crashes (Vulkan paint thread in `libvulkan_radeon`) when a PipeWire screencast client connects *while a game runs*; the session dies. Mudos doesn't connect to that stream, but Steam recording / Remote Play do, and **Streaming (Sunshine) should be checked during a game** on the BC-250 | Bug / risk | BOARD, Claude 04:10 |
 | O5 | 3 Genesis ROMs crash `genesis_plus_gx` (upstream core) | Upstream | BOARD, Deck stress |
 | O7 | Deck harness now requires the game in front and a scanout frame. It flags compositor and shell core dumps from the journal. It already used kmsgrab. Local guards tested, Deck run pending. | Test tooling | BOARD, Claude 04:10 |
-| F8 | Mudos Desktop USB Creator: a Cancel button for the ISO download and the write | Feature (post-v1.0) | features_backlog.md |
-| F9 | Built-in Mod Manager and per-game Mod Store (Thunderstore, Nexus, GameBanana / mod.io, Workshop) | Feature (post-v1.0) | features_backlog.md "F6" |
-| F10 | Managed external launchers (Battle.net, EA App, Ubisoft Connect) in their own prefixes, games found and listed | Feature (post-v1.0) | features_backlog.md "F7" |
 
 (The earlier backlog's F6–F8 are numbered F8–F10 here, after this list's F1–F7.)
 
@@ -116,7 +121,7 @@ Bigger ideas, deliberately not for the first release.
 | # | Idea | Area | Notes |
 |---|---|---|---|
 | L1 | **Shared settings that are known to work.** An online service players opt in to (off by default, asked once, revocable) that anonymously reports a game's settings profile (F18) with the frame rate it achieved (average, 1 % lows, stutter) and the hardware and software it ran on (CPU, GPU, RAM, driver, Mesa/Proton/emulator versions; no account, name or IP kept). Results pooled per game and configuration into known-good profiles, published as a public, read-only feed Mudos fetches: a new game starts from the best profile for this hardware, shown as *Recommended for your Steam Deck* and easy to undo. Needs: a privacy notice and data-retention policy, rate-limiting and outlier rejection, signed feed, works offline with a cached copy. **First target: the Steam Deck**: one fixed configuration with no CPU-core or CU unlocks to vary (the BC-250's unlocks and overclocks multiply its configurations), and the most reports. **Seed it once from ProtonDB**: a one-off job over ProtonDB's public report dumps (Deck reports, with their launch options, Proton versions and tweaks) to give baseline profiles for a wide range of games before any Mudos player reports anything; check the dumps' licence (ODbL: attribution, share-alike on the derived data) | Online / Emulation | User request, UAT 2026-12-14; builds on F18 |
-| L2 | **Locale and translations.** Region formats (dates, numbers, units) from a locale picked in onboarding beside the time zone (B23), and the shell translated (Qt's qsTr/lupdate, one catalogue per language), with the language chosen there too. Today everything is en_US and English | Onboarding, shell, system | User, UAT 2026-12-15: post-v1 |
+| L2 | Populate the shell's translation catalogues. | Shell | Regional formats and catalogue support are pre-v1 |
 
 ## Fixed on `dev`, not yet in an image
 
