@@ -21,6 +21,11 @@ on the BC-250 and the [round 2 checklist additions](uat-round-2-additions.md)
 for the new checks. Build pc, handheld and bc250 images from `dev` once the
 user says go.
 
+The [console UI review](round-2-ux-audit.md) records the next pass across
+Liquid, Blades and ten launched games. It includes the updated Blades
+overlays, Recently played, Controls and the advanced Game settings,
+plus the remaining opportunities and the verification each needs.
+
 **Round 2 decisions (2026-12-15):** F23 keeps an offline installer on a
 separate partition and retains three complete versions as they become
 available. A disposable UEFI VM passed the partition, update and offline

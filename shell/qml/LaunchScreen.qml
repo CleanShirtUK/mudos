@@ -32,15 +32,6 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
         spacing: 20
         Text {
-            visible: !!root.game.provider
-            text: Format.sourceName(root.game).toUpperCase()
-            color: Theme.accent
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            font.weight: Font.Bold
-            font.letterSpacing: 2.0
-        }
-        Text {
             width: parent.width
             text: root.game.title || ""
             color: "white"

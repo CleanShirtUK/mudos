@@ -37,6 +37,22 @@ class Profiles(unittest.TestCase):
         self.assertIn("VSync: true", path.read_text())
         self.assertNotIn("Resolution Scale", source.read_text())
 
+    def test_choose_ps2_value_for_one_game(self):
+        rows = settings(self.paths, "ps2", "a", "blend", value="High")
+        blending = next(row for row in rows if row["key"] == "blend")
+        self.assertEqual(blending["value"], "High")
+        self.assertIn("Maximum", blending["choices"])
+        self.assertEqual(sections(self.paths, "ps2", "a")["EmuCore/GS"]["accurate_blending_unit"], "3")
+        self.assertEqual(sections(self.paths, "ps2", "b")["EmuCore/GS"]["accurate_blending_unit"], "1")
+        with self.assertRaises(ProviderError):
+            settings(self.paths, "ps2", "a", "blend", value="8")
+
+    def test_ds_layout_reaches_core_options(self):
+        settings(self.paths, "nds", "a", "screenLayout", value="Side by side")
+        set_core_options("melonds", self.root, sections(self.paths, "nds", "a"))
+        self.assertIn('melonds_screen_layout = "Left/Right"',
+                      (self.root / "config/melonDS/melonDS.opt").read_text())
+
     def test_core_keeps_memory_cards(self):
         set_core_options("flycast", self.root, sections(self.paths, "dreamcast", "a"))
         text = (self.root / "config/Flycast/Flycast.opt").read_text()

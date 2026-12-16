@@ -8,6 +8,9 @@ SubPage {
     id: page
     property var friend: ({})
     property bool embedded: false
+    property bool onBlade: false
+    readonly property color messageText: onBlade ? "#1a2024" : Theme.text
+    readonly property color messageDim: onBlade ? "#444b51" : Theme.textDim
     signal backRequested()
     bare: embedded
     onBack: function() {
@@ -131,7 +134,7 @@ SubPage {
             Text {
                 width: parent.width
                 text: page.friend.name || ""
-                color: Theme.text
+                color: page.messageText
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
@@ -141,7 +144,7 @@ SubPage {
             Text {
                 width: parent.width
                 text: page.status(page.friend) + " · " + Format.providerName(page.friend.network)
-                color: page.friend.state === "ingame" ? Theme.good : Theme.textDim
+                color: page.onBlade ? page.messageDim : page.friend.state === "ingame" ? Theme.good : Theme.textDim
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                 elide: Text.ElideRight
@@ -202,13 +205,14 @@ SubPage {
                     width: Math.min(body.implicitWidth + 48, thread.width * 0.75)
                     height: body.implicitHeight + 28
                     radius: Theme.radius
-                    color: modelData.mine ? Theme.fade(Theme.accent, 0.55) : Theme.glassLight
+                    color: page.onBlade ? (modelData.mine ? "#d8e8cc" : "#dde4e9")
+                                        : modelData.mine ? Theme.fade(Theme.accent, 0.55) : Theme.glassLight
                     Text {
                         id: body
                         anchors.centerIn: parent
                         width: Math.min(implicitWidth, thread.width * 0.75 - 48)
                         text: modelData.text
-                        color: Theme.text
+                        color: page.messageText
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         font.family: Theme.font
@@ -227,7 +231,7 @@ SubPage {
                 : !page.canChat ? Format.providerName(page.friend.network) + " chat isn't available on the console. "
                                   + page.friend.name + " is " + (page.friend.state === "offline" ? "offline." : "online.")
                 : "No messages yet. Say hello."
-            color: Theme.textDim
+            color: page.messageDim
             wrapMode: Text.WordWrap
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -236,7 +240,7 @@ SubPage {
             anchors { left: parent.left; leftMargin: 32; bottom: draftBox.visible ? draftBox.top : parent.bottom; bottomMargin: 12 }
             visible: page.typing
             text: page.friend.name + " is typing…"
-            color: Theme.textDim
+            color: page.messageDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
         }
@@ -246,14 +250,14 @@ SubPage {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
             height: 72
             radius: Theme.pill(72)
-            color: Theme.glassLight
+            color: page.onBlade ? "#edf1f3" : Theme.glassLight
             border.width: 2
             border.color: Theme.accent
             Text {
                 anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
                 verticalAlignment: Text.AlignVCenter
                 text: page.draft || "Message " + page.friend.name
-                color: page.draft ? Theme.text : Theme.textDim
+                color: page.draft ? page.messageText : page.messageDim
                 elide: Text.ElideLeft
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

@@ -26,10 +26,12 @@ Item {
         Repeater {
             model: model
             Rectangle {
+                id: notice
                 required property string text
                 required property string kind
                 required property string artwork
                 readonly property int inset: picture.visible ? 80 : 0
+                readonly property bool blade: Theme.layout === "blades"
                 Image {
                     id: picture
                     x: 24
@@ -41,22 +43,28 @@ Item {
                     visible: status === Image.Ready
                     fillMode: Image.PreserveAspectFit
                 }
-                PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
+                PanelSurface { anchors.fill: parent; radius: parent.radius; bladeForm: "notice"; z: -1 }
                 width: Math.min(720, label.implicitWidth + 64 + inset)
                 height: Math.max(label.implicitHeight + 36, inset + 12)
                 // A pill for one line; wrapped text needs corners it fits in.
-                radius: label.lineCount > 1 ? Theme.radius : Theme.pill(height)
+                radius: blade ? 4 : label.lineCount > 1 ? Theme.radius : Theme.pill(height)
                 color: "transparent"
                 border.width: 2
-                border.color: kind === "bad" ? Theme.bad : kind === "good" ? Theme.good
+                border.color: blade ? "#c6cdd2" : kind === "bad" ? Theme.bad : kind === "good" ? Theme.good
                             : kind === "warn" ? Theme.warn : Theme.glassRim
+                Rectangle {
+                    visible: notice.blade
+                    anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+                    width: 6
+                    color: notice.kind === "bad" ? "#a6352d" : notice.kind === "warn" ? "#946018" : Theme.accent
+                }
                 Text {
                     id: label
                     anchors.verticalCenter: parent.verticalCenter
                     x: 32 + parent.inset
                     width: Math.min(implicitWidth, 656 - parent.inset)
                     text: parent.text
-                    color: Theme.text
+                    color: notice.blade ? "#1a2024" : Theme.text
                     wrapMode: Text.WordWrap
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall

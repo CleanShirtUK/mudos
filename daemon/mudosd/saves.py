@@ -333,9 +333,8 @@ class CloudSaves:
                 if self.home.on:
                     await profile_sync.sync(self, game, upload)
         except (OSError, ValueError, KeyError, procutil.CommandError):
-            self.ctx.rpc.notify("notice", {"title": "Game settings did not sync",
-                "text": "Kept this console's choices for " + game["title"] +
-                        ". Check Home Saves and any changes on another console."})
+            if emulator_settings.profile_path(self.ctx.paths, game["id"]).is_file():
+                self.ctx.rpc.notify("gameSettings.syncFailed", {"gameId": game["id"], "title": game["title"]})
 
     async def after(self, game_id: str) -> None:
         game = self.ctx.db.game(game_id)

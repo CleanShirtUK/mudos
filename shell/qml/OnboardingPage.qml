@@ -6,9 +6,7 @@ import Mudos
 // accounts (each sign-in shows a code for the phone, and Y opens the phone
 // companion for keys and logins); (3) frame generation, optional, skipped
 // with one press; on a BC-250, guided tuning, the same; (last) ready, with
-// the buttons worth knowing. Streaming and
-// home-server saves are explained the first time their pages open; saves
-// brought on a USB stick are set up silently.
+// the buttons worth knowing. Saves brought on a USB stick are set up silently.
 FocusScope {
     id: page
     property var shell

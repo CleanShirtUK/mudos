@@ -10,6 +10,7 @@ FocusScope {
     signal closed()
 
     property var activeFriend: null
+    readonly property bool blade: Theme.layout === "blades"
 
     function reset() {
         activeFriend = null
@@ -33,17 +34,20 @@ FocusScope {
 
     PanelSurface {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
-        width: activeFriend ? 980 : 760
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
+        width: root.activeFriend ? 980 : root.blade ? Math.round(parent.width * 0.415) : 760
+        bladeForm: "guide"
+        bladeLabel: "Friends"
+        readonly property int inset: root.blade ? 72 : 44
         Behavior on width { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 44; topMargin: 44 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 34 }
             spacing: 6
             Text {
                 text: root.activeFriend ? (root.activeFriend.name || "Chat") : "Friends"
-                color: Theme.text
+                color: root.blade ? "white" : Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
@@ -55,8 +59,9 @@ FocusScope {
                 width: parent.width
             }
             Text {
-                text: root.activeFriend ? (root.activeFriend.activity || root.activeFriend.state || "") : "In-game quick chat · B returns to Guide"
-                color: Theme.textDim
+                visible: text !== ""
+                text: root.activeFriend ? (root.activeFriend.activity || root.activeFriend.state || "") : ""
+                color: root.blade ? "white" : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 fontSizeMode: Text.HorizontalFit
@@ -67,7 +72,8 @@ FocusScope {
         }
 
         FocusScope {
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
+            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top
+                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 20 }
             clip: true
             focus: true
 
@@ -75,6 +81,7 @@ FocusScope {
                 id: view
                 anchors.fill: parent
                 compact: true
+                onBlade: root.blade
                 visible: !root.activeFriend
                 focus: !root.activeFriend
                 shell: root.shell
@@ -95,6 +102,7 @@ FocusScope {
                         shell: root.shell
                         friend: root.activeFriend
                         embedded: true
+                        onBlade: root.blade
                         onBackRequested: {
                             root.activeFriend = null
                             Qt.callLater(() => view.forceActiveFocus())
@@ -107,7 +115,8 @@ FocusScope {
 
         HintBar {
             id: overlayHints
-            anchors { left: parent.left; bottom: parent.bottom; margins: 44 }
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 44 }
+            pill: !root.blade
             hints: [{ button: "a", text: "Select" }, { button: "b", text: root.activeFriend ? "Back to Friends" : "Back to Guide" }]
         }
     }

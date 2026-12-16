@@ -21,6 +21,11 @@ FocusScope {
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
         else if (event.key === Buttons.start) { showTab(6); event.accepted = true }
     }
+    Rectangle {
+        anchors.fill: parent
+        visible: page.tab >= 4
+        color: Theme.fade(Theme.scrim, 0.38)
+    }
     Item {
         id: content
         anchors.fill: parent

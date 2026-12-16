@@ -8,6 +8,8 @@ ListView {
     id: list
     property var items: []
     property int rowHeight: 84
+    property bool onBlade: false
+    readonly property var selected: items[currentIndex] || null
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
     // each row reads its entry from `items`, so a rebuild refreshes the rows
@@ -60,8 +62,20 @@ ListView {
             if (i >= 0) { currentIndex = i; event.accepted = true }
             return
         }
+        const item = selected
+        if (item && item.enabled !== false) {
+            if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && item.adjust) {
+                item.adjust(event.key === Qt.Key_Left ? -1 : 1)
+                event.accepted = true
+                return
+            }
+            if (event.key === Buttons.x && item.alternate) {
+                item.alternate()
+                event.accepted = true
+                return
+            }
+        }
         if (Buttons.is(event, Buttons.a)) {
-            const item = items[currentIndex]
             if (item && item.enabled !== false && item.action) {
                 item.action()
                 event.accepted = true
@@ -84,7 +98,7 @@ ListView {
             visible: row.heading
             anchors { left: parent.left; leftMargin: 28; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
-            color: Theme.accent
+            color: list.onBlade ? "#444b51" : Theme.accent
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
@@ -94,8 +108,25 @@ ListView {
         Gel {
             anchors.fill: parent
             radius: Theme.radius
-            visible: row.current
+            visible: row.current && !list.onBlade
             tint: row.modelData.danger ? Theme.bad : Theme.accent
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: row.current && list.onBlade
+            radius: 4
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#f5ffffff" }
+                GradientStop { position: 0.64; color: "#98ffffff" }
+                GradientStop { position: 1; color: "#18ffffff" }
+            }
+        }
+        Rectangle {
+            visible: list.onBlade && !row.heading
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: 1
+            color: "#40000000"
         }
 
         Column {
@@ -105,8 +136,9 @@ ListView {
             Text {
                 width: parent.width
                 text: row.modelData.text || ""
-                color: row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
-                style: row.current ? Text.Raised : Text.Normal
+                color: list.onBlade ? (row.modelData.danger ? "#86291e" : "#1a2024")
+                                    : row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
+                style: row.current && !list.onBlade ? Text.Raised : Text.Normal
                 styleColor: Theme.emboss
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
@@ -119,7 +151,7 @@ ListView {
                 width: parent.width
                 visible: !!row.modelData.subtitle
                 text: row.modelData.subtitle || ""
-                color: row.current ? Theme.selectedTextDim : Theme.textDim
+                color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 fontSizeMode: Text.HorizontalFit
@@ -130,11 +162,16 @@ ListView {
         Text {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            width: Math.min(implicitWidth, parent.width * 0.45)
             visible: !row.heading
             text: row.modelData.detail || ""
-            color: row.current ? Theme.selectedTextDim : Theme.textDim
+            color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(Theme.textSmall * 0.85)
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
         }
         TapHandler {
             onTapped: {

@@ -433,9 +433,10 @@ class Library:
         self.refresh(provider)
 
     # ---- RPC: the player's choices -------------------------------------------
-    def rpc_emulator_settings(self, game_id: str, action: str = "", scope: str = "game") -> list:
+    def rpc_emulator_settings(self, game_id: str, action: str = "", scope: str = "game",
+                              value: str | None = None) -> list:
         system = emulator_settings.system_for(self.game(game_id))
-        return emulator_settings.settings(self.ctx.paths, system, game_id, action, scope)
+        return emulator_settings.settings(self.ctx.paths, system, game_id, action, scope, value)
 
     def rpc_set_favourite(self, game_id: str, favourite: bool) -> None:
         self.game(game_id)

@@ -17,6 +17,11 @@ new platform formats and recovery test order.
 - [ ] Compare home and in-game toasts, including an achievement unlock, a
   friend's notification and a completed install. Check the badge, avatar and
   game art when available. A missing image should leave a readable text toast.
+- [ ] In Blades, check Quick settings, Controls, Friends and Achievements
+  use the Guide's metal face and footer. In Recently played, check the
+  selected title appears in the list and the preview shows artwork and
+  play history. Scroll Library and Browse in each theme and confirm the
+  focused card stays entirely above the hints.
 
 ## Game details
 
@@ -50,6 +55,11 @@ new platform formats and recovery test order.
   resolution change and reset were driven on the BC-250 with a virtual pad.
 - [ ] Try Kyty's output resolution and start one owned dump for each new
   emulator in the follow-up list. Check install, input, save, Guide and Quit.
+- [ ] In Burnout 3, choose a different blending level and internal
+  resolution from Game settings. Restart, check the picture and verify
+  another game retains its own settings. Try side-by-side screens in
+  Mario Kart DS and the geometry option in Crash Bandicoot 2. Compare the
+  full choice picker and the text explaining each option in both themes.
 
 ## Home Saves
 

@@ -8,6 +8,7 @@ FocusScope {
     property bool editing: false
     property bool saving: false
     readonly property var profile: shell.activeGamepadProfile
+    readonly property bool blade: Theme.layout === "blades"
     signal closed()
 
     function focusMenu() { menu.forceActiveFocus() }
@@ -29,22 +30,27 @@ FocusScope {
     }
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     PanelSurface {
+        id: panel
         anchors.fill: parent
-        anchors.margins: 40
+        anchors.margins: root.blade ? 30 : 40
         visible: !root.editing
+        bladeForm: "guide"
+        bladeLabel: "Controls"
+        readonly property int leftInset: root.blade ? 72 : 52
+        readonly property int rightInset: root.blade ? 96 : 65
         Text {
             id: title
-            x: 52; y: 42
+            x: panel.leftInset; y: 34
             text: "Controls"
-            color: Theme.text
+            color: root.blade ? "white" : Theme.text
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
         }
         Text {
             x: title.x
-            y: title.y + title.height + 8
+            y: title.y + title.height + 4
             text: root.profile ? root.profile.name : ""
-            color: Theme.textDim
+            color: root.blade ? "white" : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
         }
@@ -52,7 +58,8 @@ FocusScope {
             id: menu
             x: title.x; y: 180
             width: Math.min(550, parent.width * 0.31)
-            height: parent.height - y - 95
+            height: parent.height - y - 110
+            onBlade: root.blade
             items: [
                 {text: "Switch mode for this session", action: () => root.shell.cycleGamepadMode()},
                 {text: "Use this mode for this game", enabled: !root.saving && !!root.profile,
@@ -64,12 +71,14 @@ FocusScope {
             ]
         }
         ControllerMap {
-            anchors { left: menu.right; leftMargin: 45; right: parent.right; rightMargin: 65
-                      top: parent.top; topMargin: 155; bottom: parent.bottom; bottomMargin: 100 }
+            anchors { left: menu.right; leftMargin: 45; right: parent.right; rightMargin: panel.rightInset
+                      top: parent.top; topMargin: 155; bottom: parent.bottom; bottomMargin: root.blade ? 132 : 100 }
             profile: root.profile
+            onBlade: root.blade
         }
         HintBar {
-            anchors { bottom: parent.bottom; bottomMargin: 35; right: parent.right; rightMargin: 65 }
+            pill: !root.blade
+            anchors { bottom: parent.bottom; bottomMargin: 35; right: parent.right; rightMargin: panel.rightInset }
             hints: [{button: "a", text: "Select"}, {button: "b", text: "Back"}]
         }
     }

@@ -299,13 +299,6 @@ FocusScope {
         genre: browser.genre
     }
 
-    EdgeFade {
-        id: gridFade
-        target: grid
-        topFadeHeight: grid.contentY > grid.originY + grid.topMargin + 4 ? 72 : 0
-        fadeHeight: grid.atYEnd ? 0 : (browser.footer > 0 ? 115 : 140)
-    }
-
     GridView {
         id: grid
         visible: !browser.grouped
@@ -313,27 +306,25 @@ FocusScope {
         anchors {
             left: parent.left; right: parent.right
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-            bottom: parent.bottom; bottomMargin: browser.footer > 0 ? browser.footer + 4 : 0
+            bottom: browserHints.top; bottomMargin: 12
             topMargin: 22
             leftMargin: browser.footer > 0 ? -16 : Theme.margin - 20
             rightMargin: browser.footer > 0 ? -16 : Theme.margin - 20
         }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
         cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
-        cellHeight: Theme.surfaceStyle.material === "liquid" ? 426 : 408
+        // Leave enough room at the edge of each row for the focused card's bezel.
+        readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
+        cellHeight: Math.max(1, Math.floor(height / rowsVisible))
         model: games
         clip: true
-        // Softly dissolves at top & bottom without hard-clipping artwork.
-        layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        snapMode: GridView.SnapToRow
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
-        preferredHighlightBegin: 40
-        preferredHighlightEnd: height - 120
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: Math.max(0, height - cellHeight)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
-        topMargin: 24
-        bottomMargin: browser.footer > 0 ? 116 : 148
         delegate: Item {
             id: cell
             required property var game
@@ -342,6 +333,8 @@ FocusScope {
             height: grid.cellHeight
             GameCard {
                 anchors.centerIn: parent
+                height: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                width: height * 2 / 3
                 game: cell.game
                 // A chip (or the page) of one store or one system says it already.
                 storeShown: browser.chips.length ? !!(browser.chips[browser.chip] || {}).id : browser.provider !== ""
@@ -392,6 +385,7 @@ FocusScope {
     }
 
     HintBar {
+        id: browserHints
         visible: !keyboard.visible
         pill: browser.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin

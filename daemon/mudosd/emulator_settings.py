@@ -9,7 +9,7 @@ from pathlib import Path
 from .providers.base import ProviderError
 
 # Each setting lists the title, emulator section, exact key and display -> file
-# values. The first choice is the console default.
+# values. DEFAULTS overrides the first choice when the default is in the middle.
 SCALE = {"1×": "1", "2×": "2", "3×": "3", "4×": "4"}
 RETROARCH = "RetroArch"
 RETROARCH_VIDEO = {
@@ -45,9 +45,18 @@ OPTIONS = {
     },
     "wii": DOLPHIN,
     "ps2": {
-        "scale": ("Internal resolution", "EmuCore/GS", "upscale_multiplier", SCALE),
+        "scale": ("Internal resolution", "EmuCore/GS", "upscale_multiplier",
+                  SCALE | {"5×": "5", "6×": "6"}),
         "aspect": ("Aspect ratio", "EmuCore/GS", "AspectRatio",
                    {"Automatic": "Auto 4:3/3:2", "4:3": "4:3", "16:9": "16:9"}),
+        "blend": ("Blending accuracy", "EmuCore/GS", "accurate_blending_unit",
+                  {"Minimum": "0", "Basic": "1", "Medium": "2", "High": "3", "Full": "4", "Maximum": "5"}),
+        "anisotropy": ("Anisotropic filtering", "EmuCore/GS", "MaxAnisotropy",
+                       {"Off": "0", "2×": "2", "4×": "4", "8×": "8", "16×": "16"}),
+        "renderer": ("Graphics renderer", "EmuCore/GS", "Renderer",
+                     {"Automatic": "-1", "Vulkan": "14", "OpenGL": "12", "Software": "13"}),
+        "readbacks": ("Graphics readbacks", "EmuCore/GS", "HWDownloadMode",
+                      {"Accurate": "0", "Unsynchronised": "3", "Disabled": "4"}),
     },
     "switch": {
         "scale": ("Internal resolution", "Renderer", "resolution_setup",
@@ -58,9 +67,21 @@ OPTIONS = {
         "scale": ("Resolution scale", "Video", "Resolution Scale", {"100%": "100", "150%": "150", "200%": "200"}),
         "buffers": ("Write colour buffers", "Video", "Write Color Buffers", {"Off": "false", "On": "true"}),
     },
+    "psx": {
+        "scale": ("Internal resolution", "Beetle PSX HW", "beetle_psx_hw_internal_resolution",
+                  {"1×": "1x(native)", "2×": "2x", "4×": "4x", "8×": "8x"}),
+        "geometry": ("Reduce polygon wobble", "Beetle PSX HW", "beetle_psx_hw_pgxp_mode",
+                     {"Off": "disabled", "On": "memory only"}),
+    },
+    "nds": {
+        "screenLayout": ("Screen layout", "melonDS", "melonds_screen_layout",
+                         {"Stacked": "Top/Bottom", "Side by side": "Left/Right",
+                          "Larger top screen": "Hybrid Top", "Top screen only": "Top Only"}),
+    },
     "dreamcast": {
         "scale": ("Internal resolution", "Flycast", "reicast_internal_resolution",
                   {"1×": "640x480", "2×": "1280x960", "3×": "1920x1440"}),
+        "widescreen": ("Widescreen", "Flycast", "reicast_widescreen_hack", {"Off": "Off", "On": "On"}),
     },
     "psp": {
         "scale": ("Internal resolution", "PPSSPP", "ppsspp_internal_resolution",
@@ -80,6 +101,27 @@ for category in ("arcade", "gamecube", "wii", "gb", "gbc", "gba", "nds", "nes", 
 
 OPTIONS["atari2600"] = {
     "filter": ("TV filter", "Arguments", "-tv.filter", {"Off": "0", "Composite": "2", "S-Video": "3"}),
+}
+
+DEFAULTS = {"ps2": {"blend": "Basic"}}
+
+HELP = {
+    "scale": "Higher resolutions sharpen 3D graphics and put more load on the graphics processor.",
+    "aspect": "Changes the shape of the picture. Use the original shape to avoid stretching.",
+    "blend": "Increase accuracy if shadows, smoke or transparency look wrong. Higher levels can slow the game.",
+    "anisotropy": "Keeps textures sharper at an angle, especially roads and floors.",
+    "renderer": "Switch graphics APIs to troubleshoot glitches. Software uses the CPU and renders at native resolution.",
+    "readbacks": "Reducing readback accuracy can improve speed. Some games lose effects or show corrupt graphics.",
+    "integerScale": "Uses whole-number scaling for even pixels. May leave more space around the picture.",
+    "smooth": "Softens pixel edges when the picture is scaled.",
+    "output": "Sets the size of the picture sent to the console display.",
+    "cache": "Keeps compiled shaders on disk to reduce stutter in later sessions.",
+    "buffers": "Restores effects missing in some games. Can reduce performance.",
+    "vsync": "Matches frames to the display to reduce tearing.",
+    "filter": "Changes the picture to resemble a composite or S-Video signal.",
+    "screenLayout": "Arrange both screens for your display. Top screen only hides the touch screen.",
+    "geometry": "Steadies 3D edges. Turn it off if you see rendering errors.",
+    "widescreen": "Extends the visible scene. Some games show glitches at the edges.",
 }
 
 
@@ -106,7 +148,7 @@ def read_profile(path: Path, system: str) -> dict:
             if isinstance(data.get(k), str) and data[k] in choices}
 
 
-def settings(paths, system: str, game_id: str, action="", scope="game") -> list[dict]:
+def settings(paths, system: str, game_id: str, action="", scope="game", value=None) -> list[dict]:
     if system not in OPTIONS or scope not in ("game", "system"):
         if action:
             raise ProviderError("No settings for this game.")
@@ -114,6 +156,7 @@ def settings(paths, system: str, game_id: str, action="", scope="game") -> list[
     base = paths.config / "emulators" / (system + ".json")
     game = profile_path(paths, game_id)
     defaults = {k: next(iter(row[3])) for k, row in OPTIONS[system].items()}
+    defaults.update(DEFAULTS.get(system, {}))
     inherited = defaults | read_profile(base, system) if scope == "game" else defaults
     path = game if scope == "game" else base
     own = read_profile(path, system)
@@ -123,14 +166,19 @@ def settings(paths, system: str, game_id: str, action="", scope="game") -> list[
         if action not in OPTIONS[system]:
             raise ProviderError("Unknown emulator option.")
         choices = list(OPTIONS[system][action][3])
-        value = own.get(action, inherited[action])
-        own[action] = choices[(choices.index(value) + 1) % len(choices)]
+        if value is None:
+            current = own.get(action, inherited[action])
+            value = choices[(choices.index(current) + 1) % len(choices)]
+        if not isinstance(value, str) or value not in choices:
+            raise ProviderError("Unknown value for this game setting.")
+        own[action] = value
     if action:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(own))
         tmp.replace(path)
-    return [{"key": k, "title": row[0], "value": own.get(k, inherited[k])}
+    return [{"key": k, "title": row[0], "value": own.get(k, inherited[k]),
+             "choices": list(row[3]), "help": HELP.get(k, "")}
             for k, row in OPTIONS[system].items()]
 
 

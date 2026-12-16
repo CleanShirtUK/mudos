@@ -30,6 +30,12 @@ FocusScope {
     // Inline Wi-Fi password entry
     property string pendingSsid: ""
     property string wifiPassword: ""
+    readonly property bool blade: Theme.layout === "blades"
+    readonly property var activeTile: blade ? bladeList.selected && bladeList.selected.tile : mainList.tile
+    readonly property string heading: view === "wifi" ? "Wi-Fi" : view === "bluetooth" ? "Bluetooth"
+                                      : view === "downloads" ? "Downloads" : "Quick settings"
+
+    function focusMain() { (blade ? bladeList : mainList).forceActiveFocus() }
 
     function reset() {
         view = "main"
@@ -37,7 +43,7 @@ FocusScope {
         wifiPassword = ""
         statusNote = ""
         refreshAll()
-        Qt.callLater(() => mainList.forceActiveFocus())
+        Qt.callLater(root.focusMain)
     }
     function refreshAll() {
         Backend.call("system.audioStatus", {}, (r, e) => { if (!e && r) root.audio = r })
@@ -139,7 +145,7 @@ FocusScope {
             if (view !== "main") {
                 view = "main"
                 statusNote = ""
-                Qt.callLater(() => mainList.forceActiveFocus())
+                Qt.callLater(root.focusMain)
             } else {
                 closed()
             }
@@ -331,17 +337,19 @@ FocusScope {
 
     PanelSurface {
         id: panel
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 24 }
-        width: 780
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
+        width: root.blade ? Math.round(parent.width * 0.415) : 780
+        bladeForm: "guide"
+        bladeLabel: root.heading
+        readonly property int inset: root.blade ? 72 : 44
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 44; topMargin: 44 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 42 }
             spacing: 6
             Text {
-                text: root.view === "wifi" ? "Wi-Fi" : root.view === "bluetooth" ? "Bluetooth"
-                      : root.view === "downloads" ? "Downloads" : "Quick settings"
-                color: Theme.text
+                text: root.heading
+                color: root.blade ? "white" : Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
                 font.letterSpacing: Theme.displaySpacing
@@ -349,9 +357,9 @@ FocusScope {
                 font.weight: Font.DemiBold
             }
             Text {
-                visible: root.statusNote !== "" || root.view === "main"
-                text: root.statusNote || (root.atHome ? "Press Guide again or B to close" : "Adjust settings without leaving the game")
-                color: root.statusNote ? Theme.accent : Theme.textDim
+                visible: root.statusNote !== ""
+                text: root.statusNote
+                color: root.blade ? "white" : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
             }
@@ -359,8 +367,8 @@ FocusScope {
 
         Flickable {
             id: mainList
-            visible: root.view === "main"
-            focus: root.view === "main" && !kb.visible
+            visible: root.view === "main" && !root.blade
+            focus: visible && !kb.visible
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
             clip: true
             interactive: false
@@ -494,21 +502,39 @@ FocusScope {
         }
 
         MenuList {
+            id: bladeList
+            visible: root.blade && root.view === "main"
+            focus: visible && !kb.visible
+            onBlade: true
+            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom
+                      leftMargin: panel.inset; rightMargin: 94; topMargin: 158; bottomMargin: 118 }
+            rowHeight: 70
+            items: root.tiles.map(t => ({
+                tile: t, text: t.label, detail: t.value, enabled: t.enabled,
+                action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
+            }))
+        }
+
+        MenuList {
             id: subList
             visible: root.view !== "main"
             focus: root.view !== "main" && !kb.visible
-            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
+            onBlade: root.blade
+            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top
+                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 20 }
             rowHeight: 84
             items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
         }
 
         HintBar {
             id: qHints
-            anchors { left: parent.left; bottom: parent.bottom; margins: 44 }
+            pill: !root.blade
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 44 }
             hints: root.view === "main"
-                ? (mainList.tile && mainList.tile.kind === "slider" ? [{ button: "lr", text: "Adjust" }] : [])
-                  .concat(mainList.tile && mainList.tile.action && mainList.tile.enabled !== false ? [{ button: "a", text: mainList.tile.hint || "Select" }] : [])
-                  .concat(mainList.tile && mainList.tile.toggle ? [{ button: "x", text: mainList.tile.toggleHint }] : [])
+                ? (root.activeTile && root.activeTile.kind === "slider" && root.activeTile.enabled !== false
+                   ? [{ button: "lr", text: "Adjust" }] : [])
+                  .concat(root.activeTile && root.activeTile.action && root.activeTile.enabled !== false ? [{ button: "a", text: root.activeTile.hint || "Select" }] : [])
+                  .concat(root.activeTile && root.activeTile.toggle ? [{ button: "x", text: root.activeTile.toggleHint }] : [])
                   .concat([{ button: "b", text: root.atHome ? "Close" : "Back to Guide" }])
                 : [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
         }

@@ -143,7 +143,9 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
                                    "compat.forGame", "tuning.forGame", "bc250.status", "handheld.status", "kyty.status",
                                    "social.overview", "social.watch", "social.open", "social.close", "social.history",
                                    "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status", "saves.homeStatus"};
-    if (readOnly && !looks.contains(method)) {
+    const bool readsGameSettings = method == QStringLiteral("library.emulatorSettings")
+                                   && params.value(QStringLiteral("action")).toString().isEmpty();
+    if (readOnly && !looks.contains(method) && !readsGameSettings) {
         if (callback.isCallable())
             callback.call({QJSValue(), QJSValue(QStringLiteral("Preview: %1 is not sent").arg(method))});
         return;

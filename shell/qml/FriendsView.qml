@@ -10,6 +10,7 @@ FocusScope {
     id: view
     property var shell
     property bool compact: false
+    property bool onBlade: false
     property real listWidth: compact ? width : Math.min(Theme.hubListWidth, width * 0.58)
     signal friendPicked(var friend)
     readonly property var hints: [{ button: "a", text: "Open" }, { button: "x", text: filterName() }]
@@ -46,8 +47,10 @@ FocusScope {
             .sort((a, b) => ((b.lastMessageAt || 0) - (a.lastMessageAt || 0)) || ((b.unread || 0) - (a.unread || 0)))
             .slice(0, 6)
             .map(f => ({ kind: "friend", section: "Recents", recent: true, friend: f }))
-        const on = shown.filter(f => f.state !== "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
-        const off = shown.filter(f => f.state === "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
+        const recentFriends = new Set(recents.map(r => r.friend.key))
+        const others = shown.filter(f => !recentFriends.has(f.key))
+        const on = others.filter(f => f.state !== "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
+        const off = others.filter(f => f.state === "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
         return recents.concat(on).concat(filter ? [] : setup.map(n => ({ kind: "network", section: "Sign in", network: n }))).concat(off)
     }
 
@@ -133,7 +136,7 @@ FocusScope {
                 y: 14
                 x: 28
                 text: row.heading
-                color: Theme.textDim
+                color: view.onBlade ? "#444b51" : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.capitalization: Font.AllUppercase
@@ -144,7 +147,19 @@ FocusScope {
                 y: row.heading ? 56 : 0
                 width: parent.width
                 height: 96
-                Gel { anchors.fill: parent; radius: Theme.radius; visible: row.current; tint: Theme.accent }
+                Gel { anchors.fill: parent; radius: Theme.radius; visible: row.current && !view.onBlade; tint: Theme.accent }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: row.current && view.onBlade
+                    color: "#dcffffff"
+                    radius: 4
+                }
+                Rectangle {
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                    height: 1
+                    color: "#40000000"
+                    visible: view.onBlade
+                }
 
                 Rectangle {   // the picture, or the initial on the network's colour
                     id: avatar
@@ -187,7 +202,7 @@ FocusScope {
                     Text {
                         width: parent.width
                         text: row.f ? row.f.name : view.networkName(row.modelData.network.id)
-                        color: row.current ? Theme.selectedText : Theme.text
+                        color: view.onBlade ? "#1a2024" : row.current ? Theme.selectedText : Theme.text
                         fontSizeMode: Text.HorizontalFit
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
@@ -201,7 +216,8 @@ FocusScope {
                                  ? row.f.lastMessagePreview + " · " + Format.ago(row.f.lastMessageAt)
                                  : view.status(row.f) + " · " + view.networkName(row.f.network))
                               : row.modelData.network.state === "setup" ? "Needs setup" : "Not signed in"
-                        color: row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
+                        color: view.onBlade ? "#444b51"
+                                            : row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
                         opacity: row.current ? 0.8 : 1
                         fontSizeMode: Text.HorizontalFit
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)

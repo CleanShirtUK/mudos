@@ -98,15 +98,10 @@ FocusScope {
     }
 
     // The blade: brushed metal, its curved edge on the right.
-    ShaderEffect {
-        id: sheet
+    BladeMetal {
         z: 2
-        width: root.sheetW - root.strip * 0.5; height: root.height
-        readonly property color tint: Theme.accent
-        readonly property real w: width
-        readonly property real h: height
-        readonly property real time: 0
-        fragmentShader: "qrc:/shaders/bladesmetal.frag.qsb"
+        width: root.sheetW - root.strip * 0.5
+        height: root.height
     }
     BladeEdge {
         id: edge
@@ -144,20 +139,7 @@ FocusScope {
         z: 5
         width: root.sheetW - root.strip * 0.5 - 10
         height: root.height
-        Item {   // the band across the top
-            width: parent.width; height: 132
-            clip: true
-            Rectangle {
-                width: parent.width; height: parent.height + 50; y: -50
-                radius: 44
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(0.18, 0.2, 0.22, 0.55) }
-                    GradientStop { position: 0.75; color: Qt.rgba(0.22, 0.24, 0.26, 0.42) }
-                    GradientStop { position: 1.0; color: Qt.rgba(0.3, 0.32, 0.34, 0.3) }
-                }
-            }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width - 40; height: 2; color: Qt.rgba(1, 1, 1, 0.55) }
-        }
+        BladeBand { width: parent.width; height: 132 }
         Text {
             x: 92; y: 0; height: 132
             verticalAlignment: Text.AlignVCenter
@@ -185,16 +167,7 @@ FocusScope {
             anchors.bottom: parent.bottom
             width: parent.width; height: 190
             clip: true
-            Rectangle {
-                width: parent.width; height: parent.height + 50
-                radius: 44
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.rgba(0.3, 0.32, 0.34, 0.32) }
-                    GradientStop { position: 0.3; color: Qt.rgba(0.2, 0.22, 0.24, 0.5) }
-                    GradientStop { position: 1.0; color: Qt.rgba(0.14, 0.15, 0.17, 0.62) }
-                }
-            }
-            Rectangle { width: parent.width - 40; height: 2; color: Qt.rgba(1, 1, 1, 0.5) }
+            BladeBand { anchors.fill: parent; footer: true }
             Column {
                 anchors { right: parent.right; rightMargin: 46; top: parent.top; topMargin: 24 }
                 spacing: 10

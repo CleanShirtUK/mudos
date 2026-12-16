@@ -684,9 +684,16 @@ Window {
             guidePreview.active = false
             if (powerMenu.visible) powerMenu.close()
             if (step.tab !== undefined && step.tab !== "") home.showTab(parseInt(step.tab))
-            if (step.open) home.push(Qt.resolvedUrl(step.open), Object.assign({ shell: home }, step.props || {}))
-            if (step.guide) guidePreview.active = true
+            if (step.open) stack.push(Qt.resolvedUrl(step.open),
+                                      Object.assign(step.shell === false ? {} : { shell: home }, step.props || {}),
+                                      StackView.Immediate)
+            if (step.guide) {
+                guidePreview.active = true
+                if (typeof step.guide === "string" && guidePreview.item)
+                    guidePreview.item.openSubPanel(step.guide)
+            }
             if (step.power) powerMenu.open()
+            if (step.toast) home.toast(step.toast, "good")
             // A function of the page or something in it (its search keyboard, its options)
             if (step.call) Qt.callLater(() => {
                 const find = (item) => {
@@ -696,7 +703,7 @@ Window {
                     return null
                 }
                 const target = find(stack.currentItem)
-                if (target) target[step.call](); else console.warn("preview: no", step.call)
+                if (target) target[step.call](...(step.args || [])); else console.warn("preview: no", step.call)
             })
             console.info("preview: step", home.previewStep)
         }
@@ -747,6 +754,8 @@ Window {
             else if (method === "perfoverlay.changed") home.perfOverlay = params
             else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
             else if (method === "social.toast") home.socialToast(params)
+            else if (method === "gameSettings.syncFailed")
+                home.toast("Game settings kept on this console ·\u00a0" + params.title, "warn")
             else if (method === "achievements.unlocked")
                 home.socialToast({ kind: "achievement", icon: params.icon, text: "Achievement unlocked  ·  " + params.name })
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)

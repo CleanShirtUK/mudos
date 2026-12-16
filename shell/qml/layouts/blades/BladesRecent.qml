@@ -1,9 +1,8 @@
 import QtQuick
-import QtQuick.Effects
 import Mudos
 
 // The Home blade: installed games down the left, most recent first; the one
-// selected shown large on the right with what it is and when it was played.
+// selected gets artwork and play history on the right.
 FocusScope {
     id: blade
     property var shell
@@ -29,12 +28,10 @@ FocusScope {
         id: list
         focus: true
         x: 10; y: 10
-        width: 640
-        height: parent.height - y - 118
+        width: Math.round(parent.width * 0.41)
+        height: Math.max(86, Math.floor((parent.height - y - 94 + spacing) / (86 + spacing)) * (86 + spacing) - spacing)
         model: feed.items
         clip: true
-        layer.enabled: !atYBeginning || !atYEnd
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: listFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
@@ -46,7 +43,6 @@ FocusScope {
             required property var modelData
             readonly property var game: modelData.game
             readonly property string badge: modelData.badge || ""
-            readonly property string badgeTone: modelData.badgeTone || "accent"
             readonly property bool chosen: ListView.isCurrentItem && list.activeFocus
             width: list.width
             height: 86
@@ -86,7 +82,7 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    text: Format.sourceName(row.game) + (row.badge ? " ·\u00a0" + row.badge : "")
+                    text: Format.sourceName(row.game) + (row.badge === "Paused" ? " ·\u00a0" + row.badge : "")
                     color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
@@ -112,54 +108,36 @@ FocusScope {
             } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
         }
     }
-    EdgeFade {
-        id: listFade
-        target: list
-        topFadeHeight: list.atYBeginning ? 0 : 28
-        fadeHeight: list.atYEnd ? 0 : 42
-    }
-
-    // The selected game, large.
-    Rectangle {
-        id: tile
+    Item {
+        id: preview
         visible: !!blade.current
-        x: 690; y: 10
-        width: Math.min(parent.width - x - 10, 900)
-        height: width * 9 / 16
-        color: "white"
-        radius: 6
-        GameArt {
-            anchors { fill: parent; margins: 6 }
-            kind: "hero"
-            art: blade.current ? blade.current.art : ({})
-            title: blade.current ? blade.current.title : ""
-            provider: blade.current ? blade.current.provider : ""
-        }
-    }
-    Column {
-        visible: !!blade.current
-        anchors { left: tile.left; right: tile.right; top: tile.bottom; topMargin: 28 }
-        spacing: 10
-        Text {
-            width: parent.width
-            text: blade.current ? blade.current.title : ""
-            color: "white"
-            font.family: Theme.displayFont
-            font.pixelSize: Theme.textTitle
-            font.weight: Font.Bold
-            wrapMode: Text.WordWrap   // the whole title, never cut (F22)
-            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.25)
+        anchors { left: list.right; leftMargin: 32; top: list.top
+                  right: parent.right; rightMargin: 10; bottom: list.bottom }
+        Rectangle {
+            anchors { top: parent.top; left: parent.left; right: parent.right; bottom: history.top }
+            color: "#eef3f6"
+            radius: 6
+            GameArt {
+                anchors { fill: parent; margins: 6 }
+                kind: "hero"
+                art: blade.current ? blade.current.art : ({})
+                title: ""
+                provider: blade.current ? blade.current.provider : ""
+            }
         }
         Text {
+            id: history
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            topPadding: text ? 18 : 0
             text: {
                 const g = blade.current
                 if (!g) return ""
-                if (blade.currentRunning) return "Paused ·\u00a0" + Format.sourceName(g)
-                const parts = [Format.sourceName(g)]
+                const parts = []
                 if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
                 if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
                 return parts.join("  ·\u00a0")
             }
+            wrapMode: Text.WordWrap
             color: Qt.rgba(1, 1, 1, 0.85)
             font.family: Theme.font
             font.pixelSize: Theme.textBody

@@ -151,7 +151,7 @@ FocusScope {
             // Nothing to install or play: the reason is shown above.
         } else if (g.installed) {
             items.push({ text: "Play", subtitle: page.ports.some(p => p.installed)
-                                                 ? "With " + (page.playingWith || (page.emulated ? "the emulator" : "the game itself"))
+                                                 ? (page.playingWith ? "With " + page.playingWith : "Original game")
                                                  : "", action: () => shell.launch(g.id) })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
@@ -199,9 +199,9 @@ FocusScope {
         const g = game
         const installedPorts = page.ports.filter(p => p.installed)
         const portRows = installedPorts.length ? [
-            { label: "Play with", value: page.playingWith || (page.emulated ? "The emulator" : "The game itself"),
+            { label: "Game version", value: page.playingWith || "Original game",
               current: g.playVia || "game",
-              choices: [{ value: "game", text: page.emulated ? "The emulator" : "The game itself",
+              choices: [{ value: "game", text: "Original game",
                           detail: page.hasOwnInstall ? "" : "Installs it" }]
                        .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
               pick: (v) => {
@@ -382,7 +382,8 @@ FocusScope {
                 if (g.compat && g.compat.label) {
                     // The plain answer, then the exact ratings it comes from.
                     let c = g.compat.plain || g.compat.label
-                    if (g.compat.upstream) c += " (" + g.compat.upstream + ")"
+                    if (g.compat.upstream && !["emulator", "rpcs3", "kyty"].includes(g.compat.source))
+                        c += " (" + g.compat.upstream + ")"
                     else if (g.compat.deckLabel) c += " ·\u00a0" + g.compat.deckLabel
                     parts.push(c)
                 }
