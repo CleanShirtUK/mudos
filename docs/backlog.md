@@ -25,6 +25,9 @@ The [console UI review](round-2-ux-audit.md) records the next pass across
 Liquid, Blades and ten launched games. It includes the updated Blades
 overlays, Recently played, Controls and the timing of advanced Game settings,
 plus the remaining opportunities and the verification each needs.
+The live settings sweep adds RetroArch's display controls, individual core
+options and Stella's TV filters. The [sweep results](round-2-ux-audit.md#applying-changes-during-play)
+list the settings that still require a restart.
 
 **Round 2 decisions (2026-12-15):** F23 keeps an offline installer on a
 separate partition and retains three complete versions as they become
@@ -122,6 +125,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F18 (2026-12-16) RetroArch display scaling, supported core options and Stella TV filters apply on resume. Verified in the normal BC-250 launch flow, including GameCube and Wii at 2× using Vulkan. The console build keeps the shader compiler symbols private. Game profiles stay in the same format. | 186d02f |
 | F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |
 | F4/F16 (2026-12-15) Liquid glass and Blades metal for panels, dialogs and notices. Blades Guide hints and scrolling separated. The shell built and booted on the BC-250. Saw Quick Settings in both themes in screenshots. The other surfaces still need the TV check. | 4d0d11b, 3fb75b8 |
 | F20 (2026-12-15) Optional toast badges, game art and avatars. Deployed to the BC-250. Real notifications still to check. | 432324c |
