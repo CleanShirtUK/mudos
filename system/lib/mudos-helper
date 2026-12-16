@@ -295,6 +295,9 @@ storage_format:*|storage-format:*)
     [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || { echo "block device not found: $devpath" >&2; exit 2; }
+    if lsblk -nr -o PARTLABEL "$devpath" | grep -qx 'MUDOS-RECOVERY'; then
+        echo "refusing to format a disk containing the on-disk installer" >&2; exit 2
+    fi
     # Safety: refuse if this disk backs /, /boot, /home, /var, or /usr
     root_src=$(findmnt -n -o SOURCE / 2>/dev/null || true)
     root_src=${root_src%%\[*}
@@ -344,6 +347,9 @@ storage_mount:*|storage-mount:*)
     [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
     partpath="/dev/$part"
     [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
+    if [[ $(lsblk -dnro PARTLABEL "$partpath") == MUDOS-RECOVERY ]]; then
+        echo "the on-disk installer cannot be mounted as game storage" >&2; exit 2
+    fi
     existing=$(lsblk -no MOUNTPOINT "$partpath" 2>/dev/null | head -1 || true)
     mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
     mudos_gid=$(id -g mudos 2>/dev/null || echo 1000)

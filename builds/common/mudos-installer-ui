@@ -35,6 +35,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 PROFILE_FILE = Path("/etc/mudos-iso-profile")
+ON_DISK_RECOVERY = any(option.startswith("mudos.recovery=")
+                       for option in Path("/proc/cmdline").read_text().split())
 INSTALLER_BIN = Path("/usr/local/bin/mudos-live-installer")
 GAMEPAD_MOD_PATH = Path(__file__).resolve().with_name("mudos-installer-gamepad.py")
 
@@ -268,38 +270,12 @@ def scan_wifi() -> list[dict[str, Any]]:
 
 
 def list_target_disks() -> list[dict[str, Any]]:
+    # The GUI and destructive backend use the same eligibility checks.
     try:
-        r = subprocess.run(
-            ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE"],
-            capture_output=True, text=True, timeout=6, check=True,
-        )
-        data = json.loads(r.stdout)
+        result = subprocess.check_output([str(INSTALLER_BIN), "--list-disks"], text=True, timeout=10)
+        return json.loads(result)
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
-    boot_src = ""
-    mp = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/run/archiso/bootmnt"], capture_output=True, text=True)
-    if mp.returncode == 0:
-        boot_src = mp.stdout.strip()
-    disks = []
-    for dev in data.get("blockdevices") or []:
-        if dev.get("type") != "disk":
-            continue
-        path = str(dev.get("path") or "")
-        size = int(dev.get("size") or 0)
-        if not path or size < 16 * 1024**3:
-            continue
-        if boot_src and boot_src.startswith(path):
-            continue
-        tran = str(dev.get("tran") or "").lower()
-        if tran == "usb" and dev.get("rm"):
-            continue
-        disks.append({
-            "path": path,
-            "size_gb": round(size / (1024**3), 1),
-            "model": (dev.get("model") or "Internal Drive").strip(),
-            "tran": (tran or "virtio").upper(),
-        })
-    return disks
 
 
 class OnScreenKeyboardBox(Gtk.Box):
@@ -472,7 +448,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="Install Mudos OS")
         self.preview_mode = preview_mode
         self.profile = detect_iso_profile()
-        self.seed = read_seed_preview()
+        self.seed = {} if ON_DISK_RECOVERY else read_seed_preview()
         self.selected_disk: dict[str, Any] | None = None
         self.pending_ssid = ""
         self.installing = False
@@ -556,7 +532,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         icon = Gtk.Image.new_from_icon_name("input-gaming-symbolic")
         icon.set_pixel_size(72)
         icon.add_css_class("accent")
-        title = Gtk.Label(label=f"Welcome to Mudos OS")
+        title = Gtk.Label(label="Reinstall Mudos OS" if ON_DISK_RECOVERY else "Welcome to Mudos OS")
         title.add_css_class("mudos-hero-title")
         sub = Gtk.Label(label=f"{ed_name}\n{ed_desc}", wrap=True, justify=Gtk.Justification.CENTER)
         sub.add_css_class("mudos-hero-sub")
@@ -587,16 +563,22 @@ class InstallerWindow(Adw.ApplicationWindow):
             badge.add_css_class("mudos-pill-seed")
             panel.append(badge)
 
-        self.btn_begin = Gtk.Button(label="Begin Installation")
+        self.btn_begin = Gtk.Button(label="Choose Drive" if ON_DISK_RECOVERY else "Begin Installation")
         self.btn_begin.add_css_class("mudos-btn")
         self.btn_begin.add_css_class("mudos-btn-primary")
-        self.btn_begin.connect("clicked", lambda *_: self._show_screen("network"))
+        self.btn_begin.connect("clicked", lambda *_: self._show_screen("disks" if ON_DISK_RECOVERY else "network"))
 
         self.btn_poweroff = Gtk.Button(label="Power Off")
         self.btn_poweroff.add_css_class("mudos-btn")
         self.btn_poweroff.connect("clicked", lambda *_: self._power("poweroff"))
 
         panel.append(self.btn_begin)
+        if ON_DISK_RECOVERY:
+            back = Gtk.Button(label="Restart Without Reinstalling")
+            back.add_css_class("mudos-btn")
+            back.connect("clicked", lambda *_: self._power("reboot"))
+            panel.append(back)
+            self.btn_cancel_reinstall = back
         panel.append(self.btn_poweroff)
         return panel
 
@@ -668,7 +650,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.btn_disk_back = Gtk.Button(label="Back")
         self.btn_disk_back.add_css_class("mudos-btn")
-        self.btn_disk_back.connect("clicked", lambda *_: self._show_screen("network"))
+        self.btn_disk_back.connect("clicked", lambda *_: self._show_screen("welcome" if ON_DISK_RECOVERY else "network"))
         self.btn_disk_scan = Gtk.Button(label="Rescan Drives")
         self.btn_disk_scan.add_css_class("mudos-btn")
         self.btn_disk_scan.connect("clicked", lambda *_: self._refresh_disks())
@@ -744,8 +726,9 @@ class InstallerWindow(Adw.ApplicationWindow):
         title = Gtk.Label(label="Mudos OS Is Installed!")
         title.add_css_class("mudos-hero-title")
         sub = Gtk.Label(
-            label="You can now unplug the USB stick and restart into your new Mudos system.\n"
-                  "Any pre-seeded Wi-Fi, artwork keys, and settings will apply automatically on first boot.",
+            label=("Restart to set up Mudos again. The on-disk installer stays available."
+                   if ON_DISK_RECOVERY else "You can now unplug the USB stick and restart into your new Mudos system.\n"
+                  "Any pre-seeded Wi-Fi, artwork keys, and settings will apply automatically on first boot."),
             wrap=True, justify=Gtk.Justification.CENTER,
         )
         sub.add_css_class("mudos-hero-sub")
@@ -841,7 +824,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self._render_hints(hints)
 
         if name == "welcome":
-            self._set_focusables([self.btn_begin, self.btn_poweroff], 0)
+            self._set_focusables([self.btn_cancel_reinstall, self.btn_begin, self.btn_poweroff] if ON_DISK_RECOVERY
+                                 else [self.btn_begin, self.btn_poweroff], 0)
         elif name == "network":
             self._refresh_network(scan=True)
         elif name == "disks":
@@ -893,7 +877,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             if screen == "network":
                 self._show_screen("welcome")
             elif screen == "disks":
-                self._show_screen("network")
+                self._show_screen("welcome" if ON_DISK_RECOVERY else "network")
             elif screen == "confirm":
                 self._show_screen("disks")
         elif action == "x":
@@ -1034,7 +1018,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         disks = list_target_disks()
         focus: list[Gtk.Widget] = []
         if not disks:
-            lbl = Gtk.Label(label="No eligible internal disk (>= 16 GiB) detected.", xalign=0)
+            lbl = Gtk.Label(label="No eligible drive detected. A new installation needs at least 48 GiB.", xalign=0)
             lbl.add_css_class("mudos-hero-sub")
             self.disk_list_box.append(lbl)
         else:
@@ -1052,6 +1036,14 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _confirm_disk(self, disk: dict[str, Any]) -> None:
         self.selected_disk = disk
         ed_name, _ = PROFILE_META.get(self.profile, PROFILE_META["pc"])
+        if ON_DISK_RECOVERY:
+            self.confirm_title.set_text("Erase this installation and reinstall Mudos?")
+            self.confirm_body.set_text(
+                "The console's local games, accounts, saves and settings will be erased. "
+                "The recovery partition will stay intact. You can cancel and restart to keep your data."
+            )
+            self._show_screen("confirm")
+            return
         self.confirm_title.set_text(f"Erase {disk['path']} and install Mudos OS?")
         self.confirm_body.set_text(
             f"ALL DATA on {disk['model']} ({disk['path']}, {disk['size_gb']} GiB) will be permanently erased "

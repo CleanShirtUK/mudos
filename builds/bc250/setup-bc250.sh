@@ -19,6 +19,7 @@ if [[ -f /etc/pacman.conf ]] && ! grep -q '^\[bc250-emulators\]' /etc/pacman.con
     printf '\n' >> /etc/pacman.conf
     sed -n '/^\[bc250-emulators\]/,$p' "$HERE_REPO/pacman.extra.conf" >> /etc/pacman.conf
 fi
+"$HERE_REPO/pkgs/configure-signed-repo.sh" /etc/pacman.conf /etc/pacman.d/gnupg
 missing=()
 # bc250-fixes: ksoftirqd above Kyty's real-time game threads, MGLRU min_ttl_ms 0 (the
 # CachyOS default had the OOM killer end PS5 games with memory free), no compaction of

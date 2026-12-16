@@ -54,8 +54,10 @@ FocusScope {
             { text: "Reset Mudos", detail: "Settings and preferences back to the start, and setup again. Games, saves and sign-ins stay.",
               action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, "Reset and restart",
                                                 () => { Boot.resetMudos(); menu.say("Resetting. The console restarts by itself.") })) },
-            { text: "Factory restore", detail: "Erase everything of yours and start as a new console",
-              action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, "Erase everything and restart",
+            { text: "Factory restore", detail: Boot.hasInstaller ? "Restart into the installer" : "Erase everything of yours and start as a new console",
+              action: () => Boot.hasInstaller
+                  ? menu.open(confirmPage("Restart into the on-disk installer?", () => Boot.factoryRestore()))
+                  : menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, "Erase everything and restart",
                                                 () => { Boot.factoryRestore(); menu.say("Erasing. The console restarts by itself.") })) },
             { text: "Show the boot menu on the next start", detail: "Needs a keyboard: press any key while the screen is still black",
               action: () => menu.open(confirmPage("Restart and show the boot menu?", () => Boot.showBootMenuNextTime())) },

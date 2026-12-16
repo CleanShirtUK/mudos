@@ -11,18 +11,23 @@ back to the publishing machine after signing.
 2. Run `builds/bc250/pkgs/sign-repo.sh FINGERPRINT INPUT NEW_OUTPUT`. It
    signs both packages and the repository database. Check its output before
    publishing.
-3. Stage the complete bundle at a separate release URL and test a fresh ISO
-   and an upgrade from an installed console. Pin the full public-key
-   fingerprint in the reviewed Mudos source before switching either client.
-4. Import the pinned public key into the installer and installed pacman
-   keyrings. Verify it matches the committed fingerprint before locally
-   signing it as trusted. Change the Mudos repository to
-   `SigLevel = Required TrustedOnly` only once the signed URL and key are
-   available together. The other BC-250 repositories have their own owners
-   and policies.
+3. Publish the complete bundle as assets under the `bc250-repo-signed`
+   release tag. Keep the existing repository available for older images.
+4. Export the dedicated public key in ASCII armor to
+   `builds/bc250/pkgs/mudos-bc250.asc`. Confirm its full primary fingerprint
+   with the release owner and commit it in
+   `builds/bc250/pkgs/mudos-bc250.fingerprint` alongside the public key.
+5. Test a fresh BC-250 ISO and an upgrade from an installed BC-250 at the
+   commit carrying those files. The shared configuration script checks the
+   pin, adds local trust and sets `SigLevel = Required TrustedOnly` for
+   `[mudos-bc250]`. The ISO build uses a separate pacman keyring. Offline
+   recovery rebuilds the installed keyring for the image it restores.
 
-Round 2 can use the current repository until the release key is ready. Test
-rejection of a modified package, a missing signature and a database signed
-by an unrelated key. Keep an independent backup of the signing key and
+Round 2 can use the current repository until the release key is ready. A
+disposable key verified trust setup, signature checks, rejection of a
+modified database and rejection of a mismatched pin. On the signed
+repository, check a fresh install and an upgrade, and try a modified
+package, a missing signature and a database signed with an unrelated key.
+Keep an independent backup of the signing key and
 publish a replacement public key through the trusted Mudos update path
 before retiring the old key.

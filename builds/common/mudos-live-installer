@@ -17,12 +17,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, "/usr/lib/mudos")
+import mudos_recovery_media as recovery
 
 PROFILE_FILE = Path("/etc/mudos-iso-profile")
 BUNDLED_SRC = Path("/opt/mudos-src")
@@ -89,6 +93,7 @@ def list_install_disks() -> list[dict]:
     )
     data = json.loads(r.stdout)
     # Identify which parent disk backs /run/archiso/bootmnt so we never offer the installer USB itself.
+    on_disk = recovery.recovery_source()
     boot_src = ""
     mp = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/run/archiso/bootmnt"], capture_output=True, text=True)
     if mp.returncode == 0:
@@ -100,9 +105,17 @@ def list_install_disks() -> list[dict]:
             continue
         path = str(dev.get("path") or "")
         size = int(dev.get("size") or 0)
-        if not path or size < 16 * 1024**3:
+        if not path or size < recovery.MIN_DISK_GIB * 1024**3:
             continue
-        if boot_src and boot_src.startswith(path):
+        if on_disk:
+            if Path(path).resolve() != recovery.device_parent(on_disk[0]).resolve():
+                continue
+        elif boot_src.startswith("/dev/"):
+            if Path(boot_src).resolve() == Path(path).resolve():
+                continue
+            if recovery.attr(boot_src, "TYPE") == "part" and recovery.device_parent(boot_src).resolve() == Path(path).resolve():
+                continue
+        if not on_disk and recovery.get("lsblk", "-nro", "MOUNTPOINTS", path):
             continue
         tran = str(dev.get("tran") or "").lower()
         if tran == "usb" and dev.get("rm"):
@@ -116,22 +129,29 @@ def list_install_disks() -> list[dict]:
     return disks
 
 
-def partition_and_format(disk: str) -> tuple[str, str]:
-    """Create GPT (4 GiB ESP + Btrfs root) and return (efi_part, root_part)."""
+def partition_and_format(disk: str, *, reinstalling: bool = False) -> tuple[str, str, str]:
+    """Set up the system volumes while preserving recovery on reinstall."""
     subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    run(["wipefs", "-af", disk])
-    run(["sgdisk", "--zap-all", disk])
-    run(["sgdisk", "-n", "1:0:+4G", "-t", "1:ef00", "-c", "1:MUDOS-ESP", disk])
-    run(["sgdisk", "-n", "2:0:0", "-t", "2:8300", "-c", "2:MUDOS-ROOT", disk])
-    run(["partprobe", disk], check=False)
-    run(["udevadm", "settle"], check=False)
-    time.sleep(1.5)
+    if not reinstalling:
+        run(["wipefs", "-af", disk])
+        run(["sgdisk", "--zap-all", disk])
+        run(["sgdisk", "-n", "1:0:+4G", "-t", "1:ef00", "-c", "1:MUDOS-ESP", disk])
+        run(["sgdisk", "-n", f"3:-{recovery.RECOVERY_GIB}G:0", "-t", "3:8300",
+             "-c", f"3:{recovery.RECOVERY_LABEL}", disk])
+        run(["sgdisk", "-n", "2:0:0", "-t", "2:8300", "-c", "2:MUDOS-ROOT", disk])
+        run(["partprobe", disk])
+        run(["udevadm", "settle"])
 
-    sep = "p" if disk[-1].isdigit() else ""
-    efi_part = f"{disk}{sep}1"
-    root_part = f"{disk}{sep}2"
-
-    run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+    efi_part, root_part, recovery_part = (recovery.partition_path(disk, n) for n in (1, 2, 3))
+    if not reinstalling:
+        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+        run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL, recovery_part])
+    else:
+        # The live system's udev may already have registered the old Btrfs
+        # device. Forget it before creating a new filesystem UUID.
+        run(["btrfs", "device", "scan", "--forget", root_part], check=False)
+        run(["wipefs", "-a", root_part])
+        run(["udevadm", "settle"])
     run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", root_part])
 
     MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
@@ -155,7 +175,7 @@ def partition_and_format(disk: str) -> tuple[str, str]:
     boot_dir = MOUNT_ROOT / "boot"
     boot_dir.mkdir(parents=True, exist_ok=True)
     run(["mount", efi_part, str(boot_dir)])
-    return efi_part, root_part
+    return efi_part, root_part, recovery_part
 
 
 def read_profile_packages(profile: str) -> list[str]:
@@ -225,12 +245,55 @@ def ensure_pacman_ready() -> None:
             pass
 
 
+def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
+    boot, _version, bundle = source
+    recovery.check_reinstall_target(disk, boot)
+    emit("Verifying the on-disk installer…", 0.05)
+    recovery.validate_bundle(bundle, profile)
+    emit("Preparing the system partition…", 0.14, "Recovery files stay on disk")
+    _efi, root_part, _recovery = partition_and_format(disk, reinstalling=True)
+    root_uuid = recovery.attr(root_part, "UUID")
+    emit("Reinstalling Mudos…", 0.30, "Using the offline recovery image")
+    run(["tar", "--extract", "--zstd", "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls",
+         "-f", str(bundle / recovery.RUN_ARCHIVE), "-C", str(MOUNT_ROOT)])
+    recovery.stage_efi(MOUNT_ROOT / "boot", bundle)
+    # fstab deliberately excludes the recovery volume. The device is
+    # mounted only by its own live system or a recovery update.
+    emit("Finalizing boot entries…", 0.94)
+    (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(recovery.attr(boot, "PARTUUID") + "\n")
+    (MOUNT_ROOT / "etc/machine-id").touch()
+    fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
+    (MOUNT_ROOT / "etc/fstab").write_text(fstab + "\n/swap/swapfile none swap defaults 0 0\n")
+    for config in ("etc/default/limine", "etc/kernel/cmdline"):
+        path = MOUNT_ROOT / config
+        if path.is_file():
+            path.write_text(re.sub(r"root=UUID=[a-fA-F0-9-]+", "root=UUID=" + root_uuid, path.read_text()))
+    if profile == "bc250":
+        run(["arch-chroot", str(MOUNT_ROOT), "/usr/lib/mudos/bc250-cores", "stock"])
+    run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--init"])
+    run(["arch-chroot", str(MOUNT_ROOT), "pacman-key", "--populate", "archlinux", "cachyos"])
+    if profile == "bc250":
+        run(["arch-chroot", str(MOUNT_ROOT), "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
+             "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+    run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
+    run(["sync"])
+    emit("Reinstall complete", 1.0, "Restart to set up Mudos")
+
+
 def install_system(disk: str, profile: str, hostname: str) -> None:
+    if source := recovery.recovery_source():
+        reinstall(disk, profile, source)
+        return
     emit("Preparing package mirrors & keys…", 0.04, "Initializing Arch & CachyOS keyring")
+    recovery.live_payload()
     ensure_pacman_ready()
 
+    if profile == "bc250":
+        configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
+        run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+
     emit("Partitioning & formatting drive…", 0.08, f"{disk} (GPT + Btrfs subvolumes)")
-    _efi, root_part = partition_and_format(disk)
+    _efi, root_part, recovery_part = partition_and_format(disk)
 
     pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
@@ -308,6 +371,14 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         shutil.copytree(BUNDLED_SRC, target_src)
         run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/install.sh", "--profile", profile])
 
+    # Get the clean installation onto the recovery volume before importing
+    # any of the player's Wi-Fi, account, seed or developer SSH credentials.
+    emit("Keeping a clean installer on disk…", 0.90, "Creating the offline recovery image")
+    run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
+    (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(
+        recovery.attr(recovery_part, "PARTUUID") + "\n")
+    recovery.capture(recovery_part, MOUNT_ROOT, profile, uuid)
+
     # Copy MUDOS-SEED from installer USB if present
     emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
     copy_seed_if_present()
@@ -358,6 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", help="Target block device (e.g. /dev/nvme0n1 or /dev/vda)")
     parser.add_argument("--profile", choices=("pc", "bc250", "handheld"), default=iso_profile())
     parser.add_argument("--hostname", default="")
+    parser.add_argument("--list-disks", action="store_true", help="List eligible drives without making changes")
     parser.add_argument("--yes", action="store_true", help="Skip interactive confirmation (unattended install)")
     parser.add_argument("--json-progress", action="store_true", help="Emit JSON progress events for mudos-installer-ui")
     args = parser.parse_args(argv)
@@ -366,13 +438,21 @@ def main(argv: list[str] | None = None) -> int:
 
     profile = args.profile
     hostname = args.hostname or f"mudos-{profile}"
-    disks = list_install_disks()
+    try:
+        disks = list_install_disks()
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        print(f"Could not identify the installer disk: {err}", file=sys.stderr)
+        return 1
+
+    if args.list_disks:
+        print(json.dumps(disks))
+        return 0
 
     target = args.target
     if not target:
         print(f"=== Mudos OS Installer ({profile.upper()} Build) ===")
         if not disks:
-            print("No suitable internal disk (>= 16 GiB) found.", file=sys.stderr)
+            print(f"No suitable internal disk (>= {recovery.MIN_DISK_GIB} GiB) found.", file=sys.stderr)
             return 1
         for i, d in enumerate(disks, 1):
             print(f"  [{i}] {d['path']}  ({d['size_gb']} GiB · {d['tran']} · {d['model']})")
@@ -382,6 +462,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         target = disks[int(choice) - 1]["path"]
 
+    # --target is also used by the GUI. Recheck what is connected before
+    # letting an earlier selection or an unattended invocation format it.
+    selected = Path(target).resolve()
+    target = next((d["path"] for d in disks if Path(d["path"]).resolve() == selected), None)
+    if target is None:
+        print("Selected drive is not an eligible Mudos installation target.", file=sys.stderr)
+        return 1
     if not args.yes:
         ans = input(f"\nALL DATA on {target} will be erased and replaced with Mudos OS ({profile}). Type YES to continue: ").strip()
         if ans != "YES":
@@ -390,6 +477,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         install_system(target, profile, hostname)
+    except (OSError, ValueError) as err:
+        print(f"Installation stopped: {err}", file=sys.stderr)
+        _log_line(str(err))
+        return 1
     except subprocess.CalledProcessError as err:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
         print(msg, file=sys.stderr, flush=True)

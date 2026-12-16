@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Boot or update the on-disk installer (root only)."""
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import mudos_recovery_media as recovery
+
+INSTALL_ID = Path("/usr/lib/mudos/recovery-installed")
+PROFILE = Path("/etc/mudos/profile")
+ESP = Path("/boot")
+TITLE = "Mudos on-disk installer"
+EFI_PATH = r"\EFI\mudos\installer.efi"
+
+
+def installed_partitions() -> tuple[str, str]:
+    part_id = INSTALL_ID.read_text().strip()
+    if not recovery.ID_RE.fullmatch(part_id):
+        raise ValueError("No on-disk installer is registered.")
+    source = recovery.get("findmnt", "-n", "-o", "SOURCE", "--mountpoint", "/boot")
+    disk = recovery.device_parent(source)
+    device = recovery.partition_path(str(disk), 3)
+    if recovery.attr(device, "PARTLABEL") != recovery.RECOVERY_LABEL or recovery.attr(device, "PARTUUID") != part_id:
+        raise ValueError("The installer partition is missing.")
+    return str(disk), device
+
+
+def boot_installer(disk: str, device: str, requested: str = "") -> None:
+    if not Path("/sys/firmware/efi/efivars").is_dir():
+        raise ValueError("Boot the console with UEFI to start the on-disk installer.")
+    with recovery.mount_partition(device) as media:
+        version = requested or (media / "current").read_text().strip()
+        if not recovery.VERSION_RE.fullmatch(version):
+            raise ValueError("The on-disk installer version is invalid.")
+        bundle = media / "versions" / version
+        manifest = recovery.read_manifest(bundle, profile())
+        app = bundle / "installer.efi"
+        if recovery.digest(app) != manifest["files"]["installer.efi"]:
+            raise ValueError("The on-disk installer failed verification.")
+        recovery.stage_efi(ESP, bundle)
+        os.sync()
+
+    output = recovery.get("efibootmgr", "--verbose")
+    part_id = recovery.attr(recovery.partition_path(disk, 1), "PARTUUID")
+    # Reuse only a firmware entry which already points to this ESP and the
+    # exact file. This leaves BootOrder and other disks alone.
+    def find_entry(rows: str) -> str | None:
+        for line in rows.splitlines():
+            match = re.match(r"Boot([0-9A-Fa-f]{4})\*?\s+" + TITLE + r"\s+", line)
+            if match and part_id.lower() in line.lower() and EFI_PATH.lower() in line.lower():
+                return match[1]
+        return None
+
+    entry = find_entry(output)
+    if entry is None:
+        subprocess.run(["efibootmgr", "--create-only", "--disk", disk, "--part", "1",
+                        "--label", TITLE, "--loader", EFI_PATH], check=True)
+        entry = find_entry(recovery.get("efibootmgr", "--verbose"))
+    if entry is None:
+        raise ValueError("Firmware did not register the installer boot entry.")
+    subprocess.run(["efibootmgr", "--bootnext", entry], check=True)
+    subprocess.run(["systemctl", "reboot"], check=True)
+
+
+def profile() -> str:
+    # Same file as the daemon's profile selection.
+    value = PROFILE.read_text().strip().removeprefix("MUDOS_PROFILE=")
+    if value not in ("pc", "bc250", "handheld"):
+        raise ValueError("The installed Mudos hardware profile is unknown.")
+    return value
+
+
+def export_version(device: str, version: str, destination: Path) -> None:
+    if not recovery.VERSION_RE.fullmatch(version):
+        raise ValueError("Enter a valid installer version.")
+    if destination.exists():
+        raise ValueError("The export destination already exists.")
+    with recovery.mount_partition(device) as media:
+        bundle = media / "versions" / version
+        manifest = recovery.validate_bundle(bundle, profile())
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".mudos-export-") as stage:
+            work = Path(stage) / "bundle"
+            for name in (*manifest["files"], "manifest.json"):
+                out = work / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(bundle / name, out)
+            recovery.validate_bundle(work, profile())
+            work.rename(destination)
+
+
+def import_version(disk: str, device: str, source: Path, version: str) -> None:
+    if not recovery.VERSION_RE.fullmatch(version):
+        raise ValueError("Enter a valid installer version.")
+    manifest = recovery.validate_bundle(source, profile())
+    part_id, fs_id = recovery.attr(device, "PARTUUID"), recovery.attr(device, "UUID")
+    root_id = recovery.attr(recovery.partition_path(disk, 2), "UUID")
+    with recovery.mount_partition(device, writable=True) as media:
+        versions = media / "versions"
+        target = versions / version
+        if target.exists():
+            raise ValueError("That version is already on the console.")
+        with tempfile.TemporaryDirectory(dir=versions, prefix=".staging-") as stage:
+            work = Path(stage) / version
+            for name in manifest["files"]:
+                if name != "installer.efi":
+                    out = work / name
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source / name, out)
+            recovery.rebind_bundle(work, profile(), version, part_id, fs_id, root_id)
+            recovery.validate_bundle(work, profile())
+            work.rename(target)
+        os.sync()
+        try:
+            recovery.stage_efi(ESP, target)
+        except OSError:
+            shutil.rmtree(target)
+            raise
+        choice = media / "current.new"
+        choice.write_text(version + "\n")
+        choice.replace(media / "current")
+        os.sync()
+        for retired in recovery.keep_versions(versions, version):
+            shutil.rmtree(retired)
+
+
+def main() -> int:
+    if os.geteuid() != 0 or len(sys.argv) < 2:
+        print("Usage as root: mudos-recovery boot [VERSION] | list | export VERSION BUNDLE | import BUNDLE VERSION",
+              file=sys.stderr)
+        return 2
+    try:
+        with Path("/run/lock/mudos-recovery").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            disk, device = installed_partitions()
+            if sys.argv[1] == "boot" and len(sys.argv) in (2, 3):
+                boot_installer(disk, device, sys.argv[2] if len(sys.argv) == 3 else "")
+            elif sys.argv[1:] == ["list"]:
+                with recovery.mount_partition(device) as media:
+                    current = (media / "current").read_text().strip()
+                    for bundle in sorted((media / "versions").iterdir(), reverse=True):
+                        if recovery.VERSION_RE.fullmatch(bundle.name) and not bundle.is_symlink() and (bundle / "manifest.json").is_file():
+                            print(bundle.name + (" (current)" if bundle.name == current else ""))
+            elif sys.argv[1] == "export" and len(sys.argv) == 4:
+                export_version(device, sys.argv[2], Path(sys.argv[3]))
+            elif sys.argv[1] == "import" and len(sys.argv) == 4:
+                import_version(disk, device, Path(sys.argv[2]), sys.argv[3])
+            else:
+                return 2
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as err:
+        print(f"Recovery: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

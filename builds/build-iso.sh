@@ -137,7 +137,7 @@ cat > "$STAGED/efiboot/loader/entries/01-mudos.conf" <<EOF
 title   Install Mudos OS (${PROFILE} ${VERSION})
 linux   /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
 initrd  /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=n cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 cat > "$STAGED/syslinux/syslinux.cfg" <<EOF
@@ -149,7 +149,7 @@ LABEL mudos
     MENU LABEL Install Mudos OS (${PROFILE} ${VERSION})
     LINUX /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
     INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=n cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 # Required live-ISO initramfs hooks (omit `kms` here so initramfs stays ~35 MiB instead of 235 MiB,
@@ -237,6 +237,9 @@ fi
 
 # 5. Live airootfs: guided graphical installer, backend CLI installer, seed applier, and Mudos source bundle
 printf '%s\n' "$PROFILE" > "$STAGED/airootfs/etc/mudos-iso-profile"
+printf '%s\n' "$VERSION" > "$STAGED/airootfs/etc/mudos-recovery-version"
+printf '%s\n' arch "$KERNEL_NAME" "$INITRD_NAME" "$EXTRA_CMDLINE" > "$STAGED/airootfs/etc/mudos-recovery-paths"
+install -Dm644 "$SRC/builds/common/mudos_recovery_media.py" "$STAGED/airootfs/usr/lib/mudos/mudos_recovery_media.py"
 install -Dm755 "$SRC/builds/common/mudos-live-installer" "$STAGED/airootfs/usr/local/bin/mudos-live-installer"
 install -Dm755 "$SRC/builds/common/mudos-installer-ui" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-ui"
 install -Dm644 "$SRC/builds/common/mudos-installer-gamepad.py" "$STAGED/airootfs/usr/lib/mudos/mudos-installer-gamepad.py"
@@ -252,6 +255,9 @@ ln -sf /etc/systemd/system/mudos-live-installer.service \
 install -Dm755 "$SRC/builds/common/mudos-seed-apply" "$STAGED/airootfs/usr/lib/mudos/mudos-seed-apply"
 install -Dm644 "$SRC/builds/common/mudos-seed-apply.service" \
     "$STAGED/airootfs/etc/systemd/system/mudos-seed-apply.service"
+install -d "$STAGED/airootfs/etc/systemd/system/mudos-seed-apply.service.d"
+printf '[Unit]\nConditionKernelCommandLine=!mudos.recovery\n' > \
+    "$STAGED/airootfs/etc/systemd/system/mudos-seed-apply.service.d/10-recovery.conf"
 
 # Copy clean source tree into airootfs/opt/mudos-src (excluding build dirs, .git, caches)
 rsync -a \
@@ -302,7 +308,19 @@ command -v mkarchiso >/dev/null 2>&1 || {
 }
 
 log "running mkarchiso for mudos-${PROFILE}-${VERSION}.iso"
-mkarchiso -v -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
+if [[ "$PROFILE" == bc250 && ( -e "$PROFILE_SRC/pkgs/mudos-bc250.asc" || -e "$PROFILE_SRC/pkgs/mudos-bc250.fingerprint" ) ]]; then
+    # mkarchiso downloads packages on the build host. Use a separate keyring
+    # for this build and keep the live target's default GPGDir.
+    build_keyring="$BUILD_WORK/mudos-pacman-keys"
+    install -dm700 "$build_keyring"
+    pacman-key --gpgdir "$build_keyring" --init
+    pacman-key --gpgdir "$build_keyring" --populate archlinux cachyos
+    "$PROFILE_SRC/pkgs/configure-signed-repo.sh" "$STAGED/pacman.conf" "$build_keyring"
+    sed "/^\[options\]/a GPGDir = $build_keyring" "$STAGED/pacman.conf" > "$BUILD_WORK/mudos-build-pacman.conf"
+    mkarchiso -v -C "$BUILD_WORK/mudos-build-pacman.conf" -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
+else
+    mkarchiso -v -w "$BUILD_WORK" -o "$OUT_DIR" "$STAGED"
+fi
 
 # Normalize output filename & emit SHA-256 checksum sidecar (matching USB Creator releases.py)
 BUILT=$(find "$OUT_DIR" -maxdepth 1 -name "mudos-${PROFILE}-*.iso" -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)

@@ -9,13 +9,15 @@ mkinitcpio
 mkinitcpio-archiso
 syslinux
 systemd-ukify
+efibootmgr
+e2fsprogs
+zstd
 linux-firmware
 amd-ucode
 intel-ucode
 arch-install-scripts
 btrfs-progs
 dosfstools
-e2fsprogs
 parted
 gptfdisk
 snapper

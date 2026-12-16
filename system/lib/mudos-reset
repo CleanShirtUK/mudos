@@ -126,6 +126,10 @@ def main() -> int:
     if mode not in ("settings", "factory"):
         print(__doc__, file=sys.stderr)
         return 2
+    if mode == "factory" and REAL and (ROOT / "usr/lib/mudos/recovery-installed").is_file():
+        # No desktop data is erased until the booted installer verifies its
+        # image, confirms the disk and gets the player's confirmation.
+        return subprocess.run(["/usr/lib/mudos/mudos-recovery", "boot"], check=False).returncode
     h = home()
     if mode == "settings":
         reset_settings(h)

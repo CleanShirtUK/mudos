@@ -21,6 +21,7 @@ class Boot : public QObject {
     Q_PROPERTY(QString reason READ reason CONSTANT)
     // Running on its own (mudos-recovery.service): no gamescope, no session.
     Q_PROPERTY(bool standalone READ standalone CONSTANT)
+    Q_PROPERTY(bool hasInstaller READ hasInstaller CONSTANT)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     Q_PROPERTY(QString address READ address NOTIFY onlineChanged)
 
@@ -30,6 +31,7 @@ public:
 
     QString reason() const { return m_reason; }
     bool standalone() const { return m_standalone; }
+    bool hasInstaller() const;
     bool online() const { return m_online; }
     QString address() const;
 

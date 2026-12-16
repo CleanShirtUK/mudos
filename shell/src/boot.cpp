@@ -205,6 +205,10 @@ void Boot::coresStock() {
 void Boot::coresRetry() { helper("bc250-cores:retry"); }
 // Both run as root (mudos-reset through mudos-helper) and end in a restart.
 void Boot::resetMudos() { helper("mudos-reset:settings"); }
+bool Boot::hasInstaller() const {
+    return QFile::exists("/usr/lib/mudos/recovery-installed");
+}
+
 void Boot::factoryRestore() { helper("mudos-reset:factory"); }
 
 void Boot::restart() {

@@ -1,0 +1,2 @@
+# Only the recovery tooling mounts this partition.
+SUBSYSTEM=="block", ENV{ID_PART_ENTRY_NAME}=="MUDOS-RECOVERY", ENV{UDISKS_IGNORE}="1"

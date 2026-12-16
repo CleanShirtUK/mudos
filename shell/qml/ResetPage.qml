@@ -33,15 +33,18 @@ SubPage {
                    about: "For a fresh start without losing anything you have: games, saves, sign-ins and downloads stay. "
                         + "Everything you chose in Mudos goes back to how it was, and setup runs again.",
                    note: "The recovery menu has this too, for a console that will not reach Home." } },
-        { text: "Factory restore", subtitle: "Erase everything of yours", danger: true,
+        { text: "Factory restore", subtitle: Boot.hasInstaller ? "Restart into the installer" : "Erase everything of yours", danger: true,
           enabled: !page.working,
-          action: () => page.twice("Factory restore?",
+          action: () => Boot.hasInstaller ? confirm.ask("Start the on-disk installer?",
+              "The console restarts into the installer. Your data stays until you confirm the reinstall there.",
+              "Restart into installer", () => Boot.factoryRestore(), true)
+            : page.twice("Factory restore?",
               "Everything of yours is erased from this console: games, saves kept only here, sign-ins, Wi-Fi networks, "
               + "paired controllers and all settings. Saves in a store's cloud or on your home server are not touched. "
               + "The console then starts as new, at setup.",
               "Erase everything and restart", () => Boot.factoryRestore()),
           panel: { title: "Factory restore",
-                   about: "Before giving the console away, or to start again from nothing: the console as it was "
+                   about: Boot.hasInstaller ? "Reinstall Mudos from the recovery partition." : "Before giving the console away, or to start again from nothing: the console as it was "
                         + "after it was installed.",
                    note: "Saves in Steam Cloud, Epic, GOG, RomM or on your home server stay there." } },
     ]

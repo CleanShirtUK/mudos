@@ -59,7 +59,7 @@ def _lsblk() -> list[dict[str, Any]]:
     try:
         out = subprocess.check_output(
             ["lsblk", "-J", "-b", "-o",
-             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
+             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
             text=True, timeout=5)
         data = json.loads(out)
         return data.get("blockdevices") or []
@@ -203,6 +203,8 @@ class StorageManager:
             if root_disk and dname == root_disk:
                 continue
             children = disk.get("children") or []
+            if any(p.get("partlabel") == "MUDOS-RECOVERY" for p in children):
+                continue
             # Skip any disk carrying system mountpoints
             all_nodes = [disk, *children]
             if any(str(n.get("mountpoint") or "") in SYSTEM_MOUNTS for n in all_nodes):
