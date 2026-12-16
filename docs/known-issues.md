@@ -8,7 +8,8 @@ to work from, with what is still to do, is [backlog.md](backlog.md).
 
 In a disposable UEFI VM, the offline installer erased the fixture's player
 data, restored its clean installation, rejected a different disk and kept
-three verified installers after an update. The fixture used the live
+three verified installers after an update. The recovery helper set UEFI
+BootNext and the VM started the installer from that entry. The fixture used the live
 installer environment with a minimal target. Its keyring and Limine
 maintenance commands were stubs. The first fresh round 2 image must show
 that Factory restore starts via firmware, that cancelling leaves the old
