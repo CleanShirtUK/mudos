@@ -436,7 +436,22 @@ class Library:
     def rpc_emulator_settings(self, game_id: str, action: str = "", scope: str = "game",
                               value: str | None = None) -> list:
         system = emulator_settings.system_for(self.game(game_id))
-        return emulator_settings.settings(self.ctx.paths, system, game_id, action, scope, value)
+        rows = emulator_settings.settings(self.ctx.paths, system, game_id, action, scope, value)
+        running = self.ctx.launcher.current or {}
+        same_game = running.get("gameId") == game_id and running.get("optionSystem") == system
+        active = running.get("activeOptions", {}) if same_game else {}
+        live = running.get("resumeOptions", set()) if same_game else set()
+        uncertain = running.get("uncertainOptions", set()) if same_game else set()
+        overrides = (emulator_settings.read_profile(emulator_settings.profile_path(self.ctx.paths, game_id), system)
+                     if scope == "system" else {})
+        for row in rows:
+            key = row["key"]
+            selected = overrides.get(key, row["value"])
+            row["timing"] = "resume" if key in live else "restart"
+            row["overridden"] = key in overrides
+            row["activeValue"] = active.get(key)
+            row["pending"] = key in uncertain or (key in active and selected != active[key])
+        return rows
 
     def rpc_set_favourite(self, game_id: str, favourite: bool) -> None:
         self.game(game_id)
@@ -624,6 +639,31 @@ class Library:
 
     async def rpc_quit(self) -> None:
         await self.ctx.launcher.quit()
+
+    async def rpc_restart(self, game_id: str) -> dict:
+        launcher = self.ctx.launcher
+        running = launcher.current
+        if (self._launching or not running or running["state"] != "running"
+                or running["gameId"] != game_id or game_id.startswith("system:")):
+            raise RpcError("The game is no longer ready to restart.", code=409)
+        self._launching = game_id
+        try:
+            await launcher.quit()
+            for _ in range(150):
+                if launcher.current is None:
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                raise RpcError("The game did not close.", code=504)
+            if tasks := running.get("exitTasks"):
+                done, pending = await asyncio.wait(tasks, timeout=90)
+                if pending:
+                    raise RpcError("The game is still finishing its save sync. Start it again from Home.", code=504)
+                for task in done:
+                    task.result()
+            return await self._launch(game_id)
+        finally:
+            self._launching = ""
 
     async def rpc_set_frozen(self, frozen: bool) -> None:
         await self.ctx.launcher.set_frozen(frozen)

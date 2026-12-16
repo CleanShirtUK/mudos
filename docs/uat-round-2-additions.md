@@ -46,20 +46,24 @@ new platform formats and recovery test order.
   installed Switch game. Restart each game after switching modes. Check
   two players with one pad of each kind. Confirm Cross, Circle, Square and
   Triangle stay in their positions in PlayStation games.
-- [ ] In Liquid and Blades, change a game's resolution in Guide › Game settings.
-  Restart and check the new resolution. Start a second game on the same
-  system and check it still uses its own choice or the system default.
-  Change a system default and check that resetting the game uses it.
-- [ ] Try Game settings in PCSX2, RPCS3, Eden, PPSSPP and Dolphin. Check
-  the emulator applies each offered choice after restart. Flycast's
-  resolution change and reset were driven on the BC-250 with a virtual pad.
+- [ ] In Liquid and Blades, open Burnout 3 and change aspect ratio and
+  internal resolution in Guide › Game settings. Resume and compare the
+  running picture. Open the Guide again, change both back, and verify
+  progress was retained and the saved and in-use values agree.
+- [ ] Change blending accuracy in Burnout 3 or resolution in a game
+  that requires a restart. Resume and check the old value remains in
+  use. Open Restart game, confirm Cancel is selected, then confirm a
+  restart after saving. Check the game relaunches and uses the saved choice.
+  Check a second game still uses its own choice or the system default.
+  Change a system default and check resetting the game uses it.
+- [ ] Compare the timing shown in Game settings on RPCS3, Eden, Flycast,
+  PPSSPP and Dolphin, and in a PC game's Launch options. Check the saved
+  choices are picked up after restart.
 - [ ] Try Kyty's output resolution and start one owned dump for each new
   emulator in the follow-up list. Check install, input, save, Guide and Quit.
-- [ ] In Burnout 3, choose a different blending level and internal
-  resolution from Game settings. Restart, check the picture and verify
-  another game retains its own settings. Try side-by-side screens in
-  Mario Kart DS and the geometry option in Crash Bandicoot 2. Compare the
-  full choice picker and the text explaining each option in both themes.
+- [ ] Try side-by-side screens in Mario Kart DS and the geometry option
+  in Crash Bandicoot 2. Compare the choice picker and the text explaining
+  each option in both themes.
 
 ## Home Saves
 

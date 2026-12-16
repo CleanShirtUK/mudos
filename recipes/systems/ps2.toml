@@ -27,6 +27,11 @@ Bios = "{bios}"
 BIOS = "{bios_file}"
 [emulator.ini.InputSources]
 SDL = "true"
+# The Guide sends these to the running game after it resumes.
+[emulator.ini.Hotkeys]
+IncreaseUpscaleMultiplier = "Keyboard/F22"
+DecreaseUpscaleMultiplier = "Keyboard/F23"
+CycleAspectRatio = "Keyboard/F24"
 [emulator.ini.Pad1]
 Type = "DualShock2"
 Up = "SDL-0/DPadUp"

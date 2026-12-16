@@ -25,7 +25,8 @@ if TYPE_CHECKING:
     from .context import Context
     from .providers.base import LaunchSpec
 
-from . import procutil
+from . import emulator_settings, procutil
+from .gamescope import app_id_for
 
 log = logging.getLogger("mudosd.launcher")
 
@@ -108,6 +109,7 @@ class Launcher:
         self.current: dict | None = None  # {"gameId", "unit", "started", "state", "frozen"}
         self._proc: asyncio.subprocess.Process | None = None
         self._relaunch: tuple | None = None   # (game, spec) to start again after a quick exit
+        self._freeze_lock = asyncio.Lock()
 
     def set_session_env(self, env: dict[str, str]) -> None:
         new = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
@@ -220,6 +222,9 @@ class Launcher:
         self._after_exit = spec.after_exit
         self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
         gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
+        resume_options = set()
+        if spec.option_values and not desktop and shutil.which("xprop") and shutil.which("xdotool"):
+            resume_options = emulator_settings.resume_options(spec.option_system, spec.option_values)
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
@@ -227,6 +232,9 @@ class Launcher:
                         "quitKeeps": list(spec.quit_keeps),
                         "closeRequest": spec.close_request,
                         "gamepadProfile": gp_profile,
+                        "optionSystem": spec.option_system,
+                        "activeOptions": dict(spec.option_values),
+                        "resumeOptions": resume_options,
                         "stage": f"Launching {game['title']}…",
                         "detail": "Waiting for game window",
                         # Window titles the console answers or that only report
@@ -436,6 +444,7 @@ class Launcher:
                 await _systemctl("stop", unit, check=False)
             ended = time.time()
             self._write_game_file(None, {})
+            exit_tasks = current.setdefault("exitTasks", [])
             retry, self._relaunch = self._relaunch, None
             if retry and ended - current["started"] < RETRY_SECONDS and not current.get("userQuit"):
                 game, spec = retry
@@ -465,14 +474,14 @@ class Launcher:
             else:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
-                    asyncio.get_running_loop().create_task(self._sync_saves_after(game_id))
+                    exit_tasks.append(asyncio.create_task(self._sync_saves_after(game_id)))
             self.current = None
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):
                 self.ctx.perfoverlay.game_ended()
             if after := getattr(self, "_after_exit", None):
                 self._after_exit = None
-                asyncio.get_running_loop().create_task(after())
+                exit_tasks.append(asyncio.create_task(after()))
             self._proc = None
             self._push()
             if not game_id.startswith("system:"):
@@ -633,15 +642,77 @@ class Launcher:
             self.ctx.rpc.notify("saves.synced", {"gameId": game_id, "ok": False, "error": str(err)})
 
     async def set_frozen(self, frozen: bool) -> None:
-        if not self.current or self.current["frozen"] == frozen:
-            return
-        results = [await _systemctl("freeze" if frozen else "thaw", unit, check=False)
-                   for unit in self._units()]
-        if any(results):
-            self.current["frozen"] = frozen
+        async with self._freeze_lock:
+            current = self.current
+            if not current or current["frozen"] == frozen:
+                return
+            results = [await _systemctl("freeze" if frozen else "thaw", unit, check=False)
+                       for unit in self._units()]
+            if self.current is not current or not any(results):
+                return
+            current["frozen"] = frozen
             self._push()
-            if not frozen and hasattr(self.ctx, "perfoverlay"):
-                asyncio.create_task(self.ctx.perfoverlay.on_game_thawed())
+            if not frozen:
+                await self._resume_game_options(current)
+                if self.current is current and hasattr(self.ctx, "perfoverlay"):
+                    asyncio.create_task(self.ctx.perfoverlay.on_game_thawed())
+
+    async def _resume_game_options(self, current: dict) -> None:
+        available = current.get("resumeOptions", set())
+        if not available:
+            return
+        active = current["activeOptions"]
+        game_id = current["gameId"]
+        rows = emulator_settings.settings(self.ctx.paths, current["optionSystem"], game_id)
+        pending = [row for row in rows if row["key"] in available and row["value"] != active[row["key"]]]
+        if not pending:
+            return
+        env = self.session_env.copy()
+        app_id = app_id_for(game_id)
+        deferred = False
+        for row in pending:
+            if self.current is not current or current["state"] != "running":
+                return
+            key = row["key"]
+            try:
+                # The shell may still be releasing the Guide's keyboard focus.
+                for attempt in range(5):
+                    if self.current is not current or current["state"] != "running":
+                        return
+                    if await _game_has_keyboard(app_id, env):
+                        break
+                    await asyncio.sleep(0.08)
+                else:
+                    available.discard(key)
+                    deferred = True
+                    continue
+                if self.current is not current or current["state"] != "running":
+                    return
+                keys = emulator_settings.pcsx2_live_keys(key, active[key], row["value"])
+                await procutil.run(["xdotool", "key", "--clearmodifiers", "--delay", "65", *keys],
+                                   env=env, timeout=2)
+            except (OSError, procutil.CommandError) as err:
+                # A partial sequence leaves the emulator's new value unknown.
+                log.info("could not apply %s in %s: %s", key, game_id, err)
+                available.discard(key)
+                active.pop(key, None)
+                current.setdefault("uncertainOptions", set()).add(key)
+                deferred = True
+            else:
+                active[key] = row["value"]
+        if deferred and self.current is current:
+            self.ctx.rpc.notify("gameSettings.deferred", {"gameId": game_id})
+
+
+async def _game_has_keyboard(app_id: int, env: dict) -> bool:
+    try:
+        focus = (await procutil.run(["xdotool", "getwindowfocus"], env=env, timeout=0.5)).strip()
+        if not focus.isdecimal():
+            return False
+        props = await procutil.run(["xprop", "-id", focus, "STEAM_GAME"], env=env, timeout=0.5)
+    except (OSError, procutil.CommandError):
+        return False
+    return props.partition("=")[2].strip() == str(app_id)
 
 
 def _proc_has_needle(uid: str, needle: str) -> bool:

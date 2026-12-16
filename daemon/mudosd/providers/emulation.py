@@ -477,7 +477,14 @@ class EmulationProvider(Provider):
             if problem:
                 raise ProviderError(ps3_key_message(problem, title or rom.stem, rom.stem, key_file,
                                                     "start it again"))
-        options = emulator_settings.sections(self.ctx.paths, system.id, game_id) if game_id else {}
+        rows = emulator_settings.settings(self.ctx.paths, system.id, game_id) if game_id else []
+        values = emulator_settings.choice_values(rows)
+        spec = self._launch_rom_configured(system, rom, emulator_settings.sections_for_values(system.id, values))
+        spec.option_system = system.id
+        spec.option_values = values
+        return spec
+
+    def _launch_rom_configured(self, system: System, rom: Path, options: dict) -> LaunchSpec:
         if system.flatpak:
             if system.id == "wiiu":
                 state = self.ctx.paths.home / ".var/app" / system.flatpak / "data/cemu"

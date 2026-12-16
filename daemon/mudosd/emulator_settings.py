@@ -24,7 +24,7 @@ OPTIONS = {
                    {"Automatic": "", "720p": "1280x720", "1080p": "1920x1080"}),
     },
     "ps4": {
-        "fps": ("Emulator FPS counter", "Flags", "--show-fps", {"Off": "", "On": "true"}),
+        "fps": ("Frame rate counter", "Flags", "--show-fps", {"Off": "", "On": "true"}),
     },
     "wiiu": {
         "renderer": ("Renderer", "Graphic", "api", {"Vulkan": "1", "OpenGL": "0"}),
@@ -183,14 +183,43 @@ def settings(paths, system: str, game_id: str, action="", scope="game", value=No
 
 
 def sections(paths, system: str, game_id: str) -> dict:
+    return sections_for_values(system, choice_values(settings(paths, system, game_id)))
+
+
+def choice_values(rows: list[dict]) -> dict[str, str]:
+    return {row["key"]: row["value"] for row in rows}
+
+
+def sections_for_values(system: str, values: dict[str, str]) -> dict:
     result = {}
-    for item in settings(paths, system, game_id):
-        _, section, key, choices = OPTIONS[system][item["key"]]
+    for option, value in values.items():
+        _, section, key, choices = OPTIONS[system][option]
         fields = result.setdefault(section, {})
-        fields[key] = choices[item["value"]]
+        fields[key] = choices[value]
         if system in ("switch", "3ds", "switch2"):
             fields[key + "\\default"] = "false"
     return result
+
+
+# PCSX2 2.8.2 Graphics hotkeys. This order includes modes the Guide omits.
+PCSX2_ASPECT_CYCLE = ("Stretch", "Automatic", "4:3", "16:9", "10:7")
+
+
+def resume_options(system: str, active: dict[str, str]) -> set[str]:
+    if system != "ps2" or not active:
+        return set()
+    supported = {"aspect"} if active.get("renderer") == "Software" else {"aspect", "scale"}
+    return supported.intersection(active)
+
+
+def pcsx2_live_keys(key: str, active: str, selected: str) -> list[str]:
+    if key == "aspect":
+        presses = (PCSX2_ASPECT_CYCLE.index(selected) - PCSX2_ASPECT_CYCLE.index(active)) % len(PCSX2_ASPECT_CYCLE)
+        return ["F24"] * presses
+    if key == "scale":
+        delta = int(selected.removesuffix("×")) - int(active.removesuffix("×"))
+        return ["F22" if delta > 0 else "F23"] * abs(delta)
+    return []
 
 
 def rpcs3_config(home: Path, overrides: dict) -> Path:

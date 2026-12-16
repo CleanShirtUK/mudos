@@ -158,7 +158,6 @@ Window {
     property var emulatorRows: []
     function refreshEmulatorSettings() {
         const id = runningId
-        emulatorRows = []
         if (id) Backend.call("library.emulatorSettings", { gameId: id }, (r, err) => {
             if (!err && id === home.runningId) home.emulatorRows = r
         })
@@ -365,6 +364,21 @@ Window {
             if (err) { quitting = false; toast(err, "bad") }
         })
     }
+    function restartGame() {
+        const id = runningId
+        quitting = true
+        overlayGameLink = null
+        closeGuide(false)
+        Gamepad.target = overlay
+        Gamepad.passthrough = false
+        Backend.call("library.restart", { gameId: id }, (r, err) => {
+            if (err) {
+                quitting = false
+                toast(err, "bad")
+                if (runningId === id) resumeGame()
+            }
+        })
+    }
     function quitGame() {
         quitting = true
         overlayPowerOpen = false
@@ -411,6 +425,7 @@ Window {
     }
     function openGuide() {
         if (runningId !== "") {
+            refreshEmulatorSettings()
             closeHomeQuick()
             overlayPowerOpen = false
             Gamescope.gameInFront = true
@@ -460,6 +475,7 @@ Window {
 
     onRunningIdChanged: {
         gameControlsOverride = null
+        emulatorRows = []
         refreshEmulatorSettings()
         loadRunningAchievements()
         hasShownGame = false
@@ -756,6 +772,8 @@ Window {
             else if (method === "social.toast") home.socialToast(params)
             else if (method === "gameSettings.syncFailed")
                 home.toast("Game settings kept on this console ·\u00a0" + params.title, "warn")
+            else if (method === "gameSettings.deferred" && params.gameId === home.runningId)
+                home.toast("Some settings will apply after a restart", "warn")
             else if (method === "achievements.unlocked")
                 home.socialToast({ kind: "achievement", icon: params.icon, text: "Achievement unlocked  ·  " + params.name })
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)

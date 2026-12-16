@@ -100,8 +100,8 @@ SubPage {
             title: "How it starts",
             about: "Custom launch arguments support plain flags (e.g. -dx11 --fullscreen) or Steam-style wrappers (MANGOHUD=1 %command% --windowed).",
             facts: facts,
-            note: page.tuning && page.tuning.summary ? page.tuning.summary
-                  : "Changes apply immediately on the next launch and persist across store updates."
+            note: "Changes apply after a restart."
+                  + (page.tuning && page.tuning.summary ? "\n" + page.tuning.summary : "")
         })
     }
 
@@ -118,7 +118,7 @@ SubPage {
                 detail: "Preset",
                 action: () => Backend.call("tuning.applyRecommended", { gameId: page.gameId }, (r, err) => {
                     if (err) page.shell.toast(err, "bad")
-                    else { page.refresh(); page.shell.toast("Applied recommended tuning preset", "good") }
+                    else { page.refresh(); page.shell.toast("Preset saved. Applies after a restart.", "good") }
                 })
             })
         }

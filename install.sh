@@ -71,7 +71,7 @@ DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libret
 pacman -Si libretro-fbneo-git >/dev/null 2>&1 && DEPS+=(libretro-fbneo-git)
 # Steam games that need Valve's client: Aurelia (AUR, built separately)
 # starts the native Steam client hidden for them (multilib).
-DEPS+=(steam xdotool)   # xdotool: accepts Unity's mouse-only settings window
+DEPS+=(steam xdotool xorg-xprop)   # Console keyboard actions and game focus checks
 DEPS+=(xorg-server-xvfb gcc)   # PC ports: first-run setup off-screen; the file-dialog stand-in
 DEPS+=(rclone)   # Ludusavi's cloud: save backups to the home server over SFTP
 DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; CachyOS repository

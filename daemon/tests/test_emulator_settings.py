@@ -1,9 +1,13 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
-from mudosd.emulator_settings import ProviderError, rpcs3_config, sections, settings
+from mudosd.emulator_settings import ProviderError, choice_values, resume_options, rpcs3_config, sections, settings
+from mudosd.launcher import Launcher
+from mudosd.library import Library
 from mudosd.providers.emulation import set_core_options
 
 
@@ -64,3 +68,86 @@ class Profiles(unittest.TestCase):
         row = sections(self.paths, "switch", "a")["Renderer"]
         self.assertEqual(row["use_disk_shader_cache"], "false")
         self.assertEqual(row["use_disk_shader_cache\\default"], "false")
+
+    def running_game(self, system="ps2"):
+        ctx = SimpleNamespace(paths=self.paths, rpc=Mock())
+        ctx.launcher = Launcher(ctx)
+        active = choice_values(settings(self.paths, system, "a"))
+        ctx.launcher.current = {"gameId": "a", "state": "running", "frozen": True,
+                                "optionSystem": system, "activeOptions": active,
+                                "resumeOptions": resume_options(system, active)}
+        library = Library.__new__(Library)
+        library.ctx = ctx
+        library.game = lambda game_id: {"provider": "romm", "extra": {"system": system}}
+        library._launching = ""
+        return ctx.launcher, library
+
+    def test_repeated_resumes_apply_only_changed_live_values(self):
+        launcher, library = self.running_game()
+        launcher._units = lambda: ["game.scope"]
+        library.rpc_emulator_settings("a", "scale", value="2×")
+        library.rpc_emulator_settings("a", "aspect", value="16:9")
+        library.rpc_emulator_settings("a", "blend", value="High")
+
+        async def run():
+            await launcher.set_frozen(False)
+            library.rpc_emulator_settings("a", "aspect", "system", "4:3")
+            await launcher.set_frozen(True)
+            await launcher.set_frozen(False)  # per-game aspect wins over a system default
+            await launcher.set_frozen(True)
+            library.rpc_emulator_settings("a", "scale", value="1×")
+            await launcher.set_frozen(False)
+
+        with (patch("mudosd.launcher._systemctl", new_callable=AsyncMock, return_value=True),
+              patch("mudosd.launcher._game_has_keyboard", new_callable=AsyncMock, return_value=True),
+              patch("mudosd.launcher.procutil.run", new_callable=AsyncMock) as send):
+            asyncio.run(run())
+        self.assertEqual([call.args[0][5:] for call in send.await_args_list],
+                         [["F22"], ["F24", "F24"], ["F23"]])
+        rows = {row["key"]: row for row in library.rpc_emulator_settings("a")}
+        self.assertEqual(rows["aspect"]["activeValue"], "16:9")
+        self.assertFalse(rows["scale"]["pending"])
+        self.assertEqual(rows["blend"]["timing"], "restart")
+        self.assertTrue(rows["blend"]["pending"])
+
+    def test_software_resolution_and_other_emulators_use_restart(self):
+        self.assertEqual(resume_options("ps2", {"renderer": "Software", "scale": "1×", "aspect": "Automatic"}),
+                         {"aspect"})
+        _, library = self.running_game("ps3")
+        row = library.rpc_emulator_settings("a", "scale", value="150%")[0]
+        self.assertTrue(row["pending"])
+        self.assertEqual((row["timing"], row["activeValue"]), ("restart", "100%"))
+
+    def test_focus_loss_leaves_the_change_pending_for_restart(self):
+        launcher, library = self.running_game()
+        library.rpc_emulator_settings("a", "scale", value="2×")
+        with (patch("mudosd.launcher._game_has_keyboard", new_callable=AsyncMock, return_value=False),
+              patch("mudosd.launcher.asyncio.sleep", new_callable=AsyncMock),
+              patch("mudosd.launcher.procutil.run", new_callable=AsyncMock) as send):
+            asyncio.run(launcher._resume_game_options(launcher.current))
+        send.assert_not_awaited()
+        row = library.rpc_emulator_settings("a")[0]
+        self.assertTrue(row["pending"])
+        self.assertEqual((row["timing"], row["activeValue"]), ("restart", "1×"))
+
+    def test_restart_waits_for_exit_cleanup_before_launch(self):
+        launcher, library = self.running_game()
+        history = []
+
+        async def cleanup():
+            await asyncio.sleep(0)
+            history.append("saves")
+
+        async def stop():
+            launcher.current["exitTasks"] = [asyncio.create_task(cleanup())]
+            launcher.current = None
+
+        async def launch(game_id):
+            self.assertEqual(library._launching, game_id)
+            history.append("launch")
+            return {"gameId": game_id}
+
+        launcher.quit = stop
+        library._launch = launch
+        self.assertEqual(asyncio.run(library.rpc_restart("a")), {"gameId": "a"})
+        self.assertEqual(history, ["saves", "launch"])

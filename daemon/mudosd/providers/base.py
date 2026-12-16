@@ -62,6 +62,9 @@ class LaunchSpec:
     # would by itself (a Windows game's WM_CLOSE through taskkill, so the
     # Game Pass runtime drains its save uploads at exit). {argv, env}.
     close_request: dict | None = None
+    # The Guide choices used to build this launch, with the system that consumed them.
+    option_system: str = ""
+    option_values: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

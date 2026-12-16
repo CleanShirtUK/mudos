@@ -12,7 +12,6 @@ runs, so the multiplier, flow scale and performance mode change live.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from pathlib import Path
@@ -221,15 +220,7 @@ class FrameGen:
             raise RpcError(why, code=412)
         game_id = running["gameId"]
         self.rpc_set_game(game_id, "on")
-        await launcher.quit()
-        for _ in range(150):                   # its exit handler clears it
-            if launcher.current is None:
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise RpcError("The game did not close; start it again from Home.", code=504)
-        await asyncio.sleep(1.0)               # its after-exit save sync starts first
-        return await self.ctx.library.rpc_launch(game_id)
+        return await self.ctx.library.rpc_restart(game_id)
 
     def rpc_game(self, game_id: str) -> dict:
         return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id),

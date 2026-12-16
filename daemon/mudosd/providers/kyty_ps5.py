@@ -335,8 +335,10 @@ class KytyPs5Provider(Provider):
             "APPIMAGE_EXTRACT_AND_RUN": "1",
         }
         output = ""
+        values = {}
         if game_id:
-            settings = emulator_settings.sections(self.ctx.paths, "ps5", game_id)
+            values = emulator_settings.choice_values(emulator_settings.settings(self.ctx.paths, "ps5", game_id))
+            settings = emulator_settings.sections_for_values("ps5", values)
             output = settings.get("Environment", {}).get("KYTYPS5_SCREEN", "")
             if output:
                 env["KYTYPS5_SCREEN"] = output
@@ -388,6 +390,8 @@ class KytyPs5Provider(Provider):
             failure_reasons=KYTY_FAILURES,
             failure_log=str(self.ctx.paths.home / ".local/share/KytyPS5-Native/logs" / f"{title_id}.log"),
             after_exit=self.restore_after_exit,
+            option_system="ps5",
+            option_values=values,
         )
 
     def _seed_choices(self, title_id: str) -> None:

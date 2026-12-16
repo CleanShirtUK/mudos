@@ -20,7 +20,7 @@ Desktop application use separate interfaces.
 | Game launch options, version selection and game links | Use the player's terms for the game version. Keep low-level launch arguments in the existing advanced setup flow. Game links have a browser error surface that needs a console-formatted retry/back state. |
 | Guide and power | Blades has a metal face, curved labelled edge, header and foot band. These are the reference for adjacent Blades panels. Liquid's overlay should retain separation from bright game art. Device-wide controls belong in Quick settings. A game's own actions belong next to Resume and Quit. Sleep and restart were reviewed without triggering them. |
 | Quick settings and its Wi-Fi, Bluetooth and Downloads subviews | The previous Blades panel was a flat dark tile grid with a coloured outline and pill hints. It now uses a metal blade, aligned rows and a footer. Liquid retains its tiles. The footer owns the actions. Removed the sentence that repeated what the panel and hints already said. Test restoring focus after a network prompt and after leaving the last scroll row. |
-| Game settings | Previously a row press silently cycled to the next value, and a system/game switch looked like an ordinary setting. There is now a list of choices with the current choice marked, a short effect description, an explicit default scope, and feedback that a change applies on the next start. Blades uses the same metal structure as Quick settings. An unreachable Home Saves destination now gives a toast only when a game has a local profile. The console keeps those choices and avoids interrupting the launch. |
+| Game settings | Each choice has a short description and timing help. The Guide shows the saved choice and the value in use when they differ. The system defaults screen shows when a game has its own choice. Restart appears for pending settings that need it and asks for confirmation. Blades uses the same metal structure as Quick settings. An unreachable Home Saves destination now gives a toast only when a game has a local profile. |
 | Controls and mapping editor | The old diagram was a rectangle with repeated "Game input" labels. The original front-view illustration shows a generic asymmetric controller, with dynamic button glyphs and keyboard mappings alongside it. Native mode explains passthrough once. In the editor, inspect the focused binding and the same binding in the aside for duplicated values. |
 | Friends space, Friends page, Guide Friends and chat | Recents repeated the same friend in the status sections. Each friend now appears once. The in-game Blade uses a metal face and an aligned list. At Home the aside sometimes repeats the name and status already visible on the left. It earns its space when it gives game ownership, message count or activity. The keyboard and reply states need a long-message pass. |
 | Guide achievements | The header repeated completion as a fraction, percentage and bar. It now keeps the count and bar. Match the Guide metal, keep entire rows visible and ensure an expanded description fits a compact screen. Real locked/hidden/unlocked samples need verification. |
@@ -86,6 +86,23 @@ a state through the attempted shortcuts and command interfaces. Save
 states remain a candidate until Mudos can verify save and restore per
 supported runtime, including while the game is paused and when a state
 is incompatible. [EmuDeck hotkeys](https://emudeck.github.io/controls-and-hotkeys/steamos/hotkeys/), [PCSX2 graphics settings](https://pcsx2.net/docs/configuration/general/), [Libretro network commands](https://docs.libretro.com/development/retroarch/network-control-interface/).
+
+## Applying changes during play
+
+The Guide freezes the game while it is open. Changes with a live control
+take effect when the player resumes. Use the running process to verify that
+the control changes the requested setting in both directions. Keep the saved
+choice for later launches and compare it with the choices the current process
+received. The restart action waits for save sync and any provider cleanup
+before launching again.
+
+| Game or runner | Timing for the current options |
+|---|---|
+| PlayStation 2 | Aspect ratio and hardware-rendered internal resolution apply on resume. The BC-250 ran an isolated Burnout 3 instance on PCSX2 2.8.2. The displayed aspect changed to 16:9 and the rendered size went from 640×448 to 1280×896 and back without restarting. Software internal resolution, renderer, anisotropic filtering, blending accuracy and readbacks require a new launch from the Guide. The game database can clamp blending at startup. [PCSX2 2.8.2 graphics hotkeys](https://github.com/PCSX2/pcsx2/blob/v2.8.2/pcsx2/GS/GS.cpp), [Game database blending rules](https://github.com/PCSX2/pcsx2/blob/v2.8.2/pcsx2/GameDatabase.cpp). |
+| RetroArch systems, including Dreamcast, PSP, GameCube and Wii | The current scaling, screen layout, geometry and widescreen choices use the launch configuration. RetroArch 1.22.2's runtime interface can load shader presets. The current Guide choices need setters for the corresponding core or video options. [RetroArch 1.22.2 command list](https://github.com/libretro/RetroArch/blob/v1.22.2/command.h). |
+| Xbox | The internal-resolution choice uses the launch configuration. xemu's own display controls can change the scale during play. A Mudos control would need a way to call it directly. [xemu display controls](https://github.com/xemu-project/xemu/blob/master/ui/xui/main-menu.cc). |
+| PS3, PS4, PS5, Vita, Switch, Switch 2, Xbox 360, Wii U, 3DS and Atari 2600 | The Guide's current options are passed as configuration, arguments or environment at launch. Each stays on restart timing until a runtime control for the exact option is verified. |
+| Native Linux, Proton through Steam/Epic/GOG or sideloaded Windows games, locally installed Game Pass games, and ports | The runtime, compatibility options, launch arguments and environment are selected when the game starts. The existing controller mode remains available during play. Frame generation uses the shared restart when it needs to load its layer. An already active frame-generation layer can change its multiplier during play. |
 
 ## Controller illustration
 
