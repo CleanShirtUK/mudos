@@ -95,6 +95,29 @@ class Choosing(unittest.TestCase):
             self.assertEqual(tool.channel(), "main")
 
 
+class PackageChecks(unittest.TestCase):
+    def test_no_updates_is_a_successful_check(self):
+        with (mock.patch.object(tool.shutil, "which", return_value="/usr/bin/checkupdates"),
+              mock.patch.object(tool.subprocess, "run", return_value=SimpleNamespace(returncode=2, stdout="", stderr=""))):
+            self.assertEqual(tool.pending_packages(), [])
+
+    def test_package_checker_failure_keeps_release_and_reports_error(self):
+        release = {"tag": "v2-dev.1", "commit": B}
+        failure = SimpleNamespace(returncode=1, stdout="", stderr="Cannot find the fakeroot binary\n")
+        with (mock.patch.object(tool, "offered", return_value=release),
+              mock.patch.object(tool.shutil, "which", return_value="/usr/bin/checkupdates"),
+              mock.patch.object(tool.subprocess, "run", return_value=failure)):
+            result = tool.check()
+        self.assertEqual(result["release"], release)
+        self.assertEqual(result["packages"], [])
+        self.assertIn("Cannot find the fakeroot binary", result["error"])
+
+    def test_missing_checker_is_reported(self):
+        with (mock.patch.object(tool.shutil, "which", return_value=None),
+              self.assertRaisesRegex(RuntimeError, "checkupdates is missing")):
+            tool.pending_packages()
+
+
 class Swap(unittest.TestCase):
     """update_mudos: the release's source replaces /opt/mudos, keeping what a
     release does not carry; a failed install.sh puts the old source back."""

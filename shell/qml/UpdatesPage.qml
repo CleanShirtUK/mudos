@@ -15,6 +15,12 @@ SubPage {
     readonly property bool running: page.run.state === "running"
     readonly property var release: page.status.release || null
     readonly property bool dev: page.status.channel === "dev"
+    readonly property string systemStatus: page.running ? (page.run.progress >= 0 ? Math.round(page.run.progress * 100) + "%" : qsTr("Updating"))
+        : page.status.checking ? qsTr("Checking…")
+        : page.status.systemAvailable ? page.whatsNew
+        : page.status.error ? qsTr("Couldn’t check")
+        : page.status.unavailable ? qsTr("Unavailable")
+        : page.status.checked ? qsTr("Up to date on this channel") : qsTr("Not checked yet")
 
     function refresh() { Backend.call("updates.status", {}, (r, e) => { if (!e) page.status = r }) }
     Component.onCompleted: refresh()
@@ -66,9 +72,9 @@ SubPage {
         facts: [
             { label: "Mudos", value: page.version(page.status.installed) },
             { label: "Channel", value: page.dev ? "Dev (pre-releases)" : "Stable", tone: page.dev ? "warn" : "" },
-            { label: "System", value: page.running ? (page.run.progress >= 0 ? Math.round(page.run.progress * 100) + "%" : "Updating")
-                                     : page.status.systemAvailable ? page.whatsNew : page.status.error ? "Couldn't check" : "Up to date",
-              tone: page.status.systemAvailable ? "warn" : page.status.error ? "bad" : "good" },
+            { label: "System", value: page.systemStatus,
+              tone: page.status.systemAvailable ? "warn" : page.status.error ? "bad"
+                    : page.status.checked && !page.status.checking && !page.status.unavailable ? "good" : "" },
             { label: "Last checked", value: page.status.checking ? "Checking…" : page.when(page.status.checked) },
         ].concat(page.status.gamesWaiting ? [{ label: "Games", value: "Update after you quit" }] : []),
         note: page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
@@ -93,6 +99,7 @@ SubPage {
                action: () => page.call("updates.check") }],
             [{ heading: "Advanced" }],
             [{ text: "Release channel", detail: page.dev ? "Dev" : "Stable", enabled: !page.running,
+               subtitle: page.dev ? qsTr("Published prereleases and stable releases") : qsTr("Published stable releases"),
                action: () => page.call("updates.setChannel", { channel: page.dev ? "main" : "dev" },
                                        r => page.shell.toast(page.dev ? "Following pre-releases (Dev): newer, less tested"
                                                                       : "Following full releases (Stable)", "info")) }])

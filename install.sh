@@ -78,7 +78,7 @@ DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; Cachy
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
-DEPS+=(pacman-contrib snapper)   # System › Updates: checkupdates; a snapshot before each update
+DEPS+=(pacman-contrib fakeroot snapper)   # System › Updates: checkupdates; a snapshot before each update
 BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat)
 if compgen -G "$SRC/shell/i18n/qml_*.ts" >/dev/null; then
     BUILD_DEPS+=(qt6-tools)

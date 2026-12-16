@@ -119,8 +119,12 @@ def pending_packages() -> list[dict]:
     """[{name, old, new}] from checkupdates (pacman-contrib: a copy of the
     database, so no root and no partial upgrade)."""
     if not shutil.which("checkupdates"):
-        return []
+        raise RuntimeError("checkupdates is missing (provided by pacman-contrib).")
     proc = subprocess.run(["checkupdates", "--nocolor"], capture_output=True, text=True, timeout=300)
+    if proc.returncode == 2:
+        return []
+    if proc.returncode:
+        raise RuntimeError(proc.stderr.strip() or f"checkupdates exited with status {proc.returncode}")
     out = []
     for line in proc.stdout.splitlines():   # "name old -> new"
         parts = line.split()
@@ -140,14 +144,16 @@ def check() -> dict:
     chan = channel()
     result = {"channel": chan, "installed": {k: have.get(k, "") for k in ("tag", "commit")},
               "release": None, "packages": [], "restart": "", "error": "", "checked": time.time()}
+    errors = []
     try:
         result["release"] = offered(chan, have)
     except Exception as err:            # offline, rate-limited: packages may still be known
-        result["error"] = f"Could not reach GitHub: {err}"
+        errors.append(f"Could not check Mudos releases: {err}")
     try:
         result["packages"] = pending_packages()
     except Exception as err:
-        result["error"] = result["error"] or f"Could not check packages: {err}"
+        errors.append(f"Could not check packages: {err}")
+    result["error"] = "\n".join(errors)
     result["restart"] = restart_for([p["name"] for p in result["packages"]], bool(result["release"]))
     return result
 

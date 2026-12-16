@@ -23,6 +23,14 @@ Branch: work goes to `dev`. Each fix also gets a line in `docs/backlog.md`
 (and the details in `docs/known-issues.md` when there is more to say), with
 its commit.
 
+### Publishing a Dev console update
+
+System › Updates follows GitHub Releases. After pushing the tested `dev`
+commit, publish a prerelease tagged `vYYYY.MM.DD-dev.N` at that exact commit.
+For example, run `gh release create "$tag" --target "$commit" --prerelease
+--notes-file "$notes"`. Existing consoles on Dev fetch the tagged source.
+Publish ISO assets separately when there are new USB installation images.
+
 ## Trying a change on a console
 
 A console runs the daemon as the user `mudos` (`systemctl --user`, uid 1000)

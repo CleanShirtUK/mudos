@@ -181,8 +181,13 @@ FocusScope {
                         + "Updates to the system itself wait for you.",
                    facts: [
                        { label: "Mudos", value: (tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—" },
-                       { label: "System", value: tab.updates.systemAvailable ? "Update available" : "Up to date",
-                         tone: tab.updates.systemAvailable ? "warn" : "good" },
+                       { label: "System", value: tab.updates.checking ? qsTr("Checking…")
+                                 : tab.updates.systemAvailable ? qsTr("Update available")
+                                 : tab.updates.error ? qsTr("Couldn’t check")
+                                 : tab.updates.unavailable ? qsTr("Unavailable")
+                                 : tab.updates.checked ? qsTr("Up to date on this channel") : qsTr("Not checked yet"),
+                         tone: tab.updates.systemAvailable ? "warn" : tab.updates.error ? "bad"
+                               : tab.updates.checked && !tab.updates.checking && !tab.updates.unavailable ? "good" : "" },
                    ] } },
         { text: "Time zone", icon: "about",
           detail: tab.timezone.zone ? tab.timezone.zone.split("/").pop().replace(/_/g, " ") : "UTC",
