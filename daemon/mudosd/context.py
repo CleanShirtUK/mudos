@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .launcher import Launcher
     from .library import Library
     from .metadata import Metadata
+    from .mods import Mods
     from .paths import Paths
     from .perfoverlay import PerfOverlay
     from .rpc import RpcServer
@@ -42,6 +43,7 @@ class Context:
     jobs: "JobQueue" = field(init=False)
     launcher: "Launcher" = field(init=False)
     library: "Library" = field(init=False)
+    mods: Mods = field(init=False)
     metadata: "Metadata" = field(init=False)
     framegen: "FrameGen" = field(init=False)
     prefetch: "Prefetch" = field(init=False)

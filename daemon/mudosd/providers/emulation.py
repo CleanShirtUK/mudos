@@ -310,7 +310,8 @@ class EmulationProvider(Provider):
                     name = Path(req.dest).name.lower()
                     known_bios[f"name:{system.id}/{name}"] = req.dest
                     known_bios.setdefault(f"name:{name}", req.dest)
-        files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith("."))
+        files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith(".")
+                       and p.relative_to(inbox).parts[0].casefold() != "mods")
         # Tracks referenced by a .cue/.gdi/.m3u travel with that file only.
         moved: set[Path] = {ref for p in files for ref in _referenced(p)}
         for path in files:

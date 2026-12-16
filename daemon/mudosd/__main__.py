@@ -18,6 +18,7 @@ from .jobs import JobQueue
 from .launcher import Launcher
 from .library import Library
 from .metadata import Metadata
+from .mods import Mods
 from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
@@ -92,6 +93,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.jobs = JobQueue(ctx)
     ctx.launcher = Launcher(ctx)
     ctx.library = Library(ctx, build_providers(ctx))
+    ctx.mods = Mods(ctx)
     ctx.metadata = Metadata(ctx)
     ctx.framegen = FrameGen(ctx)
     from .prefetch import Prefetch
@@ -108,6 +110,7 @@ async def main_async(args: argparse.Namespace) -> None:
 
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
+    ctx.rpc.register_object("mods", ctx.mods)
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)

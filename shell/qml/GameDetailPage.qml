@@ -186,6 +186,10 @@ FocusScope {
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
                                                    () => Backend.call("library.uninstall", { gameId: g.id })) })
+        if (g.supportsMods && !running && !g.unsupported)
+            items.push({ text: qsTr("Mods"), action: () => shell.push(Qt.resolvedUrl("ModsPage.qml"), {
+                shell: shell, gameId: g.id, gameTitle: g.title
+            }) })
         if (page.trailer || page.shots.length || page.shortText.length < page.fullText.length)
             items.push({ text: "About this game",
                          subtitle: [page.shortText.length < page.fullText.length ? "The full description" : "",

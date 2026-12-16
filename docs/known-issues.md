@@ -482,10 +482,19 @@ also stop the installer service itself before asking for the reboot.
 ## Burnout 3: Takedown native port failure (B24)
 
 The user reported a failure with the native port on 2026-12-16. The build
-and failure stage are still unknown. Identify the exact port and revision,
-then capture the first error during setup, launch or play. The earlier
+and failure stage are still unknown. The earlier
 [Burnout 3 checks](round-2-ux-audit.md#applying-changes-during-play) ran
 the PS2 copy in PCSX2.
+
+1. Record the native port's library entry, upstream project and release or
+   revision. Record the game input's region and revision if the setup asks
+   for a disc.
+2. Record the retry time and what failed first during download, setup,
+   launch or play. Keep the visible error and the last progress message.
+3. On the console as `mudos`, run `journalctl --user -u mudosd --since '<retry time>'`
+   with the actual retry time. If the game started a scope, capture its
+   journal for the same time range using the corresponding
+   `mudos-game-<id>.scope` unit. Keep the first error and the lines around it.
 
 ## BC-250 guided tuning: state when paused (2026-12-15)
 

@@ -9,6 +9,7 @@ from gi.repository import Adw, Gtk
 from ..artwork import load_texture
 from ..daemon import DaemonClient
 from .cards import format_ago, format_bytes, format_duration, format_source
+from .mods_dialog import ModsDialog
 
 PERF_LEVELS = ["Use default", "Off", "FPS", "Compact", "Detailed", "Full"]
 PERF_VALUES = ["default", 0, 1, 2, 3, 4]
@@ -145,6 +146,11 @@ class GameDetailDialog(Adw.Dialog):
         refresh_meta.add_css_class("pill")
         refresh_meta.connect("clicked", lambda *_: self._refresh_meta())
         actions.append(refresh_meta)
+        if self.game.get("supportsMods") and not self.game.get("unsupported"):
+            mods_btn = Gtk.Button(label="Mods")
+            mods_btn.add_css_class("pill")
+            mods_btn.connect("clicked", lambda *_: ModsDialog(self.daemon, self.game, self.on_toast).present(self))
+            actions.append(mods_btn)
         inner.append(actions)
 
         # Description

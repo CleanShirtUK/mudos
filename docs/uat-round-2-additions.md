@@ -39,6 +39,20 @@ new platform formats and recovery test order.
   Friends and Achievements. Check the facts on a long game page wrap
   without leaving a centred dot at the end of a line.
 
+### Mods (F9)
+
+- [ ] For an installed Epic or GOG game, import a game-relative ZIP from
+  `Inbox/Mods` on console and from the file picker in Mudos Desktop. Enable
+  it, launch, then disable it and relaunch. Check the original files and
+  any progress made during play are available after disabling the mod.
+- [ ] Import two ZIPs that replace the same file. Enable both and change
+  their order. Check that the mod lower in the list takes priority on the
+  next launch and that the order survives a daemon restart.
+- [ ] In the Windows build of Inscryption on console, browse Thunderstore
+  and install a mod with a dependency. Keep the catalogue open until the
+  install completes. Check that the search results show Installed, that the
+  dependency appears in the profile, and that the mod loads on launch.
+
 ## Controllers and emulators
 
 - [ ] In Portal, Half-Life 2 and Amnesia: The Dark Descent, check Guide ›
@@ -69,6 +83,8 @@ new platform formats and recovery test order.
   a GameCube game, a Wii game and Crash Bandicoot 2. In Crazy Taxi also
   change Widescreen. Check that starting a game through a native port
   shows the controls for that launch.
+- [ ] Retry the [Burnout 3 native port (B24)](known-issues.md#burnout-3-takedown-native-port-failure-b24).
+  Record the build, failure stage and first error.
 - [ ] In Yars' Revenge, switch between Off, Composite and S-Video,
   resuming after each choice. Check the picture and that each saved
   choice survives a relaunch.

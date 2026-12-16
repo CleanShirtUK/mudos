@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
+from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .rpc import RpcError
 
@@ -115,6 +116,7 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         # Why it can never run here (anti-cheat), or "".
         "unsupported": game["extra"].get("unsupported", ""),
         "managedInstall": bool(game["extra"].get("managedInstall")),
+        "supportsMods": mods_supported(game),
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
@@ -669,6 +671,8 @@ class Library:
                 self.ctx.runners.apply_to_spec(target, spec, extra_env=tuning_env)
                 if hasattr(self.ctx, "tuning"):
                     self.ctx.tuning.wrap_spec(target, spec)
+            if not port and hasattr(self.ctx, "mods"):
+                self.ctx.mods.prepare(game, spec)
             self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
             result = await self.ctx.launcher.launch(game, spec)
             if port and self.ctx.launcher.current:

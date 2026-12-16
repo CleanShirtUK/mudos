@@ -1,0 +1,344 @@
+"""Per-game mod profiles and launch-time overlays for managed PC games."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+import stat
+import tempfile
+import uuid
+import zipfile
+from pathlib import Path, PurePosixPath
+from threading import Event
+
+from . import thunderstore
+from .jobs import Job
+from .rpc import RpcError
+
+SUPPORTED_PROVIDERS = {"epic", "gog"}
+MAX_FILES = 20_000
+MAX_BYTES = 2 << 30
+
+
+def supported(game: dict) -> bool:
+    return (game.get("provider") in SUPPORTED_PROVIDERS
+            and game.get("platform") in {"linux", "windows"}
+            and bool(game.get("installed") and game.get("install_path")))
+
+
+class Mods:
+    def __init__(self, ctx) -> None:
+        self.ctx = ctx
+        self._importing: set[str] = set()
+        self.store = thunderstore.Thunderstore()
+
+    def _game(self, game_id: str) -> dict:
+        game = self.ctx.library.game(game_id)
+        if not supported(game):
+            raise RpcError("Mods are unavailable for this game's current installation.", code=412)
+        return game
+
+    def _check_idle(self, game_id: str) -> None:
+        if game_id in self._importing:
+            raise RpcError("Wait for the current mod import to finish.", code=409)
+        if (self.ctx.launcher.current or {}).get("gameId") == game_id:
+            raise RpcError("Quit the game before changing its mods.", code=409)
+
+    def _dir(self, game_id: str) -> Path:
+        slug = hashlib.sha256(game_id.encode()).hexdigest()[:32]
+        return self.ctx.paths.games / "mods" / slug
+
+    @property
+    def inbox(self) -> Path:
+        return self.ctx.paths.inbox / "Mods"
+
+    def _profile(self, game_id: str) -> list[dict]:
+        path = self._dir(game_id) / "profile.json"
+        try:
+            return json.loads(path.read_text())
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as err:
+            raise RpcError("Could not read this game's mod profile.") from err
+
+    def _save(self, game_id: str, mods: list[dict]) -> None:
+        folder = self._dir(game_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as output:
+            path = Path(output.name)
+            try:
+                json.dump(mods, output)
+                output.flush()
+                os.fsync(output.fileno())
+                path.replace(folder / "profile.json")
+            finally:
+                path.unlink(missing_ok=True)
+
+    def rpc_status(self, game_id: str) -> dict:
+        game = self._game(game_id)
+        self.inbox.mkdir(parents=True, exist_ok=True)
+        return {
+            "mods": self._profile(game_id),
+            "archives": sorted(p.name for p in self.inbox.iterdir()
+                               if p.suffix.lower() == ".zip" and p.is_file() and not p.is_symlink()),
+            "inbox": str(self.inbox),
+            "canApply": bool(shutil.which("bwrap")),
+            "hasCatalogue": bool(thunderstore.community_for(game) and game["platform"] == "windows"),
+        }
+
+    async def rpc_import(self, game_id: str, archive: str = "", local_path: str = "") -> dict:
+        self._game(game_id)
+        self._check_idle(game_id)
+        if local_path and self.ctx.mode == "desktop" and Path(local_path).is_absolute():
+            source = Path(local_path)
+        elif archive and archive == Path(archive).name:
+            source = self.inbox / archive
+        else:
+            raise RpcError("Choose a ZIP from Inbox/Mods.", code=412)
+        if source.suffix.lower() != ".zip":
+            raise RpcError("Choose a ZIP file.", code=412)
+        if not source.is_file() or source.is_symlink():
+            raise RpcError("The ZIP is unavailable.", code=404)
+        mod_id = uuid.uuid4().hex
+        folder = self._dir(game_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        self._importing.add(game_id)
+        try:
+            with tempfile.TemporaryDirectory(prefix="import-", dir=folder) as pending:
+                staged = Path(pending) / "files"
+                staged.mkdir()
+                try:
+                    await _stage_in_thread(extract_mod, source, staged)
+                except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
+                    raise RpcError(f"Could not import this mod: {err}", code=412) from err
+                profile = self._profile(game_id)
+                profile.append({"id": mod_id, "name": source.stem, "enabled": False})
+                dest = folder / mod_id
+                staged.replace(dest)
+                try:
+                    self._save(game_id, profile)
+                except OSError:
+                    shutil.rmtree(dest)
+                    raise
+        finally:
+            self._importing.discard(game_id)
+        return self.rpc_status(game_id)
+
+    async def rpc_catalogue(self, game_id: str, query: str = "") -> list[dict]:
+        catalogue = await self._catalogue(game_id)
+        installed = {mod.get("source"): mod for mod in self._profile(game_id)}
+        results = []
+        query = query.strip().casefold()
+        for key, package in catalogue.items():
+            if package.get("is_deprecated"):
+                continue
+            version = package["versions"][0]
+            description = version.get("description", "") or ""
+            label = package["name"].replace("_", " ")
+            if query and query not in f"{label} {key} {description}".casefold():
+                continue
+            current = installed.get(key, {}).get("version", "")
+            results.append({
+                "id": key, "name": label, "author": package["owner"],
+                "description": description, "version": version["version_number"],
+                "installed": current, "downloads": version.get("downloads", 0),
+            })
+        results.sort(key=lambda item: (-item["downloads"], item["name"].casefold()))
+        return results[:30]
+
+    async def _catalogue(self, game_id: str) -> dict:
+        game = self._game(game_id)
+        community = thunderstore.community_for(game)
+        if not community or game["platform"] != "windows":
+            raise RpcError("There is no in-app mod catalogue for this game yet.", code=412)
+        try:
+            return await asyncio.to_thread(self.store.catalogue, community)
+        except (OSError, ValueError, TypeError, KeyError) as err:
+            raise RpcError("Could not load the Thunderstore catalogue. Try again.") from err
+
+    async def rpc_install_package(self, game_id: str, package: str) -> dict:
+        game = self._game(game_id)
+        self._check_idle(game_id)
+        if not thunderstore.PACKAGE.fullmatch(package):
+            raise RpcError("Choose a mod from the catalogue.", code=412)
+
+        async def install(job: Job) -> None:
+            await self._install_package(game_id, package, job)
+
+        name = package.partition("-")[2].replace("_", " ")
+        job = self.ctx.jobs.submit(f"mods:{game_id}", f"{name} · {game['title']}", "mod", install)
+        job.update(resumable=False, force=True)
+        return job.public()
+
+    async def _install_package(self, game_id: str, package: str, job: Job) -> None:
+        self._game(game_id)
+        self._check_idle(game_id)
+        self._importing.add(game_id)
+        try:
+            catalogue = await self._catalogue(game_id)
+            profile = self._profile(game_id)
+            existing = {mod["source"]: mod for mod in profile if "source" in mod}
+            plan = thunderstore.resolve(catalogue, package, existing)
+            if len(plan) > 24:
+                raise ValueError("This mod requires too many separate downloads.")
+            folder = self._dir(game_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            replacements = []
+            added = []
+            with tempfile.TemporaryDirectory(prefix="download-", dir=folder) as pending:
+                for index, (key, version) in enumerate(plan):
+                    current = existing.get(key)
+                    number = version["version_number"]
+                    if current and current["version"] == number and (folder / current["id"]).is_dir():
+                        current["enabled"] = True
+                        continue
+                    mod_id = uuid.uuid4().hex
+                    entry = {"id": mod_id, "name": catalogue[key]["name"].replace("_", " "),
+                             "source": key, "version": number, "enabled": True,
+                             "dependencies": [d.rpartition("-")[0] for d in version.get("dependencies", [])]}
+                    job.update(stage=f"Downloading {entry['name']}", progress=index / len(plan))
+                    await _stage_in_thread(
+                        thunderstore.stage_package, key, version, Path(pending) / mod_id, extract_mod,
+                    )
+                    if current:
+                        profile[profile.index(current)] = entry
+                        replacements.append(current["id"])
+                    else:
+                        profile.append(entry)
+                    added.append(mod_id)
+                published = []
+                try:
+                    for mod_id in added:
+                        (Path(pending) / mod_id).replace(folder / mod_id)
+                        published.append(mod_id)
+                    self._save(game_id, profile)
+                except OSError:
+                    for mod_id in published:
+                        shutil.rmtree(folder / mod_id, ignore_errors=True)
+                    raise
+            for mod_id in replacements:
+                shutil.rmtree(folder / mod_id, ignore_errors=True)
+        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
+            raise RpcError(f"Could not install this mod: {err}", code=412) from err
+        finally:
+            self._importing.discard(game_id)
+
+    def rpc_edit(self, game_id: str, mod_id: str, action: str) -> dict:
+        self._game(game_id)
+        self._check_idle(game_id)
+        profile = self._profile(game_id)
+        pos = next((idx for idx, mod in enumerate(profile) if mod["id"] == mod_id), None)
+        if pos is None:
+            raise RpcError("That mod is no longer installed.", code=404)
+        mod = profile[pos]
+        if (action == "remove" or (action == "toggle" and mod["enabled"])) and mod.get("source"):
+            needed = next((p for p in profile if p["enabled"] and mod["source"] in p.get("dependencies", [])), None)
+            if needed:
+                raise RpcError(f"Disable {needed['name']} before changing this mod.", code=409)
+        if action == "toggle":
+            if not mod["enabled"]:
+                missing = set(mod.get("dependencies", [])) - {p.get("source") for p in profile if p["enabled"]}
+                if missing:
+                    raise RpcError("Enable the required mods first, or install them again from the catalogue.", code=412)
+            mod["enabled"] = not mod["enabled"]
+        elif action == "remove":
+            profile.pop(pos)
+        elif action in ("earlier", "later"):
+            other = pos - 1 if action == "earlier" else pos + 1
+            if 0 <= other < len(profile):
+                profile[pos], profile[other] = profile[other], profile[pos]
+        else:
+            raise RpcError("Unknown mod action.", code=400)
+        self._save(game_id, profile)
+        if action == "remove":
+            shutil.rmtree(self._dir(game_id) / mod["id"], ignore_errors=True)
+        return self.rpc_status(game_id)
+
+    def prepare(self, game: dict, spec) -> None:
+        if not supported(game):
+            return
+        game_id = game["id"]
+        if game_id in self._importing:
+            raise RpcError("Wait for the mod installation to finish before playing.", code=409)
+        folder = self._dir(game_id)
+        active = [folder / mod["id"] for mod in self._profile(game_id) if mod["enabled"]]
+        runtime = folder / "runtime"
+        if not active and not runtime.is_dir():
+            return
+        bwrap = shutil.which("bwrap")
+        install = Path(game["install_path"])
+        if not bwrap or not install.is_dir() or any(not path.is_dir() for path in active):
+            raise RpcError("Could not apply this game's mod profile. Check the game files and bubblewrap.", code=412)
+        # The writable layer retains any files the game creates in its own
+        # installation directory. The game's original files remain the base.
+        runtime.mkdir(exist_ok=True)
+        work = folder / "work"
+        work.mkdir(exist_ok=True)
+        argv = [bwrap, "--bind", "/", "/", "--overlay-src", str(install.resolve())]
+        for package in active:
+            argv.extend(["--overlay-src", str(package)])
+        argv.extend(["--overlay", str(runtime), str(work), str(install.resolve()), "--"])
+        spec.argv = argv + spec.argv
+        if game["platform"] == "windows":
+            loaddll = [dll for dll in ("winhttp", "dinput8") if any((p / (dll + ".dll")).is_file() for p in active)]
+            if loaddll:
+                overrides = spec.env.get("WINEDLLOVERRIDES", "")
+                overrides = ";".join(part for part in overrides.split(";") if part)
+                spec.env["WINEDLLOVERRIDES"] = ";".join(filter(None, [overrides, f"{','.join(loaddll)}=native,builtin"]))
+
+
+async def _stage_in_thread(stage, *args) -> None:
+    """Let staging stop before its caller removes the temporary directory."""
+    stop = Event()
+
+    def check_stop() -> None:
+        if stop.is_set():
+            raise asyncio.CancelledError
+
+    task = asyncio.create_task(asyncio.to_thread(stage, *args, check_stop))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+def extract_mod(archive: Path, dest: Path, check=lambda: None) -> None:
+    """Extract a mod's game-relative files without following archive links."""
+    if archive.stat().st_size > MAX_BYTES:
+        raise ValueError("archive is larger than 2 GiB")
+    with zipfile.ZipFile(archive) as source:
+        items = source.infolist()
+        size = sum(item.file_size for item in items)
+        if not items or len(items) > MAX_FILES or size > MAX_BYTES:
+            raise ValueError("archive is empty or exceeds the extraction limits")
+        seen = set()
+        for item in items:
+            check()
+            raw = item.orig_filename
+            path = PurePosixPath(raw)
+            if (path.is_absolute() or not path.parts or ".." in path.parts
+                    or any(char in raw for char in ("\\", ":", "\x00"))):
+                raise ValueError("archive contains a path outside the game")
+            kind = stat.S_IFMT(item.external_attr >> 16)
+            if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or item.flag_bits & 1:
+                raise ValueError("archive contains an unsupported link, device or encrypted file")
+            key = path.as_posix().casefold()
+            if key in seen:
+                raise ValueError("archive contains duplicate paths")
+            seen.add(key)
+            target = dest.joinpath(*path.parts)
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with source.open(item) as infile, target.open("xb") as outfile:
+                    while chunk := infile.read(1 << 20):
+                        check()
+                        outfile.write(chunk)
+                if item.external_attr >> 16 & stat.S_IXUSR:
+                    target.chmod(0o755)
