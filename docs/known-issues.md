@@ -4,6 +4,16 @@ Found in UAT, newest first: the details. Each heading (or bullet) says when
 it was fixed; an entry with no fix noted is still open. The prioritised list
 to work from, with what is still to do, is [backlog.md](backlog.md).
 
+## Factory restore needs a full image pass (2026-12-16)
+
+In a disposable UEFI VM, the offline installer erased the fixture's player
+data, restored its clean installation, rejected a different disk and kept
+three verified installers after an update. The fixture used the live
+installer environment with a minimal target. Its keyring and Limine
+maintenance commands were stubs. The first fresh round 2 image must show
+that Factory restore starts via firmware, that cancelling leaves the old
+installation intact, and that a full offline reinstall boots to setup.
+
 ## GTA VI on the BC-250: works end to end, held back by heat (2026-12-15, BC-250)
 
 The user's own dump (PPSA38500 v01.002.001), converted with Packwright, is in
@@ -470,7 +480,10 @@ also stop the installer service itself before asking for the reboot.
 
 ## BC-250 guided tuning: state when paused (2026-12-15)
 
-Paused at the user's request (the fans at full are loud during calls).
+Initially paused at the user's request because the fans ran at full speed
+during calls. The user cleared that concern before round 2. The remaining
+guide run can change graphics-core masks and overclock settings and needs
+the owner to run it.
 
 **The console now:** 8 processor cores (mudos-coreunlock.efi, mode on,
 confirmed), 40 graphics cores, processor 3,500 MHz with a -22 undervolt and

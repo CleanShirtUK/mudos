@@ -5,9 +5,9 @@ cause, a suggested fix) are in [known-issues.md](known-issues.md), under the
 heading given in brackets. Add new findings there, and a line here. How to
 work on the code and the test console: [dev-notes.md](dev-notes.md).
 
-Last reviewed: 2026-12-15 (handover between agent sessions).
+Last reviewed: 2026-12-16.
 
-## Where things stand (2026-12-15)
+## Where things stand (2026-12-16)
 
 UAT round 1 ran on the BC-250 on 2026-12-14 and 15. Its findings are fixed on
 `dev` or listed below. **Round 2** is a full end-to-end pass from fresh images
@@ -15,15 +15,16 @@ UAT round 1 ran on the BC-250 on 2026-12-14 and 15. Its findings are fixed on
 **round 3** is expected before a release candidate. Every item below that is
 not tagged post-v1 is meant to be done before round 2, or checked in it.
 
-**Development handed to round 2 (2026-12-15):** F4/F16, F20, F22, F13,
-F18, F12 and O7 have changes on `dev`. See the fixed table for what ran
+**Development handed to round 2:** F4/F16, F20, F22, F13/F13b, F18, F12,
+F23 and O7 have changes on `dev`. See the fixed table for what ran
 on the BC-250 and the [round 2 checklist additions](uat-round-2-additions.md)
-for the new checks. Scope still to decide is below. Build pc, handheld and
-bc250 images from `dev` once the user says go.
+for the new checks. Build pc, handheld and bc250 images from `dev` once the
+user says go.
 
 **Round 2 decisions (2026-12-15):** F23 keeps an offline installer on a
 separate partition and retains three complete versions as they become
-available. Test the reinstall on a disposable disk first. F13b is in v1
+available. A disposable UEFI VM passed the partition, update and offline
+restore checks with a minimal target. F13b is in v1
 with a controller diagram in the Guide. F18 covers the installed
 emulators and first attempts at the missing platforms. Google Drive and
 Dropbox are the v1 Home Saves services alongside SSH. A dedicated Mudos
@@ -31,8 +32,9 @@ key will sign the BC-250 package repo. See the
 [follow-up checklist](uat-round-2-new-scope.md) for dumps and inputs.
 
 **Inputs still needed:** Google Drive and Dropbox app registrations and
-test accounts, the release signing public key, game dumps for new
-platforms, and approval to build the round 2 images.
+test accounts, the release signing public key and confirmed fingerprint,
+the signed package bundle, game dumps for new platforms, and approval to
+build the round 2 images.
 
 **Built, waiting for a person to check (round 2):** B6, B7 (need an ISO),
 B9 (a save made just before Quit reaches the Game Pass cloud), B12 (Home
@@ -46,8 +48,9 @@ end of the round), B23, F15, F17's runtime and Proton jobs, and the other
 **Paused or blocked:** O1 (the gamescope crash when a screencast client
 connects during a game: reproducing it means doing exactly that, which can
 end the session, so the owner does it in round 2, section 6, and the fix
-follows what they see), B3 (guided tuning re-run on 8 cores: paused by the
-user earlier for fan noise; cleared to re-run 2026-12-15), O5 (upstream core).
+follows what they see), B3 (fan noise cleared. The remaining guided run on
+8 cores can exercise graphics-core and clock changes and needs the owner),
+O5 (upstream core).
 
 **After v1 (not to be worked on now):** F8, F9, F10, L1, L2, the case
 redesign with better cooling.
@@ -72,9 +75,9 @@ redesign with better cooling.
 | F13b | Original presets for Portal, Half-Life 2 and Amnesia. Guide › Controls shows the selected mode on a pad diagram and edits or saves a game's mapping. First hardware pass still due. | Controllers | User request, UAT 2026-12-14 |
 | F20 | Toasts take an optional achievement badge, game art or friend's avatar. Both themes need a round 2 check with real notifications. | Shell / Themes | User request, UAT 2026-12-15 |
 | F22 | About this game plays muted Steam trailers when available. Long labels fit before eliding, with wrapping where the surface has room. Facts keep the middle dot with the next word. Check the game page and longest labels on the TV. | Shell, metadata | User, UAT 2026-12-15 |
-| F23 | Existing images have a data reset. An offline installer on a separate recovery partition is now the target. The new recovery writer and reinstall need a disposable VM pass before going into the images. | System / Recovery | User request, UAT 2026-12-15 |
+| F23 | Fresh images keep an offline installer on a separate recovery partition, with three complete versions once available. A disposable UEFI VM passed offline reinstall and retention checks. A full install and reinstall from the new images still need a pass. | System / Recovery | [On-disk installer](on-disk-recovery.md) |
 | F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
-| F18 | Game settings for PS3, Switch, PS2 and all configured RetroArch systems, plus a Stella TV filter. Added Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes for testing. PS5 and further options remain open. | Emulation / Guide | User request, UAT 2026-12-14 |
+| F18 | Game settings for installed RetroArch cores, Stella, PCSX2, RPCS3, Eden and Kyty PS5, plus options on the new emulators. Added first-pass Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes. Game compatibility and controller checks remain. | Emulation / Guide | [Round 2 game dumps](uat-round-2-new-scope.md#game-dumps-to-prepare) |
 
 ## Polish and performance
 
@@ -119,6 +122,10 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | F22 (2026-12-15) Short muted Steam clips in About. Portal metadata and clip retrieval worked through the console daemon. A Portal 2 clip played and looped in Qt on the BC-250 test display. Get To Work played full-screen from About on the installed shell. Long labels still to check on the TV. | 085659c, 3fb75b8 |
 | F13 (2026-12-15) SDL labels for Nintendo games, including GameCube, Wii and Eden. The BC-250 read Xbox labels. Nintendo and mixed pads tested with simulated SDL bindings, real pads still to check. | 3ce7fe3 |
 | F18 (2026-12-15) Game settings and Home Saves profiles. Crazy Taxi changed to 1280×960 and reset to 640×480 with the Blades guide and two launches. Two local rclone clients tested profile transfer, reset and conflict. | e56caa6, 2f2533d |
+| F13b (2026-12-16) The shell with the controller diagram built and booted on the BC-250. The daemon resolved Portal to its Source keyboard preset. Pad input and the diagram still need the in-game pass. | 7a251e9 |
+| F18 (2026-12-16) Game settings for the new emulators and Kyty. The BC-250 daemon returned the PS5 output choice for an existing RomM title. The new platforms need owned games for the first launch pass. | 7a251e9, 9f0e7e6 |
+| F23 (2026-12-16) UEFI VM captured a clean installer, rejected a corrupt update and another disk, kept three verified versions after a fourth import, and restored fixture data offline. Full image reinstall and the console's firmware boot path still need checking. | c0977a4 |
+| BC-250 package trust (2026-12-16) A disposable key and real pacman-key verified activation and mismatched-fingerprint rejection. Production activation awaits the release assets and public key. | c0977a4 |
 | F12 (2026-12-15) Optional cloud sign-in and isolated backups. Simulated approvals tested. The BC-250 kept its active SSH destination with no cloud apps configured. | 5f225e0 |
 | O7 (2026-12-15) Deck foreground, frame and journal guards. Verified locally with simulated failures. No Deck run yet. | 5d3fbef |
 | B9 (changed, to check): Quit asks a Game Pass game to close (taskkill, 2 s), then ends its processes but leaves xodus-cli up to 90 s ("Saving to the cloud"). See B9 above for what is known about where the upload happens | 7ed5e18 |

@@ -1,7 +1,8 @@
 # Additions to the round 2 checklist (2026-12-15)
 
 Use these with *Mudos end-to-end UAT, round 2*. They cover changes made
-after round 1.
+after round 1. The [follow-up list](uat-round-2-new-scope.md) includes the
+new platform formats and recovery test order.
 
 ## Home, Guide and System
 
@@ -31,6 +32,10 @@ after round 1.
 
 ## Controllers and emulators
 
+- [ ] In Portal, Half-Life 2 and Amnesia: The Dark Descent, check Guide ›
+  Controls shows the game's preset and the selected mode's pad diagram.
+  Edit a binding, relaunch, and check it stayed with the game. Repeat with
+  native Gamepad selected and look at the diagram in both themes.
 - [ ] With Xbox and Nintendo-labelled pads, compare both controller button
   settings in Super Mario World, a GameCube game, a Wii game and an
   installed Switch game. Restart each game after switching modes. Check
@@ -43,12 +48,14 @@ after round 1.
 - [ ] Try Game settings in PCSX2, RPCS3, Eden, PPSSPP and Dolphin. Check
   the emulator applies each offered choice after restart. Flycast's
   resolution change and reset were driven on the BC-250 with a virtual pad.
+- [ ] Try Kyty's output resolution and start one owned dump for each new
+  emulator in the follow-up list. Check install, input, save, Guide and Quit.
 
 ## Home Saves
 
-- [ ] Verify SSH Home Saves still works, including a seeded install. With a
-  test account, try a cloud service selected for v1. Check QR approval or
-  WebDAV app-password entry, denied consent, expiry, B to cancel and retry.
+- [ ] Verify SSH Home Saves still works, including a seeded install. With
+  disposable Google Drive and Dropbox accounts, check QR approval, denied
+  consent, expiry, B to cancel and retry.
 - [ ] Sync an Epic or GOG game that has no store cloud. Check restoration on
   a second console, conflict handling, local backups and token refresh.
   Check a failed connection leaves the current destination in place.
@@ -64,3 +71,18 @@ after round 1.
   failure cases in the harness tests and confirm the Deck has access to its
   system journal and DRM scanout. Leave PipeWire screencast capture disabled
   during these runs.
+
+## Recovery and BC-250
+
+- [ ] On a disposable UEFI VM with a fresh image, open Factory restore.
+  Confirm the firmware starts the on-disk installer. Cancel, restart and
+  check that test player data stays. Repeat disconnected and complete the
+  reinstall. Check that setup starts and the recovery partition remains.
+- [ ] Import complete versions, start an older one and confirm it reaches
+  the installer. Try a corrupt bundle and check that the three previously
+  verified versions remain available.
+- [ ] Once the release key and signed packages are in place, verify a fresh
+  BC-250 image and an upgrade, including required signature checks.
+- [ ] Re-run BC-250 guided tuning on eight CPU cores with the
+  sustained-heat check. On the fresh image, watch for Home appearing before
+  the resumed progress screen. Check the idle GPU clock against the overlay.
