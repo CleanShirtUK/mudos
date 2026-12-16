@@ -7,6 +7,7 @@ import Mudos
 FocusScope {
     id: root
     property var shell
+    property bool showLaunchers: false
     property Item dialogParent: parent   // full-screen item the confirm dialog covers
     property alias currentIndex: menu.currentIndex
     // The selected row's state, for a DetailPanel beside the list.
@@ -65,6 +66,25 @@ FocusScope {
                             if (err) root.shell.toast(err, "bad")
                         }), false),
                 })
+            }
+            if (root.showLaunchers) {
+                for (const p of Backend.providers.filter(x => x.managedLauncher)) {
+                    const installed = p.managedLauncher.installed
+                    const action = installed ? qsTr("Open") : qsTr("Install")
+                    rows.push({
+                        text: p.name,
+                        subtitle: !p.available ? p.reason
+                                  : installed ? qsTr("%n installed game(s)", "", p.games || 0) : qsTr("Setup required"),
+                        detail: p.available ? action : "",
+                        enabled: p.available,
+                        panel: { title: p.name,
+                                 about: qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
+                                 note: qsTr("The left stick moves the pointer and A clicks.") },
+                        action: () => Backend.call("library.openLauncher", { provider: p.id }, (r, err) => {
+                            if (err) root.shell.toast(err, "bad")
+                        }),
+                    })
+                }
             }
             // Achievements for emulated games: an account, not a store.
             const ra = root.retro

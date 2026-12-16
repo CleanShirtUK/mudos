@@ -827,8 +827,8 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
         extra["unsupported"] = "Legacy pre-GDK UWP title — upstream Xodus currently supports modern GDK / MSIXVC packages only."
     elif external_launcher:
         extra["unsupported"] = (
-            "Requires a third-party PC launcher (Battle.net, EA App, or Ubisoft Connect) — "
-            "no native MSIXVC package is available for Xodus."
+            "Check the Game Pass listing for this game's PC launcher. "
+            "Open Battle.net, EA app or Ubisoft Connect from Accounts to check access and install it."
         )
 
     return {

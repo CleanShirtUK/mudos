@@ -114,6 +114,7 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "needs": game["extra"].get("missing", []),
         # Why it can never run here (anti-cheat), or "".
         "unsupported": game["extra"].get("unsupported", ""),
+        "managedInstall": bool(game["extra"].get("managedInstall")),
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
@@ -139,6 +140,7 @@ class Library:
         self.anticheat = anticheat.AntiCheat(ctx.paths.data / "anticheat.json")
         self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._gen: dict[str, int] = {}  # bumps on install/uninstall to discard stale snapshots
+        self._launcher_setup: asyncio.Task | None = None
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
         # First setup (LibrarySetupPage): until onboarding is over nothing costly
@@ -192,6 +194,8 @@ class Library:
                  "platforms": _platforms(games),
                  "client": await provider.client() if ok else None,
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
+        if provider.managed_launcher:
+            state["managedLauncher"] = {"installed": provider.client_installed()}
         return state
 
     async def push_provider(self, provider: Provider) -> None:
@@ -576,6 +580,39 @@ class Library:
                 break
         await self.push_provider(provider)
 
+    async def rpc_open_launcher(self, provider: str) -> dict:
+        client = self.provider(provider)
+        if not client.managed_launcher:
+            raise RpcError("This source has no managed launcher.", code=404)
+        launcher = self.ctx.launcher
+        if self._launching or launcher.current:
+            raise RpcError("Close the current game or launcher first.", code=409)
+        game = {"id": f"system:{client.id}-launcher", "title": client.name}
+        stage = f"Opening {client.name}…" if client.client_installed() else f"Downloading {client.name}…"
+        launcher.begin_starting(game, stage)
+
+        async def refresh_client() -> None:
+            await self.refresh_now(client.id)
+
+        try:
+            setup = self._launcher_setup = asyncio.create_task(client.open_client())
+            try:
+                spec = await setup
+            except asyncio.CancelledError:
+                launcher.abort_starting(game["id"])
+                return {"cancelled": True}
+            finally:
+                self._launcher_setup = None
+            spec.after_exit = refresh_client
+            launcher.set_stage(f"Opening {client.name}…", "Follow the instructions in the launcher window.")
+            return await launcher.launch(game, spec)
+        except ProviderError as err:
+            launcher.abort_starting(game["id"])
+            raise RpcError(str(err)) from err
+        except BaseException:
+            launcher.abort_starting(game["id"])
+            raise
+
     # ---- RPC: games --------------------------------------------------------
     async def rpc_launch(self, game_id: str) -> dict:
         # One at a time: a second request while the first is still getting
@@ -642,6 +679,9 @@ class Library:
             raise
 
     async def rpc_quit(self) -> None:
+        if self._launcher_setup and not self._launcher_setup.done():
+            self._launcher_setup.cancel()
+            return
         await self.ctx.launcher.quit()
 
     async def rpc_restart(self, game_id: str) -> dict:
@@ -777,6 +817,8 @@ class Library:
 
     def rpc_uninstall(self, game_id: str) -> dict:
         game = self.game(game_id)
+        if game["extra"].get("managedInstall"):
+            raise RpcError("Uninstall this game in its launcher from Accounts.", code=412)
         if not game["installed"] and VIA.get(game_id):
             # Only played through ports: uninstalling it is uninstalling them.
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]

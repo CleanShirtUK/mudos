@@ -181,7 +181,7 @@ FocusScope {
             items.push({ text: "Cloud saves", subtitle: page.savesLine(sv),
                          detail: sv.state === "conflict" ? "Choose" : "",
                          action: () => page.openSaves() })
-        if (g.installed && !running && !job && page.hasOwnInstall)
+        if (g.installed && !running && !job && page.hasOwnInstall && !g.managedInstall)
             items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
                          action: () => confirm.ask("Uninstall " + g.title + "?",
                                                    "Your saves stay on the console.", "Uninstall",
@@ -215,7 +215,7 @@ FocusScope {
                                           () => Backend.call("library.uninstall", { gameId: p.gameId }))
             }))) : []
             const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
-            const otherDrives = (g.installed && page.hasOwnInstall && !g.driveDisconnected)
+            const otherDrives = (g.installed && page.hasOwnInstall && !g.driveDisconnected && !g.managedInstall)
                 ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
             const moveRows = otherDrives.length ? [{
                 label: "Move to another drive",

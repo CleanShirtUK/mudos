@@ -626,6 +626,8 @@ class StorageManager:
 
     def rpc_move_game(self, game_id: str, target_storage_id: str) -> dict[str, Any]:
         game = self.ctx.library.game(game_id)
+        if (game.get("extra") or {}).get("managedInstall"):
+            raise RpcError("Manage this game's installation in its launcher from Accounts.", code=412)
         if not game.get("installed"):
             raise RpcError(f"{game['title']} is not installed.", code=412)
         current_sid = game.get("storage_id") or "internal"

@@ -461,7 +461,10 @@ class Launcher:
                 return
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
-            elif ended - current["started"] < FAILED_START_SECONDS and not current.get("userQuit"):
+            elif not current.get("userQuit") and (
+                ended - current["started"] < FAILED_START_SECONDS
+                or (code and game_id.startswith("system:") and game_id.endswith("-launcher"))
+            ):
                 # Gone straight away (an error, or a launcher that "finished"
                 # without starting anything): tell the player rather than
                 # silently dropping back home, and do not count it as play.

@@ -170,7 +170,7 @@ SubPage {
     function openGameActions(g) {
         const others = page.readyDrives.filter(d => d.id !== (g.storageId || "internal"))
         const rows = []
-        if (others.length > 0 && !g.driveDisconnected) {
+        if (others.length > 0 && !g.driveDisconnected && !g.managedInstall) {
             rows.push({
                 label: "Move to another drive",
                 value: others.length === 1 ? others[0].name : others.length + " drives",
@@ -187,7 +187,10 @@ SubPage {
                 }
             })
         }
-        rows.push({
+        if (g.managedInstall) {
+            rows.push({ label: qsTr("Manage in Accounts"),
+                        action: () => page.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: page.shell }) })
+        } else rows.push({
             label: "Uninstall " + g.title,
             action: () => confirm.ask(
                 "Uninstall " + g.title + "?",

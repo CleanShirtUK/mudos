@@ -29,6 +29,7 @@ from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
 from .providers.kyty_ps5 import KytyPs5Provider
+from .providers.managed_launchers import CLIENTS, ManagedLauncher
 from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
@@ -48,7 +49,8 @@ log = logging.getLogger("mudosd")
 def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
     steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
-    provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx), FlatpakProvider(ctx),
+    provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx),
+             *(ManagedLauncher(ctx, client) for client in CLIENTS), FlatpakProvider(ctx),
              PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
     if ctx.profile == "bc250":
         provs.append(KytyPs5Provider(ctx))

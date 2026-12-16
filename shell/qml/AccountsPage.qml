@@ -14,6 +14,7 @@ SubPage {
         width: page.listWidth
         height: parent.height
         shell: page.shell
+        showLaunchers: true
         dialogParent: page
         focus: true
     }

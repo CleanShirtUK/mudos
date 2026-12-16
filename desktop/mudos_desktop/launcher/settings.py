@@ -133,6 +133,14 @@ class SettingsView(Gtk.ScrolledWindow):
         self.accounts_grp.add(self.ra_row)
         self.page.add(self.accounts_grp)
 
+        self.launchers_grp = Adw.PreferencesGroup(
+            title="Game Launchers",
+            description="Manage games in their launcher. Installed games appear in the library after it closes.",
+            visible=False,
+        )
+        self._launcher_rows = {}
+        self.page.add(self.launchers_grp)
+
         # ---- 3. Frame Generation (LSFG-VK) --------------------------------
         fg_grp = Adw.PreferencesGroup(
             title="Frame Generation (LSFG-VK)",
@@ -347,6 +355,8 @@ class SettingsView(Gtk.ScrolledWindow):
             return
         for p in r:
             pid = p.get("id")
+            if isinstance(p.get("managedLauncher"), dict):
+                self.set_launcher_status(p)
             if pid in self._account_rows:
                 acc = p.get("account")
                 if not p.get("available"):
@@ -355,6 +365,40 @@ class SettingsView(Gtk.ScrolledWindow):
                     self._account_rows[pid].set_subtitle(f"Signed in as {acc.get('name', 'Connected')}")
                 else:
                     self._account_rows[pid].set_subtitle("Not signed in")
+
+    def set_launcher_status(self, provider: dict) -> None:
+        state = provider.get("managedLauncher")
+        if not isinstance(state, dict):
+            return
+        pid = provider["id"]
+        if pid not in self._launcher_rows:
+            row = Adw.ActionRow(title=provider["name"])
+            button = Gtk.Button(valign=Gtk.Align.CENTER)
+            button.connect("clicked", lambda *_: self._open_launcher(pid))
+            row.add_suffix(button)
+            self._launcher_rows[pid] = row, button
+            self.launchers_grp.add(row)
+            self.launchers_grp.set_visible(True)
+        row, button = self._launcher_rows[pid]
+        installed = state.get("installed")
+        available = provider.get("available")
+        count = int(provider.get("games") or 0)
+        subtitle = f"{count} installed {'game' if count == 1 else 'games'}" if installed else "Setup required"
+        row.set_subtitle(subtitle if available else str(provider.get("reason") or "Unavailable"))
+        button.set_label("Open" if installed else "Install")
+        button.set_sensitive(bool(available))
+
+    def _open_launcher(self, provider: str) -> None:
+        row, button = self._launcher_rows[provider]
+        button.set_sensitive(False)
+
+        def finished(_result, error) -> None:
+            if error:
+                self.on_toast(error)
+            self.daemon.call("library.providers", {}, self._on_providers)
+
+        self.on_toast(f"Preparing {row.get_title()}…")
+        self.daemon.call("library.openLauncher", {"provider": provider}, finished)
 
     def _on_ra_status(self, r, err) -> None:
         if err or not r:

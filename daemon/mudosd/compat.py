@@ -62,6 +62,9 @@ VERIFIED_RETRO_SYSTEMS = {
 }
 
 STORE_UMU_MAP = {
+    "battlenet": "battlenet",
+    "ea": "ea",
+    "ubisoft": "ubisoft",
     "epic": "egs",
     "gog": "gog",
     "xodus": "xbox",

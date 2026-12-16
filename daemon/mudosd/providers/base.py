@@ -117,6 +117,8 @@ class Provider:
     kind: str = "store"
     #: whether this provider uses accounts
     needs_account: bool = False
+    #: whether installs are managed in the publisher's own client
+    managed_launcher: bool = False
 
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
@@ -172,6 +174,12 @@ class Provider:
     async def client_close(self) -> None:
         """The client has signed in: close it the way it likes to be closed
         (before its scope is stopped)."""
+
+    def client_installed(self) -> bool:
+        return False
+
+    async def open_client(self) -> LaunchSpec:
+        raise ProviderError(f"{self.name} has no managed launcher")
 
     # ---- the console's display ----------------------------------------------
     async def session_changed(self) -> None:

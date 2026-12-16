@@ -115,15 +115,18 @@ class GameDetailDialog(Adw.Dialog):
             play_btn.add_css_class("suggested-action")
             play_btn.add_css_class("pill")
             play_btn.connect("clicked", lambda *_: self._launch())
+            play_btn.set_sensitive(not bool(self.game.get("unsupported")))
+            play_btn.set_tooltip_text(self.game.get("unsupported") or None)
             actions.append(play_btn)
 
-            uninst_btn = Gtk.Button(label="Uninstall")
-            uninst_btn.add_css_class("destructive-action")
-            uninst_btn.add_css_class("pill")
-            uninst_btn.connect("clicked", lambda *_: self._uninstall())
-            actions.append(uninst_btn)
+            if not self.game.get("managedInstall"):
+                uninst_btn = Gtk.Button(label="Uninstall")
+                uninst_btn.add_css_class("destructive-action")
+                uninst_btn.add_css_class("pill")
+                uninst_btn.connect("clicked", lambda *_: self._uninstall())
+                actions.append(uninst_btn)
 
-            if not self.game.get("driveDisconnected"):
+            if not self.game.get("driveDisconnected") and not self.game.get("managedInstall"):
                 move_btn = Gtk.Button(label="Move Drive…")
                 move_btn.add_css_class("pill")
                 move_btn.connect("clicked", lambda *_: self._move_drive())

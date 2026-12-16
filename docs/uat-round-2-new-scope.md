@@ -36,6 +36,29 @@
   the finished stick. Check that a cancelled write leaves the stick selected
   for retry and that a complete write still handles the seed and eject option.
 
+## Managed game launchers
+
+Open each launcher in System › Accounts or Mudos Desktop › Settings › Game
+Launchers. Finish setup and sign in in the publisher window. Use an owned
+or otherwise available title and keep the default install directory for this
+first check. Keep account details out of the test notes. Official downloads:
+[Battle.net](https://download.battle.net/en-us/desktop),
+[EA app](https://www.ea.com/ea-app), and
+[Ubisoft Connect](https://www.ubisoft.com/en-us/ubisoft-connect).
+
+- [ ] Battle.net. Finish setup, install a supported game such as Diablo IV or
+  Crash Bandicoot 4, then close the launcher. Check its library entry and
+  launch it with Play. Check Quit returns to the library.
+- [ ] EA app. Finish setup and find or install an eligible title. Check that
+  its library entry launches the same title after the app is closed, and
+  that the launcher updates without losing its managed prefix.
+- [ ] Ubisoft Connect. Finish setup and install an eligible title. Check that
+  a Windows registry entry becomes a library entry, Play opens the right game,
+  and removing it in Ubisoft Connect removes it from the library.
+- [ ] On console, the left stick moves the pointer and A clicks in setup.
+  Use the controller normally once a game launches. Verify one Xbox Game
+  Pass partner listing points to Accounts for setup.
+
 ## Game dumps to prepare
 
 | Platform | First test format and other inputs |

@@ -410,6 +410,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         elif method == "provider.changed" and isinstance(params, dict):
             pid = params.get("id")
             self.providers = [p for p in self.providers if p.get("id") != pid] + [params]
+            self.settings_view.set_launcher_status(params)
             self._update_sync_banner()
             if self.active_page == "available":
                 self._schedule_refresh()
