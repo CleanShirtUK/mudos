@@ -60,7 +60,7 @@ follows what they see), B3 (fan noise cleared. The remaining guided run on
 8 cores can exercise graphics-core and clock changes and needs the owner),
 O5 (upstream core).
 
-**Pre-v1 development still open:** the mod manager (F9) and managed external
+**Pre-v1 checks still open:** the mod manager (F9) and managed external
 launchers (F10). USB Creator cancellation (F8) and regional formats and
 translation support (L2) are ready for round 2. Translation text can be added
 after v1.
@@ -85,7 +85,7 @@ with better cooling.
 | F2 | BC-250 tests (overclock, core unlock, guided tuning) on a full-screen progress page: real progress bar, B cancels. **Built 2026-12-15** (Bc250TestScreen: stage, progress, temperatures, B stops; guided tuning's steps and results); not yet seen on screen | BC-250 | [Smaller findings…], [BC-250 guided tuning: wants a real progress bar…] |
 | F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
 | F8 | Cancel an ISO download, write or verification in Mudos Desktop. Checked with a stalled download, a file-backed writer fixture and the GTK UI. Try it on a disposable USB stick in round 2. | Desktop | [Round 2 USB check](uat-round-2-new-scope.md#usb-creator) |
-| F9 | Open the per-game Mod store first, with GameBanana, Thunderstore and console Steam Workshop. Apply compatible cartridge patches, Dolphin, PCSX2, PPSSPP and Mupen64Plus-Next texture packs, Eden and Azahar content packs, Cemu graphic packs, and ZIP overlays for managed PC installs and ports. Verify real launches and extend coverage for additional emulator formats and desktop Steam. | Library / mods | [Round 2 mod checks](uat-round-2-additions.md#mods-f9); features_backlog.md "F6" |
+| F9 | The per-game Mod store offers GameBanana, Thunderstore and console Steam Workshop. Mudos Desktop opens the game's Workshop in native Steam. Supported mods include cartridge patches, Dolphin, PCSX2, PPSSPP and Mupen64Plus-Next texture packs (including `.htc`, `.hts` and Rice PNG ZIPs), Eden and Azahar content packs, Cemu graphic packs, and ZIP overlays for managed PC installs and ports. Remaining game launches and signed-in Workshop checks are on the round 2 checklist. | Library / mods | [Round 2 mod checks](uat-round-2-additions.md#mods-f9); features_backlog.md "F6" |
 | F10 | Managed Battle.net, EA App and Ubisoft Connect in separate prefixes, with their games in the library. | Library / launchers | Promoted to pre-v1; features_backlog.md "F7" |
 | F12 | Google Drive and Dropbox selected for v1, alongside SSH. Live OAuth needs the two app registrations and test accounts. | Saves | User request, UAT 2026-12-14 |
 | F13 | Match the names or positions in System › Controllers. RetroArch's Nintendo systems and Eden read SDL button labels per pad. GameCube and Wii run the Dolphin core and PSP runs the PPSSPP core. PlayStation keeps its symbol layout. Mixed real pads and Switch still need a round 2 check. | Controllers | User request, UAT 2026-12-14 |
@@ -134,6 +134,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | Fix | Commit |
 |---|---|
 | System Updates (2026-12-16) reports failed package checks and installs fakeroot. The BC-250 checker found 66 pending packages after the dependency was restored. | c30fdca |
+| F9 (2026-12-16) Mudos Desktop opens the game’s Workshop in native Steam. The GTK action and Steam URI passed local checks. RetroArch opened Rice PNG and `.hts` packs in Save Test and restored its default options after disabling them. An IPS launch changed the homebrew ROM’s reported name and disabling the patch restored it. Round 2 covers the remaining game launches and Steam subscriptions. | c8f504e |
 | L2 (2026-12-16) Regional formats in Setup and System. Checked the selector and examples in Blades and Liquid on the BC-250 and deployed the shell there. A test catalogue verified switching the shell language independently and restoring both choices on restart. | 523a39c |
 | F18 (2026-12-16) RetroArch display scaling, supported core options and Stella TV filters apply on resume. Verified in the normal BC-250 launch flow, including GameCube and Wii at 2× using Vulkan. The console build keeps the shader compiler symbols private. Game profiles stay in the same format. | 186d02f |
 | F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |
