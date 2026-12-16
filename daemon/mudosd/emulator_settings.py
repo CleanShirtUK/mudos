@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import xml.etree.ElementTree as ET
+from fractions import Fraction
 from pathlib import Path
 
 from .providers.base import ProviderError
@@ -105,6 +106,19 @@ OPTIONS["atari2600"] = {
 
 DEFAULTS = {"ps2": {"blend": "Basic"}}
 
+# Fixed render targets are separate from examples for systems with variable
+# game video modes. The examples show the scale at the given native size.
+FIXED_RENDER_SIZES = {"gamecube": (640, 528), "wii": (640, 528), "3ds": (400, 240)}
+EXAMPLE_RENDER_SIZES = {
+    "psx": (320, 240),
+    "ps2": (640, 448),
+    "ps3": (1280, 720),
+    "xbox": (640, 480),
+    "switch": (1280, 720),
+    "switch2": (1280, 720),
+}
+FRACTIONAL_SCALES = {"½×": Fraction(1, 2), "¾×": Fraction(3, 4)}
+
 HELP = {
     "scale": "Higher resolutions sharpen 3D graphics and put more load on the graphics processor.",
     "aspect": "Changes the shape of the picture. Use the original shape to avoid stretching.",
@@ -123,6 +137,32 @@ HELP = {
     "geometry": "Steadies 3D edges. Turn it off if you see rendering errors.",
     "widescreen": "Extends the visible scene. Some games show glitches at the edges.",
 }
+
+
+def resolution_labels(system: str, key: str, choices: dict[str, str]) -> tuple[dict[str, str], str]:
+    if (system, key) in (("ps5", "output"), ("dreamcast", "scale"), ("psp", "scale")):
+        return {label: f"{label} ({pixels.replace('x', '×')})"
+                for label, pixels in choices.items() if pixels}, ""
+    if key != "scale":
+        return {}, ""
+    size = FIXED_RENDER_SIZES.get(system) or EXAMPLE_RENDER_SIZES.get(system)
+    if not size:
+        return {}, ""
+    width, height = size
+    example = system in EXAMPLE_RENDER_SIZES
+    marker = "≈" if example else ""
+    labels = {}
+    for label in choices:
+        if label in FRACTIONAL_SCALES:
+            scale = FRACTIONAL_SCALES[label]
+        else:
+            scale = Fraction(int(label[:-1]), 100 if label.endswith("%") else 1)
+        labels[label] = f"{label} ({marker}{int(width * scale)}×{int(height * scale)})"
+    if example:
+        return labels, f"Examples use {width}×{height} native. Actual dimensions vary by game and video mode."
+    if system == "3ds":
+        return labels, "Dimensions are for the top screen. Higher resolutions need more graphics power."
+    return labels, ""
 
 
 def system_for(game: dict) -> str:
@@ -177,9 +217,15 @@ def settings(paths, system: str, game_id: str, action="", scope="game", value=No
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(own))
         tmp.replace(path)
-    return [{"key": k, "title": row[0], "value": own.get(k, inherited[k]),
-             "choices": list(row[3]), "help": HELP.get(k, "")}
-            for k, row in OPTIONS[system].items()]
+    rows = []
+    for key, (title, _, _, choices) in OPTIONS[system].items():
+        labels, hint = resolution_labels(system, key, choices)
+        row = {"key": key, "title": title, "value": own.get(key, inherited[key]),
+               "choices": list(choices), "help": hint or HELP.get(key, "")}
+        if labels:
+            row["choiceLabels"] = labels
+        rows.append(row)
+    return rows
 
 
 def sections(paths, system: str, game_id: str) -> dict:

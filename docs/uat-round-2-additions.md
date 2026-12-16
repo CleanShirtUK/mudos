@@ -47,8 +47,10 @@ new platform formats and recovery test order.
   two players with one pad of each kind. Confirm Cross, Circle, Square and
   Triangle stay in their positions in PlayStation games.
 - [ ] In Liquid and Blades, open Burnout 3 and change aspect ratio and
-  internal resolution in Guide › Game settings. Resume and compare the
-  running picture. Open the Guide again, change both back, and verify
+  internal resolution in Guide › Game settings. Check that 2× shows
+  1280×896 as the example target. The native size can vary with the video
+  mode. Resume and compare the running picture. Open the Guide again,
+  change both back, and verify
   progress was retained and the saved and in-use values agree.
 - [ ] Change blending accuracy in Burnout 3 or resolution in a game
   that requires a restart. Resume and check the old value remains in

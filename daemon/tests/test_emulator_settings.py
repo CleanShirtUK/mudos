@@ -69,6 +69,22 @@ class Profiles(unittest.TestCase):
         self.assertEqual(row["use_disk_shader_cache"], "false")
         self.assertEqual(row["use_disk_shader_cache\\default"], "false")
 
+    def test_resolution_dimensions_are_display_only(self):
+        ps2 = settings(self.paths, "ps2", "a", "scale", value="2×")[0]
+        self.assertEqual(ps2["value"], "2×")
+        self.assertEqual(ps2["choiceLabels"]["2×"], "2× (≈1280×896)")
+        self.assertEqual(sections(self.paths, "ps2", "a")["EmuCore/GS"]["upscale_multiplier"], "2")
+        for system, value, expected in (
+            ("psp", "2×", "2× (960×544)"),
+            ("gamecube", "2×", "2× (1280×1056)"),
+            ("3ds", "2×", "2× (800×480)"),
+            ("ps3", "150%", "150% (≈1920×1080)"),
+            ("switch", "¾×", "¾× (≈960×540)"),
+            ("ps5", "1080p", "1080p (1920×1080)"),
+        ):
+            with self.subTest(system=system):
+                self.assertEqual(settings(self.paths, system, "a")[0]["choiceLabels"][value], expected)
+
     def running_game(self, system="ps2"):
         ctx = SimpleNamespace(paths=self.paths, rpc=Mock())
         ctx.launcher = Launcher(ctx)

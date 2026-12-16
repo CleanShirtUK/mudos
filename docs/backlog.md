@@ -122,7 +122,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
-| F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. The main test session remains on the previous build while a game is running. | 3bd4a8f |
+| F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |
 | F4/F16 (2026-12-15) Liquid glass and Blades metal for panels, dialogs and notices. Blades Guide hints and scrolling separated. The shell built and booted on the BC-250. Saw Quick Settings in both themes in screenshots. The other surfaces still need the TV check. | 4d0d11b, 3fb75b8 |
 | F20 (2026-12-15) Optional toast badges, game art and avatars. Deployed to the BC-250. Real notifications still to check. | 432324c |
 | F22 (2026-12-15) Short muted Steam clips in About. Portal metadata and clip retrieval worked through the console daemon. A Portal 2 clip played and looped in Qt on the BC-250 test display. Get To Work played full-screen from About on the installed shell. Long labels still to check on the TV. | 085659c, 3fb75b8 |

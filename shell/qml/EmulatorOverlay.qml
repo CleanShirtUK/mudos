@@ -19,6 +19,10 @@ FocusScope {
         return row.timing === "resume" ? "Applies when you resume." : "Applies after a restart."
     }
 
+    function choiceLabel(row, value) {
+        return row.choiceLabels && row.choiceLabels[value] ? row.choiceLabels[value] : value
+    }
+
     function change(action, nextScope, value) {
         if (saving) return
         const id = shell.runningId
@@ -107,13 +111,14 @@ FocusScope {
             snapMode: ListView.SnapToItem
             items: root.picker
                 ? (root.picker.choices || []).map(value => ({
-                    text: value, detail: root.picker.value === value ? "Selected" : "",
+                    text: root.choiceLabel(root.picker, value),
+                    detail: root.picker.value === value ? "Selected" : "",
                     enabled: !root.saving, action: () => root.change(root.picker.key, root.scope, value)
                   }))
                 : root.rows.map(row => ({
-                    text: row.title, detail: row.value, help: root.timing(row),
+                    text: row.title, detail: root.choiceLabel(row, row.value), help: root.timing(row),
                     subtitle: row.pending && !row.overridden && row.activeValue
-                              ? "In use · " + row.activeValue : "",
+                              ? "In use · " + root.choiceLabel(row, row.activeValue) : "",
                     enabled: !root.saving, action: () => root.choose(row)
                   })).concat([{
                       text: root.scope === "game" ? "Use system defaults" : "Restore Mudos defaults",
