@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +26,9 @@ OVERLAY_PROVIDERS = {"battlenet", "ea", "epic", "gog", "ports", "ubisoft"}
 MAX_FILES = 20_000
 MAX_BYTES = 2 << 30
 WORKSHOP_PACKAGE = re.compile(r"workshop:([1-9][0-9]{0,19})")
+CATALOGUE_NAMES = {"gamebanana": "GameBanana", "thunderstore": "Thunderstore", "workshop": "Steam Workshop"}
+CATALOGUE_PAGE_SIZE = 30
+log = logging.getLogger(__name__)
 
 
 def _workshop_app(game: dict) -> str:
@@ -168,22 +172,62 @@ class Mods:
             shutil.rmtree(folder / previous["id"], ignore_errors=True)
 
     async def rpc_catalogue(self, game_id: str, query: str = "") -> list[dict]:
+        """First page for existing clients that expect a list."""
+        pages = await self.rpc_catalogue_page(game_id, query)
+        items = [mod for page in pages for mod in page["items"]]
+        if not items and any(page["state"] == "unavailable" for page in pages):
+            raise RpcError("Could not load the mod catalogue. Try again.")
+        return items
+
+    async def rpc_catalogue_page(self, game_id: str, query: str = "", source: str = "",
+                                 cursor: str = "") -> list[dict]:
         game = self._game(game_id)
         query = query.strip()[:160]
-        if app_id := _workshop_app(game):
-            return await self._workshop_results(game_id, app_id, query)
-        requests = [asyncio.to_thread(self.gamebanana.search, game["title"], query)]
-        if game["platform"] == "windows" and thunderstore.community_for(game):
-            requests.insert(0, self._thunderstore_results(game_id, query))
-        parts = await asyncio.gather(*requests, return_exceptions=True)
-        results = [mod for part in parts if isinstance(part, list) for mod in part]
-        if not results and any(isinstance(part, Exception) for part in parts):
-            raise RpcError("Could not load the mod catalogue. Try again.")
+        app_id = _workshop_app(game)
+        sources = ["workshop"] if app_id else ["gamebanana"]
+        if not app_id and thunderstore.community_for(game):
+            sources.insert(0, "thunderstore")
+        if source:
+            if source not in sources:
+                raise RpcError("This catalogue is unavailable for the game.", code=412)
+            sources = [source]
+        if (not isinstance(cursor, str) or len(cursor) > 2048 or "\0" in cursor
+                or (cursor and (not source or (source != "workshop" and not re.fullmatch(r"[1-9][0-9]{0,6}", cursor))))):
+            raise RpcError("Invalid catalogue page.", code=412)
         installed = {mod.get("source"): mod for mod in self._profile(game_id)}
-        for mod in results:
-            if mod.get("chooseFile"):
-                mod["installed"] = installed.get(mod["id"], {}).get("fileId", "")
-        return results
+
+        async def fetch(provider: str) -> dict:
+            name = CATALOGUE_NAMES[provider]
+            result = {"id": provider, "name": name, "state": "ready", "items": [], "nextCursor": "", "message": ""}
+            try:
+                if provider == "workshop":
+                    items, next_cursor = await self._workshop_results(app_id, query, cursor)
+                elif provider == "thunderstore":
+                    items, next_cursor = await self._thunderstore_results(game_id, query, int(cursor or 1))
+                else:
+                    page = int(cursor or 1)
+                    listing = await asyncio.to_thread(
+                        self.gamebanana.search, game["title"], system_for(game) or game["platform"],
+                        query, page, _extensions(game),
+                    )
+                    if listing is None:
+                        return {**result, "state": "unmapped"}
+                    items, more = listing
+                    next_cursor = str(page + 1) if more else ""
+            except Exception as err:
+                log.warning("Could not load %s catalogue for %s: %s", name, game_id, err, exc_info=True)
+                message = str(err) if provider == "workshop" and isinstance(err, (RpcError, ProviderError)) else ""
+                return {**result, "state": "unavailable", "message": message}
+
+            for mod in items:
+                entry = installed.get(mod["id"], {})
+                if provider == "workshop":
+                    mod["installed"] = "Workshop" if entry else ""
+                else:
+                    mod["installed"] = entry.get("fileId" if provider == "gamebanana" else "version", "")
+            return {**result, "items": items, "nextCursor": next_cursor}
+
+        return await asyncio.gather(*(fetch(provider) for provider in sources))
 
     async def _workshop(self, *args: str, timeout: float = 30):
         workshop = getattr(self.ctx.library.provider("steam"), "workshop", None)
@@ -194,23 +238,22 @@ class Mods:
         except ProviderError as err:
             raise RpcError(f"Steam Workshop: {err}") from err
 
-    async def _workshop_results(self, game_id: str, app_id: str, query: str) -> list[dict]:
-        args = ["browse", app_id, "--count", "30"]
-        if query:
-            args.extend(["--search", query, "--sort", "text"])
-        response = await self._workshop(*args)
-        if not isinstance(response, dict) or not isinstance(response.get("items"), list):
-            raise RpcError("Steam Workshop returned an unexpected response.")
-        installed = {mod.get("source") for mod in self._profile(game_id)}
-        return [{"id": key, "name": item["title"], "description": "", "author": item.get("creator_name", ""),
-                 "source": "Steam Workshop", "version": "", "installed": "Workshop" if key in installed else ""}
-                for item in response["items"]
-                if str(item.get("app_id")) == app_id and item.get("kind") == "Item" and item.get("title")
-                and WORKSHOP_PACKAGE.fullmatch(key := f"workshop:{item.get('id')}")]
+    async def _workshop_results(self, app_id: str, query: str, cursor: str) -> tuple[list[dict], str]:
+        browse = getattr(self.ctx.library.provider("steam"), "workshop_browse", None)
+        if browse is None:
+            raise RpcError("Steam Workshop is unavailable on this installation.", code=412)
+        rows, next_cursor = await browse(app_id, query, cursor)
+        items = [
+            {"id": key, "name": item["title"], "description": "", "author": item.get("creator_name", ""),
+             "source": "Steam Workshop", "version": ""}
+            for item in rows
+            if str(item.get("app_id")) == app_id and item.get("kind") == "Item" and item.get("title")
+            and WORKSHOP_PACKAGE.fullmatch(key := f"workshop:{item.get('id')}")
+        ]
+        return items, next_cursor
 
-    async def _thunderstore_results(self, game_id: str, query: str) -> list[dict]:
+    async def _thunderstore_results(self, game_id: str, query: str, page: int) -> tuple[list[dict], str]:
         catalogue = await self._catalogue(game_id)
-        installed = {mod.get("source"): mod for mod in self._profile(game_id)}
         results = []
         query = query.strip().casefold()
         for key, package in catalogue.items():
@@ -221,14 +264,14 @@ class Mods:
             label = package["name"].replace("_", " ")
             if query and query not in f"{label} {key} {description}".casefold():
                 continue
-            current = installed.get(key, {}).get("version", "")
             results.append({
                 "id": key, "name": label, "author": package["owner"],
                 "description": description, "version": version["version_number"],
-                "installed": current, "downloads": version.get("downloads", 0), "source": "Thunderstore",
+                "downloads": version.get("downloads", 0), "source": "Thunderstore",
             })
-        results.sort(key=lambda item: (-item["downloads"], item["name"].casefold()))
-        return results[:30]
+        results.sort(key=lambda item: (-item["downloads"], item["name"].casefold(), item["id"]))
+        stop = page * CATALOGUE_PAGE_SIZE
+        return results[stop - CATALOGUE_PAGE_SIZE:stop], str(page + 1) if stop < len(results) else ""
 
     async def rpc_files(self, game_id: str, package: str) -> list[dict]:
         game = self._game(game_id)
@@ -236,15 +279,18 @@ class Mods:
         return [{k: file[k] for k in ("id", "name", "size", "version")} for file in files]
 
     async def _gamebanana_files(self, game: dict, package: str) -> tuple[str, list[dict]]:
+        if _workshop_app(game):
+            raise RpcError("Choose a download from this game's mod catalogue.", code=412)
         try:
-            return await asyncio.to_thread(self.gamebanana.files, game["title"], package, _extensions(game))
+            return await asyncio.to_thread(self.gamebanana.files, game["title"], system_for(game) or game["platform"],
+                                           package, _extensions(game))
         except (OSError, ValueError, TypeError, KeyError) as err:
             raise RpcError(f"Could not load files for this mod: {err}", code=412) from err
 
     async def _catalogue(self, game_id: str) -> dict:
         game = self._game(game_id)
         community = thunderstore.community_for(game)
-        if not community or game["platform"] != "windows":
+        if not community:
             raise RpcError("There is no in-app mod catalogue for this game yet.", code=412)
         try:
             return await asyncio.to_thread(self.store.catalogue, community)
@@ -262,9 +308,7 @@ class Mods:
             raise RpcError("Choose a download from this game's mod catalogue.", code=412)
         if from_gamebanana and not file_id:
             raise RpcError("Choose a file to install.", code=412)
-        if not from_workshop and not from_gamebanana and (
-            game["platform"] != "windows" or not thunderstore.community_for(game)
-        ):
+        if not from_workshop and not from_gamebanana and not thunderstore.community_for(game):
             raise RpcError("There is no Thunderstore catalogue for this game.", code=412)
 
         async def install(job: Job) -> None:

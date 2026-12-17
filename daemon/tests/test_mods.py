@@ -1,4 +1,6 @@
 import asyncio
+import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +11,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from mudosd import gamebanana
 from mudosd.jobs import Job
@@ -16,7 +19,29 @@ from mudosd.mods import Mods
 from mudosd.paths import Paths
 from mudosd.providers.base import LaunchSpec, ProviderError
 from mudosd.providers.emulation import EmulationProvider, System
-from mudosd.rpc import RpcError
+from mudosd.providers.steam import SteamProvider
+from mudosd.rpc import RpcError, RpcServer
+
+
+def banana_page(records, complete=True, *, count=None, size=15):
+    metadata = {"_nRecordCount": len(records) if count is None else count, "_nPerpage": size}
+    if complete is not None:
+        metadata["_bIsComplete"] = complete
+    return {"_aRecords": records, "_aMetadata": metadata}
+
+
+def banana_game(game_id, name):
+    return {"_sModelName": "Game", "_sName": name, "_idRow": game_id}
+
+
+def banana_mod(mod_id, game_id):
+    return {"_sModelName": "Mod", "_sName": f"Mod {mod_id}", "_idRow": mod_id,
+            "_bHasFiles": True, "_aGame": {"_idRow": game_id}}
+
+
+def banana_profile(mod_id, game_id, filename):
+    return {"_sName": f"Mod {mod_id}", "_aGame": {"_idRow": game_id},
+            "_aFiles": [{"_sFile": filename, "_idRow": 200, "_nFilesize": 8, "_sMd5Checksum": "a" * 32}]}
 
 
 class ModsTests(unittest.IsolatedAsyncioTestCase):
@@ -50,6 +75,26 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         self.game.update(id=f"{provider}:{system}-example", provider=provider, platform=system,
                          install_path=str(rom), extra={"system": system})
         return rom
+
+    async def _catalogue_page(self, **params):
+        server = RpcServer(self.root / "rpc.sock")
+        server.register_object("mods", self.mods)
+        await server.start()
+        try:
+            reader, writer = await asyncio.open_unix_connection(server.path)
+            try:
+                message = {"jsonrpc": "2.0", "id": 1, "method": "mods.cataloguePage",
+                           "params": {"gameId": self.game["id"], **params}}
+                writer.write(json.dumps(message).encode() + b"\n")
+                await writer.drain()
+                reply = json.loads(await asyncio.wait_for(reader.readline(), timeout=3))
+                self.assertNotIn("error", reply)
+                return reply["result"]
+            finally:
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await server.close()
 
     async def test_bad_paths_leave_profile_and_game_untouched(self):
         with self.assertRaisesRegex(RpcError, "outside the game"):
@@ -214,7 +259,9 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         package = "gamebanana:100"
         record = {"id": package, "name": "Translation", "chooseFile": True}
         file = {"id": "200", "name": "translation.ips", "size": 8, "version": "1.0"}
-        self.mods.gamebanana = SimpleNamespace(search=lambda *_: [record.copy()], files=lambda *_: ("Translation", [file]))
+        self.mods.gamebanana = SimpleNamespace(
+            search=lambda *_: ([record.copy()], False), files=lambda *_: ("Translation", [file]),
+        )
         self.assertEqual((await self.mods.rpc_catalogue(game_id))[0]["installed"], "")
         self.assertEqual((await self.mods.rpc_files(game_id, package))[0]["id"], "200")
 
@@ -252,16 +299,164 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         entry = self.mods.rpc_status(game_id)["mods"][0]
         self.assertEqual(entry["kind"], "workshop")
         commands.assert_any_await("subscribe", "20", timeout=30)
+        commands.reset_mock()
+        commands.return_value = [{"id": 20, "app_id": 21, "kind": "Item"}]
+        with self.assertRaisesRegex(RpcError, "different game"):
+            await self.mods.rpc_remove_workshop(game_id, entry["id"])
+        commands.assert_awaited_once_with("info", "20", timeout=30)
+        self.assertEqual(self.mods.rpc_status(game_id)["mods"], [entry])
+
+        commands.return_value = [{"id": 20, "app_id": 620, "kind": "Item", "title": "Map"}]
         self.assertEqual((await self.mods.rpc_remove_workshop(game_id, entry["id"]))["mods"], [])
         commands.assert_any_await("uninstall", "--no-recurse", "20", timeout=30)
 
     def test_gamebanana_rechecks_game_at_the_download_boundary(self):
         store = gamebanana.GameBanana()
-        game_search = {"_aRecords": [{"_sModelName": "Game", "_sName": "Example", "_idRow": 10}]}
+        game_search = banana_page([banana_game(10, "Example")])
         wrong_game = {"_aGame": {"_idRow": 11}, "_sName": "Other game's mod"}
         with (patch("mudosd.gamebanana._json", side_effect=[game_search, wrong_game]),
               self.assertRaisesRegex(ValueError, "different game")):
-            store.files("Example", "gamebanana:20", {".zip"})
+            store.files("Example", "switch", "gamebanana:20", {".zip"})
+
+    async def test_catalogue_matches_verified_platform_ids_for_the_same_title(self):
+        self._rom("switch", "game.xci")
+        self.game["title"] = "Zelda: Breath of the Wild"
+
+        def response(request, **_):
+            url = urlsplit(request.full_url)
+            if url.path.endswith("/Mod/Index"):
+                owner = int(parse_qs(url.query)["_aFilters[Generic_Game]"][0])
+                data = banana_page([banana_mod(owner, owner)])
+            elif url.path.endswith("/ProfilePage"):
+                owner = int(url.path.split("/")[-2])
+                data = banana_profile(owner, owner, "mod.zip")
+            else:
+                self.fail(f"Unexpected GameBanana request {url.path}")
+            return io.BytesIO(json.dumps(data).encode())
+
+        with patch("mudosd.gamebanana.urllib.request.urlopen", side_effect=response):
+            switch, = await self._catalogue_page()
+            self._rom("wiiu", "game.wua", "romm")
+            wiiu, = await self._catalogue_page()
+            self.game.update(provider="gog", platform="windows", install_path=str(self.install))
+            other, = await self._catalogue_page()
+        self.assertEqual([mod["id"] for mod in switch["items"]], ["gamebanana:6386"])
+        self.assertEqual([mod["id"] for mod in wiiu["items"]], ["gamebanana:5866"])
+        self.assertEqual(other["state"], "unmapped")
+
+    def test_gamebanana_finds_platform_suffixes_on_later_pages_without_guessing_editions(self):
+        fuzzy = banana_page([banana_game(10, "Example Special Edition")], complete=False)
+        exact = banana_page([banana_game(20, "Example (Wii U)"), banana_game(30, "Example [Switch]")])
+        with patch("mudosd.gamebanana._json", side_effect=[fuzzy, exact] * 3) as request:
+            store = gamebanana.GameBanana()
+            self.assertEqual(store.game_id("Example", "switch"), 30)
+            self.assertEqual(store.game_id("Example", "wiiu"), 20)
+            self.assertIsNone(store.game_id("Example", "windows"))
+            self.assertEqual([call.kwargs["_nPage"] for call in request.call_args_list], [1, 2] * 3)
+        ambiguous = banana_page([banana_game(10, "Example (Switch)"), banana_game(11, "Example (Switch)")])
+        with patch("mudosd.gamebanana._json", side_effect=[ambiguous, exact]):
+            store = gamebanana.GameBanana()
+            self.assertIsNone(store.game_id("Example", "switch"))
+            self.assertEqual(store.game_id("Example", "switch"), 30)
+
+    async def test_gamebanana_catalogue_uses_provider_pages_and_labels_file_compatibility(self):
+        self._rom("switch", "game.xci")
+        self.game["title"] = "The Legend of Zelda: Tears of the Kingdom"
+
+        def response(request, **_):
+            url = urlsplit(request.full_url)
+            params = parse_qs(url.query)
+            owner = 7617
+            if url.path.endswith("/Mod/Index"):
+                self.assertEqual(params["_aFilters[Generic_Game]"], [str(owner)])
+                page = int(params["_nPage"][0])
+                data = banana_page([banana_mod(page, owner), banana_mod(99, 5866)],
+                                   complete=page == 2, size=30, count=32)
+            elif url.path.endswith("/Util/Search/Results"):
+                self.assertEqual(params["_sSearchString"], ["zelda"])
+                self.assertEqual(params["_idGameRow"], [str(owner)])
+                page = int(params["_nPage"][0])
+                data = banana_page([banana_mod(page, owner)], complete=None, size=15, count=152)
+            else:
+                mod_id = int(url.path.split("/")[-2])
+                filename = {1: "mod.rar", 2: "mod.bnp"}.get(mod_id, "mod.zip")
+                data = banana_profile(mod_id, owner, filename)
+            return io.BytesIO(json.dumps(data).encode())
+
+        with patch("mudosd.gamebanana.urllib.request.urlopen", side_effect=response):
+            first, = await self._catalogue_page()
+            last, = await self._catalogue_page(source=first["id"], cursor=first["nextCursor"])
+            search, = await self._catalogue_page(source="gamebanana", cursor="10", query="zelda")
+            tail, = await self._catalogue_page(source="gamebanana", cursor=search["nextCursor"], query="zelda")
+            self.assertEqual(await self.mods.rpc_files(self.game["id"], "gamebanana:2"), [])
+        self.assertEqual([item["compatibility"] for item in first["items"]], ["incompatible"])
+        self.assertEqual([item["compatibility"] for item in last["items"]], ["incompatible"])
+        self.assertEqual(last["nextCursor"], "")
+        self.assertEqual(search["nextCursor"], "11")
+        self.assertEqual(tail["nextCursor"], "")
+        self.assertEqual([(item["id"], item["compatibility"]) for item in tail["items"]],
+                         [("gamebanana:11", "compatible")])
+
+    async def test_thunderstore_catalogue_pages_survive_a_gamebanana_failure(self):
+        self.game.update(title="Inscryption", platform="windows")
+        packages = [{
+            "full_name": f"Author-Mod_{n}", "name": f"Mod_{n}", "owner": "Author", "is_deprecated": n == 65,
+            "versions": [{"version_number": "1.0.0", "description": "Tribe" if n < 31 else "", "downloads": 100 - n}],
+        } for n in range(66)]
+        with (patch("mudosd.thunderstore.read_url", return_value=io.BytesIO(json.dumps(packages).encode())) as read,
+              patch("mudosd.gamebanana._json", side_effect=OSError("unreachable"))):
+            first, failed = await self._catalogue_page()
+            second, = await self._catalogue_page(source=first["id"], cursor=first["nextCursor"])
+            last, = await self._catalogue_page(source=second["id"], cursor=second["nextCursor"])
+            search, _ = await self._catalogue_page(query="tribe")
+            tail, = await self._catalogue_page(source=search["id"], cursor=search["nextCursor"], query="tribe")
+        read.assert_called_once_with("https://thunderstore.io/c/inscryption/api/v1/package/")
+        self.assertEqual((failed["name"], failed["state"]), ("GameBanana", "unavailable"))
+        self.assertEqual([len(page["items"]) for page in (first, second, last, search, tail)], [30, 30, 5, 30, 1])
+        self.assertEqual([page["nextCursor"] for page in (last, tail)], ["", ""])
+        self.assertEqual(last["items"][-1]["id"], "Author-Mod_64")
+
+    async def test_catalogue_reports_empty_search_and_unmapped_game_separately(self):
+        mapped = banana_page([banana_game(20, "Example")])
+        empty = banana_page([])
+        with patch("mudosd.gamebanana._json", side_effect=[mapped, empty, empty]):
+            search, = await self._catalogue_page(query="no match")
+            self.game["title"] = "Different Game"
+            missing, = await self._catalogue_page()
+        self.assertEqual((search["state"], search["items"]), ("ready", []))
+        self.assertEqual((missing["state"], missing["items"]), ("unmapped", []))
+
+    async def test_catalogue_keeps_gamebanana_results_when_thunderstore_fails(self):
+        self.game.update(title="Cult of the Lamb", platform="windows")
+        game = banana_page([banana_game(10, "Cult of the Lamb")])
+        items = banana_page([banana_mod(21, 10)])
+        profile = banana_profile(21, 10, "mod.zip")
+        with (patch("mudosd.thunderstore.read_url", side_effect=OSError("unreachable")),
+              patch("mudosd.gamebanana._json", side_effect=[game, items, profile])):
+            failed, ready = await self._catalogue_page()
+        self.assertEqual((failed["name"], failed["state"]), ("Thunderstore", "unavailable"))
+        self.assertEqual([item["id"] for item in ready["items"]], ["gamebanana:21"])
+
+    async def test_workshop_catalogue_uses_aurelia_cursors_and_filters_items_on_later_pages(self):
+        self.game.update(provider="steam", id="steam:620", extra={"appId": "620"})
+        steam = SteamProvider(self.ctx)
+        self.ctx.library.provider = lambda _: steam
+        next_cursor = "AoJ+7/= opaque"
+        first_item = {"id": 20, "app_id": 620, "kind": "Item", "title": "Map"}
+        later = {"id": 21, "app_id": 620, "kind": "Item", "title": "Another map"}
+        foreign = {"id": 22, "app_id": 10, "kind": "Item", "title": "Other game"}
+        collection = {"id": 23, "app_id": 620, "kind": "Collection", "title": "Collection"}
+        commands = [
+            {"app_id": 620, "items": [first_item], "next_cursor": next_cursor},
+            {"app_id": 620, "items": [later, foreign, collection], "next_cursor": next_cursor},
+        ]
+        with patch.object(steam, "_json", new=AsyncMock(side_effect=commands)) as aurelia:
+            first, = await self._catalogue_page(query="maps")
+            last, = await self._catalogue_page(source=first["id"], cursor=first["nextCursor"], query="maps")
+        first_args = ("workshop", "browse", "620", "--count", "30", "--search=maps", "--sort", "text")
+        self.assertEqual([call.args for call in aurelia.call_args_list], [first_args, (*first_args, f"--cursor={next_cursor}")])
+        self.assertEqual([item["id"] for item in last["items"]], ["workshop:21"])
+        self.assertEqual(last["nextCursor"], "")
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is required")
     async def test_overlay_keeps_base_and_retains_game_local_writes(self):

@@ -165,6 +165,24 @@ class SteamProvider(Provider):
         """Use the console's signed-in Steam session for Workshop operations."""
         return await self._json("workshop", *args, timeout=timeout)
 
+    async def workshop_browse(self, app_id: str, query: str, cursor: str) -> tuple[list[dict], str]:
+        args = ["browse", app_id, "--count", "30"]
+        if query:
+            args.extend([f"--search={query}", "--sort", "text"])
+        if cursor:
+            args.append(f"--cursor={cursor}")
+        response = await self.workshop(*args)
+        if (not isinstance(response, dict) or not isinstance(response.get("items"), list)
+                or any(not isinstance(item, dict) for item in response["items"])
+                or str(response.get("app_id", app_id)) != app_id):
+            raise ProviderError("Steam Workshop returned an unexpected response.")
+        next_cursor = response.get("next_cursor")
+        if next_cursor is None:
+            next_cursor = ""
+        if not isinstance(next_cursor, str) or len(next_cursor) > 2048 or "\0" in next_cursor:
+            raise ProviderError("Steam Workshop returned an invalid page cursor.")
+        return response["items"], "" if next_cursor in (cursor, "*") else next_cursor
+
     async def available(self) -> tuple[bool, str]:
         if not self.exe:
             return False, "Aurelia is not installed"

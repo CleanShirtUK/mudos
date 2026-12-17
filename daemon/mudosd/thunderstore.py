@@ -14,10 +14,16 @@ BASE = "https://thunderstore.io"
 USER_AGENT = "mudos"
 PACKAGE = re.compile(r"[A-Za-z0-9_]+-[A-Za-z0-9_]+")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
-COMMUNITIES = {"inscryption": "inscryption"}
+COMMUNITIES = {"inscryption": "inscryption", "cult of the lamb": "cult-of-the-lamb"}
+LOADER_PACKS = {
+    "BepInEx-BepInExPack_Inscryption": "BepInExPack_Inscryption",
+    "BepInEx-BepInExPack_CultOfTheLamb": "BepInExPack_CultOfTheLamb",
+}
 
 
 def community_for(game: dict) -> str:
+    if game.get("platform") != "windows":
+        return ""
     return COMMUNITIES.get(game.get("title", "").strip().casefold(), "")
 
 
@@ -111,8 +117,8 @@ def stage_package(key: str, version: dict, dest: Path, extract: Callable, check:
 
     # BepInEx packs hold the loader and its doorstop shim together. Other
     # packages are placed into standard plugin/config/patcher directories.
-    if key == "BepInEx-BepInExPack_Inscryption":
-        bundled = raw / "BepInExPack_Inscryption"
+    if loader := LOADER_PACKS.get(key):
+        bundled = raw / loader
         if not (bundled / "winhttp.dll").is_file():
             raise ValueError("The mod loader package did not contain its Windows shim.")
         for member in bundled.iterdir():
