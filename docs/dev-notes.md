@@ -25,11 +25,31 @@ its commit.
 
 ### Publishing a Dev console update
 
-System › Updates follows GitHub Releases. After pushing the tested `dev`
-commit, publish a prerelease tagged `vYYYY.MM.DD-dev.N` at that exact commit.
-For example, run `gh release create "$tag" --target "$commit" --prerelease
---notes-file "$notes"`. Existing consoles on Dev fetch the tagged source.
-Publish ISO assets separately when there are new USB installation images.
+Push every tested commit on `dev` to `origin/dev` as soon as the change is
+committed. Publish a GitHub prerelease for that exact commit in the same
+session, before handing off for console testing. System › Updates reads
+published GitHub Releases, so a branch push alone leaves consoles on the
+previous release.
+
+From the `dev` checkout, set `tag` to the next unused `vYYYY.MM.DD-dev.N`
+tag and `notes` to a file describing the change. Run these commands in order.
+
+```sh
+commit=$(git rev-parse HEAD) &&
+    git push origin "$commit:refs/heads/dev" &&
+    gh release create "$tag" --repo CleanShirtUK/mudos --target "$commit" \
+        --prerelease --title "Mudos $tag" --notes-file "$notes" &&
+    test "$(gh api "repos/CleanShirtUK/mudos/commits/$tag" --jq .sha)" = "$commit"
+```
+
+Existing consoles download the source archive for the tagged commit. Publish
+ISO assets separately when there are new USB installation images.
+
+For the first console test, open **System › Updates**, set **Release channel**
+to **Dev**, then choose **Check for updates**. Verify the offered tag, select
+**Update now**, and use **Restart now** when prompted. Check the installed
+version before testing the change. From a terminal on the console,
+`/usr/lib/mudos/mudos-update check` reports the installed and offered commits.
 
 ## Trying a change on a console
 

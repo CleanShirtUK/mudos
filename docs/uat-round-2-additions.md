@@ -56,9 +56,11 @@ new platform formats and recovery test order.
   Launch with each format, then enable both and reorder them. The last enabled
   pack selects the format for launch. Disable both and check the original
   graphics return.
-- [ ] Open the Steam Workshop catalogue for a Steam game on console.
-  Install an item, check it appears in the game, then remove it from the
-  profile and confirm it is unsubscribed.
+- [ ] Install the published Dev update through [System › Updates](dev-notes.md#publishing-a-dev-console-update).
+  After the restart, sign in to Steam and open **Mods** from an installed Steam
+  game that has a Workshop. Check that results show **Steam Workshop**, then
+  search for an item by name. Install it, check it appears in the game, then
+  remove it from the profile and confirm it is unsubscribed.
 - [ ] In Mudos Desktop, choose Steam Workshop from an installed Steam game's
   details. Check that the game's Workshop opens in Steam and that subscribing,
   playing and unsubscribing work in the Steam client.
