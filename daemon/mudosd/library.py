@@ -133,7 +133,7 @@ RETRY_DELAYS = (15, 45, 120, 480)   # seconds before retrying a failed catalogue
 QUIET_TRIES = 2                      # unreachable this many times (~1 min) before it shows as an error
 
 class Library:
-    def __init__(self, ctx: "Context", providers: list[Provider]) -> None:
+    def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
@@ -280,7 +280,7 @@ class Library:
         except ProviderError as err:
             error = str(err)
             log.warning("%s refresh failed: %s", provider.id, err)
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             error = f"{type(err).__name__}: {err}"
             log.exception("%s refresh failed", provider.id)
         finally:
@@ -367,7 +367,7 @@ class Library:
                 self._push_setup(stage="compat")
                 compat.schedule()
                 await compat.wait()
-        except Exception:  # noqa: BLE001 - the console must still open
+        except Exception:
             log.exception("library setup failed part-way")
         finally:
             self.quiet = False
@@ -510,7 +510,7 @@ class Library:
         task = asyncio.ensure_future(self.provider_state(provider))
         try:
             return await asyncio.wait_for(asyncio.shield(task), self.STATE_WAIT)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.info("%s: state slow, listed as checking", provider.id)
 
             def done(t: asyncio.Future) -> None:
@@ -657,7 +657,7 @@ class Library:
                 self.ctx.launcher.set_stage("Syncing saves…", "Checking cloud & home server backups")
                 try:
                     await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     log.warning("saves of %s took too long to come down; starting anyway", game_id)
                 if self.ctx.saves.in_conflict(game_id):
                     # Not started over saves the player may not want: the
@@ -674,7 +674,14 @@ class Library:
             if hasattr(self.ctx, "mods"):
                 self.ctx.mods.prepare(target, spec)
             self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
-            result = await self.ctx.launcher.launch(game, spec)
+            try:
+                result = await self.ctx.launcher.launch(game, spec)
+            except Exception as err:
+                if spec.port_identity:
+                    message = f"{spec.port_identity} — launch: {err}"
+                    log.exception("%s", message)
+                    raise RpcError(message) from err
+                raise
             if port and self.ctx.launcher.current:
                 self.ctx.launcher.current["via"] = port["id"]    # its saves are the port's own
             return result
@@ -739,7 +746,7 @@ class Library:
                 await provider.install(game, job, install_root=install_root)
             else:
                 await provider.install(game, job)
-        except Exception as err:  # noqa: BLE001
+        except Exception as err:
             # Some store CLIs (legendary/gogdl) can exit non-zero on a benign
             # post-install warning even after installing all files cleanly.
             # Check if the provider already reports the game installed before failing.

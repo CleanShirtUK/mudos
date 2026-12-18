@@ -11,14 +11,15 @@ import asyncio
 import json
 import logging
 import os
-import signal
-import shutil
 import re
+import shutil
+import signal
 import time
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .providers.base import PORT_ERROR_PATTERN, first_port_error
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -103,7 +104,7 @@ async def _answer(window: str, steps: list[str], env: dict) -> None:
 
 
 class Launcher:
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self.session_env: dict[str, str] = {}
         self.current: dict | None = None  # {"gameId", "unit", "started", "state", "frozen"}
@@ -128,7 +129,7 @@ class Launcher:
         for provider in self.ctx.library.providers.values():
             try:
                 await provider.session_changed()
-            except Exception:  # noqa: BLE001 - one provider must not stop the others
+            except Exception:
                 log.exception("%s: session change", provider.id)
 
     def state(self) -> dict | None:
@@ -167,7 +168,7 @@ class Launcher:
             self.current = None
             self._push()
 
-    async def launch(self, game: dict, spec: "LaunchSpec") -> dict:
+    async def launch(self, game: dict, spec: LaunchSpec) -> dict:
         if self.current and not (self.current.get("gameId") == game["id"] and self.current.get("state") == "starting"):
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
         desktop = getattr(self.ctx, "mode", "console") == "desktop"
@@ -232,6 +233,7 @@ class Launcher:
         self.current = {"gameId": game["id"], "unit": unit, "started": time.time(),
                         "state": "running", "frozen": False, "title": game["title"],
                         "pointer": spec.pointer,
+                        "portIdentity": spec.port_identity,
                         "endAtOnce": spec.end_at_once,
                         "quitKeeps": list(spec.quit_keeps),
                         "closeRequest": spec.close_request,
@@ -358,7 +360,7 @@ class Launcher:
             while self.current and self.current["gameId"] == game_id:
                 try:
                     line = await asyncio.wait_for(proc.stdout.readline(), timeout=2)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
                 if not line:
                     return
@@ -463,6 +465,7 @@ class Launcher:
                 pass   # already told (_watch_fatal), and not play
             elif not current.get("userQuit") and (
                 ended - current["started"] < FAILED_START_SECONDS
+                or (code and current.get("portIdentity"))
                 or (code and game_id.startswith("system:") and game_id.endswith("-launcher"))
             ):
                 # Gone straight away (an error, or a launcher that "finished"
@@ -474,12 +477,18 @@ class Launcher:
                     lines += _new_lines(*flog)
                 # A wrapper script (Kyty's) can exit 0 after the emulator failed.
                 why = _failure_reason(getattr(self, "_failure_reasons", ()), lines)
+                error = (f"{name} could not start: {why}" if why else
+                         f"{name} could not start (exit code {code})." if code else
+                         f"{name} closed as soon as it started. Its files may be incomplete: reinstalling it may help.")
+                stage = "launch"
+                if identity := current.get("portIdentity"):
+                    stage = "play" if ended - current["started"] >= FAILED_START_SECONDS else "launch"
+                    first = await _unit_log(current["unit"], 1, since=current["started"], pattern=PORT_ERROR_PATTERN)
+                    reason = first_port_error(first) or why or f"process exited (code {code})"
+                    error = f"{identity} — {stage}: {reason}"
+                    log.warning("port %s: %s", game_id, error)
                 self.ctx.rpc.notify("game.failed", {
-                    "gameId": game_id, "title": current.get("title", ""),
-                    "error": f"{name} could not start: {why}" if why else
-                             f"{name} could not start (exit code {code})." if code else
-                             f"{name} closed as soon as it started. Its files may be incomplete: "
-                             f"reinstalling it may help."})
+                    "gameId": game_id, "title": current.get("title", ""), "stage": stage, "error": error})
             else:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
@@ -538,7 +547,7 @@ class Launcher:
                 await _systemctl("thaw", unit, check=False)
                 await _systemctl("stop", unit, check=False)
 
-    async def _start_again(self, game: dict, spec: "LaunchSpec") -> None:
+    async def _start_again(self, game: dict, spec: LaunchSpec) -> None:
         """The one second start after a quick exit: first wait for what the
         game needed (spec.prepare_retry), then start it with no further retry."""
         if spec.prepare_retry:
@@ -599,7 +608,7 @@ class Launcher:
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL)
             await asyncio.wait_for(proc.wait(), 10)
-        except (OSError, asyncio.TimeoutError) as err:
+        except (TimeoutError, OSError) as err:
             log.info("close request for %s: %r", self.current.get("gameId") if self.current else "", err)
             return False
         deadline = time.monotonic() + CLOSE_GRACE
@@ -767,7 +776,7 @@ def _read_steam_update_progress(home: Path) -> tuple[str, str]:
     except OSError:
         return "", ""
     for line in reversed(tail):
-        m = re.search(r"Downloading update\s*\(([^)]+)\)", line, re.I)
+        m = re.search(r"Downloading update\s*\(([^)]+)\)", line, re.IGNORECASE)
         if m:
             pct = re.search(r"\[\s*(\d+%)\s*\]", line)
             p_str = f" ({pct.group(1)})" if pct else ""
@@ -965,17 +974,22 @@ def _failure_reason(reasons: tuple[tuple[str, str], ...], lines: list[str]) -> s
     return ""
 
 
-async def _unit_log(unit: str, lines: int = 30) -> list[str]:
+async def _unit_log(unit: str, lines: int = 30, *, since: float | None = None, pattern: str = "") -> list[str]:
     """The last lines a game's scope wrote to the journal."""
     if not unit:
         return []
     scope = unit if unit.endswith((".scope", ".service")) else unit + ".scope"
     try:
+        filters = []
+        if since is not None:
+            filters += ["--since", f"@{since:.6f}"]
+        if pattern:
+            filters += ["--grep", pattern, "--case-sensitive=no"]
         proc = await asyncio.create_subprocess_exec(
-            "journalctl", "--user", "-u", scope, "-n", str(lines), "-o", "cat", "--no-pager",
+            "journalctl", "--user", "-u", scope, "-n", f"+{lines}" if pattern else str(lines), "-o", "cat", "--no-pager", *filters,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-    except (OSError, asyncio.TimeoutError):
+    except (TimeoutError, OSError):
         return []
     return out.decode(errors="replace").splitlines()
 

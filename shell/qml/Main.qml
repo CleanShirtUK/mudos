@@ -783,7 +783,11 @@ Window {
             else if (method === "saves.conflict")
                 home.notice(params.title + ": saves changed in two places",
                             params.message + " Nothing was overwritten. Choose which to keep on the game's page, under Cloud saves.")
-            if (method === "game.failed") home.notice((params.title || home.gameTitle(params.gameId)) + " did not start", params.error)
+            if (method === "game.failed") {
+                let title = params.title || home.gameTitle(params.gameId)
+                home.notice(params.stage === "play" ? qsTr("%1 stopped unexpectedly").arg(title)
+                                                   : qsTr("%1 did not start").arg(title), params.error)
+            }
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)

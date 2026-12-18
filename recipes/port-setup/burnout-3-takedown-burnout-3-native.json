@@ -1,0 +1,9 @@
+{
+  "slug": "burnout-3-takedown-burnout-3-native",
+  "format": 1,
+  "_about": "The Linux release has several executables. The documented launcher takes the player's North American PS2 disc (SLUS-21050). Use the system file dialog so Mudos can supply the disc.",
+  "start": {
+    "program": ["b3launcher"],
+    "env": {"B3LAUNCHER_FILE_DIALOG": "system"}
+  }
+}

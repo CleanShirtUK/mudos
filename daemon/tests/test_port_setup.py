@@ -3,7 +3,6 @@ its --progress-json lines shown on the install."""
 
 import asyncio
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -12,8 +11,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd import recipes  # noqa: E402
-from mudosd.providers import ports  # noqa: E402
+from mudosd import recipes
+from mudosd.providers import ports
 
 REPO_RECIPES = Path(__file__).resolve().parents[2] / "recipes"
 
@@ -34,6 +33,19 @@ class PortSetupTest(unittest.TestCase):
         self.assertEqual(mkw["format"], 1)
         self.assertIn("{input:game}", mkw["prepare"]["args"])
         self.assertEqual(mkw["start"]["program"], ["WiiCompiled"])
+
+    def test_burnout_multi_program_archive(self):
+        slug = "burnout-3-takedown-burnout-3-native"
+        with mock.patch.object(recipes, "recipe_dirs", return_value=[REPO_RECIPES]):
+            setup = recipes.load_port_setups()[slug]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("b3launcher", "b3modtool", "native_play"):
+                (folder / name).write_bytes(b"\x7fELF")
+            self.assertIsNone(ports.find_executable(folder, {}))
+            settings = {"preferredExecutables": {"linux": setup["start"]["program"]}}
+            self.assertEqual(ports.find_executable(folder, settings), folder / "b3launcher")
+        self.assertEqual(setup["start"]["env"]["B3LAUNCHER_FILE_DIALOG"], "system")
 
     def test_bad_recipe_ignored(self):
         tmp = Path(tempfile.mkdtemp())
@@ -60,6 +72,7 @@ class PortSetupTest(unittest.TestCase):
         self.assertEqual(job.updates, [{"progress": 0.01, "stage": "Checking"},
                                        {"progress": 0.55, "stage": "Compiling"}])
         self.assertEqual(tail[-1], "nodtool could not read it")
+        self.assertEqual(ports.first_port_error(tail), "error: something broke")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 
 # "Never checked" for a time.monotonic() cache: monotonic time starts near 0 at
 # boot, so 0.0 would read as "just checked" for the first minutes after boot.
@@ -42,6 +44,7 @@ class LaunchSpec:
     # A log file of the game's own (not the journal) searched for those too:
     # only what this start adds to it.
     failure_log: str | None = None
+    port_identity: str = ""
     # Awaited once the game has ended, however it was started (a PS5 game
     # from RomM is a romm: game): what its start changed goes back.
     after_exit: Callable[[], Awaitable[Any]] | None = None
@@ -120,7 +123,7 @@ class Provider:
     #: whether installs are managed in the publisher's own client
     managed_launcher: bool = False
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
     # ---- status ------------------------------------------------------------
@@ -156,7 +159,7 @@ class Provider:
 
     async def sign_in_cancel(self) -> None:
         """The player left the sign-in screen; drop any pending attempt."""
-        return None
+        return
 
     async def sign_out(self) -> None:
         raise ProviderError(f"{self.name} does not use accounts")
@@ -203,7 +206,7 @@ class Provider:
         return []
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job", install_root=None) -> None:
+    async def install(self, game: dict, job: Job, install_root=None) -> None:
         raise ProviderError(f"{self.name} cannot install games")
 
     async def uninstall(self, game: dict) -> None:
@@ -214,8 +217,19 @@ class Provider:
         """Keys of installed games with a newer version from the store."""
         return []
 
-    async def update(self, game: dict, job: "Job") -> None:
+    async def update(self, game: dict, job: Job) -> None:
         raise ProviderError(f"{self.name} cannot update games")
 
     async def launch(self, game: dict) -> LaunchSpec:
         raise NotImplementedError
+
+
+PORT_ERROR_PATTERN = r"\b(error|fatal|failed|exception|segmentation fault|illegal instruction)\b"
+
+
+def first_port_error(lines: list[str]) -> str:
+    """First diagnostic line from a native port, shortened for a notice."""
+    for line in lines:
+        if re.search(PORT_ERROR_PATTERN, line, re.IGNORECASE):
+            return line.strip()[:500]
+    return ""

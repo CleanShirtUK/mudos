@@ -7,16 +7,16 @@ import signal
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd.jobs import Job, JobQueue  # noqa: E402
-from mudosd.providers.base import ProviderError  # noqa: E402
-from mudosd.providers import ports  # noqa: E402
-from mudosd.providers.ports import PortsProvider, Within  # noqa: E402
+from mudosd.jobs import Job, JobQueue
+from mudosd.providers import ports
+from mudosd.providers.base import ProviderError
+from mudosd.providers.ports import PortsProvider, Within
 
 SPEC = {"id": "ae", "title": "Oddworld: Abe's Exoddus", "files": ["st.lvl", "mi.lvl"], "args": [], "ids": ["steam:15710"]}
 ENTRY = {"slug": "relive", "name": "R.E.L.I.V.E.", "projectName": "R.E.L.I.V.E."}
@@ -97,6 +97,20 @@ def stages():
 
 
 class OneJobTest(unittest.TestCase):
+    def test_install_notice_includes_project_version_stage_and_first_error(self):
+        p = provider()
+        job, _ = stages()
+        async def fail(entry, job, release=None):
+            job.update(stage="Downloading the native version")
+            raise OSError("connection lost")
+        p._fetch = fail
+        with self.assertLogs("mudosd.ports", level="ERROR") as logs, self.assertRaises(ProviderError) as err:
+            asyncio.run(p.install({"key": "relive~ae", "title": SPEC["title"]}, job))
+        for message in (str(err.exception), " ".join(logs.output)):
+            self.assertIn("R.E.L.I.V.E. 1", message)
+            self.assertIn("Downloading the native version", message)
+            self.assertIn("connection lost", message)
+
     def test_store_game_is_fetched_inside_the_port_job(self):
         p = provider()
         job, seen = stages()

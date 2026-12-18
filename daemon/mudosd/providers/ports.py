@@ -27,7 +27,6 @@ Browsed in the Store; once installed a port is in the Library as "PC Ports".
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 import hashlib
 import io
 import json
@@ -42,13 +41,14 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ..jobs import file_lock
 from ..metadata import Http, best_match, norm
 from ..recipes import load_port_adapters, load_port_setups
-from .base import LaunchSpec, Provider, ProviderError
-from ..jobs import file_lock
+from .base import LaunchSpec, Provider, ProviderError, first_port_error
 
 log = logging.getLogger("mudosd.ports")
 
@@ -898,10 +898,23 @@ class PortsProvider(Provider):
         entry = self._chosen().get(slug)
         if not entry:
             raise ProviderError(f"{game['title']} is no longer chosen")
-        if part:
-            return await self._install_pc(entry, part, job)
-        release, settings, exe = await self._fetch(entry, job)
+        release = None
+        try:
+            release = await asyncio.to_thread(self._release, entry)
+            if part:
+                return await self._install_pc(entry, part, job, release)
+            await self._install_native(entry, job, release)
+        except Exception as err:
+            version = (release or {}).get("version") or (entry.get("verified") or {}).get("version") or "unknown release"
+            stage = job.stage or "Finding the native version"
+            message = f"{entry.get('projectName') or entry['name']} {version} — {stage}: {err}"
+            log.exception("port %s: %s", slug, message)
+            raise ProviderError(message) from err
+
+    async def _install_native(self, entry: dict, job, release: dict) -> None:
+        release, settings, exe = await self._fetch(entry, job, release)
         folder = self._folder(entry)
+        job.update(stage="Setting up the game", progress=-1, force=True)
         launch = []
         for setup in wants(entry, settings):
             launch.append(await self._provide(entry, setup, folder, job))
@@ -915,11 +928,11 @@ class PortsProvider(Provider):
             state["start"] = await self._recomp_launcher(entry, manifest, folder, exe, launch, job)
             _write_state(folder, state)
             return
-        _write_state(folder, state)
         if not (self._how(entry) == "pick" and await self._settle_pick(entry, exe, launch, job)):
             await self._prepare(entry, folder, exe, launch, job)
+        _write_state(folder, state)
 
-    async def _install_pc(self, entry: dict, part: str, job) -> None:
+    async def _install_pc(self, entry: dict, part: str, job, release: dict | None = None) -> None:
         """One game of a port on PC games: the port (once, shared by its
         games), then where the player's installed copy is."""
         spec = next((g for g in self.adapters[entry["slug"]]["games"] if g["id"] == part), None)
@@ -935,7 +948,7 @@ class PortsProvider(Provider):
         # of several gigabytes is downloaded for it.
         folder = self._folder(entry)
         state = _read_state(folder) or {}
-        release = await asyncio.to_thread(self._release, entry)
+        release = release or await asyncio.to_thread(self._release, entry)
         if state.get("version") != release.get("version") or not (folder / state.get("exe", "-")).is_file():
             release, _, exe = await self._fetch(entry, job, release)
             state = {**state, "slug": entry["slug"], "version": release.get("version", ""),
@@ -1030,9 +1043,17 @@ class PortsProvider(Provider):
         if adapter := self.adapters.get(entry["slug"]):
             settings = {**settings, "preferredExecutables": {"linux": adapter["exe"]},
                         "releaseAssetFilter": adapter.get("asset") or settings.get("releaseAssetFilter") or ""}
+        # A local setup can name the executable in a multi-program archive.
+        # Prefer its prepare program when start is built by that step.
+        if own := load_port_setups().get(entry["slug"]):
+            program = (own.get("prepare") or own.get("start") or {}).get("program")
+            if program and not (settings.get("preferredExecutables") or {}).get("linux"):
+                settings = {**settings, "preferredExecutables": {"linux": program}}
         asset = pick_asset(release.get("assets") or [], settings.get("releaseAssetFilter") or "")
         if not asset:
             raise ProviderError(f"{entry['name']} {release.get('version', '')} has no Linux download.")
+        log.info("port %s: %s %s download %s", entry["slug"], entry.get("projectName") or entry["name"],
+                 release.get("version", ""), asset.get("url", ""))
         checksum = (asset.get("checksum") or "").removeprefix("sha256:")
         if not checksum:
             raise ProviderError(f"{entry['name']} {release.get('version', '')} is not verified yet. Try again later.")
@@ -1129,7 +1150,8 @@ class PortsProvider(Provider):
             code, tail = await _run_prepare(argv, Path(argv[0]).parent, env, job)
             missing = [p for p in (fill(d) for d in prepare.get("done") or []) if p and not Path(p).exists()]
             if code != 0 or missing:
-                why = tail[-1] if tail else f"it stopped ({code})"
+                why = first_port_error(tail) or (tail[-1] if tail else f"it stopped ({code})")
+                log.warning("port %s setup exited %s; missing outputs: %s; output: %s", entry["slug"], code, missing, tail)
                 raise ProviderError(f"{entry.get('projectName') or entry['name']} could not set the game up: {why}")
         if not manifest.get("start"):
             return {"argv": [str(exe)], "env": {}}
@@ -1215,7 +1237,7 @@ class PortsProvider(Provider):
                     p.terminate()
                     try:
                         await asyncio.wait_for(p.wait(), 5)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         p.kill()
             if exe.suffix.lower() == ".appimage":
                 await asyncio.to_thread(_clear_appimage_extractions)
@@ -1348,8 +1370,18 @@ class PortsProvider(Provider):
         self._save_chosen(chosen)
 
     async def launch(self, game: dict) -> LaunchSpec:
-        spec = await self._launch(game)
-        entry = self._chosen().get(game["key"].partition("~")[0]) or {}
+        slug = game["key"].partition("~")[0]
+        entry = self._chosen().get(slug) or {}
+        state = _read_state(self._folder(entry)) if entry else None
+        identity = f"{entry.get('projectName') or game['title']} {(state or {}).get('version') or 'unknown release'}"
+        log.info("port %s: %s launch", slug, identity)
+        try:
+            spec = await self._launch(game)
+        except Exception as err:
+            message = f"{identity} — launch: {err}"
+            log.exception("port %s: %s", slug, message)
+            raise ProviderError(message) from err
+        spec.port_identity = identity
         # A port that ignores every close request (Amnesia) is ended frozen
         # under the Guide rather than played on through the grace.
         if (self.adapters.get(entry.get("slug", "")) or {}).get("quit") == "at_once":
@@ -1667,6 +1699,7 @@ async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
         full["DISPLAY"] = display
         full.pop("WAYLAND_DISPLAY", None)
     tail: list[str] = []
+    first_error = ""
     proc = None
     try:
         await asyncio.sleep(1)
@@ -1676,6 +1709,7 @@ async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
         assert proc.stdout is not None
 
         async def read() -> None:
+            nonlocal first_error
             while line := await proc.stdout.readline():
                 text = line.decode(errors="replace").strip()
                 m = re.match(r"progress\s+([0-9.]+)\s*(.*)", text)
@@ -1688,17 +1722,20 @@ async def _run_prepare(argv: list[str], cwd: Path, env: dict[str, str], job,
                         job.update(progress=min(1.0, max(0.0, event["percent"] / 100)),
                                    **({"stage": event["message"]} if event.get("message") else {}))
                     elif event.get("type") == "result" and event.get("error"):
-                        tail[:] = (tail + [str(event["error"]).splitlines()[0]])[-5:]
+                        reason = str(event["error"]).splitlines()[0][:500]
+                        first_error = first_error or reason
+                        tail[:] = (tail + [reason])[-5:]
                 elif text:
-                    tail[:] = (tail + [text])[-5:]
+                    first_error = first_error or first_port_error([text])
+                    tail[:] = (tail + [text[:500]])[-5:]
             await proc.wait()
 
         try:
             await asyncio.wait_for(read(), limit)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             tail.append("it took too long")
-            return -1, tail
-        return proc.returncode or 0, tail
+            return -1, ([first_error] if first_error else []) + tail
+        return proc.returncode or 0, ([first_error] if first_error else []) + tail
     finally:
         if proc and proc.returncode is None:
             try:
@@ -1738,7 +1775,7 @@ async def _crashes_at_start(argv: list[str], cwd: Path, seconds: float = 6) -> i
         try:
             code = await asyncio.wait_for(proc.wait(), seconds)
             return -code if code < 0 else 0
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return 0
     finally:
         if proc and proc.returncode is None:
@@ -1767,7 +1804,7 @@ async def _offscreen(argv: list[str], cwd: Path, seconds: float) -> None:
                                                     stderr=asyncio.subprocess.DEVNULL)
         try:
             await asyncio.wait_for(proc.wait(), seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
     finally:
         for p in (proc, xvfb):
@@ -1775,7 +1812,7 @@ async def _offscreen(argv: list[str], cwd: Path, seconds: float) -> None:
                 p.terminate()
                 try:
                     await asyncio.wait_for(p.wait(), 5)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     p.kill()
 
 
@@ -1790,12 +1827,12 @@ def pick_asset(assets: list[dict], pattern: str) -> dict | None:
     linux = [a for a in assets if a.get("os") == "linux" and a.get("architecture") in ("x64", "universal", "unknown")]
     if pattern:
         try:
-            matched = [a for a in linux if re.search(pattern, a["filename"], re.I)]
+            matched = [a for a in linux if re.search(pattern, a["filename"], re.IGNORECASE)]
             linux = matched or linux
         except re.error:
             pass
     rank = {"appimage": 0, "zip": 1, "tar.gz": 2, "tar.xz": 2, "tar.bz2": 2, "tgz": 2}
-    linux = [a for a in linux if not re.search(r"arm|aarch64|\.deb$|\.rpm$|\.flatpak$", a["filename"], re.I)]
+    linux = [a for a in linux if not re.search(r"arm|aarch64|\.deb$|\.rpm$|\.flatpak$", a["filename"], re.IGNORECASE)]
     return min(linux, key=lambda a: rank.get((a.get("format") or "").lower(), 5), default=None)
 
 
@@ -1804,7 +1841,7 @@ def find_executable(folder: Path, settings: dict) -> Path | None:
     AppImage, else the one executable file at the top."""
     files = [p for p in folder.rglob("*") if p.is_file()]
     for pattern in (settings.get("preferredExecutables") or {}).get("linux") or []:
-        rx = re.compile(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$", re.I)
+        rx = re.compile(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$", re.IGNORECASE)
         hits = sorted((p for p in files if rx.search(p.relative_to(folder).as_posix()) or rx.match(p.name)),
                       key=lambda p: len(p.parts))
         if hits:
@@ -1838,7 +1875,7 @@ def _tracks(sheet: Path) -> list[Path]:
         text = sheet.read_text(errors="replace")
     except OSError:
         return []
-    names = re.findall(r'^\s*FILE\s+"([^"]+)"', text, re.M | re.I) if sheet.suffix.lower() == ".cue" \
+    names = re.findall(r'^\s*FILE\s+"([^"]+)"', text, re.MULTILINE | re.IGNORECASE) if sheet.suffix.lower() == ".cue" \
         else [line.split()[4].strip('"') for line in text.splitlines()[1:] if len(line.split()) >= 5]
     return [sheet.parent / Path(n).name for n in names if (sheet.parent / Path(n).name).is_file()]
 

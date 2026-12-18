@@ -481,8 +481,14 @@ also stop the installer service itself before asking for the reboot.
 
 ## Burnout 3: Takedown native port failure (B24)
 
-The user reported a failure with the native port on 2026-12-16. The build
-and failure stage are still unknown. The earlier
+The user reported a failure with the native port on 2026-12-16. The original build
+and failure stage are still unknown. The 2026-12-18 audit found a reproducible
+installation problem in Quiver's pinned [Burnout 3 Native v1.5.2](https://github.com/u0rhs/burnout3-native/releases/tag/v1.5.2):
+the Linux archive contains several programs and Quiver supplies no preferred
+executable. Mudos now selects the documented `b3launcher` and uses its system
+file dialog. The port requires the North American PS2 disc (SLUS-21050).
+Install and launch errors now contain the project, version, stage and diagnostic
+in the player notice and daemon log. A real disc and console retry are still due. The earlier
 [Burnout 3 checks](round-2-ux-audit.md#applying-changes-during-play) ran
 the PS2 copy in PCSX2.
 
