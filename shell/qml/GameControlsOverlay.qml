@@ -60,7 +60,9 @@ FocusScope {
             width: Math.min(550, parent.width * 0.31)
             height: parent.height - y - 110
             onBlade: root.blade
-            items: [
+            items: root.shell.managedLauncherRunning ? [
+                {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
+            ] : [
                 {text: "Switch mode for this session", action: () => root.shell.cycleGamepadMode()},
                 {text: "Use this mode for this game", enabled: !root.saving && !!root.profile,
                  action: () => {

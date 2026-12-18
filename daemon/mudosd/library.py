@@ -591,7 +591,7 @@ class Library:
             raise RpcError("Close the current game or launcher first.", code=409)
         game = {"id": f"system:{client.id}-launcher", "title": client.name}
         stage = f"Opening {client.name}…" if client.client_installed() else f"Downloading {client.name}…"
-        launcher.begin_starting(game, stage)
+        launcher.begin_starting(game, stage, pointer=True)
 
         async def refresh_client() -> None:
             await self.refresh_now(client.id)

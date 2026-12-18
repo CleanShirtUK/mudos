@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .providers.base import LaunchSpec
 
 from . import emulator_settings, procutil, retroarch_live
+from .gamepad_profiles import SETUP_POINTER
 from .gamescope import app_id_for
 
 log = logging.getLogger("mudosd.launcher")
@@ -141,7 +142,8 @@ class Launcher:
     def _push(self) -> None:
         self.ctx.rpc.notify("game.state", self.state())
 
-    def begin_starting(self, game: dict, stage: str = "Starting…", detail: str = "") -> None:
+    def begin_starting(self, game: dict, stage: str = "Starting…", detail: str = "",
+                       *, pointer: bool = False) -> None:
         """Announce that a game is preparing to start so the shell immediately
         shows verbose progress (saves, prefixes, shaders) before exec."""
         if self.current and self.current.get("gameId") != game["id"]:
@@ -149,7 +151,8 @@ class Launcher:
         self.current = {
             "gameId": game["id"], "unit": unit_name(game["id"]), "started": time.time(),
             "state": "starting", "frozen": False, "title": game.get("title", ""),
-            "pointer": False, "stage": stage, "detail": detail,
+            "pointer": pointer, "stage": stage, "detail": detail,
+            "gamepadProfile": SETUP_POINTER if pointer else None,
             "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS,
         }
         self._push()
@@ -225,7 +228,9 @@ class Launcher:
         self._failure_reasons = spec.failure_reasons
         self._after_exit = spec.after_exit
         self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
-        gp_profile = self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
+        gp_profile = SETUP_POINTER if spec.pointer else (
+            self.ctx.gamepad.resolve_for_game(game["id"]) if hasattr(self.ctx, "gamepad") else None
+        )
         resume_options = set()
         option_pipe = retroarch_live.SettingsPipe(self._proc) if pipes else None
         if option_pipe or (spec.option_values and not desktop and shutil.which("xprop") and shutil.which("xdotool")):

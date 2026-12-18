@@ -53,12 +53,12 @@ Window {
         home.activeGamepadProfileId = p.id || "gamepad"
         Gamepad.profile = p
     }
+    readonly property bool managedLauncherRunning: runningId.startsWith("system:") && runningId.endsWith("-launcher")
     property var gameControlsOverride: null
     function rememberGameControls(result) {
-        if (result.gameId !== runningId || !result.profile) return
+        if (managedLauncherRunning || result.gameId !== runningId || !result.profile) return
         // Store the current game's newly saved choice alongside the runtime state.
         gameControlsOverride = result.profile
-        autoPointer = false
         applyGamepadProfile(result.profile)
     }
     function openGameControls() { guideMenu.openSubPanel("controls") }
@@ -73,11 +73,11 @@ Window {
         return Gamepad.mouseMode ? "KB/M Emulation" : "Gamepad"
     }
     function cycleGamepadMode() {
+        if (managedLauncherRunning) return
         const list = gamepadCycleList()
         if (!list.length) return
         const idx = list.findIndex(p => p.id === home.activeGamepadProfileId)
         const next = list[(idx + 1) % list.length]
-        home.autoPointer = false
         home.applyGamepadProfile(next)
         home.toast("Gamepad mode: " + next.name, "info")
     }
@@ -313,6 +313,7 @@ Window {
         closeGuide(false)
         Backend.call("library.setFrozen", { frozen: false })
         Gamescope.gameInFront = true
+        if (managedLauncherRunning && running.pointer) applyGamepadProfile(running.gamepadProfile)
         Gamepad.passthrough = true
     }
     function goHome() {
@@ -329,13 +330,11 @@ Window {
             overlayGameLink = { url: params.url, title: params.title }
             Gamepad.target = overlay
             Gamepad.passthrough = false
-            if (autoPointer) { autoPointer = false; Gamepad.mouseMode = false }
             Qt.callLater(() => { if (overlayLinkLoader.item) overlayLinkLoader.item.forceActiveFocus() })
             return
         }
         closeGuide(true)
         Gamepad.passthrough = false
-        if (autoPointer) { autoPointer = false; Gamepad.mouseMode = false }
         push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url, gameTitle: params.title })
     }
     function closeGameLink() {
@@ -446,6 +445,7 @@ Window {
         guideMenu.subPanel = ""
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
+        // In KB/M mode, routing input to the session activates the pad grab.
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront
     }
     function openOverlayPowerMenu() {
@@ -463,14 +463,17 @@ Window {
         resumeGame()
     }
 
-    // Pointer the console turned on for a game's setup: off again when the
-    // daemon says the setup is done (Guide can still turn it on by hand).
-    property bool autoPointer: false
+    // A launch can announce its final Controls profile after the session ID.
+    // Only apply changes from the daemon, so freeze/thaw updates preserve a
+    // player's manual choice of Controls for this session.
+    property string announcedProfileId: ""
     onRunningChanged: {
         Gamescope.quietWindows = running && running.quiet ? running.quiet : []
-        if (autoPointer && running && running.gameId && !running.pointer) {
-            autoPointer = false
-            applyGamepadProfile(running.gamepadProfile || gamepadProfiles[0])
+        const prof = running && running.gamepadProfile
+        const id = prof ? prof.id : ""
+        if (id !== announcedProfileId) {
+            announcedProfileId = id
+            if (runningId) applyGamepadProfile(prof || gamepadProfiles[0])
         }
     }
 
@@ -487,27 +490,17 @@ Window {
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
             const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
-            // A store client's sign-in or a port's first-run setup: mouse-only
-            // windows, so the controller drives a cursor pointer until setup finishes.
-            if (running.pointer) {
-                autoPointer = true
-                applyGamepadProfile({
-                    id: "setup-pointer", name: "Setup Pointer", mode: "kbm",
-                    leftStick: "mouse", rightStick: "scroll", relativeMouse: false, mouseSpeed: 1200,
-                    bindings: { a: "mouse:1", b: "mouse:3", rt: "mouse:1", lt: "mouse:3", start: "key:Return" },
-                })
-                toast("Stick moves the pointer, A clicks. Guide › Gamepad mode changes it.")
-            } else {
-                autoPointer = false
-                applyGamepadProfile(prof)
-                if (prof && prof.mode === "kbm")
-                    toast("Gamepad mode: " + prof.name, "info")
-            }
+            announcedProfileId = running.gamepadProfile ? prof.id : ""
+            applyGamepadProfile(prof)
+            if (running.pointer)
+                toast(qsTr("Left stick moves the pointer, A clicks, right stick scrolls."))
+            else if (prof.mode === "kbm")
+                toast(qsTr("Gamepad mode: %1").arg(prof.name), "info")
         } else {
             closeGuide(true)
             quitting = false
             Gamepad.target = home   // back from the closing cover (B18)
-            autoPointer = false
+            announcedProfileId = ""
             applyGamepadProfile(gamepadProfiles[0])
             Gamepad.passthrough = false
             Qt.callLater(focusContent)

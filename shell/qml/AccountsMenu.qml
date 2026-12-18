@@ -74,7 +74,7 @@ FocusScope {
                         enabled: p.available,
                         panel: { title: qsTr("Game access"),
                                  about: qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
-                                 note: qsTr("The left stick moves the pointer and A clicks.") },
+                                 note: qsTr("The left stick moves the pointer, A clicks and the right stick scrolls.") },
                         action: () => Backend.call("library.openLauncher", { provider: p.id }, (r, err) => {
                             if (err) root.shell.toast(err, "bad")
                         }),

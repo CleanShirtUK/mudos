@@ -68,6 +68,25 @@ BUILTIN_KBM: dict = {
     },
 }
 
+# The interactive publisher/Steam setup window needs a desktop-style cursor.
+# This is a session profile, independent of saved per-game Controls choices.
+SETUP_POINTER = {
+    **BUILTIN_KBM,
+    "id": "setup-pointer",
+    "name": "Setup Pointer",
+    "description": "Pointer, scrolling and keyboard navigation for launcher windows.",
+    "leftStick": "mouse",
+    "rightStick": "scroll",
+    "relativeMouse": False,
+    "bindings": {
+        "a": "mouse:1", "b": "mouse:3", "rt": "mouse:1", "lt": "mouse:3",
+        "x": "key:Escape", "y": "key:BackSpace", "start": "key:Return",
+        "rb": "key:Tab", "lb": "key:Shift_L",
+        "up": "key:Up", "down": "key:Down", "left": "key:Left", "right": "key:Right",
+    },
+}
+
+
 def _preset(profile_id: str, name: str, bindings: dict) -> dict:
     return {**BUILTIN_KBM, "id": profile_id, "name": name,
             "description": "Keyboard and mouse bindings for this game's default controls.",
@@ -133,7 +152,7 @@ def _sanitize_profile(raw: dict, *, profile_id: str = "", default_name: str = "C
 
 
 class GamepadProfiles:
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
     def _custom_list(self) -> list[dict]:

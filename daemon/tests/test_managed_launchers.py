@@ -1,10 +1,13 @@
 import asyncio
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from mudosd.gamepad_profiles import BUILTIN_GAMEPAD, BUILTIN_KBM, SETUP_POINTER
+from mudosd.launcher import Launcher
 from mudosd.library import Library
 from mudosd.paths import Paths
 from mudosd.providers import managed_launchers as managed
@@ -115,7 +118,7 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
             current = None
             launch = AsyncMock()
 
-            def begin_starting(self, game, _stage):
+            def begin_starting(self, game, _stage, *, pointer=False):
                 self.current = game
 
             def abort_starting(self, game_id):
@@ -126,10 +129,50 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
         library = Library(self.ctx, [provider])
         with patch.object(provider, "open_client", new=prepare):
             attempt = asyncio.create_task(library.rpc_open_launcher("ubisoft"))
-            await ready.wait()
+            await asyncio.wait_for(ready.wait(), 5)
             with self.assertRaises(RpcError):
                 await library.rpc_open_launcher("ubisoft")
             await library.rpc_quit()
             self.assertEqual(await attempt, {"cancelled": True})
         self.assertIsNone(self.ctx.launcher.current)
         self.ctx.launcher.launch.assert_not_called()
+
+    async def test_accounts_launcher_profile_survives_freeze_and_thaw(self):
+        self.ctx.rpc = Mock()
+        self.ctx.gamepad = Mock()
+        self.ctx.gamepad.resolve_for_game.return_value = BUILTIN_KBM
+        launcher = self.ctx.launcher = Launcher(self.ctx)
+        launcher.session_env = {"DISPLAY": ":0"}
+        for client_id in managed.CLIENTS:
+            provider = self.provider(client_id)
+            library = Library(self.ctx, [provider])
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"))
+                stack.enter_context(patch("mudosd.launcher._systemctl", new=AsyncMock(return_value=True)))
+                stack.enter_context(patch("mudosd.launcher.asyncio.create_subprocess_exec", new=AsyncMock()))
+                stack.enter_context(patch.object(launcher, "_write_game_file"))
+                for method in ("_wait", "_discover_units", "_watch_links", "_pass_setup_dialogs", "_watch_launch_progress"):
+                    stack.enter_context(patch.object(launcher, method, new=AsyncMock()))
+                state = await asyncio.wait_for(library.rpc_open_launcher(client_id), 5)
+                self.assertTrue(state["pointer"])
+                self.assertEqual(state["gamepadProfile"], SETUP_POINTER)
+                announced = [call.args[1] for call in self.ctx.rpc.notify.call_args_list
+                             if call.args[0] == "game.state"]
+                self.assertEqual(announced[-2]["gamepadProfile"], SETUP_POINTER)
+                for frozen in (True, False, True, False):
+                    await library.rpc_set_frozen(frozen)
+                    state = launcher.state()
+                    self.assertEqual(state["frozen"], frozen)
+                    self.assertEqual(state["gamepadProfile"], SETUP_POINTER)
+                launcher.current = None
+                # Playing an installed publisher game uses its saved Controls.
+                for profile in (BUILTIN_GAMEPAD, BUILTIN_KBM):
+                    self.ctx.gamepad.resolve_for_game.return_value = profile
+                    key = {"battlenet": "fenris", "ea": "Origin.OFR.50:1", "ubisoft": "46"}[client_id]
+                    with patch.object(managed, "umu_env", new=AsyncMock(return_value={})):
+                        spec = await provider.launch({"key": key})
+                    state = await launcher.launch({"id": f"{client_id}:{key}", "title": "Game"}, spec)
+                    self.assertFalse(state["pointer"])
+                    self.assertEqual(state["gamepadProfile"], profile)
+                    launcher.current = None
+                await asyncio.sleep(0)
