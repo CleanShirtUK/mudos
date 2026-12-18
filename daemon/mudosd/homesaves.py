@@ -333,7 +333,11 @@ class HomeSaves:
                     pending = True
                     return False
                 await self._activate_cloud(login, fields)
-            except Exception:  # noqa: BLE001
+            except RpcError as err:
+                log.warning("cloud home saves sign-in failed (%s): %s", login.kind, err)
+                raise
+            except Exception as err:  # noqa: BLE001
+                log.warning("cloud home saves sign-in failed (%s): %s", login.kind, type(err).__name__)
                 raise RpcError("Could not connect. Your previous destination is unchanged.") from None
             finally:
                 if self._login is login and not pending:

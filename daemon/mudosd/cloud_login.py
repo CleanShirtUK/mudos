@@ -52,12 +52,15 @@ def request(url, form=None, bearer=""):
         if err.code == 404 and url.endswith("/login/v2/poll"):
             err.close()
             return {"error": "authorization_pending"}
-        if err.code != 400:
+        if err.code not in (400, 403, 428, 429):
             err.close()
             raise RpcError("The service refused the request.") from None
         response = err
     with response:
-        return json.loads(response.read(131072))
+        try:
+            return json.loads(response.read(131072))
+        except ValueError:
+            raise RpcError("The service refused the request.") from None
 
 
 def field(value):

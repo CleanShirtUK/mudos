@@ -1,11 +1,13 @@
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from mudosd.cloud_login import Login, RpcError, https
+from mudosd.cloud_login import Login, RpcError, https, request
 from mudosd.homesaves import HomeSaves
 
 
@@ -89,3 +91,11 @@ class Approvals(unittest.IsolatedAsyncioTestCase):
             overridden = home.clients()
             self.assertNotIn("drive", overridden)
             self.assertEqual(overridden["dropbox"]["clientId"], "custom-dropbox")
+
+    def test_oauth_error_statuses_parse_json(self):
+        for code, err_name in ((428, "authorization_pending"), (429, "slow_down"), (403, "access_denied")):
+            body = io.BytesIO(json.dumps({"error": err_name}).encode())
+            http_err = urllib.error.HTTPError("https://oauth2.googleapis.com/token", code, "err", {}, body)
+            opener = SimpleNamespace(open=lambda *_a, _e=http_err, **_k: (_ for _ in ()).throw(_e))
+            with patch("urllib.request.build_opener", return_value=opener):
+                self.assertEqual(request("https://oauth2.googleapis.com/token", {"a": "b"}), {"error": err_name})

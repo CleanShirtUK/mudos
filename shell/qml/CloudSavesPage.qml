@@ -37,7 +37,7 @@ SubPage {
             if (err) { problem = err; return }
             approval = r
             if (r.enterCode) Qt.callLater(() => form.forceActiveFocus())
-            else poll("")
+            else retry.restart()
         })
     }
     function poll(code) {
