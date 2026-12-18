@@ -576,3 +576,35 @@ on single readings (now the limit must hold 10 s, or one reading reach
 3. The GPU clock readout after the unlock (upstream reports 18-60 MHz at idle
    from amdgpu): check the overlay and sysfs.
 4. Add these checks to the UAT checklist.
+
+
+## Managed launcher input, Guide dismissal and Game Pass partner titles (F10, 2026-12-18)
+
+Locally verified on `dev` in 5d468fc, 89f5926 and 155de2e. Console testing
+reported that a publisher launcher lost its controller pointer and could
+become hidden when the Guide closed. The initial starting state formerly
+reported ordinary gamepad input even though the same session later requested
+pointer mode. The shell also returned Qt focus to Home when the Guide closed,
+and a temporary loss of the launcher window could trigger the closing cover.
+
+Managed setup now publishes the session's KB/M Controls profile from the
+first starting state. In the existing input implementation, enabling session
+passthrough while mouse mode is active grabs the pads and emits synthetic
+mouse/keyboard events. The Guide routes the controller to its overlay while
+frozen and restores the session input on dismissal. Gamescope reasserts the
+session's base layer after thaw and uses the focused publisher window's
+bounds for the pointer. Installed games retain their own Controls profiles.
+
+Recognized Xbox / Game Pass PC listings that require EA app, Ubisoft Connect
+or Battle.net now offer setup through Accounts and installation in the
+publisher window. Closing the launcher refreshes its catalogue. A unique
+publisher/title match (including known install-title aliases) links the
+Game Pass listing to the installed publisher entry, preserving its game ID,
+Controls and play history. Titles with ambiguous matches remain available
+until discovery identifies an unambiguous install. Publisher anti-cheat
+restrictions still apply. Existing Xodus PC packages retain their own install
+and launch flow.
+
+All 528 daemon tests, Python checks and the shell build passed locally.
+Real publisher account sign-in, the Guide foreground on gamescope and live
+Game Pass entitlement/install checks are in the [round 2 launcher UAT](uat-round-2-new-scope.md#managed-game-launchers).
