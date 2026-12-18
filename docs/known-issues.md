@@ -608,3 +608,26 @@ and launch flow.
 All 528 daemon tests, Python checks and the shell build passed locally.
 Real publisher account sign-in, the Guide foreground on gamescope and live
 Game Pass entitlement/install checks are in the [round 2 launcher UAT](uat-round-2-new-scope.md#managed-game-launchers).
+
+
+## Publisher single sign-on cannot open a browser (F10, 2026-12-18)
+
+Fixed locally in `abd1672`. Battle.net's Xbox and Steam sign-in buttons try
+opening a browser for account approval. The managed publisher prefixes had
+never received the Wine browser registration already used by Epic and GOG,
+and the console had no native HTTP/HTTPS default browser.
+
+The console service now registers its browser command for both HTTP and HTTPS
+and publishes it to launched applications. Managed launcher setup and game
+launches prepare their existing shared prefixes, repairing the registration
+if a Wine update resets it. Both the native opener and Wine feed the same URL
+spool. The shell uses the onboarding `WebSignIn` component over the running
+launcher, or as a page at Home when no game is running. The launcher thaws
+before web approval so it can answer a loopback callback, and dismissal
+restores its previous Controls. The URL files are private, consumed once, and
+requests carrying a closed game session ID are discarded.
+
+Verified locally with native XDG/GIO default-handler and browser-launch
+fixtures, exact URL preservation, registry repair, Python checks, the full
+535-test daemon suite and the shell build. Actual Xbox and Steam approval
+with a publisher account needs the [round 2 console check](uat-round-2-new-scope.md#managed-game-launchers).

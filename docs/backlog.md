@@ -134,6 +134,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F10 (2026-12-18) Publisher SSO and native HTTP(S) links use the onboarding web view. The console registers a default browser, prepares managed Wine prefixes and leaves the launcher running during web approval. The native opener, private URL spool, registry repair and 535 daemon tests passed locally. | abd1672 |
 | F10 / Game Pass (2026-12-18) Recognized EA app, Ubisoft Connect and Battle.net partner listings stay in Available, offer Accounts setup or publisher installation, rescan on exit and link unambiguous installed games under their existing publisher IDs. All 528 daemon tests and the shell build pass. | 155de2e |
 | F10 (2026-12-18) Dismissing the Guide reasserts the running launcher base layer after thaw, retains its KB/M profile and keeps the closing cover off transient publisher-window changes. | 89f5926 |
 | F10 (2026-12-18) Managed launcher setup sessions announce the desktop KB/M profile before starting and preserve it through Guide freeze/thaw. Installed games use their own Controls profile. | 5d468fc |
