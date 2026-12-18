@@ -7,7 +7,8 @@ import json
 import logging
 import os
 import re
-from typing import Callable, Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 
 log = logging.getLogger("mudosd.proc")
 
@@ -15,8 +16,8 @@ PERCENT = re.compile(rb"(\d{1,3}(?:\.\d+)?)\s?%")
 
 
 class CommandError(Exception):
-    def __init__(self, argv: Sequence[str], code: int, output: str) -> None:
-        tail = "\n".join(output.strip().splitlines()[-4:])
+    def __init__(self, argv: Sequence[str], code: int, output: str, *, message_lines: int = 4) -> None:
+        tail = "\n".join(output.strip().splitlines()[-message_lines:])
         super().__init__(f"{os.path.basename(argv[0])} failed ({code}): {tail}")
         self.code = code
         self.output = output
@@ -31,7 +32,7 @@ async def run(argv: Sequence[str], *, env: dict | None = None, cwd: str | None =
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     try:
         out, err = await asyncio.wait_for(proc.communicate(input), timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         await proc.wait()
         raise CommandError(argv, -1, "timed out") from None
@@ -71,7 +72,7 @@ async def stream(argv: Sequence[str], on_line: Callable[[str], None], *,
         proc.terminate()
         try:
             await asyncio.wait_for(proc.wait(), 10)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
         raise
     if code != 0:
@@ -94,7 +95,22 @@ async def run_helper(action: str, timeout: float = 60.0) -> str:
     invalid unit names unless escaped first with ``systemd-escape``.
     """
     unit = (await run(["systemd-escape", "--template=mudos-helper@.service", "--", action], timeout=5)).strip()
-    return await run(["systemctl", "start", "--wait", unit], timeout=timeout)
+    argv = ["systemctl", "start", "--wait", unit]
+    since = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f UTC")
+    try:
+        return await run(argv, timeout=timeout)
+    except CommandError as err:
+        # systemctl only reports that the job failed. The helper's diagnosis
+        # is in its system unit journal; scope it to this invocation.
+        try:
+            journal = await run(["journalctl", "-u", unit, "-o", "cat", "--since", since,
+                                 "-n", "20", "--no-pager"], timeout=5)
+        except (CommandError, OSError):
+            journal = ""
+        if journal.strip() and journal.strip() != "-- No entries --":
+            output = f"{err.output.strip()}\n{journal.strip()}"
+            raise CommandError(argv, err.code, output, message_lines=24) from err
+        raise
 
 
 def _env(extra: dict | None) -> dict | None:

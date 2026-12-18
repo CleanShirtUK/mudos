@@ -167,32 +167,53 @@ if ! { [[ -x $LUDUSAVI ]] && "$LUDUSAVI" --version 2>/dev/null | grep -q "0.31.0
     rm -rf "$tmp"
 fi
 GALAXY=$PREFIX/lib/mudos/comet/GalaxyCommunication.exe
-if [[ ! -f $GALAXY ]]; then
-    log "fetching comet's Galaxy service"
-    tmp=$(mktemp -d)
-    curl -fsSL --retry 3 -o "$tmp/d.zip" https://github.com/imLinguin/comet/releases/download/v0.4.1/dummy-service.zip
-    if echo "e89e837fb33d11e4757fe4ff46255ea35d95e1ed32750ef804a28bee8ef7de53  $tmp/d.zip" | sha256sum -c --status; then
-        bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe && install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY"
-    else
-        echo "error: comet's Galaxy service checksum mismatch; not installed" >&2
-    fi
-    rm -rf "$tmp"
+GALAXY_VERSION=v0.4.1
+GALAXY_SHA256=e89e837fb33d11e4757fe4ff46255ea35d95e1ed32750ef804a28bee8ef7de53
+GALAXY_PIN="$GALAXY_VERSION $GALAXY_SHA256"
+GALAXY_STAMP="$GALAXY.pin"
+# The published checksum is of the archive, so record its pin after extraction.
+# Existing installs without a stamp are refreshed once.
+if [[ ! -f $GALAXY || ! -f $GALAXY_STAMP || $(<"$GALAXY_STAMP") != "$GALAXY_PIN" ]]; then
+    (
+        log "fetching comet's Galaxy service ($GALAXY_VERSION)"
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        curl -fsSL --retry 3 -o "$tmp/d.zip" "https://github.com/imLinguin/comet/releases/download/$GALAXY_VERSION/dummy-service.zip"
+        if ! echo "$GALAXY_SHA256  $tmp/d.zip" | sha256sum -c --status; then
+            echo "error: comet's Galaxy service checksum mismatch; not installed" >&2
+            exit 1
+        fi
+        bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe
+        rm -f -- "$GALAXY_STAMP"
+        install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY"
+        printf '%s\n' "$GALAXY_PIN" > "$GALAXY_STAMP"
+    )
 fi
 # Xodus (Nexus backend): Xbox PC / Game Pass GDK/MSIXVC downloader + service.
 XODUS_CLI=$TOOLS_DIR/xodus-cli
 XODUS_SVC=$TOOLS_DIR/xodus-service
-if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC ]]; then
-    log "fetching xodus-cli & xodus-service (nexus-backend 0.2.16)"
-    tmp=$(mktemp -d)
-    curl -fsSL --retry 3 -o "$tmp/x.txz" https://github.com/domsvoboda/nexus-backend/releases/download/backend-v0.2.16/xodus-nexus-backend-0.2.16-linux-x86_64.tar.xz
-    if echo "6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473  $tmp/x.txz" | sha512sum -c --status; then
-        tar -xf "$tmp/x.txz" -C "$tmp" \
-            && install -Dm755 "$tmp/xodus-nexus-backend-0.2.16-linux-x86_64/xodus-cli" "$XODUS_CLI" \
-            && install -Dm755 "$tmp/xodus-nexus-backend-0.2.16-linux-x86_64/xodus-service" "$XODUS_SVC"
-    else
-        echo "error: xodus nexus-backend checksum mismatch; not installed" >&2
-    fi
-    rm -rf "$tmp"
+XODUS_VERSION=0.2.16
+XODUS_SHA512=6010c0ffbc3b56768119981a39485af9aa6932e0837e0140f4ce754467f6eecaa09907efeaa8142be1d405108319b14cb8d4d80f67b2b43ee0126feda9a21473
+XODUS_PIN="$XODUS_VERSION $XODUS_SHA512"
+XODUS_STAMP="$TOOLS_DIR/.xodus-nexus-backend.pin"
+if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC || ! -f $XODUS_STAMP || $(<"$XODUS_STAMP") != "$XODUS_PIN" ]]; then
+    (
+        log "fetching xodus-cli & xodus-service (nexus-backend $XODUS_VERSION)"
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        archive="xodus-nexus-backend-$XODUS_VERSION-linux-x86_64"
+        curl -fsSL --retry 3 -o "$tmp/x.txz" "https://github.com/domsvoboda/nexus-backend/releases/download/backend-v$XODUS_VERSION/$archive.tar.xz"
+        if ! echo "$XODUS_SHA512  $tmp/x.txz" | sha512sum -c --status; then
+            echo "error: xodus nexus-backend checksum mismatch; not installed" >&2
+            exit 1
+        fi
+        tar -xf "$tmp/x.txz" -C "$tmp"
+        [[ -f "$tmp/$archive/xodus-cli" && -f "$tmp/$archive/xodus-service" ]]
+        rm -f -- "$XODUS_STAMP"
+        install -Dm755 "$tmp/$archive/xodus-cli" "$XODUS_CLI"
+        install -Dm755 "$tmp/$archive/xodus-service" "$XODUS_SVC"
+        printf '%s\n' "$XODUS_PIN" > "$XODUS_STAMP"
+    )
 fi
 fi
 
@@ -227,7 +248,9 @@ install -Dm644 -t /etc/pacman.d/hooks "$SRC"/system/pacman/hooks/*.hook
 # Web fonts for sign-in pages (Segoe UI and friends drawn in Inter).
 install -Dm644 -t /etc/fonts/conf.d "$SRC"/system/fontconfig/*.conf
 install -d -m755 /var/lib/mudos
-install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
+if [[ -f "$SRC/docs/architecture.md" ]]; then
+    install -Dm644 "$SRC/docs/architecture.md" "$PREFIX/share/doc/mudos/architecture.md"
+fi
 
 log "installing system integration"
 install -Dm644 -t /etc/systemd/system "$SRC"/system/systemd/system/*.service
