@@ -1,15 +1,32 @@
 # Console Mod Store coverage
 
-The Mod Store uses the catalogue for the installed copy of a game. Browse
-and search both offer **Load more** when a source has another page. If a
-source is unavailable, its retry row appears alongside results from the
-other sources.
+The Mod Store uses the catalogue for the installed copy of a game.
+The home page offers **Search mods**, **All mods**, **Manage installed mods**
+and the mod types reported by each source, with package counts where available.
+Games with zero or one category open the all-mods list directly. Press B to
+return to the home actions. Browse and search both offer **Load more** when
+a source has another page. If a source is unavailable, its retry row appears
+alongside results from the other sources.
+
+Highlighting a mod shows its description, preview, author, category, source,
+version and status. Press A for the full mod detail page. Use the d-pad to
+move between the description and actions, up/down to scroll the description,
+and LB/RB to cycle screenshots. **View full screen** opens the current image.
+The detail page offers compatible files, installation, updates and uninstallation
+through the existing per-game mod profile. Back returns to the highlighted mod
+and then to its category or search action. Both Liquid and Blades use this flow.
+
+The catalogue metadata and RPC changes are in `2517124` on `dev`, and the
+console browsing and detail page are in `f441252`. The full daemon suite
+(524 tests), Python checks and the shell reconfigure/build passed locally.
+The signed-in Workshop session, image loading and controller navigation still
+need console UAT.
 
 | Source | Console coverage |
 |---|---|
-| Steam Workshop | Console Steam installations use Workshop through the signed-in Aurelia session. Results and install or removal requests are checked against the Steam app ID. Availability depends on the game publishing items to Workshop. |
-| GameBanana | Supported emulator and managed PC installations use verified game IDs for known platform or edition splits. Breath of the Wild uses Wii U game ID `5866` or Switch game ID `6386`. Tears of the Kingdom uses Switch game ID `7617`. Other titles use exact titles and recognized platform qualifiers. An ambiguous match displays **No supported catalogue for this game** if there is no other mapped source. |
-| Thunderstore | Windows overlay installations of Inscryption and Cult of the Lamb use their respective BepInEx communities. The store lists non-deprecated packages. The installer stages the verified game-specific loader packs at the game root and installs standard BepInEx plugins, configuration and patchers through the overlay. |
+| Steam Workshop | Console Steam installations use Workshop through the signed-in Aurelia session. Results and install or removal requests are checked against the Steam app ID. Availability depends on the game publishing items to Workshop. The category list uses tags from the first browse page because Aurelia does not provide game-wide tag facets. Tag counts are therefore unknown. Full descriptions and additional preview images come from `workshop show` on supported Aurelia versions. |
+| GameBanana | Supported emulator and managed PC installations use verified game IDs for known platform or edition splits. Breath of the Wild uses Wii U game ID `5866` or Switch game ID `6386`. Tears of the Kingdom uses Switch game ID `7617`. Other titles use exact titles and recognized platform qualifiers. An ambiguous match displays **No supported catalogue for this game** if there is no other mapped source. GameBanana root categories filter the game catalogue by category ID. Descriptions and full-resolution screenshots reuse the cached profile used for compatibility checks. |
+| Thunderstore | Windows overlay installations of Inscryption and Cult of the Lamb use their respective BepInEx communities. The store lists non-deprecated packages, supports category counts and filtering, and displays package icons and descriptions. The installer stages the verified game-specific loader packs at the game root and installs standard BepInEx plugins, configuration and patchers through the overlay. |
 
 GameBanana checks filenames, sizes, checksums and malware status before it
 offers a download. Listings with only formats such as RAR or BNP show
@@ -22,9 +39,10 @@ Thunderstore now uses its gzip-compressed package listing index (`c16a08c` on `d
 one JSON record at a time into an on-disk SQLite catalogue. If the shard
 endpoint is unavailable, the original package endpoint is streamed into the
 same format. Successful snapshots are cached for 15 minutes, with all
-version/dependency metadata retained for installation. Search and browse
-read pages from the database; an interrupted or oversized refresh never
-publishes a partial catalogue. A single record is bounded to 16 MiB of
+version/dependency metadata retained for installation. The versioned index
+also stores package categories and HTTPS icons. Existing older indexes rebuild
+on the next access. Search and browse read pages from the database. An
+interrupted or oversized refresh never publishes a partial catalogue. A single record is bounded to 16 MiB of
 characters, a snapshot to 512 MiB on disk and a fetch pass to four minutes.
 
 On 2026-12-18 the public catalogue check loaded 52,519 Lethal Company packages
