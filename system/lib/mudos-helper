@@ -40,6 +40,85 @@ main_entry() {
     done
 }
 
+# Keep mount targets below a root-controlled directory. A writable parent
+# would let the console user replace a checked mountpoint before mount/chown.
+storage_error() {
+    echo "$*" >&2
+    exit 2
+}
+
+storage_base() {
+    local dir mode
+    for dir in /run/media /run/media/mudos; do
+        [[ ! -L "$dir" ]] || storage_error "refusing symlink: $dir"
+        mkdir -p -- "$dir"
+        [[ -d "$dir" && $(stat -c %u -- "$dir") == 0 ]] ||
+            storage_error "unsafe storage directory: $dir"
+        mode=$(stat -c %a -- "$dir")
+        (( (8#$mode & 022) == 0 )) || storage_error "writable storage directory: $dir"
+    done
+}
+
+storage_check_disk() {
+    local disk=$1 root_src ancestors labels mounts target
+    root_src=$(findmnt -n -o SOURCE /)
+    root_src=${root_src%%\[*}
+    ancestors=$(lsblk -snro PATH "$root_src") || storage_error "cannot identify the system disk"
+    if grep -qxF -- "$disk" <<< "$ancestors"; then
+        storage_error "refusing system disk: $disk"
+    fi
+    labels=$(lsblk -nr -o PARTLABEL "$disk")
+    if grep -qx MUDOS-RECOVERY <<< "$labels"; then
+        storage_error "refusing disk containing the on-disk installer"
+    fi
+    # MOUNTPOINTS includes every mount of each partition (including btrfs
+    # subvolumes). The raw output escapes whitespace and multiple mounts.
+    mounts=$(lsblk -nr -o MOUNTPOINTS "$disk")
+    while IFS= read -r target; do
+        [[ -z "$target" || "$target" =~ ^/run/media/mudos/[A-Za-z0-9_-]+$ ]] ||
+            storage_error "refusing disk with mount outside game storage: $target"
+    done <<< "${mounts//\\x0a/$'\n'}"
+}
+
+storage_check_target() {
+    [[ "$mnt" =~ ^/run/media/mudos/[A-Za-z0-9_-]+$ ]] ||
+        storage_error "invalid storage mountpoint: $mnt"
+    [[ ! -L "$mnt" && ! -L "$mnt/MudosLibrary" ]] ||
+        storage_error "refusing storage symlink: $mnt"
+    [[ ! -e "$mnt" || -d "$mnt" ]] || storage_error "invalid storage directory: $mnt"
+}
+
+storage_mount_library() {
+    local partpath=$1 label=$2 existing=$3
+    storage_base
+    storage_check_target
+    if [[ -n "$existing" ]]; then
+        mountpoint -q -- "$mnt" || storage_error "not a mountpoint: $mnt"
+        mount -o remount,nosuid,nodev,noatime,exec "$partpath" "$mnt"
+    else
+        mkdir -p -- "$mnt"
+        if mountpoint -q -- "$mnt"; then
+            storage_error "storage mountpoint already occupied: $mnt"
+        fi
+        mount -o nosuid,nodev,noatime,exec "$partpath" "$mnt"
+    fi
+    storage_check_target
+    findmnt -rn -M "$mnt" -S "$partpath" >/dev/null ||
+        storage_error "partition is not mounted at $mnt"
+    chown -h mudos:mudos -- "$mnt"
+    # All operations inside the drive run without root privilege, including
+    # existing trees that can contain arbitrary links and files.
+    runuser -u mudos -- bash -eu -c '
+        lib=$1/MudosLibrary
+        [[ ! -L "$lib" ]] || { echo "refusing library symlink" >&2; exit 2; }
+        mkdir -p -- "$lib"/{steam/steamapps,epic,gog,romm,ports,xodus,roms,prefixes}
+        if [[ ! -e "$lib/.mudos-storage.json" ]]; then
+            set -o noclobber
+            printf "{\"managedBy\":\"mudos\",\"label\":\"%s\"}\n" "$2" > "$lib/.mudos-storage.json"
+        fi
+    ' storage-library "$mnt" "$label"
+}
+
 case "$action" in
 boot:*)
     id=${action#boot:}
@@ -295,24 +374,26 @@ storage_format:*|storage-format:*)
     [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || { echo "block device not found: $devpath" >&2; exit 2; }
-    if lsblk -nr -o PARTLABEL "$devpath" | grep -qx 'MUDOS-RECOVERY'; then
-        echo "refusing to format a disk containing the on-disk installer" >&2; exit 2
-    fi
-    # Safety: refuse if this disk backs /, /boot, /home, /var, or /usr
-    root_src=$(findmnt -n -o SOURCE / 2>/dev/null || true)
-    root_src=${root_src%%\[*}
-    root_pk=$(lsblk -no PKNAME "$root_src" 2>/dev/null | head -1 || true)
-    if [[ "$dev" == "$root_pk" || "$devpath" == "$root_src" ]]; then
-        echo "refusing to format system disk $devpath" >&2; exit 2
-    fi
-    if lsblk -n -o MOUNTPOINT "$devpath" 2>/dev/null | grep -Eq '^(/|/boot|/home|/var|/usr|/etc)$'; then
-        echo "refusing to format disk with system mountpoints: $devpath" >&2; exit 2
-    fi
-    # Unmount any existing partitions cleanly
+    exec 9>/run/lock/mudos-storage.lock
+    flock 9
+    storage_check_disk "$devpath"
+    storage_base
+    mnt="/run/media/mudos/$label"
+    storage_check_target
+    # Wait for clean unmounts before destroying the partition table.
     for p in $(lsblk -nr -o PATH "$devpath" | tail -n +2); do
-        umount -l "$p" 2>/dev/null || true
+        if findmnt -rn -S "$p" >/dev/null; then
+            umount -- "$p"
+        fi
     done
-    umount -l "$devpath" 2>/dev/null || true
+    if findmnt -rn -S "$devpath" >/dev/null; then
+        umount -- "$devpath"
+    fi
+    [[ -z $(lsblk -nr -o MOUNTPOINTS "$devpath" | tr -d '[:space:]') ]] ||
+        storage_error "disk is still mounted: $devpath"
+    if mountpoint -q -- "$mnt"; then
+        storage_error "storage mountpoint already occupied: $mnt"
+    fi
     wipefs -af "$devpath"
     if command -v sfdisk >/dev/null 2>&1; then
         printf 'label: gpt\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk --wipe always "$devpath"
@@ -331,40 +412,24 @@ storage_format:*|storage-format:*)
         mkfs.ext4 -F -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part"
     fi
     udevadm settle --timeout=10 || sleep 1
-    mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
-    mudos_gid=$(id -g mudos 2>/dev/null || echo 1000)
-    mnt="/run/media/mudos/$label"
-    mkdir -p "$mnt"
-    mount -o defaults,noatime "$part" "$mnt"
-    mkdir -p "$mnt/MudosLibrary"/{steam/steamapps,epic,gog,romm,ports,xodus,roms,prefixes}
-    chown -R "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary"
-    chown "$mudos_uid:$mudos_gid" "$mnt"
-    printf '{"managedBy":"mudos","label":"%s"}\n' "$label" > "$mnt/MudosLibrary/.mudos-storage.json"
-    chown "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary/.mudos-storage.json"
+    storage_mount_library "$part" "$label" ""
     ;;
 storage_mount:*|storage-mount:*)
     part=${action#*:}
     [[ "$part" =~ ^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$ ]] || { echo "invalid partition: $part" >&2; exit 2; }
     partpath="/dev/$part"
     [[ -b "$partpath" ]] || { echo "partition not found: $partpath" >&2; exit 2; }
-    if [[ $(lsblk -dnro PARTLABEL "$partpath") == MUDOS-RECOVERY ]]; then
-        echo "the on-disk installer cannot be mounted as game storage" >&2; exit 2
-    fi
-    existing=$(lsblk -no MOUNTPOINT "$partpath" 2>/dev/null | head -1 || true)
-    mudos_uid=$(id -u mudos 2>/dev/null || echo 1000)
-    mudos_gid=$(id -g mudos 2>/dev/null || echo 1000)
-    if [[ -n "$existing" ]]; then
-        mnt="$existing"
-    else
-        lbl=$(lsblk -no LABEL "$partpath" 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9_-')
-        [[ -z "$lbl" ]] && lbl="$part"
-        mnt="/run/media/mudos/$lbl"
-        mkdir -p "$mnt"
-        mount -o defaults,noatime "$partpath" "$mnt"
-    fi
-    mkdir -p "$mnt/MudosLibrary"/{steam/steamapps,epic,gog,romm,ports,xodus,roms,prefixes}
-    chown "$mudos_uid:$mudos_gid" "$mnt" "$mnt/MudosLibrary"
-    chown -R "$mudos_uid:$mudos_gid" "$mnt/MudosLibrary"
+    exec 9>/run/lock/mudos-storage.lock
+    flock 9
+    parent=$(lsblk -dnro PKNAME "$partpath")
+    [[ "$parent" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] ||
+        storage_error "cannot identify parent disk: $partpath"
+    storage_check_disk "/dev/$parent"
+    existing=$(lsblk -dnro MOUNTPOINTS "$partpath")
+    lbl=$(lsblk -dnro LABEL "$partpath" | tr -cd 'A-Za-z0-9_-')
+    [[ -n "$lbl" ]] || lbl="$part"
+    mnt=${existing:-/run/media/mudos/$lbl}
+    storage_mount_library "$partpath" "$lbl" "$existing"
     ;;
 storage_eject:*|storage-eject:*)
     dev=${action#*:}
