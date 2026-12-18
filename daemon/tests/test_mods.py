@@ -3,6 +3,7 @@ import gzip
 import io
 import json
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -78,13 +79,16 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         return rom
 
     async def _catalogue_page(self, **params):
+        return await self._rpc("cataloguePage", **params)
+
+    async def _rpc(self, method, **params):
         server = RpcServer(self.root / "rpc.sock")
         server.register_object("mods", self.mods)
         await server.start()
         try:
             reader, writer = await asyncio.open_unix_connection(server.path)
             try:
-                message = {"jsonrpc": "2.0", "id": 1, "method": "mods.cataloguePage",
+                message = {"jsonrpc": "2.0", "id": 1, "method": "mods." + method,
                            "params": {"gameId": self.game["id"], **params}}
                 writer.write(json.dumps(message).encode() + b"\n")
                 await writer.drain()
@@ -494,6 +498,126 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args for call in aurelia.call_args_list], [first_args, (*first_args, f"--cursor={next_cursor}")])
         self.assertEqual([item["id"] for item in last["items"]], ["workshop:21"])
         self.assertEqual(last["nextCursor"], "")
+
+    async def test_gamebanana_categories_description_gallery_and_cached_detail(self):
+        self._rom("switch", "game.xci")
+        self.game["title"] = "Zelda: Breath of the Wild"
+        mod = banana_mod(42, 6386)
+        mod["_aRootCategory"] = {"_sName": "Skins"}
+        mod["_aPreviewMedia"] = {"_aImages": [{"_sBaseUrl": "https://images.gamebanana.com/img/ss",
+                                                "_sFile": "one.jpg", "_sFile530": "one-530.jpg"}]}
+        profile = {**mod, **banana_profile(42, 6386, "mod.zip"), "_sDescription": "Cool &amp; new",
+                   "_sText": "<p>New <b>skins</b> &amp; textures.</p><p>Two styles<br>Enjoy! &lt;3</p><script>hide()</script>",
+                   "_aSubmitter": {"_sName": "Maker"}, "_sVersion": "2.0", "_nDownloadCount": 500, "_nLikeCount": 12}
+        profile["_aPreviewMedia"] = {"_aImages": mod["_aPreviewMedia"]["_aImages"] + [
+            {"_sBaseUrl": "https://images.gamebanana.com/img/ss", "_sFile": "two.jpg"},
+            {"_sBaseUrl": "https://gamebanana.com.evil.example", "_sFile": "evil.jpg"},
+            {"_sBaseUrl": "http://images.gamebanana.com", "_sFile": "insecure.jpg"},
+        ]}
+        categories = [{"_idRow": 12, "_sName": "Skins", "_nItemCount": 25},
+                      {"_idRow": 13, "_sName": "Audio", "_nItemCount": 8},
+                      {"_idRow": 14, "_sName": "Empty", "_nItemCount": 0}]
+        with patch("mudosd.gamebanana._json", side_effect=[categories, banana_page([mod], complete=False), profile,
+                                                        banana_page([mod])]) as request:
+            result = await self._rpc("categories")
+            self.assertEqual(result, [{"id": "gamebanana:12", "name": "Skins", "count": 25, "source": "gamebanana"},
+                                      {"id": "gamebanana:13", "name": "Audio", "count": 8, "source": "gamebanana"}])
+            first, = await self._catalogue_page(category=result[0]["id"], query="Link")
+            second, = await self._catalogue_page(category=result[0]["id"], source="gamebanana",
+                                                 query="Link", cursor=first["nextCursor"])
+            self.assertEqual(await self._rpc("categories"), result)
+            detail = await self._rpc("detail", package="gamebanana:42")
+            self.assertEqual(await self.mods.rpc_files(self.game["id"], "gamebanana:42"), detail["files"])
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual(request.call_args_list[0].kwargs, {"_idGameRow": 6386, "_sSort": "count"})
+        self.assertEqual(request.call_args_list[1].args, ("Mod/Index",))
+        self.assertEqual(request.call_args_list[1].kwargs, {"_aFilters[Generic_Game]": 6386, "_nPerpage": 30,
+                         "_nPage": 1, "_aFilters[Generic_Category]": "12", "_aFilters[Generic_Name]": "contains,Link"})
+        self.assertEqual(request.call_args_list[3].kwargs["_nPage"], 2)
+        item, = first["items"]
+        self.assertEqual(second["items"], first["items"])
+        self.assertEqual(item["description"], "Cool & new")
+        self.assertEqual(item["category"], "Skins")
+        self.assertEqual(item["thumbnail"], "https://images.gamebanana.com/img/ss/one-530.jpg")
+        self.assertEqual(item["compatibility"], "compatible")
+        self.assertEqual(detail["description"], "New skins & textures.\nTwo styles\nEnjoy! <3")
+        self.assertEqual(detail["screenshots"], ["https://images.gamebanana.com/img/ss/one.jpg",
+                                                "https://images.gamebanana.com/img/ss/two.jpg"])
+        self.assertEqual((detail["author"], detail["version"], detail["downloads"], detail["likes"]), ("Maker", "2.0", 500, 12))
+        self.assertEqual(detail["files"][0]["id"], "200")
+        with (patch("mudosd.gamebanana._json", return_value=banana_profile(42, 5866, "mod.zip")),
+              self.assertRaisesRegex(RpcError, "different game")):
+            await self.mods.rpc_detail(self.game["id"], "gamebanana:43")
+
+    async def test_thunderstore_schema_upgrade_categories_and_detail(self):
+        from mudosd import thunderstore
+        self.game.update(title="Inscryption", platform="windows")
+        self.mods.store.root.mkdir(parents=True)
+        path = self.mods.store.root / "inscryption.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE packages (key TEXT PRIMARY KEY, payload TEXT)")
+            db.execute("INSERT INTO packages VALUES ('old-package', '{}')")
+        packages = [{"full_name": f"Author-Mod_{i}", "name": f"Mod_{i}", "owner": "Author",
+                     "categories": cats, "is_deprecated": i == 3, "versions": [
+                         {"version_number": "1.0.0", "description": "A &amp; B", "downloads": 100-i,
+                          "icon": "https://gcdn.thunderstore.io/icon.png" if i == 0 else "http://bad.example/icon.png"}]}
+                    for i, cats in enumerate([["Gameplay", "Audio", "Audio"], ["Gameplay"], [], ["Deprecated"]])]
+        with (patch("mudosd.thunderstore.read_url", side_effect=[OSError("index unavailable"),
+                    io.BytesIO(json.dumps(packages).encode())]) as read,
+              patch("mudosd.gamebanana._json", side_effect=OSError("unreachable"))):
+            categories = await self._rpc("categories")
+            page, = await self._catalogue_page(category="thunderstore:Audio", query="mod")
+            item, = page["items"]
+            detail = await self._rpc("detail", package=item["id"])
+            self.assertEqual(read.call_count, 2)
+        self.assertEqual([(row["name"], row["count"]) for row in categories], [("Gameplay", 2), ("Audio", 1)])
+        self.assertEqual(item["categories"], ["Gameplay", "Audio"])
+        self.assertEqual(detail["description"], "A & B")
+        self.assertEqual(detail["screenshots"], ["https://gcdn.thunderstore.io/icon.png"])
+        with sqlite3.connect(path) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], thunderstore.SCHEMA_VERSION)
+        with patch("mudosd.thunderstore.read_url", side_effect=AssertionError("reuse upgraded cache")):
+            catalogue = thunderstore.Thunderstore(self.mods.store.root).catalogue("inscryption")
+        self.assertNotIn("old-package", catalogue)
+        self.assertEqual(catalogue.detail("Author-Mod_1")["screenshots"], [])
+        first, cursor = catalogue.page("", 1, 1, "Gameplay")
+        second, end = catalogue.page("", int(cursor), 1, "Gameplay")
+        self.assertEqual([first[0]["id"], second[0]["id"], end], ["Author-Mod_0", "Author-Mod_1", ""])
+
+    async def test_workshop_metadata_tags_and_full_detail(self):
+        self.game.update(provider="steam", id="steam:620", extra={"appId": "620"})
+        steam = SteamProvider(self.ctx)
+        self.ctx.library.provider = lambda _: steam
+        item = {"id": 20, "app_id": 620, "kind": "Item", "title": "Map", "creator_name": "Maker",
+                "short_description": "A short description", "tags": ["Map", "Co-op"],
+                "preview_url": "https://steamusercontent.com/preview.jpg", "subscriptions": 125,
+                "previews": ["https://steamusercontent.com/extra.jpg", "file:///etc/passwd"]}
+        listing = {"app_id": 620, "items": [item], "next_cursor": ""}
+        detail = {"item": item, "description": "[h1]Full map[/h1]\n[b]Description[/b] &amp; more",
+                  "media": [{"kind": "image", "url": "https://steamusercontent.com/full.jpg"},
+                            {"kind": "video", "url": "https://youtube.com/video"}]}
+        with patch.object(steam, "_json", new=AsyncMock(side_effect=[listing, listing, detail])) as aurelia:
+            tags = await self._rpc("categories")
+            result, = await self._catalogue_page(category="workshop:Map", query="puzzle")
+            full = await self._rpc("detail", package="workshop:20")
+        self.assertEqual([cat["id"] for cat in tags], ["workshop:Co-op", "workshop:Map"])
+        self.assertIsNone(tags[0]["count"])
+        self.assertIn("--tag=Map", aurelia.call_args_list[1].args)
+        self.assertIn("--search=puzzle", aurelia.call_args_list[1].args)
+        self.assertEqual(aurelia.call_args_list[2].args, ("workshop", "show", "20"))
+        mod, = result["items"]
+        self.assertEqual(mod["description"], "A short description")
+        self.assertEqual(mod["category"], "Map, Co-op")
+        self.assertEqual(mod["subscriptions"], 125)
+        self.assertEqual(full["description"], "Full map\nDescription & more")
+        self.assertEqual(full["screenshots"], [item["preview_url"], item["previews"][0], detail["media"][0]["url"]])
+        self.assertFalse(full["chooseFile"])
+        self.assertEqual(full["compatibility"], "compatible")
+        with (patch.object(steam, "_json", new=AsyncMock(return_value={"item": {**item, "app_id": 10}})),
+              self.assertRaisesRegex(RpcError, "different game")):
+            await self.mods.rpc_detail(self.game["id"], "workshop:20")
+        with patch.object(steam, "_json", new=AsyncMock(return_value={**listing, "items": [{**item, "tags": []}]})):
+            self.assertEqual(await self._rpc("categories"), [])
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is required")
     async def test_overlay_keeps_base_and_retains_game_local_writes(self):

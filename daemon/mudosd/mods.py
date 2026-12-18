@@ -20,6 +20,7 @@ from threading import Event
 from . import emulator_mods, gamebanana, thunderstore
 from .emulator_settings import system_for
 from .jobs import Job
+from .mod_metadata import https_image, names, plain_text, summary
 from .providers.base import ProviderError
 from .rpc import RpcError
 
@@ -57,6 +58,41 @@ def _extensions(game: dict) -> set[str]:
     if system == "n64":
         extensions.update(emulator_mods.N64_CACHE_EXTENSIONS)
     return extensions
+
+
+def _sources(game: dict) -> list[str]:
+    if _workshop_app(game):
+        return ["workshop"]
+    return ["thunderstore", "gamebanana"] if thunderstore.community_for(game) else ["gamebanana"]
+
+
+def _workshop_text(text: str) -> str:
+    if not isinstance(text, str):
+        return ""
+    text = re.sub(r"\[(img|previewyoutube)(?:=[^\]]*)?\].*?\[/\1\]", "", text, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"\[/?(?:h[1-6]|p|b|i|u|s|spoiler|url|list|olist|quote|code|noparse|table|tr|td|th)(?:=[^\]]*)?\]", "", text, flags=re.IGNORECASE)
+    return plain_text(text.replace("[*]", "\n• "))
+
+
+def _workshop_metadata(item: dict, page: dict | None = None) -> dict:
+    tags = names(item.get("tags"))
+    thumbnail = https_image(item.get("preview_url"))
+    previews = names(item.get("previews"))
+    if page:
+        previews.extend(media.get("url", "") for media in page.get("media", []) if media.get("kind") == "image")
+    screenshots = list(dict.fromkeys(url for value in [thumbnail, *previews] if (url := https_image(value))))
+    description = (page or {}).get("description") or item.get("description") or item.get("short_description") or ""
+    return {"id": f"workshop:{item['id']}", "name": item.get("title", ""),
+            "description": _workshop_text(description), "author": item.get("creator_name") or "",
+            "source": "Steam Workshop", "version": item.get("version") or "",
+            "category": ", ".join(tags), "categories": tags, "thumbnail": thumbnail or next(iter(screenshots), ""),
+            "screenshots": screenshots, "downloads": item.get("lifetime_subscriptions"),
+            "subscriptions": item.get("subscriptions"), "likes": item.get("votes_up")}
+
+
+def _workshop_matches(item: dict, app_id: str) -> bool:
+    return (str(item.get("app_id")) == app_id and item.get("kind") == "Item"
+            and bool(WORKSHOP_PACKAGE.fullmatch(f"workshop:{item.get('id')}")))
 
 
 class Mods:
@@ -180,14 +216,66 @@ class Mods:
             raise RpcError("Could not load the mod catalogue. Try again.")
         return items
 
+    async def rpc_categories(self, game_id: str) -> list[dict]:
+        game = self._game(game_id)
+
+        async def fetch(source: str) -> list[dict]:
+            try:
+                if source == "thunderstore":
+                    catalogue = await self._catalogue(game_id)
+                    categories = await asyncio.to_thread(catalogue.categories)
+                elif source == "gamebanana":
+                    categories = await asyncio.to_thread(self.gamebanana.categories, game["title"],
+                                                         system_for(game) or game["platform"])
+                else:
+                    # Aurelia exposes item tags, but no game-wide tag facet.
+                    # Discover tags in the first browse page; counts are unknown.
+                    items, _ = await self._workshop_results(_workshop_app(game), "", "")
+                    tags = {tag for item in items for tag in item["categories"]}
+                    categories = [{"id": tag, "name": tag, "count": None} for tag in tags]
+                return [{**row, "id": f"{source}:{row['id']}", "source": source} for row in categories]
+            except Exception as err:
+                log.warning("Could not load %s categories for %s: %s", source, game_id, err, exc_info=True)
+                return []
+
+        groups = await asyncio.gather(*(fetch(source) for source in _sources(game)))
+        return sorted((row for group in groups for row in group),
+                      key=lambda row: (-(row.get("count") or 0), row["name"].casefold(), row["id"]))
+
+    def _normalize(self, game_id: str, items: list[dict], *, concise: bool = False) -> list[dict]:
+        installed = {mod.get("source"): mod for mod in self._profile(game_id)}
+        for mod in items:
+            for key, default in (("category", ""), ("categories", []), ("author", ""), ("description", ""),
+                                 ("thumbnail", ""), ("screenshots", []), ("version", ""),
+                                 ("compatibility", "compatible"), ("chooseFile", False)):
+                mod.setdefault(key, default)
+            if concise:
+                mod["description"] = summary(mod["description"])
+            entry = installed.get(mod["id"], {})
+            workshop = WORKSHOP_PACKAGE.fullmatch(mod["id"])
+            mod["installed"] = ("Workshop" if entry else "") if workshop else entry.get(
+                "fileId" if mod["chooseFile"] else "version", "")
+            mod["installedId"] = entry.get("id", "")
+        return items
+
     async def rpc_catalogue_page(self, game_id: str, query: str = "", source: str = "",
-                                 cursor: str = "") -> list[dict]:
+                                 cursor: str = "", category: str = "") -> list[dict]:
         game = self._game(game_id)
         query = query.strip()[:160]
         app_id = _workshop_app(game)
-        sources = ["workshop"] if app_id else ["gamebanana"]
-        if not app_id and thunderstore.community_for(game):
-            sources.insert(0, "thunderstore")
+        sources = _sources(game)
+        if not isinstance(category, str) or len(category) > 512 or "\0" in category:
+            raise RpcError("Invalid catalogue category.", code=412)
+        if category:
+            prefix, separator, value = category.partition(":")
+            if separator and prefix in CATALOGUE_NAMES:
+                if source and source != prefix:
+                    raise RpcError("This category belongs to another catalogue.", code=412)
+                source, category = prefix, value
+            elif not source and len(sources) == 1:
+                source = sources[0]
+            if not source or not category:
+                raise RpcError("Choose a category from this game's catalogue.", code=412)
         if source:
             if source not in sources:
                 raise RpcError("This catalogue is unavailable for the game.", code=412)
@@ -195,21 +283,19 @@ class Mods:
         if (not isinstance(cursor, str) or len(cursor) > 2048 or "\0" in cursor
                 or (cursor and (not source or (source != "workshop" and not re.fullmatch(r"[1-9][0-9]{0,6}", cursor))))):
             raise RpcError("Invalid catalogue page.", code=412)
-        installed = {mod.get("source"): mod for mod in self._profile(game_id)}
-
         async def fetch(provider: str) -> dict:
             name = CATALOGUE_NAMES[provider]
             result = {"id": provider, "name": name, "state": "ready", "items": [], "nextCursor": "", "message": ""}
             try:
                 if provider == "workshop":
-                    items, next_cursor = await self._workshop_results(app_id, query, cursor)
+                    items, next_cursor = await self._workshop_results(app_id, query, cursor, category)
                 elif provider == "thunderstore":
-                    items, next_cursor = await self._thunderstore_results(game_id, query, int(cursor or 1))
+                    items, next_cursor = await self._thunderstore_results(game_id, query, int(cursor or 1), category)
                 else:
                     page = int(cursor or 1)
                     listing = await asyncio.to_thread(
                         self.gamebanana.search, game["title"], system_for(game) or game["platform"],
-                        query, page, _extensions(game),
+                        query, page, _extensions(game), category,
                     )
                     if listing is None:
                         return {**result, "state": "unmapped"}
@@ -220,13 +306,7 @@ class Mods:
                 message = str(err) if provider == "workshop" and isinstance(err, (RpcError, ProviderError)) else ""
                 return {**result, "state": "unavailable", "message": message}
 
-            for mod in items:
-                entry = installed.get(mod["id"], {})
-                if provider == "workshop":
-                    mod["installed"] = "Workshop" if entry else ""
-                else:
-                    mod["installed"] = entry.get("fileId" if provider == "gamebanana" else "version", "")
-            return {**result, "items": items, "nextCursor": next_cursor}
+            return {**result, "items": self._normalize(game_id, items, concise=True), "nextCursor": next_cursor}
 
         return await asyncio.gather(*(fetch(provider) for provider in sources))
 
@@ -239,38 +319,62 @@ class Mods:
         except ProviderError as err:
             raise RpcError(f"Steam Workshop: {err}") from err
 
-    async def _workshop_results(self, app_id: str, query: str, cursor: str) -> tuple[list[dict], str]:
+    async def _workshop_results(self, app_id: str, query: str, cursor: str,
+                                category: str = "") -> tuple[list[dict], str]:
         browse = getattr(self.ctx.library.provider("steam"), "workshop_browse", None)
         if browse is None:
             raise RpcError("Steam Workshop is unavailable on this installation.", code=412)
-        rows, next_cursor = await browse(app_id, query, cursor)
-        items = [
-            {"id": key, "name": item["title"], "description": "", "author": item.get("creator_name", ""),
-             "source": "Steam Workshop", "version": ""}
-            for item in rows
-            if str(item.get("app_id")) == app_id and item.get("kind") == "Item" and item.get("title")
-            and WORKSHOP_PACKAGE.fullmatch(key := f"workshop:{item.get('id')}")
-        ]
+        rows, next_cursor = await browse(app_id, query, cursor, category)
+        items = [_workshop_metadata(item) for item in rows if _workshop_matches(item, app_id) and item.get("title")]
         return items, next_cursor
 
-    async def _thunderstore_results(self, game_id: str, query: str, page: int) -> tuple[list[dict], str]:
+    async def _thunderstore_results(self, game_id: str, query: str, page: int, category: str = "") -> tuple[list[dict], str]:
         catalogue = await self._catalogue(game_id)
         try:
-            return await asyncio.to_thread(catalogue.page, query, page, CATALOGUE_PAGE_SIZE)
+            return await asyncio.to_thread(catalogue.page, query, page, CATALOGUE_PAGE_SIZE, category)
         except sqlite3.Error as err:
             raise RpcError("Could not read the Thunderstore catalogue. Try again.") from err
+
+    async def rpc_detail(self, game_id: str, package: str) -> dict:
+        game = self._game(game_id)
+        app_id = _workshop_app(game)
+        try:
+            if app_id and (match := WORKSHOP_PACKAGE.fullmatch(package)):
+                # `show` includes the full description and additional media.
+                # Older Aurelia versions can still provide the item's summary.
+                try:
+                    page = await self._workshop("show", match[1])
+                except RpcError:
+                    page = {"item": await self._workshop_item(game, match[1])}
+                item = page.get("item", {})
+                if not _workshop_matches(item, app_id) or str(item.get("id")) != match[1]:
+                    raise ValueError("That Workshop mod belongs to a different game or is unavailable.")
+                detail = _workshop_metadata(item, page)
+            elif not app_id and gamebanana.PACKAGE.fullmatch(package):
+                detail = await asyncio.to_thread(self.gamebanana.detail, game["title"],
+                                                 system_for(game) or game["platform"], package, _extensions(game))
+                detail["files"] = [{k: file[k] for k in ("id", "name", "size", "version")} for file in detail["files"]]
+            elif not app_id and thunderstore.PACKAGE.fullmatch(package):
+                catalogue = await self._catalogue(game_id)
+                detail = await asyncio.to_thread(catalogue.detail, package)
+            else:
+                raise ValueError("Choose a mod from this game's catalogue.")
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as err:
+            raise RpcError(f"Could not load this mod: {err}", code=412) from err
+        detail.setdefault("files", [])
+        return self._normalize(game_id, [detail])[0]
 
     async def rpc_files(self, game_id: str, package: str) -> list[dict]:
         game = self._game(game_id)
         _, files = await self._gamebanana_files(game, package)
         return [{k: file[k] for k in ("id", "name", "size", "version")} for file in files]
 
-    async def _gamebanana_files(self, game: dict, package: str) -> tuple[str, list[dict]]:
+    async def _gamebanana_files(self, game: dict, package: str, fresh: bool = False) -> tuple[str, list[dict]]:
         if _workshop_app(game):
             raise RpcError("Choose a download from this game's mod catalogue.", code=412)
         try:
             return await asyncio.to_thread(self.gamebanana.files, game["title"], system_for(game) or game["platform"],
-                                           package, _extensions(game))
+                                           package, _extensions(game), fresh)
         except (OSError, ValueError, TypeError, KeyError) as err:
             raise RpcError(f"Could not load files for this mod: {err}", code=412) from err
 
@@ -361,7 +465,7 @@ class Mods:
         self._check_idle(game_id)
         self._importing.add(game_id)
         try:
-            name, files = await self._gamebanana_files(game, package)
+            name, files = await self._gamebanana_files(game, package, fresh=True)
             file = next((file for file in files if file["id"] == file_id), None)
             if file is None:
                 raise RpcError("That mod file is no longer available.", code=404)

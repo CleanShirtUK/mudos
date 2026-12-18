@@ -20,8 +20,11 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+from .mod_metadata import https_image, names, plain_text
+
 log = logging.getLogger(__name__)
 BASE = "https://thunderstore.io"
+SCHEMA_VERSION = 1
 CATALOGUE_TTL = 900
 CATALOGUE_SECONDS = 240
 MAX_RECORD_CHARS = 16 << 20
@@ -115,8 +118,11 @@ class Catalogue:
     def __init__(self, path: Path) -> None:
         self._db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, check_same_thread=False)
         self._lock = threading.Lock()
+        if self._db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            self._db.close()
+            raise sqlite3.DatabaseError("Thunderstore catalogue schema has changed.")
+        self._db.execute("SELECT key, categories, icon FROM packages LIMIT 1").fetchone()
         weakref.finalize(self, self._db.close)
-        self._db.execute("SELECT key FROM packages LIMIT 1").fetchone()
 
     def __getitem__(self, key: str) -> dict:
         with self._lock:
@@ -129,19 +135,44 @@ class Catalogue:
         with self._lock:
             return self._db.execute("SELECT 1 FROM packages WHERE key=?", (key,)).fetchone() is not None
 
-    def page(self, query: str, page: int, size: int) -> tuple[list[dict], str]:
+    @staticmethod
+    def _item(row: tuple) -> dict:
+        key, name, owner, description, version, downloads, categories, icon = row
+        categories = json.loads(categories)
+        return {"id": key, "name": name, "author": owner, "description": description,
+                "version": version, "downloads": downloads, "source": "Thunderstore",
+                "categories": categories, "category": ", ".join(categories),
+                "thumbnail": icon, "screenshots": [icon] if icon else []}
+
+    def categories(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT category.value, count(*) FROM packages, json_each(packages.categories) AS category "
+                "WHERE deprecated=0 GROUP BY category.value ORDER BY count(*) DESC, category.value COLLATE NOCASE"
+            ).fetchall()
+        return [{"id": name, "name": name, "count": count} for name, count in rows]
+
+    def detail(self, key: str) -> dict:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT key, name, owner, description, version, downloads, categories, icon FROM packages WHERE key=?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(key)
+        return self._item(row)
+
+    def page(self, query: str, page: int, size: int, category: str = "") -> tuple[list[dict], str]:
         offset = (page - 1) * size
         with self._lock:
             rows = self._db.execute(
-                "SELECT key, name, owner, description, version, downloads FROM packages "
+                "SELECT key, name, owner, description, version, downloads, categories, icon FROM packages "
                 "WHERE deprecated=0 AND instr(search, ?) > 0 "
+                "AND (? = '' OR EXISTS (SELECT 1 FROM json_each(categories) WHERE value=?)) "
                 "ORDER BY downloads DESC, sort_name, key LIMIT ? OFFSET ?",
-                (query.strip().casefold(), size + 1, offset),
+                (query.strip().casefold(), category, category, size + 1, offset),
             ).fetchall()
-        items = [{"id": key, "name": name, "author": owner, "description": description,
-                  "version": version, "downloads": downloads, "source": "Thunderstore"}
-                 for key, name, owner, description, version, downloads in rows[:size]]
-        return items, str(page + 1) if len(rows) > size else ""
+        return [self._item(row) for row in rows[:size]], str(page + 1) if len(rows) > size else ""
 
 
 class Thunderstore:
@@ -178,7 +209,9 @@ class Thunderstore:
                 db.execute("PRAGMA page_size=4096")
                 db.execute(f"PRAGMA max_page_count={MAX_CATALOGUE_DB // 4096}")
                 db.execute("CREATE TABLE packages (key TEXT PRIMARY KEY, name TEXT, owner TEXT, description TEXT, "
-                           "version TEXT, downloads INTEGER, sort_name TEXT, search TEXT, deprecated INTEGER, payload TEXT)")
+                           "version TEXT, downloads INTEGER, sort_name TEXT, search TEXT, deprecated INTEGER, "
+                           "payload TEXT, categories TEXT, icon TEXT)")
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 try:
                     self._index(db, community)
                 except (OSError, EOFError, ValueError, TypeError, KeyError) as err:
@@ -214,17 +247,19 @@ class Thunderstore:
                     continue
                 name = package["name"].replace("_", " ")
                 latest = versions[0]
-                description = latest.get("description") or ""
+                description = plain_text(latest.get("description"))
+                categories = names(package.get("categories"))
+                icon = https_image(latest.get("icon"))
                 # Browsing needs only the newest version's label. Preserve all
                 # versions' dependency and download metadata for installed mods.
                 payload = {"name": package["name"], "versions": [
                     {k: v[k] for k in ("version_number", "dependencies", "file_size") if k in v}
                     for v in versions
                 ]}
-                db.execute("INSERT OR REPLACE INTO packages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                db.execute("INSERT OR REPLACE INTO packages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                            (key, name, package["owner"], description, latest["version_number"], latest.get("downloads", 0),
                             name.casefold(), f"{name} {key} {description}".casefold(), bool(package.get("is_deprecated")),
-                            json.dumps(payload, separators=(",", ":"))))
+                            json.dumps(payload, separators=(",", ":")), json.dumps(categories), icon))
 
 
 def version_number(text: str) -> tuple[int, ...]:

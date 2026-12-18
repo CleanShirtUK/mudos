@@ -18,9 +18,9 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import sys
-import shlex
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,7 +39,7 @@ DAEMON_UNIT = "mudos-aurelia.service"
 # Steam turning a logon away. Trying again on our own only makes it worse:
 # each try is more logons, and enough of them get the account rate-limited
 # (which Aurelia also reports as "invalid credentials").
-REJECTED = re.compile(r"invalid credentials|access ?denied|access_denied|revoked|rate ?limit|expired", re.I)
+REJECTED = re.compile(r"invalid credentials|access ?denied|access_denied|revoked|rate ?limit|expired", re.IGNORECASE)
 CLIENT_UNIT = "mudos-steam-client"   # Valve's client, started early at boot
 ACCOUNT_TTL = 30.0
 
@@ -165,10 +165,12 @@ class SteamProvider(Provider):
         """Use the console's signed-in Steam session for Workshop operations."""
         return await self._json("workshop", *args, timeout=timeout)
 
-    async def workshop_browse(self, app_id: str, query: str, cursor: str) -> tuple[list[dict], str]:
+    async def workshop_browse(self, app_id: str, query: str, cursor: str, category: str = "") -> tuple[list[dict], str]:
         args = ["browse", app_id, "--count", "30"]
         if query:
             args.extend([f"--search={query}", "--sort", "text"])
+        if category:
+            args.append(f"--tag={category}")
         if cursor:
             args.append(f"--cursor={cursor}")
         response = await self.workshop(*args)
@@ -224,7 +226,7 @@ class SteamProvider(Provider):
     async def _reject(self, message: str) -> None:
         if self.rejected():
             return
-        reason = "rate-limited" if re.search(r"rate ?limit", message, re.I) else "the sign-in is no longer accepted"
+        reason = "rate-limited" if re.search(r"rate ?limit", message, re.IGNORECASE) else "the sign-in is no longer accepted"
         log.warning("Steam turned the logon away (%s): no more automatic logons until the player "
                     "signs in again", _redact(message))
         self._rejected_path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +277,7 @@ class SteamProvider(Provider):
         assert self._login.stdout is not None
         try:
             url = await asyncio.wait_for(self._next_challenge(self._login), 30)
-        except (asyncio.TimeoutError, ProviderError):
+        except (TimeoutError, ProviderError):
             await self._cancel_login()
             raise ProviderError("Steam did not offer a sign-in code. Check the network and try again.")
         self._login_task = asyncio.create_task(self._watch_login(self._login))
@@ -333,7 +335,7 @@ class SteamProvider(Provider):
             proc.terminate()
             try:
                 await asyncio.wait_for(proc.wait(), 5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
 
     async def sign_in_cancel(self) -> None:
@@ -400,7 +402,7 @@ class SteamProvider(Provider):
         return entries
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job", install_root=None) -> None:
+    async def install(self, game: dict, job: Job, install_root=None) -> None:
         app_id = game["extra"]["appId"]
         await self._ensure_ready()
         lib_opts: list[str] = []
@@ -472,7 +474,7 @@ class SteamProvider(Provider):
         platforms = {str(p).lower() for p in (info or {}).get("platforms") or []}
         return "linux" if "linux" in platforms else None
 
-    async def move_game(self, game: dict, target_library: Path, job: "Job") -> Path:
+    async def move_game(self, game: dict, target_library: Path, job: Job) -> Path:
         app_id = game["extra"]["appId"]
         await self._ensure_ready()
         (target_library / "steamapps").mkdir(parents=True, exist_ok=True)
@@ -498,11 +500,11 @@ class SteamProvider(Provider):
                     keys.append(str(app))
         return keys
 
-    async def update(self, game: dict, job: "Job") -> None:
+    async def update(self, game: dict, job: Job) -> None:
         await self._ensure_ready()
         await self._install(game["extra"]["appId"], job, verb="update")
 
-    async def _install(self, app_id: str, job: "Job", *options: str, verb: str = "install") -> None:
+    async def _install(self, app_id: str, job: Job, *options: str, verb: str = "install") -> None:
         job.update(stage="Preparing", progress=-1, force=True)
         proc = await asyncio.create_subprocess_exec(
             self.exe, "--json", verb, *options, app_id, env={**os.environ, **self._env()},
@@ -544,7 +546,7 @@ class SteamProvider(Provider):
             if proc.returncode is None:
                 try:
                     await asyncio.wait_for(proc.wait(), 20)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     proc.kill()
             raise
         if code != 0:
@@ -598,7 +600,7 @@ class SteamProvider(Provider):
         # After a sign-in it can no longer use, the client keeps the account
         # but turns automatic sign-in off; started then, it asks "Who's
         # playing?" in its own big-screen interface. That is not signed in.
-        if re.search(r'"(?:Allow)?AutoLogin"\s+"0"', users, re.I):
+        if re.search(r'"(?:Allow)?AutoLogin"\s+"0"', users, re.IGNORECASE):
             return False
         return bool(re.search(r'"RememberPassword"\s+"1"', users))
 
@@ -882,7 +884,7 @@ async def _quiet_run(argv: list[str], env: dict, timeout: float, cwd: str | None
                                                 stderr=asyncio.subprocess.DEVNULL)
     try:
         await asyncio.wait_for(proc.wait(), timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         log.warning("%s took too long; stopped", Path(argv[1] if len(argv) > 1 else argv[0]).name)
 
@@ -954,7 +956,7 @@ def _case_path(root: Path, rel: str) -> Path | None:
 
 # Redistributable DLLs Wine also provides, where Microsoft's are better.
 # Not XAudio/XInput: Wine's (FAudio, SDL) are the ones that work.
-_REDIST_DLL = re.compile(r"^(d3dx9_\d+|d3dx10(_\d+)?|d3dx11_\d+|d3dcompiler_(3\d|4[0-3]))\.dll$", re.I)
+_REDIST_DLL = re.compile(r"^(d3dx9_\d+|d3dx10(_\d+)?|d3dx11_\d+|d3dcompiler_(3\d|4[0-3]))\.dll$", re.IGNORECASE)
 
 
 def _native_redist_dlls(pfx: Path) -> list[str]:
@@ -974,7 +976,7 @@ def _native_redist_dlls(pfx: Path) -> list[str]:
 def _steam_running() -> bool:
     import subprocess
     return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "steam"],
-                          stdout=subprocess.DEVNULL).returncode == 0
+                          stdout=subprocess.DEVNULL, check=False).returncode == 0
 
 
 def _no_linux_build(err: Exception) -> bool:
@@ -1012,11 +1014,11 @@ def _client_state() -> str:
     grace period without one is wedged."""
     import subprocess
     uid = str(os.getuid())
-    pids = subprocess.run(["pgrep", "-u", uid, "-x", "steam"], capture_output=True, text=True).stdout.split()
+    pids = subprocess.run(["pgrep", "-u", uid, "-x", "steam"], capture_output=True, text=True, check=False).stdout.split()
     if not pids:
         return "down"
     if subprocess.run(["pgrep", "-u", uid, "-f", "steamwebhelper"],
-                      stdout=subprocess.DEVNULL).returncode == 0:
+                      stdout=subprocess.DEVNULL, check=False).returncode == 0:
         return "ready"
     age = _process_age(pids[0])
     return "starting" if age is None or age < CLIENT_START_GRACE else "wedged"
@@ -1056,28 +1058,28 @@ def _want_branch(root: Path, app: str, branch: str, folder: str) -> None:
         current = manifest.read_text(errors="replace")
     except OSError:
         current = ""
-    if not re.search(r'"BetaKey"\s+"%s"' % re.escape(branch), current):
+    if not re.search(rf'"BetaKey"\s+"{re.escape(branch)}"', current):
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(
-            '"AppState"\n{\n\t"appid"\t\t"%s"\n\t"Universe"\t\t"1"\n\t"StateFlags"\t\t"1026"\n'
-            '\t"installdir"\t\t"%s"\n\t"AutoUpdateBehavior"\t\t"0"\n'
-            '\t"UserConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n'
-            '\t"MountedConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n}\n' % (app, folder, branch, branch))
+            f'"AppState"\n{{\n\t"appid"\t\t"{app}"\n\t"Universe"\t\t"1"\n\t"StateFlags"\t\t"1026"\n'
+            f'\t"installdir"\t\t"{folder}"\n\t"AutoUpdateBehavior"\t\t"0"\n'
+            f'\t"UserConfig"\n\t{{\n\t\t"BetaKey"\t\t"{branch}"\n\t}}\n'
+            f'\t"MountedConfig"\n\t{{\n\t\t"BetaKey"\t\t"{branch}"\n\t}}\n}}\n')
     config = root / "config/config.vdf"
     try:
         text = config.read_text(errors="replace")
     except OSError:
         return
-    mapping = re.search(r'"CompatToolMapping"\s*\{', text, re.I)
-    if mapping and re.search(r'"%s"\s*\{' % app, text[mapping.end():mapping.end() + 4000]):
+    mapping = re.search(r'"CompatToolMapping"\s*\{', text, re.IGNORECASE)
+    if mapping and re.search(rf'"{app}"\s*\{{', text[mapping.end():mapping.end() + 4000]):
         return   # already has one (a player's own choice stays)
     tools = sorted((root / "compatibilitytools.d").glob("GE-Proton*"), reverse=True)
     tool = tools[0].name if tools else "proton_experimental"
-    entry = '\n"%s"\n{\n"name"\t\t"%s"\n"config"\t\t""\n"priority"\t\t"250"\n}' % (app, tool)
+    entry = f'\n"{app}"\n{{\n"name"\t\t"{tool}"\n"config"\t\t""\n"priority"\t\t"250"\n}}'
     if mapping:
         text = text[:mapping.end()] + entry + text[mapping.end():]
     else:
-        steam = re.search(r'"Steam"\s*\{', text, re.I)
+        steam = re.search(r'"Steam"\s*\{', text, re.IGNORECASE)
         if not steam:
             return
         text = text[:steam.end()] + '\n"CompatToolMapping"\n{' + entry + "\n}" + text[steam.end():]
@@ -1093,7 +1095,7 @@ def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
         text = path.read_text(errors="replace")
     except OSError:
         return
-    head = re.search(r'"%s"\s*\{' % re.escape(section), text, re.I)
+    head = re.search(rf'"{re.escape(section)}"\s*\{{', text, re.IGNORECASE)
     if not head:
         return
     # The block's end: the brace that closes it.
@@ -1105,11 +1107,11 @@ def _vdf_set(path: Path, section: str, values: dict[str, str]) -> None:
     indent = re.search(r"\n(\s*)\"", block)
     pad = indent.group(1) if indent else "\t"
     for key, value in values.items():
-        line = re.compile(r'^(\s*"%s"\s*)"[^"]*"' % re.escape(key), re.M)
+        line = re.compile(rf'^(\s*"{re.escape(key)}"\s*)"[^"]*"', re.MULTILINE)
         if line.search(block):
-            block = line.sub(lambda m: m.group(1) + '"%s"' % value, block, count=1)
+            block = line.sub(lambda m, value=value: m.group(1) + f'"{value}"', block, count=1)
         else:
-            block = '\n%s"%s"\t\t"%s"' % (pad, key, value) + block
+            block = f'\n{pad}"{key}"\t\t"{value}"' + block
     tmp = path.with_suffix(".mudos-tmp")
     tmp.write_text(text[:head.end()] + block + text[i - 1:])
     tmp.replace(path)
