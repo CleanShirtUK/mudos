@@ -11,6 +11,7 @@ SubPage {
     property bool editing: false
     property bool working: false
     property string error: ""
+    property string migrationMessage: ""
     // Opened from first-start setup: done goes back there.
     property bool fromSetup: false
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
@@ -19,30 +20,58 @@ SubPage {
     Component.onCompleted: refresh()
     Connections {
         target: Backend
-        function onNotification(method, params) { if (method === "saves.homeChanged") page.status = params }
+        function onNotification(method, params) {
+            if (method === "saves.homeChanged") page.status = params
+            else if (method === "saves.homeMigration") page.migrationMessage = (params && params.message) || ""
+        }
     }
     // Keep window activeFocus when switching between menu and form (hiding
     // the focused item in Qt Quick otherwise drops window focus to null).
     onEditingChanged: Qt.callLater(() => { if (page.editing) form.forceActiveFocus(); else menu.forceActiveFocus() })
     onBack: function() {
+        if (switchConfirm.visible) { switchConfirm.close(); return true }
         if (page.working) return true
         if (page.editing) { page.editing = false; return true }
         return false
     }
 
-    function setUp(values) {
+    function setUp(values, skipPull) {
         page.error = ""
+        page.migrationMessage = ""
         page.working = true
-        Backend.call("saves.homeSetUp", { host: values.host, user: values.user, password: values.password || "",
-                                           folder: values.folder || "mudos-saves" }, (r, err) => {
+        Backend.call("saves.homeSetUp", {
+            host: values.host, user: values.user, password: values.password || "",
+            folder: values.folder || "mudos-saves",
+            allowSwitchConfirm: true, skipPull: !!skipPull
+        }, (r, err) => {
             page.working = false
+            page.migrationMessage = ""
             // The error shows in the form: open it (filled in) if a menu
             // action failed, so a failure is never silent.
             if (err) { page.error = err; page.editing = true; return }
+            if (r && r.needsConfirm) {
+                switchConfirm.ask(
+                    qsTr("Could not reach %1").arg(r.oldName || qsTr("previous destination")),
+                    r.message || qsTr("Switch anyway using this console's local backups?"),
+                    qsTr("Switch anyway"),
+                    () => page.setUp(values, true),
+                    true
+                )
+                return
+            }
             page.status = r
             page.editing = false
             menu.forceActiveFocus()
-            page.shell.toast("Saves back up to " + r.host, "good")
+            if (r && r.migration && r.migration.migrated) {
+                page.shell.toast(
+                    r.migration.source === "local"
+                        ? qsTr("Switched to %1 with local backups").arg(r.host)
+                        : qsTr("Switched to %1 and copied saves from %2").arg(r.host).arg(r.migration.from),
+                    "good"
+                )
+            } else {
+                page.shell.toast(qsTr("Saves back up to %1").arg(r.host), "good")
+            }
             if (page.fromSetup) page.shell.pop()
         })
     }
@@ -92,10 +121,11 @@ SubPage {
         visible: page.editing
         focus: page.editing
         anchors.fill: parent
-        submitText: page.working ? "Connecting…" : "Connect"
+        submitText: page.working ? (page.migrationMessage ? qsTr("Migrating…") : qsTr("Connecting…")) : qsTr("Connect")
         requireAll: false
-        message: page.error || (page.working ? "Connecting to the server and adding the console's key…"
-                 : "The server's name or address, your user name and password there, and a folder in your home for the saves.")
+        message: page.error || (page.working
+                 ? (page.migrationMessage || qsTr("Connecting to the server and adding the console's key…"))
+                 : qsTr("The server's name or address, your user name and password there, and a folder in your home for the saves."))
         error: !!page.error
         fields: [{ id: "host", label: "Server", value: page.status.host ? page.status.host + (page.status.port && page.status.port !== 22 ? ":" + page.status.port : "") : "" },
                  { id: "user", label: "User name", value: page.status.user || "" },
@@ -106,5 +136,12 @@ SubPage {
             if (!(values.host || "").trim() || !(values.user || "").trim()) { page.error = "Enter the server and your user name there."; return }
             page.setUp({ host: values.host.trim(), user: values.user.trim(), password: values.password || "", folder: (values.folder || "").trim() })
         }
+    }
+
+    ConfirmDialog {
+        id: switchConfirm
+        parent: page
+        anchors.fill: parent
+        returnFocus: page.editing ? form : menu
     }
 }

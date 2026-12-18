@@ -36,8 +36,8 @@ import urllib.request
 import uuid
 import zipfile
 import zlib
+from datetime import UTC, datetime
 from glob import escape as glob_escape
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -104,14 +104,14 @@ def _md5(path: Path) -> str:
 
 
 def _iso(t: float) -> str:
-    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+    return datetime.fromtimestamp(t, UTC).isoformat()
 
 
 def _when(text: str | None) -> float:
     if not text:
         return 0.0
     try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+        return datetime.fromisoformat(text).timestamp()
     except ValueError:
         return 0.0
 
@@ -151,7 +151,7 @@ def epic_save_path(folder: str, drive_c: Path, install: str, account: str) -> Pa
               "{epicid}": account}
     path = folder.replace("\\", "/")
     for key, real in values.items():
-        path = re.sub(re.escape(key), str(real).replace("\\", "\\\\"), path, flags=re.I)
+        path = re.sub(re.escape(key), str(real).replace("\\", "\\\\"), path, flags=re.IGNORECASE)
     if "{" in path or not path.startswith("/"):
         return None
     return Path(os.path.normpath(path))
@@ -174,7 +174,7 @@ def _drive_c(prefix: Path) -> Path:
 
 
 class CloudSaves:
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self._locks: dict[str, asyncio.Lock] = {}
         self._gog_cache: dict[str, list[dict]] = {}
@@ -260,23 +260,39 @@ class CloudSaves:
     async def rpc_home_status(self) -> dict:
         return self.home.status()
 
-    async def rpc_home_set_up(self, host: str, user: str, password: str = "", folder: str = "mudos-saves") -> dict:
+    async def rpc_home_set_up(
+        self,
+        host: str,
+        user: str,
+        password: str = "",
+        folder: str = "mudos-saves",
+        skip_pull: bool = False,
+        allow_switch_confirm: bool = False,
+    ) -> dict:
         """The player's home server for saves no store keeps: their password,
         once, adds the console's key there (and is not kept)."""
         async with self._home_lock:
-            status = await self.home.set_up(host, user, password, folder)
-        self.ctx.rpc.notify("saves.homeChanged", status)
+            if skip_pull or allow_switch_confirm:
+                status = await self.home.set_up(
+                    host, user, password, folder,
+                    skip_pull=skip_pull, allow_switch_confirm=allow_switch_confirm,
+                )
+            else:
+                status = await self.home.set_up(host, user, password, folder)
+        if not status.get("needsConfirm"):
+            self.ctx.rpc.notify("saves.homeChanged", self.home.status())
         return status
 
     async def rpc_home_cloud_start(self, kind: str, address: str = "", user: str = "", password: str = "") -> dict:
         return await self.home.start_cloud(kind, address, user, password)
 
-    async def rpc_home_cloud_poll(self, code: str = "") -> dict:
+    async def rpc_home_cloud_poll(self, code: str = "", skip_pull: bool = False) -> dict:
         async with self._home_lock:
-            if not await self.home.poll_cloud(code):
-                return {"ready": False}
+            result = await self.home.poll_cloud(code, skip_pull=skip_pull)
+        if not result.get("ready"):
+            return result
         self.ctx.rpc.notify("saves.homeChanged", self.home.status())
-        return {"ready": True}
+        return result
 
     def rpc_home_cloud_cancel(self) -> None:
         self.home.cancel_login()
@@ -367,9 +383,10 @@ class CloudSaves:
                      game["id"], service or "no cloud", state.get("state", "never synced"))
             return "kept"
         await asyncio.to_thread(shutil.rmtree, prefix, True)
-        if service == "home" and (name := state.get("homeName")):
-            if local := await asyncio.to_thread(self._home_backup, name):
-                await asyncio.to_thread(shutil.rmtree, local, True)
+        if service == "home" and (name := state.get("homeName")) and (
+            local := await asyncio.to_thread(self._home_backup, name)
+        ):
+            await asyncio.to_thread(shutil.rmtree, local, True)
         log.info("%s: Wine prefix and local save copy removed; its saves are on %s",
                  game["id"], SERVICE_NAMES.get(service, service))
         return "removed"
@@ -403,7 +420,7 @@ class CloudSaves:
                 async with lock:
                     pass
             await asyncio.wait_for(_drain(), timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.warning("timed out waiting for pending save sync of %s before uninstall", game_id)
 
     async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
@@ -510,7 +527,7 @@ class CloudSaves:
         else:
             flags = ["--skip-download"] + (["--force-upload"] if force else [])
         out = await epic._run("-y", "sync-saves", app, "--save-path", str(path), *flags, timeout=600)
-        if re.search(r"conflict|both .* changed", out, re.I) and not force:
+        if re.search(r"conflict|both .* changed", out, re.IGNORECASE) and not force:
             raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
         return sum(1 for p in path.rglob("*") if p.is_file())
 

@@ -13,11 +13,17 @@ An optional local `~/.config/mudos/home-saves/clients.json` (mode 0600, director
 | Deferred: `webdav` | Empty object | Enter the HTTPS WebDAV folder, user name and an app password on the console. Plain WebDAV has no common phone approval step. |
 
 Use a disposable test account for each provider. The
-connection check creates the mudos-saves folder. The console switches only
-after that succeeds. The previous local backups and connection files stay
-on disk. Turning off stops syncing and keeps credentials. A new cloud
-connection has its own local copy. Only the active destination receives
-backups. The USB seed path remains SSH only.
+connection check creates the mudos-saves folder. When switching from an
+existing destination (for example SSH to Google Drive or Google Drive to
+SSH), Mudos pulls saves and emulator profiles from the current provider into
+a private staging directory, uploads them to the new provider with
+`rclone copy --update` (without deleting from the old provider or
+overwriting newer files on the new one), and switches only after the
+transfer succeeds. If the old provider cannot be reached, Mudos leaves it
+active and asks whether to switch anyway using this console's local backups.
+Turning off stops syncing and keeps credentials. Each cloud connection keeps
+its own local copy, and only the active destination receives backups. The
+USB seed path remains SSH only.
 
 The daemon tests use simulated approvals. Check a real sign-in, a token
 refresh, an upload and a restore on another console before enabling any
