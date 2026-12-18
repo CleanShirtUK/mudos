@@ -13,8 +13,22 @@ polkit.addRule(function (action, subject) {
         // Updates; the session itself (recovery's "Start the console"); and
         // the start-up and recovery actions (mudos-helper, its own allow-list).
         if (["mudos-update.service", "mudos-session.service"].indexOf(unit) >= 0 ||
-            /^mudos-helper@[^\/]+\.service$/.test(unit))
-            return polkit.Result.YES;
+            /^mudos-helper@[^\/]+\.service$/.test(unit)) {
+            var verb = action.lookup("verb") || "";
+            var validVerb = unit === "mudos-session.service"
+                ? ["start", "restart", "reset-failed"].indexOf(verb) >= 0
+                : verb === "start";
+            if (validVerb) {
+                try {
+                    if (polkit.spawn(["/usr/lib/mudos/mudos-polkit-caller",
+                                      String(subject.pid)]).trim() === "yes")
+                        return polkit.Result.YES;
+                } catch (err) {
+                    // Untrusted callers, vanished processes and lookup failures.
+                }
+            }
+            return polkit.Result.NO;
+        }
     }
     return polkit.Result.NOT_HANDLED;
 });
