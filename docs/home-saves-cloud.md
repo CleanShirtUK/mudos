@@ -1,14 +1,14 @@
 # Home Saves on a cloud service
 
-Built on 2026-12-15 for the round 2 checks. Google Drive and Dropbox are the v1 cloud choices and ship with Mudos's built-in OAuth app registrations, so **Connect Google Drive** and **Connect Dropbox** appear out of the box in **System › Home Saves** alongside SSH.
+Built on 2026-12-15 for the round 2 checks. Google Drive is the v1 cloud choice alongside SSH and ships with Mudos's built-in OAuth TV app registration, so **Connect Google Drive** appears out of the box in **System › Home Saves**. Dropbox is deferred past v1 because Dropbox lacks OAuth 2.0 device flow and requires manually entering a long authorization code on the console.
 
-An optional local `~/.config/mudos/home-saves/clients.json` (mode 0600, directory 0700) can override either built-in client ID/secret or disable an entry with `null` for development or custom deployments. Never commit private override files.
+An optional local `~/.config/mudos/home-saves/clients.json` (mode 0600, directory 0700) can override the built-in client ID/secret, disable an entry with `null`, or opt in to a deferred provider for testing. Never commit private override files.
 
 | Key | Fields in its object | Sign-in to check |
 |---|---|---|
 | `drive` | `clientId`, `clientSecret` for a TV device client | Scan Google's code. Check the app can create and reopen its own files with drive.file. |
+| Deferred: `dropbox` | `clientId` for an app with offline access | Requires entering the returned code on the console (PKCE; no device flow). |
 | Deferred: `onedrive` | `clientId` for a public device client | Scan and enter the code. Check offline_access, Files.ReadWrite and the default drive. |
-| `dropbox` | `clientId` for an app with offline access | Scan, approve and enter the returned code on the console. Uses PKCE. |
 | Deferred: `nextcloud` | Empty object | Enter the HTTPS server address and scan to grant an app password through Login Flow v2. |
 | Deferred: `webdav` | Empty object | Enter the HTTPS WebDAV folder, user name and an app password on the console. Plain WebDAV has no common phone approval step. |
 

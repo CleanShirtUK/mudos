@@ -45,7 +45,7 @@ FocusScope {
     Column {
         id: column
         anchors { top: parent.top; topMargin: 40; horizontalCenter: parent.horizontalCenter }
-        width: 1100
+        width: Math.min(1100, parent.width)
         spacing: 32
         Text {
             width: parent.width

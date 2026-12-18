@@ -39,10 +39,9 @@ Dropbox are the v1 Home Saves services alongside SSH. A dedicated Mudos
 key will sign the BC-250 package repo. See the
 [follow-up checklist](uat-round-2-new-scope.md) for dumps and inputs.
 
-**Inputs still needed:** Google Drive and Dropbox app registrations and
-test accounts, the release signing public key and confirmed fingerprint,
-the signed package bundle, game dumps for new platforms, and approval to
-build the round 2 images.
+**Inputs still needed:** the release signing public key and confirmed
+fingerprint, the signed package bundle, game dumps for new platforms, and
+approval to build the round 2 images.
 
 **Built, waiting for a person to check (round 2):** B6, B7 (need an ISO),
 B9 (a save made just before Quit reaches the Game Pass cloud), B12 (Home
@@ -60,10 +59,11 @@ follows what they see), B3 (fan noise cleared. The remaining guided run on
 8 cores can exercise graphics-core and clock changes and needs the owner),
 O5 (upstream core).
 
-**Pre-v1 checks still open:** the mod manager (F9) and managed external
-launchers (F10). USB Creator cancellation (F8) and regional formats and
-translation support (L2) are ready for round 2. Translation text can be added
-after v1.
+**Pre-v1 checks still open:** the mod manager (F9). The three managed
+launchers (F10) opened their installer windows on the BC-250. Finish setup
+and verify account access and game launches in round 2. USB Creator
+cancellation (F8) and regional formats and translation support (L2) are ready
+for round 2. Translation text can be added after v1.
 
 **After v1:** L1, translation catalogue content, and the case redesign
 with better cooling.
@@ -86,8 +86,8 @@ with better cooling.
 | F4 | Liquid and Blades use their Guide materials for the listed panels, dialogs and notices. The Blades footer sits below the scrolling list and labels the bumpers. See fixed and round 2. | Themes | User rule, 2026-12-15; [Smaller findings…] |
 | F8 | Cancel an ISO download, write or verification in Mudos Desktop. Checked with a stalled download, a file-backed writer fixture and the GTK UI. Try it on a disposable USB stick in round 2. | Desktop | [Round 2 USB check](uat-round-2-new-scope.md#usb-creator) |
 | F9 | The per-game Mod store offers GameBanana, Thunderstore and console Steam Workshop. Mudos Desktop opens the game's Workshop in native Steam. Supported mods include cartridge patches, Dolphin, PCSX2, PPSSPP and Mupen64Plus-Next texture packs (including `.htc`, `.hts` and Rice PNG ZIPs), Eden and Azahar content packs, Cemu graphic packs, and ZIP overlays for managed PC installs and ports. Remaining game launches and signed-in Workshop checks are on the round 2 checklist. | Library / mods | [Round 2 mod checks](uat-round-2-additions.md#mods-f9); features_backlog.md "F6" |
-| F10 | Managed Battle.net, EA App and Ubisoft Connect in separate prefixes, with their games in the library. | Library / launchers | Promoted to pre-v1; features_backlog.md "F7" |
-| F12 | Google Drive and Dropbox selected for v1, alongside SSH. Live OAuth needs the two app registrations and test accounts. | Saves | User request, UAT 2026-12-14 |
+| F10 | Battle.net, EA app and Ubisoft Connect use separate prefixes. Installer windows opened on the BC-250. Local game discovery and launch arguments passed fixtures. Publisher sign-in, real game installs and Play still need round 2. | Library / launchers | [Round 2 launcher check](uat-round-2-new-scope.md#managed-game-launchers) |
+| F12 | Google Drive selected for v1 alongside SSH, with Mudos's built-in TV OAuth client; live sign-in verified on the console. Dropbox deferred past v1 (no OAuth device flow). Finish save upload/restore and conflict checks in round 2. | Saves | User request, UAT 2026-12-14 / 2026-12-18 |
 | F13 | Match the names or positions in System › Controllers. RetroArch's Nintendo systems and Eden read SDL button labels per pad. GameCube and Wii run the Dolphin core and PSP runs the PPSSPP core. PlayStation keeps its symbol layout. Mixed real pads and Switch still need a round 2 check. | Controllers | User request, UAT 2026-12-14 |
 | F13b | Original presets for Portal, Half-Life 2 and Amnesia. Guide › Controls shows the selected mode on a pad diagram and edits or saves a game's mapping. First hardware pass still due. | Controllers | User request, UAT 2026-12-14 |
 | F20 | Toasts take an optional achievement badge, game art or friend's avatar. Both themes need a round 2 check with real notifications. | Shell / Themes | User request, UAT 2026-12-15 |
@@ -102,6 +102,7 @@ with better cooling.
 
 | # | Item | Area | Details |
 |---|---|---|---|
+| P8 | Show a loading/waiting state (matching Store/Available) in async settings and status menus instead of flashing stale/default values before the initial daemon RPC resolves (e.g., Home Saves briefly showing "Not set up" / SSH instructions before cloud status arrives). Sweep all `SubPage` / async menus (`HomeSavesPage`, `RemoteAccessPage`, `CompanionPage`, `FrameGenPage`, `MetadataPage`, `RetroAchievementsPage`, `StreamingMenu`, `UpdatesPage`, `StoragePage`, `NetworkPage`, `RunnersPage`, `PerfOverlayPage`, `GameLaunchOptionsPage`, `Bc250GuidePage`, `Bc250TuningPage`) and handle initial load failure + focus restore cleanly across Liquid and Blades. | Shell / UX | User, UAT 2026-12-18 (round 2 polish) |
 
 ## From the overnight board and the earlier backlogs
 
@@ -147,6 +148,8 @@ These need the next build. The BC-250 UAT console has some of them by hand
 | System Updates (2026-12-16) reports failed package checks and installs fakeroot. The BC-250 checker found 66 pending packages after the dependency was restored. | c30fdca |
 | F9 (2026-12-17) Console Mod Store uses platform-specific GameBanana IDs, offers more browse and search results from each source, and identifies incompatible files and unavailable providers. Thunderstore adds Windows Cult of the Lamb alongside Inscryption. See [Mod Store coverage](mod-store.md). Signed-in Workshop and console update installation are still due on hardware. | 0fa2602 |
 | F9 (2026-12-16) Mudos Desktop opens the game’s Workshop in native Steam. The GTK action and Steam URI passed local checks. RetroArch opened Rice PNG and `.hts` packs in Save Test and restored its default options after disabling them. An IPS launch changed the homebrew ROM’s reported name and disabling the patch restored it. Round 2 covers the remaining game launches and Steam subscriptions. | c8f504e |
+| F10 (2026-12-16) Managed launcher setup opened the Battle.net, EA app and Ubisoft Connect installer windows on the BC-250. Test accounts and real game launches are on the round 2 checklist. | 506e051 |
+| F8 (2026-12-16) USB Creator cancellation passed stalled-download and writer fixtures and a GTK smoke test. A physical USB retry is on the round 2 checklist. | 6ee8ab4 |
 | L2 (2026-12-16) Regional formats in Setup and System. Checked the selector and examples in Blades and Liquid on the BC-250 and deployed the shell there. A test catalogue verified switching the shell language independently and restoring both choices on restart. | 523a39c |
 | F18 (2026-12-16) RetroArch display scaling, supported core options and Stella TV filters apply on resume. Verified in the normal BC-250 launch flow, including GameCube and Wii at 2× using Vulkan. The console build keeps the shader compiler symbols private. Game profiles stay in the same format. | 186d02f |
 | F18 (2026-12-16) Game settings record the values used at launch and explain whether changes apply on resume or after a restart. An isolated Burnout 3 process on the BC-250 confirmed 16:9 and a round trip from native resolution to 2× and back. Deployed to the BC-250 main session alongside the resolution labels. | 3bd4a8f |

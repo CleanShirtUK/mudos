@@ -64,9 +64,6 @@ DEFAULT_CLIENTS: dict[str, dict[str, str]] = {
         "clientId": "644419529740-1qfdq3d9kmtb3a8glpkd9bv9tnsffkvg.apps.googleusercontent.com",
         "clientSecret": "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",
     },
-    "dropbox": {
-        "clientId": "u374era79gjyo60",
-    },
 }
 
 
