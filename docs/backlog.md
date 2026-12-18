@@ -134,6 +134,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F10 (2026-12-18) Managed launcher setup sessions announce the desktop KB/M profile before starting and preserve it through Guide freeze/thaw. Installed games use their own Controls profile. | 5d468fc |
 | Security (2026-12-18) Storage mount and format reject system and recovery disks, unsafe mountpoints and symlinks. Game drives use nosuid, nodev and noatime with executable support. Library creation runs as mudos. | bf6e01b |
 | Security (2026-12-18) Polkit restricts direct system helper and update starts to the console services and verified console PAM sessions. Game, Flatpak and ordinary login scopes are denied. | 2f46a50 |
 | Security (2026-12-18) SSH accepts mudos public-key authentication only. Companion keys wait up to 120 seconds for fingerprint review on the console. Pending, approved, rejected and expired states are visible to the requesting device. | 4c405d8 |

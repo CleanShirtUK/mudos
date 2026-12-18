@@ -71,6 +71,7 @@ public:
     // Gamescope keeps painting an overlay's last frame after it unmaps, so the
     // overlay stays mapped and is shown/hidden through its opacity (as Steam does).
     Q_INVOKABLE void setOverlayShown(QQuickWindow *window, bool shown);
+    Q_INVOKABLE void showGame();
 
 public slots:
     // Synthetic pointer and keyboard input for the game in front (Gamepad Mode
@@ -95,6 +96,7 @@ private:
     void updateShown();
     QString windowName(xcb_window_t window);
     quint32 rootCardinal(xcb_atom_t atom);
+    quint32 windowCardinal(xcb_window_t window, xcb_atom_t atom);
     xcb_atom_t atom(const char *name);
     static quint32 appIdFor(const QString &gameId);
 

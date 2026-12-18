@@ -116,6 +116,7 @@ void Gamescope::registerNotifier(QQuickWindow *window) {
 void Gamescope::setOverlayShown(QQuickWindow *window, bool shown) {
     if (!m_conn || !window) return;
     setCardinal(xcb_window_t(window->winId()), m_opacity, {shown ? 0xffffffffu : 0u});
+    if (!shown && m_gameInFront) showGame();
 }
 
 void Gamescope::setGame(const QString &id) {
@@ -135,6 +136,19 @@ void Gamescope::setGameInFront(bool v) {
     m_gameInFront = v;
     updateBaseLayer();
     emit gameInFrontChanged();
+}
+
+void Gamescope::showGame() {
+    if (!m_gameAppId) return;
+    // Reassert the game's base layer even when the requested state is already
+    // true. Wine clients can replace or retag windows while the Guide is up.
+    for (xcb_window_t window : std::as_const(m_gameWindows)) {
+        if (windowCardinal(window, m_steamGame) != m_gameAppId)
+            tag(window, m_gameAppId);
+    }
+    if (m_gameInFront) updateBaseLayer();
+    else setGameInFront(true);
+    updateShown();
 }
 
 void Gamescope::updateBaseLayer() {
@@ -159,8 +173,13 @@ void Gamescope::setQuietWindows(const QStringList &patterns) {
 }
 
 quint32 Gamescope::rootCardinal(xcb_atom_t a) {
+    return windowCardinal(m_root, a);
+}
+
+quint32 Gamescope::windowCardinal(xcb_window_t window, xcb_atom_t a) {
+    if (!m_conn) return 0;
     auto *reply = xcb_get_property_reply(
-        m_conn, xcb_get_property(m_conn, 0, m_root, a, XCB_ATOM_CARDINAL, 0, 1), nullptr);
+        m_conn, xcb_get_property(m_conn, 0, window, a, XCB_ATOM_CARDINAL, 0, 1), nullptr);
     quint32 value = 0;
     if (reply && xcb_get_property_value_length(reply) >= 4)
         value = *static_cast<quint32 *>(xcb_get_property_value(reply));
@@ -282,6 +301,10 @@ void Gamescope::readEvents() {
 }
 
 bool Gamescope::pointerBounds(int &x, int &y, int &w, int &h) {
+    // Use the actual focused window (a launcher may have multiple dialogs).
+    // Fall back to its newest mapped top-level window during a focus change.
+    if (m_shownWindow && m_gameWindows.removeAll(m_shownWindow))
+        m_gameWindows.append(m_shownWindow);
     while (!m_gameWindows.isEmpty()) {
         const xcb_window_t win = m_gameWindows.last();
         auto *geo = xcb_get_geometry_reply(m_conn, xcb_get_geometry(m_conn, win), nullptr);

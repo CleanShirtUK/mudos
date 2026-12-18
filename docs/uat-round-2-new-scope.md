@@ -55,9 +55,14 @@ first check. Keep account details out of the test notes. Official downloads:
 - [ ] Ubisoft Connect. Finish setup and install an eligible title. Check that
   a Windows registry entry becomes a library entry, Play opens the right game,
   and removing it in Ubisoft Connect removes it from the library.
-- [ ] On console, the left stick moves the pointer and A clicks in setup.
-  Use the controller normally once a game launches. Verify one Xbox Game
-  Pass partner listing points to Accounts for setup.
+- [ ] On console, the left stick moves the pointer, A clicks, the right stick
+  scrolls, and the keyboard-navigation bindings work in setup and sign-in.
+  Open the Guide and dismiss it repeatedly (Guide and B), including while
+  switching between launcher dialogs. Check the launcher returns to the
+  foreground and pointer input resumes. Repeat with the Guide power menu.
+  Use the controller normally once a game launches, then verify a saved
+  per-game Controls profile. Verify one Xbox Game Pass partner listing points
+  to Accounts for setup.
 
 ## Game dumps to prepare
 

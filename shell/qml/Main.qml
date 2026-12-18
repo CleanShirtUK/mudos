@@ -103,7 +103,7 @@ Window {
     // (B18: a game that takes its grace to close showed and played on).
     property bool quitting: false
     readonly property bool stopCover: runningId !== "" && (quitting
-        || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || hasShownGame))
+        || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || (hasShownGame && !managedLauncherRunning)))
     // Gamescope draws the overlay window above the game: the Guide, quick menus, power, or splash.
     readonly property bool overlayShown: guideOpen || overlayPowerOpen || !!overlayGameLink || launchCover || stopCover
         || transitionCover.opacity > 0
@@ -311,8 +311,13 @@ Window {
         overlayPowerOpen = false
         overlayGameLink = null
         closeGuide(false)
-        Backend.call("library.setFrozen", { frozen: false })
-        Gamescope.gameInFront = true
+        Gamepad.target = null
+        Gamescope.showGame()
+        const id = runningId
+        Backend.call("library.setFrozen", { frozen: false }, () => {
+            if (runningId === id && !guideOpen && !overlayPowerOpen && !overlayGameLink && !quitting)
+                Gamescope.showGame()
+        })
         if (managedLauncherRunning && running.pointer) applyGamepadProfile(running.gamepadProfile)
         Gamepad.passthrough = true
     }
@@ -443,9 +448,9 @@ Window {
         if (!guideOpen) return
         guideOpen = false
         guideMenu.subPanel = ""
-        Gamepad.target = home
-        Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
-        // In KB/M mode, routing input to the session activates the pad grab.
+        // Keep Qt focus off Home while the gamescope base layer is a session.
+        Gamepad.target = stayHome ? home : null
+        if (stayHome) Qt.callLater(() => { if (!runningId) Gamepad.focusTarget() })
         Gamepad.passthrough = !stayHome && Gamescope.gameInFront
     }
     function openOverlayPowerMenu() {
@@ -487,6 +492,7 @@ Window {
         overlayGameLink = null
         Gamescope.game = runningId
         if (runningId) {
+            Gamepad.target = null
             Gamescope.gameInFront = true
             Gamepad.passthrough = true
             const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
