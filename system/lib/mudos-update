@@ -93,11 +93,23 @@ def matches(rel: dict, chan: str) -> bool:
     return not rel.get("prerelease") and str(rel.get("target_commitish") or "").lower() != "dev" and "-dev" not in tag
 
 
+def release_order(rel: dict) -> tuple[str, tuple[int, ...]]:
+    """Prefer publication time, then numeric version components for equal dates.
+
+    GitHub's release list can put dev.9 before dev.10 even though dev.10 was
+    published later. Do not depend on the response's ordering.
+    """
+    published = str(rel.get("published_at") or rel.get("created_at") or "")
+    version = tuple(int(part) for part in re.findall(r"\d+", str(rel.get("tag_name") or "")))
+    return published, version
+
+
 def offered(chan: str, have: dict) -> dict | None:
     """The newest release on the channel, if it is newer than what is installed:
     {tag, commit, name, url, published, notes}."""
-    releases = _get(f"{API}/releases?per_page=25")
-    rel = next((r for r in releases if isinstance(r, dict) and matches(r, chan)), None) if isinstance(releases, list) else None
+    releases = _get(f"{API}/releases?per_page=100")
+    candidates = (r for r in releases if isinstance(r, dict) and matches(r, chan)) if isinstance(releases, list) else ()
+    rel = max(candidates, key=release_order, default=None)
     if not rel:
         return None
     tag = str(rel["tag_name"])

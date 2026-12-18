@@ -1,6 +1,5 @@
 """System › Updates: the root updater's choices, and the daemon's one flow."""
 
-import asyncio
 import importlib.machinery
 import importlib.util
 import json
@@ -14,10 +13,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "daemon"))
 
-from mudosd import updates  # noqa: E402
-from mudosd.providers.epic import epic_build  # noqa: E402
-from mudosd.providers.gog import installed_build  # noqa: E402
-from mudosd.rpc import RpcError  # noqa: E402
+from mudosd import updates
+from mudosd.providers.epic import epic_build
+from mudosd.providers.gog import installed_build
+from mudosd.rpc import RpcError
 
 
 def load_tool():
@@ -33,14 +32,15 @@ A, B = "a" * 40, "b" * 40
 
 
 def releases(*items):
-    base = dict(draft=False, prerelease=False, target_commitish="main", name="", html_url="", body="", published_at="")
+    base = {"draft": False, "prerelease": False, "target_commitish": "main",
+            "name": "", "html_url": "", "body": "", "published_at": ""}
     return [{**base, **i} for i in items]
 
 
 class Choosing(unittest.TestCase):
     def fake_get(self, rels, sha=B, status="ahead"):
         def get(url, timeout=20):
-            if url.endswith("/releases?per_page=25"):
+            if url.endswith("/releases?per_page=100"):
                 return rels
             if "/commits/" in url:
                 return {"sha": sha}
@@ -54,6 +54,45 @@ class Choosing(unittest.TestCase):
         with mock.patch.object(tool, "_get", self.fake_get(rels)):
             self.assertEqual(tool.offered("main", {"commit": A})["tag"], "v1")
             self.assertEqual(tool.offered("dev", {"commit": A})["tag"], "v2-dev.1")
+
+    def test_double_digit_dev_release_is_newest_even_if_list_is_lexical(self):
+        have_tag = "v2026.12.18-dev.9"
+        newest_tag = "v2026.12.18-dev.10"
+        rels = releases(
+            {"tag_name": have_tag, "prerelease": True, "published_at": "2026-12-18T20:13:33Z"},
+            {"tag_name": "v2026.12.18-dev.8", "prerelease": True, "published_at": "2026-12-18T19:49:03Z"},
+            {"tag_name": newest_tag, "prerelease": True, "published_at": "2026-12-18T20:44:46Z"},
+        )
+
+        def get(url, timeout=20):
+            if url.endswith("/releases?per_page=100"):
+                return rels
+            if url.endswith(f"/commits/{newest_tag}"):
+                return {"sha": B}
+            if url.endswith(f"/compare/{A}...{B}"):
+                return {"status": "ahead"}
+            raise AssertionError(url)
+
+        with mock.patch.object(tool, "_get", side_effect=get):
+            self.assertEqual(tool.offered("dev", {"tag": have_tag, "commit": A})["tag"], newest_tag)
+            self.assertIsNone(tool.offered("main", {"tag": have_tag, "commit": A}))
+
+    def test_numeric_order_when_publication_times_are_equal(self):
+        rels = releases({"tag_name": "v2026.12.18-dev.9", "prerelease": True},
+                        {"tag_name": "v2026.12.18-dev.100", "prerelease": True},
+                        {"tag_name": "v2026.12.18-dev.10", "prerelease": True})
+        with mock.patch.object(tool, "_get", self.fake_get(rels)):
+            self.assertEqual(tool.offered("dev", {"commit": A})["tag"], "v2026.12.18-dev.100")
+
+    def test_latest_published_release_respects_channel_and_drafts(self):
+        rels = releases(
+            {"tag_name": "v2026.12.18", "published_at": "2026-12-18T12:00:00Z"},
+            {"tag_name": "v2026.12.18-dev.1", "prerelease": True, "published_at": "2026-12-18T13:00:00Z"},
+            {"tag_name": "v2026.12.19", "draft": True, "published_at": "2026-12-19T12:00:00Z"},
+        )
+        with mock.patch.object(tool, "_get", self.fake_get(rels)):
+            self.assertEqual(tool.offered("main", {"commit": A})["tag"], "v2026.12.18")
+            self.assertEqual(tool.offered("dev", {"commit": A})["tag"], "v2026.12.18-dev.1")
 
     def test_main_never_takes_dev_targets(self):
         rels = releases({"tag_name": "v3", "target_commitish": "dev"}, {"tag_name": "v2-dev.1"})
