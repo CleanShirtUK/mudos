@@ -22,11 +22,16 @@ from .social import Network, NetworkMissing, _time, friend
 
 log = logging.getLogger(__name__)
 API = "https://fluxer.com/api/v1"
+HANDOFF_URL = "https://fluxer.com/login?handoff=1"
 GATEWAY = "wss://gateway.fluxer.com?v=1&encoding=json"
 MEDIA = "https://fluxerusercontent.com"
 POLL_SECONDS = 3
 HANDOFF_SECONDS = 300
 STATES = {"online": "online", "idle": "away", "dnd": "away", "offline": "offline", "invisible": "offline"}
+
+
+def _handoff_url(code: str) -> str:
+    return f"{HANDOFF_URL}&code={urllib.parse.quote(code, safe='')}"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -129,7 +134,9 @@ class FluxerNetwork(Network):
             if self.signed_in():
                 return {"signedIn": True}
             if self._pending:
-                return {"code": self._pending["code"], "expiresAt": self._pending["expiresAt"]}
+                code = self._pending["code"]
+                return {"code": code, "url": _handoff_url(code), "manualUrl": HANDOFF_URL,
+                        "expiresAt": self._pending["expiresAt"]}
             result = await asyncio.to_thread(_request, "POST", "/auth/handoff/initiate", "", {})
             if not isinstance(result, dict):
                 raise RpcError("Fluxer did not return a sign-in code.")
@@ -142,7 +149,8 @@ class FluxerNetwork(Network):
             self._pending = pending
             self._handoff_task = asyncio.create_task(self._poll_handoff(pending))
             self.social.changed()
-            return {"code": code, "expiresAt": pending["expiresAt"]}
+            return {"code": code, "url": _handoff_url(code), "manualUrl": HANDOFF_URL,
+                    "expiresAt": pending["expiresAt"]}
 
     async def _poll_handoff(self, pending: dict) -> None:
         path = "/auth/handoff/" + urllib.parse.quote(pending["code"], safe="")

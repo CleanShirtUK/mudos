@@ -9,9 +9,11 @@ in from another device without an application registration or client secret.
 
 - Accounts and Friends offer Fluxer when the `python-websockets` runtime is
   present. The Dev update installs that dependency through `install.sh`.
-- The console requests a five-minute code from `/v1/auth/handoff/initiate`.
-  On another device, open Fluxer in a browser and choose the sign-in option
-  for another device. Enter the displayed code and approve the console.
+- The console requests a five-minute code from `/v1/auth/handoff/initiate`
+  and displays a QR code for `https://fluxer.com/login?handoff=1&code=<code>`
+  (alongside the manual URL `fluxer.com/login?handoff=1` and approval code).
+  Scanning the QR code opens Fluxer with the code pre-filled so the player
+  can approve the console directly without typing.
   The daemon polls `/v1/auth/handoff/{code}/status` using its private polling
   secret. Cancel and expiry return to the signed-out state. If approval wins
   the race with cancellation, Mudos revokes that newly issued session.

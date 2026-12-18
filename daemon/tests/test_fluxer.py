@@ -59,6 +59,8 @@ class FluxerTests(unittest.IsolatedAsyncioTestCase):
               patch.object(fluxer, "_request", side_effect=[handoff(), completed(), None]) as request):
             result = await self.net.sign_in()
             self.assertEqual(result["code"], CODE)
+            self.assertEqual(result["url"], f"https://fluxer.com/login?handoff=1&code={CODE}")
+            self.assertEqual(result["manualUrl"], "https://fluxer.com/login?handoff=1")
             self.assertNotIn("secret", result)
             self.assertNotIn(SECRET, str(result))
             await self.net._handoff_task

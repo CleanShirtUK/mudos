@@ -7,21 +7,36 @@ SubPage {
     property bool signedIn: !!network.signedIn
     property string account: network.account || ""
     property string code: ""
+    property string url: ""
+    property string manualUrl: ""
     property bool busy: false
     property string error: ""
     title: qsTr("Fluxer")
+    asideMinHeight: 540
+    aside: (page.url && !page.signedIn && !page.error) ? {
+        title: qsTr("Scan with your phone"),
+        about: qsTr("Opens Fluxer with this code filled in so you can approve the console."),
+        qr: page.url,
+        facts: page.code ? [{ label: qsTr("Code"), value: page.code }] : []
+    } : null
     hints: (signedIn || error ? [{ button: "a", text: qsTr("Select") }] : [])
            .concat([{ button: "b", text: qsTr("Back") }])
 
     function start() {
         busy = true
         code = ""
+        url = ""
+        manualUrl = ""
         error = ""
         Backend.call("social.signIn", { network: "fluxer" }, (r, err) => {
             page.busy = false
             if (err) page.error = err
             else if (r.signedIn) page.signedIn = true
-            else page.code = r.code || ""
+            else {
+                page.code = r.code || ""
+                page.url = r.url || ""
+                page.manualUrl = r.manualUrl || "https://fluxer.com/login?handoff=1"
+            }
         })
     }
     Component.onCompleted: if (!signedIn) start()
@@ -31,6 +46,7 @@ SubPage {
         function onNotification(method, params) {
             if (method === "signin.failed" && params.provider === "fluxer") {
                 page.code = ""
+                page.url = ""
                 page.error = params.message || qsTr("Sign-in failed. Try again.")
             } else if (method === "social.changed") {
                 const net = (params.networks || []).find(n => n.id === "fluxer")
@@ -48,7 +64,7 @@ SubPage {
     }
 
     Column {
-        width: Math.min(parent.width, 1050)
+        width: page.aside ? page.listWidth : Math.min(parent.width, 1050)
         spacing: 32
         Text {
             width: parent.width
@@ -58,7 +74,7 @@ SubPage {
             font.pixelSize: Theme.textBody
             text: page.signedIn ? (page.account ? qsTr("Signed in as %1").arg(page.account) : qsTr("Signed in to Fluxer"))
                 : page.error ? page.error
-                : page.code ? qsTr("On another device, open fluxer.com in your browser. Choose ‘Signing in on another device?’, sign in, and enter this code to approve the console.")
+                : page.code ? qsTr("Scan the QR code with your phone to approve this console, or open %1 in a browser and enter this code.").arg(page.manualUrl.replace(/^https?:\/\//, ""))
                 : qsTr("Requesting a sign-in code from Fluxer…")
         }
         Rectangle {
