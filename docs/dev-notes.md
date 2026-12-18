@@ -45,6 +45,11 @@ commit=$(git rev-parse HEAD) &&
 Existing consoles download the source archive for the tagged commit. Publish
 ISO assets separately when there are new USB installation images.
 
+GitHub returned `dev.9` before `dev.10` in its release list. The updater in
+`df4945d` chooses by publication time and numeric version components. Consoles
+still on dev.9 can see the one-time `v2026.12.18-dev.95` upgrade release, which
+contains the fix and the dev.10 changes.
+
 For the first console test, open **System › Updates**, set **Release channel**
 to **Dev**, then choose **Check for updates**. Verify the offered tag, select
 **Update now**, and use **Restart now** when prompted. Check the installed

@@ -631,3 +631,21 @@ Verified locally with native XDG/GIO default-handler and browser-launch
 fixtures, exact URL preservation, registry repair, Python checks, the full
 535-test daemon suite and the shell build. Actual Xbox and Steam approval
 with a publisher account needs the [round 2 console check](uat-round-2-new-scope.md#managed-game-launchers).
+
+
+## Dev console reports dev.9 is current after dev.10 is published (2026-12-18)
+
+Fixed locally in `df4945d`. GitHub resolved `v2026.12.18-dev.10` to
+`94b3772`, two commits ahead of `dev.9` (`8aa1ab9`), and the release was
+published as a prerelease. The release-list endpoint nevertheless put
+dev.9 first and dev.10 below dev.2. The old updater selected the first
+matching entry and returned no update when its commit matched the console.
+
+The updater now chooses the newest eligible release by publication time,
+using numeric tag components for equal timestamps, and requests up to 100
+releases. Main/Dev channel filtering and the commit ancestry check still
+apply. The existing console needs a tag above dev.9 in its old ordering:
+`v2026.12.18-dev.95` carries this updater fix and the dev.10 browser changes.
+Install it through System › Updates and check again after restarting.
+
+All 538 daemon tests passed locally, including the release-order regression.
