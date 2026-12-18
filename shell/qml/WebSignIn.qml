@@ -17,6 +17,8 @@ FocusScope {
     property bool active: false
     signal captured(string value)
     signal cancelRequested()
+    signal pageLoadFailed(string reason)
+    signal pageLoadStarted()
     property bool pointer: false
     property bool done: false
     property double _lastClickMs: 0
@@ -50,6 +52,7 @@ FocusScope {
 
     function pageLoaded(v, info) {
         const url = info.url.toString()
+        if (info.status === WebEngineView.LoadStartedStatus && v === root.front) root.pageLoadStarted()
         if (info.status === WebEngineView.LoadSucceededStatus) {
             v.runJavaScript("(function(){var s=document.createElement('style');s.textContent="
                             + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
@@ -58,6 +61,8 @@ FocusScope {
                                 (body) => root.finish(url + "\n" + (body || "")))
         } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
             root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
+        } else if (info.status === WebEngineView.LoadFailedStatus && v === root.front) {
+            root.pageLoadFailed(info.errorString)
         }
     }
     // Redirects carrying the code in the URL are enough on their own.

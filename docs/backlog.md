@@ -133,6 +133,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| B24 (2026-12-18) Burnout 3 Native v1.5.2 now selects b3launcher in its multi-program archive; port errors identify the project, release and stage. Retry with the SLUS-21050 disc on the console. | 60a492a |
 | System Updates (2026-12-16) reports failed package checks and installs fakeroot. The BC-250 checker found 66 pending packages after the dependency was restored. | c30fdca |
 | F9 (2026-12-17) Console Mod Store uses platform-specific GameBanana IDs, offers more browse and search results from each source, and identifies incompatible files and unavailable providers. Thunderstore adds Windows Cult of the Lamb alongside Inscryption. See [Mod Store coverage](mod-store.md). Signed-in Workshop and console update installation are still due on hardware. | 0fa2602 |
 | F9 (2026-12-16) Mudos Desktop opens the game’s Workshop in native Steam. The GTK action and Steam URI passed local checks. RetroArch opened Rice PNG and `.hts` packs in Save Test and restored its default options after disabling them. An IPS launch changed the homebrew ROM’s reported name and disabling the patch restored it. Round 2 covers the remaining game launches and Steam subscriptions. | c8f504e |

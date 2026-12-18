@@ -15,15 +15,14 @@ import asyncio
 import datetime as dt
 import hashlib
 import logging
-import tempfile
 import re
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
 
 from . import procutil
-
 from .metadata import IGDB_IMAGE, Http, Igdb, best_match, norm_loose
 
 log = logging.getLogger(__name__)
@@ -44,7 +43,7 @@ CURRENCIES = {"GB": "GBP", "US": "USD", "CA": "CAD", "AU": "AUD", "JP": "JPY", "
               "SE": "SEK", "DK": "DKK", "PL": "PLN", "BR": "BRL", "NZ": "NZD"}
 # Not games: soundtracks, artbooks and the like that Steam lists as apps.
 EXTRAS = re.compile(r"\b(soundtrack|ost|artbook|art book|wallpapers?|season pass|dlc)\b"
-                    r"|^(steam (machine|deck|controller|frame|link)|valve index)\b", re.I)
+                    r"|^(steam (machine|deck|controller|frame|link)|valve index)\b", re.IGNORECASE)
 TTL = {"home": 1800.0, "search": 600.0, "game": 900.0, "media": 86400.0}
 
 
@@ -123,11 +122,13 @@ class Store:
         self._cache[f"{kind}:{key}"] = (time.time(), value)
         return value
 
-    async def _get(self, http: Http, url: str) -> Any:
+    async def _get(self, http: Http, url: str, *, required: bool = False) -> Any:
         try:
             return await asyncio.to_thread(http.call, url, headers={})
-        except Exception as err:  # noqa: BLE001 - one store being down leaves the rest
+        except Exception as err:
             log.warning("store fetch failed: %s: %s", urllib.parse.urlsplit(url).hostname, err)
+            if required:
+                raise
             return None
 
     def _igdb_client(self) -> Igdb | None:
@@ -180,7 +181,7 @@ class Store:
                                  currency=currency)], self._steam_art(app, wide))
 
     async def _steam_featured(self) -> dict[str, list[dict]]:
-        data = await self._get(self.steam, f"{STEAM}featuredcategories/?cc={self.country}&l=english") or {}
+        data = await self._get(self.steam, f"{STEAM}featuredcategories/?cc={self.country}&l=english", required=True) or {}
         out: dict[str, list[dict]] = {}
         for key in ("specials", "top_sellers", "new_releases"):
             rows = (data.get(key) or {}).get("items") or []
@@ -231,11 +232,11 @@ class Store:
                                  ("wide", p.get("coverHorizontal"))) if v}
         return item(p["title"], [offer("gog", p["id"], url, cents=cents, original=original, currency=cur)], art)
 
-    async def _gog(self, **params: str) -> list[dict]:
+    async def _gog(self, *, required: bool = False, **params: str) -> list[dict]:
         q = {"limit": "24", "countryCode": self.country, "locale": "en-GB", "productType": "in:game,pack",
              "currencyCode": CURRENCIES.get(self.country, "EUR"),
              "order": "desc:trending", **params}
-        data = await self._get(self.gog, f"{GOG_CATALOG}?{urllib.parse.urlencode(q)}") or {}
+        data = await self._get(self.gog, f"{GOG_CATALOG}?{urllib.parse.urlencode(q)}", required=required) or {}
         return [self._gog_item(p) for p in data.get("products") or [] if p.get("title")]
 
     async def _gog_details(self, gid: str) -> dict:
@@ -253,10 +254,10 @@ class Store:
     # ---- Epic --------------------------------------------------------------------
     async def _epic_free(self) -> tuple[list[dict], list[dict]]:
         """(free to keep now, free soon), from Epic's public promotions list."""
-        data = await self._get(self.epic, EPIC_FREE.format(c=self.country)) or {}
+        data = await self._get(self.epic, EPIC_FREE.format(c=self.country), required=True) or {}
         els = (((data.get("data") or {}).get("Catalog") or {}).get("searchStore") or {}).get("elements") or []
         now_list, soon_list = [], []
-        today = dt.datetime.now(dt.timezone.utc).isoformat()
+        today = dt.datetime.now(dt.UTC).isoformat()
         for e in els:
             slug = e.get("productSlug") or ((e.get("offerMappings") or [{}])[0] or {}).get("pageSlug") or ""
             slug = slug.removesuffix("/home")
@@ -314,34 +315,65 @@ class Store:
         return None
 
     # ---- what the shell asks -----------------------------------------------------
-    async def rpc_home(self) -> dict:
-        async def make() -> dict:
-            steam, gog_deals, gog_new, gog_free, (epic_now, epic_soon) = await asyncio.gather(
-                self._steam_featured(), self._gog(discounted="eq:true"), self._gog(order="desc:releaseDate"),
-                self._gog(**{"price": "between:0,0", "productType": "in:game"}), self._epic_free())
-            deals = merge(steam.get("specials", []) + gog_deals)
+    async def rpc_home(self, request_id: str = "") -> dict:
+        """Return each available shelf as its source completes, then the full view.
+
+        Cache successful sources independently so retrying a failed source does
+        not discard the shelves already available.
+        """
+        country = self.country
+        sources = {
+            "steam": ("Steam", self._steam_featured),
+            "gog-deals": ("GOG", lambda: self._gog(required=True, discounted="eq:true")),
+            "gog-new": ("GOG", lambda: self._gog(required=True, order="desc:releaseDate")),
+            "gog-free": ("GOG", lambda: self._gog(required=True, price="between:0,0", productType="in:game")),
+            "epic": ("Epic Games", self._epic_free),
+            "ports": ("Native ports", self._ports),
+        }
+        results, unavailable = {}, set()
+
+        async def fetch(key, name, make):
+            try:
+                value = await make() if key == "ports" else await self._cached("home", f"{country}:{key}", make)
+                return key, value, ""
+            except Exception:
+                log.exception("store home %s", name)
+                return key, None, name
+
+        def snapshot():
+            steam = results.get("steam", {})
+            epic_now, epic_soon = results.get("epic", ([], []))
+            deals = merge(steam.get("specials", []) + results.get("gog-deals", []))
             deals.sort(key=lambda it: -max((o["discount"] for o in it["offers"]), default=0))
             sections = [
                 {"id": "free", "title": "Free to keep", "items": epic_now},
                 {"id": "soon", "title": "Free soon", "items": epic_soon},
                 {"id": "deals", "title": "Deals", "items": deals},
                 {"id": "top", "title": "Top sellers", "items": merge(steam.get("top_sellers", []))},
-                {"id": "new", "title": "New releases", "items": merge(steam.get("new_releases", []) + gog_new)},
-                {"id": "f2p", "title": "Free to play", "items": gog_free},
+                {"id": "new", "title": "New releases", "items": merge(steam.get("new_releases", []) + results.get("gog-new", []))},
+                {"id": "f2p", "title": "Free to play", "items": results.get("gog-free", [])},
             ]
-            return {"sections": [s for s in sections if s["items"]]}
-        ports, home = await asyncio.gather(self._ports(), self._cached("home", self.country, make),
-                                           return_exceptions=True)
-        if isinstance(home, BaseException):
-            if isinstance(ports, BaseException) or not ports:
-                raise home
-            home = {"sections": []}
-        for s in home["sections"]:
-            self._mark_owned(s["items"])
-        # Ports and recompilations that still need something (the player's
-        # game files) first; those ready in one press are on Available.
-        ports = [s for s in (ports if isinstance(ports, list) else []) if s["id"] != "ports-ready"]
-        return {"sections": ports + home["sections"]}
+            for section in sections:
+                section["items"] = self._mark_owned([dict(i) for i in section["items"]])
+            ports = [s for s in results.get("ports", []) if s["id"] != "ports-ready"]
+            return {"sections": ports + [s for s in sections if s["items"]], "unavailable": sorted(unavailable)}
+
+        tasks = [asyncio.create_task(fetch(key, *source)) for key, source in sources.items()]
+        try:
+            for task in asyncio.as_completed(tasks):
+                key, value, error = await task
+                if error:
+                    unavailable.add(error)
+                else:
+                    results[key] = value
+                if request_id:
+                    self.ctx.rpc.notify("store.homeProgress", {"requestId": request_id, **snapshot()})
+            return snapshot()
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _ports(self) -> list[dict]:
         ports = self.ctx.library.providers.get("ports")
@@ -394,10 +426,10 @@ class Store:
                     shots = [IGDB_IMAGE.format(size="t_1080p", id=r["image_id"]) for r in rows if r.get("image_id")]
                 except Exception as err:  # noqa: BLE001
                     log.warning("IGDB screenshots for %s: %s", game_id, err)
-            if not shots and provider not in ("steam", "romm", "flatpak"):
-                # A PC game from another store is usually on Steam too.
-                if m := best_match(game["title"], await self._steam_search(game["title"]), key="title"):
-                    shots = (await self._steam_details(m["offers"][0]["id"]) or {}).get("screenshots") or []
+            # A PC game from another store is usually on Steam too.
+            if (not shots and provider not in ("steam", "romm", "flatpak")
+                    and (m := best_match(game["title"], await self._steam_search(game["title"]), key="title"))):
+                shots = (await self._steam_details(m["offers"][0]["id"]) or {}).get("screenshots") or []
             return {"screenshots": shots[:8], "trailer": trailer}
         return await self._cached("media", game_id, make)
 
@@ -456,9 +488,8 @@ class Store:
                     info = d
             if not info.get("summary") and "gog" in have:
                 info = {**await self._gog_details(have["gog"]["id"]), **{k: v for k, v in info.items() if v}}
-            if "epic" not in have:
-                if link := await self._epic_link(list(have.values())):
-                    have["epic"] = link
+            if "epic" not in have and (link := await self._epic_link(list(have.values()))):
+                have["epic"] = link
             ordered = sorted(have.values(), key=lambda o: (o["cents"] < 0, o["cents"], STORES.index(o["store"])))
             return {"offers": ordered, "art": extra_art, **info}
         key = f"{self.country}:{norm_loose(title)}"

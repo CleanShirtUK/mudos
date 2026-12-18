@@ -20,6 +20,9 @@ FocusScope {
     property bool loading: false
     property bool loaded: false
     property string error: ""
+    property var unavailable: []
+    property string homeRequest: ""
+    property bool homeLoading: false
     property string typed: ""
     readonly property bool searching: results !== null
     readonly property bool typing: keyboard.visible
@@ -29,15 +32,32 @@ FocusScope {
     readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? "Open" : "Buy options" }] : [])
         .concat([{ button: "y", text: "Search" }])
         .concat(searching ? [{ button: "b", text: "Clear search" }] : [])
+        .concat(!searching && (unavailable.length || error) && !homeLoading ? [{ button: "x", text: qsTr("Retry") }] : [])
 
+    function applyHome(r) {
+        const selected = shelves.currentItem
+        const id = selected ? selected.modelData.id : ""
+        const card = selected ? selected.cardIndex : 0
+        sections = r.sections || []
+        unavailable = r.unavailable || []
+        const index = sections.findIndex(s => s.id === id)
+        if (index >= 0) {
+            shelves.currentIndex = index
+            if (shelves.currentItem) shelves.currentItem.cardIndex = Math.min(card, sections[index].items.length - 1)
+        }
+    }
     function load() {
-        loading = true
+        if (homeLoading) return
+        homeLoading = true
         error = ""
-        Backend.call("store.home", {}, (r, err) => {
-            view.loading = false
+        homeRequest = String(Date.now()) + String(Math.random())
+        const request = homeRequest
+        Backend.call("store.home", { requestId: request }, (r, err) => {
+            if (view.homeRequest !== request) return
+            view.homeLoading = false
             view.loaded = true
             if (err) { view.error = err; return }
-            view.sections = r.sections || []
+            view.applyHome(r)
         })
     }
     function search(text) {
@@ -71,17 +91,20 @@ FocusScope {
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (view.loaded && !view.loading && (method === "romm.indexChanged" || method === "ports.changed"
+            if (method === "store.homeProgress" && params.requestId === view.homeRequest && view.homeLoading)
+                view.applyHome(params)
+            if (view.loaded && !view.homeLoading && (method === "romm.indexChanged" || method === "ports.changed"
                                                  || method === "companion.fulfilled")) view.load()
         }
     }
     // The shops are visited the first time the view is shown, not at start-up.
-    onVisibleChanged: if (visible && !loaded && !loading) load()
+    onVisibleChanged: if (visible && !loaded && !homeLoading) load()
     Component.onCompleted: if (visible) load()
 
     Keys.onPressed: (event) => {
         if (keyboard.visible) return
         if (event.key === Buttons.y) { openKeyboard(); event.accepted = true }
+        else if (!searching && event.key === Buttons.x && (unavailable.length || error)) { load(); event.accepted = true }
         else if (searching && (event.key === Buttons.x || Buttons.is(event, Buttons.b))) { clearSearch(); event.accepted = true }
     }
 
@@ -107,8 +130,9 @@ FocusScope {
         header: Text {
             x: view.sideMargin
             width: shelves.width - 2 * view.sideMargin
-            height: implicitHeight + 20
-            text: "Find new games: buy them from your phone, or bring your own game files for a native version."
+            height: visible ? implicitHeight + 20 : 0
+            visible: view.sections.length > 0 && (view.unavailable.length > 0 || !!view.error)
+            text: view.error || qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
@@ -123,6 +147,7 @@ FocusScope {
             id: shelf
             required property var modelData
             required property int index
+            property alias cardIndex: row.currentIndex
             readonly property var focusItem: row.currentIndex >= 0 ? modelData.items[row.currentIndex] : null
             readonly property bool hasSub: !!(modelData && modelData.subtitle)
             width: shelves.width
@@ -277,11 +302,13 @@ FocusScope {
     Column {   // loading, failed, or nothing at all
         anchors.centerIn: parent
         spacing: 24
-        visible: !view.searching && (view.sections.length === 0 || view.loading && view.sections.length === 0)
-        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.loading }
+        visible: !view.searching && view.sections.length === 0
+        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.homeLoading }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: view.loading ? "Visiting the stores…" : view.error ? "The stores could not be reached. Is the console online? See System › Network & Wi-Fi." : "Nothing in the stores right now."
+            text: view.homeLoading ? qsTr("Loading stores…") : view.error ? qsTr("Could not load the Store. Press X to retry.")
+                : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
+                : qsTr("Find new games or native versions here. No offers available right now.")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -289,7 +316,7 @@ FocusScope {
     }
     BusyDots {   // a search on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
-        visible: view.loading && (view.searching || view.sections.length > 0)
+        visible: view.searching ? view.loading : view.homeLoading && view.sections.length > 0
     }
 
     Rectangle {   // what is being typed

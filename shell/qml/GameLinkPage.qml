@@ -9,8 +9,11 @@ SubPage {
     id: page
     property string url: ""
     property string gameTitle: ""
-    title: (gameTitle || "The game") + " opened a page"
-    hints: web.pointer
+    property bool failed: false
+    property string loadError: ""
+    readonly property bool linkActive: page.visible && (!!page.onBackOverride || page.StackView.status === StackView.Active)
+    title: qsTr("%1 opened a page").arg(gameTitle || qsTr("The game"))
+    hints: failed ? [{ button: "a", text: qsTr("Retry") }, { button: "b", text: qsTr("Back to game") }] : web.pointer
         ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
         : [{ button: "a", text: "Select" }, { button: "x", text: "Pointer" }, { button: "y", text: "Keyboard" },
            { button: "b", text: "Back to game" }]
@@ -28,7 +31,7 @@ SubPage {
     Timer {
         interval: 1000
         repeat: true
-        running: page.StackView.status === StackView.Active
+        running: page.linkActive && !page.failed
         onTriggered: web.front.runJavaScript("document.body ? document.body.innerText : ''", (text) => {
             if (/close this (window|tab|page)|return to the (game|application|app)/i.test(text || "")) {
                 running = false
@@ -41,9 +44,53 @@ SubPage {
     WebSignIn {
         id: web
         anchors.fill: parent
-        active: page.StackView.status === StackView.Active
-        focus: true
+        active: page.linkActive && !page.failed
+        visible: !page.failed
+        focus: !page.failed
         url: page.url
         onCancelRequested: page.back()
+        onPageLoadStarted: page.failed = false
+        onPageLoadFailed: (reason) => {
+            page.loadError = reason
+            page.failed = true
+            web.pointer = false
+            errorPanel.forceActiveFocus()
+        }
+    }
+    FocusScope {
+        id: errorPanel
+        anchors.fill: parent
+        visible: page.failed
+        focus: page.failed
+        Column {
+            anchors.centerIn: parent
+            width: Math.min(parent.width, 900)
+            spacing: 20
+            Text {
+                width: parent.width
+                text: qsTr("Could not open this page")
+                horizontalAlignment: Text.AlignHCenter
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textLarge
+            }
+            Text {
+                width: parent.width
+                text: page.loadError || qsTr("Check your network connection and try again.")
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+            }
+        }
+        Keys.onPressed: (event) => {
+            if (Buttons.is(event, Buttons.a)) {
+                page.failed = false
+                web.front.reload()
+                web.forceActiveFocus()
+                event.accepted = true
+            }
+        }
     }
 }

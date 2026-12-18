@@ -118,7 +118,20 @@ SubPage {
                 Rounded {
                     anchors { fill: parent; margins: page.kind === "logo" ? 18 : 4 }
                     radius: Math.max(0, Theme.radius - 4)
+                    Text {
+                        anchors { fill: parent; margins: 18 }
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: Text.WordWrap
+                        visible: artworkImage.status !== Image.Ready
+                        text: qsTr("%1 %2").arg(page.kinds[page.kindIndex].name).arg(Format.number(index + 1))
+                              + "\n" + (artworkImage.status === Image.Error ? qsTr("Preview unavailable") : qsTr("Loading preview…"))
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
                     Image {
+                        id: artworkImage
                         anchors.fill: parent
                         source: modelData.thumb
                         fillMode: page.kind === "logo" ? Image.PreserveAspectFit : Image.PreserveAspectCrop

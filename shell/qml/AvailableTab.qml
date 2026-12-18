@@ -15,8 +15,16 @@ FocusScope {
     // Native versions (ports, recompilations) whose game is owned and at hand:
     // one press installs them (and the game, if need be). From ports.ready.
     property var readyPorts: []
+    property bool portsLoading: false
+    property bool portsUnavailable: false
     function loadReadyPorts() {
-        Backend.call("ports.ready", {}, (r, err) => { if (!err) tab.readyPorts = r || [] })
+        if (portsLoading) return
+        portsLoading = true
+        Backend.call("ports.ready", {}, (r, err) => {
+            tab.portsLoading = false
+            tab.portsUnavailable = !!err
+            if (!err) tab.readyPorts = r || []
+        })
     }
     Component.onCompleted: loadReadyPorts()
     onVisibleChanged: if (visible) loadReadyPorts()
@@ -42,6 +50,7 @@ FocusScope {
     }
     function refreshAll() {
         Backend.call("library.refresh", {})
+        loadReadyPorts()
         if (tab.shell) tab.shell.toast("Refreshing your game stores…", "info")
     }
 
@@ -84,8 +93,9 @@ FocusScope {
         header: Text {
             x: tab.side
             width: shelves.width - 2 * tab.side
-            height: implicitHeight + 20
-            text: "Ready to install: the games you own, native versions of them, and free games. One press installs any of them."
+            height: visible ? implicitHeight + 20 : 0
+            visible: tab.portsUnavailable || tab.portsLoading
+            text: tab.portsLoading ? qsTr("Checking native versions…") : qsTr("Native ports unavailable. Press X to retry.")
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
@@ -157,7 +167,7 @@ FocusScope {
                         : (shelf.provider.account ? "Signed in as " + shelf.provider.account.name : "")
                           + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
                           + (shelf.provider.refreshing ? "Updating…"
-                             : shelf.provider.error ? "Could not update (" + shelf.provider.error + "), trying again soon"
+                             : shelf.provider.error ? qsTr("Could not update: %1").arg(shelf.provider.error)
                              : games.count ? games.count + (games.count === 1 ? " game" : " games") : "")
                     color: shelf.provider.error || !shelf.provider.available ? Theme.warn : Theme.textDim
                     font.family: Theme.font
@@ -183,7 +193,8 @@ FocusScope {
                     anchors { left: parent.left; leftMargin: 32; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 32 }
                     text: !shelf.provider.available ? "Not available on this console yet"
                         : shelf.signedOut ? "Sign in to " + shelf.provider.name
-                        : shelf.provider.refreshing ? "Checking your library…"
+                        : shelf.provider.refreshing ? qsTr("Checking your library…")
+                        : shelf.provider.error ? qsTr("Retry %1").arg(shelf.provider.name)
                         : !shelf.provider.needsAccount ? "All of these are installed"
                         : "Everything you own here is installed"
                     color: Theme.text
@@ -196,6 +207,9 @@ FocusScope {
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a) && shelf.signedOut && shelf.provider.available) {
                         tab.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: tab.shell, provider: shelf.provider })
+                        event.accepted = true
+                    } else if (Buttons.is(event, Buttons.a) && shelf.provider.error && shelf.provider.available && !shelf.provider.refreshing) {
+                        Backend.call("library.refresh", { provider: shelf.provider.id })
                         event.accepted = true
                     }
                 }
@@ -357,6 +371,8 @@ FocusScope {
                 return [{ button: "a", text: "Open" }, refreshHint, { button: "y", text: "See all" }, { button: "start", text: "Browse by…" }]
             if (sh && sh.signedOut && sh.provider.available)
                 return [{ button: "a", text: "Sign in" }, refreshHint, { button: "start", text: "Browse by…" }]
+            if (sh && sh.provider.error && sh.provider.available && !sh.provider.refreshing)
+                return [{ button: "a", text: qsTr("Retry") }, refreshHint, { button: "start", text: "Browse by…" }]
             return [refreshHint, { button: "start", text: "Browse by…" }]
         }
     }

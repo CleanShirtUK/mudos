@@ -151,6 +151,7 @@ class PortsProvider(Provider):
         super().__init__(ctx)
         self._http = Http(0.2)
         self._catalogue: list[dict] | None = None
+        self._catalogue_error = ""
         self._fetched = 0.0
         self._loading: asyncio.Task | None = None
         self.adapters = load_port_adapters()
@@ -236,7 +237,9 @@ class PortsProvider(Provider):
             items = await asyncio.to_thread(self._fetch_catalogue)
         except ProviderError as err:
             log.warning("ports catalogue: %s", err)
+            self._catalogue_error = str(err)
             return
+        self._catalogue_error = ""
         self._catalogue, self._fetched = items, time.time()
         tmp = self._catalogue_file.with_suffix(".tmp")
         tmp.write_text(json.dumps({"items": items, "fetched": self._fetched}))
@@ -430,6 +433,8 @@ class PortsProvider(Provider):
         it. Most liked first. Ports on a PC game nobody here owns are left
         to search."""
         entries = sorted(await self.catalogue_entries(), key=_liked)
+        if not entries and getattr(self, "_catalogue_error", ""):
+            raise ProviderError(self._catalogue_error)
         romm = self._romm()
         index = romm.rom_index() if romm else []
         installed = self._installed()

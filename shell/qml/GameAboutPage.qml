@@ -31,12 +31,15 @@ SubPage {
     Component.onCompleted: forceActiveFocus()
 
     readonly property real gap: 48
-    readonly property real shotWidth: count ? Math.round(width * 0.5) : 0
+    readonly property bool hasDescription: !!(game.description || "").trim()
+    readonly property real shotWidth: count ? Math.min(Math.round(area.height * 16 / 9) - 80,
+        hasDescription ? Math.round(area.width * 0.5) : area.width) : 0
 
     Flickable {
         id: text
-        width: (parent ? parent.width : 0) - (page.count ? page.shotWidth + page.gap : 0)
-        height: parent ? parent.height : 0
+        visible: page.hasDescription || !page.count
+        width: page.count ? Math.max(0, parent.width - page.shotWidth - page.gap) : Math.min(parent.width, 1100)
+        height: parent.height
         contentHeight: body.implicitHeight
         clip: true
         function flick(d) {
@@ -46,7 +49,7 @@ SubPage {
         Text {
             id: body
             width: text.width
-            text: page.game.description || "No description from its store or IGDB."
+            text: page.game.description || qsTr("No description or media available for this game.")
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -56,7 +59,7 @@ SubPage {
     }
     Column {
         visible: page.count > 0
-        x: text.width + page.gap
+        x: page.hasDescription ? text.width + page.gap : Math.max(0, (parent.width - width) / 2)
         width: page.shotWidth
         spacing: 16
         Rectangle {
@@ -75,7 +78,7 @@ SubPage {
             }
         }
         Text {
-            text: page.count > 1 ? (page.at + 1) + " of " + page.count : ""
+            text: page.count > 1 ? qsTr("%1 of %2").arg(Format.number(page.at + 1)).arg(Format.number(page.count)) : ""
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -90,12 +93,13 @@ SubPage {
         z: 50
         color: "black"
         Image {
-            anchors.fill: parent
+            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: cinemaHints.top; bottomMargin: 16 }
             source: page.full ? (page.shots[page.at] || "") : ""
             fillMode: Image.PreserveAspectFit
             asynchronous: true
         }
         HintBar {
+            id: cinemaHints
             z: 2
             anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin }
             hints: page.hints
@@ -111,7 +115,8 @@ SubPage {
     Loader {
         id: video
         parent: page.full ? cinema : preview
-        anchors.fill: parent
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: page.full ? cinemaHints.top : parent.bottom
+                  bottomMargin: page.full ? 16 : 0 }
         active: page.movie && page.visible
         source: active ? Qt.resolvedUrl("Trailer.qml") : ""
         onLoaded: {
