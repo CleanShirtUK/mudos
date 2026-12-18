@@ -181,6 +181,92 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(g["storage_id"], sd_id)
             self.assertEqual(g["install_path"], str(sd.resolve() / "fake" / "celeste"))
 
+    def test_watcher_mounts_hotplugged_drive_with_real_database(self):
+        async def exercise():
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                ctx, _ = self._make_ctx(tmp)
+                self.addCleanup(ctx.db.conn.close)
+                manager = ctx.storage
+                disk = {"name": "sdb", "path": "/dev/sdb", "type": "disk", "tran": "usb",
+                        "size": 2_000_000_000, "children": [
+                            {"name": "sdb1", "type": "part", "fstype": "ext4", "label": "MUDOS_GAMES",
+                             "uuid": "hotplug", "size": 2_000_000_000, "mountpoint": None}]}
+                devices = []
+                calls = []
+                notifications = []
+                mountpoint = tmp / "mnt"
+                mountpoint.mkdir()
+
+                async def mount(action):
+                    calls.append(action)
+                    disk["children"][0]["mountpoint"] = str(mountpoint)
+
+                with patch("mudosd.storage._lsblk", side_effect=lambda: list(devices)), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     patch("mudosd.storage.WATCH_INTERVAL", 0.01), \
+                     patch.object(manager, "_run_helper", side_effect=mount), \
+                     patch.object(ctx.rpc, "notify", side_effect=lambda method, params: notifications.append(method)), \
+                     patch.object(ctx.library, "refresh"):
+                    manager.start()
+                    try:
+                        for _ in range(100):
+                            if manager._last_ids:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertTrue(manager._last_ids)
+                        devices.append(disk)
+                        for _ in range(100):
+                            if "storage.changed" in notifications:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertEqual(calls, ["storage_mount:sdb1"])
+                        self.assertIn("storage.changed", notifications)
+                        self.assertTrue(manager.drive("uuid:hotplug")["ready"])
+                        self.assertEqual(ctx.db.setting("storage", {})["knownDrives"]["uuid:hotplug"]["mountPoint"],
+                                         str(mountpoint))
+                        self.assertFalse(manager._watch_task.done())
+                    finally:
+                        await manager.close()
+
+        asyncio.run(exercise())
+
+    def test_watcher_recovers_from_discovery_failure(self):
+        async def exercise():
+            with tempfile.TemporaryDirectory() as td:
+                ctx, _ = self._make_ctx(Path(td))
+                self.addCleanup(ctx.db.conn.close)
+                manager = ctx.storage
+                original = manager._scan_drives
+                attempts = 0
+
+                def unstable(*args):
+                    nonlocal attempts
+                    attempts += 1
+                    if attempts == 1:
+                        raise RuntimeError("scan failed")
+                    return original(*args)
+
+                with patch.object(manager, "_scan_drives", side_effect=unstable), \
+                     patch("mudosd.storage._lsblk", return_value=[]), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     self.assertLogs("mudosd.storage", level="ERROR") as logs:
+                    manager.start()
+                    try:
+                        for _ in range(150):
+                            if manager._last_ids:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertTrue(manager._last_ids)
+                        self.assertGreaterEqual(attempts, 2)
+                        self.assertFalse(manager._watch_task.done())
+                    finally:
+                        await manager.close()
+                self.assertIn("Traceback", logs.output[0])
+                self.assertIn("retrying", logs.output[0])
+
+        asyncio.run(exercise())
+
 
 if __name__ == "__main__":
     unittest.main()

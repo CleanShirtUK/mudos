@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,8 @@ DEV_RE = re.compile(r"^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$")
 PART_RE = re.compile(r"^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 MIN_DRIVE_BYTES = 256 * 1024 * 1024  # ignore tiny <256 MiB EFI/seed partitions
+WATCH_INTERVAL = 10
+WATCH_MAX_BACKOFF = 60
 
 
 def _fmt_gb(n: int) -> str:
@@ -120,7 +123,7 @@ def _dir_size(path: Path) -> int:
 class StorageManager:
     """Manages internal, removable, and custom storage locations across Mudos."""
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self._watch_task: asyncio.Task | None = None
         self._drives_cache: list[dict[str, Any]] = []
@@ -155,15 +158,31 @@ class StorageManager:
     # ---- discovery ---------------------------------------------------------
     def drives(self, force: bool = False) -> list[dict[str, Any]]:
         """Enumerate all internal, secondary, removable, and custom storage targets."""
-        import time as _time
-        now = _time.monotonic()
-        if not force and self._drives_cache and (now - self._cache_ts) < 5.0:
+        if not force and self._drives_cache and (time.monotonic() - self._cache_ts) < 5.0:
             return self._drives_cache
         cfg = self._cfg()
+        result, known = self._scan_drives(cfg, self._games_by_storage())
+        return self._apply_scan(cfg, result, known)
+
+    async def _refresh_drives(self) -> list[dict[str, Any]]:
+        # The SQLite connection belongs to the event loop. Capture all of
+        # the scan's inputs here; the worker only accesses the filesystem.
+        while True:
+            cfg = self._cfg()
+            cache_ts = self._cache_ts
+            result, known = await asyncio.to_thread(self._scan_drives, cfg, self._games_by_storage())
+            # A foreground scan can finish while the worker is running.
+            # Its cache is newer, or a changed setting requires another scan.
+            if cache_ts != self._cache_ts:
+                return self._drives_cache
+            if cfg == self._cfg():
+                return self._apply_scan(cfg, result, known)
+
+    def _scan_drives(self, cfg: dict[str, Any], games_by_drive: dict[str, tuple[int, int]]
+                     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Filesystem-only discovery, safe to run in a worker thread."""
         default_id = cfg["defaultId"]
         known = dict(cfg["knownDrives"])
-        known_changed = False
-        games_by_drive = self._games_by_storage()
 
         internal_root = self.ctx.paths.games
         itot, iused, ifree = _statvfs(self.ctx.paths.home)
@@ -241,9 +260,8 @@ class StorageManager:
                     tot, used, free = _statvfs(Path(mnt)) if mounted else (int(p.get("size") or 0), 0, 0)
                     name = _friendly_disk_name(disk, p)
                     gcount, gsize = games_by_drive.get(sid, (0, 0))
-                    if known.get(sid, {}).get("name") != name or (mounted and known.get(sid, {}).get("mountPoint") != mnt):
+                    if mounted or sid in known:
                         known[sid] = {"name": name, "mountPoint": mnt or known.get(sid, {}).get("mountPoint", "")}
-                        known_changed = True
                     result.append({
                         "id": sid,
                         "name": name,
@@ -307,7 +325,6 @@ class StorageManager:
             gcount, gsize = games_by_drive.get(sid, (0, 0))
             if known.get(sid, {}).get("name") != name:
                 known[sid] = {"name": name, "mountPoint": str(fpath)}
-                known_changed = True
             result.append({
                 "id": sid,
                 "name": name,
@@ -337,12 +354,16 @@ class StorageManager:
         for d in result:
             d["default"] = d["id"] == effective_default
 
-        if known_changed:
+        return result, known
+
+    def _apply_scan(self, cfg: dict[str, Any], result: list[dict[str, Any]],
+                    known: dict[str, Any]) -> list[dict[str, Any]]:
+        if cfg["knownDrives"] != known:
             cfg["knownDrives"] = known
             self._save_cfg(cfg)
 
         self._drives_cache = result
-        self._cache_ts = now
+        self._cache_ts = time.monotonic()
         return result
 
     def _games_by_storage(self) -> dict[str, tuple[int, int]]:
@@ -461,46 +482,48 @@ class StorageManager:
             self._watch_task = None
 
     async def _startup_and_watch(self) -> None:
-        try:
-            await asyncio.to_thread(self.drives, True)
-            await self._auto_mount_known()
-            self._snapshot_and_notify(force=False)
-            while True:
-                await asyncio.sleep(10)
-                await asyncio.to_thread(self.drives, True)
+        backoff = 1
+        while True:
+            try:
+                await self._refresh_drives()
                 await self._auto_mount_known()
                 self._snapshot_and_notify(force=False)
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:  # noqa: BLE001
-            log.debug("storage watcher stopped: %s", err)
+                backoff = 1
+                await asyncio.sleep(WATCH_INTERVAL)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("storage watcher failed; retrying in %s seconds", backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, WATCH_MAX_BACKOFF)
 
     async def _auto_mount_known(self) -> None:
         """Auto-mount unmounted Linux partitions labeled MUDOS-* or previously known."""
         if self.ctx.mode != "console":
             return
         known = self._cfg()["knownDrives"]
-        drives = self._drives_cache or await asyncio.to_thread(self.drives, True)
+        drives = self._drives_cache or await self._refresh_drives()
         present_ids = {d["id"] for d in drives}
         self._ejected_ids &= present_ids
         for d in drives:
             if d["id"] in self._ejected_ids:
                 continue
-            if d.get("needsMount") and d.get("partName"):
-                if d["id"] in known or d["name"].upper().startswith("MUDOS"):
-                    try:
-                        await self._run_helper(f"storage_mount:{d['partName']}")
-                        log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
-                        await asyncio.to_thread(self.drives, True)
-                    except Exception as err:  # noqa: BLE001
-                        log.debug("auto-mount %s skipped: %s", d["partName"], err)
+            if (d.get("needsMount") and d.get("partName")
+                    and (d["id"] in known or d["name"].upper().startswith("MUDOS"))):
+                try:
+                    await self._run_helper(f"storage_mount:{d['partName']}")
+                except (RpcError, procutil.CommandError, OSError) as err:
+                    log.warning("auto-mount %s skipped: %s", d["partName"], err)
+                    continue
+                log.info("auto-mounted game drive %s (%s)", d["name"], d["partName"])
+                await self._refresh_drives()
 
     def _snapshot_and_notify(self, force: bool = False) -> None:
         drives = self.drives(force=force)
         sig = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in drives)
         if force or (self._last_ids and sig != self._last_ids):
             self._last_ids = sig
-            self.ctx.rpc.notify("storage.changed", self.rpc_list())
+            self.ctx.rpc.notify("storage.changed", self._list_status(drives))
             # Touch any game on a removable drive so disconnected badges update live
             for g in self.ctx.db.games():
                 if g.get("installed") and g.get("storage_id") not in ("", "internal", None):
@@ -528,8 +551,10 @@ class StorageManager:
 
     # ---- RPC surface -------------------------------------------------------
     def rpc_list(self) -> dict[str, Any]:
+        return self._list_status(self.drives(force=True))
+
+    def _list_status(self, drives: list[dict[str, Any]]) -> dict[str, Any]:
         cfg = self._cfg()
-        drives = self.drives(force=True)
         default_id = next((d["id"] for d in drives if d.get("default")), "internal")
         return {
             "drives": drives,
@@ -642,7 +667,7 @@ class StorageManager:
         if need and target["free"] and need > target["free"] - 128 * 1024 * 1024:
             raise RpcError(f"Not enough free space on {target['name']}.", code=412)
 
-        async def work(job: "Job") -> None:
+        async def work(job: Job) -> None:
             provider_id = game["provider"]
             dest_provider_root = self.install_root_for(provider_id, target_storage_id)
             job.update(stage=f"Moving to {target['name']}", progress=0.0, total=need, force=True)
@@ -695,7 +720,7 @@ def _is_writable_root(mount_point: Path) -> bool:
     return os.access(mount_point, os.W_OK)
 
 
-def _copy_with_progress(src: Path, dst: Path, job: "Job") -> None:
+def _copy_with_progress(src: Path, dst: Path, job: Job) -> None:
     total = _dir_size(src)
     copied = 0
     if dst.exists():
