@@ -133,6 +133,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F9 (2026-12-18) Stream and cache Thunderstore catalogues on disk; Lethal Company (52,519 packages) and Valheim (15,512) loaded locally within 93.3 MiB peak process RSS. Loader-specific enablement needs the checks in [Mod Store coverage](mod-store.md). | c16a08c |
 | Round 2 UX (2026-12-18) Settings and utility asides remove repeated values and help; Downloads reserves a separate stage/progress line and setup is more concise. | b5c5475 |
 | Round 2 UX (2026-12-18) Store and Available load shelves progressively and show source retries; About media reflows, artwork previews have labels, and Game links can retry. | 356ed53 |
 | B24 (2026-12-18) Burnout 3 Native v1.5.2 now selects b3launcher in its multi-program archive; port errors identify the project, release and stage. Retry with the SLUS-21050 disc on the console. | 60a492a |

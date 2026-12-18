@@ -64,6 +64,8 @@ FocusScope {
             view.shell.toast("Sign in from System › Accounts when not in a game", "info")
         } else if (row.network.id === "discord")
             view.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: view.shell, network: row.network })
+        else if (row.network.id === "fluxer")
+            view.shell.push(Qt.resolvedUrl("FluxerSignInPage.qml"), { shell: view.shell, network: row.network })
         else
             view.shell.push(Qt.resolvedUrl("AccountsPage.qml"), { shell: view.shell })
     }
@@ -98,7 +100,8 @@ FocusScope {
         title: networkName(selected.network.id),
         about: selected.network.state === "setup" ? selected.network.message
              : selected.network.id === "discord" ? "Sign in with your phone to see your Discord friends and messages here."
-             : "Sign in to " + networkName(selected.network.id) + " in Accounts to see your friends there."
+             : selected.network.id === "fluxer" ? qsTr("Approve the console with a sign-in code from your phone or computer.")
+             : qsTr("Sign in to %1 in Accounts to see your friends there.").arg(networkName(selected.network.id))
     } : null
 
     ListView {

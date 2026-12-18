@@ -104,28 +104,40 @@ FocusScope {
                     action: () => root.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: root.shell, network: disc }),
                 })
             }
+            const fluxer = root.fluxerNet
+            if (fluxer) rows.push({
+                text: qsTr("Fluxer"),
+                subtitle: fluxer.signedIn ? (fluxer.account ? qsTr("Signed in as %1").arg(fluxer.account) : qsTr("Signed in")) : qsTr("Friends and direct messages"),
+                detail: fluxer.signedIn ? qsTr("Manage") : qsTr("Sign in"),
+                panel: { about: qsTr("See your Fluxer friends, their online status and direct messages.") },
+                action: () => root.shell.push(Qt.resolvedUrl("FluxerSignInPage.qml"), { shell: root.shell, network: fluxer }),
+            })
             return rows
         }
     }
     property var retro: ({})
     property var discordNet: null
+    property var fluxerNet: null
     function loadRetro() { Backend.call("achievements.retroStatus", {}, (r, err) => { if (!err) root.retro = r }) }
     // Discord's entry in a social overview, or null: no entry means this build
     // has no Discord helper, so Discord is not offered. (networks arrives from
     // C++ as a list that is not a JS Array: Array.isArray() is false for it.)
-    function discordOf(overview) {
+    function networkOf(overview, id) {
         const nets = overview && overview.networks ? Array.prototype.slice.call(overview.networks) : []
-        return nets.find(n => n.id === "discord") || null
+        return nets.find(n => n.id === id) || null
     }
     function loadSocial() {
-        Backend.call("social.overview", {}, (r, err) => { if (!err) root.discordNet = root.discordOf(r) })
+        Backend.call("social.overview", {}, (r, err) => { if (!err) { root.discordNet = root.networkOf(r, "discord"); root.fluxerNet = root.networkOf(r, "fluxer") } })
     }
     Component.onCompleted: { loadRetro(); loadSocial() }
     Connections {
         target: Backend
         function onNotification(method, params) {
             if (method === "achievements.retroChanged") root.retro = params
-            else if (method === "social.changed") root.discordNet = root.discordOf(params)
+            else if (method === "social.changed") {
+                root.discordNet = root.networkOf(params, "discord")
+                root.fluxerNet = root.networkOf(params, "fluxer")
+            }
         }
     }
     ConfirmDialog { id: confirm; parent: root.dialogParent; anchors.fill: parent; returnFocus: menu }

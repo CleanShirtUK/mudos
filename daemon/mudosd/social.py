@@ -72,7 +72,7 @@ def _time(value: Any) -> float:
     if isinstance(value, str) and value:
         from datetime import datetime
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+            return datetime.fromisoformat(value).timestamp()
         except ValueError:
             return 0.0
     return 0.0
@@ -102,7 +102,7 @@ class Network:
     name = ""
     chat = False
 
-    def __init__(self, social: "Social") -> None:
+    def __init__(self, social: Social) -> None:
         self.social = social
         self.ctx = social.ctx
         self.state = "checking"      # checking (not asked yet) | signedOut | ready | error | setup
@@ -137,7 +137,7 @@ class Network:
 class SteamNetwork(Network):
     id, name, chat = "steam", "Steam", True
 
-    def __init__(self, social: "Social") -> None:
+    def __init__(self, social: Social) -> None:
         super().__init__(social)
         self._app_names: dict[str, str] = {}
         self._avatars_path = social.ctx.paths.data / "steam-avatars.json"
@@ -293,14 +293,14 @@ class SteamNetwork(Network):
                 proc.stdin.close()
             try:
                 await asyncio.wait_for(proc.wait(), 5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.terminate()
 
 
 class EpicNetwork(Network):
     id, name = "epic", "Epic"
 
-    def __init__(self, social: "Social") -> None:
+    def __init__(self, social: Social) -> None:
         super().__init__(social)
         self._names: dict[str, str] = {}
 
@@ -356,7 +356,7 @@ class DiscordNetwork(Network):
     """Through the mudos-discord bridge (Discord's Social SDK); see discord.py."""
     id, name, chat = "discord", "Discord", True
 
-    def __init__(self, social: "Social") -> None:
+    def __init__(self, social: Social) -> None:
         super().__init__(social)
         from .discord import DiscordBridge
         self.bridge = DiscordBridge(social.ctx, self)
@@ -394,7 +394,8 @@ class Social:
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self.networks: dict[str, Network] = {}
-        for cls in (SteamNetwork, DiscordNetwork, EpicNetwork, GogNetwork):
+        from .fluxer import FluxerNetwork
+        for cls in (SteamNetwork, DiscordNetwork, FluxerNetwork, EpicNetwork, GogNetwork):
             try:
                 net = cls(self)
             except NetworkMissing as err:
@@ -446,18 +447,18 @@ class Social:
         # After the library's own start-up checks, unless the page asks sooner.
         try:
             await asyncio.wait_for(self._wake.wait(), 20)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         while True:
             try:
                 await self.refresh()
-            except Exception:  # noqa: BLE001 - keep polling
+            except Exception:
                 log.exception("social: refresh failed")
             interval = POLL_WATCHED if time.monotonic() < self._watched else POLL
             self._wake.clear()
             try:
                 await asyncio.wait_for(self._wake.wait(), interval)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     async def refresh(self) -> None:
@@ -624,7 +625,7 @@ class Social:
 
     async def rpc_history(self, key: str) -> dict:
         """Lightweight history check while a chat view is open (ensures real-time sync)."""
-        net, fid, f = self._target(key)
+        net, fid, _ = self._target(key)
         if not net.chat:
             return {"messages": [], "error": ""}
         try:
@@ -681,14 +682,32 @@ class Social:
         return await self.ctx.library.rpc_launch(f["gameId"])
 
     async def rpc_signIn(self, network: str) -> dict:
-        if network != "discord" or "discord" not in self.networks:
-            raise RpcError("Sign in to that store in Accounts")
-        return await self.networks["discord"].bridge.sign_in()  # type: ignore[attr-defined]
+        if network == "fluxer" and (net := self.networks.get(network)):
+            return await net.sign_in()
+        if network == "discord" and "discord" in self.networks:
+            return await self.networks["discord"].bridge.sign_in()  # type: ignore[attr-defined]
+        raise RpcError("Sign in to that store in Accounts")
+
+    async def rpc_cancelSignIn(self, network: str) -> None:
+        if network == "fluxer" and (net := self.networks.get(network)):
+            await net.cancel_sign_in()
 
     async def rpc_signOut(self, network: str) -> None:
         if network == "discord" and "discord" in self.networks:
             await self.networks["discord"].bridge.sign_out()  # type: ignore[attr-defined]
             self._wake.set()
+        elif network == "fluxer" and (net := self.networks.get(network)):
+            await net.sign_out()
+            self._wake.set()
+
+    async def forget_network(self, network: str) -> None:
+        async with self._lock:
+            prefix = network + ":"
+            for category in ("read", "unread", "recent"):
+                self._state[category] = {key: value for key, value in self._state[category].items() if not key.startswith(prefix)}
+            self._friends = {key: f for key, f in self._friends.items() if f["network"] != network}
+            self._save()
+        self.ctx.rpc.notify("social.changed", self.overview())
 
     def changed(self) -> None:
         """Something signed in or out: check again now."""
