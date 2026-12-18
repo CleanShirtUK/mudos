@@ -101,33 +101,25 @@ SubPage {
         if (r.kind === "pad") {
             const pad = r.pad
             return {
-                title: pad.name,
-                about: pad.player >= 0 ? "Player " + (pad.player + 1) + ": games see it as that player's controller."
-                                       : "Connected, but not playing: no player slot is free.",
-                facts: [
-                    { label: "Player", value: pad.player >= 0 ? String(pad.player + 1) : "None" },
-                    { label: "Connection", value: pad.wired ? "Wired or charging" : "Wireless" },
-                    { label: "Battery", value: pad.battery >= 0 ? pad.battery + "%" : "Not reported",
-                      tone: !pad.wired && pad.battery >= 0 && pad.battery <= 15 ? "bad" : "" },
-                ],
+                title: qsTr("Controller assignment"),
+                about: pad.player >= 0 ? qsTr("Games use this controller for player %1.").arg(Format.number(pad.player + 1))
+                                       : qsTr("No player slot is free."),
                 note: "Press A to rumble and identify this controller.",
             }
         }
         if (r.kind === "buttons") {
             return {
-                title: "Buttons",
+                title: qsTr("Button matching"),
                 about: "Match the names: a game's A is your controller's A, whatever the controller. "
                      + "Match the positions: a game's buttons sit where its own console had them, so a "
                      + "Nintendo game's A is the right-hand button (B on an Xbox controller).",
-                facts: [{ label: "Now", value: page.buttons === "names" ? "Match the names" : "Match the positions" }],
                 note: "Applies to NES, SNES, Game Boy, DS, GameCube, Wii and Switch games from their next start. Press A to switch.",
             }
         }
         if (r.kind === "profile") {
             const p = r.profile
             return {
-                title: p.name,
-                about: p.description || "Custom keyboard & mouse mapping profile available in the Guide menu and per-game options.",
+                title: qsTr("Mapping details"),
                 facts: [
                     { label: "Type", value: p.mode === "gamepad" ? "Native Gamepad" : "KB/M Emulation" },
                     { label: "Left stick", value: p.mode === "gamepad" ? "Native" : (p.leftStick || "wasd") },

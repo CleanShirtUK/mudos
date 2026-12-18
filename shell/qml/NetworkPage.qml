@@ -28,7 +28,7 @@ SubPage {
             statusNote = "Scanning for Wi-Fi networks…"
             Backend.call("network.scan", { rescan: true }, (r, err) => {
                 page.busy = false
-                page.statusNote = ""
+                page.statusNote = err ? qsTr("Could not scan for networks: %1").arg(err) : ""
                 if (!err && Array.isArray(r)) page.networks = r
             })
         } else {
@@ -74,17 +74,12 @@ SubPage {
     }
 
     aside: ({
-        title: page.net.online ? (page.net.connection || "Connected") : "Offline",
-        about: page.statusNote
-            || (page.net.online
-                ? "Your console is online. Games, artwork, cloud saves, and remote streaming are ready."
-                : "Select a Wi-Fi network on the left to get online, or plug in an Ethernet cable."),
-        facts: [
-            { label: "Status", value: page.net.online ? "Online" : "Not connected", tone: page.net.online ? "good" : "warn" },
-            { label: "Connection", value: page.net.connection || "—" },
-            { label: "IP address", value: page.net.address || "—" },
-            { label: "Wi-Fi radio", value: page.net.wifiEnabled ? "On" : "Off" },
-        ],
+        title: qsTr("Connection details"),
+        about: page.statusNote || (!page.net.online ? qsTr("Connect to a Wi-Fi network or plug in Ethernet.") : ""),
+        facts: page.net.online ? [
+            { label: qsTr("Network"), value: page.net.connection || "—" },
+            { label: qsTr("IP address"), value: page.net.address || "—" },
+        ] : [],
     })
 
     MenuList {
@@ -98,7 +93,7 @@ SubPage {
             if (page.net.hasWifi) {
                 rows.push({
                     text: page.net.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
-                    detail: page.net.wifiEnabled ? "On" : "Off",
+                    detail: "",
                     action: () => Backend.call("network.setWifiEnabled", { enabled: !page.net.wifiEnabled }, (r, err) => {
                         if (err) page.shell.toast(err, "bad")
                         else {
@@ -117,8 +112,8 @@ SubPage {
                     for (const n of page.networks) {
                         rows.push({
                             text: n.ssid,
-                            subtitle: (n.active ? "Connected" : n.saved ? "Saved" : n.secured ? n.security : "Open")
-                                      + " · " + n.signal + "%",
+                            subtitle: [n.active ? "" : n.saved ? qsTr("Saved") : n.secured ? n.security : qsTr("Open"),
+                                       qsTr("%1%").arg(Format.number(n.signal))].filter(x => x).join(" · "),
                             detail: n.active ? "Connected" : n.saved ? "Connect" : n.secured ? "Password" : "Connect",
                             action: () => {
                                 if (n.active) return
@@ -137,7 +132,7 @@ SubPage {
             } else {
                 rows.push({
                     text: page.net.online ? "Ethernet connected" : "No Wi-Fi adapter detected",
-                    subtitle: page.net.address || "Plug in an Ethernet cable",
+                    subtitle: "",
                     enabled: false,
                 })
             }

@@ -30,15 +30,12 @@ FocusScope {
                     subtitle: !p.available ? p.reason : p.account ? "Signed in as " + p.account.name : "Not signed in",
                     detail: p.account ? "Sign out" : p.available ? "Sign in" : "",
                     enabled: p.available,
-                    panel: { title: p.name,
-                             about: !p.available ? p.reason
-                                  : p.account ? "Its games are in your library; install them from Available."
-                                  : "Sign in once to see and install the games you own here.",
-                             facts: [
-                                 { label: "Account", value: p.account ? p.account.name : "Not signed in", tone: p.account ? "" : "warn" },
-                             ].concat(p.client && p.account ? [{ label: "For games that need it", value: p.client.signedIn ? "Ready" : "Needs signing in",
+                    panel: { title: qsTr("Library access"),
+                             about: p.account ? qsTr("Install games you own from Available.")
+                                  : qsTr("Sign in to see and install the games you own here."),
+                             facts: [].concat(p.client && p.account ? [{ label: "For games that need it", value: p.client.signedIn ? "Ready" : "Needs signing in",
                                                                  tone: p.client.signedIn ? "good" : "warn" }] : []).concat([
-                                 { label: "Games", value: p.account ? String(p.games || 0) : "–" },
+                                 { label: "Games", value: p.account ? Format.number(p.games || 0) : "–" },
                                  { label: "Library", value: p.refreshing ? "Updating…" : p.error ? "Could not update" : p.account ? "Up to date" : "–",
                                    tone: p.error ? "bad" : "" },
                              ]),
@@ -55,9 +52,7 @@ FocusScope {
                     text: "Finish " + p.name + " sign-in",
                     subtitle: "A few games need it. One more sign-in, once.",
                     detail: "Sign in",
-                    panel: { title: p.client.name, about: p.client.why,
-                             facts: [{ label: "Status", value: p.client.signedIn ? "Signed in" : "Not signed in",
-                                       tone: p.client.signedIn ? "good" : "warn" }],
+                    panel: { about: p.client.why,
                              note: "It stays out of sight: the console starts it when the console starts." },
                     action: () => confirm.ask("Sign in to the " + p.client.name + "?",
                         p.client.why + " Its sign-in window opens next: the stick moves the pointer and A clicks. "
@@ -77,7 +72,7 @@ FocusScope {
                                   : installed ? qsTr("%n installed game(s)", "", p.games || 0) : qsTr("Setup required"),
                         detail: p.available ? action : "",
                         enabled: p.available,
-                        panel: { title: p.name,
+                        panel: { title: qsTr("Game access"),
                                  about: qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
                                  note: qsTr("The left stick moves the pointer and A clicks.") },
                         action: () => Backend.call("library.openLauncher", { provider: p.id }, (r, err) => {
@@ -93,9 +88,7 @@ FocusScope {
                 subtitle: ra.signedIn ? "Signed in as " + ra.username
                           : ra.username ? "Signed in as " + ra.username + ": add your web API key" : "Achievements for emulated games",
                 detail: ra.username ? "Manage" : "Sign in",
-                panel: { title: "RetroAchievements",
-                         about: "Games played in the console's emulators earn achievements, and each game's page shows your progress.",
-                         facts: [{ label: "Account", value: ra.username || "Not signed in", tone: ra.username ? "" : "warn" }] },
+                panel: { about: qsTr("Earn achievements in supported emulated games and see progress on each game's page.") },
                 action: () => root.shell.push(Qt.resolvedUrl("RetroAchievementsPage.qml"), { shell: root.shell }),
             })
             // Social: Discord friends & rich presence (#33)
@@ -107,9 +100,7 @@ FocusScope {
                     subtitle: ready ? "Signed in · Friends & presence active"
                               : "Friends & activity on Discord",
                     detail: ready ? "Connected" : "Sign in",
-                    panel: { title: "Discord",
-                             about: "See your Discord friends online, read messages, and share what you're playing.",
-                             facts: [{ label: "Status", value: ready ? "Connected" : "Not signed in", tone: ready ? "good" : "warn" }] },
+                    panel: { about: qsTr("See your Discord friends online, read messages, and share what you're playing.") },
                     action: () => root.shell.push(Qt.resolvedUrl("DiscordSignInPage.qml"), { shell: root.shell, network: disc }),
                 })
             }

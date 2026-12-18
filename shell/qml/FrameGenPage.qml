@@ -52,8 +52,6 @@ SubPage {
         about: "Lossless Scaling generates frames between the ones a game draws, so motion looks smoother: "
              + "2× turns 30 fps into 60. It adds a little input delay, and works with most games: "
              + "Windows games, most emulators and native versions.",
-        facts: [{ label: "Status", value: page.status.reason ? "Needs setting up" : page.status.settings ? "Ready" : "",
-                  tone: page.status.reason ? "warn" : "good" }],
         note: "Per game: the game's page › More… › Frame generation. While playing, the Guide menu changes the multiplier live." })
 
     Column {

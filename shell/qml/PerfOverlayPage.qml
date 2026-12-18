@@ -30,10 +30,9 @@ SubPage {
     readonly property var currentLevel: levels[menu.currentIndex] || levels[0]
 
     aside: ({
-        title: currentLevel.name,
+        title: qsTr("What you will see"),
         about: currentLevel.summary,
         facts: [
-            { label: "Default level", value: (levels[page.status.level] || levels[0]).name, tone: page.status.level > 0 ? "good" : "" },
             { label: "Overlay", value: page.status.installed ? "Ready" : "Not installed", tone: page.status.installed ? "good" : "warn" },
         ],
         note: "Press Guide during any game to switch detail views live without restarting, or override per game under Game Options."

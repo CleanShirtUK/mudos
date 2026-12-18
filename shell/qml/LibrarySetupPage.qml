@@ -34,7 +34,7 @@ FocusScope {
     }
     readonly property string headline: done ? "All set" : "Setting up your library"
     readonly property string detail: {
-        if (done) return (setup.games || 0) + " games, ready to play."
+        if (done) return ""
         if (stage === "stores") return "Reading your game stores…"
         if (stage === "artwork")
             return artwork.total ? "Finding artwork and details: " + artwork.done + " of " + artwork.total
@@ -79,9 +79,8 @@ FocusScope {
         }
         Text {
             width: parent.width
-            text: page.done ? page.detail
-                            : "This happens once, after setup. It can take a few minutes with a large library: "
-                              + "please leave the console on."
+            visible: !page.done
+            text: qsTr("This can take a few minutes with a large library. Please leave the console on.")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -91,6 +90,7 @@ FocusScope {
         ProgressStrip {
             width: parent.width
             height: 10
+            visible: !page.done
             value: page.progress
         }
         Text {
@@ -103,7 +103,7 @@ FocusScope {
         }
         Item { width: 1; height: Theme.gap / 2 }
         Repeater {
-            model: page.stores.filter(s => s.games > 0 || s.state === "reading" || s.state === "error")
+            model: page.done ? [] : page.stores.filter(s => s.games > 0 || s.state === "reading" || s.state === "error")
             Row {
                 required property var modelData
                 spacing: Theme.gap
@@ -120,7 +120,7 @@ FocusScope {
                 Text {
                     text: modelData.state === "reading" ? "Reading…"
                         : modelData.state === "error" ? "Will try again later"
-                        : modelData.games + (modelData.games === 1 ? " game" : " games")
+                        : qsTr("%n game(s)", "", modelData.games)
                     color: modelData.state === "error" ? Theme.textDim : Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody

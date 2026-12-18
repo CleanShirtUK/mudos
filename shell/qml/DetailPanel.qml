@@ -21,6 +21,7 @@ Glass {
         Text {
             width: parent.width
             text: panel.detail.title || ""
+            visible: text !== ""
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

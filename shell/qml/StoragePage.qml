@@ -82,11 +82,10 @@ SubPage {
     asideMinHeight: 560
     aside: {
         const d = page.currentDrive
-        if (!d) return ({ title: "Storage", about: "Checking drives…", facts: [] })
+        if (!d) return ({ about: qsTr("Checking drives…"), facts: [] })
         if (d.needsFormat) {
             return ({
-                title: d.name,
-                about: "Needs formatting for Mudos games",
+                title: qsTr("Drive details"),
                 facts: [
                     { label: "Type", value: page.kindLabel(d.kind) },
                     { label: "Device", value: d.device || "" },
@@ -100,17 +99,14 @@ SubPage {
             { label: "Type", value: page.kindLabel(d.kind) },
             { label: "Status", value: d.default ? "Default install drive" : (d.ready ? "Ready" : "Not mounted"),
               tone: d.default ? "good" : (d.ready ? "good" : "warn") },
-            { label: "Free", value: Format.bytes(d.free || 0),
-              tone: d.total && d.free < d.total * 0.05 ? "warn" : "good" },
             { label: "Installed games", value: !page.driveGames.length ? "None yet"
-                  : page.driveGames.length + (page.driveGames.length === 1 ? " game" : " games")
+                  : qsTr("%n game(s)", "", page.driveGames.length)
                     + (page.gamesTotal ? " · " + Format.bytes(page.gamesTotal) : "") },
-            { label: "Drive size", value: Format.bytes(d.total || 0) },
         ]
         if (d.fstype) facts.push({ label: "Filesystem", value: d.fstype })
         return ({
-            title: d.name,
-            about: d.total ? Format.bytes(d.free) + " free of " + Format.bytes(d.total) : "",
+            title: qsTr("Drive details"),
+            about: d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : "",
             facts: facts,
             note: page.readyDrives.length > 1
                 ? "Uninstalling keeps your saves. You can move games between drives at any time or eject removable cards safely."

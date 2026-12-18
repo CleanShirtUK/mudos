@@ -15,7 +15,7 @@ SubPage {
     readonly property bool running: page.run.state === "running"
     readonly property var release: page.status.release || null
     readonly property bool dev: page.status.channel === "dev"
-    readonly property string systemStatus: page.running ? (page.run.progress >= 0 ? Math.round(page.run.progress * 100) + "%" : qsTr("Updating"))
+    readonly property string systemStatus: page.running ? (page.run.progress >= 0 ? qsTr("%1%").arg(Format.number(page.run.progress * 100)) : qsTr("Updating"))
         : page.status.checking ? qsTr("Checking…")
         : page.status.systemAvailable ? page.whatsNew
         : page.status.error ? qsTr("Couldn’t check")
@@ -60,18 +60,16 @@ SubPage {
     }
 
     aside: ({
-        title: page.running ? "Updating" : page.status.restart ? "Restart to finish" : "Updates",
+        title: qsTr("System details"),
         about: page.running
-               ? (page.run.stage || "Working") + "… The console stays usable; please don't turn it off."
+               ? qsTr("The console stays usable while updating. Keep it powered on.")
                : page.status.restart === "reboot" ? "The update is installed. Restart the console to start using it."
                : page.status.restart === "session" ? "The update is installed. Restart the console's screen to start using it (a few seconds)."
-               : page.status.systemAvailable ? "New for the system: " + page.whatsNew + ". The console takes a snapshot first, "
-                                               + "so the recovery menu can always go back."
+               : page.status.systemAvailable ? qsTr("A system snapshot is taken before installing the update so you can recover the previous version.")
                : "Games, ports, apps and Proton update by themselves when nothing is playing; you'll see them in Downloads. "
                  + "The system asks first.",
         facts: [
             { label: "Mudos", value: page.version(page.status.installed) },
-            { label: "Channel", value: page.dev ? "Dev (pre-releases)" : "Stable", tone: page.dev ? "warn" : "" },
             { label: "System", value: page.systemStatus,
               tone: page.status.systemAvailable ? "warn" : page.status.error ? "bad"
                     : page.status.checked && !page.status.checking && !page.status.unavailable ? "good" : "" },

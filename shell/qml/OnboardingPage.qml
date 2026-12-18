@@ -97,15 +97,8 @@ FocusScope {
     }
 
     readonly property var panels: ({
-        welcome: { title: qsTr("What is here"),
-          facts: [
-              { label: qsTr("Network"), value: Boot.online ? qsTr("Online") : qsTr("Offline. Connect first."), tone: Boot.online ? "good" : "warn" },
-              { label: qsTr("Stores"), value: "Steam, Epic Games, GOG" },
-              { label: qsTr("Your collection"), value: qsTr("RomM, played in its emulators") },
-              { label: qsTr("Free games"), value: qsTr("Hundreds, from Flathub") },
-              { label: qsTr("Controls"), value: qsTr("Only the controller, always") },
-          ],
-          note: qsTr("Every game starts from this screen.") },
+        welcome: { title: qsTr("Library and Store"),
+          about: qsTr("Sign in to the stores you use, then install your owned games from Available. Browse Store for new games.") },
         framegen: { title: qsTr("Frame generation (optional)"),
           facts: [
               { label: qsTr("Status"), value: page.frameGen.available ? qsTr("Ready") : (page.frameGen.reason || qsTr("Needs Lossless Scaling")),
@@ -114,12 +107,7 @@ FocusScope {
                                          ? qsTr("%1× on").arg(Format.number(page.frameGen.settings.multiplier || 2)) : qsTr("Per-game") },
           ],
           note: qsTr("You can set this up later in Tools › Frame generation.") },
-        time: { title: qsTr("Time zone"),
-          facts: [
-              { label: qsTr("Now"), value: page.tz.zone && page.tz.chosen ? page.zoneLabel(page.tz.zone) : qsTr("Not set (UTC)"),
-                tone: page.tz.chosen ? "good" : "" },
-              { label: qsTr("Suggested"), value: page.tz.suggested ? page.zoneLabel(page.tz.suggested) : qsTr("Choose yours") },
-          ],
+        time: { title: qsTr("Time zone settings"),
           note: qsTr("Change it any time in System › Time zone.") },
         region: { title: qsTr("Regional formats"),
           facts: [
@@ -185,8 +173,7 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 text: ({
-                    welcome: (Boot.online ? "" : qsTr("First, connect to Wi-Fi.") + " ")
-                    + qsTr("Control the console with your gamepad. Play games from Steam, Epic Games, GOG, your RomM collection and native ports from one library."),
+                    welcome: Boot.online ? qsTr("Set up your console with your controller.") : qsTr("Connect to Wi-Fi to access your online accounts, or continue with offline setup."),
                     time: qsTr("Choose the time zone for the clock on Home, in saves and in games."),
                     region: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
                     accounts: qsTr("Sign in to each store you use. Most sign-ins show a code to scan with your phone. Press Y to use your phone for keys and other logins."),

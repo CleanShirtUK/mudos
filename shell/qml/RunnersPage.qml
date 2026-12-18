@@ -95,12 +95,10 @@ SubPage {
 
     asideMinHeight: 520
     aside: ({
-        title: "Proton",
-        about: page.defaultProton ? "Every Windows game uses " + page.defaultProton + " unless you choose another for it."
-                                  : "Mudos chooses a version for each Windows game by itself. Pick one below to use it for every game instead.",
+        title: qsTr("Compatibility versions"),
+        about: qsTr("Try another Proton version if a Windows game fails to start or runs poorly. A per-game choice overrides the default."),
         facts: [
-            { label: "Versions on the console", value: String(page.installed.length) },
-            { label: "Default", value: page.defaultProton || "Automatic", tone: page.defaultProton ? "good" : "" },
+            { label: qsTr("Versions on the console"), value: Format.number(page.installed.length) },
         ],
         note: "One game only: its page › More… › Launch options."
     })
@@ -114,7 +112,7 @@ SubPage {
         for (const r of page.installed) {
             items.push({
                 text: r.name,
-                subtitle: (r.default ? "Default for every Windows game · " : "") + page.sourceName(r.source),
+                subtitle: page.sourceName(r.source),
                 detail: r.default ? "Default" : (r.removable ? "Options" : "Built in"),
                 action: () => {
                     const rows = []

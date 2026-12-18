@@ -108,7 +108,7 @@ SubPage {
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             width: list.width
-            height: 140
+            height: 164
             radius: Theme.radius
             color: current ? Theme.surfaceHigh : Theme.surface
             border.width: current ? 3 : 0
@@ -116,35 +116,27 @@ SubPage {
             Column {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 32 }
                 spacing: 12
-                Row {
+                Text {
                     width: parent.width
-                    Text {
-                        width: parent.width - status.width
-                        text: modelData.title || ""
-                        color: Theme.text
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textBody
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        id: status
-                        text: modelData.state === "failed" ? "Failed: " + modelData.error
-                            : modelData.state === "queued" ? "Waiting"
-                            : modelData.state === "paused" ? "Paused" + (modelData.progress > 0 && modelData.resumable !== false ? "  " + Math.round(modelData.progress * 100) + "%" : "")
-                            : modelData.state === "running" ? modelData.stage + (modelData.progress >= 0 ? "  " + Math.round(modelData.progress * 100) + "%" : "")
-                                                              + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + "/s" : "")
-                            : modelData.state === "done" ? (modelData.kind === "uninstall" ? "Removed" : "Installed")
-                            : "Cancelled"
-                        color: modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        width: Math.min(implicitWidth, 900)
-                        fontSizeMode: Text.HorizontalFit
-                        minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                        elide: Text.ElideRight
-                    }
+                    text: modelData.title || ""
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                    elide: Text.ElideRight
+                }
+                Text {
+                    width: parent.width
+                    text: modelData.state === "failed" ? qsTr("Failed: %1").arg(modelData.error)
+                        : modelData.state === "queued" ? qsTr("Waiting")
+                        : modelData.state === "paused" ? qsTr("Paused") + (modelData.progress > 0 && modelData.resumable !== false ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
+                        : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
+                                                          + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + qsTr("/s") : "")
+                        : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed") : qsTr("Installed"))
+                        : qsTr("Cancelled")
+                    color: modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    elide: Text.ElideRight
                 }
                 Text {   // where it comes from, how big, and its place in line
                     width: parent.width
@@ -158,7 +150,7 @@ SubPage {
                         const queued = Backend.jobs.filter(x => x.state === "queued")
                         const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
                         const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? Format.bytes(j.downloaded) + " kept" : ""
-                        return [source, size, kept, place === 1 ? "next" : place > 1 ? place + " in line" : ""]
+                        return [source, size, kept, place === 1 ? "next" : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""]
                             .filter(x => x).join("  ·  ")
                     }
                     color: Theme.textDim

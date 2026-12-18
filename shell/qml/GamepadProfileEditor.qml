@@ -195,15 +195,9 @@ SubPage {
     }
 
     aside: ({
-        title: gameId ? "Per-Game Custom Remap" : profName,
-        about: "Emulates keyboard and mouse inputs from your controller. Switch profiles anytime via Guide › Gamepad mode.",
-        facts: [
-            { label: "Left stick", value: stickLabel(leftStick) },
-            { label: "Right stick", value: stickLabel(rightStick) },
-            { label: "Mouse style", value: relativeMouse ? "Relative (3D look)" : "Cursor (pointer)" },
-            { label: "Sensitivity", value: Math.round(mouseSpeed / 12) + "%" },
-        ],
-        note: "Scroll down to remap every button, then select Save profile.",
+        title: qsTr("Editing controls"),
+        about: qsTr("Each button can send a keyboard key or mouse action. Choose relative mouse movement for 3D camera controls and cursor movement for menus or strategy games."),
+        note: qsTr("Select Save profile to apply your changes. You can switch profiles later from the Guide."),
     })
 
     MenuList {
@@ -254,7 +248,7 @@ SubPage {
             })
             rows.push({
                 text: "Mouse sensitivity",
-                detail: Math.round(page.mouseSpeed / 12) + "%",
+                detail: qsTr("%1%").arg(Format.number(page.mouseSpeed / 12)),
                 action: () => {
                     const speeds = [600, 900, 1200, 1500, 1800, 2200, 2600]
                     const idx = speeds.indexOf(page.mouseSpeed)
