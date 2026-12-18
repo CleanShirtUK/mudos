@@ -12,22 +12,24 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from mudosd import remote  # noqa: E402
-from mudosd.companion import Companion  # noqa: E402
-from mudosd.db import Database  # noqa: E402
-from mudosd.paths import Paths  # noqa: E402
-from mudosd.rpc import RpcError  # noqa: E402
-
-from test_companion import request  # noqa: E402
+from mudosd import remote
+from mudosd.companion import Companion
+from mudosd.db import Database
+from mudosd.paths import Paths
+from mudosd.rpc import RpcError
+from test_companion import request
 
 
 def make_key(comment="dev@pc"):
-    d = Path(tempfile.mkdtemp())
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(d / "k")], check=True)
-    pub = (d / "k.pub").read_text().strip()
-    fp = subprocess.run(["ssh-keygen", "-l", "-f", str(d / "k.pub")], capture_output=True, text=True).stdout.split()[1]
-    return pub, fp
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(d / "k")], check=True)
+        pub = (d / "k.pub").read_text().strip()
+        fp = subprocess.run(["ssh-keygen", "-l", "-f", str(d / "k.pub")],
+                            capture_output=True, text=True, check=True).stdout.split()[1]
+        return pub, fp
 
 
 def context(home):
@@ -42,9 +44,15 @@ def context(home):
 
 class Keys(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.home = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
         self.ctx, self.notes = context(self.home)
+        self.addCleanup(self.ctx.db.conn.close)
         self.r = remote.RemoteAccess(self.ctx)
+        patcher = mock.patch.object(self.r, "_sshd_active", mock.AsyncMock(return_value=True))
+        self.active = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_parse_rejects_non_keys(self):
         pub, _ = make_key()
@@ -61,9 +69,21 @@ class Keys(unittest.IsolatedAsyncioTestCase):
 
     async def test_add_list_remove(self):
         pub, fp = make_key()
-        self.r.add_key(pub, "Firefox on Linux")
-        self.r.add_key(pub)                      # the same key again: kept once
+        request = await self.r.request_key(pub, "device", "Firefox on Linux")
+        same = await self.r.request_key(pub, "device", "Firefox on Linux")
+        self.assertEqual(request, same)
         f = self.home / ".ssh" / "authorized_keys"
+        self.assertFalse(f.exists())
+        status = await self.r.rpc_status()
+        pending = status["pending"][0]
+        self.assertEqual(pending["fingerprint"], fp)
+        self.assertEqual(pending["deviceName"], "Firefox on Linux")
+        self.assertEqual(pending["name"], "dev@pc")
+        self.assertNotIn("blob", pending)
+        self.assertIn("remote.keyRequest", [m for m, _ in self.notes])
+        await self.r.rpc_approve_key(request["requestId"])
+        self.assertEqual((await self.r.request_key(pub, "device", "Firefox on Linux"))["requestState"], "approved")
+        self.assertEqual(self.r.device_requests("device")[-1]["state"], "approved")
         self.assertEqual(len(f.read_text().splitlines()), 1)
         self.assertEqual(f.stat().st_mode & 0o777, 0o600)
         self.assertEqual(f.parent.stat().st_mode & 0o777, 0o700)
@@ -72,17 +92,78 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         # A line written by hand (options) is listed and kept when another goes.
         other, other_fp = make_key("other")
         f.write_text(f.read_text() + 'from="192.168.0.0/16" ' + other + "\n")
-        self.assertEqual({k["id"] for k in self.r.keys()}, {fp, other_fp})
-        self.r.rpc_remove_key(fp)
-        self.assertEqual([k["id"] for k in self.r.keys()], [other_fp])
+        keys = self.r.keys()
+        self.assertEqual({k["id"] for k in keys}, {fp, other_fp})
+        await self.r.rpc_remove_key(fp)
+        keys = self.r.keys()
+        self.assertEqual([k["id"] for k in keys], [other_fp])
         self.assertIn("from=", f.read_text())
         await asyncio.sleep(0)   # let the pushed status go out
 
     async def test_unnamed_key_named_after_device(self):
         pub, _ = make_key()
         bare = " ".join(pub.split()[:2])
-        self.r.add_key(bare, "Safari on Mac")
+        request = await self.r.request_key(bare, "device", "Safari on Mac")
+        await self.r.rpc_approve_key(request["requestId"])
         self.assertEqual(self.r.keys()[0]["name"], "Key from Safari on Mac")
+
+    async def test_reject_expiry_and_duplicate_from_other_device(self):
+        pub, _ = make_key()
+        request = await self.r.request_key(pub, "first", "One")
+        with self.assertRaisesRegex(RpcError, "already waiting"):
+            await self.r.request_key(pub, "other", "Two")
+        self.assertEqual(self.r.device_requests("other"), [])
+        await self.r.rpc_reject_key(request["requestId"])
+        self.assertEqual(self.r.device_requests("first")[-1]["state"], "rejected")
+        with self.assertRaises(RpcError):
+            await self.r.rpc_approve_key(request["requestId"])
+        self.assertFalse(self.r._keys_file.exists())
+
+        with mock.patch.object(remote, "KEY_REQUEST_TTL", 0.01):
+            next_request = await self.r.request_key(pub, "first", "One")
+            self.assertNotEqual(next_request["requestId"], request["requestId"])
+            await asyncio.sleep(0.03)
+        self.assertEqual((await self.r.rpc_status())["pending"], [])
+        self.assertEqual(self.r.device_requests("first")[-1]["state"], "expired")
+        with self.assertRaises(RpcError):
+            await self.r.rpc_approve_key(next_request["requestId"])
+        self.assertFalse(self.r._keys_file.exists())
+        self.assertIn("remote.changed", [m for m, _ in self.notes])
+
+    async def test_cap_and_turn_off_invalidates_pending(self):
+        self.assertGreater(remote.MAX_PENDING_KEYS, 1)
+        for _ in range(remote.MAX_PENDING_KEYS):
+            pub, _ = make_key()
+            request = await self.r.request_key(pub, "device", "One")
+        pub, _ = make_key()
+        with self.assertRaisesRegex(RpcError, "Too many"):
+            await self.r.request_key(pub, "device", "One")
+        self.active.return_value = False
+        with self.assertRaises(remote.RemoteAccessDisabled):
+            await self.r.rpc_approve_key(request["requestId"])
+        self.assertEqual((await self.r.rpc_status())["pending"], [])
+        with self.assertRaises(remote.RemoteAccessDisabled):
+            await self.r.request_key(pub, "device", "One")
+        self.assertFalse(self.r._keys_file.exists())
+
+    async def test_remove_device_discards_requests(self):
+        pub, _ = make_key()
+        request = await self.r.request_key(pub, "device", "One")
+        self.r.revoke_device("device")
+        with self.assertRaises(RpcError):
+            await self.r.rpc_approve_key(request["requestId"])
+        self.assertEqual(self.r.keys(), [])
+
+    def test_sshd_policy_precedes_dev_iso_config(self):
+        helper = (Path(__file__).resolve().parents[2] / "system/lib/mudos-helper").read_text()
+        policy = helper.split("remote-on)", 1)[1].split("EOF", 2)[1]
+        for line in ("PermitRootLogin no", "AllowUsers mudos", "PubkeyAuthentication yes",
+                     "AuthenticationMethods publickey", "PasswordAuthentication no",
+                     "KbdInteractiveAuthentication no"):
+            self.assertIn(line, policy.splitlines())
+        self.assertIn("/etc/ssh/sshd_config.d/00-mudos-remote.conf", helper)
+        self.assertIn("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", helper)
+
 
     async def test_set_enabled_uses_helper(self):
         calls = []
@@ -91,7 +172,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
             calls.append(action)
             return ""
         with mock.patch.object(remote.procutil, "run_helper", helper), \
-             mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=True)):
+             mock.patch.object(self.r, "_sshd_active", mock.AsyncMock(return_value=True)):
             status = await self.r.rpc_set_enabled(True)
         self.assertEqual(calls, ["remote-on"])
         self.assertTrue(status["enabled"])
@@ -100,7 +181,7 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         async def capture(argv):
             return (" ".join(argv) + "\n").encode()
         with mock.patch.object(remote, "_capture", capture), \
-             mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=False)):
+             mock.patch.object(self.r, "_sshd_active", mock.AsyncMock(return_value=False)):
             status = await self.r.rpc_export_logs()
         path = self.home / "Games" / "logs" / status["saved"]
         with tarfile.open(path) as tar:
@@ -126,21 +207,36 @@ class CompanionEndpoint(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.c.close()
 
-    async def test_add_key_needs_pairing_and_a_real_key(self):
+    async def test_add_key_requires_pairing_enabled_access_and_console_approval(self):
         pub, fp = make_key()
         body = json.dumps({"key": pub}).encode()
         hdr = {"Content-Type": "application/json"}
         with mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=False)):
             status, _, _ = await request(self.port, "POST", "/api/remote/key", body, hdr)
             self.assertEqual(status, 403)
+            status, _, msg = await request(self.port, "POST", "/api/remote/key", body, {**hdr, **self.cookie})
+            self.assertEqual(status, 403)
+            self.assertIn(b"Turn on Remote access", msg)
+        self.assertFalse(self.ctx.remote._keys_file.exists())
+        with mock.patch.object(remote.RemoteAccess, "_sshd_active", mock.AsyncMock(return_value=True)):
             status, _, msg = await request(self.port, "POST", "/api/remote/key",
                                            json.dumps({"key": "nope"}).encode(), {**hdr, **self.cookie})
             self.assertEqual(status, 400)
             self.assertIn(b"public key", msg)
             status, _, payload = await request(self.port, "POST", "/api/remote/key", body, {**hdr, **self.cookie})
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(payload)["keys"][0]["id"], fp)
-        await asyncio.sleep(0)
+            self.assertEqual(status, 200)
+            reply = json.loads(payload)
+            self.assertEqual(reply["keys"], [])
+            self.assertEqual(reply["requestState"], "pending")
+            self.assertEqual(reply["pending"][0]["fingerprint"], fp)
+            self.assertFalse(self.ctx.remote._keys_file.exists())
+            await self.ctx.remote.rpc_approve_key(reply["requestId"])
+            status, _, payload = await request(self.port, "GET", "/api/remote", headers=self.cookie)
+            self.assertEqual(status, 200)
+            reply = json.loads(payload)
+            self.assertEqual(reply["keys"][0]["id"], fp)
+            self.assertEqual(reply["requests"][-1]["state"], "approved")
+            self.assertEqual(reply["pending"], [])
 
 
 if __name__ == "__main__":

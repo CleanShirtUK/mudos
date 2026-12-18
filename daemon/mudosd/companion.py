@@ -27,8 +27,9 @@ import shutil
 import socket
 import time
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from .rpc import RpcError
 
@@ -49,7 +50,7 @@ SAFE_NAME = re.compile(r"[^\w .,()\[\]+&!'#@-]", re.UNICODE)
 
 
 class Companion:
-    def __init__(self, ctx: "Context", port: int = PORT) -> None:
+    def __init__(self, ctx: Context, port: int = PORT) -> None:
         self.ctx = ctx
         self.port = port
         self._server: asyncio.base_events.Server | None = None
@@ -77,7 +78,7 @@ class Companion:
             self._server.close_clients()     # a browser may hold a connection open
             try:
                 await asyncio.wait_for(self._server.wait_closed(), 2)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     # ---- devices -----------------------------------------------------------------
@@ -201,7 +202,7 @@ class Companion:
         if not req:
             await _respond(writer, 404, "application/json", json.dumps({"message": "This link has expired. Ask the console for a new one."}).encode())
             return
-        arg = lambda name: urllib.parse.unquote((query.get(name) or [""])[0])  # noqa: E731
+        arg = lambda name: urllib.parse.unquote((query.get(name) or [""])[0])
         incoming = self.ctx.paths.games / ".incoming" / token
         if req["folder"] and (arg("path") or arg("done")):
             # A folder, file by file: each kept under its path until "done".
@@ -262,7 +263,7 @@ class Companion:
             await writer.drain()
         target = folder / name
         received = 0
-        with open(target, "wb") as out:
+        with open(target, "wb") as out:  # noqa: ASYNC230
             while received < length:
                 chunk = await asyncio.wait_for(reader.read(min(1 << 20, length - received)), 60)
                 if not chunk:
@@ -278,6 +279,9 @@ class Companion:
         devices = self._devices()
         if devices.pop(device_id, None) is not None:
             self._save_devices(devices)
+            remote = getattr(self.ctx, "remote", None)
+            if remote is not None:
+                remote.revoke_device(device_id)
             self._push()
 
     def _push(self) -> None:
@@ -299,8 +303,7 @@ class Companion:
             url = urllib.parse.urlsplit(target)
             await self._route(method, url.path, urllib.parse.parse_qs(url.query), headers,
                               reader, writer)
-        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError,
-                ConnectionError):
+        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
             pass
         except FileNotFoundError:
             await _respond(writer, 404, "text/plain", b"That file is no longer there.")
@@ -310,7 +313,7 @@ class Companion:
             await _respond(writer, 409, "text/plain", b"Something with that name is already there.")
         except ValueError as err:
             await _respond(writer, 400, "text/plain", str(err).encode())
-        except Exception:  # noqa: BLE001 - never let one request take the daemon down
+        except Exception:
             log.exception("companion request failed")
             await _respond(writer, 500, "text/plain", b"Something went wrong.")
         finally:
@@ -337,7 +340,7 @@ class Companion:
             await _respond(writer, 403, "text/html; charset=utf-8", PAGE_UNPAIRED.encode())
             return
         self._touch(device)
-        arg = lambda name: (query.get(name) or [""])[0]  # noqa: E731
+        arg = lambda name: (query.get(name) or [""])[0]
         if method == "GET" and path == "/":
             await _respond(writer, 200, "text/html; charset=utf-8", _page())
         elif method == "GET" and path == "/api/inbox":
@@ -372,15 +375,24 @@ class Companion:
                 return
             await _json(writer, {"igdb": status["igdb"], "sgdb": status["sgdb"]})
         elif method == "GET" and path == "/api/remote":
-            await _json(writer, await self._remote_status())
+            await _json(writer, await self._remote_status(device))
         elif method == "POST" and path == "/api/remote/key":
+            from .remote import RemoteAccessDisabled
             body = await _read_json(reader, headers)
             try:
-                self.ctx.remote.add_key(str(body.get("key") or ""), self._devices()[device].get("name", ""))
+                result = await self.ctx.remote.request_key(
+                    str(body.get("key") or ""), device, self._devices()[device].get("name", ""))
+            except RemoteAccessDisabled as err:
+                await _respond(writer, 403, "text/plain; charset=utf-8", str(err).encode())
+                return
             except RpcError as err:
                 await _respond(writer, 400, "text/plain; charset=utf-8", str(err).encode())
                 return
-            await _json(writer, await self._remote_status())
+            if device not in self._devices():
+                self.ctx.remote.revoke_device(device)
+                await _respond(writer, 403, "text/plain; charset=utf-8", b"Device is no longer paired.")
+                return
+            await _json(writer, {**await self._remote_status(device), **result})
         elif method == "GET" and path == "/api/retro":
             await _json(writer, self.ctx.achievements.rpc_retro_status())
         elif method == "POST" and path == "/api/retro":
@@ -454,7 +466,7 @@ class Companion:
             await writer.drain()
         received = 0
         try:
-            with open(partial, "wb") as out:
+            with open(partial, "wb") as out:  # noqa: ASYNC230
                 while received < length:
                     chunk = await asyncio.wait_for(reader.read(min(1 << 20, length - received)), 60)
                     if not chunk:
@@ -480,9 +492,12 @@ class Companion:
                 "themes": ("Themes", self.ctx.paths.themes),
                 "logs": ("Logs", games / "logs")}
 
-    async def _remote_status(self) -> dict:
+    async def _remote_status(self, device_id: str) -> dict:
         status = await self.ctx.remote.rpc_status()
-        return {k: status[k] for k in ("enabled", "keys", "command")}
+        requests = self.ctx.remote.device_requests(device_id)
+        return {**{k: status[k] for k in ("enabled", "keys", "command")},
+                "pending": [r for r in requests if r["state"] == "pending"],
+                "requests": requests}
 
     def _area_list(self) -> dict:
         usage = shutil.disk_usage(self.ctx.paths.games)
@@ -533,7 +548,7 @@ class Companion:
                 f"Content-Disposition: attachment; filename*=UTF-8''{quoted}", "Connection: close",
                 "Cache-Control: no-store", "X-Content-Type-Options: nosniff"]
         writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
-        with open(path, "rb") as f:
+        with open(path, "rb") as f:  # noqa: ASYNC230
             while chunk := f.read(1 << 20):
                 writer.write(chunk)
                 await writer.drain()
@@ -665,7 +680,7 @@ async def _read_json(reader, headers) -> dict:
     except ValueError as err:
         raise ValueError("bad request body") from err
     if not isinstance(value, dict):
-        raise ValueError("bad request body")
+        raise ValueError("bad request body")  # noqa: TRY004 - HTTP handler maps ValueError to 400.
     return value
 
 

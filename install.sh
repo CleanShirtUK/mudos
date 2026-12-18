@@ -211,6 +211,10 @@ install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-gam
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+# Refresh the managed SSH policy for consoles that already have Remote access on.
+if systemctl is-active --quiet sshd.service; then
+    "$PREFIX/lib/mudos/mudos-helper" remote-on
+fi
 install -D -o root -g root -m755 "$SRC/system/lib/mudos-polkit-caller" "$PREFIX/lib/mudos/mudos-polkit-caller"
 install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
 install -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"

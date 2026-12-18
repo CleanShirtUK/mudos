@@ -189,6 +189,7 @@ Window {
     }
     // A failure the player can act on: in full, until dismissed (not a toast that fades).
     function notice(title, body) { notices.show(title, body) }
+    function reviewRemoteKey(request) { remoteKeys.open(request) }
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
     // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
     function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
@@ -532,6 +533,7 @@ Window {
                 home.loadSocial()
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
+                Backend.call("remote.status", {}, (r, e) => { if (!e) remoteKeys.pending = r.pending || [] })
                 Backend.call("system.info", {}, (r, err) => {
                     if (!err && r) {
                         if (r.canSuspend !== undefined) home.canSuspend = !!r.canSuspend
@@ -789,6 +791,12 @@ Window {
                                                    : qsTr("%1 did not start").arg(title), params.error)
             }
             // A device asks to stream: ask for its PIN (on the home screen; not over a game).
+            if (method === "remote.keyRequest") {
+                remoteKeys.pending = remoteKeys.pending.filter(r => r.id !== params.id).concat([params])
+                if (home.runningId) home.toast(qsTr("SSH key request waiting for approval"), "warn")
+            }
+            if (method === "remote.changed") remoteKeys.pending = params.pending || []
+            if (method === "remote.keyAdded") home.toast(qsTr("SSH key approved"), "good")
             if (method === "streaming.pairingRequested" && !home.runningId && !pairing.visible) pairing.open(params)
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install") {
@@ -894,6 +902,14 @@ Window {
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
         OptionsSheet { id: installChoice; anchors.fill: parent }
+        RemoteKeyDialog {
+            id: remoteKeys
+            anchors.fill: parent
+            shell: home
+            readyToShow: Backend.connected && !home.runningId && !home.quickOpen
+                         && !powerMenu.visible && !pairing.visible && !notices.visible
+                         && !installChoice.visible
+        }
         NoControllerOverlay {
             id: noController
             anchors.fill: parent

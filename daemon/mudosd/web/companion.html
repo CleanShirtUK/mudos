@@ -96,8 +96,10 @@
  <h2>Status <span class="badge" id="remoteState"></span></h2>
  <p id="remoteCmd"></p>
  <label for="sshKey">Public key</label><textarea id="sshKey" rows="3" autocomplete="off" spellcheck="false"></textarea>
- <div class="row"><button id="addSshKey">Add key</button></div>
- <p id="remoteMsg"></p>
+ <div class="row"><button id="addSshKey">Request key approval</button></div>
+ <p id="remoteMsg" role="status"></p>
+ <h2>Key requests from this device</h2>
+ <ul id="sshRequests"></ul>
  <h2>Keys on the console</h2>
  <ul id="sshKeys"></ul>
  <p>Remove keys on the console. Saved logs (System › Remote access › Save logs) are under Files › Logs.</p>
@@ -260,24 +262,47 @@ $('saveKeys').onclick = async () => {
 };
 
 // ---- remote access ---------------------------------------------------------------
+const keyRequestState = {pending: 'Approve on the console TV…', approved: 'Approved', rejected: 'Rejected', expired: 'Expired'};
+let requestingKey = false;
 function remoteShow(s) {
   $('remoteState').textContent = s.enabled ? 'on' : 'off'; $('remoteState').className = 'badge' + (s.enabled ? ' ok' : '');
   $('remoteCmd').innerHTML = s.enabled && s.command ? 'Sign in with <code>' + esc(s.command) + '</code>'
                                                     : 'Turn it on on the console to sign in.';
   $('sshKeys').innerHTML = (s.keys || []).map(k => '<li>' + esc(k.name) + ' <small>' + esc(k.id) + '</small></li>').join('')
                            || '<li>None yet</li>';
+  $('addSshKey').disabled = !s.enabled || requestingKey;
+  $('sshRequests').innerHTML = (s.requests || []).slice().reverse().map(r =>
+    '<li>' + esc(r.name) + '<small>' + esc(r.fingerprint) + '</small><br>' +
+      esc(keyRequestState[r.state] || r.state) + '</li>').join('') || '<li>None yet</li>';
+  const pending = (s.pending || []).length;
+  if (pending && !requestingKey) {
+    $('remoteMsg').className = ''; $('remoteMsg').textContent = keyRequestState.pending;
+  } else if (!pending && $('remoteMsg').textContent === keyRequestState.pending) {
+    const recent = (s.requests || []).slice(-1)[0];
+    $('remoteMsg').textContent = recent ? keyRequestState[recent.state] : '';
+    $('remoteMsg').className = recent && recent.state === 'approved' ? 'ok' : '';
+  }
 }
 async function loadRemote() { try { remoteShow(await call('GET', '/api/remote')); } catch (e) {} }
 $('addSshKey').onclick = async () => {
   const key = $('sshKey').value.trim();
   if (!key) return;
-  $('remoteMsg').className = ''; $('remoteMsg').textContent = 'Adding…';
+  requestingKey = true;
+  $('addSshKey').disabled = true;
+  $('remoteMsg').className = ''; $('remoteMsg').textContent = 'Requesting approval…';
   try {
-    remoteShow(await call('POST', '/api/remote/key', { key }));
+    const status = await call('POST', '/api/remote/key', { key });
     $('sshKey').value = '';
-    $('remoteMsg').className = 'ok'; $('remoteMsg').textContent = 'Key added.';
+    const request = (status.requests || []).find(r => r.id === status.requestId);
+    const state = request ? request.state : status.requestState;
+    $('remoteMsg').className = state === 'approved' ? 'ok' : '';
+    $('remoteMsg').textContent = keyRequestState[state] || '';
+    requestingKey = false;
+    remoteShow(status);
   } catch (e) { $('remoteMsg').className = 'err'; $('remoteMsg').textContent = e.message; }
+  finally { requestingKey = false; loadRemote(); }
 };
+setInterval(() => { if (!$('remote').classList.contains('hidden') && !requestingKey) loadRemote(); }, 2000);
 
 refreshInbox(); setInterval(refreshInbox, 5000);
 showTab(['send', 'files', 'keys', 'remote'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');

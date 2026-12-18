@@ -17,7 +17,6 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "remote.changed") page.status = params
-            else if (method === "remote.keyAdded") page.shell.toast("SSH key added: " + params.name, "good")
         }
     }
 
@@ -40,6 +39,7 @@ SubPage {
         })
     }
 
+    readonly property var pending: page.status.pending || []
     readonly property var keys: page.status.keys || []
     readonly property var logs: page.status.logs || []
 
@@ -56,8 +56,7 @@ SubPage {
             { label: "Saved logs", value: page.logs.length ? page.logs[0].name.replace("mudos-logs-", "").replace(".tar.gz", "")
                                                            : "None" },
         ],
-        note: "To add a key: Files from your phone › pair the computer, open the page there, "
-            + "then Remote access › paste the contents of its ~/.ssh/id_ed25519.pub." })
+        note: qsTr("Turn on Remote access, pair the computer using Files from your phone, then request a key in Remote access on its companion page. Compare the fingerprint and approve on this console.") })
     asideMinHeight: 520
 
     MenuList {
@@ -73,7 +72,12 @@ SubPage {
               action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
             { text: "Save logs", detail: page.logs.length ? page.logs.length + " saved" : "", enabled: !page.working,
               action: () => page.saveLogs() },
-        ].concat(page.keys.length ? [{ heading: "Keys" }] : [])
+        ].concat(page.pending.length ? [{ heading: qsTr("Pending SSH key requests") }] : [])
+         .concat(page.pending.map(r => ({
+             text: qsTr("Review key from %1").arg(r.deviceName),
+             detail: r.fingerprint, action: () => page.shell.reviewRemoteKey(r)
+         })))
+         .concat(page.keys.length ? [{ heading: "Keys" }] : [])
          .concat(page.keys.map(k => ({
               text: "Remove " + k.name, detail: k.type.replace("ssh-", ""), danger: true,
               action: () => Backend.call("remote.removeKey", { keyId: k.id }, (r, e) => {

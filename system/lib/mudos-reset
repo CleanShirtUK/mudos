@@ -112,6 +112,7 @@ def factory(h: Path) -> None:
             for dev in (adapter.iterdir() if adapter.is_dir() else []):
                 if dev.is_dir() and dev.name.count(":") == 5:   # a paired device, by address
                     shutil.rmtree(dev, ignore_errors=True)
+    (ROOT / "etc/ssh/sshd_config.d/00-mudos-remote.conf").unlink(missing_ok=True)
     (ROOT / "etc/ssh/sshd_config.d/20-mudos-remote.conf").unlink(missing_ok=True)
     run(["systemctl", "disable", "sshd.service"])
     (ROOT / "etc/mudos/update.conf").unlink(missing_ok=True)

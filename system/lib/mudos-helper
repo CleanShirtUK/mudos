@@ -465,17 +465,23 @@ update-channel:main|update-channel:dev)
 # Keys live in the console user's own ~/.ssh/authorized_keys (mudosd writes
 # them), so this grants nothing beyond the console user's own rights.
 remote-on)
-    install -Dm644 /dev/stdin /etc/ssh/sshd_config.d/20-mudos-remote.conf <<'EOF'
+    # OpenSSH uses the first matching value. This must precede the optional
+    # 10-mudos-dev.conf installed by older development ISO builds.
+    install -Dm644 /dev/stdin /etc/ssh/sshd_config.d/00-mudos-remote.conf <<'EOF'
 # Mudos: System › Remote access. Keys only: the console's accounts have no passwords.
+PermitRootLogin no
+AllowUsers mudos
+PubkeyAuthentication yes
+AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-PermitRootLogin prohibit-password
 EOF
     if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
         for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
             ufw allow proto tcp from "$net" to any port 22 comment "mudos remote access" >/dev/null
         done
     fi
+    rm -f /etc/ssh/sshd_config.d/20-mudos-remote.conf
     systemctl enable sshd.service >/dev/null 2>&1
     systemctl restart sshd.service
     ;;
