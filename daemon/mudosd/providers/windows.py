@@ -14,14 +14,16 @@ fixes otherwise. umu downloads it the first time it is needed.
 from __future__ import annotations
 
 import asyncio
-import os
 import json
 import logging
+import os
 import re
 import shutil
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+from .. import procutil, web_links
 
 log = logging.getLogger("mudosd.windows")
 
@@ -63,7 +65,7 @@ async def ensure_proton(home: Path, games_root: Path) -> Path | None:
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
         await asyncio.wait_for(proc.wait(), 1800)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
     return proton_dir(home)
 
@@ -163,44 +165,29 @@ def parse_progress(line: str) -> dict:
 # on the console. Every prefix gets a handler instead that drops the URL in a
 # spool directory; the launcher shows it on the console while the game runs,
 # signed in where a store we hold a session for owns the page.
-def url_spool(home: Path) -> Path:
-    return home / ".cache/mudos/open-url"
-
-
-def _url_handler(home: Path) -> Path:
-    path = home / ".local/share/mudos/open-url"
-    spool = url_spool(home)
-    script = ("#!/bin/sh\n"
-              "# A Windows game opened a link: hand it to the console (mudosd).\n"
-              f'd="{spool}"\n'
-              'mkdir -p "$d" && printf "%s\\n" "$1" > "$d/.$$" && mv "$d/.$$" "$d/$(date +%s%N).url"\n')
-    if not path.exists() or path.read_text() != script:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(script)
-        path.chmod(0o755)
-    return path
-
-
 async def prepare_prefix(home: Path, prefix: Path, env: dict[str, str]) -> None:
-    """Point the prefix's browser at the console's link handler, once.
+    """Point the prefix's browser at the console link handler, once.
 
-    Done through umu's own regedit before the first launch (that also creates
-    the prefix), since wineserver rewrites the registry files on exit."""
+    Done through umu's own regedit before launch, since wineserver rewrites
+    the registry files on exit. Refresh the shared handler for old prefixes.
+    """
+    handler = web_links.url_handler(home)
     marker = prefix / ".mudos-links"
-    if marker.exists() or not umu_run():
+    if not umu_run():
         return
-    handler = _url_handler(home)
+    user_reg = prefix / "pfx/user.reg" if (prefix / "pfx").is_dir() else prefix / "user.reg"
+    if marker.exists() and user_reg.exists() and str(handler) in user_reg.read_text(errors="replace"):
+        return
+    prefix.mkdir(parents=True, exist_ok=True)
     reg = prefix / "mudos-links.reg"
     reg.write_text("REGEDIT4\n\n[HKEY_CURRENT_USER\\Software\\Wine\\WineBrowser]\n"
                    f'"Browsers"="{handler}"\n')
-    proc = await asyncio.create_subprocess_exec(
-        umu_run(), "regedit", "Z:" + str(reg).replace("/", "\\"),
-        env={**os.environ, **env, "WINEPREFIX": str(prefix), "PROTON_VERB": "run"},
-        cwd=str(prefix), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
-        await asyncio.wait_for(proc.wait(), 900)
-    except asyncio.TimeoutError:
-        proc.kill()
+        await procutil.run([umu_run(), "regedit", "Z:" + str(reg).replace("/", "\\")],
+                           env={**env, "WINEPREFIX": str(prefix), "PROTON_VERB": "run"},
+                           cwd=str(prefix), timeout=900)
+    except (OSError, procutil.CommandError) as err:
+        log.warning("could not register the browser in %s: %s", prefix, err)
     user_reg = prefix / "pfx/user.reg" if (prefix / "pfx").is_dir() else prefix / "user.reg"
     if user_reg.exists() and str(handler) in user_reg.read_text(errors="replace"):
         marker.touch()
@@ -233,7 +220,7 @@ async def prepare_galaxy(prefix: Path, env: dict[str, str]) -> None:
         cwd=str(prefix), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     try:
         await asyncio.wait_for(proc.wait(), 900)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
     system_reg = drive.parent / "system.reg"
     if system_reg.exists() and "GalaxyCommunication" in system_reg.read_text(errors="replace"):

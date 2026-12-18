@@ -2,25 +2,27 @@ import QtQuick
 import QtQuick.Controls
 import Mudos
 
-// A page the running game opened (a sign-in to approve, a store page). The
-// game keeps running behind it; B goes back to it. Pages of a store the
+// A page an application opened (a sign-in to approve, a store page). A
+// running game keeps running behind it; B returns to it. Pages of a store the
 // console is signed in to arrive already signed in.
 SubPage {
     id: page
+    objectName: "consoleWebPage"
     property string url: ""
     property string gameTitle: ""
     property bool failed: false
     property string loadError: ""
     readonly property bool linkActive: page.visible && (!!page.onBackOverride || page.StackView.status === StackView.Active)
-    title: qsTr("%1 opened a page").arg(gameTitle || qsTr("The game"))
-    hints: failed ? [{ button: "a", text: qsTr("Retry") }, { button: "b", text: qsTr("Back to game") }] : web.pointer
+    title: gameTitle ? qsTr("%1 opened a page").arg(gameTitle) : qsTr("Web page")
+    readonly property string backHint: gameTitle ? qsTr("Back to game") : qsTr("Back")
+    hints: failed ? [{ button: "a", text: qsTr("Retry") }, { button: "b", text: page.backHint }] : web.pointer
         ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
         : [{ button: "a", text: "Select" }, { button: "x", text: "Pointer" }, { button: "y", text: "Keyboard" },
-           { button: "b", text: "Back to game" }]
+           { button: "b", text: page.backHint }]
 
     function back() {
         if (page.onBackOverride) { page.onBackOverride(); return }
-        shell.pop()
+        shell.pop(page)
         shell.resumeGame()
     }
     property var onBackOverride: null
@@ -31,11 +33,11 @@ SubPage {
     Timer {
         interval: 1000
         repeat: true
-        running: page.linkActive && !page.failed
+        running: page.linkActive && !page.failed && !!page.gameTitle
         onTriggered: web.front.runJavaScript("document.body ? document.body.innerText : ''", (text) => {
-            if (/close this (window|tab|page)|return to the (game|application|app)/i.test(text || "")) {
+            if (page.linkActive && /close this (window|tab|page)|return to (the|your) (Battle\.net )?(game|application|app)/i.test(text || "")) {
                 running = false
-                page.shell.toast("Signed in. Back to " + (page.gameTitle || "the game"), "good")
+                page.shell.toast(qsTr("Signed in. Back to %1").arg(page.gameTitle), "good")
                 page.back()
             }
         })

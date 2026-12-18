@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import time
+import urllib.parse
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
     from .context import Context
     from .providers.base import LaunchSpec
 
-from . import emulator_settings, procutil, retroarch_live
+from . import emulator_settings, procutil, retroarch_live, web_links
 from .gamepad_profiles import SETUP_POINTER
 from .gamescope import app_id_for
 
@@ -112,9 +113,13 @@ class Launcher:
         self._proc: asyncio.subprocess.Process | None = None
         self._relaunch: tuple | None = None   # (game, spec) to start again after a quick exit
         self._freeze_lock = asyncio.Lock()
+        self._link_task: asyncio.Task | None = None
+        self._browser_handler: Path | None = None
 
     def set_session_env(self, env: dict[str, str]) -> None:
         new = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
+        if self._browser_handler and new:
+            new["BROWSER"] = str(self._browser_handler)
         changed = new != self.session_env
         self.session_env = new
         log.info("session environment: %s", self.session_env)
@@ -257,7 +262,6 @@ class Launcher:
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
         if not desktop:
-            asyncio.create_task(self._watch_links(game["id"]))
             asyncio.create_task(self._pass_setup_dialogs(game["id"]))
         asyncio.create_task(self._watch_launch_progress(game["id"]))
         if spec.fatal_log:
@@ -385,33 +389,78 @@ class Launcher:
                 proc.kill()
             await proc.wait()
 
-    async def _watch_links(self, game_id: str) -> None:
-        """Pages the game opens (see providers.windows.prepare_prefix) go to the
-        shell, signed in where a store owns them."""
-        from .providers import windows
-        spool = windows.url_spool(self.ctx.paths.home)
-        for old in spool.glob("*.url") if spool.is_dir() else []:
-            old.unlink(missing_ok=True)          # left over from an earlier game
-        while self.current and self.current["gameId"] == game_id:
-            await asyncio.sleep(1)
-            for item in sorted(spool.glob("*.url")) if spool.is_dir() else []:
+    async def start_web_links(self) -> None:
+        """Install the browser command and watch requests for the console session."""
+        spool = web_links.url_spool(self.ctx.paths.home)
+        try:
+            for old in [*spool.glob("*.url"), *spool.glob(".pending.*")]:
                 try:
-                    url = item.read_text().strip()
-                finally:
-                    item.unlink(missing_ok=True)
-                if not re.match(r"https?://", url):
+                    old.unlink(missing_ok=True)   # no stale sign-in links after a daemon restart
+                except OSError:
+                    log.warning("could not remove a stale browser request")
+            handler = web_links.url_handler(self.ctx.paths.home)
+            command = self.ctx.paths.libexec / "mudos-open-url"
+            self._browser_handler = command if command.is_file() else handler
+            await web_links.register_default(self.ctx.paths.home, self._browser_handler)
+        except OSError as err:
+            log.warning("could not configure the console browser: %s", err)
+        self._link_task = asyncio.create_task(self._watch_links())
+
+    async def stop_web_links(self) -> None:
+        if self._link_task:
+            self._link_task.cancel()
+            await asyncio.gather(self._link_task, return_exceptions=True)
+            self._link_task = None
+
+    async def _watch_links(self) -> None:
+        while True:
+            await asyncio.sleep(0.25)
+            if self.session_env:
+                await self._dispatch_links()
+
+    async def _dispatch_links(self) -> None:
+        spool = web_links.url_spool(self.ctx.paths.home)
+        for item in sorted(spool.glob("*.url")):
+            # The writer publishes complete files atomically. Remove each link
+            # before processing it, and keep its OAuth query out of our logs.
+            try:
+                with item.open(encoding="utf-8") as source:
+                    payload = source.read(65537).strip()
+            except (OSError, UnicodeError):
+                payload = ""
+            try:
+                item.unlink()
+            except OSError:
+                continue
+            if len(payload) > 65536:
+                continue
+            origin, url = "", payload
+            if payload.startswith("game="):
+                origin, _, url = payload[5:].partition("\n")
+                if not url:
                     continue
-                log.info("%s opened a page on %s", game_id, url.split("/")[2] if url.count("/") > 2 else url)
-                shown = url
-                for provider in self.ctx.library.providers.values():
-                    try:
-                        if signed := await provider.web_url(url):
-                            shown = signed
-                            break
-                    except Exception as err:  # noqa: BLE001 - show the plain page
-                        log.warning("%s: %s", provider.id, err)
+            current = self.current
+            game_id = current["gameId"] if current else ""
+            if origin and origin != game_id:
+                continue   # the game that requested this sign-in has closed
+            try:
+                parsed = urllib.parse.urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname or any(c.isspace() for c in url):
+                    continue
+            except ValueError:
+                continue
+            log.info("%s opened a page on %s", game_id or "console", parsed.hostname)
+            shown = url
+            for provider in self.ctx.library.providers.values():
+                try:
+                    if signed := await provider.web_url(url):
+                        shown = signed
+                        break
+                except Exception:  # noqa: BLE001 - show the plain page without logging credentials
+                    log.warning("%s: browser session unavailable", provider.id)
+            if self.current is current:
                 self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
-                                                     "title": self.current.get("title", "") if self.current else ""})
+                                                     "title": current.get("title", "") if current else ""})
 
     def _write_game_file(self, unit: str | None, env: dict[str, str]) -> None:
         path = self.ctx.paths.game_file

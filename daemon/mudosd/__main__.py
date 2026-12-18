@@ -169,6 +169,8 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register("jobs.prioritise", ctx.jobs.prioritise)
 
     await ctx.launcher.stop_orphans()
+    if mode == "console":
+        await ctx.launcher.start_web_links()
     await ctx.rpc.start()
     if companion:
         await companion.start()
@@ -219,6 +221,7 @@ async def main_async(args: argparse.Namespace) -> None:
     if streaming:
         await streaming.close()
     if mode == "console":
+        await ctx.launcher.stop_web_links()
         await ctx.updates.close()
     await ctx.rpc.close()
 

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The console's default browser command. The daemon owns the per-user spool
+# handler, which is also registered in Wine prefixes.
+exec "${MUDOS_HOME:-$HOME}/.local/share/mudos/open-url" "$@"

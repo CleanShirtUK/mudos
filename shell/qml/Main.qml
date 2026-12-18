@@ -343,8 +343,21 @@ Window {
     // The running game opened a web page: show it inside the overlay over the
     // game (never dropping to full Home); B goes right back to the game.
     function showGameLink(params) {
+        if (!runningId) {
+            closeHomeQuick()
+            Gamepad.target = home
+            Gamepad.passthrough = false
+            if (stack.currentItem && stack.currentItem.objectName === "consoleWebPage")
+                stack.currentItem.url = params.url
+            else push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url })
+            return
+        }
+        // OAuth redirects can call a listener in the running launcher. Thaw it
+        // even when the link arrived while the Guide had frozen the session.
+        Backend.call("library.setFrozen", { frozen: false })
         if (Gamescope.available) {
             guideOpen = false
+            guideMenu.subPanel = ""
             overlayPowerOpen = false
             overlayGameLink = { url: params.url, title: params.title }
             Gamepad.target = overlay
@@ -353,6 +366,7 @@ Window {
             return
         }
         closeGuide(true)
+        Gamepad.target = home
         Gamepad.passthrough = false
         push(Qt.resolvedUrl("GameLinkPage.qml"), { shell: home, url: params.url, gameTitle: params.title })
     }

@@ -41,6 +41,9 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name)
         self.ctx = SimpleNamespace(paths=Paths(home, home / "run"))
+        prepare = patch.object(managed, "prepare_prefix", new=AsyncMock())
+        self.prepare_prefix = prepare.start()
+        self.addCleanup(prepare.stop)
 
     def provider(self, key):
         provider = managed.ManagedLauncher(self.ctx, key)
@@ -145,6 +148,7 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
     async def test_initial_setup_and_reopen_request_pointer(self):
         for client_id in managed.CLIENTS:
             provider = managed.ManagedLauncher(self.ctx, client_id)
+            self.prepare_prefix.reset_mock()
             with patch.object(provider, "available", new=AsyncMock(return_value=(True, ""))), patch.object(
                 provider, "download_installer", new=AsyncMock(return_value=provider.prefix / provider.installer)
             ) as download, patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"):
@@ -152,12 +156,25 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(spec.pointer)
                 self.assertEqual(spec.argv[1], str(provider.prefix / provider.installer))
                 download.assert_awaited_once()
+                self.prepare_prefix.assert_awaited_once_with(self.ctx.paths.home, provider.prefix, spec.env)
                 provider.exe.parent.mkdir(parents=True)
                 provider.exe.touch()
                 spec = await provider.open_client()
                 self.assertTrue(spec.pointer)
                 self.assertEqual(spec.argv[1], str(provider.exe))
                 download.assert_awaited_once()
+                self.assertEqual(self.prepare_prefix.await_count, 2)
+                self.assertEqual(self.prepare_prefix.call_args.args, (self.ctx.paths.home, provider.prefix, spec.env))
+
+    async def test_desktop_launch_uses_the_hosts_browser(self):
+        self.ctx.mode = "desktop"
+        provider = self.provider("battlenet")
+        with patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"), patch.object(
+            managed, "umu_env", new=AsyncMock(return_value={})
+        ):
+            await provider.open_client()
+            await provider.launch({"key": "fenris"})
+        self.prepare_prefix.assert_not_awaited()
 
     async def test_accounts_launcher_profile_survives_freeze_and_thaw(self):
         self.ctx.rpc = Mock()
@@ -173,7 +190,7 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
                 stack.enter_context(patch("mudosd.launcher._systemctl", new=AsyncMock(return_value=True)))
                 stack.enter_context(patch("mudosd.launcher.asyncio.create_subprocess_exec", new=AsyncMock()))
                 stack.enter_context(patch.object(launcher, "_write_game_file"))
-                for method in ("_wait", "_discover_units", "_watch_links", "_pass_setup_dialogs", "_watch_launch_progress"):
+                for method in ("_wait", "_discover_units", "_pass_setup_dialogs", "_watch_launch_progress"):
                     stack.enter_context(patch.object(launcher, method, new=AsyncMock()))
                 state = await asyncio.wait_for(library.rpc_open_launcher(client_id), 5)
                 self.assertTrue(state["pointer"])
@@ -193,6 +210,7 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
                     key = {"battlenet": "fenris", "ea": "Origin.OFR.50:1", "ubisoft": "46"}[client_id]
                     with patch.object(managed, "umu_env", new=AsyncMock(return_value={})):
                         spec = await provider.launch({"key": key})
+                    self.assertEqual(self.prepare_prefix.call_args.args, (self.ctx.paths.home, provider.prefix, spec.env))
                     state = await launcher.launch({"id": f"{client_id}:{key}", "title": "Game"}, spec)
                     self.assertFalse(state["pointer"])
                     self.assertEqual(state["gamepadProfile"], profile)
@@ -224,7 +242,8 @@ class GamePassPartnerTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.saves = Mock(before=AsyncMock(), in_conflict=Mock(return_value=False))
         self.ctx.framegen = Mock(env_for=Mock(return_value={}))
         for mock in (patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"),
-                     patch.object(managed, "umu_env", new=AsyncMock(return_value={}))):
+                     patch.object(managed, "umu_env", new=AsyncMock(return_value={})),
+                     patch.object(managed, "prepare_prefix", new=AsyncMock())):
             mock.start()
             self.addCleanup(mock.stop)
 

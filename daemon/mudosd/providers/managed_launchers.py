@@ -14,7 +14,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
 from .base import LaunchSpec, Provider, ProviderError
-from .windows import prefix_path, proton_path, umu_env, umu_run
+from .windows import prefix_path, prepare_prefix, proton_path, umu_env, umu_run
 
 log = logging.getLogger(__name__)
 BATTLE_NET = "battlenet"
@@ -142,6 +142,8 @@ class ManagedLauncher(Provider):
             "WINEPREFIX": str(self.prefix), "PROTONPATH": proton_path(self.ctx.paths.home),
             "GAMEID": "umu-default", "PROTON_LOG": "0",
         }
+        if getattr(self.ctx, "mode", "console") == "console":
+            await prepare_prefix(self.ctx.paths.home, self.prefix, env)
         return LaunchSpec([umu_run(), str(exe), *args], env=env, cwd=str(exe.parent), pointer=True)
 
     async def download_installer(self) -> Path:
@@ -197,6 +199,8 @@ class ManagedLauncher(Provider):
         else:
             raise ProviderError("Refresh the library to repair this game's launch entry.")
         env = await umu_env(self.id, key, self.prefix)
+        if getattr(self.ctx, "mode", "console") == "console":
+            await prepare_prefix(self.ctx.paths.home, self.prefix, env)
         return LaunchSpec([umu_run(), str(self.exe), arg], env=env, cwd=str(self.exe.parent))
 
 

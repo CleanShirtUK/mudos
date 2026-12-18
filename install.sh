@@ -61,7 +61,7 @@ fi
 # system is never partially upgraded.
 DEPS=(gamescope qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-multimedia qt6-multimedia-ffmpeg ffmpeg qt6-webengine qt6-shadertools sdl3 qrencode
       python python-yaml python-websockets efibootmgr systemd-ukify flatpak umu-launcher inter-font xorg-xwayland xcb-util-keysyms
-      gnome-keyring)
+      gnome-keyring xdg-utils)
 # Emulation: RetroArch and the cores the system recipes name (recipes/systems).
 DEPS+=(retroarch libretro-mesen libretro-snes9x libretro-mupen64plus-next libretro-gambatte
        libretro-mgba libretro-melonds libretro-genesis-plus-gx libretro-beetle-psx-hw
@@ -228,6 +228,7 @@ rm -rf "$PREFIX/share/mudos/recipes"
 install -d "$PREFIX/share/mudos"
 cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"
 install -Dm755 "$SRC/system/lib/mudos-session" "$PREFIX/lib/mudos/mudos-session"
+install -Dm755 "$SRC/system/lib/mudos-open-url" "$PREFIX/lib/mudos/mudos-open-url"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"

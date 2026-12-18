@@ -62,6 +62,13 @@ first check. Keep account details out of the test notes. Official downloads:
   foreground and pointer input resumes. Repeat with the Guide power menu.
   Use the controller normally once a game launches, then verify a saved
   per-game Controls profile.
+- [ ] In Battle.net, choose Xbox sign-in and Steam sign-in using SSO. For
+  each, check the controller-driven web page opens over the launcher, the
+  on-screen keyboard works, and completing approval returns to the signed-in
+  launcher. Check B can cancel an unfinished sign-in and restores the KB/M
+  pointer. Repeat with an internal or external web link from EA app and
+  Ubisoft Connect. Check a native application opening an HTTP(S) URL reaches
+  the same browser. Keep account URLs and tokens out of UAT notes.
 - [ ] With Xbox / Game Pass signed in, find one title for each of EA app,
   Ubisoft Connect and Battle.net in Available. Check the launcher name and
   the Accounts setup action before installing the client. After setup, use
