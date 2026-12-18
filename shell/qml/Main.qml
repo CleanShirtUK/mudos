@@ -906,7 +906,7 @@ Window {
             id: remoteKeys
             anchors.fill: parent
             shell: home
-            readyToShow: Backend.connected && !home.runningId && !home.quickOpen
+            readyToShow: Backend.connected && bootSplash.done && !home.runningId && !home.quickOpen
                          && !powerMenu.visible && !pairing.visible && !notices.visible
                          && !installChoice.visible
         }

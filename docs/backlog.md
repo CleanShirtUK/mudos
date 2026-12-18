@@ -133,6 +133,12 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| Security (2026-12-18) Storage mount and format reject system and recovery disks, unsafe mountpoints and symlinks. Game drives use nosuid, nodev and noatime with executable support. Library creation runs as mudos. | bf6e01b |
+| Security (2026-12-18) Polkit restricts direct system helper and update starts to the console services and verified console PAM sessions. Game, Flatpak and ordinary login scopes are denied. | 2f46a50 |
+| Security (2026-12-18) SSH accepts mudos public-key authentication only. Companion keys wait up to 120 seconds for fingerprint review on the console. Pending, approved, rejected and expired states are visible to the requesting device. | 4c405d8 |
+| Reliability (2026-12-18) Storage scans keep SQLite reads and writes on the daemon's event loop. The watcher logs failures and restarts with bounded backoff. Real-database hot-plug and auto-mount tests passed. | b3ff4eb |
+| Security (2026-12-18) Seed staging uses a private runtime directory and a restricted temporary file. The target user's config directories have the correct owner and failed daemon applications are retried. | c353453 |
+| Reliability (2026-12-18) Helper failures include recent unit journal output. The installer handles doc-stripped archives and upgrades Galaxy and Xodus whenever their archive pins change. | 1ef8c55 |
 | F24 (2026-12-18) Hosted Fluxer device-code sign-in, friend presence, text DMs, Guide notices and sign-out are implemented and locally verified. Real-account console UAT is in [Fluxer integration](fluxer.md). | ad4c496 |
 | F9 (2026-12-18) Stream and cache Thunderstore catalogues on disk; Lethal Company (52,519 packages) and Valheim (15,512) loaded locally within 93.3 MiB peak process RSS. Loader-specific enablement needs the checks in [Mod Store coverage](mod-store.md). | c16a08c |
 | Round 2 UX (2026-12-18) Settings and utility asides remove repeated values and help; Downloads reserves a separate stage/progress line and setup is more concise. | b5c5475 |

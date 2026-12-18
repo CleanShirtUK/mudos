@@ -4,6 +4,40 @@ Found in UAT, newest first: the details. Each heading (or bullet) says when
 it was fixed; an entry with no fix noted is still open. The prioritised list
 to work from, with what is still to do, is [backlog.md](backlog.md).
 
+## Privileged console actions, SSH keys and first-boot reliability (2026-12-18)
+
+Local regression tests passed for the following six fixes. Console UAT is
+due through System › Updates on the Dev channel.
+
+- **Storage helper (bf6e01b).** Both mount and format check disk ancestry,
+  recovery labels and all reported mountpoints before any destructive or
+  privileged operation. Test with a disposable game drive, including native
+  execution, eject and reconnect.
+- **Polkit (2f46a50).** The helper checks the system service or mudosd cgroup.
+  The console PAM session is matched against a trusted system unit's leader
+  so boot and recovery work even when logind moves their processes into a
+  session scope. Ordinary login sessions and game scopes fail the check.
+  Check boot, recovery, update, Wi-Fi, Bluetooth and power on the console.
+  This scopes direct systemd authorization. Local code running as the console
+  UID still shares its user systemd manager, files and daemon RPC socket.
+- **Remote access (4c405d8).** The SSH policy precedes the older Dev ISO
+  policy and is refreshed on update if SSH is active. Only the mudos account
+  can authenticate with a public key. Review the requesting device, key name
+  and SHA-256 fingerprint in Liquid and Blades. Exercise rejection, expiration,
+  approval, repeat submission and turning SSH off while a request is pending.
+- **Storage watcher (b3ff4eb).** A real SQLite connection verifies discovery
+  and auto-mount after hot-plug. The watcher retries after exceptions.
+  Check drive readiness and disconnected game badges after replugging.
+- **Seed applier (c353453).** The user's actual home is used and the config
+  directories are owned by that user. A private root-owned runtime directory
+  holds the 0640 copy only while the seed is being applied. The service waits
+  for the socket and retries on failure. Check a fresh seeded test install,
+  including a delayed daemon startup and removal of the local seed on success.
+- **Helper errors and install (1ef8c55).** Failed unit starts include their
+  journal diagnostics. Local archive fixtures verify pin changes and
+  installation with and without the architecture document. Check an external
+  drive error in the console UI, and Game Pass and GOG after the update.
+
 ## Factory restore needs a full image pass (2026-12-16)
 
 In a disposable UEFI VM, the offline installer erased the fixture's player

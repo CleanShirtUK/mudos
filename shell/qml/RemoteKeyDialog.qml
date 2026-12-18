@@ -61,6 +61,10 @@ FocusScope {
     }
     onPendingChanged: update()
     onReadyToShowChanged: update()
+    onActiveFocusChanged: {
+        if (visible && readyToShow && !activeFocus)
+            Qt.callLater(() => { if (visible && readyToShow) actions.forceActiveFocus() })
+    }
     Keys.onPressed: event => {
         if (Buttons.is(event, Buttons.b)) review(false)
         event.accepted = true
