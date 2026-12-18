@@ -18,15 +18,44 @@ the listing. The installer rechecks GameBanana ownership and file metadata
 and validates the archive and game-specific paths after download. A ZIP
 can still require a game version or mod manager the console does not support.
 
-The Thunderstore catalogue is broader than the standard BepInEx layouts
-the overlay installer understands. Other communities need a review of
-loader packs, game versions and dependency layouts before they can be
-enabled. Lethal Company and Valheim exceeded the current catalogue
-download limit in the coverage check. Subnautica has separate current and
-legacy loader packages and needs a game-version and dependency check
-before enabling it. Native Linux loader setup also requires separate
-work. [Cult of the Lamb loader pack](https://thunderstore.io/c/cult-of-the-lamb/p/BepInEx/BepInExPack_CultOfTheLamb/),
-[Subnautica loader packages](https://thunderstore.io/c/subnautica/p/Subnautica_Modding/).
+Thunderstore now uses its gzip-compressed package listing index and streams
+one JSON record at a time into an on-disk SQLite catalogue. If the shard
+endpoint is unavailable, the original package endpoint is streamed into the
+same format. Successful snapshots are cached for 15 minutes, with all
+version/dependency metadata retained for installation. Search and browse
+read pages from the database; an interrupted or oversized refresh never
+publishes a partial catalogue. A single record is bounded to 16 MiB of
+characters, a snapshot to 512 MiB on disk and a fetch pass to four minutes.
+
+On 2026-12-18 the public catalogue check loaded 52,519 Lethal Company packages
+(237.9 MiB on disk, 11.9 seconds) and 15,512 Valheim packages (123.4 MiB,
+5.0 seconds). The local Python process peaked at 93.3 MiB RSS, including
+both catalogues; no packages were truncated. Subnautica loaded 117 packages.
+This verifies the large-catalogue path independently of game ownership.
+
+Installation coverage remains gated by the following game-specific work.
+
+- Lethal Company currently uses `BepInEx-BepInExPack` 5.4.2305 and Valheim
+  uses `denikson-BepInExPack_Valheim` 5.4.2360 (the similarly named BepInEx
+  test pack is unsuitable). Mudos's Steam game path currently exposes
+  Workshop and does not apply the managed PC mod overlay. Enabling these
+  catalogue sources for Steam or native Valheim needs an owner decision on
+  Steam overlay support and a real launch/restore check.
+- Subnautica's `Subnautica_Modding-BepInExPack` 5.4.2305 is distinct from
+  the deprecated `BepInExPack_Subnautica` 5.4.1901 and the experimental pack.
+  Legacy mods also use QModManager and SMLHelper, which need their own
+  dependency and layout rules. The existing library game model has no
+  reliable current-versus-legacy branch marker shared across stores.
+  Enabling the community requires an installed-build/branch fixture and
+  compatible dependency checks to avoid mixing the loaders. See the
+  [Subnautica loader packages](https://thunderstore.io/c/subnautica/p/Subnautica_Modding/?section=mods)
+  and [QModManager](https://thunderstore.io/c/subnautica/p/Subnautica_Modding/QModManager/).
+- The native Linux BepInEx loader uses an executable-specific run script
+  and native library injection, separate from the existing Windows shim
+  override. It needs a verified Linux game executable/architecture,
+  loader-pack layout and a real launch showing BepInEx logs, plus overlay
+  removal and save checks. See the [BepInEx Linux installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_mono.html).
+
 
 ## Separate integrations
 

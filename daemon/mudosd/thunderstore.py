@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+import gzip
+import io
 import json
+import logging
+import os
 import re
 import shutil
+import sqlite3
+import tempfile
+import threading
 import time
+import urllib.parse
 import urllib.request
+import weakref
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 
+log = logging.getLogger(__name__)
 BASE = "https://thunderstore.io"
+CATALOGUE_TTL = 900
+CATALOGUE_SECONDS = 240
+MAX_RECORD_CHARS = 16 << 20
+MAX_CATALOGUE_DB = 512 << 20
 USER_AGENT = "mudos"
 PACKAGE = re.compile(r"[A-Za-z0-9_]+-[A-Za-z0-9_]+")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -32,26 +47,184 @@ def read_url(url: str, timeout: int = 30):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-class Thunderstore:
-    def __init__(self) -> None:
-        self._catalogues: dict[str, tuple[float, dict[str, dict]]] = {}
+def json_array(response, deadline: float):
+    """Stream a plain or gzip JSON array, holding at most one record in memory.
 
-    def catalogue(self, community: str) -> dict[str, dict]:
-        now = time.monotonic()
-        cached = self._catalogues.get(community)
-        if cached and now - cached[0] < 900:
-            return cached[1]
-        with read_url(f"{BASE}/c/{community}/api/v1/package/") as response:
-            limit = 48 << 20
-            payload = response.read(limit + 1)
-        if len(payload) > limit:
-            raise ValueError("The catalogue is too large to load.")
-        packages = {
-            p["full_name"]: p for p in json.loads(payload)
-            if PACKAGE.fullmatch(p["full_name"]) and p["versions"]
-        }
-        self._catalogues[community] = now, packages
-        return packages
+    A malformed or incomplete response fails the whole refresh. The bounds
+    protect against corrupt data and compression bombs, never silently drop
+    packages or versions.
+    """
+    with io.BufferedReader(response) as binary:
+        raw = gzip.GzipFile(fileobj=binary) if binary.peek(2).startswith(b"\x1f\x8b") else binary
+        with io.TextIOWrapper(raw, encoding="utf-8") as stream:
+            decoder = json.JSONDecoder()
+            buffer = ""
+            ended = False
+
+            def more():
+                nonlocal buffer, ended
+                if time.monotonic() > deadline:
+                    raise ValueError("The catalogue took too long to download.")
+                chunk = stream.read(64 << 10)
+                ended = not chunk
+                buffer += chunk
+                if len(buffer) > MAX_RECORD_CHARS:
+                    raise ValueError("A catalogue record exceeded the safe size limit.")
+
+            def next_char():
+                nonlocal buffer
+                while True:
+                    buffer = buffer.lstrip()
+                    if buffer or ended:
+                        return buffer[:1]
+                    more()
+
+            if next_char() != "[":
+                raise ValueError("The catalogue did not contain a JSON array.")
+            buffer = buffer[1:]
+            if next_char() != "]":
+                while True:
+                    next_char()
+                    while True:
+                        try:
+                            record, stop = decoder.raw_decode(buffer)
+                            break
+                        except json.JSONDecodeError:
+                            if ended:
+                                raise ValueError("The catalogue ended inside a record.") from None
+                            more()
+                    buffer = buffer[stop:]
+                    yield record
+                    delimiter = next_char()
+                    if delimiter == "]":
+                        break
+                    if delimiter != ",":
+                        raise ValueError("The catalogue has an invalid separator.")
+                    buffer = buffer[1:]
+            buffer = buffer[1:]
+            if next_char():
+                raise ValueError("Unexpected data after the catalogue.")
+
+
+class Catalogue:
+    """An immutable disk-backed snapshot, with all versions available to resolve.
+
+    Keep the opened file alive while a refresh replaces its path, so a mod
+    plan uses one consistent set of packages even during concurrent browsing.
+    """
+    def __init__(self, path: Path) -> None:
+        self._db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True, check_same_thread=False)
+        self._lock = threading.Lock()
+        weakref.finalize(self, self._db.close)
+        self._db.execute("SELECT key FROM packages LIMIT 1").fetchone()
+
+    def __getitem__(self, key: str) -> dict:
+        with self._lock:
+            row = self._db.execute("SELECT payload FROM packages WHERE key=?", (key,)).fetchone()
+        if row is None:
+            raise KeyError(key)
+        return json.loads(row[0])
+
+    def __contains__(self, key: str) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM packages WHERE key=?", (key,)).fetchone() is not None
+
+    def page(self, query: str, page: int, size: int) -> tuple[list[dict], str]:
+        offset = (page - 1) * size
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT key, name, owner, description, version, downloads FROM packages "
+                "WHERE deprecated=0 AND instr(search, ?) > 0 "
+                "ORDER BY downloads DESC, sort_name, key LIMIT ? OFFSET ?",
+                (query.strip().casefold(), size + 1, offset),
+            ).fetchall()
+        items = [{"id": key, "name": name, "author": owner, "description": description,
+                  "version": version, "downloads": downloads, "source": "Thunderstore"}
+                 for key, name, owner, description, version, downloads in rows[:size]]
+        return items, str(page + 1) if len(rows) > size else ""
+
+
+class Thunderstore:
+    def __init__(self, root: Path) -> None:
+        self.root = root.resolve()
+        self._catalogues: dict[str, tuple[float, Catalogue]] = {}
+        self._lock = threading.Lock()
+
+    def catalogue(self, community: str) -> Catalogue:
+        if not re.fullmatch(r"[a-z0-9-]+", community):
+            raise ValueError("Invalid Thunderstore community.")
+        with self._lock:
+            now = time.time()
+            if (cached := self._catalogues.get(community)) and now - cached[0] < CATALOGUE_TTL:
+                return cached[1]
+            self.root.mkdir(parents=True, exist_ok=True)
+            path = self.root / f"{community}.sqlite3"
+            if not path.is_file() or now - path.stat().st_mtime >= CATALOGUE_TTL:
+                self._refresh(community, path)
+            try:
+                catalogue = Catalogue(path)
+            except sqlite3.Error:
+                self._refresh(community, path)
+                catalogue = Catalogue(path)
+            self._catalogues[community] = path.stat().st_mtime, catalogue
+            return catalogue
+
+    def _refresh(self, community: str, path: Path) -> None:
+        with tempfile.NamedTemporaryFile(dir=self.root, suffix=".sqlite3", delete=False) as pending:
+            staged = Path(pending.name)
+        try:
+            with closing(sqlite3.connect(staged)) as db:
+                db.execute("PRAGMA journal_mode=OFF")  # the temporary copy is published only when complete
+                db.execute("PRAGMA page_size=4096")
+                db.execute(f"PRAGMA max_page_count={MAX_CATALOGUE_DB // 4096}")
+                db.execute("CREATE TABLE packages (key TEXT PRIMARY KEY, name TEXT, owner TEXT, description TEXT, "
+                           "version TEXT, downloads INTEGER, sort_name TEXT, search TEXT, deprecated INTEGER, payload TEXT)")
+                try:
+                    self._index(db, community)
+                except (OSError, EOFError, ValueError, TypeError, KeyError) as err:
+                    # Some CDNs deny requests to a shard. The original endpoint
+                    # still works with the same streaming parser and disk bounds.
+                    log.warning("Thunderstore %s chunk index unavailable (%s); using streaming catalogue", community, err)
+                    db.execute("DELETE FROM packages")
+                    self._load(db, f"{BASE}/c/{community}/api/v1/package/", time.monotonic() + CATALOGUE_SECONDS)
+                db.commit()
+            os.replace(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+    def _index(self, db: sqlite3.Connection, community: str) -> None:
+        deadline = time.monotonic() + CATALOGUE_SECONDS
+        url = f"{BASE}/c/{community}/api/v1/package-listing-index/"
+        with read_url(url) as response:
+            for shard in json_array(response, deadline):
+                if not isinstance(shard, str):
+                    raise TypeError("Invalid catalogue shard URL.")
+                address = urllib.parse.urlsplit(shard)
+                if address.scheme != "https" or address.netloc != "ccdn.thunderstore.io":
+                    raise ValueError("Invalid catalogue shard host.")
+                self._load(db, shard, deadline)
+
+    @staticmethod
+    def _load(db: sqlite3.Connection, url: str, deadline: float) -> None:
+        with read_url(url) as response:
+            for package in json_array(response, deadline):
+                key = package["full_name"]
+                versions = package["versions"]
+                if not PACKAGE.fullmatch(key) or not versions:
+                    continue
+                name = package["name"].replace("_", " ")
+                latest = versions[0]
+                description = latest.get("description") or ""
+                # Browsing needs only the newest version's label. Preserve all
+                # versions' dependency and download metadata for installed mods.
+                payload = {"name": package["name"], "versions": [
+                    {k: v[k] for k in ("version_number", "dependencies", "file_size") if k in v}
+                    for v in versions
+                ]}
+                db.execute("INSERT OR REPLACE INTO packages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (key, name, package["owner"], description, latest["version_number"], latest.get("downloads", 0),
+                            name.casefold(), f"{name} {key} {description}".casefold(), bool(package.get("is_deprecated")),
+                            json.dumps(payload, separators=(",", ":"))))
 
 
 def version_number(text: str) -> tuple[int, ...]:
@@ -60,7 +233,7 @@ def version_number(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in text.split("."))
 
 
-def resolve(catalogue: dict, package: str, installed: dict) -> list[tuple[str, dict]]:
+def resolve(catalogue: Catalogue | dict, package: str, installed: dict) -> list[tuple[str, dict]]:
     """Newest requested package plus dependencies in load order."""
     result, visiting = {}, set()
 

@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import io
 import json
 import shutil
@@ -403,18 +404,54 @@ class ModsTests(unittest.IsolatedAsyncioTestCase):
             "full_name": f"Author-Mod_{n}", "name": f"Mod_{n}", "owner": "Author", "is_deprecated": n == 65,
             "versions": [{"version_number": "1.0.0", "description": "Tribe" if n < 31 else "", "downloads": 100 - n}],
         } for n in range(66)]
-        with (patch("mudosd.thunderstore.read_url", return_value=io.BytesIO(json.dumps(packages).encode())) as read,
+        shards = ["https://ccdn.thunderstore.io/one", "https://ccdn.thunderstore.io/two"]
+        responses = [shards, packages[:33], packages[33:]]
+        with (patch("mudosd.thunderstore.read_url", side_effect=[
+                  io.BytesIO(gzip.compress(json.dumps(data).encode())) for data in responses]) as read,
               patch("mudosd.gamebanana._json", side_effect=OSError("unreachable"))):
             first, failed = await self._catalogue_page()
             second, = await self._catalogue_page(source=first["id"], cursor=first["nextCursor"])
             last, = await self._catalogue_page(source=second["id"], cursor=second["nextCursor"])
             search, _ = await self._catalogue_page(query="tribe")
             tail, = await self._catalogue_page(source=search["id"], cursor=search["nextCursor"], query="tribe")
-        read.assert_called_once_with("https://thunderstore.io/c/inscryption/api/v1/package/")
+        self.assertEqual([call.args[0] for call in read.call_args_list],
+                         ["https://thunderstore.io/c/inscryption/api/v1/package-listing-index/", *shards])
         self.assertEqual((failed["name"], failed["state"]), ("GameBanana", "unavailable"))
         self.assertEqual([len(page["items"]) for page in (first, second, last, search, tail)], [30, 30, 5, 30, 1])
         self.assertEqual([page["nextCursor"] for page in (last, tail)], ["", ""])
         self.assertEqual(last["items"][-1]["id"], "Author-Mod_64")
+
+    async def test_thunderstore_streaming_fallback_and_cached_versions(self):
+        from mudosd import thunderstore
+        package = {"full_name": "Author-Mod", "name": "Mod", "owner": "Author", "versions": [
+            {"version_number": "2.0.0", "file_size": 10, "dependencies": [], "description": "x" * 100000},
+            {"version_number": "1.0.0", "file_size": 20, "dependencies": []},
+        ]}
+        dependency = {"full_name": "Author-Other", "name": "Other", "owner": "Author", "versions": [
+            {"version_number": "1.0.0", "file_size": 30, "dependencies": ["Author-Mod-1.0.0"]},
+        ]}
+        with patch("mudosd.thunderstore.read_url", side_effect=[OSError("index blocked"),
+                   io.BytesIO(json.dumps([package, dependency]).encode())]):
+            catalogue = await asyncio.to_thread(self.mods.store.catalogue, "valheim")
+        self.assertEqual(catalogue.page("mod", 1, 30)[0][0]["id"], "Author-Mod")
+        plan = thunderstore.resolve(catalogue, "Author-Other", {"Author-Mod": {"version": "1.0.0"}})
+        self.assertEqual([(key, v["version_number"]) for key, v in plan], [("Author-Mod", "1.0.0"), ("Author-Other", "1.0.0")])
+        with patch("mudosd.thunderstore.read_url", side_effect=AssertionError("cache should be reused")):
+            restored = thunderstore.Thunderstore(self.mods.store.root).catalogue("valheim")
+        self.assertEqual(restored["Author-Mod"]["versions"], catalogue["Author-Mod"]["versions"])
+
+    async def test_thunderstore_incomplete_refresh_does_not_publish_partial_cache(self):
+        package = {"full_name": "Author-Mod", "name": "Mod", "owner": "Author", "versions": [
+            {"version_number": "1.0.0", "file_size": 10, "dependencies": []},
+        ]}
+        raw = json.dumps([package]).encode()[:-1]
+        with (patch("mudosd.thunderstore.read_url", side_effect=[OSError("index blocked"), io.BytesIO(raw)]),
+              self.assertRaises(ValueError)):
+            await asyncio.to_thread(self.mods.store.catalogue, "lethal-company")
+        self.assertFalse((self.mods.store.root / "lethal-company.sqlite3").exists())
+        with patch("mudosd.thunderstore.read_url", side_effect=[OSError("index blocked"), io.BytesIO(json.dumps([package]).encode())]):
+            catalogue = await asyncio.to_thread(self.mods.store.catalogue, "lethal-company")
+        self.assertIn("Author-Mod", catalogue)
 
     async def test_catalogue_reports_empty_search_and_unmapped_game_separately(self):
         mapped = banana_page([banana_game(20, "Example")])

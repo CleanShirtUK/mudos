@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import tempfile
 import uuid
@@ -62,7 +63,7 @@ class Mods:
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self._importing: set[str] = set()
-        self.store = thunderstore.Thunderstore()
+        self.store = thunderstore.Thunderstore(ctx.paths.data / "thunderstore")
         self.gamebanana = gamebanana.GameBanana()
 
     def _game(self, game_id: str) -> dict:
@@ -254,24 +255,10 @@ class Mods:
 
     async def _thunderstore_results(self, game_id: str, query: str, page: int) -> tuple[list[dict], str]:
         catalogue = await self._catalogue(game_id)
-        results = []
-        query = query.strip().casefold()
-        for key, package in catalogue.items():
-            if package.get("is_deprecated"):
-                continue
-            version = package["versions"][0]
-            description = version.get("description", "") or ""
-            label = package["name"].replace("_", " ")
-            if query and query not in f"{label} {key} {description}".casefold():
-                continue
-            results.append({
-                "id": key, "name": label, "author": package["owner"],
-                "description": description, "version": version["version_number"],
-                "downloads": version.get("downloads", 0), "source": "Thunderstore",
-            })
-        results.sort(key=lambda item: (-item["downloads"], item["name"].casefold(), item["id"]))
-        stop = page * CATALOGUE_PAGE_SIZE
-        return results[stop - CATALOGUE_PAGE_SIZE:stop], str(page + 1) if stop < len(results) else ""
+        try:
+            return await asyncio.to_thread(catalogue.page, query, page, CATALOGUE_PAGE_SIZE)
+        except sqlite3.Error as err:
+            raise RpcError("Could not read the Thunderstore catalogue. Try again.") from err
 
     async def rpc_files(self, game_id: str, package: str) -> list[dict]:
         game = self._game(game_id)
@@ -287,14 +274,15 @@ class Mods:
         except (OSError, ValueError, TypeError, KeyError) as err:
             raise RpcError(f"Could not load files for this mod: {err}", code=412) from err
 
-    async def _catalogue(self, game_id: str) -> dict:
+    async def _catalogue(self, game_id: str) -> thunderstore.Catalogue:
         game = self._game(game_id)
         community = thunderstore.community_for(game)
         if not community:
             raise RpcError("There is no in-app mod catalogue for this game yet.", code=412)
         try:
             return await asyncio.to_thread(self.store.catalogue, community)
-        except (OSError, ValueError, TypeError, KeyError) as err:
+        except (OSError, EOFError, ValueError, TypeError, KeyError, sqlite3.Error) as err:
+            log.warning("Thunderstore %s catalogue: %s", community, err)
             raise RpcError("Could not load the Thunderstore catalogue. Try again.") from err
 
     async def rpc_install_package(self, game_id: str, package: str, file_id: str = "") -> dict:
@@ -441,7 +429,7 @@ class Mods:
                     raise
             for mod_id in replacements:
                 shutil.rmtree(folder / mod_id, ignore_errors=True)
-        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
+        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError, sqlite3.Error) as err:
             raise RpcError(f"Could not install this mod: {err}", code=412) from err
         finally:
             self._importing.discard(game_id)
