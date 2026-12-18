@@ -56,9 +56,8 @@ class Approvals(unittest.IsolatedAsyncioTestCase):
             (home.dir / "settings.json").write_text('{"host":"server","on":true}')
             home._login = login = Login("webdav", {}, "rclone")
             fields = {"type": "webdav", "url": "https://example.org", "pass": "obscured"}
-            with patch("mudosd.procutil.run", side_effect=OSError):
-                with self.assertRaises(OSError):
-                    await home._activate_cloud(login, fields)
+            with patch("mudosd.procutil.run", side_effect=OSError), self.assertRaises(OSError):
+                await home._activate_cloud(login, fields)
             self.assertEqual(home.settings()["host"], "server")
             self.assertEqual(home.rclone_conf, before)
             with patch("mudosd.procutil.run", new=AsyncMock()):
@@ -67,3 +66,26 @@ class Approvals(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(home.rclone_conf.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("obscured", str(home.status()))
             self.assertEqual(HomeSaves(home.ctx).rclone_conf, home.rclone_conf)
+
+    def test_default_clients_and_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = SimpleNamespace(games=Path(tmp), config=Path(tmp), libexec=Path(tmp))
+            home = HomeSaves(SimpleNamespace(paths=paths))
+            clients = home.clients()
+            self.assertIn("drive", clients)
+            self.assertIn("dropbox", clients)
+            self.assertTrue(clients["drive"]["clientId"])
+            self.assertTrue(clients["drive"]["clientSecret"])
+            self.assertTrue(clients["dropbox"]["clientId"])
+            status = home.status()
+            self.assertEqual([s["id"] for s in status["services"]], ["drive", "dropbox"])
+            self.assertNotIn(clients["drive"]["clientSecret"], str(status))
+
+            home.dir.mkdir(parents=True, exist_ok=True)
+            (home.dir / "clients.json").write_text(json.dumps({
+                "drive": None,
+                "dropbox": {"clientId": "custom-dropbox"},
+            }))
+            overridden = home.clients()
+            self.assertNotIn("drive", overridden)
+            self.assertEqual(overridden["dropbox"]["clientId"], "custom-dropbox")

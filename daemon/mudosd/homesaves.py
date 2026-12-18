@@ -59,8 +59,19 @@ def check_folder(folder: str) -> str:
     return folder
 
 
+DEFAULT_CLIENTS: dict[str, dict[str, str]] = {
+    "drive": {
+        "clientId": "644419529740-1qfdq3d9kmtb3a8glpkd9bv9tnsffkvg.apps.googleusercontent.com",
+        "clientSecret": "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",
+    },
+    "dropbox": {
+        "clientId": "u374era79gjyo60",
+    },
+}
+
+
 class HomeSaves:
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self.dir = ctx.paths.config / "home-saves"
         self.key = self.dir / "id_ed25519"
@@ -112,7 +123,7 @@ class HomeSaves:
     async def set_up(self, host: str, user: str, password: str, folder: str) -> dict:
         host, port = check_host(host)
         user = user.strip()
-        if not re.fullmatch(r"[a-z_][a-z0-9_.-]*\$?", user, re.I):
+        if not re.fullmatch(r"[a-z_][a-z0-9_.-]*\$?", user, re.IGNORECASE):
             raise RpcError("Enter your user name on the server.")
         folder = check_folder(folder or "mudos-saves")
         if not self.status()["available"]:
@@ -276,15 +287,20 @@ class HomeSaves:
             f"    arguments: {q('--config ' + str(self.rclone_conf) + ' --user-agent mudos --fast-list --ignore-checksum --contimeout 15s')}\n")
 
     def clients(self):
+        clients = {k: dict(v) for k, v in DEFAULT_CLIENTS.items()}
         try:
             data = json.loads((self.dir / "clients.json").read_text())
         except (OSError, ValueError):
-            return {}
+            return clients
         if not isinstance(data, dict):
-            return {}
-        clients = {}
+            return clients
         for service in ("drive", "dropbox"):
+            if service not in data:
+                continue
             client = data.get(service)
+            if client is None or client is False:
+                clients.pop(service, None)
+                continue
             if not isinstance(client, dict) or not client.get("clientId"):
                 continue
             if service == "drive" and not client.get("clientSecret"):
@@ -300,7 +316,7 @@ class HomeSaves:
         self._login = login
         try:
             return await login.start(address, user, password)
-        except Exception:
+        except Exception:  # noqa: BLE001
             if self._login is login:
                 self._login = None
             raise RpcError("Could not start sign-in. Check the service and its address.") from None
@@ -317,7 +333,7 @@ class HomeSaves:
                     pending = True
                     return False
                 await self._activate_cloud(login, fields)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 raise RpcError("Could not connect. Your previous destination is unchanged.") from None
             finally:
                 if self._login is login and not pending:
@@ -376,7 +392,7 @@ class HomeSaves:
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
             await proc.wait()
             raise procutil.CommandError([bin_path, *args], -1, "timed out") from None

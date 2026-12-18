@@ -1,12 +1,8 @@
 # Home Saves on a cloud service
 
-Built on 2026-12-15 for the round 2 checks. Google Drive and Dropbox are the v1 cloud choices. With no app registrations the console offers the existing SSH setup.
+Built on 2026-12-15 for the round 2 checks. Google Drive and Dropbox are the v1 cloud choices and ship with Mudos's built-in OAuth app registrations, so **Connect Google Drive** and **Connect Dropbox** appear out of the box in **System › Home Saves** alongside SSH.
 
-The service reads `~/.config/mudos/home-saves/clients.json` on opening
-Home Saves. Each key enables an entry. Use only the entries being tested.
-Keep this file private (mode 0600, directory 0700). App registrations and
-the provider's consent to the scopes below are needed before testing OAuth.
-Never put the file on the installation image or in the repository.
+An optional local `~/.config/mudos/home-saves/clients.json` (mode 0600, directory 0700) can override either built-in client ID/secret or disable an entry with `null` for development or custom deployments. Never commit private override files.
 
 | Key | Fields in its object | Sign-in to check |
 |---|---|---|
