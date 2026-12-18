@@ -1,14 +1,21 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 SubPage {
     id: page
-    title: browsing ? qsTr("Mod store") : qsTr("Manage mods")
+    title: level === "manage" ? qsTr("Manage mods") : level === "home" ? qsTr("Mod store")
+         : search ? qsTr("Search: %1").arg(search) : category ? category.name : qsTr("All mods")
     property string gameId: ""
     property string gameTitle: ""
     property var profile: ({ mods: [], archives: [], canApply: true })
     property bool busy: false
-    property bool browsing: true
+    property string level: "home"
+    property string homeKey: "all"
+    property var category: null
+    property var categories: []
+    property bool loadingCategories: true
+    property bool initialBrowse: true
     property string search: ""
     property string typed: ""
     property var catalogues: []
@@ -16,18 +23,43 @@ SubPage {
     property bool pendingInstallRefresh: false
     readonly property var download: shell.jobFor("mods:" + gameId)
     onBack: () => {
-        if (browsing) return false
-        browsing = true
+        if (level === "home") return false
+        returnHome()
         return true
     }
+    StackView.onActivated: menu.forceActiveFocus()
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
-    aside: (browsing && (menu.items[menu.currentIndex] || {}).panel) || ({
+    aside: (level === "list" && (menu.items[menu.currentIndex] || {}).panel) || ({
         title: page.gameTitle,
-        about: browsing ? "" : qsTr("Put a compatible mod file in Inbox/Mods. Enable an imported mod to use it on the next launch."),
+        about: level === "manage" ? qsTr("Put a compatible mod file in Inbox/Mods. Enable an imported mod to use it on the next launch.") : "",
         note: !page.profile.canApply ? qsTr("Bubblewrap is required to apply mods.")
-              : browsing ? "" : qsTr("When mods replace the same file, the one lower in the list takes priority.")
+              : level === "manage" ? qsTr("When mods replace the same file, the one lower in the list takes priority.") : ""
     })
     asideMinHeight: menu.contentHeight
+
+    function returnHome() {
+        level = "home"
+        const at = menu.items.findIndex(row => row.key === homeKey)
+        menu.currentIndex = Math.max(0, at)
+        menu.positionViewAtIndex(menu.currentIndex, ListView.Contain)
+        menu.forceActiveFocus()
+    }
+
+    function sourceName(source) {
+        return ({ gamebanana: qsTr("GameBanana"), thunderstore: qsTr("Thunderstore"), workshop: qsTr("Steam Workshop") })[source] || source
+    }
+
+    function loadCategories() {
+        Backend.call("mods.categories", { gameId: gameId }, (result, error) => {
+            loadingCategories = false
+            categories = result || []
+            if (initialBrowse && level === "home" && categories.length <= 1 && !busy) {
+                homeKey = "all"
+                find("", null)
+            }
+            initialBrowse = false
+        })
+    }
 
     function call(method, args, after) {
         if (busy) return
@@ -45,11 +77,15 @@ SubPage {
         call("edit", { modId: modId, action: action })
     }
 
-    function find(query) {
+    function find(query, selectedCategory) {
         if (busy) return
+        initialBrowse = false
         search = query.trim().slice(0, 160)
+        category = selectedCategory || null
         catalogues = []
+        level = "list"
         menu.currentIndex = 0
+        menu.positionViewAtBeginning()
         loadCatalogue("", "")
     }
 
@@ -57,7 +93,8 @@ SubPage {
         if (busy) return
         busy = true
         catalogueError = ""
-        Backend.call("mods.cataloguePage", { gameId: gameId, query: search, source: source, cursor: cursor }, (result, error) => {
+        Backend.call("mods.cataloguePage", { gameId: gameId, query: search, source: source, cursor: cursor,
+                                            category: category ? category.id : "" }, (result, error) => {
             if (!source) {
                 catalogueError = error || ""
                 catalogues = result || []
@@ -65,8 +102,8 @@ SubPage {
                 catalogues = catalogues.map(current => {
                     if (current.id !== source) return current
                     const next = error ? { state: "unavailable", message: error } : result[0]
-                    if (next.state === "unavailable")
-                        return Object.assign({}, current, next, { items: current.items, retryCursor: cursor })
+                    if (!next || next.state === "unavailable")
+                        return Object.assign({}, current, next || { state: "unavailable" }, { items: current.items, retryCursor: cursor })
                     const known = new Set(current.items.map(mod => mod.id))
                     return Object.assign({}, next, { items: current.items.concat(next.items.filter(mod => !known.has(mod.id))) })
                 })
@@ -82,40 +119,7 @@ SubPage {
         call("status", {})
     }
 
-    function install(mod) {
-        if (!mod.chooseFile) {
-            confirmInstall(mod, "", "")
-            return
-        }
-        busy = true
-        Backend.call("mods.files", { gameId: gameId, package: mod.id }, (files, error) => {
-            busy = false
-            if (error || !files.length) {
-                shell.toast(error || qsTr("This mod has no compatible downloads."), "bad")
-            } else {
-                options.title = qsTr("Choose a download")
-                options.rows = files.map(file => ({
-                    label: file.name,
-                    action: () => page.confirmInstall(mod, file.id, file.name)
-                }))
-                options.show()
-            }
-            refreshAfterInstall()
-        })
-    }
-
-    function confirmInstall(mod, fileId, fileName) {
-        const action = mod.installed ? qsTr("Update") : qsTr("Install")
-        const detail = fileName || (mod.source === "Steam Workshop" ? qsTr("Installs and subscribes to this Workshop item.")
-                                     : qsTr("Downloads and enables this mod and any required mods."))
-        confirm.ask(qsTr("%1 %2?").arg(action).arg(mod.name), detail, action, () => {
-            Backend.call("mods.installPackage", { gameId: page.gameId, package: mod.id, fileId: fileId }, (result, error) => {
-                if (error) page.shell.toast(error, "bad")
-            })
-        }, false)
-    }
-
-    Component.onCompleted: call("status", {}, () => find(""))
+    Component.onCompleted: call("status", {}, () => loadCategories())
     Connections {
         target: Backend
         function onNotification(method, params) {
@@ -133,17 +137,37 @@ SubPage {
         rowHeight: 88
         items: {
             const rows = []
-            if (page.browsing) {
-                rows.push({ text: qsTr("Search mods"), subtitle: page.search,
+            if (page.level === "home") {
+                rows.push({ key: "search", text: qsTr("Search mods"), subtitle: page.search,
                             enabled: !page.busy, action: () => {
+                                page.initialBrowse = false
+                                page.homeKey = "search"
                                 page.typed = page.search
                                 keyboard.visible = true
                                 keyboard.forceActiveFocus()
                             } })
-                rows.push({ text: qsTr("Manage installed mods"), enabled: !page.busy,
-                            action: () => { page.browsing = false; page.call("status", {}) } })
-                if (page.download) rows.push({ text: qsTr("Cancel download"), subtitle: page.download.stage,
+                rows.push({ key: "all", text: qsTr("All mods"), enabled: !page.busy,
+                            action: () => { page.homeKey = "all"; page.find("", null) } })
+                rows.push({ key: "manage", text: qsTr("Manage installed mods"), enabled: !page.busy,
+                            detail: Format.number(page.profile.mods.length), action: () => {
+                                page.initialBrowse = false
+                                page.homeKey = "manage"
+                                page.level = "manage"
+                                menu.currentIndex = 0
+                                page.call("status", {})
+                            } })
+                if (page.download) rows.push({ key: "cancel", text: qsTr("Cancel download"), subtitle: page.download.stage,
                     action: () => Backend.call("jobs.cancel", { jobId: page.download.id }) })
+                if (page.categories.length) rows.push({ heading: qsTr("Mod types") })
+                for (const cat of page.categories) {
+                    rows.push({ key: cat.id, text: cat.name, subtitle: page.sourceName(cat.source),
+                                detail: cat.count !== null && cat.count !== undefined ? Format.number(cat.count) : "",
+                                enabled: !page.busy, action: () => { page.homeKey = cat.id; page.find("", cat) } })
+                }
+                if (page.loadingCategories) rows.push({ text: qsTr("Looking for mod types…"), enabled: false })
+                return rows
+            }
+            if (page.level === "list") {
                 const installed = new Map(page.profile.mods.map(mod => [mod.source, mod]))
                 let hasItems = false
                 for (const catalogue of page.catalogues) {
@@ -154,14 +178,24 @@ SubPage {
                         const incompatible = mod.compatibility === "incompatible"
                         const unknown = mod.compatibility === "unknown"
                         const status = incompatible ? qsTr("No compatible downloads")
-                                     : unknown ? qsTr("Download compatibility unknown") : ""
-                        rows.push({ text: mod.name, subtitle: [mod.author, mod.source].filter(Boolean).join(" · "),
-                                    detail: status || (ready ? qsTr("Installed") : mod.chooseFile ? qsTr("Choose file")
-                                            : current ? qsTr("Update") : qsTr("Install")),
-                                    enabled: !page.busy && !page.download && !incompatible && (!ready || mod.chooseFile),
-                                    panel: { title: mod.name, about: mod.description, note: status,
-                                             facts: mod.version ? [{ label: qsTr("Version"), value: mod.version }] : [] },
-                                    action: () => page.install(Object.assign({}, mod, { installed: !!current })) })
+                                     : unknown ? qsTr("Download compatibility unknown")
+                                     : ready ? (current.enabled ? qsTr("Installed") : qsTr("Installed, disabled"))
+                                     : current ? qsTr("Update available")
+                                     : mod.chooseFile ? qsTr("Choose file") : qsTr("Install")
+                        const facts = [
+                            { label: qsTr("Author"), value: mod.author },
+                            { label: qsTr("Category"), value: mod.category },
+                            { label: qsTr("Source"), value: mod.source },
+                            { label: qsTr("Version"), value: mod.version },
+                            { label: qsTr("Status"), value: status, tone: incompatible ? "warn" : ready ? "good" : "" }
+                        ].filter(fact => !!fact.value)
+                        rows.push({ key: mod.id, text: mod.name, subtitle: [mod.author, mod.source].filter(Boolean).join(" · "),
+                                    detail: status, enabled: !page.busy,
+                                    panel: { title: mod.name, about: mod.description || qsTr("No description available."),
+                                             image: mod.thumbnail || (mod.screenshots || [])[0] || "", facts: facts, compact: true },
+                                    action: () => page.shell.push(Qt.resolvedUrl("ModDetailPage.qml"), {
+                                        shell: page.shell, storePage: page, mod: mod
+                                    }) })
                     }
                     if (catalogue.state === "unavailable") {
                         rows.push({ text: qsTr("%1 unavailable").arg(catalogue.name),
@@ -178,7 +212,7 @@ SubPage {
                     rows.push({ text: qsTr("Looking for mods…"), enabled: false })
                 else if (page.catalogueError)
                     rows.push({ text: qsTr("Retry catalogue"), subtitle: page.catalogueError,
-                                action: () => page.find(page.search) })
+                                action: () => page.find(page.search, page.category) })
                 else if (page.catalogues.length && page.catalogues.every(catalogue => catalogue.state === "unmapped"))
                     rows.push({ text: qsTr("No supported catalogue for this game"), enabled: false })
                 else if (page.catalogues.length && !hasItems
@@ -188,7 +222,7 @@ SubPage {
                 return rows
             }
             rows.push({ text: qsTr("Mod store"), enabled: !page.busy,
-                        action: () => { page.browsing = true; menu.currentIndex = 0 } })
+                        action: () => page.returnHome() })
             for (let i = 0; i < page.profile.mods.length; ++i) {
                 const mod = page.profile.mods[i]
                 rows.push({
@@ -261,7 +295,7 @@ SubPage {
         onTyped: text => page.typed += text
         onBackspace: page.typed = page.typed.slice(0, -1)
         onClosed: close()
-        onEnter: { close(); page.find(page.typed) }
+        onEnter: { close(); page.find(page.typed, null) }
     }
     OptionsSheet { id: options; anchors.fill: parent; returnFocus: menu }
     ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: menu }

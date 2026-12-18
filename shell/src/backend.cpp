@@ -142,7 +142,8 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
                                    "storage.list", "runners.list", "runners.available", "runners.game",
                                    "compat.forGame", "tuning.forGame", "bc250.status", "handheld.status", "kyty.status",
                                    "social.overview", "social.watch", "social.open", "social.close", "social.history",
-                                   "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status", "saves.homeStatus"};
+                                   "achievements.forGame", "achievements.summary", "achievements.retroStatus", "saves.status", "saves.homeStatus",
+                                   "mods.status", "mods.categories", "mods.cataloguePage", "mods.detail", "mods.files"};
     const bool readsGameSettings = method == QStringLiteral("library.emulatorSettings")
                                    && params.value(QStringLiteral("action")).toString().isEmpty();
     if (readOnly && !looks.contains(method) && !readsGameSettings) {

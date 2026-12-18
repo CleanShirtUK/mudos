@@ -4,23 +4,26 @@ import Mudos
 // The selected row's live state, beside a list (Tools, System): what it is,
 // how it stands now, and for the phone link a code to scan.
 // detail: { title, about, facts: [{ label, value, tone: "good"|"warn"|"bad"|"" }],
+//           image: optional preview URL, compact: shorter preview layout,
 //           qr: url to show as a QR code, qrCaption, note }
 Glass {
     id: panel
     property var detail: ({})
     readonly property var facts: detail.facts || []
     light: true
+    readonly property bool compact: !!detail.compact
     // What the content needs: lists beside it size the panel from this.
-    implicitHeight: body.height + 96 + (noteText.visible ? noteText.height + 56 : 0)
+    implicitHeight: body.height + (compact ? 56 : 96) + (noteText.visible ? noteText.height + 56 : 0)
 
     Column {
         id: body
-        anchors { left: parent.left; right: parent.right; top: parent.top; margins: 48 }
-        spacing: 28
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.compact ? 28 : 48 }
+        spacing: panel.compact ? 16 : 28
 
         Text {
             width: parent.width
             text: panel.detail.title || ""
+            textFormat: panel.compact ? Text.PlainText : Text.AutoText
             visible: text !== ""
             color: Theme.text
             font.family: Theme.font
@@ -30,13 +33,34 @@ Glass {
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
+        Loader {
+            width: parent.width
+            height: Math.min(panel.compact ? 190 : 220, width * 9 / 16)
+            active: !!panel.detail.image
+            visible: active && !!item && item.hasImage
+            sourceComponent: Rounded {
+                property bool hasImage: preview.status === Image.Ready || preview.status === Image.Loading
+                Image {
+                    id: preview
+                    anchors.fill: parent
+                    source: panel.detail.image || ""
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    cache: true
+                    sourceSize.width: Math.ceil(width)
+                }
+            }
+        }
         Text {
             width: parent.width
             visible: text !== ""
             text: panel.detail.about || ""
+            textFormat: panel.compact ? Text.PlainText : Text.AutoText
+            maximumLineCount: panel.compact ? 4 : 2147483647
+            elide: panel.compact ? Text.ElideRight : Text.ElideNone
             color: Theme.textDim
             font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            font.pixelSize: panel.compact ? Theme.textSmall : Theme.textBody
             wrapMode: Text.WordWrap
             lineHeight: 1.15
         }
@@ -49,7 +73,7 @@ Glass {
                     required property var modelData
                     required property int index
                     width: parent.width
-                    height: 64
+                    height: panel.compact ? 44 : 64
                     Rectangle {   // hairline between facts
                         visible: index > 0
                         width: parent.width
@@ -73,6 +97,7 @@ Glass {
                                   verticalCenter: parent.verticalCenter }
                         horizontalAlignment: Text.AlignRight
                         text: modelData.value
+                        textFormat: panel.compact ? Text.PlainText : Text.AutoText
                         color: modelData.tone === "good" ? Theme.good : modelData.tone === "warn" ? Theme.warn
                              : modelData.tone === "bad" ? Theme.bad : Theme.text
                         font.family: Theme.font
