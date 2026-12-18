@@ -1,12 +1,16 @@
 [Unit]
 Description=Apply pre-seeded Mudos USB configuration on first boot
 After=NetworkManager.service
-ConditionPathExists=!/var/lib/mudos/seed-applied
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
+# Allow the graphical target and daemon to start while waiting for the socket.
+Type=exec
 ExecStart=/usr/lib/mudos/mudos-seed-apply
-RemainAfterExit=yes
+RuntimeDirectory=mudos-seed-apply
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=30s
 
 [Install]
 WantedBy=multi-user.target
