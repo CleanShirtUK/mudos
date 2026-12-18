@@ -23,7 +23,8 @@ QtObject {
     function providerName(id) {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", xodus: "Xbox / Game Pass",
                   flatpak: "Flatpak", ports: "PC Ports", emulation: "This console", romm: "RomM",
-                  kyty_ps5: "PS5 (Native)", discord: "Discord", fluxer: "Fluxer" })[id] || id
+                  kyty_ps5: "PS5 (Native)", battlenet: qsTr("Battle.net"), ea: qsTr("EA app"),
+                  ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer" })[id] || id
     }
     // Ways to browse grouped (Menu › Group by), and what each row is called.
     readonly property var groupings: [
@@ -45,6 +46,10 @@ QtObject {
     }
     // Where a game comes from, as the player thinks of it.
     function sourceName(game) {
+        if (game && game.partnerLauncher)
+            return qsTr("Xbox / Game Pass · %1").arg(providerName(game.partnerLauncher))
+        if (game && game.gamePass)
+            return qsTr("%1 · Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
     // Text cut to whole sentences (F22): as many as fit in `max` characters,

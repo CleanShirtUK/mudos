@@ -15,7 +15,6 @@ import sqlite3
 import time
 import urllib.parse
 import urllib.request
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -84,7 +83,7 @@ def _http_json(url: str, timeout: float = 8.0) -> Any:
 class CompatibilityService:
     """SQLite-cached compatibility badge resolver for PC and emulated games."""
 
-    def __init__(self, ctx: "Context") -> None:
+    def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self._db_path = ctx.paths.data / "compat.db"
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,12 +111,14 @@ class CompatibilityService:
             self._task.cancel()
         try:
             self._conn.close()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            log.debug("Could not close compatibility database", exc_info=True)
 
     def cached_for(self, game: dict) -> dict[str, Any]:
         """Instant non-blocking badge lookup for public_game()."""
         gid = game["id"]
+        if game.get("extra", {}).get("partnerLauncher"):
+            return {}   # compatibility is determined on the publisher game
         if gid in self._mem:
             return plain(self._mem[gid])
         return plain(self._instant_badge(game))
@@ -166,6 +167,8 @@ class CompatibilityService:
     # ---- lookup pipeline ---------------------------------------------------
     async def lookup(self, game: dict, force: bool = False) -> dict[str, Any]:
         gid = game["id"]
+        if game.get("extra", {}).get("partnerLauncher"):
+            return {}
         if not force and self._is_fresh(gid) and gid in self._mem:
             return self._mem[gid]
 

@@ -9,8 +9,9 @@ import signal
 import sys
 from pathlib import Path
 
-from .context import Context
+from .companion import Companion
 from .compat import CompatibilityService
+from .context import Context
 from .db import Database
 from .framegen import FrameGen
 from .gamepad_profiles import GamepadProfiles
@@ -22,9 +23,6 @@ from .mods import Mods
 from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
-from .store import Store
-from .social import Social
-from .companion import Companion
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
@@ -39,7 +37,9 @@ from .providers.xodus import XodusProvider
 from .rpc import RpcServer
 from .runners import RunnerManager
 from .seed import SeedService
+from .social import Social
 from .storage import StorageManager
+from .store import Store
 from .streaming import Streaming
 from .system import System
 from .tuning_db import TuningDatabase
@@ -194,7 +194,7 @@ async def main_async(args: argparse.Namespace) -> None:
             asyncio.get_running_loop().create_task(steam.warm_client())
     for game_id, paused in ctx.jobs.saved_installs():
         try:
-            job = ctx.library.rpc_install(game_id)
+            job = ctx.library.queue_install(game_id)
             if paused and isinstance(job, dict) and job.get("id"):
                 ctx.jobs.pause(job["id"])        # paused by the player: stays paused
                 log.info("kept the install of %s paused", game_id)
@@ -285,7 +285,7 @@ def run_then_exit(main_coro, grace: float = STOP_GRACE) -> None:
     code = 0
     try:
         run_bounded(main_coro, grace)
-    except BaseException:            # noqa: BLE001 - logged, then the exit code says so
+    except BaseException:
         logging.getLogger("mudosd").exception("stopped with an error")
         code = 1
     logging.shutdown()

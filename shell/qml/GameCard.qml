@@ -134,6 +134,8 @@ Item {
 
     readonly property string sourceLabel: {
         const g = card.game || {}
+        if (g.partnerLauncher) return Format.providerName(g.partnerLauncher)
+        if (g.gamePass) return qsTr("Game Pass")
         const stores = { steam: "Steam", epic: "Epic", gog: "GOG", xodus: "Xbox", kyty_ps5: "PS5",
                          flatpak: "Flathub", ports: "Port", steam_desktop: "Steam" }
         if (stores[g.provider]) return card.storeShown ? "" : stores[g.provider]

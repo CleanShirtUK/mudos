@@ -61,8 +61,15 @@ first check. Keep account details out of the test notes. Official downloads:
   switching between launcher dialogs. Check the launcher returns to the
   foreground and pointer input resumes. Repeat with the Guide power menu.
   Use the controller normally once a game launches, then verify a saved
-  per-game Controls profile. Verify one Xbox Game Pass partner listing points
-  to Accounts for setup.
+  per-game Controls profile.
+- [ ] With Xbox / Game Pass signed in, find one title for each of EA app,
+  Ubisoft Connect and Battle.net in Available. Check the launcher name and
+  the Accounts setup action before installing the client. After setup, use
+  Install from the title page, sign in with the linked publisher account,
+  install the game, and close the launcher. Check that the installed library
+  shows one entry with Game Pass and publisher attribution, then Play it.
+  Uninstall in the publisher window and check the Game Pass title returns to
+  Available on the next close.
 
 ## Game dumps to prepare
 

@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
@@ -72,6 +73,12 @@ UBISOFT_UNINSTALL = re.compile(
     r"\\uninstall\\uplay install ([0-9]{1,12})",
     re.IGNORECASE,
 )
+
+
+def partner_title(title: str) -> str:
+    """Match publisher-installed titles to catalogue titles, ignoring typography."""
+    title = title.translate(str.maketrans("", "", "™®©"))
+    return "".join(c for c in unicodedata.normalize("NFKD", title.casefold()) if c.isalnum())
 
 
 class ManagedLauncher(Provider):
@@ -205,8 +212,10 @@ def _is_windows_binary(path: Path) -> bool:
         return False
 
 
-def game_entry(key: str, title: str, folder: Path, *, unsupported: str = "") -> dict:
+def game_entry(key: str, title: str, folder: Path, *, unsupported: str = "", aliases: tuple[str, ...] = ()) -> dict:
     extra = {"managedInstall": True}
+    if titles := sorted({alias for alias in aliases if alias and alias != title}):
+        extra["partnerTitles"] = titles
     if unsupported:
         extra["unsupported"] = unsupported
     return {
@@ -253,13 +262,18 @@ def ea_games(wine_root: Path) -> list[dict]:
             if not key:
                 continue
             folder = manifest.parents[1].resolve()
-            title = folder.name
+            # EA often uses a shortened install directory. The manifest can
+            # supply the localized game title used in the Game Pass catalogue.
+            titles = [node for node in info.findall("./gameTitles/gameTitle") if (node.text or "").strip()]
+            english = next((node for node in titles if node.get("locale", "").lower().startswith("en")), None)
+            title = english.text.strip() if english is not None else folder.name
+            aliases = (folder.name, *(node.text.strip() for node in titles))
             blocked = ""
-            if (re.match(r"^battlefield 6\b", title, re.IGNORECASE)
+            if (any(re.match(r"^battlefield 6\b", name, re.IGNORECASE) for name in (title, folder.name))
                     or any(p.name.lower().startswith("eaanticheat.") for p in folder.glob("*.exe"))
                     or (folder / "__Installer/EAAntiCheat/EAAntiCheat.Installer.exe").is_file()):
                 blocked = "This game uses EA Javelin Anticheat, which prevents play on Linux."
-            games.setdefault(key, game_entry(key, title, folder, unsupported=blocked))
+            games.setdefault(key, game_entry(key, title, folder, unsupported=blocked, aliases=aliases))
     return list(games.values())
 
 
@@ -286,7 +300,7 @@ def ubisoft_games(wine_root: Path) -> list[dict]:
     games = []
     for key, location in installs.items():
         if folder := installed_folder(wine_root, location):
-            games.append(game_entry(key, titles.get(key) or folder.name, folder))
+            games.append(game_entry(key, titles.get(key) or folder.name, folder, aliases=(folder.name,)))
     return games
 
 
@@ -317,7 +331,7 @@ def battle_games(wine_root: Path) -> list[dict]:
         if folder := installed_folder(wine_root, _pb_bytes(settings, 1).decode()):
             title = BATTLE_TITLES.get(key, (folder.name, ""))[0]
             blocked = "This game uses RICOCHET Anti-Cheat, which prevents play on Linux." if key == "codhq" else ""
-            games[key] = game_entry(key, title, folder, unsupported=blocked)
+            games[key] = game_entry(key, title, folder, unsupported=blocked, aliases=(folder.name,))
     return list(games.values())
 
 

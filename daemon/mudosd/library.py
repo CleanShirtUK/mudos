@@ -6,11 +6,13 @@ import asyncio
 import inspect
 import logging
 import time
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
+from .providers.managed_launchers import CLIENTS, partner_title
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -62,6 +64,10 @@ PLAYS: dict[str, str] = {}             # port game id → the game it plays
 VIA: dict[str, list[str]] = {}         # game id → its installed ports' game ids
 PLAY_WITH: dict[str, str] = {}         # game id → "game" or a port's game id
 
+# Derived from both catalogues, so a publisher install keeps its existing ID,
+# play history, saves and per-game Controls. The Game Pass listing links to it.
+PARTNER_STATES: dict[str, dict] = {}
+
 
 def play_via(game: dict) -> str:
     """The port Play starts for this game, or "" for the game itself: the
@@ -86,16 +92,18 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
     )
     storage_name = storage.drive_name(storage_id) if storage is not None else ("Internal Storage" if storage_id == "internal" else storage_id)
     compat_badge = compat.cached_for(game) if compat is not None else {}
+    partner = PARTNER_STATES.get(game["id"], {})
+    linked = partner.get("partnerGameId", "")
     return {
         "id": game["id"], "provider": game["provider"], "title": game["title"],
         "sortTitle": game.get("sort_title") or game["title"].casefold(),
-        "platform": game["platform"], "installed": game["installed"] or bool(VIA.get(game["id"])),
+        "platform": game["platform"], "installed": game["installed"] or bool(VIA.get(game["id"])) or bool(linked),
         # Installed ports that play it, and which way Play goes ("game" or a
         # port's id; "" not chosen: see Library.play_with).
         "ports": VIA.get(game["id"], []), "playWith": PLAY_WITH.get(game["id"], ""),
         "playVia": play_via(game), "installedOwn": game["installed"],
-        # A port's entry for a game in the library: shown as that game.
-        "playsFor": PLAYS.get(game["id"], ""),
+        # An alternate entry for a game in the library: shown as that game.
+        "playsFor": linked or PLAYS.get(game["id"], ""),
         "installSize": game["install_size"], "downloadSize": game["download_size"],
         "installPath": game.get("install_path") or "",
         "storageId": storage_id,
@@ -114,8 +122,12 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         # BIOS files an emulated game still needs.
         "needs": game["extra"].get("missing", []),
         # Why it can never run here (anti-cheat), or "".
-        "unsupported": game["extra"].get("unsupported", ""),
-        "managedInstall": bool(game["extra"].get("managedInstall")),
+        "unsupported": partner.get("unsupported", game["extra"].get("unsupported", "")),
+        "managedInstall": bool(game["extra"].get("managedInstall") or game["extra"].get("partnerLauncher")),
+        "partnerLauncher": game["extra"].get("partnerLauncher", ""),
+        "partnerReady": partner.get("partnerReady", False),
+        "partnerGameId": linked,
+        "gamePass": partner.get("gamePass", False),
         "supportsMods": mods_supported(game),
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
@@ -266,7 +278,7 @@ class Library:
                 mounted_storage_ids=storage.mounted_ids() if storage else None,
                 resolve_storage_id=storage.storage_id_for_path if storage else None,
             )
-            changed = sorted(set(changed) | self.update_via())
+            changed = sorted(set(changed) | self.update_via() | self.update_partners())
             if changed or removed:
                 log.info("%s: %d changed, %d removed", provider.id, len(changed), len(removed))
                 if not self.quiet:
@@ -394,9 +406,40 @@ class Library:
     def rpc_list(self) -> list[dict]:
         # Hidden games too: the shell leaves them out unless asked to show them.
         self.update_via()
+        self.update_partners()
         storage = getattr(self.ctx, "storage", None)
         compat = getattr(self.ctx, "compat", None)
         return [public_game(g, storage, compat) for g in self.ctx.db.games()]
+
+    def update_partners(self) -> set[str]:
+        """Link Game Pass entries to unambiguous installed publisher games."""
+        before = dict(PARTNER_STATES)
+        PARTNER_STATES.clear()
+        ready = {}
+        installed: dict[tuple[str, str], list[dict]] = {}
+        for client_id in CLIENTS:
+            client = self.providers.get(client_id)
+            ready[client_id] = bool(client and client.managed_launcher and client.client_installed())
+            if ready[client_id]:
+                for game in self.ctx.db.games(client_id):
+                    if game["installed"]:
+                        titles = {partner_title(title) for title in
+                                  [game["title"], *game["extra"].get("partnerTitles", [])]}
+                        for title in titles - {""}:
+                            installed.setdefault((client_id, title), []).append(game)
+        for game in self.ctx.db.games("xodus"):
+            client_id = game["extra"].get("partnerLauncher")
+            if client_id not in CLIENTS or game["installed"]:
+                continue
+            state = PARTNER_STATES[game["id"]] = {"partnerReady": ready[client_id]}
+            matches = installed.get((client_id, partner_title(game["title"])), [])
+            if len(matches) == 1:
+                target = matches[0]
+                state["partnerGameId"] = target["id"]
+                state["unsupported"] = game["extra"].get("unsupported") or target["extra"].get("unsupported", "")
+                PARTNER_STATES[target["id"]] = {"gamePass": True}
+        return {gid for gid in before.keys() | PARTNER_STATES.keys()
+                if before.get(gid) != PARTNER_STATES.get(gid) and self.ctx.db.game(gid)}
 
     # ---- ports that play a library game ----------------------------------------
     def update_via(self) -> set[str]:
@@ -621,6 +664,15 @@ class Library:
         # ready (saves, prefixes) would otherwise start the game twice over.
         if self._launching or self.ctx.launcher.current:
             raise RpcError("A game is already starting.", code=409)
+        game = self.game(game_id)
+        if client_id := game["extra"].get("partnerLauncher"):
+            if game["extra"].get("unsupported"):
+                raise RpcError(game["extra"]["unsupported"], code=412)
+            self.update_partners()
+            state = PARTNER_STATES.get(game_id, {})
+            if not state.get("partnerGameId"):
+                raise RpcError(f"Install this game through {CLIENTS[client_id][0]} first.", code=412)
+            game_id = state["partnerGameId"]
         self._launching = game_id
         try:
             return await self._launch(game_id)
@@ -733,6 +785,8 @@ class Library:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
+        if client_id := game["extra"].get("partnerLauncher"):
+            raise RpcError(f"Install this game through {CLIENTS[client_id][0]} first.", code=412)
         provider = self.provider(game["provider"])
         storage = getattr(self.ctx, "storage", None)
         target_sid = storage_id or (storage.default_id() if storage else "internal")
@@ -783,8 +837,29 @@ class Library:
         return {"builds": builds if len(builds) > 1 else [],
                 "chosen": (self.ctx.db.setting("install_platform", {}) or {}).get(game_id, "")}
 
-    def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict:
+    async def _install_partner(self, game: dict, client_id: str) -> dict:
+        client = self.providers.get(client_id)
+        if not client or not client.managed_launcher or not client.client_installed():
+            raise RpcError(f"Set up {CLIENTS[client_id][0]} in System › Accounts first.", code=412)
+        self.update_partners()
+        if PARTNER_STATES.get(game["id"], {}).get("partnerGameId"):
+            raise RpcError(f"{game['title']} is already installed.", code=409)
+        return await self.rpc_open_launcher(client_id)
+
+    def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict | Awaitable[dict]:
         game = self.game(game_id)
+        if client_id := game["extra"].get("partnerLauncher"):
+            if game["extra"].get("unsupported"):
+                raise RpcError(game["extra"]["unsupported"], code=412)
+            # The RPC dispatcher awaits this interactive session launch. Regular
+            # store installs continue to return a download job synchronously.
+            return self._install_partner(game, client_id)
+        return self.queue_install(game_id, storage_id, platform)
+
+    def queue_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict:
+        game = self.game(game_id)
+        if game["extra"].get("partnerLauncher"):
+            raise RpcError("Open the game's publisher launcher to install it.", code=412)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
         if platform:

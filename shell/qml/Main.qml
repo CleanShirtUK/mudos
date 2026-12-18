@@ -198,6 +198,8 @@ Window {
     // a second press must not ask again.
     property string startingId: ""
     function launch(gameId) {
+        const game = Backend.games.get(gameId)
+        gameId = game.partnerGameId || gameId
         if (runningId === gameId) { resumeGame(); return }
         if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
         if (startingId) return
@@ -228,7 +230,18 @@ Window {
     }
     // Installing a game that a PC port or recompilation also plays asks which:
     // the game itself (its emulator, or the PC game) or one of the ports.
+    function installPartner(gameId) {
+        const g = Backend.games.get(gameId)
+        if (!g.partnerReady) {
+            push(Qt.resolvedUrl("AccountsPage.qml"), { shell: home })
+            return
+        }
+        Backend.call("library.install", { gameId: gameId }, (result, error) => {
+            if (error) notice(qsTr("%1 cannot be installed").arg(g.title), error)
+        })
+    }
     function install(gameId) {
+        if (Backend.games.get(gameId).partnerLauncher) { installPartner(gameId); return }
         Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
             if (!error && ports) ports = ports.filter(p => !p.noBuild)
             if (error || !ports || !ports.length) { installOriginal(gameId); return }
@@ -269,6 +282,7 @@ Window {
         })
     }
     function installGame(gameId, storageId, platform) {
+        if (Backend.games.get(gameId).partnerLauncher) { installPartner(gameId); return }
         if (storageId !== undefined) {
             const params = { gameId: gameId, storageId: storageId }
             if (platform) params.platform = platform

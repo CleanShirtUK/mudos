@@ -1,16 +1,21 @@
 import asyncio
+import shutil
 import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import AsyncMock, Mock, patch
 
+from mudosd.compat import CompatibilityService
+from mudosd.db import Database
 from mudosd.gamepad_profiles import BUILTIN_GAMEPAD, BUILTIN_KBM, SETUP_POINTER
 from mudosd.launcher import Launcher
 from mudosd.library import Library
 from mudosd.paths import Paths
 from mudosd.providers import managed_launchers as managed
+from mudosd.providers.xodus import XodusProvider, _parse_ms_product
 from mudosd.rpc import RpcError
 
 
@@ -137,6 +142,23 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.ctx.launcher.current)
         self.ctx.launcher.launch.assert_not_called()
 
+    async def test_initial_setup_and_reopen_request_pointer(self):
+        for client_id in managed.CLIENTS:
+            provider = managed.ManagedLauncher(self.ctx, client_id)
+            with patch.object(provider, "available", new=AsyncMock(return_value=(True, ""))), patch.object(
+                provider, "download_installer", new=AsyncMock(return_value=provider.prefix / provider.installer)
+            ) as download, patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"):
+                spec = await provider.open_client()
+                self.assertTrue(spec.pointer)
+                self.assertEqual(spec.argv[1], str(provider.prefix / provider.installer))
+                download.assert_awaited_once()
+                provider.exe.parent.mkdir(parents=True)
+                provider.exe.touch()
+                spec = await provider.open_client()
+                self.assertTrue(spec.pointer)
+                self.assertEqual(spec.argv[1], str(provider.exe))
+                download.assert_awaited_once()
+
     async def test_accounts_launcher_profile_survives_freeze_and_thaw(self):
         self.ctx.rpc = Mock()
         self.ctx.gamepad = Mock()
@@ -176,3 +198,163 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(state["gamepadProfile"], profile)
                     launcher.current = None
                 await asyncio.sleep(0)
+
+
+class GamePassPartnerTests(unittest.IsolatedAsyncioTestCase):
+    TITLES: ClassVar[dict[str, tuple[str, str, str, str]]] = {
+        "battlenet": ("Diablo® IV", "Blizzard Entertainment", "fenris", "--exec=launch Fen"),
+        "ea": ("Unravel™ Two", "Electronic Arts", "Origin.OFR.50:1",
+               "origin2://game/launch?offerIds=Origin.OFR.50%3A1&autoDownload=1"),
+        "ubisoft": ("Far Cry® 3", "Ubisoft", "46", "uplay://launch/46/0"),
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        paths = Paths(home, home / "run")
+        paths.ensure()
+        self.ctx = SimpleNamespace(paths=paths, db=Database(paths.database), rpc=Mock(), metadata=Mock())
+        self.addCleanup(self.ctx.db.conn.close)
+        self.clients = {key: managed.ManagedLauncher(self.ctx, key) for key in self.TITLES}
+        self.xodus = XodusProvider(self.ctx)
+        self.library = self.ctx.library = Library(self.ctx, [self.xodus, *self.clients.values()])
+        self.library.anticheat.table = AsyncMock(return_value={})
+        self.ctx.launcher = Mock(current=None, launch=AsyncMock(return_value={"state": "running"}))
+        self.ctx.saves = Mock(before=AsyncMock(), in_conflict=Mock(return_value=False))
+        self.ctx.framegen = Mock(env_for=Mock(return_value={}))
+        for mock in (patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"),
+                     patch.object(managed, "umu_env", new=AsyncMock(return_value={}))):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def product(self, client_id, packages=()):
+        title, publisher, _, _ = self.TITLES[client_id]
+        return {"ProductId": client_id.upper(),
+                "LocalizedProperties": [{"ProductTitle": title, "PublisherName": publisher}],
+                "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": list(packages)}}}]}
+
+    async def discover(self):
+        self.xodus._save_auth({"signedIn": True, "market": "GB"})
+        sigl = [{"id": client_id.upper()} for client_id in self.clients]
+        products = [self.product(client_id) for client_id in self.clients]
+        # Xbox-only packages in the display catalogue do not make a PC title native GDK.
+        products[0] = self.product("battlenet", [{"PackageFormat": "XVC",
+                          "PlatformDependencies": [{"PlatformName": "Xbox"}]}])
+        with patch("mudosd.providers.xodus._http_json", side_effect=lambda url, _: (
+                sigl if "sigls" in url else {"Products": products})):
+            entries = await self.xodus.catalogue()
+        self.assertEqual({g["extra"]["partnerLauncher"] for g in entries}, set(self.clients))
+        self.assertTrue(all(not g["extra"].get("unsupported") for g in entries))
+        self.ctx.db.sync_provider("xodus", entries)
+
+    def view(self, game_id):
+        return next(g for g in self.library.rpc_list() if g["id"] == game_id)
+
+    def install_fixture(self, client_id):
+        client = self.clients[client_id]
+        drive = client.wine_root / "drive_c"
+        if client_id == "battlenet":
+            folder = drive / "Diablo IV"
+            folder.mkdir()
+            product_db = drive / "ProgramData/Battle.net/Agent/product.db"
+            product_db.parent.mkdir(parents=True)
+            settings = proto(1, r"C:\Diablo IV")
+            state = proto(1, proto(1, 1))
+            product_db.write_bytes(proto(1, proto(2, "fenris") + proto(3, settings) + proto(4, state)))
+        elif client_id == "ea":
+            folder = drive / "Program Files/EA Games/Unravel2"
+            manifest = folder / "__Installer/installerdata.xml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("<DiPManifest><contentIDs><contentID>Origin.OFR.50:1</contentID></contentIDs>"
+                                '<gameTitles><gameTitle locale="en_US">Unravel Two</gameTitle></gameTitles></DiPManifest>')
+        else:
+            folder = drive / "Ubisoft Games/Far Cry 3"
+            folder.mkdir(parents=True)
+            (client.wine_root / "system.reg").write_text(
+                r'[Software\\Ubisoft\\Launcher\\Installs\\46] 1714438956' "\n"
+                r'"InstallDir"="C:\\Ubisoft Games\\Far Cry 3\\"' "\n"
+            )
+        return folder
+
+    async def test_partner_setup_install_rescan_and_play_for_all_publishers(self):
+        await self.discover()
+        for client_id, client in self.clients.items():
+            with self.subTest(client=client_id):
+                game_id = f"xodus:{client_id.upper()}"
+                game = self.view(game_id)
+                self.assertFalse(game["installed"])
+                self.assertFalse(game["partnerReady"])
+                self.assertEqual(game["partnerLauncher"], client_id)
+                with self.assertRaisesRegex(RpcError, "System › Accounts"):
+                    await self.library.rpc_install(game_id)
+                self.ctx.launcher.launch.assert_not_called()
+                # The Accounts installer left the client executable behind.
+                client.exe.parent.mkdir(parents=True)
+                client.exe.touch()
+                await self.library.refresh_now(client_id)
+                self.assertTrue(self.view(game_id)["partnerReady"])
+                self.assertFalse(self.view(game_id)["installed"])
+                await self.library.rpc_install(game_id)
+                pseudo, spec = self.ctx.launcher.launch.call_args.args
+                self.assertEqual(pseudo["id"], f"system:{client_id}-launcher")
+                self.assertTrue(spec.pointer)
+                self.assertEqual(spec.env["WINEPREFIX"], str(client.prefix))
+                folder = self.install_fixture(client_id)
+                # The launcher invokes this same hook on natural exit or Quit.
+                await spec.after_exit()
+                title, _, key, argument = self.TITLES[client_id]
+                installed_id = f"{client_id}:{key}"
+                linked = self.view(game_id)
+                self.assertTrue(linked["installed"])
+                self.assertEqual(linked["playsFor"], installed_id)
+                self.assertEqual(linked["partnerGameId"], installed_id)
+                installed = self.view(installed_id)
+                self.assertTrue(installed["gamePass"])
+                self.assertTrue(installed["managedInstall"])
+                self.assertFalse(installed["playsFor"])
+                visible = [g for g in self.library.rpc_list() if not g["playsFor"]
+                           and managed.partner_title(g["title"]) == managed.partner_title(title)]
+                self.assertEqual([g["id"] for g in visible], [installed_id])
+                with self.assertRaisesRegex(RpcError, "already installed"):
+                    await self.library.rpc_install(game_id)
+                await self.library.rpc_launch(game_id)
+                target, play_spec = self.ctx.launcher.launch.call_args.args
+                self.assertEqual(target["id"], installed_id)
+                self.assertEqual(play_spec.argv[-1], argument)
+                self.assertFalse(play_spec.pointer)
+                # The same scan after removal restores the original Game Pass listing.
+                shutil.rmtree(folder)
+                await spec.after_exit()
+                self.assertFalse(self.view(game_id)["installed"])
+                self.assertFalse(self.view(game_id)["playsFor"])
+                self.assertIsNone(self.ctx.db.game(installed_id))
+                self.ctx.launcher.launch.reset_mock()
+
+    async def test_partner_link_is_unique_and_preserves_anticheat(self):
+        await self.discover()
+        client = self.clients["ea"]
+        client.exe.parent.mkdir(parents=True)
+        client.exe.touch()
+        folder = self.install_fixture("ea")
+        self.ctx.db.sync_provider("ea", [managed.game_entry("one", "Unravel Two", folder, unsupported="Blocked")])
+        self.assertEqual(self.view("xodus:EA")["unsupported"], "Blocked")
+        with self.assertRaisesRegex(RpcError, "Blocked"):
+            await self.library.rpc_launch("xodus:EA")
+        self.ctx.db.sync_provider("ea", [managed.game_entry("one", "Unravel Two", folder),
+                                         managed.game_entry("two", "Unravel Two", folder)])
+        self.assertFalse(self.view("xodus:EA")["installed"])
+        self.assertFalse(self.view("xodus:EA")["playsFor"])
+        # Native PC packages retain Xodus even when the same publisher is listed.
+        native = _parse_ms_product(self.product("ea", [{"PackageFormat": "MSIXVC", "ContentId": "pc"}]), {}, "GB")
+        self.assertNotIn("partnerLauncher", native["extra"])
+        self.assertEqual(native["extra"]["contentId"], "pc")
+        listing = self.product("ubisoft")
+        listing["LocalizedProperties"][0] = {"ProductTitle": "Example", "ShortDescription": "Requires Ubisoft Connect"}
+        self.assertEqual(_parse_ms_product(listing, {}, "GB")["extra"]["partnerLauncher"], "ubisoft")
+        # A stale unsupported/GDK compatibility badge must not mislabel a partner game.
+        compat = CompatibilityService(self.ctx)
+        self.addCleanup(compat.close)
+        compat._mem["xodus:EA"] = {"tier": "unsupported"}
+        self.assertEqual(compat.cached_for(self.ctx.db.game("xodus:EA")), {})
+        self.assertEqual(await compat.lookup(self.ctx.db.game("xodus:EA")), {})

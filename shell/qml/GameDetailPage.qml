@@ -15,10 +15,26 @@ FocusScope {
 
     Connections {
         target: Backend.games
-        function onGameChanged(id) { if (id === page.gameId) page.game = Backend.games.get(page.gameId) }
+        function onGameChanged(id) {
+            if (id !== page.gameId) return
+            page.game = Backend.games.get(page.gameId)
+            if (page.followPartnerInstall()) page.loadDetails()
+        }
+    }
+    function followPartnerInstall() {
+        if (!game || !game.partnerGameId) return false
+        const installed = Backend.games.get(game.partnerGameId)
+        if (!installed.id) return false
+        gameId = installed.id
+        game = installed
+        return true
     }
     Component.onCompleted: {
+        followPartnerInstall()
         actions.forceActiveFocus()
+        loadDetails()
+    }
+    function loadDetails() {
         loadFrameGen()
         loadPerfOverlay()
         loadGamepadMode()
@@ -153,13 +169,19 @@ FocusScope {
             items.push({ text: "Play", subtitle: page.ports.some(p => p.installed)
                                                  ? (page.playingWith ? "With " + page.playingWith : "Original game")
                                                  : "", action: () => shell.launch(g.id) })
+        } else if (g.partnerLauncher) {
+            const launcher = Format.providerName(g.partnerLauncher)
+            items.push({ text: g.partnerReady ? qsTr("Install") : qsTr("Set up %1").arg(launcher),
+                         subtitle: g.partnerReady ? qsTr("Open %1 to install with your linked account").arg(launcher)
+                                                  : qsTr("System › Accounts"),
+                         action: () => shell.installPartner(g.id) })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
         // A native version of it (a fan-made port or recompilation): one
         // press, one download. Built on the game's own files: a PC game not
         // installed yet is fetched from its store as part of the same job.
-        if (!running && !job && !g.unsupported)
+        if (!running && !job && !g.unsupported && !g.partnerLauncher)
             for (const p of page.ports.filter(p => !p.installed)) {
                 if (!page.filesReady && p.how !== "pc") continue
                 items.push({ text: (page.filesReady ? "Play with " : "Install with ") + p.project,

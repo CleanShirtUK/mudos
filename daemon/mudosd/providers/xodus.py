@@ -19,7 +19,6 @@ import secrets
 import shlex
 import shutil
 import socket
-import subprocess
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -28,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from .. import procutil
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -92,7 +92,7 @@ class _HostedLogin:
                 raise ProviderError(self.failure())
             await self.send({"type": "hello", "version": 1})
             first = await asyncio.wait_for(self.next_frame(), 60)
-        except asyncio.TimeoutError as err:
+        except TimeoutError as err:
             raise ProviderError("Xbox sign-in did not start. Try again.") from err
         if not first or first.get("type") != "open" or not isinstance(first.get("session"), int):
             await self.wait()
@@ -168,7 +168,7 @@ class _HostedLogin:
                 await asyncio.wait_for(proc.wait(), 5)
             except ProcessLookupError:
                 pass
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 await proc.wait()
         if self.task and self.task is not asyncio.current_task():
@@ -303,7 +303,7 @@ class XodusProvider(Provider):
             frame["payload"] = payload
         await login.send(frame)
 
-    async def _relay_login(self, login: "_HostedLogin") -> None:
+    async def _relay_login(self, login: _HostedLogin) -> None:
         """Pass xodus-cli's page requests to the shell until it ends."""
         notify = self.ctx.rpc.notify
         while (frame := await login.next_frame()) is not None:
@@ -337,7 +337,7 @@ class XodusProvider(Provider):
             raise ProviderError("The Xbox sign-in has ended. Start it again.")
         try:
             code = await asyncio.wait_for(login.wait(), 120)
-        except asyncio.TimeoutError as err:
+        except TimeoutError as err:
             raise ProviderError("Xbox sign-in is taking too long. Try again.") from err
         finally:
             if login.task:
@@ -364,7 +364,7 @@ class XodusProvider(Provider):
         try:
             out = await procutil.run([self.exe, "profile", "--json", "--license"], timeout=30)
             return str(json.loads(out.strip().splitlines()[-1]).get("gamertag") or "")
-        except (procutil.CommandError, asyncio.TimeoutError, ValueError, IndexError, AttributeError):
+        except (TimeoutError, procutil.CommandError, ValueError, IndexError, AttributeError):
             return ""
 
     async def sign_out(self) -> None:
@@ -473,12 +473,14 @@ class XodusProvider(Provider):
         return entries
 
     # ---- lifecycle ---------------------------------------------------------
-    async def install(self, game: dict, job: "Job", install_root=None) -> None:
+    async def install(self, game: dict, job: Job, install_root=None) -> None:
         if not self.exe:
             raise ProviderError("xodus-cli is not installed")
         extra = game.get("extra") or {}
         if extra.get("unsupported"):
             raise ProviderError(extra["unsupported"])
+        if partner := extra.get("partnerLauncher"):
+            raise ProviderError(f"Install this game through {CLIENTS[partner][0]} from Accounts.")
         pid = str(extra.get("productId") or game["key"])
         market = str(extra.get("market") or self._auth().get("market") or "US")
         source_id = str(extra.get("contentId") or "").strip()
@@ -498,12 +500,11 @@ class XodusProvider(Provider):
         target = base / pid
         target.mkdir(parents=True, exist_ok=True)
         # Ensure Proton-XO (Nexus Runtime) is installed once before streaming the first Xbox game
-        if hasattr(self.ctx, "runners"):
-            if not any(r["source"] == "proton-xo" for r in self.ctx.runners.discover()):
-                try:
-                    await self.ctx.runners.ensure_family("proton-xo", job)
-                except Exception as err:  # noqa: BLE001
-                    log.warning("Auto-download of Proton-XO failed (can install manually in Settings): %s", err)
+        if hasattr(self.ctx, "runners") and not any(r["source"] == "proton-xo" for r in self.ctx.runners.discover()):
+            try:
+                await self.ctx.runners.ensure_family("proton-xo", job)
+            except Exception as err:  # noqa: BLE001
+                log.warning("Auto-download of Proton-XO failed (can install manually in Settings): %s", err)
         job.update(stage="Streaming & decrypting MSIXVC", progress=-1, force=True)
 
         tail: list[str] = []
@@ -588,7 +589,7 @@ class XodusProvider(Provider):
                             pass
 
                 await asyncio.gather(pump(reader, up_writer), pump(up_reader, writer))
-            except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, OSError, asyncio.IncompleteReadError, asyncio.CancelledError):
                 pass
             finally:
                 for w in (up_writer, writer):
@@ -737,6 +738,24 @@ class XodusProvider(Provider):
                           close_request=close)
 
 
+def _partner_launcher(prod: dict, loc: dict) -> str:
+    """Identify a publisher client for a PC catalogue entry without a package."""
+    publisher = str(loc.get("PublisherName") or (prod.get("Properties") or {}).get("PublisherName") or "").strip().casefold()
+    if re.match(r"^(electronic arts|ea\b)", publisher):
+        return EA
+    if publisher.startswith("ubisoft"):
+        return UBISOFT
+    if publisher.startswith(("activision", "blizzard")):
+        return BATTLE_NET
+    # Some listings name their PC launcher in localized requirements/copy,
+    # even when the publisher field is empty or says Xbox Game Studios.
+    text = " ".join(str(loc.get(key) or "") for key in
+                    ("ShortDescription", "ProductDescription", "AdditionalInformation")).casefold()
+    launchers = [key for key, pattern in ((EA, r"\bea (?:app|play)\b"), (UBISOFT, r"\bubisoft connect\b|\bubisoft\+"),
+                                         (BATTLE_NET, r"\bbattle\.net\b")) if re.search(pattern, text)]
+    return launchers[0] if len(launchers) == 1 else ""
+
+
 def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: str) -> dict[str, Any] | None:
     if not isinstance(prod, dict):
         return None
@@ -751,7 +770,7 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
 
     # Check package family / GDK vs legacy UWP vs external launcher / bundle
     skus = prod.get("DisplaySkuAvailabilities") or []
-    pkg_formats: list[str] = []
+    pc_pkg_formats: list[str] = []
     pc_msixvc_cid = ""
     pc_msixvc_size = 0
     any_size = 0
@@ -765,25 +784,20 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
                 bundled_ids.append(bid)
         for pkg in props.get("Packages") or []:
             fmt = str(pkg.get("PackageFormat") or "").upper()
-            if fmt:
-                pkg_formats.append(fmt)
             sz = int(pkg.get("MaxDownloadSizeInBytes") or 0)
-            if sz > any_size:
-                any_size = sz
+            any_size = max(any_size, sz)
             plats = [str((pd or {}).get("PlatformName") or "") for pd in pkg.get("PlatformDependencies") or []]
-            is_pc = ("Windows.Desktop" in plats) or (not plats and "MSIXVC" in fmt)
+            is_pc = "Windows.Desktop" in plats or (not plats and ("MSIXVC" in fmt or "XVC" not in fmt))
+            if is_pc and fmt:
+                pc_pkg_formats.append(fmt)
             if is_pc and ("MSIXVC" in fmt or "XVC" in fmt):
                 cid = str(pkg.get("ContentId") or "").strip()
                 if cid and not pc_msixvc_cid:
                     pc_msixvc_cid = cid
-                if sz > pc_msixvc_size:
-                    pc_msixvc_size = sz
-    has_pc_msixvc = bool(pc_msixvc_cid) or any(
-        "MSIXVC" in f for f in pkg_formats
-    )
-    has_msixvc = has_pc_msixvc
-    legacy_uwp = bool(pkg_formats) and not has_msixvc
-    external_launcher = (not pkg_formats) and (not bundled_ids)
+                pc_msixvc_size = max(pc_msixvc_size, sz)
+    has_msixvc = bool(pc_msixvc_cid) or any("XVC" in f for f in pc_pkg_formats)
+    legacy_uwp = bool(pc_pkg_formats) and not has_msixvc
+    external_launcher = not pc_pkg_formats and not bundled_ids and pid not in installed
     size_bytes = pc_msixvc_size or any_size
 
     art: dict[str, str] = {}
@@ -825,11 +839,15 @@ def _parse_ms_product(prod: dict[str, Any], installed: dict[str, dict], market: 
         extra["exe"] = inst["exe"]
     if legacy_uwp:
         extra["unsupported"] = "Legacy pre-GDK UWP title — upstream Xodus currently supports modern GDK / MSIXVC packages only."
-    elif external_launcher:
-        extra["unsupported"] = (
-            "Check the Game Pass listing for this game's PC launcher. "
-            "Open Battle.net, EA app or Ubisoft Connect from Accounts to check access and install it."
-        )
+    elif external_launcher and not inst:
+        if partner := _partner_launcher(prod, loc):
+            extra["partnerLauncher"] = partner
+            extra["designation"] = CLIENTS[partner][0]
+        else:
+            extra["unsupported"] = (
+                "Check the Game Pass listing for this game's PC launcher. "
+                "Open Battle.net, EA app or Ubisoft Connect from Accounts to check access and install it."
+            )
 
     return {
         "key": pid,
