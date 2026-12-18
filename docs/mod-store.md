@@ -18,7 +18,7 @@ the listing. The installer rechecks GameBanana ownership and file metadata
 and validates the archive and game-specific paths after download. A ZIP
 can still require a game version or mod manager the console does not support.
 
-Thunderstore now uses its gzip-compressed package listing index and streams
+Thunderstore now uses its gzip-compressed package listing index (`c16a08c` on `dev`) and streams
 one JSON record at a time into an on-disk SQLite catalogue. If the shard
 endpoint is unavailable, the original package endpoint is streamed into the
 same format. Successful snapshots are cached for 15 minutes, with all

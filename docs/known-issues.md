@@ -482,7 +482,7 @@ also stop the installer service itself before asking for the reboot.
 ## Burnout 3: Takedown native port failure (B24)
 
 The user reported a failure with the native port on 2026-12-16. The original build
-and failure stage are still unknown. The 2026-12-18 audit found a reproducible
+and failure stage are still unknown. The 2026-12-18 audit (`60a492a` on `dev`) found a reproducible
 installation problem in Quiver's pinned [Burnout 3 Native v1.5.2](https://github.com/u0rhs/burnout3-native/releases/tag/v1.5.2):
 the Linux archive contains several programs and Quiver supplies no preferred
 executable. Mudos now selects the documented `b3launcher` and uses its system
@@ -500,7 +500,10 @@ the PS2 copy in PCSX2.
 3. On the console as `mudos`, run `journalctl --user -u mudosd --since '<retry time>'`
    with the actual retry time. If the game started a scope, capture its
    journal for the same time range using the corresponding
-   `mudos-game-<id>.scope` unit. Keep the first error and the lines around it.
+   `mudos-game-<id>.scope` unit. Keep the first error and the lines around it. Burnout's own `run-*.log` files
+   under `$XDG_DATA_HOME/b3port/native/logs/` (normally `~/.local/share/b3port/native/logs/`)
+   are also useful if the game launcher remains open after a failed race. See the
+   [upstream troubleshooting guide](https://github.com/u0rhs/burnout3-native/blob/v1.5.2/docs/PLAYING.md#9-troubleshooting-and-bug-reports).
 
 ## BC-250 guided tuning: state when paused (2026-12-15)
 

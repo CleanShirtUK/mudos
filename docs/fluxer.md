@@ -1,6 +1,6 @@
 # Fluxer social integration (F24)
 
-Reviewed 2026-12-18 against the hosted Fluxer service. Fluxer permits
+Implemented on `dev` in `ad4c496` (2026-12-18) against the hosted Fluxer service. Fluxer permits
 third-party clients and documents a desktop device handoff, user-session HTTP
 API, and WebSocket Gateway. Mudos uses that handoff so a console can be signed
 in from another device without an application registration or client secret.

@@ -93,7 +93,7 @@ with better cooling.
 | F20 | Toasts take an optional achievement badge, game art or friend's avatar. Both themes need a round 2 check with real notifications. | Shell / Themes | User request, UAT 2026-12-15 |
 | F22 | About this game plays muted Steam trailers when available. Long labels fit before eliding, with wrapping where the surface has room. Facts keep the middle dot with the next word. Check the game page and longest labels on the TV. | Shell, metadata | User, UAT 2026-12-15 |
 | F23 | Fresh images keep an offline installer on a separate recovery partition, with three complete versions once available. A disposable UEFI VM passed offline reinstall and retention checks. A full install and reinstall from the new images still need a pass. | System / Recovery | [On-disk installer](on-disk-recovery.md) |
-| F24 | Support Fluxer as a social platform in Mudos. Review its supported integration points for the existing social experience. | Social | User request; release milestone open |
+| F24 | Hosted Fluxer sign-in, friends, presence and text DMs are implemented. Verify account approval, message delivery, notifications, reconnect and sign-out on the console. | Social | [Fluxer integration](fluxer.md) |
 | F16 | Home and in-game toasts and full notices use the active Guide material in Liquid and Blades. See round 2. | Themes | User request, UAT 2026-12-14 |
 | F18 | Game settings for installed RetroArch cores, Stella, PCSX2, RPCS3, Eden and Kyty PS5, plus options on the new emulators. Added first-pass Wii U, Xbox, Xbox 360, PS4, Switch 2, Vita, 3DS, Sega 32X, SuperGrafx and PC Engine CD recipes. Game compatibility and controller checks remain. | Emulation / Guide | [Round 2 game dumps](uat-round-2-new-scope.md#game-dumps-to-prepare) |
 | L2 | Regional date, time, number and unit formats, chosen in setup or System settings. The shell loads Qt translation catalogues and offers installed languages. Deployed to the BC-250. | Onboarding, shell | Round 2 controller check; catalogue content after v1 |
@@ -133,6 +133,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F24 (2026-12-18) Hosted Fluxer device-code sign-in, friend presence, text DMs, Guide notices and sign-out are implemented and locally verified. Real-account console UAT is in [Fluxer integration](fluxer.md). | ad4c496 |
 | F9 (2026-12-18) Stream and cache Thunderstore catalogues on disk; Lethal Company (52,519 packages) and Valheim (15,512) loaded locally within 93.3 MiB peak process RSS. Loader-specific enablement needs the checks in [Mod Store coverage](mod-store.md). | c16a08c |
 | Round 2 UX (2026-12-18) Settings and utility asides remove repeated values and help; Downloads reserves a separate stage/progress line and setup is more concise. | b5c5475 |
 | Round 2 UX (2026-12-18) Store and Available load shelves progressively and show source retries; About media reflows, artwork previews have labels, and Game links can retry. | 356ed53 |

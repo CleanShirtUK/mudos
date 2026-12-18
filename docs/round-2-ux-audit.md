@@ -9,6 +9,10 @@ capture. Source review covers states that need a live sign-in, another
 device, unusual hardware or a destructive action. The installer and
 Desktop application use separate interfaces.
 
+The 2026-12-18 follow-up passed local shell builds for Store and game pages
+(`356ed53`) and settings/utility pages (`b5c5475`). Both commits are on `dev`.
+Controller navigation and visual checks on the console are still due.
+
 ## Findings by screen
 
 | Screen | Finding and disposition |
