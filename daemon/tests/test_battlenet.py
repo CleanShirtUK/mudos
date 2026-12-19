@@ -125,6 +125,14 @@ class BattleNetAgentTests(unittest.IsolatedAsyncioTestCase):
     def test_product_resolution_and_helpers(self):
         self.assertEqual(agent_mod.resolve_battle_product({"title": "Diablo® IV PC"})[:3], ("fenris", "Fen", "fenris"))
         self.assertEqual(
+            agent_mod.resolve_battle_product({"key": "9NMW7RJ8FP94", "title": "Crash Bandicoot 4"})[:3],
+            ("wlby", "WLBY", "wlby"),
+        )
+        self.assertEqual(
+            agent_mod.resolve_battle_product({"key": "9N9DKMNL85XZ"})[:3],
+            ("d3", "D3", "diablo3"),
+        )
+        self.assertEqual(
             agent_mod.resolve_battle_product({"title": "Crash Bandicoot™ 4: It’s About Time (PC)"})[:3],
             ("wlby", "WLBY", "wlby"),
         )
@@ -244,15 +252,26 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _make_runtime_ready(self):
+    def _make_runtime_ready(self, *, with_token: bool = True):
         self.bnet.exe.parent.mkdir(parents=True, exist_ok=True)
         self.bnet.exe.touch()
+        direct = self.bnet.exe.with_name("Battle.net.exe")
+        direct.touch()
         cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
         cfg.parent.mkdir(parents=True, exist_ok=True)
         cfg.write_text('{"Client": {"SavedAccountNames": "josh@example.com"}}')
-        agent_exe = self.bnet.wine_root / "drive_c/ProgramData/Battle.net/Agent/Agent.9922/Agent.exe"
-        agent_exe.parent.mkdir(parents=True, exist_ok=True)
-        agent_exe.touch()
+        reg = self.bnet.wine_root / "user.reg"
+        if with_token:
+            reg.write_text(
+                '[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1797713261\n'
+                '#time=1dc71234\n'
+                '"token"=hex:01,02,03\n'
+            )
+        else:
+            reg.write_text(
+                '[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1797713261\n'
+                '#time=1dc71234\n'
+            )
 
     def test_parse_capture_json_and_dom_fallback(self):
         captured_json = (
@@ -283,11 +302,27 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed_dom["battleTag"], "CleanShirt#2468")
         self.assertFalse(parsed_dom["xboxLinked"])
 
+        linked_dom_ui_copy = (
+            "https://account.battle.net/connections\n"
+            "FlameKodo#25304\n"
+            "Xbox Network\n"
+            "Check your Xbox Game Pass status\n"
+            "Disconnect\n"
+        )
+        parsed_copy = bn.parse_battlenet_capture(linked_dom_ui_copy)
+        self.assertTrue(parsed_copy["xboxLinked"])
+        self.assertEqual(parsed_copy["xboxGamertag"], "")
+
     async def test_account_sign_in_xbox_link_verification_and_log_upgrade(self):
         req = await self.bnet.sign_in_start()
         self.assertEqual(req.method, "webview")
         self.assertEqual(req.url, bn.CONNECTIONS_URL)
         self.assertIn("mudos-capture", req.capture_script)
+
+        # Empty UnifiedAuth section with stale SavedAccountNames must NOT report signedIn.
+        self._make_runtime_ready(with_token=False)
+        self.assertFalse(self.bnet.client_signed_in())
+        self.assertFalse(self.bnet.client_ready())
 
         # Sign in with Xbox NOT linked yet.
         await self.library.rpc_complete_sign_in(
@@ -301,7 +336,8 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os.stat(self.bnet.auth_file).st_mode & 0o777, 0o600)
         state = await self.library.provider_state(self.bnet)
         self.assertTrue(state["needsAccount"])
-        self.assertTrue(state["supportsNativeInstall"])
+        self.assertFalse(state["supportsNativeInstall"])
+        self.assertTrue(state["supportsGuidedInstall"])
         self.assertNotIn("managedLauncher", state)
         self.assertEqual(state["account"], {"name": "CleanShirt#2468"})
         self.assertFalse(state["xboxLink"]["linked"])
@@ -327,11 +363,11 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         refreshed = await self.bnet.xbox_link_status()
         self.assertFalse(refreshed["linked"])
 
-    async def test_native_game_pass_install_and_uninstall_owned_by_mudos(self):
-        # Seed an Xodus Game Pass listing for Diablo IV.
+    async def test_guided_game_pass_install_and_mudos_owned_uninstall(self):
+        # Seed an Xodus Game Pass listing for Crash Bandicoot 4 using its official MS Store ID.
         self.ctx.db.sync_provider("xodus", [{
-            "key": "DIABLO4",
-            "title": "Diablo® IV PC",
+            "key": "9NMW7RJ8FP94",
+            "title": "Crash Bandicoot™ 4: It’s About Time (PC)",
             "platform": "windows",
             "installed": False,
             "extra": {"partnerLauncher": "battlenet", "gamePass": True},
@@ -340,15 +376,16 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         def view(gid: str) -> dict:
             return next(g for g in self.library.rpc_list() if g["id"] == gid)
 
-        # Before Battle.net sign-in: native install flags show what's missing.
-        before = view("xodus:DIABLO4")
-        self.assertTrue(before["partnerNativeInstall"])
+        # Before Battle.net sign-in: account flow flags show what's missing.
+        before = view("xodus:9NMW7RJ8FP94")
+        self.assertTrue(before["partnerAccountFlow"])
+        self.assertTrue(before["partnerGuidedInstall"])
         self.assertFalse(before["partnerAccountSignedIn"])
         self.assertFalse(before["partnerXboxLinked"])
         self.assertFalse(before["partnerClientReady"])
         self.assertTrue(before["partnerNeedsSetup"])
 
-        # Sign in, link Xbox, and mark runtime ready.
+        # Sign in, link Xbox, and mark runtime ready with a live UnifiedAuth token.
         await self.library.rpc_complete_sign_in(
             "battlenet",
             "https://account.battle.net/connections\n"
@@ -357,74 +394,60 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
                 "connections": [{"platform": "XBOX", "connected": True, "gamertag": "LostBass3165"}],
             }),
         )
-        self._make_runtime_ready()
-        ready = view("xodus:DIABLO4")
+        self._make_runtime_ready(with_token=True)
+        ready = view("xodus:9NMW7RJ8FP94")
         self.assertTrue(ready["partnerAccountSignedIn"])
         self.assertTrue(ready["partnerXboxLinked"])
         self.assertTrue(ready["partnerClientReady"])
         self.assertFalse(ready["partnerNeedsSetup"])
 
-        # Install queues a real Mudos download job (NOT opening Battle.net GUI) and
-        # writes product.db so Mudos immediately discovers & deduplicates the game.
-        installed_dir = self.ctx.paths.install_root("battlenet") / "Diablo IV"
+        # Guided install launches Blizzard's own signed Battle.net.exe straight to Crash 4's install dialog.
+        installed_dir = self.ctx.paths.install_root("battlenet") / "Crash Bandicoot 4"
+        await self.library.rpc_install("xodus:9NMW7RJ8FP94")
+        pseudo, spec = self.ctx.launcher.launch.call_args.args
+        self.assertEqual(pseudo["id"], "system:battlenet-install")
+        self.assertTrue(spec.pointer)
+        self.assertIn("--install", spec.argv)
+        self.assertIn("--game=wlby", spec.argv)
+        self.assertIn("--webinstall", spec.argv)
+        self.assertIn(f"--gamepath={agent_mod.to_windows_path(installed_dir, self.bnet.wine_root)}", spec.argv)
 
-        async def fake_agent_install(_self, product, uid, install_dir, job=None):
-            self.assertEqual((product, uid), ("fenris", "fenris"))
-            install_dir.mkdir(parents=True, exist_ok=True)
-            (install_dir / "Diablo IV.exe").touch()
-            # Map Z: inside dosdevices so installed_folder resolves host path.
-            dosdevices = self.bnet.wine_root / "dosdevices"
-            dosdevices.mkdir(parents=True, exist_ok=True)
-            z_link = dosdevices / "z:"
-            if not z_link.exists():
-                z_link.symlink_to("/")
-            db_path = self.bnet.wine_root / "drive_c/ProgramData/Battle.net/Agent/product.db"
-            db_path.parent.mkdir(parents=True, exist_ok=True)
-            win_path = agent_mod.to_windows_path(install_dir, self.bnet.wine_root)
-            db_path.write_bytes(
-                _proto(1, _proto(2, "fenris") + _proto(3, _proto(1, win_path)) + _proto(4, _proto(1, _proto(1, 1))))
-            )
-            if job:
-                job.update(stage="Downloading", progress=1.0, force=True)
+        # Simulate Battle.net finishing installation into installed_dir + product.db.
+        (installed_dir / "Lava.exe").touch()
+        dosdevices = self.bnet.wine_root / "dosdevices"
+        dosdevices.mkdir(parents=True, exist_ok=True)
+        z_link = dosdevices / "z:"
+        if not z_link.exists():
+            z_link.symlink_to("/")
+        db_path = self.bnet.wine_root / "drive_c/ProgramData/Battle.net/Agent/product.db"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        win_path = agent_mod.to_windows_path(installed_dir, self.bnet.wine_root)
+        db_path.write_bytes(
+            _proto(1, _proto(2, "wlby") + _proto(3, _proto(1, win_path)) + _proto(4, _proto(1, _proto(1, 1))))
+        )
+        await spec.after_exit()
 
+        self.assertTrue(installed_dir.is_dir())
+        linked = view("xodus:9NMW7RJ8FP94")
+        self.assertTrue(linked["installed"])
+        self.assertEqual(linked["partnerGameId"], "battlenet:wlby")
+        bnet_game = view("battlenet:wlby")
+        self.assertFalse(bnet_game["managedInstall"])
+
+        # Mudos owns uninstall directly without calling Agent.exe.
         self.ctx.jobs.start()
         self.addCleanup(lambda: self.ctx.jobs._runner and self.ctx.jobs._runner.cancel())
 
         def find_job(jid: int):
             return next((j for j in self.ctx.jobs.jobs if j.id == jid), None)
 
-        with patch.object(bn.BattleNetAgent, "start", new=AsyncMock()), patch.object(
-            bn.BattleNetAgent, "stop", new=AsyncMock()
-        ), patch.object(bn.BattleNetAgent, "install_product", new=fake_agent_install):
-            job_info = self.library.rpc_install("xodus:DIABLO4")
-            self.assertIsInstance(job_info, dict)
-            self.assertEqual(job_info["kind"], "install")
-            for _ in range(100):
-                await asyncio.sleep(0.02)
-                active = find_job(job_info["id"])
-                if active and active.state in ("done", "failed"):
-                    break
-            self.assertEqual(find_job(job_info["id"]).state, "done")
-
-        self.ctx.launcher.launch.assert_not_called()
-        self.assertTrue(installed_dir.is_dir())
-        linked = view("xodus:DIABLO4")
-        self.assertTrue(linked["installed"])
-        self.assertEqual(linked["partnerGameId"], "battlenet:fenris")
-        bnet_game = view("battlenet:fenris")
-        self.assertFalse(bnet_game["managedInstall"])
-
-        # Mudos owns uninstall too.
-        with patch.object(bn.BattleNetAgent, "start", new=AsyncMock()), patch.object(
-            bn.BattleNetAgent, "stop", new=AsyncMock()
-        ), patch.object(bn.BattleNetAgent, "uninstall_product", new=AsyncMock()):
-            u_job = self.library.rpc_uninstall("battlenet:fenris")
-            for _ in range(100):
-                await asyncio.sleep(0.02)
-                active = find_job(u_job["id"])
-                if active and active.state in ("done", "failed"):
-                    break
-            self.assertEqual(find_job(u_job["id"]).state, "done")
+        u_job = self.library.rpc_uninstall("battlenet:wlby")
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            active = find_job(u_job["id"])
+            if active and active.state in ("done", "failed"):
+                break
+        self.assertEqual(find_job(u_job["id"]).state, "done")
         self.assertFalse(installed_dir.exists())
 
 

@@ -306,7 +306,7 @@ Window {
     }
     function installPartner(gameId, skipLinkCheck) {
         const g = Backend.games.get(gameId)
-        if (g.partnerNativeInstall) {
+        if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
             const p = Backend.providers.find(x => x.id === g.partnerLauncher)
             if (!p) { notice(qsTr("%1 cannot be installed").arg(g.title || ""), qsTr("Provider unavailable.")); return }
             const accountSignedIn = !!(p.account || g.partnerAccountSignedIn)
@@ -440,13 +440,15 @@ Window {
     }
     function installGame(gameId, storageId, platform) {
         const pg = Backend.games.get(gameId)
-        if (pg.partnerLauncher && !pg.partnerNativeInstall) { installPartner(gameId); return }
+        if (pg.partnerLauncher && !pg.partnerAccountFlow && !pg.partnerNativeInstall && !pg.partnerGuidedInstall) {
+            installPartner(gameId); return
+        }
         if (storageId !== undefined) {
             const params = { gameId: gameId, storageId: storageId }
             if (platform) params.platform = platform
             Backend.call("library.install", params, function (result, error) {
                 if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-                else toast("Added to downloads", "info", gameImage(gameId))
+                else if (!pg.partnerGuidedInstall) toast("Added to downloads", "info", gameImage(gameId))
             })
             return
         }

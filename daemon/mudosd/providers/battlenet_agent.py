@@ -73,9 +73,32 @@ _AGENT_ERRORS = {
 }
 
 
+# Official Microsoft Store ProductId -> Battle.net product code mapping
+# (verified against Battle.net desktop client's XboxIPCManager catalog).
+MS_STORE_BATTLE_PRODUCTS: dict[str, str] = {
+    "9PK7TLLPD7GV": "w1r",     # Warcraft I: Remastered
+    "9N0H62KZ3BXV": "fenris",  # Diablo IV
+    "9N16SLB6FB96": "d1",      # Diablo
+    "9N9DKMNL85XZ": "d3",      # Diablo III
+    "9N2GWLMCHJTN": "s1",      # StarCraft: Remastered
+    "9PB7921QZ087": "s2",      # StarCraft II
+    "9PBRN7JS4XPC": "hero",    # Heroes of the Storm
+    "9NPSLX5HNN3H": "osi",     # Diablo II: Resurrected
+    "9P36DQX6W9CS": "pro",     # Overwatch 2
+    "9NJRRVNZ8MRJ": "rtro",    # Blizzard Arcade Collection
+    "9NM7J25GMDHP": "w2r",     # Warcraft II: Remastered
+    "9NWB9PL1L2PQ": "w3",      # Warcraft III: Reforged
+    "9NMW7RJ8FP94": "wlby",    # Crash Bandicoot 4: It's About Time
+}
+
+
 def resolve_battle_product(game: dict[str, Any]) -> tuple[str, str, str, str] | None:
     """Resolve a Mudos game dict to (tact_product, launch_code, agent_uid, folder_name)."""
-    key = str(game.get("key") or "").strip().lower()
+    raw_key = str(game.get("key") or "").strip()
+    if ms_code := MS_STORE_BATTLE_PRODUCTS.get(raw_key.upper()):
+        _title, launch_code, uid, folder = BATTLE_PRODUCTS[ms_code]
+        return ms_code, launch_code, uid, folder
+    key = raw_key.lower()
     if key in BATTLE_PRODUCTS:
         _title, launch_code, uid, folder = BATTLE_PRODUCTS[key]
         return key, launch_code, uid, folder

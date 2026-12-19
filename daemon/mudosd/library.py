@@ -125,10 +125,16 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "unsupported": partner.get("unsupported", game["extra"].get("unsupported", "")),
         "managedInstall": (
             bool(game["extra"].get("managedInstall"))
-            or (bool(game["extra"].get("partnerLauncher")) and not partner.get("partnerNativeInstall"))
+            or (
+                bool(game["extra"].get("partnerLauncher"))
+                and not partner.get("partnerNativeInstall")
+                and not partner.get("partnerGuidedInstall")
+            )
         ),
         "partnerLauncher": game["extra"].get("partnerLauncher", ""),
+        "partnerAccountFlow": partner.get("partnerAccountFlow", False),
         "partnerNativeInstall": partner.get("partnerNativeInstall", False),
+        "partnerGuidedInstall": partner.get("partnerGuidedInstall", False),
         "partnerAccountSignedIn": partner.get("partnerAccountSignedIn", False),
         "partnerXboxLinked": partner.get("partnerXboxLinked", False),
         "partnerClientReady": partner.get("partnerClientReady", False),
@@ -219,6 +225,7 @@ class Library:
                  "client": await provider.client() if ok else None,
                  "xboxLink": await provider.xbox_link_status() if ok else None,
                  "supportsNativeInstall": bool(provider.supports_native_install),
+                 "supportsGuidedInstall": bool(provider.supports_guided_install),
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
         if provider.managed_launcher:
             state["managedLauncher"] = {
@@ -435,6 +442,8 @@ class Library:
         signed_in = {}
         client_ready_map = {}
         native_install = {}
+        guided_install = {}
+        account_flow = {}
         account_signed_in = {}
         xbox_linked = {}
         setup_seen = set(self.ctx.db.setting("partner_setup_seen", []) or [])
@@ -442,17 +451,21 @@ class Library:
         for client_id in CLIENTS:
             client = self.providers.get(client_id)
             is_native = bool(client and client.supports_native_install)
+            is_guided = bool(client and client.supports_guided_install)
+            is_account_flow = is_native or is_guided
             native_install[client_id] = is_native
-            is_installed = bool(client and (client.managed_launcher or is_native) and client.client_installed())
-            is_client_signed_in = bool(client and (client.managed_launcher or is_native) and client.client_signed_in())
+            guided_install[client_id] = is_guided
+            account_flow[client_id] = is_account_flow
+            is_installed = bool(client and (client.managed_launcher or is_account_flow) and client.client_installed())
+            is_client_signed_in = bool(client and (client.managed_launcher or is_account_flow) and client.client_signed_in())
             ready[client_id] = is_installed
             signed_in[client_id] = is_client_signed_in
-            if is_native and client and hasattr(client, "client_ready"):
+            if is_account_flow and client and hasattr(client, "client_ready"):
                 client_ready_map[client_id] = bool(client.client_ready())
             else:
                 client_ready_map[client_id] = is_installed and is_client_signed_in
-            account_signed_in[client_id] = bool(client and client.has_credentials()) if is_native else is_client_signed_in
-            if is_native and client and hasattr(client, "_auth"):
+            account_signed_in[client_id] = bool(client and client.has_credentials()) if is_account_flow else is_client_signed_in
+            if is_account_flow and client and hasattr(client, "_auth"):
                 auth_data = client._auth()
                 xbox_linked[client_id] = bool(auth_data.get("xboxLinked"))
             else:
@@ -469,14 +482,18 @@ class Library:
             if client_id not in CLIENTS or game["installed"]:
                 continue
             is_native = native_install[client_id]
+            is_guided = guided_install[client_id]
+            is_account_flow = account_flow[client_id]
             client_ready = client_ready_map[client_id]
             needs_setup = (
                 not (account_signed_in[client_id] and xbox_linked[client_id] and client_ready)
-                if is_native
+                if is_account_flow
                 else not (ready[client_id] and (signed_in[client_id] or client_id in setup_seen))
             )
             state = PARTNER_STATES[game["id"]] = {
+                "partnerAccountFlow": is_account_flow,
                 "partnerNativeInstall": is_native,
+                "partnerGuidedInstall": is_guided,
                 "partnerAccountSignedIn": account_signed_in[client_id],
                 "partnerXboxLinked": xbox_linked[client_id],
                 "partnerClientReady": client_ready,
@@ -992,6 +1009,59 @@ class Library:
         self._remember_partner_setup(client_id)
         return await self.rpc_open_launcher(client_id, target_game=game)
 
+    async def _watch_guided_install(self, partner: Provider, game_id: str, product_code: str) -> None:
+        while (self.ctx.launcher.current or {}).get("gameId") == game_id:
+            await asyncio.sleep(3)
+            try:
+                entries = await partner.catalogue()
+            except Exception as err:  # noqa: BLE001
+                log.debug("%s guided install check skipped: %s", partner.id, err)
+                continue
+            if any(item.get("key") == product_code and item.get("installed") for item in entries):
+                log.info("%s guided install finished for %s; closing client", partner.id, product_code)
+                await asyncio.sleep(2)
+                await partner.client_close()
+                await self.ctx.launcher.quit()
+                break
+
+    async def _install_partner_guided(self, game: dict, partner: Provider, storage_id: str = "") -> dict:
+        launcher = self.ctx.launcher
+        if self._launching or launcher.current:
+            raise RpcError("Close the current game or launcher first.", code=409)
+        self.update_partners()
+        if PARTNER_STATES.get(game["id"], {}).get("partnerGameId"):
+            raise RpcError(f"{game['title']} is already installed.", code=409)
+        storage = getattr(self.ctx, "storage", None)
+        target_sid = storage_id or (storage.default_id() if storage else "internal")
+        install_root = storage.install_root_for(partner.id, target_sid) if storage else None
+        pseudo = {"id": f"system:{partner.id}-install", "title": f"Install {game['title']}"}
+        if hasattr(launcher, "begin_starting"):
+            launcher.begin_starting(pseudo, f"Opening {partner.name} for {game['title']}…", pointer=True)
+
+        async def refresh_partner() -> None:
+            await self.refresh_now(partner.id)
+
+        try:
+            spec, product_code = await partner.install_spec(game, install_root=install_root)
+            spec.pointer = True
+            spec.after_exit = refresh_partner
+            if hasattr(launcher, "set_stage"):
+                launcher.set_stage(
+                    f"Installing {game['title']}…",
+                    f"Click Start Install in {partner.name}. Mudos returns automatically when done.",
+                )
+            state = await launcher.launch(pseudo, spec)
+        except ProviderError as err:
+            if hasattr(launcher, "abort_starting"):
+                launcher.abort_starting(pseudo["id"])
+            raise RpcError(str(err)) from err
+        except BaseException:
+            if hasattr(launcher, "abort_starting"):
+                launcher.abort_starting(pseudo["id"])
+            raise
+        asyncio.create_task(self._watch_guided_install(partner, pseudo["id"], product_code))
+        return state
+
     def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict | Awaitable[dict]:
         game = self.game(game_id)
         if client_id := game["extra"].get("partnerLauncher"):
@@ -1003,6 +1073,8 @@ class Library:
                 if PARTNER_STATES.get(game["id"], {}).get("partnerGameId"):
                     raise RpcError(f"{game['title']} is already installed.", code=409)
                 return self.queue_install(game_id, storage_id, platform)
+            if partner and partner.supports_guided_install:
+                return self._install_partner_guided(game, partner, storage_id)
             # The RPC dispatcher awaits this interactive session launch. Regular
             # store installs continue to return a download job synchronously.
             return self._install_partner(game, client_id)

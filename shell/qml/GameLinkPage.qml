@@ -22,6 +22,7 @@ SubPage {
     property string loadError: ""
     readonly property bool battleNetSession: shell.runningId === "system:battlenet-launcher"
                                              || shell.runningId === "system:battlenet-client"
+                                             || shell.runningId === "system:battlenet-install"
                                              || shell.runningId.startsWith("battlenet:")
     property string callbackState: ""
     property bool completionSeen: false

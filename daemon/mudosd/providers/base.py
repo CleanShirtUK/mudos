@@ -127,6 +127,8 @@ class Provider:
     managed_launcher: bool = False
     #: whether Mudos can install/uninstall this provider's games natively through Downloads
     supports_native_install: bool = False
+    #: whether Mudos launches the publisher's own signed client straight to a game's install confirmation
+    supports_guided_install: bool = False
 
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx

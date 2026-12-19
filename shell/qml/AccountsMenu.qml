@@ -87,7 +87,9 @@ FocusScope {
                         panel: { about: p.client.why,
                                  note: isSteam
                                      ? qsTr("It stays out of sight: the console starts it when the console starts.")
-                                     : qsTr("After this one-time sign-in, Mudos downloads and updates games headlessly.") },
+                                     : p.supportsNativeInstall
+                                     ? qsTr("After this one-time sign-in, Mudos downloads and updates games headlessly.")
+                                     : qsTr("After this one-time sign-in, Mudos opens installs straight to the game and closes it when done.") },
                         action: () => confirm.ask(qsTr("Sign in to the %1?").arg(p.client.name),
                             p.client.why + " " + (isSteam
                                 ? qsTr("Its sign-in window opens next: the stick moves the pointer and A clicks. Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.")

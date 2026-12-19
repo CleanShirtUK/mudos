@@ -171,12 +171,13 @@ FocusScope {
                                                  : "", action: () => shell.launch(g.id) })
         } else if (g.partnerLauncher) {
             const launcher = Format.providerName(g.partnerLauncher)
-            if (g.partnerNativeInstall) {
+            if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
                 items.push({ text: qsTr("Install"),
                              subtitle: !g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
                                        : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
                                        : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
-                                       : qsTr("Downloads in Mudos · %1").arg(launcher),
+                                       : g.partnerNativeInstall ? qsTr("Downloads in Mudos · %1").arg(launcher)
+                                       : qsTr("Installs with %1").arg(launcher),
                              detail: Format.bytes(g.downloadSize),
                              action: () => shell.installPartner(g.id) })
             } else {
@@ -191,7 +192,7 @@ FocusScope {
         }
         if (!running && !job && !g.unsupported && !g.installed && g.partnerLauncher) {
             const launcher = Format.providerName(g.partnerLauncher)
-            if (g.partnerNativeInstall) {
+            if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
                 const partnerProv = Backend.providers.find(p => p.id === g.partnerLauncher)
                 if (g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
                     items.push({ text: qsTr("Link Xbox account"),

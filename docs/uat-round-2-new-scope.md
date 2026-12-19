@@ -51,12 +51,13 @@ first check. Keep account details out of the test notes. Official downloads:
   your BattleTag and checks Xbox Game Pass link status automatically). If Xbox
   shows `Not linked`, select `Link Xbox to Battle.net`, connect Xbox Network,
   and verify Mudos detects the link and returns automatically. Complete the
-  one-time `Finish Battle.net sign-in` runtime prompt. Then pick a Game Pass
-  Battle.net title (such as Diablo IV or Crash Bandicoot 4) in Available and
-  click Install: verify it downloads headlessly in Mudos's own Downloads queue
-  (via Blizzard's local `Agent.exe` API, without opening the Battle.net desktop
-  GUI), appears as one deduplicated entry in Library, launches with Play, and
-  uninstalls cleanly from Mudos.
+  one-time `Finish Battle.net sign-in` runtime prompt (verified via Wine's
+  `UnifiedAuth` registry token). Then pick a Game Pass Battle.net title (such
+  as Crash Bandicoot 4 or Diablo IV) in Available and click Install: verify
+  Mudos opens Battle.net straight to that game's install confirmation with
+  Mudos's target drive pre-filled (`--install --game=<uid> --webinstall`),
+  automatically closes Battle.net once installed, shows one deduplicated entry
+  in Library, launches with Play, and uninstalls cleanly from Mudos.
 - [ ] EA app. Finish setup and find or install an eligible title. Check that
   its library entry launches the same title after the app is closed, and
   that the launcher updates without losing its managed prefix.
