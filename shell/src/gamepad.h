@@ -67,6 +67,9 @@ public:
     Q_INVOKABLE void focusTarget();
     QQuickItem *interceptor() const { return m_interceptor; }
     void setInterceptor(QQuickItem *item);
+    Q_INVOKABLE void registerKeyboard(QQuickItem *item);
+    Q_INVOKABLE void unregisterKeyboard(QQuickItem *item);
+    Q_INVOKABLE void syncKeyboard();
     QString style() const { return m_style; }
     QVariantList controllers() const { return m_controllers; }
     bool ready() const { return m_ready; }
@@ -125,6 +128,7 @@ private:
     void endQuickPointer();
     void updatePointerTimer();
     bool itemPointer() const;
+    QQuickItem *activeKeyboard() const;
     void sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button);
 
     QThread m_thread;
@@ -132,6 +136,7 @@ private:
     bool m_passthrough = false;
     QPointer<QQuickWindow> m_target;
     QPointer<QQuickItem> m_interceptor;
+    QList<QPointer<QQuickItem>> m_keyboards;
     QString m_style = QStringLiteral("xbox");
     QVariantList m_controllers;
     bool m_ready = false;

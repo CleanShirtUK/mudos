@@ -1,8 +1,9 @@
 import QtQuick
 import Mudos
 
-// Controller keyboard. D-pad moves, A types, X deletes, Y space, LT shift,
-// RT symbols, Menu enters, B closes. Emits text; the owner decides where it goes.
+// Controller keyboard. D-pad / left stick moves, A types, X deletes, Y space,
+// LT shift, RT symbols, Menu enters, B closes. Registers itself with Gamepad so
+// no controller input leaks to the underlying browser or page while open.
 FocusScope {
     id: kb
     signal typed(string text)
@@ -12,8 +13,15 @@ FocusScope {
 
     property bool shift: false
     property bool symbols: false
+    property bool canFlipDock: false
+    property bool dockTop: false
     property int row: 1
     property int col: 0
+
+    // Claim modal gamepad priority globally whenever effectively visible.
+    Component.onCompleted: Gamepad.registerKeyboard(kb)
+    Component.onDestruction: Gamepad.unregisterKeyboard(kb)
+    onVisibleChanged: Gamepad.syncKeyboard()
 
     readonly property var letters: [
         ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -33,7 +41,7 @@ FocusScope {
 
     function label(key) {
         if (key.length === 1 && shift && !symbols) return key.toUpperCase()
-        return key === "space" ? "Space" : key
+        return key === "space" ? qsTr("Space") : key === "Done" ? qsTr("Done") : key
     }
     function press(key) {
         if (key === "⇧") shift = !shift
@@ -48,7 +56,7 @@ FocusScope {
     }
     function clampCol() { col = Math.min(col, rows[row].length - 1) }
 
-    // Returns true when the key was used.
+    // Returns true when the key was handled.
     function handle(key) {
         switch (key) {
         case Qt.Key_Up: row = (row + rows.length - 1) % rows.length; clampCol(); break
@@ -60,22 +68,36 @@ FocusScope {
         case Buttons.y: typed(" "); break
         case Buttons.lt: shift = !shift; break
         case Buttons.rt: symbols = !symbols; break
+        case Buttons.lb:
+        case Buttons.rb:
+            if (canFlipDock) dockTop = !dockTop
+            break
         case Buttons.start: enter(); break
         case Buttons.b: closed(); break
         default: return false
         }
         return true
     }
-    Keys.onPressed: (event) => { event.accepted = handle(event.key) }
+    // Modal: consume every key press and release so nothing leaks beneath the keyboard.
+    Keys.onPressed: (event) => { handle(event.key); event.accepted = true }
     Keys.onReleased: (event) => { event.accepted = true }
 
-    width: 1360
-    height: 610   // keys, then the button hints, all inside the panel
+    // Compact height so the active input field and page stay clearly visible.
+    width: 1120
+    height: 396
+    z: 20
+
+    readonly property int keyGap: 8
+    readonly property int keyHeight: 56
+    readonly property int keyUnit: Math.max(56, Math.min(96, Math.floor((width - 48 - 9 * keyGap) / 10)))
 
     PanelSurface { anchors.fill: parent; solid: true }
+    // Swallow pointer/touch clicks on the keyboard surface so they never reach a page underneath.
+    MouseArea { anchors.fill: parent; z: -1 }
+
     Column {
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 30 }
-        spacing: 12
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 18 }
+        spacing: kb.keyGap
         Repeater {
             model: kb.rows
             Row {
@@ -83,7 +105,7 @@ FocusScope {
                 required property var modelData
                 required property int index
                 anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 12
+                spacing: kb.keyGap
                 Repeater {
                     model: keyRow.modelData
                     Rectangle {
@@ -91,9 +113,11 @@ FocusScope {
                         required property int index
                         readonly property bool on: kb.row === keyRow.index && kb.col === index
                         readonly property bool wide: modelData.length > 1 && modelData !== "⇧" && modelData !== "⌫"
-                        width: modelData === "space" ? 380 : wide ? 170 : 112
-                        height: 84
-                        radius: 12
+                        width: modelData === "space" ? Math.round(kb.keyUnit * 3.2)
+                               : wide ? Math.round(kb.keyUnit * 1.5)
+                               : kb.keyUnit
+                        height: kb.keyHeight
+                        radius: 10
                         color: (modelData === "⇧" && kb.shift) ? Theme.surfaceHigh : Theme.fade(Theme.surfaceHigh, 0.75)
                         border.width: 1
                         border.color: Theme.glassRim
@@ -103,7 +127,7 @@ FocusScope {
                             text: kb.label(parent.modelData)
                             color: parent.on ? Theme.selectedText : Theme.text
                             font.family: Theme.font
-                            font.pixelSize: parent.wide ? Theme.textSmall : Theme.textLarge
+                            font.pixelSize: parent.wide ? Theme.textSmall : Theme.textBody
                             font.weight: Font.DemiBold
                         }
                         TapHandler {
@@ -120,9 +144,14 @@ FocusScope {
         }
     }
     HintBar {
-        // Inside the panel: below it, the hints ran off the bottom of the screen.
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 26 }
-        hints: [{ button: "x", text: "Delete" }, { button: "y", text: "Space" }, { button: "lt", text: "Shift" },
-                { button: "rt", text: "Symbols" }, { button: "start", text: "Enter" }, { button: "b", text: "Close" }]
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+        hints: [
+            { button: "x", text: qsTr("Delete") },
+            { button: "y", text: qsTr("Space") },
+            { button: "lt", text: qsTr("Shift") },
+            { button: "rt", text: qsTr("Symbols") },
+            { button: "start", text: qsTr("Enter") },
+            { button: "b", text: qsTr("Close") },
+        ].concat(kb.canFlipDock ? [{ button: "rb", text: kb.dockTop ? qsTr("Move down") : qsTr("Move up") }] : [])
     }
 }

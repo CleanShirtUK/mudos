@@ -26,18 +26,26 @@ FocusScope {
     property bool pointer: false
     property bool done: false
     property double _lastClickMs: 0
+    property string fieldLabel: ""
+    property string fieldValue: ""
+    property bool fieldMasked: false
     function matches(u) { return !!root.capture && new RegExp(root.capture).test(u) }
     function finish(value) {
         if (done) return
         done = true
         root.captured(value)
     }
-    readonly property bool pointerShown: pointer && active
+    readonly property bool pointerShown: pointer && active && !keyboard.visible
 
     readonly property string focusCss:
         "*:focus{outline:4px solid #5aa9ff !important;outline-offset:3px !important;}" +
         "html{scroll-behavior:smooth}"
 
+    function syncGamepad() {
+        Gamepad.interceptor = active ? interceptor : null
+        Gamepad.pointerItem = pointerShown ? root.front : null
+    }
+    Component.onCompleted: syncGamepad()
     onActiveChanged: Gamepad.interceptor = active ? interceptor : null
     onPointerShownChanged: Gamepad.pointerItem = pointerShown ? root.front : null
     onFrontChanged: if (pointerShown) Gamepad.pointerItem = root.front
@@ -46,10 +54,52 @@ FocusScope {
         if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
     }
 
-    function typeText(text) {
-        root.front.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")")
+    function syncField(reposition) {
+        const js = "(function(){"
+            + "var e=document.activeElement;if(!e)return null;"
+            + "var isInput=e.tagName==='INPUT'||e.tagName==='TEXTAREA';"
+            + "var isEd=!!e.isContentEditable;if(!isInput&&!isEd)return null;"
+            + "var val=isInput?String(e.value||''):String(e.innerText||'');"
+            + "var masked=e.tagName==='INPUT'&&String(e.type||'').toLowerCase()==='password';"
+            + "var label=e.getAttribute('aria-label')||e.placeholder||e.name||(masked?'Password':'Text');"
+            + (reposition
+                ? "if(document.body){"
+                  + "if(document.documentElement.dataset.mudosKbPad===undefined)"
+                  + "document.documentElement.dataset.mudosKbPad=document.body.style.paddingBottom||'';"
+                  + "document.body.style.paddingBottom='480px';}"
+                  + "try{e.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});}catch(_){}"
+                  + "try{window.scrollBy(0,-64);}catch(_){}"
+                : "")
+            + "var r=e.getBoundingClientRect();"
+            + "return {value:val,masked:masked,label:String(label).slice(0,32),"
+            + "top:r.top,bottom:r.bottom,vh:window.innerHeight||720};})()"
+        root.front.runJavaScript(js, function (info) {
+            if (!info) return
+            root.fieldValue = info.value || ""
+            root.fieldMasked = !!info.masked
+            root.fieldLabel = info.label || ""
+            if (reposition && info.vh > 0) {
+                const mid = (info.top + info.bottom) / 2
+                keyboard.dockTop = mid > info.vh * 0.52
+            }
+        })
     }
-    function deleteBack() { root.front.runJavaScript("document.execCommand('delete')") }
+    function clearFieldPad() {
+        root.front.runJavaScript("(function(){"
+            + "if(document.body&&document.documentElement.dataset.mudosKbPad!==undefined){"
+            + "document.body.style.paddingBottom=document.documentElement.dataset.mudosKbPad;"
+            + "delete document.documentElement.dataset.mudosKbPad;}})()")
+    }
+
+    function typeText(text) {
+        root.fieldValue = root.fieldValue + text
+        root.front.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")",
+                                 () => root.syncField(false))
+    }
+    function deleteBack() {
+        root.fieldValue = root.fieldValue.slice(0, -1)
+        root.front.runJavaScript("document.execCommand('delete')", () => root.syncField(false))
+    }
 
     // The page the controller works on: a popup the site opened, else the main page.
     readonly property WebEngineView front: popup.visible ? popup : view
@@ -197,10 +247,11 @@ FocusScope {
         target: Gamepad
         // Steam Deck / DualSense trackpad motion automatically reveals and steers the cursor (#28)
         function onTouchpadPointerUsed() {
-            if (root.active && !root.pointer) root.pointer = true
+            if (!root.active || keyboard.visible) return
+            if (!root.pointer) root.pointer = true
         }
         function onTouchpadClicked() {
-            if (!root.active) return
+            if (!root.active || keyboard.visible) return
             if (!root.pointer) root.pointer = true
             const now = Date.now()
             if (now - root._lastClickMs < 200) return
@@ -285,18 +336,71 @@ FocusScope {
         Rectangle { x: 11; y: 11; width: 6; height: 6; radius: 3; color: "white" }
     }
 
+    // Live typed-text preview attached to the keyboard so the active input
+    // stays readable even on compact screens or complex login pages.
+    Rectangle {
+        id: fieldPreview
+        visible: keyboard.visible
+        z: 21
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: keyboard.dockTop
+           ? keyboard.y + keyboard.height * keyboard.scale + 8
+           : Math.max(8, keyboard.y + keyboard.height * (1 - keyboard.scale) - height - 8)
+        width: Math.round(keyboard.width * keyboard.scale)
+        height: 52
+        radius: 12
+        color: "transparent"
+        PanelSurface { anchors.fill: parent; solid: true }
+        Row {
+            anchors { fill: parent; leftMargin: 20; rightMargin: 20 }
+            spacing: 14
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !!root.fieldLabel
+                text: root.fieldLabel + ":"
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - (root.fieldLabel ? x : 0)
+                text: (root.fieldMasked ? "•".repeat(root.fieldValue.length) : root.fieldValue) + "▏"
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                elide: Text.ElideLeft
+            }
+        }
+    }
+
     OnScreenKeyboard {
         id: keyboard
         visible: false
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 }
-        function open() { visible = true }
+        canFlipDock: true
+        anchors.horizontalCenter: parent.horizontalCenter
+        scale: parent.width > 0 ? Math.min(1, (parent.width - 24) / width) : 1
+        transformOrigin: dockTop ? Item.Top : Item.Bottom
+        y: dockTop ? 12 : Math.max(12, parent.height - height - 12)
+        function open() {
+            root.fieldValue = ""
+            root.fieldLabel = ""
+            root.fieldMasked = false
+            dockTop = false
+            visible = true
+            root.syncField(true)
+        }
+        function close() {
+            visible = false
+            root.clearFieldPad()
+        }
         onTyped: (text) => root.typeText(text)
         onBackspace: root.deleteBack()
         onEnter: {
-            visible = false
+            close()
             root.front.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
                 "if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}})()")
         }
-        onClosed: visible = false
+        onClosed: close()
     }
 }

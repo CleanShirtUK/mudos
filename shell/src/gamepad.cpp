@@ -628,8 +628,18 @@ void Gamepad::emitAction(const QString &action, bool pressed) {
     }
 }
 
+QQuickItem *Gamepad::activeKeyboard() const {
+    QQuickWindow *window = m_target;
+    if (!window || !window->isVisible()) return nullptr;
+    for (int i = m_keyboards.size() - 1; i >= 0; --i) {
+        QQuickItem *kb = m_keyboards.at(i);
+        if (kb && kb->isVisible() && kb->window() == window) return kb;
+    }
+    return nullptr;
+}
+
 bool Gamepad::itemPointer() const {
-    return m_pointerItem && !m_passthrough && m_pointerItem->window();
+    return m_pointerItem && !m_passthrough && !activeKeyboard() && m_pointerItem->window();
 }
 
 void Gamepad::setPointerItem(QQuickItem *item) {
@@ -716,6 +726,7 @@ void Gamepad::onPointerTick() {
         }
         return;
     }
+    if (!m_mouseMode || !m_passthrough) return;
 
     const QString leftMode = m_profile.value(QStringLiteral("leftStick"), QStringLiteral("mouse")).toString();
     const QString rightMode = m_profile.value(QStringLiteral("rightStick"), QStringLiteral("scroll")).toString();
@@ -823,6 +834,27 @@ void Gamepad::setInterceptor(QQuickItem *item) {
     emit interceptorChanged();
 }
 
+void Gamepad::registerKeyboard(QQuickItem *item) {
+    if (!item) return;
+    m_keyboards.removeIf([item](const QPointer<QQuickItem> &p) { return p.isNull() || p == item; });
+    m_keyboards.append(item);
+    updatePointerTimer();
+}
+
+void Gamepad::unregisterKeyboard(QQuickItem *item) {
+    m_keyboards.removeIf([item](const QPointer<QQuickItem> &p) { return p.isNull() || p == item; });
+    updatePointerTimer();
+}
+
+void Gamepad::syncKeyboard() {
+    m_keyboards.removeIf([](const QPointer<QQuickItem> &p) { return p.isNull(); });
+    if (m_repeatKey) {
+        m_repeat.stop();
+        m_repeatKey = 0;
+    }
+    updatePointerTimer();
+}
+
 void Gamepad::rumble(int durationMs) { static_cast<SdlWorker *>(m_worker)->rumbleMs = durationMs; }
 
 void Gamepad::onControllers(const QVariantList &list) {
@@ -854,6 +886,7 @@ void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
         }
         return;
     }
+    if (activeKeyboard()) return;
     if (kind == 0) {
         emit touchpadPointerUsed();
         if (itemPointer()) {
@@ -992,6 +1025,12 @@ void Gamepad::sendKey(int key, bool pressed, bool autoRepeat) {
     QQuickWindow *window = m_target;
     if (!window || !window->isVisible()) return;
     const auto type = pressed ? QEvent::KeyPress : QEvent::KeyRelease;
+
+    if (QQuickItem *kb = activeKeyboard()) {
+        QKeyEvent event(type, key, Qt::NoModifier, QString(), autoRepeat);
+        QCoreApplication::sendEvent(kb, &event);
+        return;
+    }
 
     if (m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window) {
         QKeyEvent event(type, key, Qt::NoModifier, QString(), autoRepeat);
