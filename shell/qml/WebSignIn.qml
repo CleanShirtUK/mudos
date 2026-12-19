@@ -257,6 +257,12 @@ FocusScope {
             if (info.status === WebEngineView.LoadSucceededStatus) root.hostLoaded(info.url.toString())
         }
         onUrlChanged: root.urlSeen(url)
+        onCertificateError: (cert) => {
+            if (root.observeBattleNetCallback && root.isBattleNetLoopback(cert.url.toString()))
+                cert.acceptCertificate()
+            else
+                cert.rejectCertificate()
+        }
         onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => {
             root.callbackMessage(view, message)
             if (!root.host || !message.startsWith(root.hostTag) || !root.hostTrusted(view.url)) return
@@ -284,6 +290,12 @@ FocusScope {
         settings.focusOnNavigationEnabled: true
         onLoadingChanged: (info) => root.pageLoaded(popup, info)
         onUrlChanged: root.urlSeen(url)
+        onCertificateError: (cert) => {
+            if (root.observeBattleNetCallback && root.isBattleNetLoopback(cert.url.toString()))
+                cert.acceptCertificate()
+            else
+                cert.rejectCertificate()
+        }
         onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => root.callbackMessage(popup, message)
         onNewWindowRequested: (request) => popup.url = request.requestedUrl
         onWindowCloseRequested: {

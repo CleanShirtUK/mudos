@@ -357,6 +357,10 @@ class ManagedLauncher(Provider):
         env = {
             "WINEPREFIX": str(self.prefix), "PROTONPATH": proton_path(self.ctx.paths.home),
             "GAMEID": "umu-default", "PROTON_LOG": "0",
+            # Prevent GE-Proton's Xalia from reading the controller in the background
+            # while Mudos's web browser / on-screen keyboard is open over the launcher
+            # (B in the keyboard otherwise sends Escape and cancels Battle.net OAuth).
+            "PROTON_USE_XALIA": "0",
         }
         if getattr(self.ctx, "mode", "console") == "console":
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)

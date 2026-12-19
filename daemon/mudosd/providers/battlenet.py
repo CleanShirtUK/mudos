@@ -440,6 +440,7 @@ class BattleNetProvider(ManagedLauncher):
             "PROTONPATH": proton_path(self.ctx.paths.home),
             "GAMEID": "umu-default",
             "PROTON_LOG": "0",
+            "PROTON_USE_XALIA": "0",
         }
         if getattr(self.ctx, "mode", "console") == "console":
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
