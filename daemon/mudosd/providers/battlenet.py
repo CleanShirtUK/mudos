@@ -199,6 +199,12 @@ class BattleNetProvider(ManagedLauncher):
         super().__init__(ctx, BATTLE_NET)
 
     @property
+    def exe(self) -> Path:
+        base = super().exe
+        direct = base.with_name("Battle.net.exe")
+        return direct if direct.is_file() else base
+
+    @property
     def auth_file(self) -> Path:
         d = self.ctx.paths.provider_config(self.id)
         d.mkdir(parents=True, exist_ok=True)
@@ -386,7 +392,9 @@ class BattleNetProvider(ManagedLauncher):
         }
 
     async def client_sign_in(self, on_stage=None) -> LaunchSpec:
-        return await self.open_client(on_stage=on_stage)
+        spec = await self.open_client(on_stage=on_stage)
+        spec.retry_quick_exit = True
+        return spec
 
     # ---- Blizzard-signed guided install & Mudos-owned uninstall ------------
     async def install_spec(self, game: dict, install_root: Path | None = None) -> tuple[LaunchSpec, str]:
@@ -430,6 +438,7 @@ class BattleNetProvider(ManagedLauncher):
             env=env,
             cwd=str(exe.parent),
             pointer=True,
+            retry_quick_exit=True,
         )
         return spec, product
 

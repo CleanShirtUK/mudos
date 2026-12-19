@@ -324,6 +324,11 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bnet.client_signed_in())
         self.assertFalse(self.bnet.client_ready())
 
+        # client_sign_in prefers Battle.net.exe directly over Battle.net Launcher.exe.
+        sign_in_spec = await self.bnet.client_sign_in()
+        self.assertEqual(Path(sign_in_spec.argv[1]).name, "Battle.net.exe")
+        self.assertTrue(sign_in_spec.retry_quick_exit)
+
         # Sign in with Xbox NOT linked yet.
         await self.library.rpc_complete_sign_in(
             "battlenet",
