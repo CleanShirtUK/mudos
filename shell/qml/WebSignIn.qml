@@ -19,6 +19,9 @@ FocusScope {
     signal cancelRequested()
     signal pageLoadFailed(string reason)
     signal pageLoadStarted()
+    property bool observeBattleNetCallback: false
+    signal battleNetCallback(string state)
+    readonly property string battleNetCallbackTag: "\u0001mudos-bnet-callback\u0001"
     property bool pointer: false
     property bool done: false
     property double _lastClickMs: 0
@@ -71,7 +74,24 @@ FocusScope {
         if (root.matches(u) && /[?&]code=/.test(u)) root.finish(u + "\n")
     }
 
-    WebEngineProfile { id: profile; offTheRecord: true }   // tokens live with the provider backend, not here
+    function callbackMessage(v, message) {
+        if (!observeBattleNetCallback || !message.startsWith(battleNetCallbackTag)) return
+        if (!/^https:\/\/(?:[a-z0-9-]+\.)*account\.battle\.net(?::443)?(?:[/?#]|$)/i.test(v.url.toString())) return
+        const state = message.slice(battleNetCallbackTag.length)
+        if (["pending", "received", "failed"].includes(state)) battleNetCallback(state)
+    }
+
+    WebEngineProfile {
+        id: profile
+        offTheRecord: true   // tokens live with the provider backend, not here
+        userScripts.collection: root.observeBattleNetCallback ? [{
+            name: "mudos-battlenet-callback",
+            sourceUrl: "qrc:/qt/qml/Mudos/assets/battlenet-callback.js",
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld,
+            runsOnSubFrames: false
+        }] : []
+    }
 
     // ---- a page hosted for a backend's own sign-in -------------------------
     // Xodus (Xbox) signs in through Microsoft's Windows sign-in page, which
@@ -134,6 +154,7 @@ FocusScope {
         }
         onUrlChanged: root.urlSeen(url)
         onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => {
+            root.callbackMessage(view, message)
             if (!root.host || !message.startsWith(root.hostTag) || !root.hostTrusted(view.url)) return
             root.hostMessage({ type: "ipc", session: root.hostSession, payload: message.slice(root.hostTag.length) })
         }
@@ -154,6 +175,7 @@ FocusScope {
         settings.focusOnNavigationEnabled: true
         onLoadingChanged: (info) => root.pageLoaded(popup, info)
         onUrlChanged: root.urlSeen(url)
+        onJavaScriptConsoleMessage: (level, message, lineNumber, sourceID) => root.callbackMessage(popup, message)
         onNewWindowRequested: (request) => popup.url = request.requestedUrl
         onWindowCloseRequested: {
             popup.visible = false
