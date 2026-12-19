@@ -668,9 +668,11 @@ void Gamepad::pointerClick() {
 }
 
 void Gamepad::updatePointerTimer() {
-    // Over a game in keyboard-and-mouse mode the game must not also read the
-    // pad (B2): the worker grabs it for as long as that lasts.
-    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode && m_passthrough;
+    // Keep the physical pad grabbed for the entire KB/M session — including
+    // while GameLinkPage or OnScreenKeyboard is open over an unfrozen launcher
+    // (B2): releasing the grab while a launcher runs behind the browser lets
+    // Wine's winedevice.exe read B presses and cancel Battle.net's OAuth popup.
+    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode;
     const bool live = (m_mouseMode && m_passthrough) || itemPointer();
     if (live && !m_pointer.isActive()) {
         m_accX = m_accY = m_accScroll = 0;

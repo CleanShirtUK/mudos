@@ -10,16 +10,26 @@ queue — never requiring the Battle.net desktop GUI to browse or download games
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import socket
+import ssl
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .base import LaunchSpec, ProviderError, SignIn
-from .battlenet_agent import resolve_battle_product, to_windows_path
+from .battlenet_agent import (
+    _loopback_listening_ports,
+    resolve_battle_product,
+    to_windows_path,
+)
 from .managed_launchers import BATTLE_NET, XBOX_LINK_URLS, ManagedLauncher
 from .windows import prepare_prefix, proton_path, umu_run
 
@@ -197,6 +207,98 @@ class BattleNetProvider(ManagedLauncher):
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx, BATTLE_NET)
+        self._trusted_cert_sha256: str = ""
+
+    def sync_local_callback_cert(self) -> bool:
+        """Trust Battle.net's loopback ``localbattle.net`` peer cert in NSS (``P,,`` only).
+
+        Battle.net's external OAuth callback posts to ``https://localbattle.net:<port>``
+        using a per-prefix self-signed cert stored in Wine's registry. QtWebEngine reads
+        the user's NSS database (``~/.pki/nssdb``), so without trusting that exact peer
+        certificate, subresource fetch/XHR callbacks fail with ``ERR_CERT_AUTHORITY_INVALID``.
+        """
+        certutil = shutil.which("certutil")
+        openssl = shutil.which("openssl")
+        if not certutil or not openssl:
+            return False
+        ports = _loopback_listening_ports(os.getuid())
+        der_cert = b""
+        for port in ports:
+            if port in (22, 8090):
+                continue
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                with socket.create_connection(("127.0.0.1", port), timeout=0.4) as raw, ctx.wrap_socket(
+                    raw, server_hostname="localbattle.net"
+                ) as tls:
+                    candidate = tls.getpeercert(binary_form=True)
+            except OSError:
+                continue
+            if not candidate:
+                continue
+            try:
+                check = subprocess.run(
+                    [openssl, "x509", "-inform", "DER", "-noout", "-subject", "-ext", "subjectAltName"],
+                    input=candidate,
+                    capture_output=True,
+                    timeout=3,
+                    check=False,
+                )
+            except OSError:
+                continue
+            info = check.stdout.decode("utf-8", errors="replace")
+            sans = {
+                tok.strip()
+                for line in info.splitlines()
+                if "DNS:" in line
+                for tok in line.split(",")
+                if tok.strip()
+            }
+            if (
+                check.returncode == 0
+                and "Blizzard Battle.net Local Cert" in info
+                and sans == {"DNS:localbattle.net"}
+            ):
+                der_cert = candidate
+                break
+        if not der_cert:
+            return False
+        digest = hashlib.sha256(der_cert).hexdigest()
+        if digest == self._trusted_cert_sha256:
+            return True
+        nssdb = self.ctx.paths.home / ".pki/nssdb"
+        nssdb.mkdir(parents=True, exist_ok=True)
+        db_spec = f"sql:{nssdb}"
+        if not (nssdb / "cert9.db").is_file():
+            subprocess.run([certutil, "-N", "--empty-password", "-d", db_spec],
+                           capture_output=True, timeout=5, check=False)
+        nickname = "Mudos Battle.net Local Cert"
+        subprocess.run([certutil, "-D", "-d", db_spec, "-n", nickname],
+                       capture_output=True, timeout=5, check=False)
+        with tempfile.NamedTemporaryFile(suffix=".der", delete=False) as tmp:
+            tmp.write(der_cert)
+            tmp_path = tmp.name
+        try:
+            res = subprocess.run(
+                [certutil, "-A", "-d", db_spec, "-n", nickname, "-t", "P,,", "-i", tmp_path],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            if res.returncode == 0:
+                self._trusted_cert_sha256 = digest
+                log.info("trusted Battle.net localbattle.net loopback peer certificate in NSS")
+                return True
+            log.warning("could not trust Battle.net local cert in NSS: %s",
+                        res.stderr.decode("utf-8", errors="replace").strip())
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return False
 
     @property
     def exe(self) -> Path:

@@ -507,6 +507,13 @@ class Launcher:
                     log.warning("%s: browser session unavailable", provider.id)
             if self.current is current:
                 if current:
+                    if (
+                        game_id in ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
+                        or game_id.startswith("battlenet:")
+                    ):
+                        bnet = self.ctx.library.providers.get("battlenet")
+                        if bnet and hasattr(bnet, "sync_local_callback_cert"):
+                            await asyncio.to_thread(bnet.sync_local_callback_cert)
                     self._start_auth_watch(game_id)
                 self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
                                                      "title": current.get("title", "") if current else ""})

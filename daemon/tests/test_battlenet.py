@@ -459,6 +459,83 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(find_job(u_job["id"]).state, "done")
         self.assertFalse(installed_dir.exists())
 
+    def test_sync_local_callback_cert_strictly_trusts_localbattle_peer_only(self):
+        fake_der = b"DER-CERT-BYTES"
+
+        class FakeTLS:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def getpeercert(self, binary_form=False):
+                return fake_der if binary_form else {}
+
+        class FakeRaw:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        class FakeCtx:
+            def wrap_socket(self, _raw, server_hostname=""):
+                return FakeTLS()
+
+        calls = []
+
+        def fake_run(argv, **_kw):
+            calls.append(argv)
+            if argv[0] == "/usr/bin/openssl":
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        b"subject=CN=Blizzard Battle.net Local Cert\n"
+                        b"X509v3 Subject Alternative Name:\n"
+                        b"    DNS:localbattle.net\n"
+                    ),
+                    stderr=b"",
+                )
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with patch.object(bn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), patch.object(
+            bn, "_loopback_listening_ports", return_value=[22885]
+        ), patch.object(bn.socket, "create_connection", return_value=FakeRaw()), patch.object(
+            bn.ssl, "SSLContext", return_value=FakeCtx()
+        ), patch.object(bn.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(self.bnet.sync_local_callback_cert())
+            # Cached digest avoids re-running certutil on repeat calls.
+            self.assertTrue(self.bnet.sync_local_callback_cert())
+
+        add_calls = [c for c in calls if c[0] == "/usr/bin/certutil" and "-A" in c]
+        self.assertEqual(len(add_calls), 1)
+        self.assertIn("P,,", add_calls[0])
+        self.assertNotIn("C,,", add_calls[0])
+
+        # Multi-domain cert must be rejected.
+        self.bnet._trusted_cert_sha256 = ""
+
+        def evil_run(argv, **_kw):
+            if argv[0] == "/usr/bin/openssl":
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        b"subject=CN=Blizzard Battle.net Local Cert\n"
+                        b"X509v3 Subject Alternative Name:\n"
+                        b"    DNS:localbattle.net, DNS:example.com\n"
+                    ),
+                    stderr=b"",
+                )
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with patch.object(bn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), patch.object(
+            bn, "_loopback_listening_ports", return_value=[22885]
+        ), patch.object(bn.socket, "create_connection", return_value=FakeRaw()), patch.object(
+            bn.ssl, "SSLContext", return_value=FakeCtx()
+        ), patch.object(bn.subprocess, "run", side_effect=evil_run):
+            self.assertFalse(self.bnet.sync_local_callback_cert())
+
 
 if __name__ == "__main__":
     unittest.main()
