@@ -84,11 +84,12 @@ FocusScope {
 
     // Compact height so the active input field and page stay clearly visible.
     width: 1120
-    height: 396
+    height: 332
+    readonly property real visualHeight: height * scale
     z: 20
 
-    readonly property int keyGap: 8
-    readonly property int keyHeight: 56
+    readonly property int keyGap: 6
+    readonly property int keyHeight: 46
     readonly property int keyUnit: Math.max(56, Math.min(96, Math.floor((width - 48 - 9 * keyGap) / 10)))
 
     PanelSurface { anchors.fill: parent; solid: true }
@@ -96,7 +97,7 @@ FocusScope {
     MouseArea { anchors.fill: parent; z: -1 }
 
     Column {
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 18 }
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
         spacing: kb.keyGap
         Repeater {
             model: kb.rows
@@ -144,7 +145,7 @@ FocusScope {
         }
     }
     HintBar {
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 10 }
         hints: [
             { button: "x", text: qsTr("Delete") },
             { button: "y", text: qsTr("Space") },

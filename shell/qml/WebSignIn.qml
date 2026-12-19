@@ -36,6 +36,21 @@ FocusScope {
         root.captured(value)
     }
     readonly property bool pointerShown: pointer && active && !keyboard.visible
+    readonly property real kbDockHeight: keyboard.visible ? Math.round(keyboard.visualHeight + fieldPreview.height + 24) : 0
+
+    // Prevent websites (notably Microsoft's login.live.com Xbox flow) from
+    // reading the controller directly through Chromium's Web Gamepad API while
+    // Mudos drives navigation and the on-screen keyboard.
+    readonly property string noGamepadScript:
+        "(()=>{"
+        + "const e=()=>[];"
+        + "try{Object.defineProperty(Navigator.prototype,'getGamepads',{value:e,configurable:false});}catch(_){}"
+        + "try{Object.defineProperty(navigator,'getGamepads',{value:e,configurable:false});}catch(_){}"
+        + "const a=EventTarget.prototype.addEventListener;"
+        + "EventTarget.prototype.addEventListener=function(t){"
+        + "if(t==='gamepadconnected'||t==='gamepaddisconnected')return;"
+        + "return a.apply(this,arguments);};"
+        + "})();"
 
     readonly property string focusCss:
         "*:focus{outline:4px solid #5aa9ff !important;outline-offset:3px !important;}" +
@@ -54,50 +69,46 @@ FocusScope {
         if (Gamepad.pointerItem === view || Gamepad.pointerItem === popup) Gamepad.pointerItem = null
     }
 
-    function syncField(reposition) {
+    function syncField(focusAndScroll) {
         const js = "(function(){"
-            + "var e=document.activeElement;if(!e)return null;"
-            + "var isInput=e.tagName==='INPUT'||e.tagName==='TEXTAREA';"
-            + "var isEd=!!e.isContentEditable;if(!isInput&&!isEd)return null;"
-            + "var val=isInput?String(e.value||''):String(e.innerText||'');"
-            + "var masked=e.tagName==='INPUT'&&String(e.type||'').toLowerCase()==='password';"
-            + "var label=e.getAttribute('aria-label')||e.placeholder||e.name||(masked?'Password':'Text');"
-            + (reposition
-                ? "if(document.body){"
-                  + "if(document.documentElement.dataset.mudosKbPad===undefined)"
-                  + "document.documentElement.dataset.mudosKbPad=document.body.style.paddingBottom||'';"
-                  + "document.body.style.paddingBottom='480px';}"
-                  + "try{e.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});}catch(_){}"
-                  + "try{window.scrollBy(0,-64);}catch(_){}"
+            + "function isEditable(el){if(!el)return false;"
+            + "if(el.isContentEditable||el.tagName==='TEXTAREA')return true;"
+            + "return el.tagName==='INPUT'&&['text','email','password','search','tel','url','number',''].indexOf((el.type||'').toLowerCase())>=0;}"
+            + "var e=document.activeElement;"
+            + (focusAndScroll
+                ? "if(!isEditable(e)){"
+                  + "var list=document.querySelectorAll('input,textarea,[contenteditable=true]');"
+                  + "for(var i=0;i<list.length;i++){var c=list[i];"
+                  + "if(isEditable(c)&&(c.offsetWidth>0||c.offsetHeight>0)&&!c.disabled&&!c.readOnly){c.focus();e=c;break;}}}"
                 : "")
-            + "var r=e.getBoundingClientRect();"
-            + "return {value:val,masked:masked,label:String(label).slice(0,32),"
-            + "top:r.top,bottom:r.bottom,vh:window.innerHeight||720};})()"
+            + "if(!isEditable(e))return null;"
+            + "var val=(e.tagName==='INPUT'||e.tagName==='TEXTAREA')?String(e.value||''):String(e.innerText||'');"
+            + "var masked=e.tagName==='INPUT'&&String(e.type||'').toLowerCase()==='password';"
+            + "var label=e.placeholder||e.name||e.getAttribute('aria-label')||(masked?'Password':'Text');"
+            + (focusAndScroll
+                ? "try{e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});}catch(_){}"
+                : "")
+            + "return {value:val,masked:masked,label:String(label).trim().slice(0,28)};})()"
         root.front.runJavaScript(js, function (info) {
             if (!info) return
             root.fieldValue = info.value || ""
             root.fieldMasked = !!info.masked
             root.fieldLabel = info.label || ""
-            if (reposition && info.vh > 0) {
-                const mid = (info.top + info.bottom) / 2
-                keyboard.dockTop = mid > info.vh * 0.52
-            }
         })
     }
-    function clearFieldPad() {
-        root.front.runJavaScript("(function(){"
-            + "if(document.body&&document.documentElement.dataset.mudosKbPad!==undefined){"
-            + "document.body.style.paddingBottom=document.documentElement.dataset.mudosKbPad;"
-            + "delete document.documentElement.dataset.mudosKbPad;}})()")
+
+    Timer {
+        id: scrollResyncTimer
+        interval: 140
+        repeat: false
+        onTriggered: if (keyboard.visible) root.syncField(true)
     }
 
     function typeText(text) {
-        root.fieldValue = root.fieldValue + text
         root.front.runJavaScript("document.execCommand('insertText', false, " + JSON.stringify(text) + ")",
                                  () => root.syncField(false))
     }
     function deleteBack() {
-        root.fieldValue = root.fieldValue.slice(0, -1)
         root.front.runJavaScript("document.execCommand('delete')", () => root.syncField(false))
     }
 
@@ -144,13 +155,19 @@ FocusScope {
         // cookies across Xbox and publisher SSO flows; other logins stay ephemeral.
         storageName: root.persistSso ? "mudos-sso" : ""
         offTheRecord: !root.persistSso
-        userScripts.collection: root.observeBattleNetCallback ? [{
+        userScripts.collection: [{
+            name: "mudos-no-gamepad",
+            sourceCode: root.noGamepadScript,
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld,
+            runsOnSubFrames: true
+        }].concat(root.observeBattleNetCallback ? [{
             name: "mudos-battlenet-callback",
             sourceUrl: "qrc:/qt/qml/Mudos/assets/battlenet-callback.js",
             injectionPoint: WebEngineScript.DocumentCreation,
             worldId: WebEngineScript.MainWorld,
             runsOnSubFrames: true
-        }] : []
+        }] : [])
     }
 
     // ---- a page hosted for a backend's own sign-in -------------------------
@@ -204,7 +221,12 @@ FocusScope {
 
     WebEngineView {
         id: view
-        anchors.fill: parent
+        anchors {
+            left: parent.left; right: parent.right
+            top: parent.top; bottom: parent.bottom
+            topMargin: keyboard.visible && keyboard.dockTop ? root.kbDockHeight : 0
+            bottomMargin: keyboard.visible && !keyboard.dockTop ? root.kbDockHeight : 0
+        }
         focus: !popup.visible
         profile: profile
         settings.focusOnNavigationEnabled: true
@@ -228,7 +250,12 @@ FocusScope {
     }
     WebEngineView {
         id: popup
-        anchors.fill: parent
+        anchors {
+            left: parent.left; right: parent.right
+            top: parent.top; bottom: parent.bottom
+            topMargin: keyboard.visible && keyboard.dockTop ? root.kbDockHeight : 0
+            bottomMargin: keyboard.visible && !keyboard.dockTop ? root.kbDockHeight : 0
+        }
         visible: false
         focus: visible
         profile: profile
@@ -344,11 +371,11 @@ FocusScope {
         z: 21
         anchors.horizontalCenter: parent.horizontalCenter
         y: keyboard.dockTop
-           ? keyboard.y + keyboard.height * keyboard.scale + 8
-           : Math.max(8, keyboard.y + keyboard.height * (1 - keyboard.scale) - height - 8)
+           ? keyboard.y + keyboard.visualHeight + 6
+           : Math.max(6, keyboard.y + keyboard.height * (1 - keyboard.scale) - height - 6)
         width: Math.round(keyboard.width * keyboard.scale)
-        height: 52
-        radius: 12
+        height: 48
+        radius: 10
         color: "transparent"
         PanelSurface { anchors.fill: parent; solid: true }
         Row {
@@ -381,7 +408,8 @@ FocusScope {
         anchors.horizontalCenter: parent.horizontalCenter
         scale: parent.width > 0 ? Math.min(1, (parent.width - 24) / width) : 1
         transformOrigin: dockTop ? Item.Top : Item.Bottom
-        y: dockTop ? 12 : Math.max(12, parent.height - height - 12)
+        y: dockTop ? 8 : Math.max(8, parent.height - height - 8)
+        onDockTopChanged: if (visible) scrollResyncTimer.restart()
         function open() {
             root.fieldValue = ""
             root.fieldLabel = ""
@@ -389,17 +417,21 @@ FocusScope {
             dockTop = false
             visible = true
             root.syncField(true)
+            scrollResyncTimer.restart()
         }
         function close() {
+            scrollResyncTimer.stop()
             visible = false
-            root.clearFieldPad()
         }
         onTyped: (text) => root.typeText(text)
         onBackspace: root.deleteBack()
         onEnter: {
             close()
-            root.front.runJavaScript("(function(){var e=document.activeElement;var f=e&&e.form;" +
-                "if(f){if(f.requestSubmit)f.requestSubmit();else f.submit();}})()")
+            root.front.runJavaScript("(function(){var e=document.activeElement;if(!e)return;"
+                + "var ev=new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true});"
+                + "var ok=e.dispatchEvent(ev);"
+                + "e.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));"
+                + "var f=e.form;if(ok&&f){if(f.requestSubmit)f.requestSubmit();else f.submit();}})()")
         }
         onClosed: close()
     }
