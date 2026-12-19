@@ -649,3 +649,27 @@ apply. The existing console needs a tag above dev.9 in its old ordering:
 Install it through System › Updates and check again after restarting.
 
 All 538 daemon tests passed locally, including the release-order regression.
+
+
+## Battle.net returns to the login screen after browser approval (F10, 2026-12-19)
+
+Follow-up to `abd1672`, fixed locally in `b2eed35`. On dev.95 the player used
+Steam SSO, saw the browser's success message, and was returned automatically
+to a still-logged-out Battle.net window. The console had been closing game
+web pages as soon as it found completion wording in their text. Battle.net
+can still be performing a separate browser-to-launcher loopback callback at
+that point ([reported callback failure](https://us.forums.blizzard.com/en/blizzard/t/battlenet-desktop-login-fails-with-safari-on-macos-tahoe-26/58760)).
+
+The publisher web view now observes the response to Battle.net account pages'
+own POST requests to the local login-callback endpoint, including an HTTP
+fallback after a failed HTTPS attempt. Completion wording on its own leaves
+the browser open. Once a successful callback response and completion wording
+are both seen, the console returns to the launcher. The status is shown in
+the page title and logged without the callback URL, body or credentials.
+Other web pages retain their existing completion behaviour.
+
+The regression fixtures exercise an XHR failure and fallback, and a real Qt
+WebEngine loopback request whose response arrives after the completion page.
+All 540 daemon tests, Python checks and the shell build passed locally. Repeat
+Steam SSO and Xbox SSO on console, and check whether the launcher receives
+approval and signs in; see [round 2](uat-round-2-new-scope.md#managed-game-launchers).

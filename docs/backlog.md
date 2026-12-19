@@ -134,6 +134,7 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| F10 (2026-12-19) Battle.net Steam SSO reached the web success page but the browser returned too early to a logged-out launcher. The browser now waits for the publisher callback response before automatically returning. Mock XHR fallback and a delayed Chromium loopback response passed, along with all 540 daemon tests and the shell build. | b2eed35 |
 | System Updates (2026-12-18) The release list returned dev.9 before dev.10, which prevented the console offering the newer commit. The updater now selects by publication time and numeric version components. The one-time dev.95 upgrade tag is visible to the old updater. All 538 daemon tests pass. | df4945d |
 | F10 (2026-12-18) Publisher SSO and native HTTP(S) links use the onboarding web view. The console registers a default browser, prepares managed Wine prefixes and leaves the launcher running during web approval. The native opener, private URL spool, registry repair and 535 daemon tests passed locally. | abd1672 |
 | F10 / Game Pass (2026-12-18) Recognized EA app, Ubisoft Connect and Battle.net partner listings stay in Available, offer Accounts setup or publisher installation, rescan on exit and link unambiguous installed games under their existing publisher IDs. All 528 daemon tests and the shell build pass. | 155de2e |
