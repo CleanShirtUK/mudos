@@ -137,7 +137,8 @@ FocusScope {
         } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
             root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
         } else if (info.status === WebEngineView.LoadFailedStatus && v === root.front) {
-            root.pageLoadFailed(info.errorString)
+            const safeUrl = url.split("?")[0].split("#")[0]
+            root.pageLoadFailed(String(info.errorString || "").replace(/\$1/g, safeUrl))
         }
     }
     // Redirects carrying the code in the URL are enough on their own.

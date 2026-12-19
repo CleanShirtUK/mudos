@@ -391,7 +391,27 @@ class BattleNetProvider(ManagedLauncher):
             "signedIn": self.client_ready(),
         }
 
+    def _clear_stale_saved_accounts(self) -> None:
+        """Clear stale SavedAccountNames when no UnifiedAuth token is active."""
+        users_dir = self.wine_root / "drive_c/users"
+        if not users_dir.is_dir():
+            return
+        for cfg in users_dir.glob("*/AppData/Roaming/Battle.net/Battle.net.config"):
+            try:
+                data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            client_cfg = data.get("Client")
+            if isinstance(client_cfg, dict) and client_cfg.get("SavedAccountNames"):
+                client_cfg["SavedAccountNames"] = ""
+                try:
+                    cfg.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+                except OSError:
+                    continue
+
     async def client_sign_in(self, on_stage=None) -> LaunchSpec:
+        if not self.has_unified_auth_token():
+            await asyncio.to_thread(self._clear_stale_saved_accounts)
         spec = await self.open_client(on_stage=on_stage)
         spec.retry_quick_exit = True
         return spec

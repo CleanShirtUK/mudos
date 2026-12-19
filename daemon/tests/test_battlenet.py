@@ -324,10 +324,13 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.bnet.client_signed_in())
         self.assertFalse(self.bnet.client_ready())
 
-        # client_sign_in prefers Battle.net.exe directly over Battle.net Launcher.exe.
+        # client_sign_in prefers Battle.net.exe directly and clears stale SavedAccountNames
+        # when no UnifiedAuth token is present.
         sign_in_spec = await self.bnet.client_sign_in()
         self.assertEqual(Path(sign_in_spec.argv[1]).name, "Battle.net.exe")
         self.assertTrue(sign_in_spec.retry_quick_exit)
+        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+        self.assertEqual(json.loads(cfg.read_text())["Client"]["SavedAccountNames"], "")
 
         # Sign in with Xbox NOT linked yet.
         await self.library.rpc_complete_sign_in(

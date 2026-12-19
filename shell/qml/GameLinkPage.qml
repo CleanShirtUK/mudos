@@ -156,7 +156,11 @@ SubPage {
         focus: !page.failed
         observeBattleNetCallback: page.battleNetSession
         allowCaptureProbe: !!page.xboxLinkProvider && !!page.xboxLinkProbeScript
-        persistSso: true
+        // Battle.net's desktop OAuth (/login/flow/start -> /login/signin/<provider>)
+        // returns HTTP 404 on /login/signin/ if stale account.battle.net cookies
+        // from Mudos's Accounts web sign-in are already in mudos-sso. Run its
+        // one-time runtime SSO in a clean ephemeral profile.
+        persistSso: !page.battleNetSession
         url: page.url
         onCaptureProbe: (payload) => {
             if (!page.xboxLinkProvider || page._xboxProbeInFlight || page._dismissed) return
