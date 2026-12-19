@@ -63,21 +63,47 @@ FocusScope {
                 })
             }
             if (root.showLaunchers) {
+                const xbox = Backend.providers.find(x => x.id === "xodus")
+                const xboxSignedIn = !!(xbox && xbox.account)
                 for (const p of Backend.providers.filter(x => x.managedLauncher)) {
-                    const installed = p.managedLauncher.installed
-                    const action = installed ? qsTr("Open") : qsTr("Install")
+                    const installed = !!p.managedLauncher.installed
+                    const signedIn = !!p.managedLauncher.signedIn
+                    const linkUrl = p.managedLauncher.xboxLinkUrl || ""
+                    const action = installed ? qsTr("Open") : qsTr("Set up")
                     rows.push({
                         text: p.name,
                         subtitle: !p.available ? p.reason
-                                  : installed ? qsTr("%n installed game(s)", "", p.games || 0) : qsTr("Setup required"),
+                                  : installed && signedIn ? qsTr("Signed in · %n installed game(s)", "", p.games || 0)
+                                  : installed && xboxSignedIn ? qsTr("Installed · Sign in with Xbox for Game Pass")
+                                  : installed ? qsTr("%n installed game(s)", "", p.games || 0)
+                                  : xboxSignedIn ? qsTr("Set up automatically on install · Link Xbox for Game Pass")
+                                  : qsTr("Setup required"),
                         detail: p.available ? action : "",
                         enabled: p.available,
                         panel: { title: qsTr("Game access"),
-                                 about: qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
+                                 about: xboxSignedIn
+                                     ? qsTr("For Game Pass titles, sign in with your Xbox account (or link Xbox in account connections). Installed games appear in your library when you close it.")
+                                     : qsTr("Sign in and manage downloads in its window. Installed games appear in your library when you close it."),
+                                 facts: [
+                                     { label: qsTr("Launcher"), value: installed ? qsTr("Installed") : qsTr("Not installed yet"),
+                                       tone: installed ? "good" : "" },
+                                     { label: qsTr("Account"), value: signedIn ? qsTr("Signed in") : qsTr("Sign in inside launcher"),
+                                       tone: signedIn ? "good" : "" },
+                                     { label: qsTr("Games"), value: Format.number(p.games || 0) },
+                                 ],
                                  note: qsTr("The left stick moves the pointer, A clicks and the right stick scrolls.") },
                         action: () => Backend.call("library.openLauncher", { provider: p.id }, (r, err) => {
                             if (err) root.shell.toast(err, "bad")
                         }),
+                    })
+                    if (xboxSignedIn && linkUrl && !signedIn) rows.push({
+                        text: qsTr("Link Xbox to %1").arg(p.name),
+                        subtitle: qsTr("Connect your Xbox account (%1) for Game Pass access").arg(xbox.account.name),
+                        detail: qsTr("Link"),
+                        panel: { title: qsTr("Xbox Game Pass linking"),
+                                 about: qsTr("Opens %1's account connections page in the console browser so Game Pass titles unlock in %1.").arg(p.name),
+                                 note: qsTr("You can also choose Sign in with Xbox directly inside %1.").arg(p.name) },
+                        action: () => root.shell.openPartnerLinkPage(p.id, p.name, linkUrl, null),
                     })
                 }
             }

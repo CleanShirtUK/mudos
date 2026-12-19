@@ -155,6 +155,7 @@ SubPage {
             active: web.visible
             focus: true
             host: page.request.host || null
+            persistSso: page.provider.id === "xodus"
             capture: page.request.capture
             Component.onCompleted: page.openWeb(this)
             onCaptured: (value) => page.complete(value)

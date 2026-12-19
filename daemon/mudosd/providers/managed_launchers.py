@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import shutil
@@ -10,9 +11,11 @@ import tempfile
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
+from .. import procutil
 from .base import LaunchSpec, Provider, ProviderError
 from .windows import prefix_path, prepare_prefix, proton_path, umu_env, umu_run
 
@@ -43,6 +46,19 @@ CLIENTS = {
     ),
 }
 
+# Direct publisher account-connection pages for linking an Xbox / Game Pass account.
+XBOX_LINK_URLS = {
+    BATTLE_NET: "https://account.battle.net/connections",
+    EA: "https://myaccount.ea.com/cp-ui/connectaccounts/index",
+    UBISOFT: "https://account.ubisoft.com/en-US/account-information",
+}
+
+# Battle.net logs this UAuth milestone when the desktop client receives the OAuth token.
+BATTLE_AUTH_CONFIRMED = re.compile(
+    r"UAuth:\s*(?:status changed:\s*ReceivedToken|web login complete)",
+    re.IGNORECASE,
+)
+
 # Some Battle.net product codes differ from the desktop client's launch codes.
 BATTLE_TITLES = {
     "s1": ("StarCraft", "S1"),
@@ -53,14 +69,56 @@ BATTLE_TITLES = {
     "wow": ("World of Warcraft", "WoW"),
     "wow_classic": ("World of Warcraft Classic", "WoW_wow_classic"),
     "wow_classic_era": ("World of Warcraft Classic Era", "WoW_wow_classic_era"),
+    "d1": ("Diablo", "D1"),
     "d3": ("Diablo III", "D3"),
     "osi": ("Diablo II: Resurrected", "OSI"),
     "fenris": ("Diablo IV", "Fen"),
+    "w1r": ("Warcraft I: Remastered", "W1R"),
+    "w2r": ("Warcraft II: Remastered", "W2R"),
     "w3": ("Warcraft III", "W3"),
     "rtro": ("Blizzard Arcade Collection", "RTRO"),
     "wlby": ("Crash Bandicoot 4: It's About Time", "WLBY"),
     "codhq": ("Call of Duty HQ", "CODHQ"),
 }
+
+# Extra Game Pass title aliases -> Battle.net URI/launch code.
+BATTLE_INSTALL_ALIASES = {
+    "diabloiiireaperofsoulsultimateeviledition": "D3",
+    "diabloiiireaperofsouls": "D3",
+    "starcraftremastered": "S1",
+    "warcraftiiireforged": "W3",
+    "callofduty": "CODHQ",
+    "callofdutyblackops6": "CODHQ",
+    "callofdutymodernwarfareiii": "CODHQ",
+    "callofdutymodernwarfareii": "CODHQ",
+    "callofdutywarzone": "CODHQ",
+}
+
+# Verified Ubisoft Connect (non-Steam) game IDs for deep-linking uplay://install/<id>.
+UBISOFT_GAME_IDS = {
+    "assassinscreed2": "4",
+    "assassinscreedii": "4",
+    "assassinscreedbrotherhood": "26",
+    "assassinscreedrevelations": "40",
+    "assassinscreedunity": "720",
+    "assassinscreedrogue": "895",
+    "assassinscreedsyndicate": "1875",
+    "assassinscreedorigins": "3539",
+    "assassinscreedodyssey": "5059",
+    "assassinscreedvalhalla": "13504",
+    "assassinscreedmirage": "6100",
+    "farcry3": "46",
+    "farcry4": "420",
+    "farcry5": "1803",
+    "farcry6": "5266",
+    "anno1800": "4554",
+    "watchdogs2": "2688",
+    "immortalsfenyxrising": "5405",
+    "rainbowsixsiege": "635",
+    "tomclancysrainbowsixsiege": "635",
+}
+
+_TRAILING_PC_SUFFIX = re.compile(r"(?:\s*\(\s*pc\s*\)|\s*[-–—:]\s*pc|\s+pc)\s*$", re.IGNORECASE)
 EA_CONTENT_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}")
 BATTLE_CODE = re.compile(r"[a-zA-Z0-9_]{1,40}")
 UBISOFT_ID = re.compile(r"[0-9]{1,12}")
@@ -76,9 +134,29 @@ UBISOFT_UNINSTALL = re.compile(
 
 
 def partner_title(title: str) -> str:
-    """Match publisher-installed titles to catalogue titles, ignoring typography."""
+    """Match publisher-installed titles to catalogue titles, ignoring typography and trailing PC tags."""
     title = title.translate(str.maketrans("", "", "™®©"))
+    title = _TRAILING_PC_SUFFIX.sub("", title.strip())
     return "".join(c for c in unicodedata.normalize("NFKD", title.casefold()) if c.isalnum())
+
+
+def _battle_code_for_title(title: str) -> str:
+    norm = partner_title(title)
+    if not norm:
+        return ""
+    if code := BATTLE_INSTALL_ALIASES.get(norm):
+        return code
+    for known_title, launch_code in BATTLE_TITLES.values():
+        if partner_title(known_title) == norm:
+            return launch_code
+    # Match edition suffixes like "Diablo III: Reaper of Souls..." when unambiguous.
+    for known_title, launch_code in sorted(
+        BATTLE_TITLES.values(), key=lambda item: len(partner_title(item[0])), reverse=True
+    ):
+        known_norm = partner_title(known_title)
+        if len(known_norm) >= 6 and norm.startswith(known_norm):
+            return launch_code
+    return ""
 
 
 class ManagedLauncher(Provider):
@@ -118,8 +196,151 @@ class ManagedLauncher(Provider):
                 return fallback
         return exe
 
+    @property
+    def xbox_link_url(self) -> str:
+        return XBOX_LINK_URLS.get(self.id, "")
+
     def client_installed(self) -> bool:
         return self.exe.is_file()
+
+    def client_signed_in(self) -> bool:
+        """Best-effort local check for an existing saved account in this launcher's prefix."""
+        if not self.client_installed():
+            return False
+        users_dir = self.wine_root / "drive_c/users"
+        if not users_dir.is_dir():
+            return False
+        try:
+            if self.id == BATTLE_NET:
+                for cfg in users_dir.glob("*/AppData/Roaming/Battle.net/Battle.net.config"):
+                    try:
+                        data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
+                    except (OSError, ValueError):
+                        continue
+                    saved = str(((data.get("Client") or {}).get("SavedAccountNames")) or "").strip()
+                    if saved:
+                        return True
+                return False
+            if self.id == UBISOFT:
+                for users_dat in users_dir.glob("*/AppData/Local/Ubisoft Game Launcher/users.dat"):
+                    try:
+                        if users_dat.is_file() and users_dat.stat().st_size > 16:
+                            return True
+                    except OSError:
+                        continue
+                return False
+            if self.id == EA:
+                for ea_dir in users_dir.glob("*/AppData/Local/Electronic Arts/EA Desktop"):
+                    if not ea_dir.is_dir():
+                        continue
+                    if any(p.is_file() and p.stat().st_size > 0 for p in ea_dir.glob("user_*.ini")):
+                        return True
+                    offline = ea_dir / "OfflineCache"
+                    if offline.is_dir() and any(p.is_file() and p.stat().st_size > 0 for p in offline.iterdir()):
+                        return True
+                return False
+        except OSError:
+            return False
+        return False
+
+    def auth_log_files(self) -> list[Path]:
+        """Launcher diagnostic logs watched for OAuth token-receipt confirmation."""
+        if self.id != BATTLE_NET:
+            return []
+        users_dir = self.wine_root / "drive_c/users"
+        if not users_dir.is_dir():
+            return []
+        found: list[Path] = []
+        try:
+            for path in users_dir.glob("*/AppData/Local/Battle.net/Logs/battle.net-*.log"):
+                if path.is_file():
+                    found.append(path)
+        except OSError:
+            return []
+        return sorted(found)
+
+    def snapshot_auth_logs(self) -> dict[Path, int]:
+        offsets: dict[Path, int] = {}
+        for path in self.auth_log_files():
+            try:
+                offsets[path] = path.stat().st_size
+            except OSError:
+                continue
+        return offsets
+
+    def check_auth_confirmed(self, offsets: dict[Path, int]) -> bool:
+        """Scan only newly appended Battle.net log bytes for UAuth token confirmation."""
+        limit = 512 << 10
+        for path in self.auth_log_files():
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            start = offsets.get(path, 0)
+            if size < start:
+                start = 0
+            if size == start:
+                continue
+            try:
+                with path.open("rb") as fh:
+                    fh.seek(max(start, size - limit))
+                    chunk = fh.read(limit).decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            offsets[path] = size
+            if BATTLE_AUTH_CONFIRMED.search(chunk):
+                return True
+        return False
+
+    def install_arg_for(self, game: dict | None) -> str:
+        """Return a launcher deep-link URI to jump directly to a game's install page, if known."""
+        if not game:
+            return ""
+        extra = game.get("extra") or {}
+        title = str(game.get("title") or "")
+        if self.id == BATTLE_NET:
+            code = str(extra.get("battleCode") or "").strip() or _battle_code_for_title(title)
+            return f"battlenet://{code}/" if code and BATTLE_CODE.fullmatch(code) else ""
+        if self.id == UBISOFT:
+            uid = str(extra.get("ubisoftId") or "").strip() or UBISOFT_GAME_IDS.get(partner_title(title), "")
+            return f"uplay://install/{uid}" if uid and UBISOFT_ID.fullmatch(uid) else ""
+        if self.id == EA:
+            offer = str(extra.get("eaOfferId") or "").strip()
+            return f"origin2://game/download?offerIds={quote(offer)}" if offer and EA_CONTENT_ID.fullmatch(offer) else ""
+        return ""
+
+    def _uri_exe(self) -> Path:
+        """Executable that accepts URI deep-links directly (Battle.net.exe over Launcher.exe)."""
+        exe = self.exe
+        if self.id == BATTLE_NET:
+            direct = exe.with_name("Battle.net.exe")
+            if direct.is_file():
+                return direct
+        return exe
+
+    async def _run_unattended_installer(self, installer: Path, env: dict[str, str],
+                                        on_stage: Callable[[str, str], None] | None = None) -> bool:
+        """Install Ubisoft Connect or EA app without requiring wizard clicks, when supported."""
+        if self.id == UBISOFT:
+            install_args = ["/S"]
+        elif self.id == EA:
+            install_args = ["/passive", "/norestart", "EAX_LAUNCH_CLIENT=0"]
+        else:
+            return False
+        if on_stage:
+            on_stage(f"Installing {self.name}…", "Setting up automatically — no clicks needed")
+        try:
+            await procutil.run(
+                [umu_run(), str(installer), *install_args],
+                env={**env, "PROTON_VERB": "run"},
+                cwd=str(installer.parent),
+                timeout=300,
+            )
+        except (OSError, procutil.CommandError) as err:
+            log.info("%s unattended install did not finish cleanly (%s); falling back to interactive setup",
+                     self.id, err)
+            return False
+        return self.client_installed()
 
     async def available(self) -> tuple[bool, str]:
         if not umu_run():
@@ -128,22 +349,32 @@ class ManagedLauncher(Provider):
             return False, "curl is required to download the installer."
         return True, ""
 
-    async def open_client(self) -> LaunchSpec:
+    async def open_client(self, target_game: dict | None = None, *,
+                          on_stage: Callable[[str, str], None] | None = None) -> LaunchSpec:
         available, reason = await self.available()
         if not available:
             raise ProviderError(reason)
-        exe = self.exe
-        args = []
-        if not exe.is_file():
-            exe = await self.download_installer()
-            if self.id == EA:
-                args = ["EAX_LAUNCH_CLIENT=0"]
         env = {
             "WINEPREFIX": str(self.prefix), "PROTONPATH": proton_path(self.ctx.paths.home),
             "GAMEID": "umu-default", "PROTON_LOG": "0",
         }
         if getattr(self.ctx, "mode", "console") == "console":
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
+        exe = self.exe
+        args: list[str] = []
+        if not exe.is_file():
+            installer = await self.download_installer()
+            if await self._run_unattended_installer(installer, env, on_stage=on_stage):
+                exe = self.exe
+            else:
+                exe = installer
+                if self.id == EA:
+                    args = ["EAX_LAUNCH_CLIENT=0"]
+                elif self.id == BATTLE_NET:
+                    args = ["--lang=enUS", r"--installpath=C:\Program Files (x86)\Battle.net"]
+        if self.client_installed() and exe == self.exe and (deep_link := self.install_arg_for(target_game)):
+            exe = self._uri_exe()
+            args = [deep_link]
         return LaunchSpec([umu_run(), str(exe), *args], env=env, cwd=str(exe.parent), pointer=True)
 
     async def download_installer(self) -> Path:

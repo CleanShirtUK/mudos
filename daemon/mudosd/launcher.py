@@ -114,6 +114,8 @@ class Launcher:
         self._relaunch: tuple | None = None   # (game, spec) to start again after a quick exit
         self._freeze_lock = asyncio.Lock()
         self._link_task: asyncio.Task | None = None
+        self._auth_watch_task: asyncio.Task | None = None
+        self._auth_watch_game_id: str = ""
         self._browser_handler: Path | None = None
 
     def set_session_env(self, env: dict[str, str]) -> None:
@@ -173,6 +175,7 @@ class Launcher:
 
     def abort_starting(self, game_id: str) -> None:
         if self.current and self.current.get("gameId") == game_id and self.current.get("state") == "starting":
+            self._stop_auth_watch()
             self.current = None
             self._push()
 
@@ -197,6 +200,7 @@ class Launcher:
             now = time.time()
             self.ctx.db.record_play(game["id"], now, now)
             self.ctx.library.touch(game["id"])
+            self._stop_auth_watch()
             self.current = None
             self._push()
             # Watch detached desktop Steam game exit in background so non-Steam-Cloud
@@ -407,10 +411,50 @@ class Launcher:
         self._link_task = asyncio.create_task(self._watch_links())
 
     async def stop_web_links(self) -> None:
+        self._stop_auth_watch()
         if self._link_task:
             self._link_task.cancel()
             await asyncio.gather(self._link_task, return_exceptions=True)
             self._link_task = None
+
+    def _stop_auth_watch(self) -> None:
+        task, self._auth_watch_task = self._auth_watch_task, None
+        self._auth_watch_game_id = ""
+        if task and not task.done():
+            task.cancel()
+
+    def _start_auth_watch(self, game_id: str) -> None:
+        if game_id != "system:battlenet-launcher" and not game_id.startswith("battlenet:"):
+            return
+        if (self._auth_watch_task and not self._auth_watch_task.done()
+                and self._auth_watch_game_id == game_id):
+            return
+        self._stop_auth_watch()
+        library = getattr(self.ctx, "library", None)
+        client = library.providers.get("battlenet") if library else None
+        if not client or not hasattr(client, "snapshot_auth_logs"):
+            return
+        offsets = client.snapshot_auth_logs()
+        self._auth_watch_game_id = game_id
+        self._auth_watch_task = asyncio.create_task(self._watch_auth_confirmed(game_id, client, offsets))
+
+    async def _watch_auth_confirmed(self, game_id: str, client, offsets: dict) -> None:
+        deadline = time.monotonic() + 600
+        try:
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.35)
+                if not self.current or self.current.get("gameId") != game_id:
+                    return
+                if await asyncio.to_thread(client.check_auth_confirmed, offsets):
+                    if self.current and self.current.get("gameId") == game_id:
+                        log.info("%s: launcher confirmed sign-in token received", client.id)
+                        self.ctx.rpc.notify("game.authConfirmed", {"gameId": game_id, "provider": client.id})
+                    return
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._auth_watch_game_id == game_id:
+                self._auth_watch_game_id = ""
 
     async def _watch_links(self) -> None:
         while True:
@@ -459,6 +503,8 @@ class Launcher:
                 except Exception:  # noqa: BLE001 - show the plain page without logging credentials
                     log.warning("%s: browser session unavailable", provider.id)
             if self.current is current:
+                if current:
+                    self._start_auth_watch(game_id)
                 self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
                                                      "title": current.get("title", "") if current else ""})
 
@@ -547,6 +593,7 @@ class Launcher:
                 if not game_id.startswith("system:"):
                     self.ctx.db.record_play(game_id, current["started"], ended)
                     exit_tasks.append(asyncio.create_task(self._sync_saves_after(game_id)))
+            self._stop_auth_watch()
             self.current = None
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):

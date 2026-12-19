@@ -230,14 +230,76 @@ Window {
     }
     // Installing a game that a PC port or recompilation also plays asks which:
     // the game itself (its emulator, or the PC game) or one of the ports.
+    function xboxGamertag() {
+        const x = Backend.providers.find(p => p.id === "xodus")
+        return x && x.account && x.account.name ? x.account.name : ""
+    }
+    function openPartnerLinkPage(launcherId, launcherName, url, onDone) {
+        if (!url) { if (onDone) onDone(); return }
+        const tag = xboxGamertag()
+        const heading = tag ? qsTr("Link Xbox (%1) to %2").arg(tag).arg(launcherName)
+                            : qsTr("Link Xbox account to %1").arg(launcherName)
+        const page = push(Qt.resolvedUrl("GameLinkPage.qml"), {
+            shell: home,
+            url: url,
+            pageTitle: heading,
+            customBackHint: onDone ? qsTr("Continue to %1").arg(launcherName) : qsTr("Back"),
+        })
+        if (page) {
+            page.onBackOverride = () => {
+                pop(page)
+                if (launcherId) Backend.call("library.markPartnerSetup", { provider: launcherId })
+                if (onDone) onDone()
+            }
+        }
+    }
+    function startPartnerInstall(gameId) {
+        const g = Backend.games.get(gameId)
+        Backend.call("library.install", { gameId: gameId }, (result, error) => {
+            if (error) notice(qsTr("%1 cannot be installed").arg(g.title || ""), error)
+        })
+    }
     function installPartner(gameId) {
         const g = Backend.games.get(gameId)
-        if (!g.partnerReady) {
-            push(Qt.resolvedUrl("AccountsPage.qml"), { shell: home })
+        if (!g.partnerNeedsSetup) {
+            startPartnerInstall(gameId)
             return
         }
-        Backend.call("library.install", { gameId: gameId }, (result, error) => {
-            if (error) notice(qsTr("%1 cannot be installed").arg(g.title), error)
+        const launcher = Format.providerName(g.partnerLauncher)
+        const tag = xboxGamertag()
+        const note = tag
+            ? qsTr("Game Pass titles on %1 need your Xbox account (%2) linked. Choose Sign in with Xbox in %1, or link accounts first.").arg(launcher).arg(tag)
+            : qsTr("Game Pass titles on %1 need a linked Xbox account. Choose Sign in with Xbox in %1, or link accounts first.").arg(launcher)
+        const choices = [{
+            value: "install",
+            noCheck: true,
+            text: g.partnerReady ? qsTr("Open %1 & install").arg(launcher)
+                                 : qsTr("Set up %1 & install").arg(launcher),
+            subtitle: g.partnerReady
+                ? qsTr("Opens %1 directly — sign in with Xbox, then install %2").arg(launcher).arg(g.title)
+                : qsTr("Sets up %1 right here, then opens %2").arg(launcher).arg(g.title),
+        }]
+        if (g.partnerLinkUrl) {
+            choices.push({
+                value: "link",
+                noCheck: true,
+                text: qsTr("Link Xbox account first"),
+                subtitle: qsTr("Connect Xbox to %1 in the console browser, then continue").arg(launcher),
+            })
+        }
+        installChoice.title = g.title || ""
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose({
+            label: qsTr("Install with %1").arg(launcher),
+            note: note,
+            current: "install",
+            choices: choices,
+            pick: (choice) => {
+                if (choice === "link")
+                    openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, () => startPartnerInstall(gameId))
+                else
+                    startPartnerInstall(gameId)
+            }
         })
     }
     function install(gameId) {

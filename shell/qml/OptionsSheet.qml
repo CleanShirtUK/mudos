@@ -46,8 +46,10 @@ FocusScope {
             }))
         const row = rows[open]
         return row.choices.map(c => ({
-            text: c.text, detail: c.value === row.current ? "✓" : (c.detail || ""),
-            action: () => { row.pick(c.value); sheet.hide() }
+            text: c.text,
+            subtitle: c.subtitle || "",
+            detail: c.value === row.current && !c.noCheck ? "✓" : (c.detail || ""),
+            action: () => { const pick = row.pick; const val = c.value; sheet.hide(); pick(val) }
         }))
     }
 
@@ -77,7 +79,10 @@ FocusScope {
         anchors { top: parent.top; right: parent.right; margins: 24 }
         width: 720
         // As tall as its rows and hints, up to the full screen (then the list scrolls).
-        height: Math.min(parent.height - 48, heading.y + heading.height + 36 + list.contentHeight + 24 + hints.height + 56)
+        height: Math.min(parent.height - 48,
+            heading.y + heading.height
+            + (noteText.visible ? noteText.implicitHeight + 16 : 0)
+            + 36 + list.contentHeight + 24 + hints.height + 56)
         Text {
             id: heading
             x: 56; y: 96
@@ -93,9 +98,23 @@ FocusScope {
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
             elide: Text.ElideRight
         }
+        Text {
+            id: noteText
+            readonly property string value: sheet.open >= 0 && sheet.rows[sheet.open] ? (sheet.rows[sheet.open].note || "") : ""
+            visible: !!value
+            x: 56
+            anchors.top: heading.bottom
+            anchors.topMargin: 16
+            width: parent.width - 2 * x
+            text: value
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+        }
         MenuList {
             id: list
-            anchors { left: parent.left; right: parent.right; top: heading.bottom; bottom: hints.top
+            anchors { left: parent.left; right: parent.right; top: noteText.visible ? noteText.bottom : heading.bottom; bottom: hints.top
                       leftMargin: 40; rightMargin: 40; topMargin: 36; bottomMargin: 24 }
             interactive: true
             focus: true

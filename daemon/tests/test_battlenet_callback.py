@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 SCRIPT = Path(__file__).resolve().parents[2] / "shell/assets/battlenet-callback.js"
 
@@ -30,6 +34,46 @@ class BattleNetCallbackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+class BattleNetLogConfirmationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_launcher_log_watcher_confirms_only_new_received_token(self):
+        from mudosd.launcher import Launcher
+        from mudosd.paths import Paths
+        from mudosd.providers.managed_launchers import ManagedLauncher
+        from mudosd.web_links import url_spool
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            paths = Paths(home, home / "run")
+            paths.ensure()
+            ctx = SimpleNamespace(paths=paths, rpc=Mock())
+            bnet = ManagedLauncher(ctx, "battlenet")
+            logs_dir = bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
+            logs_dir.mkdir(parents=True)
+            log_file = logs_dir / "battle.net-20261219T120000.000000.log"
+            # Pre-existing token line from an earlier session must be ignored.
+            log_file.write_text("I 12:00:00 [UnifiedAuth] {Main} UAuth: status changed: ReceivedToken\n")
+            ctx.library = SimpleNamespace(providers={"battlenet": bnet})
+            launcher = Launcher(ctx)
+            launcher.session_env = {"DISPLAY": ":0"}
+            launcher.current = {"gameId": "system:battlenet-launcher", "title": "Battle.net", "state": "running"}
+
+            spool = url_spool(home)
+            spool.mkdir(parents=True)
+            (spool / "1.url").write_text("game=system:battlenet-launcher\nhttps://oauth.battle.net/authorize\n")
+            await launcher._dispatch_links()
+            self.assertIsNotNone(launcher._auth_watch_task)
+            await asyncio.sleep(0.45)
+            confirmed_before = [c for c in ctx.rpc.notify.call_args_list if c.args[0] == "game.authConfirmed"]
+            self.assertEqual(confirmed_before, [])
+
+            # Append the new UAuth token confirmation as Battle.net completes sign-in.
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write("I 12:01:05 [UnifiedAuth] {Main} UAuth: status changed: ReceivedToken\n")
+            await asyncio.wait_for(launcher._auth_watch_task, timeout=3)
+            confirmed = [c.args[1] for c in ctx.rpc.notify.call_args_list if c.args[0] == "game.authConfirmed"]
+            self.assertEqual(confirmed, [{"gameId": "system:battlenet-launcher", "provider": "battlenet"}])
+
+
 def observer_fixture():
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtQml import QJSEngine
@@ -38,9 +82,15 @@ def observer_fixture():
     js = QJSEngine()
     setup = r'''
         var events = [];
-        var console = {log: message => events.push(message.split("\u0001").pop())};
-        var location = {protocol: "https:", hostname: "us.account.battle.net", href: "https://us.account.battle.net/login/flow/end"};
-        var window = {fetch: () => Promise.resolve({ok: true})};
+        var console = {
+            log: message => events.push(message.split("\u0001").pop()),
+            info: () => {}
+        };
+        var location = {protocol: "https:", hostname: "oauth.battle.net", pathname: "/login/flow/end",
+                        href: "https://oauth.battle.net/login/flow/end"};
+        var fetchResponse = {ok: false, status: 0, type: "opaque"};
+        var window = {fetch: () => ({then: fn => { fn(fetchResponse); return {}; }})};
+        var navigator = {sendBeacon: () => true};
         var Request = function() {};
         var URL = function(raw) {
             const match = /^(https?:)\/\/([^:/]+):(\d+)(\/[^?#]*)/.exec(raw);
@@ -66,14 +116,16 @@ def observer_fixture():
         xhr.send();
         if (events.join() !== "pending") throw Error("premature callback completion");
         xhr.complete(0);
-        xhr.open("POST", "http://127.0.0.1:12345/login-callback/fixture");
+        xhr.open("GET", "http://127.0.0.1:12345/login-callback?code=fixture");
         xhr.send();
-        if (events.join() !== "pending,failed,pending") throw Error("fallback was not observed");
+        if (events.join() !== "pending,failed,pending") throw Error("GET fallback was not observed");
         xhr.complete(200);
-        xhr.open("POST", "http://127.0.0.1:12345/unrelated");
-        xhr.send();
-        xhr.complete(200);
-        if (events.join() !== "pending,failed,pending,received") throw Error("incorrect callback state");
+        // Opaque no-cors fetch response must count as received, not failed.
+        window.fetch("http://127.0.0.1:12345/login-callback/opaque", {method: "POST", mode: "no-cors"});
+        // sendBeacon to loopback callback must also count as received.
+        navigator.sendBeacon("http://127.0.0.1:12345/callback", "ok");
+        if (events.join() !== "pending,failed,pending,received,pending,received,pending,received")
+            throw Error("incorrect callback state: " + events.join());
         "verified";
     ''')
     assert not result.isError(), result.toString()

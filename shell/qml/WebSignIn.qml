@@ -20,6 +20,7 @@ FocusScope {
     signal pageLoadFailed(string reason)
     signal pageLoadStarted()
     property bool observeBattleNetCallback: false
+    property bool persistSso: false
     signal battleNetCallback(string state)
     readonly property string battleNetCallbackTag: "\u0001mudos-bnet-callback\u0001"
     property bool pointer: false
@@ -59,6 +60,8 @@ FocusScope {
         if (info.status === WebEngineView.LoadSucceededStatus) {
             v.runJavaScript("(function(){var s=document.createElement('style');s.textContent="
                             + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
+            if (root.observeBattleNetCallback && root.isBattleNetLoopback(url))
+                root.battleNetCallback("received")
             if (root.matches(url))
                 v.runJavaScript("document.body ? document.body.innerText : ''",
                                 (body) => root.finish(url + "\n" + (body || "")))
@@ -74,22 +77,29 @@ FocusScope {
         if (root.matches(u) && /[?&]code=/.test(u)) root.finish(u + "\n")
     }
 
+    function isBattleNetLoopback(u) {
+        return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|(?:[a-z0-9-]+\.)*localbattle\.net):\d+(?:\/|$|\?)/i.test(u)
+    }
+
     function callbackMessage(v, message) {
         if (!observeBattleNetCallback || !message.startsWith(battleNetCallbackTag)) return
-        if (!/^https:\/\/(?:[a-z0-9-]+\.)*account\.battle\.net(?::443)?(?:[/?#]|$)/i.test(v.url.toString())) return
+        if (!/^https:\/\/(?:[a-z0-9-]+\.)*(?:battle\.net|blizzard\.com)(?::443)?(?:[/?#]|$)/i.test(v.url.toString())) return
         const state = message.slice(battleNetCallbackTag.length)
         if (["pending", "received", "failed"].includes(state)) battleNetCallback(state)
     }
 
     WebEngineProfile {
         id: profile
-        offTheRecord: true   // tokens live with the provider backend, not here
+        // Shared SSO profile (cleared on Xbox sign-out) keeps Microsoft sign-in
+        // cookies across Xbox and publisher SSO flows; other logins stay ephemeral.
+        storageName: root.persistSso ? "mudos-sso" : ""
+        offTheRecord: !root.persistSso
         userScripts.collection: root.observeBattleNetCallback ? [{
             name: "mudos-battlenet-callback",
             sourceUrl: "qrc:/qt/qml/Mudos/assets/battlenet-callback.js",
             injectionPoint: WebEngineScript.DocumentCreation,
             worldId: WebEngineScript.MainWorld,
-            runsOnSubFrames: false
+            runsOnSubFrames: true
         }] : []
     }
 

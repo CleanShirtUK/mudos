@@ -375,6 +375,11 @@ class XodusProvider(Provider):
             except procutil.CommandError:
                 pass
         self.auth_file.unlink(missing_ok=True)
+        # Clear the shared console SSO web profile so switching Xbox accounts starts clean.
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or self.ctx.paths.home / ".local/share")
+        cache_home = Path(os.environ.get("XDG_CACHE_HOME") or self.ctx.paths.home / ".cache")
+        for root in (data_home, cache_home):
+            shutil.rmtree(root / "mudos-shell/QtWebEngine/mudos-sso", ignore_errors=True)
 
     # ---- catalogue ---------------------------------------------------------
     def _roots(self) -> list[Path]:

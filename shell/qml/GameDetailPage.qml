@@ -171,12 +171,19 @@ FocusScope {
                                                  : "", action: () => shell.launch(g.id) })
         } else if (g.partnerLauncher) {
             const launcher = Format.providerName(g.partnerLauncher)
-            items.push({ text: g.partnerReady ? qsTr("Install") : qsTr("Set up %1").arg(launcher),
-                         subtitle: g.partnerReady ? qsTr("Open %1 to install with your linked account").arg(launcher)
-                                                  : qsTr("System › Accounts"),
+            items.push({ text: qsTr("Install"),
+                         subtitle: !g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
+                                   : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
+                                   : qsTr("Opens %1 to install").arg(launcher),
                          action: () => shell.installPartner(g.id) })
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
+        }
+        if (!running && !job && !g.unsupported && !g.installed && g.partnerLauncher && g.partnerLinkUrl) {
+            const launcher = Format.providerName(g.partnerLauncher)
+            items.push({ text: qsTr("Link Xbox account"),
+                         subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
+                         action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
         }
         // A native version of it (a fan-made port or recompilation): one
         // press, one download. Built on the game's own files: a PC game not

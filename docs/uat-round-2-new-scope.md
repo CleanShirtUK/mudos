@@ -64,22 +64,26 @@ first check. Keep account details out of the test notes. Official downloads:
   per-game Controls profile.
 - [ ] In Battle.net, choose Xbox sign-in and Steam sign-in using SSO. For
   each, check the controller-driven web page opens over the launcher and the
-  on-screen keyboard works. On the completion page, let the browser wait
-  for Battle.net to receive the callback and return to the signed-in launcher.
-  If it stays open, record whether the title says it is finishing or waiting
-  for confirmation and whether the launcher is signed in when returning with B.
+  on-screen keyboard works. On the completion page (or as soon as Battle.net
+  logs `UAuth: status changed: ReceivedToken`), check the browser automatically
+  returns to the signed-in launcher. Check that signing in with Xbox reuses the
+  shared SSO web session across publisher flows (and clears on Xbox sign-out).
   Check B can cancel an unfinished sign-in and restores the KB/M
   pointer. Repeat with an internal or external web link from EA app and
   Ubisoft Connect. Check a native application opening an HTTP(S) URL reaches
   the same browser. Keep account URLs and tokens out of UAT notes.
 - [ ] With Xbox / Game Pass signed in, find one title for each of EA app,
-  Ubisoft Connect and Battle.net in Available. Check the launcher name and
-  the Accounts setup action before installing the client. After setup, use
-  Install from the title page, sign in with the linked publisher account,
-  install the game, and close the launcher. Check that the installed library
-  shows one entry with Game Pass and publisher attribution, then Play it.
-  Uninstall in the publisher window and check the Game Pass title returns to
-  Available on the next close.
+  Ubisoft Connect and Battle.net in Available. Click Install directly from the
+  title page (without going to System › Accounts first). Verify the one-time
+  setup sheet explains Xbox account linking and offers both direct install and
+  "Link Xbox account first" (returning straight into setup/install on B). Check
+  Ubisoft Connect (`/S`) and EA app (`/passive`) install unattended, and that
+  Battle.net (`battlenet://<code/>`) and Ubisoft Connect (`uplay://install/<id>`)
+  deep-link straight to the selected title. After installing a game and closing
+  the launcher, verify the installed library shows one deduplicated entry (even
+  when the Game Pass title ends in `PC` / `(PC)`) with Game Pass and publisher
+  attribution, then Play it. Uninstall in the publisher window and check the
+  Game Pass title returns to Available on the next close.
 
 ## Game dumps to prepare
 

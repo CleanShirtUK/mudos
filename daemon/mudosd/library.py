@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from . import anticheat, emulator_settings
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
-from .providers.managed_launchers import CLIENTS, partner_title
+from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -126,6 +126,9 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "managedInstall": bool(game["extra"].get("managedInstall") or game["extra"].get("partnerLauncher")),
         "partnerLauncher": game["extra"].get("partnerLauncher", ""),
         "partnerReady": partner.get("partnerReady", False),
+        "partnerSignedIn": partner.get("partnerSignedIn", False),
+        "partnerNeedsSetup": partner.get("partnerNeedsSetup", False),
+        "partnerLinkUrl": partner.get("partnerLinkUrl", ""),
         "partnerGameId": linked,
         "gamePass": partner.get("gamePass", False),
         "supportsMods": mods_supported(game),
@@ -209,7 +212,11 @@ class Library:
                  "client": await provider.client() if ok else None,
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
         if provider.managed_launcher:
-            state["managedLauncher"] = {"installed": provider.client_installed()}
+            state["managedLauncher"] = {
+                "installed": provider.client_installed(),
+                "signedIn": provider.client_signed_in(),
+                "xboxLinkUrl": getattr(provider, "xbox_link_url", ""),
+            }
         return state
 
     async def push_provider(self, provider: Provider) -> None:
@@ -416,10 +423,13 @@ class Library:
         before = dict(PARTNER_STATES)
         PARTNER_STATES.clear()
         ready = {}
+        signed_in = {}
+        setup_seen = set(self.ctx.db.setting("partner_setup_seen", []) or [])
         installed: dict[tuple[str, str], list[dict]] = {}
         for client_id in CLIENTS:
             client = self.providers.get(client_id)
             ready[client_id] = bool(client and client.managed_launcher and client.client_installed())
+            signed_in[client_id] = bool(client and client.managed_launcher and client.client_signed_in())
             if ready[client_id]:
                 for game in self.ctx.db.games(client_id):
                     if game["installed"]:
@@ -431,7 +441,13 @@ class Library:
             client_id = game["extra"].get("partnerLauncher")
             if client_id not in CLIENTS or game["installed"]:
                 continue
-            state = PARTNER_STATES[game["id"]] = {"partnerReady": ready[client_id]}
+            needs_setup = not (ready[client_id] and (signed_in[client_id] or client_id in setup_seen))
+            state = PARTNER_STATES[game["id"]] = {
+                "partnerReady": ready[client_id],
+                "partnerSignedIn": signed_in[client_id],
+                "partnerNeedsSetup": needs_setup,
+                "partnerLinkUrl": XBOX_LINK_URLS.get(client_id, ""),
+            }
             matches = installed.get((client_id, partner_title(game["title"])), [])
             if len(matches) == 1:
                 target = matches[0]
@@ -440,6 +456,29 @@ class Library:
                 PARTNER_STATES[target["id"]] = {"gamePass": True}
         return {gid for gid in before.keys() | PARTNER_STATES.keys()
                 if before.get(gid) != PARTNER_STATES.get(gid) and self.ctx.db.game(gid)}
+
+    def _remember_partner_setup(self, client_id: str) -> None:
+        if client_id not in CLIENTS:
+            return
+        seen = list(self.ctx.db.setting("partner_setup_seen", []) or [])
+        if client_id not in seen:
+            seen.append(client_id)
+            self.ctx.db.set_setting("partner_setup_seen", seen)
+            changed = sorted(self.update_partners())
+            if changed and not self.quiet:
+                storage = getattr(self.ctx, "storage", None)
+                compat = getattr(self.ctx, "compat", None)
+                self.ctx.rpc.notify("library.changed", {
+                    "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
+                    "removed": [],
+                })
+
+    def rpc_mark_partner_setup(self, provider: str) -> dict:
+        client = self.provider(provider)
+        if not client.managed_launcher:
+            raise RpcError("This source has no managed launcher.", code=404)
+        self._remember_partner_setup(provider)
+        return {"ok": True}
 
     # ---- ports that play a library game ----------------------------------------
     def update_via(self) -> set[str]:
@@ -597,6 +636,8 @@ class Library:
         known = dict(self.ctx.db.setting("accounts", {}) or {})
         if known.pop(provider, None) is not None:
             self.ctx.db.set_setting("accounts", known)
+        if provider == "xodus":
+            self.ctx.db.set_setting("partner_setup_seen", [])
         self.refresh(provider)
 
     async def rpc_client_sign_in(self, provider: str) -> dict:
@@ -625,7 +666,7 @@ class Library:
                 break
         await self.push_provider(provider)
 
-    async def rpc_open_launcher(self, provider: str) -> dict:
+    async def rpc_open_launcher(self, provider: str, target_game: dict | None = None) -> dict:
         client = self.provider(provider)
         if not client.managed_launcher:
             raise RpcError("This source has no managed launcher.", code=404)
@@ -633,14 +674,25 @@ class Library:
         if self._launching or launcher.current:
             raise RpcError("Close the current game or launcher first.", code=409)
         game = {"id": f"system:{client.id}-launcher", "title": client.name}
-        stage = f"Opening {client.name}…" if client.client_installed() else f"Downloading {client.name}…"
+        target_title = str(target_game.get("title") or "").strip() if target_game else ""
+        if client.client_installed():
+            stage = f"Opening {client.name} for {target_title}…" if target_title else f"Opening {client.name}…"
+        else:
+            stage = f"Downloading {client.name}…"
         launcher.begin_starting(game, stage, pointer=True)
 
         async def refresh_client() -> None:
             await self.refresh_now(client.id)
 
+        def on_stage(step_stage: str, step_detail: str = "") -> None:
+            if hasattr(launcher, "set_stage"):
+                launcher.set_stage(step_stage, step_detail)
+
         try:
-            setup = self._launcher_setup = asyncio.create_task(client.open_client())
+            open_kwargs = {"target_game": target_game, "on_stage": on_stage}
+            sig = inspect.signature(client.open_client).parameters
+            filtered = {k: v for k, v in open_kwargs.items() if k in sig}
+            setup = self._launcher_setup = asyncio.create_task(client.open_client(**filtered))
             try:
                 spec = await setup
             except asyncio.CancelledError:
@@ -649,7 +701,15 @@ class Library:
             finally:
                 self._launcher_setup = None
             spec.after_exit = refresh_client
-            launcher.set_stage(f"Opening {client.name}…", "Follow the instructions in the launcher window.")
+            if target_title:
+                open_stage = f"Opening {client.name} for {target_title}…"
+                open_detail = (f"Sign in with your Xbox account if prompted, then install {target_title}."
+                               if client.client_installed()
+                               else f"Finish installing {client.name}, sign in with Xbox, then install {target_title}.")
+            else:
+                open_stage = f"Opening {client.name}…"
+                open_detail = "Follow the instructions in the launcher window."
+            launcher.set_stage(open_stage, open_detail)
             return await launcher.launch(game, spec)
         except ProviderError as err:
             launcher.abort_starting(game["id"])
@@ -839,12 +899,13 @@ class Library:
 
     async def _install_partner(self, game: dict, client_id: str) -> dict:
         client = self.providers.get(client_id)
-        if not client or not client.managed_launcher or not client.client_installed():
-            raise RpcError(f"Set up {CLIENTS[client_id][0]} in System › Accounts first.", code=412)
+        if not client or not client.managed_launcher:
+            raise RpcError(f"{CLIENTS[client_id][0]} is not available on this console.", code=412)
         self.update_partners()
         if PARTNER_STATES.get(game["id"], {}).get("partnerGameId"):
             raise RpcError(f"{game['title']} is already installed.", code=409)
-        return await self.rpc_open_launcher(client_id)
+        self._remember_partner_setup(client_id)
+        return await self.rpc_open_launcher(client_id, target_game=game)
 
     def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict | Awaitable[dict]:
         game = self.game(game_id)
