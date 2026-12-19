@@ -424,7 +424,7 @@ class Launcher:
             task.cancel()
 
     def _start_auth_watch(self, game_id: str) -> None:
-        if game_id != "system:battlenet-launcher" and not game_id.startswith("battlenet:"):
+        if game_id not in ("system:battlenet-launcher", "system:battlenet-client") and not game_id.startswith("battlenet:"):
             return
         if (self._auth_watch_task and not self._auth_watch_task.done()
                 and self._auth_watch_game_id == game_id):

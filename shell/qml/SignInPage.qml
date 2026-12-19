@@ -11,6 +11,7 @@ SubPage {
     id: page
     property var provider: ({})
     property var request: null      // {method, url, capture, message, session}
+    property var onSignedIn: null
     property string error: ""
     property bool finishing: false
     // A backend-hosted sign-in (Xbox) between pages: its answer is being checked.
@@ -47,7 +48,9 @@ SubPage {
                          if (err) { page.error = err; page.finishing = false; return }
                          page.finished = true
                          page.shell.toast("Signed in to " + page.provider.name, "good")
+                         const next = page.onSignedIn
                          page.shell.pop(page)
+                         if (next) next()
                      })
     }
 
@@ -82,7 +85,9 @@ SubPage {
             if (p && p.account) {
                 page.finished = true
                 page.shell.toast("Signed in to " + p.name, "good")
+                const next = page.onSignedIn
                 page.shell.pop(page)
+                if (next) next()
             }
         }
     }
@@ -155,8 +160,9 @@ SubPage {
             active: web.visible
             focus: true
             host: page.request.host || null
-            persistSso: page.provider.id === "xodus"
+            persistSso: page.provider.id === "xodus" || page.provider.id === "battlenet"
             capture: page.request.capture
+            captureScript: page.request.captureScript || ""
             Component.onCompleted: page.openWeb(this)
             onCaptured: (value) => page.complete(value)
             onHostMessage: (frame) => Backend.call("library.signInMessage",

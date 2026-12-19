@@ -123,8 +123,15 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "needs": game["extra"].get("missing", []),
         # Why it can never run here (anti-cheat), or "".
         "unsupported": partner.get("unsupported", game["extra"].get("unsupported", "")),
-        "managedInstall": bool(game["extra"].get("managedInstall") or game["extra"].get("partnerLauncher")),
+        "managedInstall": (
+            bool(game["extra"].get("managedInstall"))
+            or (bool(game["extra"].get("partnerLauncher")) and not partner.get("partnerNativeInstall"))
+        ),
         "partnerLauncher": game["extra"].get("partnerLauncher", ""),
+        "partnerNativeInstall": partner.get("partnerNativeInstall", False),
+        "partnerAccountSignedIn": partner.get("partnerAccountSignedIn", False),
+        "partnerXboxLinked": partner.get("partnerXboxLinked", False),
+        "partnerClientReady": partner.get("partnerClientReady", False),
         "partnerReady": partner.get("partnerReady", False),
         "partnerSignedIn": partner.get("partnerSignedIn", False),
         "partnerNeedsSetup": partner.get("partnerNeedsSetup", False),
@@ -210,6 +217,8 @@ class Library:
                  "games": len(games),
                  "platforms": _platforms(games),
                  "client": await provider.client() if ok else None,
+                 "xboxLink": await provider.xbox_link_status() if ok else None,
+                 "supportsNativeInstall": bool(provider.supports_native_install),
                  "error": self._provider_state.get(provider.id, {}).get("error", "")}
         if provider.managed_launcher:
             state["managedLauncher"] = {
@@ -424,13 +433,31 @@ class Library:
         PARTNER_STATES.clear()
         ready = {}
         signed_in = {}
+        client_ready_map = {}
+        native_install = {}
+        account_signed_in = {}
+        xbox_linked = {}
         setup_seen = set(self.ctx.db.setting("partner_setup_seen", []) or [])
         installed: dict[tuple[str, str], list[dict]] = {}
         for client_id in CLIENTS:
             client = self.providers.get(client_id)
-            ready[client_id] = bool(client and client.managed_launcher and client.client_installed())
-            signed_in[client_id] = bool(client and client.managed_launcher and client.client_signed_in())
-            if ready[client_id]:
+            is_native = bool(client and client.supports_native_install)
+            native_install[client_id] = is_native
+            is_installed = bool(client and (client.managed_launcher or is_native) and client.client_installed())
+            is_client_signed_in = bool(client and (client.managed_launcher or is_native) and client.client_signed_in())
+            ready[client_id] = is_installed
+            signed_in[client_id] = is_client_signed_in
+            if is_native and client and hasattr(client, "client_ready"):
+                client_ready_map[client_id] = bool(client.client_ready())
+            else:
+                client_ready_map[client_id] = is_installed and is_client_signed_in
+            account_signed_in[client_id] = bool(client and client.has_credentials()) if is_native else is_client_signed_in
+            if is_native and client and hasattr(client, "_auth"):
+                auth_data = client._auth()
+                xbox_linked[client_id] = bool(auth_data.get("xboxLinked"))
+            else:
+                xbox_linked[client_id] = False
+            if is_installed:
                 for game in self.ctx.db.games(client_id):
                     if game["installed"]:
                         titles = {partner_title(title) for title in
@@ -441,8 +468,18 @@ class Library:
             client_id = game["extra"].get("partnerLauncher")
             if client_id not in CLIENTS or game["installed"]:
                 continue
-            needs_setup = not (ready[client_id] and (signed_in[client_id] or client_id in setup_seen))
+            is_native = native_install[client_id]
+            client_ready = client_ready_map[client_id]
+            needs_setup = (
+                not (account_signed_in[client_id] and xbox_linked[client_id] and client_ready)
+                if is_native
+                else not (ready[client_id] and (signed_in[client_id] or client_id in setup_seen))
+            )
             state = PARTNER_STATES[game["id"]] = {
+                "partnerNativeInstall": is_native,
+                "partnerAccountSignedIn": account_signed_in[client_id],
+                "partnerXboxLinked": xbox_linked[client_id],
+                "partnerClientReady": client_ready,
                 "partnerReady": ready[client_id],
                 "partnerSignedIn": signed_in[client_id],
                 "partnerNeedsSetup": needs_setup,
@@ -457,6 +494,16 @@ class Library:
         return {gid for gid in before.keys() | PARTNER_STATES.keys()
                 if before.get(gid) != PARTNER_STATES.get(gid) and self.ctx.db.game(gid)}
 
+    def _notify_partner_changes(self) -> None:
+        changed = sorted(self.update_partners())
+        if changed and not self.quiet:
+            storage = getattr(self.ctx, "storage", None)
+            compat = getattr(self.ctx, "compat", None)
+            self.ctx.rpc.notify("library.changed", {
+                "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
+                "removed": [],
+            })
+
     def _remember_partner_setup(self, client_id: str) -> None:
         if client_id not in CLIENTS:
             return
@@ -464,21 +511,24 @@ class Library:
         if client_id not in seen:
             seen.append(client_id)
             self.ctx.db.set_setting("partner_setup_seen", seen)
-            changed = sorted(self.update_partners())
-            if changed and not self.quiet:
-                storage = getattr(self.ctx, "storage", None)
-                compat = getattr(self.ctx, "compat", None)
-                self.ctx.rpc.notify("library.changed", {
-                    "games": [public_game(g, storage, compat) for g in map(self.ctx.db.game, changed) if g],
-                    "removed": [],
-                })
+            self._notify_partner_changes()
 
     def rpc_mark_partner_setup(self, provider: str) -> dict:
         client = self.provider(provider)
-        if not client.managed_launcher:
+        if not client.managed_launcher and not client.supports_native_install:
             raise RpcError("This source has no managed launcher.", code=404)
         self._remember_partner_setup(provider)
         return {"ok": True}
+
+    async def rpc_complete_xbox_link(self, provider: str, captured: str = "") -> dict:
+        p = self.provider(provider)
+        try:
+            status = await p.complete_xbox_link(captured)
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+        await self.push_provider(p)
+        self._notify_partner_changes()
+        return status
 
     # ---- ports that play a library game ----------------------------------------
     def update_via(self) -> set[str]:
@@ -619,6 +669,7 @@ class Library:
         except ProviderError as err:
             raise RpcError(str(err)) from err
         await self.push_provider(p)
+        self._notify_partner_changes()
         self.refresh(provider)
 
     async def rpc_sign_in_message(self, provider: str, message: dict) -> None:
@@ -638,19 +689,43 @@ class Library:
             self.ctx.db.set_setting("accounts", known)
         if provider == "xodus":
             self.ctx.db.set_setting("partner_setup_seen", [])
+        await self.push_provider(p)
+        self._notify_partner_changes()
         self.refresh(provider)
 
     async def rpc_client_sign_in(self, provider: str) -> dict:
-        """Open a provider's own client (Steam's) for its sign-in, like a game:
-        in front, controller as mouse. Closed by itself once signed in."""
+        """Open a provider's own client (Steam, Battle.net runtime) for its one-time
+        sign-in, like a game: in front, controller as mouse. Closed by itself once signed in."""
         p = self.provider(provider)
-        try:
-            spec = await p.client_sign_in()
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
-        spec.pointer = True
+        launcher = self.ctx.launcher
+        if self._launching or launcher.current:
+            raise RpcError("Close the current game or launcher first.", code=409)
         pseudo = {"id": f"system:{p.id}-client", "title": f"{p.name} sign-in"}
-        state = await self.ctx.launcher.launch(pseudo, spec)
+        if hasattr(launcher, "begin_starting"):
+            launcher.begin_starting(pseudo, f"Preparing {p.name}…", pointer=True)
+
+        def on_stage(step_stage: str, step_detail: str = "") -> None:
+            if hasattr(launcher, "set_stage"):
+                launcher.set_stage(step_stage, step_detail)
+
+        try:
+            sig = inspect.signature(p.client_sign_in).parameters
+            if "on_stage" in sig:
+                spec = await p.client_sign_in(on_stage=on_stage)
+            else:
+                spec = await p.client_sign_in()
+            spec.pointer = True
+            if hasattr(launcher, "set_stage"):
+                launcher.set_stage(f"Opening {p.name}…", "Sign in once; Mudos will close it automatically.")
+            state = await launcher.launch(pseudo, spec)
+        except ProviderError as err:
+            if hasattr(launcher, "abort_starting"):
+                launcher.abort_starting(pseudo["id"])
+            raise RpcError(str(err)) from err
+        except BaseException:
+            if hasattr(launcher, "abort_starting"):
+                launcher.abort_starting(pseudo["id"])
+            raise
         asyncio.create_task(self._watch_client(p, pseudo["id"]))
         return state
 
@@ -665,6 +740,7 @@ class Library:
                 await self.ctx.launcher.quit()
                 break
         await self.push_provider(provider)
+        self._notify_partner_changes()
 
     async def rpc_open_launcher(self, provider: str, target_game: dict | None = None) -> dict:
         client = self.provider(provider)
@@ -846,7 +922,16 @@ class Library:
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
         if client_id := game["extra"].get("partnerLauncher"):
-            raise RpcError(f"Install this game through {CLIENTS[client_id][0]} first.", code=412)
+            partner = self.providers.get(client_id)
+            if not partner or not partner.supports_native_install:
+                raise RpcError(f"Install this game through {CLIENTS[client_id][0]} first.", code=412)
+            storage = getattr(self.ctx, "storage", None)
+            target_sid = storage_id or (storage.default_id() if storage else "internal")
+            install_root = storage.install_root_for(partner.id, target_sid) if storage else None
+            await partner.install(game, job, install_root=install_root)
+            self._gen[partner.id] = self._gen.get(partner.id, 0) + 1
+            await self.refresh_now(partner.id)
+            return
         provider = self.provider(game["provider"])
         storage = getattr(self.ctx, "storage", None)
         target_sid = storage_id or (storage.default_id() if storage else "internal")
@@ -912,6 +997,12 @@ class Library:
         if client_id := game["extra"].get("partnerLauncher"):
             if game["extra"].get("unsupported"):
                 raise RpcError(game["extra"]["unsupported"], code=412)
+            partner = self.providers.get(client_id)
+            if partner and partner.supports_native_install:
+                self.update_partners()
+                if PARTNER_STATES.get(game["id"], {}).get("partnerGameId"):
+                    raise RpcError(f"{game['title']} is already installed.", code=409)
+                return self.queue_install(game_id, storage_id, platform)
             # The RPC dispatcher awaits this interactive session launch. Regular
             # store installs continue to return a download job synchronously.
             return self._install_partner(game, client_id)
@@ -919,8 +1010,10 @@ class Library:
 
     def queue_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict:
         game = self.game(game_id)
-        if game["extra"].get("partnerLauncher"):
-            raise RpcError("Open the game's publisher launcher to install it.", code=412)
+        if client_id := game["extra"].get("partnerLauncher"):
+            partner = self.providers.get(client_id)
+            if not partner or not partner.supports_native_install:
+                raise RpcError("Open the game's publisher launcher to install it.", code=412)
         if game["extra"].get("unsupported"):
             raise RpcError(game["extra"]["unsupported"], code=412)
         if platform:

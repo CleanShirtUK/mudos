@@ -14,8 +14,11 @@ FocusScope {
     id: root
     property alias url: view.url
     property string capture: ""
+    property string captureScript: ""
+    property bool allowCaptureProbe: false
     property bool active: false
     signal captured(string value)
+    signal captureProbe(string payload)
     signal cancelRequested()
     signal pageLoadFailed(string reason)
     signal pageLoadStarted()
@@ -23,6 +26,7 @@ FocusScope {
     property bool persistSso: false
     signal battleNetCallback(string state)
     readonly property string battleNetCallbackTag: "\u0001mudos-bnet-callback\u0001"
+    readonly property string captureTag: "\u0001mudos-capture\u0001"
     property bool pointer: false
     property bool done: false
     property double _lastClickMs: 0
@@ -123,9 +127,13 @@ FocusScope {
                             + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
             if (root.observeBattleNetCallback && root.isBattleNetLoopback(url))
                 root.battleNetCallback("received")
-            if (root.matches(url))
-                v.runJavaScript("document.body ? document.body.innerText : ''",
-                                (body) => root.finish(url + "\n" + (body || "")))
+            if (root.matches(url)) {
+                if (root.captureScript)
+                    v.runJavaScript(root.captureScript)
+                else
+                    v.runJavaScript("document.body ? document.body.innerText : ''",
+                                    (body) => root.finish(url + "\n" + (body || "")))
+            }
         } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
             root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
         } else if (info.status === WebEngineView.LoadFailedStatus && v === root.front) {
@@ -143,10 +151,23 @@ FocusScope {
     }
 
     function callbackMessage(v, message) {
+        if (message.startsWith(captureTag)) {
+            const payload = message.slice(captureTag.length)
+            if (root.captureScript && root.matches(v.url.toString()))
+                root.finish(v.url.toString() + "\n" + payload)
+            else if (root.allowCaptureProbe)
+                root.captureProbe(payload)
+            return
+        }
         if (!observeBattleNetCallback || !message.startsWith(battleNetCallbackTag)) return
         if (!/^https:\/\/(?:[a-z0-9-]+\.)*(?:battle\.net|blizzard\.com)(?::443)?(?:[/?#]|$)/i.test(v.url.toString())) return
         const state = message.slice(battleNetCallbackTag.length)
         if (["pending", "received", "failed"].includes(state)) battleNetCallback(state)
+    }
+
+    function runCaptureProbe(script) {
+        if (!script || !root.allowCaptureProbe) return
+        root.front.runJavaScript(script)
     }
 
     WebEngineProfile {

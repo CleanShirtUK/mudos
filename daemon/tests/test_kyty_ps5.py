@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -58,7 +59,8 @@ class KytyPs5Tests(unittest.TestCase):
             self.assertEqual(gt7["platform"], "ps5")
             self.assertIn("cover", gt7["art"])
 
-            spec = asyncio.run(prov.launch({"id": "kyty_ps5:PPSA01316", **gt7}))
+            with patch("mudosd.providers.kyty_ps5.procutil.run_helper", new=AsyncMock(return_value="ok")):
+                spec = asyncio.run(prov.launch({"id": "kyty_ps5:PPSA01316", **gt7}))
             self.assertEqual(spec.argv, ["/opt/kyty-ps5/kyty_emulator", "--game", str(game_dir)])
             self.assertEqual(spec.env["KYTY_NATIVE_GPU"], "1")
             self.assertEqual(spec.env["RADV_PERFTEST"], "gpl")

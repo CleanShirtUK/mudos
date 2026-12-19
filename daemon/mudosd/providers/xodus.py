@@ -379,7 +379,8 @@ class XodusProvider(Provider):
         data_home = Path(os.environ.get("XDG_DATA_HOME") or self.ctx.paths.home / ".local/share")
         cache_home = Path(os.environ.get("XDG_CACHE_HOME") or self.ctx.paths.home / ".cache")
         for root in (data_home, cache_home):
-            shutil.rmtree(root / "mudos-shell/QtWebEngine/mudos-sso", ignore_errors=True)
+            for rel in ("mudos/mudos-shell/QtWebEngine/mudos-sso", "mudos-shell/QtWebEngine/mudos-sso"):
+                shutil.rmtree(root / rel, ignore_errors=True)
 
     # ---- catalogue ---------------------------------------------------------
     def _roots(self) -> list[Path]:

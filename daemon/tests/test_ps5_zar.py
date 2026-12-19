@@ -5,11 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from mudosd import emulator_settings
+from mudosd.providers.base import ProviderError
 from mudosd.providers.emulation import load_systems
 from mudosd.providers.kyty_ps5 import KytyPs5Provider
-from mudosd.providers.base import ProviderError
 
 
 class Ps5ZarTest(unittest.TestCase):
@@ -34,16 +35,17 @@ class Ps5ZarTest(unittest.TestCase):
             zar.parent.mkdir(parents=True)
             zar.write_bytes(b"zar")
             kyty = self.kyty(root)
-            spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
-            self.assertEqual(spec.argv, [str(root / "KytyPS5-Native-x86_64.AppImage"), str(zar)])
-            self.assertEqual(spec.cwd, str(zar.parent))
-            self.assertTrue(spec.env["KYTY_SAVE_DIR"].endswith("saves/kyty_ps5/PPSA38500"))
-            # Kyty tags its window with SteamAppId: the id the console shows.
-            self.assertEqual(spec.env["SteamAppId"], "2054164836")
-            self.assertNotIn("KYTYPS5_SCREEN", spec.env)
-            emulator_settings.settings(kyty.ctx.paths, "ps5", "romm:3582", "output")
-            spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
-            self.assertEqual(spec.env["KYTYPS5_SCREEN"], "1280x720")
+            with patch("mudosd.providers.kyty_ps5.procutil.run_helper", new=AsyncMock(return_value="ok")):
+                spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
+                self.assertEqual(spec.argv, [str(root / "KytyPS5-Native-x86_64.AppImage"), str(zar)])
+                self.assertEqual(spec.cwd, str(zar.parent))
+                self.assertTrue(spec.env["KYTY_SAVE_DIR"].endswith("saves/kyty_ps5/PPSA38500"))
+                # Kyty tags its window with SteamAppId: the id the console shows.
+                self.assertEqual(spec.env["SteamAppId"], "2054164836")
+                self.assertNotIn("KYTYPS5_SCREEN", spec.env)
+                emulator_settings.settings(kyty.ctx.paths, "ps5", "romm:3582", "output")
+                spec = asyncio.run(kyty.launch_file(zar, "romm:3582"))
+                self.assertEqual(spec.env["KYTYPS5_SCREEN"], "1280x720")
 
     def test_other_consoles_refuse(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,10 +71,7 @@ class FailureReasonTest(unittest.TestCase):
 
 class UnpackTest(unittest.TestCase):
     def test_program_layout(self):
-        import json, os, stat, tempfile
-        from pathlib import Path
-        from types import SimpleNamespace
-        from mudosd.providers.kyty_ps5 import KytyPs5Provider
+        import stat
         home = Path(tempfile.mkdtemp())
         app = home / "fake.AppImage"
         app.write_text("#!/bin/sh\nmkdir -p squashfs-root/program\necho v2 > squashfs-root/VERSION\n"
@@ -90,21 +89,19 @@ class UnpackTest(unittest.TestCase):
 
 class NewLinesTest(unittest.TestCase):
     def test_only_this_start(self):
-        import tempfile
-        from mudosd.launcher import _new_lines, _file_size
-        f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".log")
-        f.write("elf is not valid: old run\n"); f.close()
-        start = _file_size(f.name)
-        with open(f.name, "a") as g:
+        from mudosd.launcher import _file_size, _new_lines
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".log") as f:
+            f.write("elf is not valid: old run\n")
+            name = f.name
+        start = _file_size(name)
+        with open(name, "a") as g:
             g.write("Title ID: PPSA1\nall good\n")
-        self.assertEqual(_new_lines(f.name, start), ["Title ID: PPSA1", "all good"])
+        self.assertEqual(_new_lines(name, start), ["Title ID: PPSA1", "all good"])
 
 
 class Lz4Test(unittest.TestCase):
     def _provider(self, home, script):
         import stat
-        from types import SimpleNamespace
-        from mudosd.providers.kyty_ps5 import KytyPs5Provider
         tool = home / ".local/share/KytyPS5-Native/appimage/kyl4conv"
         tool.parent.mkdir(parents=True)
         tool.write_text(script)
@@ -114,8 +111,6 @@ class Lz4Test(unittest.TestCase):
         return p
 
     def test_repacks_in_place(self):
-        import asyncio, tempfile
-        from pathlib import Path
         home = Path(tempfile.mkdtemp())
         p = self._provider(home, "#!/bin/sh\necho '  50.0%  in 1.0 GB  out 1.2 GB  900 MB/s raw  1 s'\n"
                                  "printf lz4 > \"$2\"\necho 'done: 1.0 GB -> 1.2 GB (120.0% of zstd), 0 blocks stored raw'\n")
@@ -129,8 +124,6 @@ class Lz4Test(unittest.TestCase):
         self.assertFalse((home / "Game (PPSA38500).zar.lz4.part").exists())
 
     def test_already_lz4(self):
-        import asyncio, tempfile
-        from pathlib import Path
         home = Path(tempfile.mkdtemp())
         p = self._provider(home, "#!/bin/sh\necho 'not a zstd ZArchive' >&2\nexit 1\n")
         zar = home / "g.zar"
@@ -150,10 +143,8 @@ class SimpleJob:
 
 class SeedChoicesTest(unittest.TestCase):
     def test_player_edits_win(self):
-        import tempfile
-        from pathlib import Path
-        from types import SimpleNamespace
         from unittest import mock
+
         from mudosd.providers import kyty_ps5
         home = Path(tempfile.mkdtemp())
         rec = home / "recipes" / "kyty" / "PPSA1" / "menu"

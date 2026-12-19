@@ -46,9 +46,17 @@ first check. Keep account details out of the test notes. Official downloads:
 [EA app](https://www.ea.com/ea-app), and
 [Ubisoft Connect](https://www.ubisoft.com/en-us/ubisoft-connect).
 
-- [ ] Battle.net. Finish setup, install a supported game such as Diablo IV or
-  Crash Bandicoot 4, then close the launcher. Check its library entry and
-  launch it with Play. Check Quit returns to the library.
+- [ ] Battle.net (Mudos-owned Phase 1). Sign into Battle.net from System ›
+  Accounts (uses Mudos's web view on `account.battle.net/connections`, reads
+  your BattleTag and checks Xbox Game Pass link status automatically). If Xbox
+  shows `Not linked`, select `Link Xbox to Battle.net`, connect Xbox Network,
+  and verify Mudos detects the link and returns automatically. Complete the
+  one-time `Finish Battle.net sign-in` runtime prompt. Then pick a Game Pass
+  Battle.net title (such as Diablo IV or Crash Bandicoot 4) in Available and
+  click Install: verify it downloads headlessly in Mudos's own Downloads queue
+  (via Blizzard's local `Agent.exe` API, without opening the Battle.net desktop
+  GUI), appears as one deduplicated entry in Library, launches with Play, and
+  uninstalls cleanly from Mudos.
 - [ ] EA app. Finish setup and find or install an eligible title. Check that
   its library entry launches the same title after the app is closed, and
   that the launcher updates without losing its managed prefix.

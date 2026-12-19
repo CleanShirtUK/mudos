@@ -97,6 +97,7 @@ class SignIn:
     fields: list[dict] = field(default_factory=list)
     host: dict = field(default_factory=dict)
     headers: dict = field(default_factory=dict)
+    capture_script: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         out = {"method": self.method, "url": self.url, "capture": self.capture,
@@ -104,6 +105,8 @@ class SignIn:
         if self.host:
             out["host"] = self.host
             out["headers"] = self.headers
+        if self.capture_script:
+            out["captureScript"] = self.capture_script
         return out
 
 
@@ -122,6 +125,8 @@ class Provider:
     needs_account: bool = False
     #: whether installs are managed in the publisher's own client
     managed_launcher: bool = False
+    #: whether Mudos can install/uninstall this provider's games natively through Downloads
+    supports_native_install: bool = False
 
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -177,6 +182,14 @@ class Provider:
     async def client_close(self) -> None:
         """The client has signed in: close it the way it likes to be closed
         (before its scope is stopped)."""
+
+    async def xbox_link_status(self) -> dict[str, Any] | None:
+        """Whether this account is linked to Xbox for Game Pass entitlements, if applicable."""
+        return None
+
+    async def complete_xbox_link(self, captured: str) -> dict[str, Any]:
+        """Update Xbox-link status after the user finishes connecting accounts in the browser."""
+        raise ProviderError(f"{self.name} does not use Xbox account linking.")
 
     def client_installed(self) -> bool:
         return False

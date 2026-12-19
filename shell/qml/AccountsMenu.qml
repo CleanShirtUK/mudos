@@ -24,47 +24,81 @@ FocusScope {
         focus: true
         items: {
             const rows = []
+            const xbox = Backend.providers.find(x => x.id === "xodus")
+            const xboxSignedIn = !!(xbox && xbox.account)
             for (const p of Backend.providers.filter(x => x.needsAccount)) {
+                const facts = []
+                if (p.client && p.account) {
+                    facts.push({
+                        label: p.id === "steam" ? qsTr("For games that need it") : qsTr("Runtime"),
+                        value: p.client.signedIn ? qsTr("Ready") : qsTr("Needs signing in"),
+                        tone: p.client.signedIn ? "good" : "warn",
+                    })
+                }
+                if (p.xboxLink && xboxSignedIn) {
+                    facts.push({
+                        label: qsTr("Xbox Game Pass"),
+                        value: p.xboxLink.linked
+                            ? (p.xboxLink.gamertag ? qsTr("Linked (%1)").arg(p.xboxLink.gamertag) : qsTr("Linked"))
+                            : qsTr("Not linked"),
+                        tone: p.xboxLink.linked ? "good" : "warn",
+                    })
+                }
+                facts.push(
+                    { label: qsTr("Games"), value: p.account ? Format.number(p.games || 0) : "–" },
+                    { label: qsTr("Library"), value: p.refreshing ? qsTr("Updating…") : p.error ? qsTr("Could not update") : p.account ? qsTr("Up to date") : "–",
+                      tone: p.error ? "bad" : "" }
+                )
                 rows.push({
                     text: p.name,
-                    subtitle: !p.available ? p.reason : p.account ? "Signed in as " + p.account.name : "Not signed in",
-                    detail: p.account ? "Sign out" : p.available ? "Sign in" : "",
+                    subtitle: !p.available ? p.reason : p.account ? qsTr("Signed in as %1").arg(p.account.name) : qsTr("Not signed in"),
+                    detail: p.account ? qsTr("Sign out") : p.available ? qsTr("Sign in") : "",
                     enabled: p.available,
                     panel: { title: qsTr("Library access"),
                              about: p.account ? qsTr("Install games you own from Available.")
                                   : qsTr("Sign in to see and install the games you own here."),
-                             facts: [].concat(p.client && p.account ? [{ label: "For games that need it", value: p.client.signedIn ? "Ready" : "Needs signing in",
-                                                                 tone: p.client.signedIn ? "good" : "warn" }] : []).concat([
-                                 { label: "Games", value: p.account ? Format.number(p.games || 0) : "–" },
-                                 { label: "Library", value: p.refreshing ? "Updating…" : p.error ? "Could not update" : p.account ? "Up to date" : "–",
-                                   tone: p.error ? "bad" : "" },
-                             ]),
+                             facts: facts,
                              note: p.error ? p.error : "" },
                     action: () => p.account
-                        ? confirm.ask("Sign out of " + p.name + "?", "Its games leave your library until you sign in again. Installed files stay.",
-                                      "Sign out", () => Backend.call("library.signOut", { provider: p.id }))
+                        ? confirm.ask(qsTr("Sign out of %1?").arg(p.name), qsTr("Its games leave your library until you sign in again. Installed files stay."),
+                                      qsTr("Sign out"), () => Backend.call("library.signOut", { provider: p.id }))
                         : root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p }),
                 })
-                // A provider's own client some games need (Steam's): one more
-                // sign-in, offered only when it is missing (signed in, it is
-                // just a fact on the row above).
-                if (p.client && p.account && !p.client.signedIn) rows.push({
-                    text: "Finish " + p.name + " sign-in",
-                    subtitle: "A few games need it. One more sign-in, once.",
-                    detail: "Sign in",
-                    panel: { about: p.client.why,
-                             note: "It stays out of sight: the console starts it when the console starts." },
-                    action: () => confirm.ask("Sign in to the " + p.client.name + "?",
-                        p.client.why + " Its sign-in window opens next: the stick moves the pointer and A clicks. "
-                        + "Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.",
-                        "Continue", () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
-                            if (err) root.shell.toast(err, "bad")
-                        }), false),
+                if (p.account && p.xboxLink && xboxSignedIn && !p.xboxLink.linked) rows.push({
+                    text: qsTr("Link Xbox to %1").arg(p.name),
+                    subtitle: qsTr("Connect %1 for Game Pass access").arg(xbox.account.name),
+                    detail: qsTr("Link"),
+                    panel: { title: qsTr("Xbox Game Pass linking"),
+                             about: p.xboxLink.instructions || qsTr("Connect your Xbox account on %1's connections page so Game Pass titles unlock.").arg(p.name),
+                             note: qsTr("Mudos checks your connection automatically and returns as soon as Xbox is linked.") },
+                    action: () => root.shell.openXboxLinkPage(p, null),
                 })
+                // A provider's own client some games need (Steam, Battle.net runtime):
+                // one more sign-in, offered only when it is missing (signed in, it is
+                // just a fact on the row above).
+                if (p.client && p.account && !p.client.signedIn) {
+                    const isSteam = p.id === "steam"
+                    rows.push({
+                        text: qsTr("Finish %1 sign-in").arg(p.name),
+                        subtitle: isSteam
+                            ? qsTr("A few games need it. One more sign-in, once.")
+                            : qsTr("One-time runtime sign-in so Mudos can download and launch games."),
+                        detail: qsTr("Sign in"),
+                        panel: { about: p.client.why,
+                                 note: isSteam
+                                     ? qsTr("It stays out of sight: the console starts it when the console starts.")
+                                     : qsTr("After this one-time sign-in, Mudos downloads and updates games headlessly.") },
+                        action: () => confirm.ask(qsTr("Sign in to the %1?").arg(p.client.name),
+                            p.client.why + " " + (isSteam
+                                ? qsTr("Its sign-in window opens next: the stick moves the pointer and A clicks. Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.")
+                                : qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. It closes automatically once you are signed in.")),
+                            qsTr("Continue"), () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
+                                if (err) root.shell.toast(err, "bad")
+                            }), false),
+                    })
+                }
             }
             if (root.showLaunchers) {
-                const xbox = Backend.providers.find(x => x.id === "xodus")
-                const xboxSignedIn = !!(xbox && xbox.account)
                 for (const p of Backend.providers.filter(x => x.managedLauncher)) {
                     const installed = !!p.managedLauncher.installed
                     const signedIn = !!p.managedLauncher.signedIn

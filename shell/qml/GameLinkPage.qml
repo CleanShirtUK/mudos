@@ -12,9 +12,17 @@ SubPage {
     property string gameTitle: ""
     property string pageTitle: ""
     property string customBackHint: ""
+    property string xboxLinkProvider: ""
+    property string xboxLinkProviderName: ""
+    property string xboxLinkProbeScript: ""
+    property string xboxLinkInstructions: ""
+    property bool xboxLinkVerified: false
+    property bool _xboxProbeInFlight: false
     property bool failed: false
     property string loadError: ""
-    readonly property bool battleNetSession: shell.runningId === "system:battlenet-launcher" || shell.runningId.startsWith("battlenet:")
+    readonly property bool battleNetSession: shell.runningId === "system:battlenet-launcher"
+                                             || shell.runningId === "system:battlenet-client"
+                                             || shell.runningId.startsWith("battlenet:")
     property string callbackState: ""
     property bool completionSeen: false
     property bool launcherConfirmed: false
@@ -99,15 +107,69 @@ SubPage {
         })
     }
 
+    function sameOriginAsTarget(currentUrl) {
+        const m1 = /^(https:\/\/[^\/?#]+)/i.exec(String(page.url || ""))
+        const m2 = /^(https:\/\/[^\/?#]+)/i.exec(String(currentUrl || ""))
+        return !!(m1 && m2 && m1[1].toLowerCase() === m2[1].toLowerCase())
+    }
+
+    // Periodically checks the publisher's connections page while linking Xbox
+    // so Mudos verifies the connection and returns automatically.
+    Timer {
+        id: xboxLinkProbeTimer
+        interval: 2500
+        repeat: true
+        running: page.linkActive && !page.failed && !!page.xboxLinkProvider
+                 && !!page.xboxLinkProbeScript && !page._dismissed && !page.xboxLinkVerified
+        onTriggered: {
+            if (!page._xboxProbeInFlight && page.sameOriginAsTarget(web.front.url))
+                web.runCaptureProbe(page.xboxLinkProbeScript)
+        }
+    }
+
+    Rectangle {
+        id: linkGuideBanner
+        visible: !!page.xboxLinkInstructions && !page.failed
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: visible ? Math.max(52, linkGuideText.implicitHeight + 20) : 0
+        color: Theme.fade(Theme.accent, 0.16)
+        border.color: Theme.fade(Theme.accent, 0.45)
+        border.width: 1
+        z: 5
+        Text {
+            id: linkGuideText
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 28; rightMargin: 28 }
+            text: page.xboxLinkInstructions
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+        }
+    }
+
     WebSignIn {
         id: web
-        anchors.fill: parent
+        anchors { left: parent.left; right: parent.right; top: linkGuideBanner.bottom; bottom: parent.bottom }
         active: page.linkActive && !page.failed
         visible: !page.failed
         focus: !page.failed
         observeBattleNetCallback: page.battleNetSession
+        allowCaptureProbe: !!page.xboxLinkProvider && !!page.xboxLinkProbeScript
         persistSso: true
         url: page.url
+        onCaptureProbe: (payload) => {
+            if (!page.xboxLinkProvider || page._xboxProbeInFlight || page._dismissed) return
+            page._xboxProbeInFlight = true
+            Backend.call("library.completeXboxLink",
+                         { provider: page.xboxLinkProvider, captured: payload },
+                         (status, err) => {
+                             page._xboxProbeInFlight = false
+                             if (!err && status && status.linked) {
+                                 page.xboxLinkVerified = true
+                                 page.completeDismiss(qsTr("Xbox linked to %1").arg(page.xboxLinkProviderName || page.xboxLinkProvider))
+                             }
+                         })
+        }
         onBattleNetCallback: (state) => {
             if (page.callbackState !== "received" && page.callbackState !== state) {
                 page.callbackState = state

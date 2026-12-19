@@ -23,12 +23,13 @@ from .mods import Mods
 from .network import NetworkService
 from .paths import Paths
 from .perfoverlay import PerfOverlay
+from .providers.battlenet import BattleNetProvider
 from .providers.emulation import EmulationProvider
 from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
 from .providers.kyty_ps5 import KytyPs5Provider
-from .providers.managed_launchers import CLIENTS, ManagedLauncher
+from .providers.managed_launchers import BATTLE_NET, CLIENTS, ManagedLauncher
 from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
@@ -51,7 +52,9 @@ def build_providers(ctx: Context) -> list:
     # PC stores first (the order the Library lists them), then the ROM sources.
     steam = DesktopSteamProvider(ctx) if ctx.mode == "desktop" else SteamProvider(ctx)
     provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx),
-             *(ManagedLauncher(ctx, client) for client in CLIENTS), FlatpakProvider(ctx),
+             BattleNetProvider(ctx),
+             *(ManagedLauncher(ctx, client) for client in CLIENTS if client != BATTLE_NET),
+             FlatpakProvider(ctx),
              PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
     if ctx.profile == "bc250":
         provs.append(KytyPs5Provider(ctx))

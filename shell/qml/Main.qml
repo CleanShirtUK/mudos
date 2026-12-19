@@ -234,6 +234,32 @@ Window {
         const x = Backend.providers.find(p => p.id === "xodus")
         return x && x.account && x.account.name ? x.account.name : ""
     }
+    function openXboxLinkPage(providerObj, onLinked) {
+        if (!providerObj || !providerObj.xboxLink || !providerObj.xboxLink.linkUrl) {
+            if (onLinked) onLinked()
+            return
+        }
+        const tag = xboxGamertag()
+        const heading = tag ? qsTr("Link Xbox (%1) to %2").arg(tag).arg(providerObj.name)
+                            : qsTr("Link Xbox account to %1").arg(providerObj.name)
+        const page = push(Qt.resolvedUrl("GameLinkPage.qml"), {
+            shell: home,
+            url: providerObj.xboxLink.linkUrl,
+            pageTitle: heading,
+            customBackHint: onLinked ? qsTr("Continue") : qsTr("Back"),
+            xboxLinkProvider: providerObj.id,
+            xboxLinkProviderName: providerObj.name,
+            xboxLinkProbeScript: providerObj.xboxLink.probeScript || "",
+            xboxLinkInstructions: providerObj.xboxLink.instructions || "",
+        })
+        if (page) {
+            page.onBackOverride = () => {
+                const verified = !!page.xboxLinkVerified
+                pop(page)
+                if (verified && onLinked) onLinked()
+            }
+        }
+    }
     function openPartnerLinkPage(launcherId, launcherName, url, onDone) {
         if (!url) { if (onDone) onDone(); return }
         const tag = xboxGamertag()
@@ -259,8 +285,77 @@ Window {
             if (error) notice(qsTr("%1 cannot be installed").arg(g.title || ""), error)
         })
     }
-    function installPartner(gameId) {
+    function promptNativePartnerClient(providerObj, title) {
+        installChoice.title = title || ""
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose({
+            label: qsTr("Finish %1 setup").arg(providerObj.name),
+            note: (providerObj.client && providerObj.client.why)
+                  || qsTr("Sign in to %1's runtime once so Mudos can download and launch games automatically.").arg(providerObj.name),
+            current: "client",
+            choices: [{
+                value: "client",
+                noCheck: true,
+                text: qsTr("Sign in to %1 runtime").arg(providerObj.name),
+                subtitle: qsTr("Opens once; closes automatically when signed in"),
+            }],
+            pick: () => Backend.call("library.clientSignIn", { provider: providerObj.id }, (r, err) => {
+                if (err) notice(qsTr("%1 setup failed").arg(providerObj.name), err)
+            })
+        })
+    }
+    function installPartner(gameId, skipLinkCheck) {
         const g = Backend.games.get(gameId)
+        if (g.partnerNativeInstall) {
+            const p = Backend.providers.find(x => x.id === g.partnerLauncher)
+            if (!p) { notice(qsTr("%1 cannot be installed").arg(g.title || ""), qsTr("Provider unavailable.")); return }
+            const accountSignedIn = !!(p.account || g.partnerAccountSignedIn)
+            const xboxLinked = !!((p.xboxLink && p.xboxLink.linked) || g.partnerXboxLinked)
+            const clientReady = !!((p.client && p.client.signedIn) || g.partnerClientReady)
+            if (!accountSignedIn) {
+                push(Qt.resolvedUrl("SignInPage.qml"), {
+                    shell: home,
+                    provider: p,
+                    onSignedIn: () => home.installPartner(gameId),
+                })
+                return
+            }
+            if (!skipLinkCheck && !xboxLinked && p.xboxLink) {
+                const tag = xboxGamertag()
+                const guide = p.xboxLink.instructions || ""
+                const note = tag
+                    ? qsTr("Your %1 account is signed in, but %2 is not linked yet. %3").arg(p.name).arg(tag).arg(guide)
+                    : qsTr("Your %1 account is signed in, but your Xbox account is not linked yet. %2").arg(p.name).arg(guide)
+                installChoice.title = g.title || ""
+                installChoice.returnFocus = home.activeFocusItem
+                installChoice.choose({
+                    label: qsTr("Link Xbox to %1").arg(p.name),
+                    note: note.trim(),
+                    current: "link",
+                    choices: [
+                        { value: "link", noCheck: true,
+                          text: qsTr("Link Xbox account now"),
+                          subtitle: qsTr("Open %1 Connections in Mudos and verify automatically").arg(p.name) },
+                        { value: "skip", noCheck: true,
+                          text: qsTr("Continue anyway"),
+                          subtitle: qsTr("Use if Xbox is already linked to %1").arg(p.name) },
+                    ],
+                    pick: (choice) => {
+                        if (choice === "link")
+                            openXboxLinkPage(p, () => installPartner(gameId))
+                        else
+                            installPartner(gameId, true)
+                    }
+                })
+                return
+            }
+            if (!clientReady) {
+                promptNativePartnerClient(p, g.title)
+                return
+            }
+            installGame(gameId)
+            return
+        }
         if (!g.partnerNeedsSetup) {
             startPartnerInstall(gameId)
             return
@@ -344,7 +439,8 @@ Window {
         })
     }
     function installGame(gameId, storageId, platform) {
-        if (Backend.games.get(gameId).partnerLauncher) { installPartner(gameId); return }
+        const pg = Backend.games.get(gameId)
+        if (pg.partnerLauncher && !pg.partnerNativeInstall) { installPartner(gameId); return }
         if (storageId !== undefined) {
             const params = { gameId: gameId, storageId: storageId }
             if (platform) params.platform = platform

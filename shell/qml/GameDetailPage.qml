@@ -171,19 +171,38 @@ FocusScope {
                                                  : "", action: () => shell.launch(g.id) })
         } else if (g.partnerLauncher) {
             const launcher = Format.providerName(g.partnerLauncher)
-            items.push({ text: qsTr("Install"),
-                         subtitle: !g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
-                                   : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
-                                   : qsTr("Opens %1 to install").arg(launcher),
-                         action: () => shell.installPartner(g.id) })
+            if (g.partnerNativeInstall) {
+                items.push({ text: qsTr("Install"),
+                             subtitle: !g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
+                                       : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
+                                       : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
+                                       : qsTr("Downloads in Mudos · %1").arg(launcher),
+                             detail: Format.bytes(g.downloadSize),
+                             action: () => shell.installPartner(g.id) })
+            } else {
+                items.push({ text: qsTr("Install"),
+                             subtitle: !g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
+                                       : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
+                                       : qsTr("Opens %1 to install").arg(launcher),
+                             action: () => shell.installPartner(g.id) })
+            }
         } else {
             items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
-        if (!running && !job && !g.unsupported && !g.installed && g.partnerLauncher && g.partnerLinkUrl) {
+        if (!running && !job && !g.unsupported && !g.installed && g.partnerLauncher) {
             const launcher = Format.providerName(g.partnerLauncher)
-            items.push({ text: qsTr("Link Xbox account"),
-                         subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
-                         action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
+            if (g.partnerNativeInstall) {
+                const partnerProv = Backend.providers.find(p => p.id === g.partnerLauncher)
+                if (g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
+                    items.push({ text: qsTr("Link Xbox account"),
+                                 subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
+                                 action: () => shell.openXboxLinkPage(partnerProv, null) })
+                }
+            } else if (g.partnerLinkUrl) {
+                items.push({ text: qsTr("Link Xbox account"),
+                             subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
+                             action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
+            }
         }
         // A native version of it (a fan-made port or recompilation): one
         // press, one download. Built on the game's own files: a PC game not
