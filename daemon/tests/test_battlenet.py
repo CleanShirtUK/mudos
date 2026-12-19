@@ -363,14 +363,29 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(link_status["linked"])
         self.assertEqual(link_status["gamertag"], "LostBass3165")
 
-        # Newer Battle.net log with hasActiveXboxConnection=false overrides older check.
+        # A pre-login hasActiveXboxConnection=false log must NOT downgrade an already verified link.
         log_file = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs/battle.net-20261219.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
         log_file.write_text("I [UAuth] hasActiveXboxConnection=false\n")
         future = time.time() + 10
         os.utime(log_file, (future, future))
         refreshed = await self.bnet.xbox_link_status()
-        self.assertFalse(refreshed["linked"])
+        self.assertTrue(refreshed["linked"])
+
+        # And a Battle.net log showing active Game Pass features upgrades an unlinked state to True.
+        await self.library.rpc_complete_xbox_link(
+            "battlenet",
+            json.dumps({"connections": [{"platform": "Xbox Network", "connected": False}]}),
+        )
+        self.assertFalse((await self.bnet.xbox_link_status())["linked"])
+        log_file.write_text(
+            "I [UAuth] hasActiveXboxConnection=false\n"
+            "I [FeatureManager] Feature changed: external_license_game_pass_pc=true\n"
+        )
+        future2 = time.time() + 20
+        os.utime(log_file, (future2, future2))
+        upgraded = await self.bnet.xbox_link_status()
+        self.assertTrue(upgraded["linked"])
 
     async def test_guided_game_pass_install_and_mudos_owned_uninstall(self):
         # Seed an Xodus Game Pass listing for Crash Bandicoot 4 using its official MS Store ID.

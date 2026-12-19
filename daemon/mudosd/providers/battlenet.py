@@ -42,6 +42,10 @@ CONNECTIONS_URL = XBOX_LINK_URLS[BATTLE_NET]
 CAPTURE_PATTERN = r"^https://(?:[a-z0-9-]+\.)*account\.battle\.net/(?:connections|overview)(?:[/?#]|$)"
 BATTLETAG_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]{1,23}#\d{3,8})\b")
 LOG_XBOX_RE = re.compile(r"hasActiveXboxConnection=(true|false)", re.IGNORECASE)
+LOG_GAMEPASS_RE = re.compile(
+    r"Feature changed:\s*external_license_game_pass(?:_pc|_standard|_core)?=true",
+    re.IGNORECASE,
+)
 
 # Runs inside the authenticated account.battle.net page on capture (never reads
 # passwords or cookies; only queries Blizzard's own same-origin account summary
@@ -340,7 +344,7 @@ class BattleNetProvider(ManagedLauncher):
         return ""
 
     def _log_xbox_connection(self) -> tuple[bool | None, float]:
-        """Read the newest Battle.net log's ``hasActiveXboxConnection`` flag and mtime."""
+        """Read the newest Battle.net log for active Xbox / Game Pass entitlement."""
         logs = self.auth_log_files()
         if not logs:
             return None, 0.0
@@ -353,6 +357,8 @@ class BattleNetProvider(ManagedLauncher):
                 tail = fh.read().decode("utf-8", errors="replace")
         except OSError:
             return None, 0.0
+        if LOG_GAMEPASS_RE.search(tail):
+            return True, mtime
         matches = LOG_XBOX_RE.findall(tail)
         if not matches:
             return None, mtime
@@ -381,9 +387,14 @@ class BattleNetProvider(ManagedLauncher):
         linked = data.get("xboxLinked")
         checked_at = float(data.get("checkedAt") or 0.0)
         log_linked, log_mtime = await asyncio.to_thread(self._log_xbox_connection)
-        if log_linked is not None and (linked is None or log_mtime > checked_at):
-            linked = log_linked
-            data["xboxLinked"] = linked
+        if log_linked is True and (linked is not True or log_mtime > checked_at):
+            linked = True
+            data["xboxLinked"] = True
+            data["checkedAt"] = max(checked_at, log_mtime)
+            self._save_auth(data)
+        elif log_linked is False and linked is None:
+            linked = False
+            data["xboxLinked"] = False
             data["checkedAt"] = max(checked_at, log_mtime)
             self._save_auth(data)
         return {
