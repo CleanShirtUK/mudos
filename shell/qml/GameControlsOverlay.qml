@@ -96,8 +96,10 @@ FocusScope {
     Rectangle { anchors.fill: parent; color: Theme.scrim }
     PanelSurface {
         id: panel
+        // Flush with the screen's top, left and foot like every guide sheet
+        // (FB-02); the gap stays only on the right, beside the game.
         anchors.fill: parent
-        anchors.margins: root.blade ? 30 : 40
+        anchors.rightMargin: root.blade ? 30 : 40
         visible: !root.editing
         bladeForm: "guide"
         bladeLabel: "Controls"
