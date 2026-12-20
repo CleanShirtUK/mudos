@@ -345,8 +345,8 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os.stat(self.bnet.auth_file).st_mode & 0o777, 0o600)
         state = await self.library.provider_state(self.bnet)
         self.assertTrue(state["needsAccount"])
-        self.assertFalse(state["supportsNativeInstall"])
-        self.assertTrue(state["supportsGuidedInstall"])
+        self.assertTrue(state["supportsNativeInstall"])
+        self.assertFalse(state["supportsGuidedInstall"])
         self.assertNotIn("managedLauncher", state)
         self.assertEqual(state["account"], {"name": "CleanShirt#2468"})
         self.assertFalse(state["xboxLink"]["linked"])
@@ -387,7 +387,53 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         upgraded = await self.bnet.xbox_link_status()
         self.assertTrue(upgraded["linked"])
 
-    async def test_guided_game_pass_install_and_mudos_owned_uninstall(self):
+    def test_parse_install_and_launch_logs(self):
+        install_log = (
+            "I [InstallFlow] Starting InstallFlow. uid=wlby region=\n"
+            "D [InstallInfo] Operation status changed: opType=Install oldStatus=Off newStatus=Pending agentUid=wlby\n"
+            "D [InstallInfo] Operation status changed: opType=Install oldStatus=Pending newStatus=On agentUid=wlby\n"
+            "D [XboxIPCManager] InstallState (wlby/9NMW7RJ8FP94): dlProgress=progBytes=12315112722 playableBytes=12315112722 totalBytes=24630225444 bps=14974107"
+        )
+        parsed = bn.parse_install_log(install_log, "wlby")
+        self.assertTrue(parsed["flow_started"])
+        self.assertTrue(parsed["started"])
+        self.assertFalse(parsed["completed"])
+        self.assertEqual(parsed["downloaded"], 12315112722)
+        self.assertEqual(parsed["total"], 24630225444)
+        self.assertEqual(parsed["rate"], 14974107.0)
+        self.assertAlmostEqual(parsed["progress"], 0.5, places=3)
+        self.assertEqual(parsed["stage"], "Downloading…")
+
+        done_log = install_log + "\nI [XboxIPCManager] InstallState (wlby/9NMW7RJ8FP94): installOpState=Complete state=Installed\n"
+        done = bn.parse_install_log(done_log, "wlby")
+        self.assertTrue(done["completed"])
+        self.assertEqual(done["progress"], 1.0)
+        self.assertEqual(done["stage"], "Installed")
+
+        launch_ready = (
+            "I [Frontend] Attempting to show main window. isMinimizedOnStartup=false isExpectingLogin=false\n"
+            "D [GameController] Active product set to: WLBY_retail\n"
+        )
+        lstate = bn.parse_launch_log(launch_ready, "wlby")
+        self.assertTrue(lstate["ready"])
+        self.assertFalse(lstate["login_required"])
+        self.assertFalse(lstate["running"])
+
+        launch_running = launch_ready + (
+            "I [GameLaunchController] LaunchBinary: uid=wlby selectedRegion=EU binaryType=game\n"
+            "D [InstallManager] Game is running: wlby\n"
+        )
+        rstate = bn.parse_launch_log(launch_running, "wlby")
+        self.assertTrue(rstate["launching"])
+        self.assertTrue(rstate["running"])
+        self.assertFalse(rstate["exited"])
+
+        launch_exited = launch_running + "D [InstallManager] Game is no longer running: wlby\n"
+        estate = bn.parse_launch_log(launch_exited, "wlby")
+        self.assertTrue(estate["running"])
+        self.assertTrue(estate["exited"])
+
+    async def test_silent_game_pass_install_and_mudos_owned_uninstall(self):
         # Seed an Xodus Game Pass listing for Crash Bandicoot 4 using its official MS Store ID.
         self.ctx.db.sync_provider("xodus", [{
             "key": "9NMW7RJ8FP94",
@@ -403,7 +449,8 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         # Before Battle.net sign-in: account flow flags show what's missing.
         before = view("xodus:9NMW7RJ8FP94")
         self.assertTrue(before["partnerAccountFlow"])
-        self.assertTrue(before["partnerGuidedInstall"])
+        self.assertTrue(before["partnerNativeInstall"])
+        self.assertFalse(before["partnerGuidedInstall"])
         self.assertFalse(before["partnerAccountSignedIn"])
         self.assertFalse(before["partnerXboxLinked"])
         self.assertFalse(before["partnerClientReady"])
@@ -425,32 +472,118 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ready["partnerClientReady"])
         self.assertFalse(ready["partnerNeedsSetup"])
 
-        # Guided install launches Blizzard's own signed Battle.net.exe straight to Crash 4's install dialog.
+        # Fake Xvfb + Battle.net processes that write realistic install progress to the session log.
+        log_dir = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
         installed_dir = self.ctx.paths.install_root("battlenet") / "Crash Bandicoot 4"
-        await self.library.rpc_install("xodus:9NMW7RJ8FP94")
-        pseudo, spec = self.ctx.launcher.launch.call_args.args
-        self.assertEqual(pseudo["id"], "system:battlenet-install")
-        self.assertTrue(spec.pointer)
-        self.assertIn("--install", spec.argv)
-        self.assertIn("--game=wlby", spec.argv)
-        self.assertIn("--webinstall", spec.argv)
-        self.assertIn(f"--gamepath={agent_mod.to_windows_path(installed_dir, self.bnet.wine_root)}", spec.argv)
-
-        # Simulate Battle.net finishing installation into installed_dir + product.db.
-        (installed_dir / "Lava.exe").touch()
         dosdevices = self.bnet.wine_root / "dosdevices"
         dosdevices.mkdir(parents=True, exist_ok=True)
         z_link = dosdevices / "z:"
         if not z_link.exists():
             z_link.symlink_to("/")
-        db_path = self.bnet.wine_root / "drive_c/ProgramData/Battle.net/Agent/product.db"
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        win_path = agent_mod.to_windows_path(installed_dir, self.bnet.wine_root)
-        db_path.write_bytes(
-            _proto(1, _proto(2, "wlby") + _proto(3, _proto(1, win_path)) + _proto(4, _proto(1, _proto(1, 1))))
-        )
-        await spec.after_exit()
+        spawned_argvs: list[tuple[str, ...]] = []
+        ipc_calls: list[str] = []
+        session_log = log_dir / "battle.net-20261220T120000.000000.log"
 
+        class FakeProc:
+            def __init__(self) -> None:
+                self.returncode: int | None = None
+                self._done = asyncio.Event()
+
+            def terminate(self) -> None:
+                self.returncode = 0
+                self._done.set()
+
+            def kill(self) -> None:
+                self.returncode = -9
+                self._done.set()
+
+            async def wait(self) -> int:
+                await self._done.wait()
+                return self.returncode or 0
+
+        bnet_fake = FakeProc()
+
+        async def fake_spawn(*argv, **_kw):
+            spawned_argvs.append(tuple(str(a) for a in argv))
+            if Path(str(argv[0])).name == "Xvfb":
+                return FakeProc()
+            # Simulate Battle.net starting its InstallFlow on Xvfb.
+            session_log.write_text(
+                "I [InstallFlow] Starting InstallFlow. uid=wlby region=\n"
+                "D [InstallInfo] Operation status changed: opType=Install oldStatus=Off newStatus=Pending agentUid=wlby\n"
+            )
+            return bnet_fake
+
+        async def fake_click(_display: str) -> bool:
+            # Clicking Start Install triggers download progress, writes game files + product.db, and finishes.
+            installed_dir.mkdir(parents=True, exist_ok=True)
+            (installed_dir / "CrashBandicoot4.exe").touch()
+            db_path = self.bnet.wine_root / "drive_c/ProgramData/Battle.net/Agent/product.db"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            win_path = agent_mod.to_windows_path(installed_dir, self.bnet.wine_root)
+            db_path.write_bytes(
+                _proto(1, _proto(2, "wlby") + _proto(3, _proto(1, win_path)) + _proto(4, _proto(1, _proto(1, 1))))
+            )
+            with session_log.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "D [InstallInfo] Operation status changed: opType=Install oldStatus=Pending newStatus=On agentUid=wlby\n"
+                    "D [XboxIPCManager] InstallState (wlby/9NMW7RJ8FP94): dlProgress=progBytes=500 playableBytes=500 totalBytes=1000 bps=250\n"
+                    "I [XboxIPCManager] InstallState (wlby/9NMW7RJ8FP94): installOpState=Complete state=Installed\n"
+                )
+            return True
+
+        async def fake_ipc(arg: str, **_kw) -> bool:
+            ipc_calls.append(arg)
+            if arg == "--exec=shutdown":
+                bnet_fake.terminate()
+            return True
+
+        self.ctx.jobs.start()
+        self.addCleanup(lambda: self.ctx.jobs._runner and self.ctx.jobs._runner.cancel())
+
+        def find_job(jid: int):
+            return next((j for j in self.ctx.jobs.jobs if j.id == jid), None)
+
+        orig_install = self.bnet.install
+
+        async def fast_install(game, job, install_root=None):
+            await orig_install(
+                game, job, install_root=install_root,
+                poll_interval=0.01, dialog_settle=0.0, click_retry=0.01, xvfb_ready_wait=0.0,
+            )
+
+        with patch.object(bn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), patch.object(
+            bn, "_pick_xvfb_display", return_value=":98"
+        ), patch.object(bn.asyncio, "create_subprocess_exec", side_effect=fake_spawn), patch.object(
+            self.bnet, "_click_install_dialog", side_effect=fake_click
+        ), patch.object(self.bnet, "_send_ipc", side_effect=fake_ipc), patch.object(
+            self.bnet, "_kill_wineserver", new=AsyncMock()
+        ), patch.object(self.bnet, "install", side_effect=fast_install):
+            job_info = self.library.rpc_install("xodus:9NMW7RJ8FP94")
+            for _ in range(150):
+                await asyncio.sleep(0.02)
+                active = find_job(job_info["id"])
+                if active and active.state in ("done", "failed"):
+                    break
+
+        finished = find_job(job_info["id"])
+        self.assertEqual(finished.state, "done", finished.error)
+        self.assertEqual(finished.progress, 1.0)
+        self.assertIn("--exec=shutdown", ipc_calls)
+        # Battle.net.config DefaultInstallPath was pointed at Mudos's install root.
+        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+        cfg_data = json.loads(cfg.read_text())
+        expected_base = agent_mod.to_windows_path(self.ctx.paths.install_root("battlenet"), self.bnet.wine_root).replace("\\", "/")
+        self.assertEqual(cfg_data["Client"]["Install"]["DefaultInstallPath"], expected_base)
+        self.assertEqual(cfg_data["Client"]["CreateSharedDesktopShortcut"], "false")
+        # Battle.net was launched silently with --install --game=wlby --webinstall (never on Launcher).
+        self.ctx.launcher.launch.assert_not_called()
+        bnet_argv = next(a for a in spawned_argvs if "--install" in a)
+        self.assertIn("--game=wlby", bnet_argv)
+        self.assertIn("--webinstall", bnet_argv)
+
+        # Deduplication & Mudos-owned install view.
         self.assertTrue(installed_dir.is_dir())
         linked = view("xodus:9NMW7RJ8FP94")
         self.assertTrue(linked["installed"])
@@ -459,12 +592,6 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(bnet_game["managedInstall"])
 
         # Mudos owns uninstall directly without calling Agent.exe.
-        self.ctx.jobs.start()
-        self.addCleanup(lambda: self.ctx.jobs._runner and self.ctx.jobs._runner.cancel())
-
-        def find_job(jid: int):
-            return next((j for j in self.ctx.jobs.jobs if j.id == jid), None)
-
         u_job = self.library.rpc_uninstall("battlenet:wlby")
         for _ in range(100):
             await asyncio.sleep(0.02)
@@ -473,6 +600,88 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertEqual(find_job(u_job["id"]).state, "done")
         self.assertFalse(installed_dir.exists())
+
+    async def test_direct_launch_ipc_and_auto_shutdown(self):
+        self._make_runtime_ready(with_token=True)
+        log_dir = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with patch.object(bn, "umu_env", new=AsyncMock(return_value={"WINEPREFIX": str(self.bnet.prefix)})):
+            spec = await self.bnet.launch({"key": "wlby", "title": "Crash Bandicoot 4"})
+
+        self.assertEqual(spec.quiet_windows, bn.BATTLENET_QUIET_WINDOWS)
+        self.assertEqual(spec.env.get("PROTON_USE_XALIA"), "0")
+        self.assertIsNotNone(spec.background_task)
+        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+        cfg_data = json.loads(cfg.read_text())
+        self.assertEqual(cfg_data["Client"]["GameLaunchWindowBehavior"], "1")
+        self.assertEqual(cfg_data["Client"]["RestoreWindowOnGameEnd"], "false")
+
+        # Simulate Battle.net starting, receiving IPC launch, running Crash 4, then exiting.
+        running = {"alive": True}
+        stages: list[tuple[str, str]] = []
+        revealed: list[tuple[str, ...]] = []
+        ipc_sent: list[str] = []
+        session_log = log_dir / "battle.net-20261220T130000.000000.log"
+        session_log.write_text(
+            "I [Frontend] Attempting to show main window. isMinimizedOnStartup=false isExpectingLogin=false\n"
+        )
+
+        class FakeHandle:
+            def __init__(self) -> None:
+                self.session_env = {"DISPLAY": ":0"}
+
+            def is_running(self) -> bool:
+                return running["alive"]
+
+            def set_stage(self, stage: str, detail: str = "") -> None:
+                stages.append((stage, detail))
+
+            def reveal_launcher(self, patterns=()) -> None:
+                revealed.append(tuple(patterns))
+
+            async def stop(self) -> None:
+                running["alive"] = False
+
+        async def fake_ipc(arg: str, **_kw) -> bool:
+            ipc_sent.append(arg)
+            if arg == "--exec=launch WLBY":
+                with session_log.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        "I [GameLaunchController] LaunchBinary: uid=wlby selectedRegion=EU binaryType=game\n"
+                        "D [InstallManager] Game is running: wlby\n"
+                        "D [InstallManager] Game is no longer running: wlby\n"
+                    )
+            elif arg == "--exec=shutdown":
+                running["alive"] = False
+            return True
+
+        with patch.object(self.bnet, "_send_ipc", side_effect=fake_ipc):
+            await self.bnet._drive_game_launch(
+                FakeHandle(), "wlby", "WLBY", "Crash Bandicoot 4", set(),
+                poll_interval=0.01, ipc_retry_interval=0.01, ready_settle=0.0, exit_grace=0.01,
+            )
+
+        self.assertEqual(ipc_sent, ["--exec=launch WLBY", "--exec=shutdown"])
+        self.assertEqual(revealed, [])
+        self.assertTrue(any("Crash Bandicoot 4" in s for s, _ in stages))
+
+        # Expired session reveals Battle.net instead of hiding the login screen.
+        login_log = log_dir / "battle.net-20261220T140000.000000.log"
+        login_log.write_text(
+            "I [Frontend] Attempting to show main window. isMinimizedOnStartup=false isExpectingLogin=true\n"
+        )
+        running["alive"] = True
+
+        class LoginHandle(FakeHandle):
+            def reveal_launcher(self, patterns=()) -> None:
+                super().reveal_launcher(patterns)
+                running["alive"] = False
+
+        await self.bnet._drive_game_launch(
+            LoginHandle(), "wlby", "WLBY", "Crash Bandicoot 4", {session_log.name},
+            poll_interval=0.01, ipc_retry_interval=0.01, ready_settle=0.0, exit_grace=0.01,
+        )
+        self.assertEqual(revealed, [bn.BATTLENET_QUIET_WINDOWS])
 
     def test_sync_local_callback_cert_strictly_trusts_localbattle_peer_only(self):
         fake_der = b"DER-CERT-BYTES"

@@ -69,6 +69,12 @@ class LaunchSpec:
     option_system: str = ""
     option_values: dict[str, str] = field(default_factory=dict)
     option_driver: str = ""
+    # Extra window-title regexes kept behind Mudos's launch cover screen until
+    # the real game window appears (e.g. Battle.net booting in the background).
+    quiet_windows: tuple[str, ...] = ()
+    # Optional async helper started alongside the game scope (receives a control
+    # handle with set_stage, reveal_launcher, stop, is_running) and cancelled on exit.
+    background_task: Callable[[Any], Awaitable[Any]] | None = None
 
 
 @dataclass

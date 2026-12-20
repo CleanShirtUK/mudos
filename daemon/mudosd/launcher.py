@@ -105,6 +105,41 @@ async def _answer(window: str, steps: list[str], env: dict) -> None:
         await asyncio.sleep(0.4)
 
 
+class _LaunchHandle:
+    """Control handle handed to ``LaunchSpec.background_task`` while a game runs."""
+
+    def __init__(self, launcher: Launcher, game_id: str, session_env: dict[str, str]) -> None:
+        self._launcher = launcher
+        self.game_id = game_id
+        self.session_env = dict(session_env)
+
+    def is_running(self) -> bool:
+        cur = self._launcher.current
+        return bool(cur and cur.get("gameId") == self.game_id and cur.get("state") == "running")
+
+    def set_stage(self, stage: str, detail: str = "") -> None:
+        if self.is_running():
+            self._launcher.set_stage(stage, detail)
+
+    def reveal_launcher(self, patterns: tuple[str, ...] = ()) -> None:
+        """Stop hiding launcher windows (e.g. if an expired session needs interactive sign-in)."""
+        cur = self._launcher.current
+        if not cur or cur.get("gameId") != self.game_id:
+            return
+        drop = set(patterns)
+        quiet = [p for p in cur.get("quiet", []) if not drop or p not in drop]
+        changed = quiet != cur.get("quiet", []) or not cur.get("pointer")
+        cur["quiet"] = quiet
+        cur["pointer"] = True
+        cur["gamepadProfile"] = SETUP_POINTER
+        if changed:
+            self._launcher._push()
+
+    async def stop(self) -> None:
+        if self.is_running():
+            await self._launcher.quit()
+
+
 class Launcher:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -116,6 +151,7 @@ class Launcher:
         self._link_task: asyncio.Task | None = None
         self._auth_watch_task: asyncio.Task | None = None
         self._auth_watch_game_id: str = ""
+        self._launch_helper_task: asyncio.Task | None = None
         self._browser_handler: Path | None = None
 
     def set_session_env(self, env: dict[str, str]) -> None:
@@ -176,6 +212,7 @@ class Launcher:
     def abort_starting(self, game_id: str) -> None:
         if self.current and self.current.get("gameId") == game_id and self.current.get("state") == "starting":
             self._stop_auth_watch()
+            self._stop_launch_helper()
             self.current = None
             self._push()
 
@@ -261,7 +298,7 @@ class Launcher:
                         "detail": "Waiting for game window",
                         # Window titles the console answers or that only report
                         # progress (see QUIET_WINDOWS): kept out of sight.
-                        "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS}
+                        "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS + list(spec.quiet_windows)}
         self._push()
         asyncio.create_task(self._wait(game["id"]))
         asyncio.create_task(self._discover_units())
@@ -270,6 +307,10 @@ class Launcher:
         asyncio.create_task(self._watch_launch_progress(game["id"]))
         if spec.fatal_log:
             asyncio.create_task(self._watch_fatal(game["id"], *spec.fatal_log))
+        self._stop_launch_helper()
+        if spec.background_task:
+            handle = _LaunchHandle(self, game["id"], self.session_env)
+            self._launch_helper_task = asyncio.create_task(self._run_launch_helper(spec.background_task, handle))
         return self.state()  # type: ignore[return-value]
 
     async def _watch_launch_progress(self, game_id: str) -> None:
@@ -422,6 +463,19 @@ class Launcher:
         self._auth_watch_game_id = ""
         if task and not task.done():
             task.cancel()
+
+    def _stop_launch_helper(self) -> None:
+        task, self._launch_helper_task = self._launch_helper_task, None
+        if task and not task.done():
+            task.cancel()
+
+    async def _run_launch_helper(self, helper, handle: _LaunchHandle) -> None:
+        try:
+            await helper(handle)
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            log.exception("%s: launch background helper failed", handle.game_id)
 
     def _start_auth_watch(self, game_id: str) -> None:
         if (
@@ -604,6 +658,7 @@ class Launcher:
                     self.ctx.db.record_play(game_id, current["started"], ended)
                     exit_tasks.append(asyncio.create_task(self._sync_saves_after(game_id)))
             self._stop_auth_watch()
+            self._stop_launch_helper()
             self.current = None
             self.ctx.framegen.game_ended()
             if hasattr(self.ctx, "perfoverlay"):

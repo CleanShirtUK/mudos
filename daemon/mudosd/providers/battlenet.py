@@ -2,14 +2,17 @@
 
 Sign-in happens once in Mudos's controller web view (``account.battle.net``),
 which also reads BattleTag and verifies whether an Xbox account is connected
-for Game Pass entitlements. Installs, updates, and uninstalls run headlessly
-through Blizzard's local ``Agent.exe`` HTTP API inside Mudos's own Downloads
-queue — never requiring the Battle.net desktop GUI to browse or download games.
+for Game Pass entitlements. Installs run silently on an invisible ``Xvfb``
+display driven inside Mudos's Downloads queue (streaming live byte progress and
+download rate from Battle.net's log), and game launches hand off directly to
+the game via Battle.net IPC while keeping Battle.net hidden and shutting it
+down cleanly when the game exits.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -30,8 +33,14 @@ from .battlenet_agent import (
     resolve_battle_product,
     to_windows_path,
 )
-from .managed_launchers import BATTLE_NET, XBOX_LINK_URLS, ManagedLauncher
-from .windows import prepare_prefix, proton_path, umu_run
+from .managed_launchers import (
+    BATTLE_CODE,
+    BATTLE_NET,
+    BATTLE_TITLES,
+    XBOX_LINK_URLS,
+    ManagedLauncher,
+)
+from .windows import prepare_prefix, proton_path, umu_env, umu_run
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -46,6 +55,190 @@ LOG_GAMEPASS_RE = re.compile(
     r"Feature changed:\s*external_license_game_pass(?:_pc|_standard|_core)?=true",
     re.IGNORECASE,
 )
+BATTLENET_QUIET_WINDOWS = (r"^Battle\.net",)
+_MAIN_WINDOW_RE = re.compile(
+    r"Attempting to show main window\..*?isExpectingLogin=(true|false)",
+    re.IGNORECASE,
+)
+_XBOX_DL_RE = re.compile(
+    r"InstallState \((?P<uid>[A-Za-z0-9_.-]+)/[^)]+\):[^\n]*dlProgress=progBytes=(?P<done>\d+)\s+playableBytes=\d+\s+totalBytes=(?P<total>\d+)\s+bps=(?P<bps>\d+)",
+)
+_PROD_DL_RE = re.compile(
+    r"InstallState \((?P<uid>[A-Za-z0-9_.-]+)\):(?P<body>[^\n]+)",
+)
+
+
+def parse_install_log(text: str, uid: str) -> dict[str, Any]:
+    """Parse a Battle.net session log for headless install progress and state."""
+    uid_l = uid.casefold()
+    uid_esc = re.escape(uid)
+    flow_started = bool(
+        re.search(rf"Starting InstallFlow\.\s+uid={uid_esc}\b", text, re.IGNORECASE)
+        or re.search(rf"opType=Install\s+oldStatus=Off\s+newStatus=Pending\s+agentUid={uid_esc}\b", text, re.IGNORECASE)
+    )
+    started = bool(
+        re.search(rf"opType=Install\s+oldStatus=Pending\s+newStatus=On\s+agentUid={uid_esc}\b", text, re.IGNORECASE)
+        or re.search(rf"Install started:\s*{uid_esc}\b", text, re.IGNORECASE)
+    )
+    completed = bool(
+        re.search(rf"Install completed:\s*{uid_esc}\b", text, re.IGNORECASE)
+        or re.search(
+            rf"InstallState \({uid_esc}/[^)]+\):[^\n]*installOpState=Complete[^\n]*state=Installed",
+            text,
+            re.IGNORECASE,
+        )
+        or (
+            started
+            and re.search(
+                rf"InstallState \({uid_esc}\):[^\n]*playable=1[^\n]*currentStage=Complete",
+                text,
+                re.IGNORECASE,
+            )
+        )
+    )
+    already_installed = bool(
+        not started
+        and (
+            "This product is already installed" in text
+            or (
+                "Attempting to show main window" in text
+                and re.search(rf"InstallState \({uid_esc}/[^)]+\):[^\n]*state=Installed\b", text, re.IGNORECASE)
+                and not flow_started
+            )
+        )
+    )
+    login_required = any(m.group(1).lower() == "true" for m in _MAIN_WINDOW_RE.finditer(text))
+    flow_cancelled = "InstallFlowCancelled" in text
+
+    downloaded = 0
+    total = 0
+    rate = 0.0
+    progress = -1.0
+    stage = "Preparing…"
+
+    for m in _XBOX_DL_RE.finditer(text):
+        if m.group("uid").casefold() != uid_l:
+            continue
+        downloaded = int(m.group("done"))
+        total = max(total, int(m.group("total")))
+        rate = float(m.group("bps"))
+        if total > 0:
+            progress = min(1.0, downloaded / total)
+        started = True
+        stage = "Downloading…"
+
+    for m in _PROD_DL_RE.finditer(text):
+        if m.group("uid").casefold() != uid_l:
+            continue
+        body = m.group("body")
+        if sm := re.search(r"currentOperationStatus=(\w+)", body):
+            op_status = sm.group(1)
+            if op_status == "Initializing":
+                stage = "Preparing…"
+            elif op_status == "Running":
+                stage = "Downloading…"
+                started = True
+            elif op_status == "Finalizing":
+                stage = "Finalizing…"
+                started = True
+        if bm := re.search(r"bytesToDownload=(\d+)", body):
+            total = max(total, int(bm.group(1)))
+        if rm := re.search(r"downloadRemaining=(\d+)", body):
+            rem = int(rm.group(1))
+            if total > 0 and downloaded == 0:
+                downloaded = max(0, total - rem)
+                progress = min(1.0, downloaded / total)
+        if (dm := re.search(r"downloadRate=(\d+)", body)) and rate == 0.0:
+            rate = float(dm.group(1))
+        if pm := re.search(r"\bprogress=([0-9]+(?:\.[0-9]+)?)", body):
+            val = float(pm.group(1))
+            if 0.0 <= val <= 1.0 and (progress < 0.0 or val > progress):
+                progress = val
+
+    if completed or already_installed:
+        stage = "Installed"
+        progress = 1.0
+        if total > 0:
+            downloaded = total
+
+    return {
+        "flow_started": flow_started,
+        "started": started,
+        "completed": completed,
+        "already_installed": already_installed,
+        "login_required": login_required,
+        "flow_cancelled": flow_cancelled,
+        "downloaded": downloaded,
+        "total": total,
+        "rate": rate,
+        "progress": progress,
+        "stage": stage,
+    }
+
+
+def parse_launch_log(text: str, uid: str) -> dict[str, Any]:
+    """Parse a Battle.net session log for direct game launch and exit tracking."""
+    uid_esc = re.escape(uid)
+    main_matches = list(_MAIN_WINDOW_RE.finditer(text))
+    login_required = bool(main_matches and main_matches[-1].group(1).lower() == "true")
+    ready = bool(
+        (main_matches and main_matches[-1].group(1).lower() == "false")
+        or ("Active product set to:" in text and not login_required)
+    )
+    launching = bool(
+        re.search(rf"LaunchBinary:\s+uid={uid_esc}\b", text, re.IGNORECASE)
+        or re.search(rf"Launched\s+[^\n]+-uid\s+{uid_esc}\b", text, re.IGNORECASE)
+    )
+    running_matches = list(
+        re.finditer(
+            rf"(?:Game is running:\s*{uid_esc}\b|opType=Execute\s+oldStatus=Pending\s+newStatus=On\s+agentUid={uid_esc}\b)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    exited_matches = list(
+        re.finditer(
+            rf"(?:Game is no longer running:\s*{uid_esc}\b|opType=Execute\s+oldStatus=On\s+newStatus=Off\s+agentUid={uid_esc}\b)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    running = bool(running_matches)
+    exited = bool(exited_matches and running_matches and exited_matches[-1].start() > running_matches[-1].start())
+
+    updating = False
+    update_progress = -1.0
+    uid_l = uid.casefold()
+    for m in _PROD_DL_RE.finditer(text):
+        if m.group("uid").casefold() != uid_l:
+            continue
+        body = m.group("body")
+        if "currentOperation=Update" in body or "currentOperationStatus=Running" in body:
+            updating = True
+        if "currentOperation=UpToDate" in body or "playable=1" in body:
+            updating = False
+        if pm := re.search(r"\bprogress=([0-9]+(?:\.[0-9]+)?)", body):
+            val = float(pm.group(1))
+            if 0.0 <= val <= 1.0:
+                update_progress = val
+
+    return {
+        "ready": ready,
+        "login_required": login_required,
+        "launching": launching,
+        "running": running,
+        "exited": exited,
+        "updating": updating,
+        "update_progress": update_progress,
+    }
+
+
+def _pick_xvfb_display() -> str:
+    """Return an unused X11 display string (e.g. ``:88``) for silent Xvfb runs."""
+    for num in range(88, 120):
+        if not Path(f"/tmp/.X11-unix/X{num}").exists() and not Path(f"/tmp/.X{num}-lock").exists():
+            return f":{num}"
+    raise ProviderError("No free virtual display is available for Battle.net install.")
 
 # Runs inside the authenticated account.battle.net page on capture (never reads
 # passwords or cookies; only queries Blizzard's own same-origin account summary
@@ -199,15 +392,15 @@ def parse_battlenet_capture(captured: str) -> dict[str, Any]:
 
 
 class BattleNetProvider(ManagedLauncher):
-    """First-class Mudos Battle.net provider with Xbox-link verification & guided installs."""
+    """First-class Mudos Battle.net provider with silent installs & direct launch."""
 
     id = BATTLE_NET
     name = "Battle.net"
     kind = "store"
     needs_account = True
     managed_launcher = False
-    supports_native_install = False
-    supports_guided_install = True
+    supports_native_install = True
+    supports_guided_install = False
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx, BATTLE_NET)
@@ -506,21 +699,177 @@ class BattleNetProvider(ManagedLauncher):
 
     def _clear_stale_saved_accounts(self) -> None:
         """Clear stale SavedAccountNames when no UnifiedAuth token is active."""
+        self._update_client_config({"SavedAccountNames": ""})
+
+    def _config_files(self) -> list[Path]:
         users_dir = self.wine_root / "drive_c/users"
         if not users_dir.is_dir():
-            return
-        for cfg in users_dir.glob("*/AppData/Roaming/Battle.net/Battle.net.config"):
+            return []
+        return sorted(users_dir.glob("*/AppData/Roaming/Battle.net/Battle.net.config"))
+
+    def _update_client_config(self, updates: dict[str, Any]) -> bool:
+        """Patch nested keys under ``Client`` in every prefix Battle.net.config."""
+        updated = False
+        for cfg in self._config_files():
             try:
                 data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
             except (OSError, ValueError):
                 continue
-            client_cfg = data.get("Client")
-            if isinstance(client_cfg, dict) and client_cfg.get("SavedAccountNames"):
-                client_cfg["SavedAccountNames"] = ""
+            if not isinstance(data, dict):
+                continue
+            client_cfg = data.setdefault("Client", {})
+            if not isinstance(client_cfg, dict):
+                continue
+            changed = False
+            for key, val in updates.items():
+                if isinstance(val, dict):
+                    sub = client_cfg.setdefault(key, {})
+                    if not isinstance(sub, dict):
+                        sub = {}
+                        client_cfg[key] = sub
+                    for skey, sval in val.items():
+                        if sub.get(skey) != sval:
+                            sub[skey] = sval
+                            changed = True
+                elif client_cfg.get(key) != val:
+                    client_cfg[key] = val
+                    changed = True
+            if changed:
                 try:
-                    cfg.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+                    tmp = cfg.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+                    tmp.replace(cfg)
+                    updated = True
                 except OSError:
                     continue
+        return updated
+
+    def _wine_bin(self) -> str:
+        pp = proton_path(self.ctx.paths.home)
+        if pp:
+            cand = Path(pp) / "files/bin/wine"
+            if cand.is_file():
+                return str(cand)
+        return shutil.which("wine") or ""
+
+    def _wineserver_bin(self) -> str:
+        pp = proton_path(self.ctx.paths.home)
+        if pp:
+            cand = Path(pp) / "files/bin/wineserver"
+            if cand.is_file():
+                return str(cand)
+        return shutil.which("wineserver") or ""
+
+    def _newest_log_since(self, known_names: set[str]) -> Path | None:
+        fresh = [p for p in self.auth_log_files() if p.name not in known_names and p.is_file()]
+        if not fresh:
+            return None
+        return max(fresh, key=lambda p: p.stat().st_mtime)
+
+    async def _send_ipc(self, arg: str, *, display: str = "", timeout: float = 12.0) -> bool:
+        """Deliver a Battle.net IPC command (e.g. ``--exec=launch WLBY`` or ``--exec=shutdown``)."""
+        wine = self._wine_bin()
+        exe = self.exe
+        if not wine or not exe.is_file():
+            return False
+        env = dict(os.environ)
+        env["WINEPREFIX"] = str(self.wine_root)
+        env["PROTON_USE_XALIA"] = "0"
+        if display:
+            env["DISPLAY"] = display
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("GAMESCOPE_WAYLAND_DISPLAY", None)
+        proc = await asyncio.create_subprocess_exec(
+            wine, str(exe), arg,
+            env=env,
+            cwd=str(exe.parent),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+            return True
+        except TimeoutError:
+            proc.kill()
+            with contextlib.suppress(ProcessLookupError, OSError):
+                await proc.wait()
+            return False
+
+    async def _kill_wineserver(self) -> None:
+        ws = self._wineserver_bin()
+        if not ws:
+            return
+        env = dict(os.environ)
+        env["WINEPREFIX"] = str(self.wine_root)
+        proc = await asyncio.create_subprocess_exec(
+            ws, "-k",
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        with contextlib.suppress(asyncio.TimeoutError, OSError):
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+
+    async def _click_install_dialog(self, display: str) -> bool:
+        """Locate Battle.net's ``<Game> Installation`` dialog on Xvfb and click Start Install."""
+        xdotool = shutil.which("xdotool")
+        if not xdotool:
+            return False
+        env = dict(os.environ)
+        env["DISPLAY"] = display
+        env.pop("WAYLAND_DISPLAY", None)
+        env.pop("GAMESCOPE_WAYLAND_DISPLAY", None)
+
+        async def run_xdo(*args: str) -> tuple[int, str]:
+            proc = await asyncio.create_subprocess_exec(
+                xdotool, *args,
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+                return -1, ""
+            return proc.returncode or 0, out.decode("utf-8", errors="replace")
+
+        rc, out = await run_xdo("search", "--onlyvisible", "--name", "Installation")
+        wids = [line.strip() for line in out.splitlines() if line.strip().isdigit()]
+        if rc != 0 or not wids:
+            return False
+
+        best: tuple[int, str, int, int, int, int] | None = None
+        for wid in wids:
+            grc, gout = await run_xdo("getwindowgeometry", "--shell", wid)
+            if grc != 0:
+                continue
+            vals: dict[str, int] = {}
+            for line in gout.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    if v.strip().lstrip("-").isdigit():
+                        vals[k.strip()] = int(v.strip())
+            w, h = vals.get("WIDTH", 0), vals.get("HEIGHT", 0)
+            if w >= 400 and h >= 300:
+                area = w * h
+                if best is None or area > best[0]:
+                    best = (area, wid, vals.get("X", 0), vals.get("Y", 0), w, h)
+        if best is None:
+            return False
+
+        _, wid, x, y, w, h = best
+        # Blizzard's Installation dialog anchors its primary "Start Install" button
+        # in the bottom-right footer bar (verified 920x562 -> offset -100, -42).
+        cx = x + max(40, w - 100)
+        cy = y + max(20, h - 42)
+        log.info("battlenet: clicking Start Install on dialog wid=%s at (%d, %d) [%dx%d @ %d,%d]",
+                 wid, cx, cy, w, h, x, y)
+        await run_xdo("windowfocus", wid)
+        await asyncio.sleep(0.2)
+        crc, _ = await run_xdo("mousemove", "--sync", str(cx), str(cy), "click", "1")
+        return crc == 0
 
     async def client_sign_in(self, on_stage=None) -> LaunchSpec:
         if not self.has_unified_auth_token():
@@ -529,9 +878,11 @@ class BattleNetProvider(ManagedLauncher):
         spec.retry_quick_exit = True
         return spec
 
-    # ---- Blizzard-signed guided install & Mudos-owned uninstall ------------
-    async def install_spec(self, game: dict, install_root: Path | None = None) -> tuple[LaunchSpec, str]:
-        """Launch Blizzard's own signed Battle.net.exe straight to this game's install dialog."""
+    # ---- Silent background install in Mudos's Downloads queue --------------
+    async def install(self, game: dict, job: Job, install_root: Path | None = None,
+                      *, poll_interval: float = 0.5, dialog_settle: float = 2.0,
+                      click_retry: float = 2.5, xvfb_ready_wait: float = 0.1) -> None:
+        """Install a Battle.net game silently on an invisible Xvfb display."""
         if not await self.account():
             raise ProviderError("Sign in to Battle.net in System › Accounts first.")
         resolved = resolve_battle_product(game)
@@ -539,42 +890,299 @@ class BattleNetProvider(ManagedLauncher):
             raise ProviderError(
                 f"{game.get('title') or 'This game'} does not have a mapped Battle.net download code yet."
             )
-        product, _, uid, folder = resolved
+        _, _, uid, _ = resolved
         if not self.client_ready():
             raise ProviderError(
                 "Finish the one-time Battle.net runtime sign-in in System › Accounts first."
             )
+        launcher = getattr(self.ctx, "launcher", None)
+        cur = getattr(launcher, "current", None) if launcher else None
+        if cur and str(cur.get("gameId") or "").startswith(("battlenet:", "system:battlenet")):
+            raise ProviderError("Close the running Battle.net game before starting a Battle.net download.")
+        xvfb_bin = shutil.which("Xvfb")
+        xdotool_bin = shutil.which("xdotool")
+        umu = umu_run()
+        if not umu:
+            raise ProviderError("Windows game support (umu-run) is required.")
+        if not xvfb_bin or not xdotool_bin:
+            raise ProviderError("Xvfb and xdotool are required for silent Battle.net installs.")
+
         base = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
-        target = base / folder
-        target.mkdir(parents=True, exist_ok=True)
-        win_dir = to_windows_path(target, self.wine_root)
-        env = {
-            "WINEPREFIX": str(self.prefix),
-            "PROTONPATH": proton_path(self.ctx.paths.home),
-            "GAMEID": "umu-default",
-            "PROTON_LOG": "0",
-            "PROTON_USE_XALIA": "0",
-        }
+        base.mkdir(parents=True, exist_ok=True)
+        win_base = to_windows_path(base, self.wine_root).replace("\\", "/")
+        await asyncio.to_thread(
+            self._update_client_config,
+            {
+                "Install": {"DefaultInstallPath": win_base},
+                "CreateSharedDesktopShortcut": "false",
+            },
+        )
+
+        display = _pick_xvfb_display()
+        job.update(stage="Starting Battle.net…", progress=-1.0, force=True)
+        xvfb_proc = await asyncio.create_subprocess_exec(
+            xvfb_bin, display, "-screen", "0", "1280x960x24", "-nolisten", "tcp",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        bnet_proc: asyncio.subprocess.Process | None = None
+        try:
+            sock = Path(f"/tmp/.X11-unix/X{display.lstrip(':')}")
+            if xvfb_ready_wait > 0:
+                for _ in range(30):
+                    if sock.exists():
+                        break
+                    if xvfb_proc.returncode is not None:
+                        raise ProviderError("Could not start virtual display for Battle.net install.")
+                    await asyncio.sleep(xvfb_ready_wait)
+
+            env = dict(os.environ)
+            env.update({
+                "DISPLAY": display,
+                "WINEPREFIX": str(self.prefix),
+                "PROTONPATH": proton_path(self.ctx.paths.home),
+                "GAMEID": "umu-default",
+                "PROTON_LOG": "0",
+                "PROTON_USE_XALIA": "0",
+            })
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("GAMESCOPE_WAYLAND_DISPLAY", None)
+            if getattr(self.ctx, "mode", "console") == "console":
+                await prepare_prefix(self.ctx.paths.home, self.prefix, env)
+
+            known_logs = {p.name for p in self.auth_log_files()}
+            exe = self.exe
+            bnet_proc = await asyncio.create_subprocess_exec(
+                umu, str(exe), "--install", f"--game={uid}", "--webinstall",
+                env=env,
+                cwd=str(exe.parent),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+
+            log_path: Path | None = None
+            start_ts = time.monotonic()
+            flow_seen_at = 0.0
+            last_click_at = 0.0
+            click_attempts = 0
+            last_text_len = 0
+            text = ""
+
+            while True:
+                await asyncio.sleep(poll_interval)
+                if log_path is None:
+                    log_path = await asyncio.to_thread(self._newest_log_since, known_logs)
+                if log_path is not None:
+                    try:
+                        size = log_path.stat().st_size
+                        if size != last_text_len:
+                            text = await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
+                            last_text_len = size
+                    except OSError:
+                        pass
+
+                state = parse_install_log(text, uid) if text else {
+                    "flow_started": False, "started": False, "completed": False,
+                    "already_installed": False, "login_required": False, "flow_cancelled": False,
+                    "downloaded": 0, "total": 0, "rate": 0.0, "progress": -1.0, "stage": "Starting Battle.net…",
+                }
+
+                if state["completed"] or state["already_installed"]:
+                    job.update(
+                        stage="Installed",
+                        progress=1.0,
+                        downloaded=state["downloaded"] or state["total"],
+                        total=state["total"],
+                        rate=0.0,
+                        force=True,
+                    )
+                    return
+
+                if state["login_required"]:
+                    raise ProviderError(
+                        "Battle.net runtime sign-in expired. Sign in again in System › Accounts."
+                    )
+                if state["flow_cancelled"]:
+                    raise ProviderError("Battle.net cancelled the installation before it started.")
+
+                now = time.monotonic()
+                if state["flow_started"] and not state["started"]:
+                    if flow_seen_at == 0.0:
+                        flow_seen_at = now
+                        job.update(stage="Preparing installation…", progress=-1.0, force=True)
+                    elif now - flow_seen_at >= dialog_settle and now - last_click_at >= click_retry and click_attempts < 8:
+                        last_click_at = now
+                        click_attempts += 1
+                        await self._click_install_dialog(display)
+                elif state["started"]:
+                    job.update(
+                        stage=state["stage"],
+                        progress=state["progress"],
+                        downloaded=state["downloaded"],
+                        total=state["total"],
+                        rate=state["rate"],
+                    )
+                elif now - start_ts > 60.0:
+                    raise ProviderError(
+                        "Battle.net did not open the install flow. Make sure your Xbox account is linked in System › Accounts."
+                    )
+
+                if flow_seen_at > 0.0 and not state["started"] and click_attempts >= 8 and now - last_click_at > 6.0:
+                    raise ProviderError("Battle.net did not start downloading after confirming installation.")
+
+                if bnet_proc.returncode is not None:
+                    raise ProviderError(
+                        f"Battle.net closed before finishing installation (exit code {bnet_proc.returncode})."
+                    )
+        finally:
+            if bnet_proc is not None and bnet_proc.returncode is None:
+                await self._send_ipc("--exec=shutdown", display=display, timeout=6.0)
+                try:
+                    await asyncio.wait_for(bnet_proc.wait(), timeout=5.0)
+                except TimeoutError:
+                    bnet_proc.terminate()
+                    with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
+                        await asyncio.wait_for(bnet_proc.wait(), timeout=3.0)
+                    if bnet_proc.returncode is None:
+                        bnet_proc.kill()
+                        with contextlib.suppress(ProcessLookupError, OSError):
+                            await bnet_proc.wait()
+                await self._kill_wineserver()
+            if xvfb_proc.returncode is None:
+                xvfb_proc.terminate()
+                with contextlib.suppress(TimeoutError, ProcessLookupError, OSError):
+                    await asyncio.wait_for(xvfb_proc.wait(), timeout=3.0)
+                if xvfb_proc.returncode is None:
+                    xvfb_proc.kill()
+                    with contextlib.suppress(ProcessLookupError, OSError):
+                        await xvfb_proc.wait()
+
+    # ---- Direct game launch (hidden Battle.net + IPC launch + auto-exit) ---
+    async def launch(self, game: dict) -> LaunchSpec:
+        if not umu_run() or not self.client_installed():
+            raise ProviderError(f"Open {self.name} from Accounts to set it up.")
+        key = str(game.get("key") or "")
+        if not BATTLE_CODE.fullmatch(key):
+            raise ProviderError("Refresh the library to repair this game's launch entry.")
+        code = BATTLE_TITLES.get(key, ("", key))[1] or key
+        title = str(game.get("title") or BATTLE_TITLES.get(key, (key, ""))[0] or key)
+        await asyncio.to_thread(
+            self._update_client_config,
+            {
+                "GameLaunchWindowBehavior": "1",
+                "RestoreWindowOnGameEnd": "false",
+            },
+        )
+        known_logs = {p.name for p in self.auth_log_files()}
+        env = await umu_env(self.id, key, self.prefix)
+        env["PROTON_USE_XALIA"] = "0"
         if getattr(self.ctx, "mode", "console") == "console":
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
-        exe = self.exe.with_name("Battle.net.exe")
-        if not exe.is_file():
-            exe = self.exe
-        spec = LaunchSpec(
-            [
-                umu_run(),
-                str(exe),
-                "--install",
-                f"--game={uid}",
-                "--webinstall",
-                f"--gamepath={win_dir}",
-            ],
+        exe = self.exe
+
+        async def drive_launch(handle) -> None:
+            await self._drive_game_launch(handle, key, code, title, known_logs)
+
+        return LaunchSpec(
+            [umu_run(), str(exe), f"--exec=launch {code}"],
             env=env,
             cwd=str(exe.parent),
-            pointer=True,
-            retry_quick_exit=True,
+            quiet_windows=BATTLENET_QUIET_WINDOWS,
+            background_task=drive_launch,
         )
-        return spec, product
+
+    async def _drive_game_launch(
+        self,
+        handle: Any,
+        uid: str,
+        code: str,
+        title: str,
+        known_logs: set[str],
+        *,
+        poll_interval: float = 0.5,
+        ipc_retry_interval: float = 4.0,
+        ready_settle: float = 1.0,
+        exit_grace: float = 2.0,
+    ) -> None:
+        """Fire Battle.net IPC launch once Battle.net is ready and shut it down on game exit."""
+        log_path: Path | None = None
+        last_size = -1
+        text = ""
+        display = handle.session_env.get("DISPLAY", "")
+        started_at = time.monotonic()
+        ready_at = 0.0
+        last_ipc_at = 0.0
+        ipc_attempts = 0
+        revealed = False
+        saw_running = False
+
+        while handle.is_running():
+            await asyncio.sleep(poll_interval)
+            if log_path is None:
+                log_path = await asyncio.to_thread(self._newest_log_since, known_logs)
+            if log_path is not None:
+                try:
+                    size = log_path.stat().st_size
+                    if size != last_size:
+                        text = await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
+                        last_size = size
+                except OSError:
+                    pass
+
+            state = parse_launch_log(text, uid) if text else {
+                "ready": False, "login_required": False, "launching": False,
+                "running": False, "exited": False, "updating": False, "update_progress": -1.0,
+            }
+
+            if state["login_required"] and not revealed:
+                revealed = True
+                log.info("battlenet: login required while launching %s; revealing launcher", uid)
+                handle.set_stage("Sign in to Battle.net…", "Finish signing in to start the game")
+                handle.reveal_launcher(BATTLENET_QUIET_WINDOWS)
+                continue
+
+            if state["running"]:
+                saw_running = True
+
+            if saw_running and state["exited"]:
+                log.info("battlenet: %s exited; shutting down Battle.net runtime", uid)
+                await asyncio.sleep(exit_grace)
+                if not handle.is_running():
+                    return
+                await self._send_ipc("--exec=shutdown", display=display, timeout=8.0)
+                for _ in range(12):
+                    if not handle.is_running():
+                        return
+                    await asyncio.sleep(0.5)
+                if handle.is_running():
+                    await handle.stop()
+                return
+
+            if state["updating"] and not state["running"]:
+                pct = int(state["update_progress"] * 100) if state["update_progress"] >= 0.0 else -1
+                detail = f"{pct}% complete" if pct >= 0 else "Downloading update"
+                handle.set_stage(f"Updating {title}…", detail)
+                continue
+
+            now = time.monotonic()
+            if state["ready"] and not state["launching"] and not state["running"]:
+                if ready_at == 0.0:
+                    ready_at = now
+                elif now - ready_at >= ready_settle and now - last_ipc_at >= ipc_retry_interval:
+                    if ipc_attempts < 4:
+                        ipc_attempts += 1
+                        last_ipc_at = now
+                        handle.set_stage(f"Launching {title}…", "Starting game")
+                        log.info("battlenet: sending IPC launch %s (attempt %d)", code, ipc_attempts)
+                        await self._send_ipc(f"--exec=launch {code}", display=display, timeout=12.0)
+                    elif not revealed:
+                        revealed = True
+                        log.warning("battlenet: IPC launch for %s did not start game; revealing Battle.net", uid)
+                        handle.reveal_launcher(BATTLENET_QUIET_WINDOWS)
+            elif not state["ready"] and not revealed and now - started_at > 45.0:
+                revealed = True
+                log.warning("battlenet: timed out waiting for main window for %s; revealing Battle.net", uid)
+                handle.reveal_launcher(BATTLENET_QUIET_WINDOWS)
 
     async def update(self, game: dict, job: Job) -> None:
         return
