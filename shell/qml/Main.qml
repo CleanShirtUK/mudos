@@ -206,7 +206,7 @@ Window {
     function notice(title, body) { notices.show(title, body) }
     function reviewRemoteKey(request) { remoteKeys.open(request) }
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
-    // One of the top-level tabs (0 Home, 1 Library, 2 Available, 3 Tools, 4 System).
+    // One of the top-level spaces (0 Home, 1 Library, 2 Available, 3 Store, 4 Friends, 5 System; see HomePage).
     function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
 
     // Asked to start and not answered yet (saves coming down, a prefix made):

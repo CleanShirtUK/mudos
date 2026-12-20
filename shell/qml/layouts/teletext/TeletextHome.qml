@@ -43,8 +43,8 @@ FocusScope {
     function showTab(i) {
         history = []
         const pages = [{ num: 101, kind: "recent" }, { num: 200, kind: "sources" }, { num: 300, kind: "stores" },
-                       { num: 400, kind: "shop" }, { num: 500, kind: "friends" }, { num: 600, kind: "tools" },
-                       { num: 700, kind: "system" }]
+                       { num: 400, kind: "shop" }, { num: 500, kind: "friends" },
+                       { num: 700, kind: "system" }]   // 5 System; Tools (600) is on the index
         current = { num: 100, kind: "index" }
         if (i > 0 && pages[i]) go(pages[i]); else arrive(current, 0, 0)
     }
@@ -167,7 +167,7 @@ FocusScope {
         else if (Buttons.is(event, Buttons.b)) back()
         else if (k === Buttons.y) { if (sub + 1 < pages) { sub++; sel = 0 } }
         else if (k === Buttons.x) showTab(0)
-        else if (k === Buttons.start) showTab(6)
+        else if (k === Buttons.start) showTab(5)
         else return
         event.accepted = true
     }

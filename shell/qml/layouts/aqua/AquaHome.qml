@@ -10,12 +10,12 @@ FocusScope {
     property var shell
     property int open: -1             // the space in the window, -1 for none
     property int last: 0
-    readonly property var titles: ["Games", "Library", "Available", "Store", "Friends", "Tools", "System"]
-    readonly property var materials: ["metal", "metal", "pinstripe", "pinstripe", "pinstripe", "pinstripe", "pinstripe"]
+    readonly property var titles: ["Games", "Library", "Available", "Store", "Friends", "System"]
+    readonly property var materials: ["metal", "metal", "pinstripe", "pinstripe", "pinstripe", "pinstripe"]
 
     function showTab(i) { openSpace(i) }
     function openSpace(i) {
-        if (i < 0 || i > 6) return
+        if (i < 0 || i > 5) return
         spaces.itemAt(i).made = true
         open = i; last = i
         dock.selected = i
@@ -50,7 +50,7 @@ FocusScope {
 
         Repeater {
             id: spaces
-            model: [gamesSpace, librarySpace, availableSpace, storeSpace, friendsSpace, toolsSpace, systemSpace]
+            model: [gamesSpace, librarySpace, availableSpace, storeSpace, friendsSpace, systemSpace]
             Loader {
                 required property var modelData
                 required property int index
@@ -62,8 +62,8 @@ FocusScope {
                 sourceComponent: modelData
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.b)) { home.closeWindow(); event.accepted = true }
-                    else if (event.key === Buttons.lb) { home.openSpace((home.open + 6) % 7); event.accepted = true }
-                    else if (event.key === Buttons.rb) { home.openSpace((home.open + 1) % 7); event.accepted = true }
+                    else if (event.key === Buttons.lb) { home.openSpace((home.open + 5) % 6); event.accepted = true }
+                    else if (event.key === Buttons.rb) { home.openSpace((home.open + 1) % 6); event.accepted = true }
                     else if (event.key === Qt.Key_Down) { dock.forceActiveFocus(); event.accepted = true }
                 }
             }
@@ -79,7 +79,7 @@ FocusScope {
         onOpenSpace: (i) => home.openSpace(i)
         onToWindow: home.focusWindow()
         Keys.onPressed: (event) => {
-            if (event.key === Buttons.start) { home.openSpace(6); event.accepted = true }
+            if (event.key === Buttons.start) { home.openSpace(5); event.accepted = true }
             else if (Buttons.is(event, Buttons.b)) { home.closeWindow(); event.accepted = true }
         }
     }
@@ -89,6 +89,5 @@ FocusScope {
     Component { id: availableSpace; AvailableTab { shell: home.shell; topInset: 28 } }
     Component { id: storeSpace; StoreTab { shell: home.shell; topInset: 28 } }
     Component { id: friendsSpace; FriendsTab { shell: home.shell; topInset: 50 } }
-    Component { id: toolsSpace; ToolsTab { shell: home.shell; topInset: 50; showTitle: false } }
     Component { id: systemSpace; SystemTab { shell: home.shell; topInset: 50; showTitle: false } }
 }

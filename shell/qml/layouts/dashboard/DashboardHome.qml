@@ -29,8 +29,7 @@ FocusScope {
         { name: "Store", detail: "", tab: 3 },
         { name: "Friends", detail: home.shell && home.shell.social.unread ? home.shell.social.unread + " new"
                                  : home.shell && home.shell.friendsOnline ? home.shell.friendsOnline + " online" : "", tab: 4 },
-        { name: "Tools", detail: "", tab: 5 },
-        { name: "System", detail: "", tab: 6 },
+        { name: "System", detail: "", tab: 5 },
     ]
 
     // ---- the buttons ---------------------------------------------------------
@@ -98,7 +97,7 @@ FocusScope {
     }
     Repeater {
         id: sections
-        model: [homeTab, libraryTab, availableTab, storeTab, friendsTab, toolsTab, systemTab]
+        model: [homeTab, libraryTab, availableTab, storeTab, friendsTab, systemTab]
         Loader {
             required property var modelData
             required property int index
@@ -111,8 +110,8 @@ FocusScope {
             sourceComponent: modelData
             Keys.onPressed: (event) => {
                 if (Buttons.is(event, Buttons.b)) { home.close(); event.accepted = true }
-                else if (event.key === Buttons.lb) { home.open((home.section + 6) % 7); event.accepted = true }
-                else if (event.key === Buttons.rb) { home.open((home.section + 1) % 7); event.accepted = true }
+                else if (event.key === Buttons.lb) { home.open((home.section + 5) % 6); event.accepted = true }
+                else if (event.key === Buttons.rb) { home.open((home.section + 1) % 6); event.accepted = true }
             }
         }
     }
@@ -125,6 +124,5 @@ FocusScope {
     Component { id: availableTab; AvailableTab { shell: home.shell; topInset: 170 } }
     Component { id: storeTab; StoreTab { shell: home.shell; topInset: 170 } }
     Component { id: friendsTab; FriendsTab { shell: home.shell; topInset: 190 } }
-    Component { id: toolsTab; ToolsTab { shell: home.shell; topInset: 200; showTitle: false } }
     Component { id: systemTab; SystemTab { shell: home.shell; topInset: 200; showTitle: false } }
 }

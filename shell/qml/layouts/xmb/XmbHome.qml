@@ -14,7 +14,7 @@ FocusScope {
     function showTab(i) {
         options.close()
         bar.closeAll()
-        bar.choose([3, 3, 4, 5, 6, 2, 1][i] ?? 3)
+        bar.choose([3, 3, 4, 5, 6, 1][i] ?? 3)
         if (i === 1 && gameEntries.length) bar.openFolder(gameEntries[0].folder)
         bar.forceActiveFocus()
     }

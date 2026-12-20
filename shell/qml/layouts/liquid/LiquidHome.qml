@@ -7,7 +7,7 @@ FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "Tools", "System"]
+    readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "System"]
     function showTab(i) {
         tab = (i + tabs.length) % tabs.length
         content.children[tab].forceActiveFocus()
@@ -19,7 +19,7 @@ FocusScope {
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lb) { showTab(tab - 1); event.accepted = true }
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
-        else if (event.key === Buttons.start) { showTab(6); event.accepted = true }
+        else if (event.key === Buttons.start) { showTab(5); event.accepted = true }
     }
     Rectangle {
         anchors.fill: parent
@@ -34,8 +34,7 @@ FocusScope {
         AvailableTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 2 }
         StoreTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 3 }
         FriendsTab { anchors.fill: parent; shell: page.shell; topInset: 190; visible: page.tab === 4 }
-        ToolsTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 5 }
-        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 6 }
+        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 5 }
     }
     LiquidTabs {
         // Left-aligned with the page margin so Home/Library/Available tabs line

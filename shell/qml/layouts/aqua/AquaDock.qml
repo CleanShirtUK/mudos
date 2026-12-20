@@ -19,8 +19,7 @@ FocusScope {
         { name: "Available", icon: "bag", color: "#3fa63a", space: 2 },
         { name: "Store", icon: "cart", color: "#d0453a", space: 3 },
         { name: "Friends", icon: "people", color: "#2aa3a0", space: 4 },
-        { name: "Tools", icon: "tools", color: "#6d7883", space: 5 },
-        { name: "System", icon: "gear", color: "#8c949c", space: 6 },
+        { name: "System", icon: "gear", color: "#8c949c", space: 5 },
     ]
     GameFilter { id: recent; installedOnly: true; playedOnly: true; sort: "recent" }
     // (Built in a function: as a binding body this crashes qmlcachegen 6.12.)

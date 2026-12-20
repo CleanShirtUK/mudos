@@ -1,8 +1,10 @@
 import QtQuick
 import Mudos
 
-// Console settings, all reachable with the controller: the list on the left,
-// the selected setting's state on the right.
+// Console settings and tools, all reachable with the controller: the list on
+// the left, the selected row's state on the right. Tools (frame generation,
+// files from your phone, downloads) are a group here, not a space of their
+// own (OBS-05).
 FocusScope {
     id: tab
     property var shell
@@ -47,7 +49,11 @@ FocusScope {
         Backend.call("system.timezone", {}, (r, e) => { if (!e && r) tab.timezone = { zone: r.zone, chosen: r.chosen } })
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) tab.bc250 = r })
+        tools.refresh()
     }
+    // The tools' rows and their state; never drawn itself.
+    ToolsTab { id: tools; shell: tab.shell; visible: false; enabled: false; focus: false }
+    readonly property var toolItems: tools.items
     onActiveFocusChanged: if (activeFocus) refresh()
 
     readonly property var accounts: Backend.providers.filter(p => p.needsAccount)
@@ -238,6 +244,8 @@ FocusScope {
     readonly property var grouped: [
         { heading: "Console" },
         row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row("Power"), row("About this console"),
+        { heading: qsTr("Tools") },
+    ].concat(tab.toolItems).concat([
         { heading: "Accounts & Cloud" },
         row("Accounts"), row("Saves"), row("Streaming"),
         { heading: "Look" },
@@ -251,7 +259,7 @@ FocusScope {
                         + "Windows game compatibility, artwork lookup keys"
                         + (tab.row("BC-250 Hardware") ? ", BC-250 hardware tuning" : "")
                         + ", remote access and reset." } },
-    ].concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
+    ]).concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
 
     Text {
         visible: tab.showTitle
