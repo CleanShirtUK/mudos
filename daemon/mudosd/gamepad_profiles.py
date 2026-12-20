@@ -10,16 +10,20 @@ Built-in profiles:
 
 Users can create additional custom profiles under System › Controllers,
 assign any profile as a game's default under Game Options, or create a
-per-game Custom remap.
+per-game Custom remap, or start one from a Steam Input layout (their own or
+a Steam Community one) from Guide › Controls (OBS-09).
 """
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import re
 import secrets
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from . import steam_layouts
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -112,6 +116,19 @@ VALID_BUTTONS = {
     "a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3",
     "start", "select", "up", "down", "left", "right",
 }
+
+
+COMMUNITY_ID = re.compile(r"workshop:([1-9][0-9]{0,19})")
+
+
+def _steam_app(game: dict) -> str:
+    """The Steam app a game is, for its Steam Input layouts."""
+    extra = game.get("extra") or {}
+    app_id = str(extra.get("appId") or "")
+    if game.get("provider") == "steam" and app_id.isdecimal():
+        return app_id
+    match = re.fullmatch(r"steam:([0-9]+)", str(game.get("id") or ""))
+    return match[1] if match else ""
 
 
 def _sanitize_profile(raw: dict, *, profile_id: str = "", default_name: str = "Custom") -> dict:
@@ -289,3 +306,83 @@ class GamepadProfiles:
             games[game_id] = {"mode": m, **({"customProfile": prev_custom} if prev_custom else {})}
         self.ctx.db.set_setting("gamepad_games", games)
         return self.rpc_game(game_id)
+
+    # ---- Steam Input layouts (OBS-09) ----------------------------------------
+    def _steam(self):
+        library = getattr(self.ctx, "library", None)
+        return getattr(library, "providers", {}).get("steam") if library else None
+
+    def _steam_roots(self) -> list[Path]:
+        roots: list[Path] = []
+        steam = self._steam()
+        for attr in ("library", "client_root"):
+            try:
+                root = getattr(steam, attr, None)
+            except (OSError, RuntimeError):
+                root = None
+            if isinstance(root, Path):
+                roots.append(root)
+        from .providers.steam_desktop import find_steam_root
+        if desktop := find_steam_root(Path.home()):
+            roots.append(desktop)
+        return list(dict.fromkeys(roots))
+
+    def _layout_game(self, game_id: str) -> tuple[dict, str]:
+        game = self.ctx.library.game(game_id)
+        app_id = _steam_app(game)
+        if not app_id:
+            raise RpcError("Steam Input layouts are for Steam games.", code=412)
+        return game, app_id
+
+    async def rpc_layouts(self, game_id: str, query: str = "") -> dict:
+        """The player's own Steam Input layouts for a game and the Steam
+        Community's (searched by the game's title, or `query`)."""
+        game, app_id = self._layout_game(game_id)
+        own = await asyncio.to_thread(steam_layouts.own_layouts, self._steam_roots(), app_id)
+        community: list[dict] = []
+        error = ""
+        browse = getattr(self._steam(), "workshop_browse", None)
+        if browse is None:
+            error = "Sign in to Steam to see the Steam Community's layouts."
+        else:
+            try:
+                items, _ = await browse(steam_layouts.CONFIG_APP, (query or game.get("title") or "").strip()[:80], "")
+                for item in items:
+                    item_id = str(item.get("id") or "")
+                    if not COMMUNITY_ID.fullmatch(f"workshop:{item_id}") or not item.get("title"):
+                        continue
+                    community.append({"id": f"workshop:{item_id}", "source": "community",
+                                      "name": str(item["title"])[:60],
+                                      "description": str(item.get("short_description") or item.get("description") or "")[:200],
+                                      "author": str(item.get("creator_name") or ""),
+                                      "likes": item.get("votes_up"),
+                                      "downloads": item.get("lifetime_subscriptions")})
+            except Exception as err:  # noqa: BLE001 - a store error must not hide the player's own layouts
+                error = str(err) or "The Steam Community did not answer."
+        return {"gameId": game_id, "appId": app_id, "own": [{k: v for k, v in o.items() if k != "path"} for o in own],
+                "community": community, "communityError": error}
+
+    async def rpc_apply_layout(self, game_id: str, id: str) -> dict:
+        """Make a Steam Input layout this game's Custom mapping."""
+        _, app_id = self._layout_game(game_id)
+        layout_id = str(id or "")
+        roots = self._steam_roots()
+        profile: dict | None = None
+        if layout_id.startswith("file:"):
+            own = await asyncio.to_thread(steam_layouts.own_layouts, roots, app_id)
+            profile = next((o for o in own if o["id"] == layout_id), None)
+        elif match := COMMUNITY_ID.fullmatch(layout_id):
+            path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
+            if path is None:
+                workshop = getattr(self._steam(), "workshop", None)
+                if workshop is None:
+                    raise RpcError("Sign in to Steam to use the Steam Community's layouts.", code=412)
+                await workshop("install", "--no-recurse", match[1], timeout=300)
+                path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
+            profile = await asyncio.to_thread(steam_layouts.read_layout, path) if path else None
+        if profile is None:
+            raise RpcError("That layout could not be read.", code=404)
+        if profile["mode"] != "kbm":
+            raise RpcError("That layout sends controller buttons; this game already gets them.", code=412)
+        result = self.rpc_set_game(game_id, "custom", profile)
+        return {**result, "applied": profile["name"]}

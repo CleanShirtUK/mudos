@@ -1,0 +1,270 @@
+"""OBS-09: Steam Input layouts read, found and applied as per-game mappings."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.gamepad_profiles import GamepadProfiles
+from mudosd.paths import Paths
+from mudosd.rpc import RpcError, RpcServer
+from mudosd.steam_layouts import parse_layout, parse_vdf_pairs
+
+LAYOUT = r'''
+"controller_mappings"
+{
+	"version"		"3"
+	"revision"		"12"
+	"title"		"WASD shooter"
+	"description"		"Mouse aim on the right stick"
+	"creator"		"76561190000000000"
+	"controller_type"		"controller_xboxone"
+	"group"
+	{
+		"id"		"0"
+		"mode"		"four_buttons"
+		"inputs"
+		{
+			"button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press SPACE, Jump, " } } } }
+			"button_b" { "activators" { "Full_Press" { "bindings" { "binding" "key_press LEFT_CONTROL" } } } }
+			"button_x" { "activators" { "Full_Press" { "bindings" { "binding" "key_press R" } } } }
+			"button_y" { "activators" { "Full_Press" { "bindings" { "binding" "xinput_button Y" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"1"
+		"mode"		"dpad"
+		"inputs"
+		{
+			"dpad_north" { "activators" { "Full_Press" { "bindings" { "binding" "key_press W" } } } }
+			"dpad_south" { "activators" { "Full_Press" { "bindings" { "binding" "key_press S" } } } }
+			"dpad_west" { "activators" { "Full_Press" { "bindings" { "binding" "key_press A" } } } }
+			"dpad_east" { "activators" { "Full_Press" { "bindings" { "binding" "key_press D" } } } }
+			"click" { "activators" { "Full_Press" { "bindings" { "binding" "key_press LEFT_SHIFT" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"2"
+		"mode"		"joystick_mouse"
+		"inputs"
+		{
+			"click" { "activators" { "Full_Press" { "bindings" { "binding" "mouse_button MIDDLE" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"3"
+		"mode"		"trigger"
+		"inputs"
+		{
+			"click" { "activators" { "Full_Press" { "bindings" { "binding" "mouse_button LEFT" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"4"
+		"mode"		"trigger"
+		"inputs"
+		{
+			"click" { "activators" { "Full_Press" { "bindings" { "binding" "mouse_button RIGHT" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"5"
+		"mode"		"switches"
+		"inputs"
+		{
+			"button_escape" { "activators" { "Full_Press" { "bindings" { "binding" "key_press ESCAPE" } } } }
+			"button_menu" { "activators" { "Full_Press" { "bindings" { "binding" "key_press TAB" } } } }
+			"left_bumper" { "activators" { "Full_Press" { "bindings"
+				{ "binding" "key_press LEFT_CONTROL" "binding" "key_press C" } } } }
+			"right_bumper" { "activators" { "Full_Press" { "bindings" { "binding" "mouse_wheel SCROLL_UP" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"6"
+		"mode"		"four_buttons"
+		"inputs"
+		{
+			"button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press E" } } } }
+		}
+	}
+	"group"
+	{
+		"id"		"7"
+		"mode"		"dpad"
+		"inputs"
+		{
+			"dpad_north" { "activators" { "Full_Press" { "bindings" { "binding" "key_press 1" } } } }
+			"dpad_south" { "activators" { "Full_Press" { "bindings" { "binding" "key_press F5" } } } }
+		}
+	}
+	"preset"
+	{
+		"id"		"0"
+		"name"		"Default"
+		"group_source_bindings"
+		{
+			"0"		"button_diamond active"
+			"6"		"button_diamond active modeshift"
+			"1"		"joystick active"
+			"2"		"right_joystick active"
+			"3"		"left_trigger active"
+			"4"		"right_trigger active"
+			"5"		"switch active"
+			"7"		"dpad active"
+		}
+	}
+	"preset"
+	{
+		"id"		"1"
+		"name"		"Vehicle"
+		"group_source_bindings" { "6" "button_diamond active" }
+	}
+}
+'''
+
+GAMEPAD_ONLY = '''"controller_mappings" { "title" "#Title_Gamepad" "group" { "id" "0" "mode" "four_buttons" "inputs"
+{ "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "xinput_button A" } } } } } }
+"group" { "id" "1" "mode" "joystick_move" }
+"preset" { "id" "0" "group_source_bindings" { "0" "button_diamond active" "1" "joystick active" } } }'''
+
+
+class ParseTests(unittest.TestCase):
+    def test_pairs_keep_repeated_keys_and_skip_comments(self):
+        pairs = parse_vdf_pairs('// layout\n"a" { "g" "1" "g" "2" bare word }')
+        self.assertEqual(pairs, [("a", [("g", "1"), ("g", "2"), ("bare", "word")])])
+
+    def test_layout_becomes_a_keyboard_and_mouse_profile(self):
+        profile = parse_layout(LAYOUT)
+        self.assertEqual(profile["name"], "WASD shooter")
+        self.assertEqual(profile["description"], "Mouse aim on the right stick")
+        self.assertEqual(profile["mode"], "kbm")
+        self.assertEqual((profile["leftStick"], profile["rightStick"]), ("wasd", "mouse"))
+        self.assertEqual(profile["bindings"], {
+            "a": "key:space", "b": "key:Control_L", "x": "key:r",      # Y sends a pad button: left out
+            "l3": "key:Shift_L", "r3": "mouse:2", "lt": "mouse:1", "rt": "mouse:3",
+            "start": "key:Escape", "select": "key:Tab",
+            "lb": "key:Control_L+c",                                    # keys together are a chord
+            "rb": "mouse:4", "up": "key:1", "down": "key:F5",
+        })
+
+    def test_gamepad_layouts_localized_titles_and_junk(self):
+        profile = parse_layout(GAMEPAD_ONLY)
+        self.assertEqual(profile["mode"], "gamepad")
+        self.assertEqual(profile["name"], "Steam layout")
+        self.assertEqual(profile["bindings"], {})
+        self.assertEqual(profile["leftStick"], "none")
+        self.assertIsNone(parse_layout('"something_else" { "a" "b" }'))
+        self.assertIsNone(parse_layout('"controller_mappings" { "title" "empty" }'))
+        self.assertIsNone(parse_layout("not a vdf {{{"))
+
+
+class ApplyTests(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        tmp = Path(self._td.name)
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        self.ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        self.root = tmp / "Steam"
+        own = self.root / "userdata/123/241100/remote/controller_config/220"
+        own.mkdir(parents=True)
+        (own / "mine.vdf").write_text(LAYOUT)
+        (own / "pad.vdf").write_text(GAMEPAD_ONLY)
+        other = self.root / "userdata/123/241100/remote/controller_config/400"
+        other.mkdir(parents=True)
+        (other / "portal.vdf").write_text(LAYOUT)
+        games = {"steam:220": {"id": "steam:220", "provider": "steam", "title": "Half-Life 2",
+                               "extra": {"appId": "220"}},
+                 "gog:1": {"id": "gog:1", "provider": "gog", "title": "Other", "extra": {}}}
+
+        def game(gid):
+            if gid not in games:
+                raise RpcError("unknown game", code=404)
+            return games[gid]
+
+        self.workshop = AsyncMock(side_effect=self._install)
+        self.browse = AsyncMock(return_value=([
+            {"id": "3001", "title": "Community WASD", "creator_name": "someone", "votes_up": 12},
+            {"id": "bad id", "title": "Ignored"},
+            {"id": "3002"},
+        ], ""))
+        steam = SimpleNamespace(library=self.root, client_root=tmp / "none", workshop=self.workshop,
+                                workshop_browse=self.browse)
+        self.ctx.library = SimpleNamespace(game=game, providers={"steam": steam})
+        self.pads = GamepadProfiles(self.ctx)
+        patcher = patch("mudosd.providers.steam_desktop.find_steam_root", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    async def _install(self, *args, timeout=30):
+        folder = self.root / "steamapps/workshop/content/241100" / args[-1]
+        folder.mkdir(parents=True)
+        (folder / "layout.vdf").write_text(LAYOUT.replace("WASD shooter", "Community WASD"))
+        return {"ok": True}
+
+    def test_lists_own_and_community_layouts(self):
+        out = asyncio.run(self.pads.rpc_layouts("steam:220"))
+        self.assertEqual(out["appId"], "220")
+        self.assertEqual([o["name"] for o in out["own"]], ["WASD shooter", "Steam layout"])
+        self.assertTrue(all("path" not in o and o["id"].startswith("file:") for o in out["own"]))
+        self.assertEqual([c["id"] for c in out["community"]], ["workshop:3001"])
+        self.assertEqual(out["communityError"], "")
+        self.assertEqual(self.browse.await_args.args, ("241100", "Half-Life 2", ""))
+        asyncio.run(self.pads.rpc_layouts("steam:220", "hl2 wasd"))
+        self.assertEqual(self.browse.await_args.args[1], "hl2 wasd")
+
+    def test_community_errors_keep_own_layouts_and_non_steam_games_refused(self):
+        self.browse.side_effect = RuntimeError("Steam is offline")
+        out = asyncio.run(self.pads.rpc_layouts("steam:220"))
+        self.assertEqual(len(out["own"]), 2)
+        self.assertEqual(out["community"], [])
+        self.assertEqual(out["communityError"], "Steam is offline")
+        with self.assertRaises(RpcError):
+            asyncio.run(self.pads.rpc_layouts("gog:1"))
+
+    def test_apply_own_layout_saves_the_game_custom_mapping(self):
+        own = asyncio.run(self.pads.rpc_layouts("steam:220"))["own"]
+        out = asyncio.run(self.pads.rpc_apply_layout("steam:220", own[0]["id"]))
+        self.assertEqual(out["applied"], "WASD shooter")
+        self.assertEqual(out["mode"], "custom")
+        resolved = self.pads.resolve_for_game("steam:220")
+        self.assertEqual(resolved["id"], "game:steam:220")
+        self.assertEqual(resolved["leftStick"], "wasd")
+        self.assertEqual(resolved["bindings"]["lb"], "key:Control_L+c")
+        self.assertEqual(resolved["bindings"]["y"], "")
+        # A gamepad-only layout changes nothing, nor does a path outside the game's.
+        with self.assertRaises(RpcError):
+            asyncio.run(self.pads.rpc_apply_layout("steam:220", own[1]["id"]))
+        portal = self.root.resolve() / "userdata/123/241100/remote/controller_config/400/portal.vdf"
+        with self.assertRaises(RpcError):
+            asyncio.run(self.pads.rpc_apply_layout("steam:220", f"file:{portal}"))
+        with self.assertRaises(RpcError):
+            asyncio.run(self.pads.rpc_apply_layout("steam:220", "file:/etc/passwd"))
+
+    def test_apply_community_layout_downloads_it_once(self):
+        out = asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:3001"))
+        self.assertEqual(out["applied"], "Community WASD")
+        self.workshop.assert_awaited_once_with("install", "--no-recurse", "3001", timeout=300)
+        asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:3001"))
+        self.workshop.assert_awaited_once()
+        with self.assertRaises(RpcError):
+            asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:../../etc"))
+
+
+if __name__ == "__main__":
+    unittest.main()

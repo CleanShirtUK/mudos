@@ -136,7 +136,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     static const QStringList looks{"framegen.status", "framegen.game", "perfoverlay.status", "perfoverlay.game",
                                    "streaming.status", "system.storage", "system.info", "system.onboarding", "library.setupStatus",
                                    "system.audioStatus", "system.wifiStatus", "system.bluetoothStatus",
-                                   "gamepad.profiles", "gamepad.game",
+                                   "gamepad.profiles", "gamepad.game", "gamepad.layouts",
                                    "metadata.status", "metadata.artOptions",
                                    "companion.status", "companion.controllerPairLink", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
                                    "storage.list", "runners.list", "runners.available", "runners.game",

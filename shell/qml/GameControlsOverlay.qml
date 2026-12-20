@@ -7,7 +7,12 @@ FocusScope {
     property string gameTitle
     property bool editing: false
     property bool saving: false
+    // Steam Input layouts for this game (OBS-09): null shows the main menu.
+    property var layouts: null
+    property bool loadingLayouts: false
     readonly property var profile: shell.activeGamepadProfile
+    readonly property var previewProfile: layouts && menu.selected && menu.selected.layout
+                                          && menu.selected.layout.bindings ? menu.selected.layout : profile
     readonly property bool blade: Theme.layout === "blades"
     signal closed()
 
@@ -22,10 +27,52 @@ FocusScope {
         })
     }
 
+    function openLayouts() {
+        if (loadingLayouts) return
+        loadingLayouts = true
+        Backend.call("gamepad.layouts", {gameId: shell.runningId}, (result, error) => {
+            loadingLayouts = false
+            if (error) { shell.toast(error, "bad"); return }
+            layouts = result
+            menu.currentIndex = 1
+        })
+    }
+    function applyLayout(layout) {
+        if (saving) return
+        saving = true
+        Backend.call("gamepad.applyLayout", {gameId: shell.runningId, id: layout.id}, (result, error) => {
+            saving = false
+            if (error) { shell.toast(error, "bad"); return }
+            shell.rememberGameControls(result)
+            shell.toast(qsTr("Using %1 for this game").arg(result.applied || layout.name))
+            layouts = null
+            menu.currentIndex = 0
+        })
+    }
+    function layoutItems() {
+        const rows = [{heading: qsTr("Your Steam layouts")}]
+        const row = layout => ({
+            text: layout.name, layout: layout, enabled: !saving,
+            subtitle: layout.source === "community"
+                      ? [layout.author, layout.likes ? qsTr("%1 likes").arg(Format.number(layout.likes)) : ""]
+                            .filter(part => !!part).join(" · ")
+                      : (layout.mode === "kbm" ? layout.description : qsTr("Controller buttons only")),
+            action: () => root.applyLayout(layout)
+        })
+        for (const layout of layouts.own) rows.push(row(layout))
+        if (!layouts.own.length) rows.push({text: qsTr("None saved for this game"), enabled: false})
+        rows.push({heading: qsTr("Steam Community")})
+        for (const layout of layouts.community) rows.push(row(layout))
+        if (layouts.communityError) rows.push({text: layouts.communityError, enabled: false})
+        else if (!layouts.community.length) rows.push({text: qsTr("No community layouts found"), enabled: false})
+        return rows
+    }
+
     Keys.onPressed: event => {
         if (!editing && Buttons.is(event, Buttons.b)) {
             event.accepted = true
-            closed()
+            if (layouts) { layouts = null; menu.currentIndex = 0 }
+            else closed()
         }
     }
     Rectangle { anchors.fill: parent; color: Theme.scrim }
@@ -41,7 +88,7 @@ FocusScope {
         Text {
             id: title
             x: panel.leftInset; y: 34
-            text: "Controls"
+            text: root.layouts ? qsTr("Steam layouts") : qsTr("Controls")
             color: root.blade ? "white" : Theme.text
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
@@ -61,28 +108,31 @@ FocusScope {
             height: parent.height - y - 110
             onBlade: root.blade
             curveRef: root.blade ? panel : null
-            items: root.shell.managedLauncherRunning ? [
+            items: root.layouts ? root.layoutItems() : root.shell.managedLauncherRunning ? [
                 {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
             ] : [
-                {text: "Switch mode for this session", action: () => root.shell.cycleGamepadMode()},
-                {text: "Use this mode for this game", enabled: !root.saving && !!root.profile,
+                {text: qsTr("Switch mode for this session"), action: () => root.shell.cycleGamepadMode()},
+                {text: qsTr("Use this mode for this game"), enabled: !root.saving && !!root.profile,
                  action: () => {
                      if (!root.profile.id.startsWith("game:")) root.saveMode(root.profile.id)
-                 }, subtitle: root.profile && root.profile.id.startsWith("game:") ? "Custom mapping already saved" : ""},
-                {text: "Edit this game's mapping", enabled: !root.saving, action: () => root.editing = true},
-                {text: "Use the recommended mode", enabled: !root.saving, action: () => root.saveMode("default")}
+                 }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
+                {text: qsTr("Edit this game's mapping"), enabled: !root.saving, action: () => root.editing = true},
+                {text: qsTr("Steam layouts for this game"), enabled: !root.saving && !root.loadingLayouts,
+                 subtitle: root.loadingLayouts ? qsTr("Looking…") : qsTr("Yours and the Steam Community's"),
+                 action: () => root.openLayouts()},
+                {text: qsTr("Use the recommended mode"), enabled: !root.saving, action: () => root.saveMode("default")}
             ]
         }
         ControllerMap {
             anchors { left: menu.right; leftMargin: 45; right: parent.right; rightMargin: panel.rightInset
                       top: parent.top; topMargin: 155; bottom: parent.bottom; bottomMargin: root.blade ? 132 : 100 }
-            profile: root.profile
+            profile: root.previewProfile
             onBlade: root.blade
         }
         HintBar {
             pill: !root.blade
             anchors { bottom: parent.bottom; bottomMargin: 35; right: parent.right; rightMargin: panel.rightInset }
-            hints: [{button: "a", text: "Select"}, {button: "b", text: "Back"}]
+            hints: [{button: "a", text: root.layouts ? qsTr("Use") : qsTr("Select")}, {button: "b", text: qsTr("Back")}]
         }
     }
     Loader {
