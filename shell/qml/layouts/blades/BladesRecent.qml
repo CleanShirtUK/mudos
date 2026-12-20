@@ -2,7 +2,7 @@ import QtQuick
 import Mudos
 
 // The Home blade: installed games down the left, most recent first; the one
-// selected gets artwork and play history on the right.
+// selected gets its hero art and what there is to know about it on the right.
 FocusScope {
     id: blade
     property var shell
@@ -109,39 +109,99 @@ FocusScope {
             } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
         }
     }
+    // OBS-06: the selected game's hero art as a header, not the whole side,
+    // and what there is to know about it below: when it was last played,
+    // for how long, its genre, who it is for, and what it is.
     Item {
         id: preview
         visible: !!blade.current
+        readonly property var g: blade.current || ({})
         anchors { left: list.right; leftMargin: 32; top: list.top
                   right: parent.right; rightMargin: 10; bottom: list.bottom }
         Rectangle {
-            anchors { top: parent.top; left: parent.left; right: parent.right; bottom: history.top }
+            id: header
+            anchors { top: parent.top; left: parent.left; right: parent.right }
+            // Wide art's own shape (about 2:1), at most two fifths of the side.
+            height: Math.round(Math.min(width / 2.1, parent.height * 0.4))
             color: "#eef3f6"
             radius: 6
             GameArt {
                 anchors { fill: parent; margins: 6 }
-                kind: "hero"
-                art: blade.current ? blade.current.art : ({})
-                title: ""
-                provider: blade.current ? blade.current.provider : ""
+                kind: "hero"        // hero, else landscape, else the cover, else a placeholder
+                art: preview.g.art || ({})
+                title: ""           // named just below
+                provider: preview.g.provider || ""
             }
         }
-        Text {
-            id: history
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            topPadding: text ? 18 : 0
-            text: {
-                const g = blade.current
-                if (!g) return ""
-                const parts = []
-                if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
-                if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
-                return parts.join("  ·\u00a0")
+        Column {
+            id: about
+            anchors { top: header.bottom; topMargin: 22; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
+            spacing: 14
+            Text {
+                width: parent.width
+                text: preview.g.title || ""
+                color: "white"
+                font.family: Theme.displayFont
+                font.pixelSize: Theme.textTitle
+                font.weight: Font.Bold
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Theme.textBody
+                elide: Text.ElideRight
             }
-            wrapMode: Text.WordWrap
-            color: Qt.rgba(1, 1, 1, 0.85)
+            Grid {
+                id: facts
+                width: parent.width
+                columns: 2
+                columnSpacing: 28
+                rowSpacing: 6
+                readonly property var rows: {
+                    const g = preview.g, out = []
+                    if (g.lastPlayed) out.push([qsTr("Last played"), Format.ago(g.lastPlayed)])
+                    if (g.playtime >= 60) out.push([qsTr("Play time"), Format.duration(g.playtime)])
+                    if ((g.genres || []).length) out.push([qsTr("Genre"), g.genres.slice(0, 3).join(", ")])
+                    if ((g.modes || []).length) out.push([qsTr("Players"), g.modes.slice(0, 3).join(", ")])
+                    if (g.developer || g.year)
+                        out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join("  ·\u00a0")])
+                    return out
+                }
+                Repeater {
+                    model: facts.rows.length * 2
+                    Text {
+                        required property int index
+                        readonly property bool label: index % 2 === 0
+                        width: label ? Math.min(implicitWidth, facts.width * 0.3) : facts.width - facts.columnSpacing - labelWidth.width
+                        text: facts.rows[Math.floor(index / 2)][label ? 0 : 1]
+                        color: label ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(1, 1, 1, 0.92)
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                        font.weight: label ? Font.DemiBold : Font.Normal
+                        font.capitalization: label ? Font.AllUppercase : Font.MixedCase
+                        font.letterSpacing: label ? 1 : 0
+                        elide: Text.ElideRight
+                    }
+                }
+                TextMetrics {   // the widest label, so values line up
+                    id: labelWidth
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    font.weight: Font.DemiBold
+                    font.capitalization: Font.AllUppercase
+                    font.letterSpacing: 1
+                    text: qsTr("Last played").length > qsTr("Developer").length ? qsTr("Last played") : qsTr("Developer")
+                }
+            }
+        }
+        Text {   // what it is, in as many lines as fit
+            anchors { top: about.bottom; topMargin: 16; left: about.left; right: about.right; bottom: parent.bottom }
+            visible: !!preview.g.description
+            text: (preview.g.description || "").replace(/\s+/g, " ").trim()
+            color: Qt.rgba(1, 1, 1, 0.82)
             font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+            lineHeight: 1.12
+            elide: Text.ElideRight
+            maximumLineCount: Math.max(1, Math.floor(height / (font.pixelSize * 1.12 * 1.3)))
         }
     }
     Column {
