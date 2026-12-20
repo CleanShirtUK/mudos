@@ -28,6 +28,8 @@ isos=()
 for p in pc handheld bc250; do
     iso=$DIST/mudos-$p-$VERSION.iso
     [[ -f $iso ]] || { echo "missing $iso: sudo ./builds/build-iso.sh $p" >&2; exit 1; }
+    size=$(stat -c%s "$iso")
+    (( size < 2147483648 )) || { echo "$iso is $size bytes (>= 2 GiB GitHub release asset limit)" >&2; exit 1; }
     sfs=$(bsdtar -tf "$iso" | grep 'airootfs.sfs$' | head -1)
     bsdtar -xOf "$iso" "$sfs" > "$OUT/root.sfs"
     meta=$(unsquashfs -cat "$OUT/root.sfs" opt/mudos-src/.mudos-release)

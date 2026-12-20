@@ -188,6 +188,62 @@ class TestIsoBuilderStaging(unittest.TestCase):
                 self.assertTrue((staged / "airootfs/usr/lib/mudos/mudos-seed-apply").is_file())
                 self.assertEqual((staged / "airootfs/etc/mudos-iso-profile").read_text().strip(), prof)
 
+    def test_live_iso_slims_target_only_packages(self) -> None:
+        script = REPO_ROOT / "builds" / "build-iso.sh"
+        excluded_exact = {
+            "linux-cachyos-lts",
+            "kytyps5-native-git",
+            "scx-scheds",
+            "scx-tools",
+            "stress-ng",
+            "memtest_vulkan",
+            "ananicy-cpp",
+            "cachyos-ananicy-rules",
+            "umr",
+        }
+        live_kernels = {
+            "pc": "linux-cachyos",
+            "bc250": "linux-cachyos-bc250",
+            "handheld": "linux-cachyos-deckify",
+        }
+        for prof, kernel in live_kernels.items():
+            with tempfile.TemporaryDirectory() as td:
+                r = subprocess.run(
+                    ["bash", str(script), prof, "--version", "v0.1.0-test", "--work", td, "--prepare-only"],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(r.returncode, 0, msg=f"{prof} failed: {r.stderr}")
+                staged = Path(td) / "profile"
+                live_pkgs = {
+                    line.strip()
+                    for line in (staged / "packages.x86_64").read_text().splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                }
+                for pkg in excluded_exact:
+                    self.assertNotIn(pkg, live_pkgs, msg=f"{prof} live ISO should omit {pkg}")
+                self.assertFalse(
+                    any(p.endswith("-headers") or p.startswith("lib32-") for p in live_pkgs),
+                    msg=f"{prof} live ISO should omit *-headers and lib32-*",
+                )
+                for keep in (kernel, "mesa", "vulkan-radeon", "gtk4", "ntfsprogs"):
+                    self.assertIn(keep, live_pkgs, msg=f"{prof} live ISO should keep {keep}")
+
+                bundled = staged / "airootfs/opt/mudos-src/builds" / prof / "packages.x86_64"
+                target_pkgs = {
+                    line.strip()
+                    for line in bundled.read_text().splitlines()
+                    if line.strip() and not line.strip().startswith("#")
+                }
+                if prof == "bc250":
+                    for keep_target in (
+                        "kytyps5-native-git",
+                        "linux-cachyos-bc250-headers",
+                        "lib32-mesa",
+                        "scx-scheds",
+                        "umr",
+                    ):
+                        self.assertIn(keep_target, target_pkgs, msg=f"bundled bc250 target list lost {keep_target}")
+
 
 class CuLadderTest(unittest.TestCase):
     """Every guided-tuning step enables the number of CUs it is labelled with

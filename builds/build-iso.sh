@@ -100,15 +100,31 @@ if [[ -f "$PROFILE_SRC/pacman.extra.conf" ]]; then
     cat "$PROFILE_SRC/pacman.extra.conf" >> "$STAGED/pacman.conf"
 fi
 
-# 3. Merged package list (common live packages + profile packages; omit backup LTS kernel from live ISO
-#    so ARCHISO_EFI stays slim ~55 MiB for UEFI firmware compatibility — LTS is still installed onto target by pacstrap)
+# 3. Merged package list (common live packages + profile packages). Omit target-only heavyweights
+#    from the live installer airootfs so ARCHISO_EFI stays slim and the ISO stays under GitHub's
+#    2 GiB release asset limit; the unmodified builds/<profile>/packages.x86_64 is still bundled
+#    in /opt/mudos-src so pacstrap installs all of them onto the target console.
 {
     cat "$SRC/builds/common/packages.x86_64"
     printf '\n# --- Profile: %s ---\n' "$PROFILE"
     if [[ -f "$PROFILE_SRC/packages.x86_64" ]]; then
         cat "$PROFILE_SRC/packages.x86_64"
     fi
-} | awk '!/^[[:space:]]*#/ && NF && $0 != "linux-cachyos-lts" && !seen[$0]++' > "$STAGED/packages.x86_64"
+} | awk '
+    /^[[:space:]]*#/ || !NF { next }
+    $0 == "linux-cachyos-lts" ||
+    $0 ~ /-headers$/ ||
+    $0 ~ /^lib32-/ ||
+    $0 == "kytyps5-native-git" ||
+    $0 == "scx-scheds" ||
+    $0 == "scx-tools" ||
+    $0 == "stress-ng" ||
+    $0 == "memtest_vulkan" ||
+    $0 == "ananicy-cpp" ||
+    $0 == "cachyos-ananicy-rules" ||
+    $0 == "umr" { next }
+    !seen[$0]++
+' > "$STAGED/packages.x86_64"
 
 # 4. Bootloader configs (UEFI systemd-boot + BIOS syslinux)
 KERNEL_NAME="vmlinuz-linux-cachyos"
@@ -265,6 +281,8 @@ rsync -a \
     --exclude='.git' \
     --exclude='shell/build' \
     --exclude='dist' \
+    --exclude='docs-site' \
+    --exclude='docs/uat-screens' \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
     "$SRC/" "$STAGED/airootfs/opt/mudos-src/"
@@ -333,4 +351,11 @@ if [[ -f "$TARGET" ]]; then
     (cd "$OUT_DIR" && sha256sum "$(basename "$TARGET")" > "$(basename "$TARGET").sha256")
     log "built ISO: $TARGET"
     log "checksum:  ${TARGET}.sha256"
+    size=$(stat -c%s "$TARGET")
+    if (( size >= 2147483648 )); then
+        mib=$(( size / 1048576 ))
+        printf 'error: %s is %s bytes (%s MiB), exceeding the 2 GiB (2147483648 bytes) GitHub Releases asset limit\n' \
+            "$TARGET" "$size" "$mib" >&2
+        exit 1
+    fi
 fi
