@@ -389,6 +389,14 @@ class RecoveryUnits(unittest.TestCase):
             self.assertNotIn("getty@tty2", text)
             self.assertNotIn("chvt 2", text)
 
+        fallback_script = (ROOT / "system/lib/mudos-recovery-fallback").read_text()
+        self.assertIn("bootctl set-timeout-oneshot 30", fallback_script)
+        self.assertNotIn("getty@tty2", fallback_script)
+
+        installer = (ROOT / "install.sh").read_text()
+        self.assertIn("timeout: 1", installer)
+        self.assertNotIn("timeout: 0", installer)
+
 
 if __name__ == "__main__":
     unittest.main()

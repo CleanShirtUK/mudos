@@ -319,18 +319,20 @@ runuser -u "$CONSOLE_USER" -- flatpak remote-add --user --if-not-exists flathub 
     https://dl.flathub.org/repo/flathub.flatpakrepo
 
 # --- boot into the console -----------------------------------------------------
-# No visible boot loader: Limine starts its default entry at once and shows
-# nothing (quiet). The way to other kernels and snapshots is the console's own
-# recovery menu, with the controller (it sets Limine's one-shot entry), which
-# can also ask for Limine's menu once. A default_entry that names nothing (e.g.
+# No visible boot loader: Limine starts its default entry quietly with a 1s
+# interruptible timeout (a zero timeout bypasses keyboard polling completely,
+# whereas timeout: 1 with quiet: yes stays silent unless a key is pressed).
+# The primary way to other kernels and snapshots is the console's own recovery
+# menu, with the controller (it sets Limine's one-shot entry), which can also
+# ask for Limine's menu once. A default_entry that names nothing (e.g.
 # "+CachyOS/...": the "+" only marks an expanded menu folder) silently
 # disables autoboot. Kernel entries themselves are left to Limine's tools.
 for conf in /boot/limine.conf /boot/limine/limine.conf /boot/EFI/limine/limine.conf; do
     [[ -f "$conf" ]] || continue
-    log "making $conf start its default entry at once, quietly"
+    log "making $conf start its default entry quietly (1s interruptible timeout)"
     cp -n "$conf" "$conf.pre-mudos-boot" 2>/dev/null || true
-    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:.*$|timeout: 0|; s|^quiet:.*$|quiet: yes|' "$conf"
-    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 0' "$conf"
+    sed -i -E 's|^(default_entry:[[:space:]]*)\+|\1|; s|^timeout:.*$|timeout: 1|; s|^quiet:.*$|quiet: yes|' "$conf"
+    grep -q '^timeout:' "$conf" || sed -i '1i timeout: 1' "$conf"
     grep -q '^quiet:' "$conf" || sed -i '/^timeout:/a quiet: yes' "$conf"
 done
 

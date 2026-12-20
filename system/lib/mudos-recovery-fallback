@@ -11,6 +11,10 @@ if [ -e /usr/lib/mudos/recovery-installed ] && [ -d /sys/firmware/efi/efivars ];
     echo "mudos-recovery-fallback: on-disk recovery boot failed; showing guidance" >&2
 fi
 
+# Ensure Limine pauses for 30s on the next reboot so Snapshots is reachable
+# even when limine.conf uses quiet: yes.
+bootctl set-timeout-oneshot 30 2>/dev/null || true
+
 chvt 1 2>/dev/null || true
 print_banner() {
     printf '\033[2J\033[H'
