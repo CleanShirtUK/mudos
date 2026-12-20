@@ -237,6 +237,15 @@ class ApplyTests(unittest.TestCase):
         with self.assertRaises(RpcError):
             asyncio.run(self.pads.rpc_layouts("gog:1"))
 
+    def test_steam_refusing_the_community_query_is_explained(self):
+        # What a console's Aurelia returns for any app 241100 browse (2026-12-20).
+        self.browse.side_effect = RuntimeError(
+            "failed calling PublishedFile.QueryFiles: Remote returned an error code: InvalidParam")
+        out = asyncio.run(self.pads.rpc_layouts("steam:220"))
+        self.assertEqual(len(out["own"]), 2)
+        self.assertIn("does not answer community layout searches", out["communityError"])
+        self.assertNotIn("InvalidParam", out["communityError"])
+
     def test_apply_own_layout_saves_the_game_custom_mapping(self):
         own = asyncio.run(self.pads.rpc_layouts("steam:220"))["own"]
         out = asyncio.run(self.pads.rpc_apply_layout("steam:220", own[0]["id"]))

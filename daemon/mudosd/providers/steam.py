@@ -162,8 +162,15 @@ class SteamProvider(Provider):
 
     # ---- status ------------------------------------------------------------
     async def workshop(self, *args: str, timeout: float = 30):
-        """Use the console's signed-in Steam session for Workshop operations."""
-        return await self._json("workshop", *args, timeout=timeout)
+        """Use the console's signed-in Steam session for Workshop operations.
+        Aurelia reports a failed Workshop call as {"error": ...} on stdout
+        (Steam refusing a query, say), not always by its exit code: raised
+        here, so a browse names Steam's reason and an install that failed is
+        never taken for one that worked."""
+        value = await self._json("workshop", *args, timeout=timeout)
+        if isinstance(value, dict) and value.get("error"):
+            raise ProviderError(str(value["error"]))
+        return value
 
     async def workshop_browse(self, app_id: str, query: str, cursor: str, category: str = "") -> tuple[list[dict], str]:
         args = ["browse", app_id, "--count", "30"]

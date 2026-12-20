@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import logging
 import re
 import secrets
 from pathlib import Path
@@ -28,6 +29,8 @@ from .rpc import RpcError
 
 if TYPE_CHECKING:
     from .context import Context
+
+log = logging.getLogger(__name__)
 
 BUILTIN_GAMEPAD: dict = {
     "id": "gamepad",
@@ -119,6 +122,12 @@ VALID_BUTTONS = {
 
 
 COMMUNITY_ID = re.compile(r"workshop:([1-9][0-9]{0,19})")
+# Steam answers a plain Workshop query for its controller configurations
+# (app 241100) with InvalidParam: they are found by a file type Aurelia cannot
+# ask for yet (checked against a console, 2026-12-20).
+COMMUNITY_REFUSED = re.compile(r"InvalidParam|unexpected response", re.IGNORECASE)
+COMMUNITY_UNAVAILABLE = ("Steam does not answer community layout searches from this console yet. "
+                         "Layouts saved to your Steam account are listed above.")
 
 
 def _steam_app(game: dict) -> str:
@@ -359,6 +368,9 @@ class GamepadProfiles:
                                       "downloads": item.get("lifetime_subscriptions")})
             except Exception as err:  # noqa: BLE001 - a store error must not hide the player's own layouts
                 error = str(err) or "The Steam Community did not answer."
+                if COMMUNITY_REFUSED.search(error):
+                    log.info("Steam Community layouts for %s: %s", app_id, error)
+                    error = COMMUNITY_UNAVAILABLE
         return {"gameId": game_id, "appId": app_id, "own": [{k: v for k, v in o.items() if k != "path"} for o in own],
                 "community": community, "communityError": error}
 

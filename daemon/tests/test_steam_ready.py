@@ -32,7 +32,6 @@ class ReadyOnceTest(unittest.TestCase):
 
             async def proton(home, games):
                 await asyncio.sleep(0.01)       # where the old race happened
-                return None
 
             async def go():
                 await asyncio.gather(*(p._ensure_ready() for _ in range(5)))
@@ -47,3 +46,27 @@ class ReadyOnceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkshopErrorTest(unittest.TestCase):
+    """Aurelia reports a failed Workshop call as {"error": ...} with a clean
+    exit: it must reach the caller as an error, not as a result."""
+
+    def _provider(self, value):
+        p = SteamProvider.__new__(SteamProvider)
+        p._json = mock.AsyncMock(return_value=value)
+        return p
+
+    def test_error_payload_raises_with_steams_reason(self):
+        p = self._provider({"error": "failed calling PublishedFile.QueryFiles: Remote returned an error code: InvalidParam",
+                            "type": "unknown"})
+        with self.assertRaisesRegex(steam_mod.ProviderError, "InvalidParam"):
+            asyncio.run(p.workshop_browse("241100", "Portal 2", ""))
+        with self.assertRaises(steam_mod.ProviderError):
+            asyncio.run(p.workshop("install", "--no-recurse", "3001"))
+
+    def test_results_pass_through(self):
+        p = self._provider({"app_id": 620, "items": [{"id": 1, "title": "Map"}]})
+        items, cursor = asyncio.run(p.workshop_browse("620", "", ""))
+        self.assertEqual(items, [{"id": 1, "title": "Map"}])
+        self.assertEqual(cursor, "")
