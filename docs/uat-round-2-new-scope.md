@@ -53,11 +53,12 @@ first check. Keep account details out of the test notes. Official downloads:
   and verify Mudos detects the link and returns automatically. Complete the
   one-time `Finish Battle.net sign-in` runtime prompt (verified via Wine's
   `UnifiedAuth` registry token). Then pick a Game Pass Battle.net title (such
-  as Crash Bandicoot 4 or Diablo IV) in Available and click Install: verify
-  Mudos opens Battle.net straight to that game's install confirmation with
-  Mudos's target drive pre-filled (`--install --game=<uid> --webinstall`),
-  automatically closes Battle.net once installed, shows one deduplicated entry
-  in Library, launches with Play, and uninstalls cleanly from Mudos.
+  as Crash Bandicoot 4 or Diablo) in Available and click Install: verify
+  Mudos queues and downloads it silently in Downloads with live progress and
+  speed (no visible Battle.net install UI), installs into Mudos's chosen drive,
+  shows one deduplicated entry in Library, launches directly into the game with
+  Play (keeping Battle.net hidden and closing it automatically when you exit
+  the game), and uninstalls cleanly from Mudos.
 - [ ] EA app. Finish setup and find or install an eligible title. Check that
   its library entry launches the same title after the app is closed, and
   that the launcher updates without losing its managed prefix.
