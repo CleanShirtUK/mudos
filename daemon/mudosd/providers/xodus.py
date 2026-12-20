@@ -19,8 +19,10 @@ import secrets
 import shlex
 import shutil
 import socket
+import time
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +48,31 @@ DISPLAY_CATALOG = (
     "https://displaycatalog.mp.microsoft.com/v7.0/products"
     "?bigIds={ids}&market={market}&languages=en-us&MS-CV=DGU1mcuYo0WMMp+F.1"
 )
+# OBS-10: Game Pass memberships, by the Microsoft Store subscription product
+# ids xodus-cli's own subscription check knows, and what each reaches in the
+# PC catalogue: (PC Game Pass list, EA Play titles, Ubisoft+ Classics).
+# Essential and Premium have their own, smaller PC lists, which Mudos cannot
+# name yet: they get owned and installed games only, as does no membership.
+GAMEPASS_MEMBERSHIPS = {
+    "CFQ7TTC0KHS0": "ultimate",
+    "CFQ7TTC0KGQ8": "pc",
+    "CFQ7TTC0P85B": "premium",
+    "CFQ7TTC0K6L8": "essential",
+    "CFQ7TTC0K5DJ": "console",
+}
+TIER_RANK = {"none": 0, "console": 1, "essential": 2, "premium": 3, "pc": 4, "ultimate": 5}
+TIER_ACCESS = {
+    "ultimate": (True, True, True),
+    "pc": (True, True, False),
+    "premium": (False, False, False),
+    "essential": (False, False, False),
+    "console": (False, False, False),
+    "none": (False, False, False),
+}
+MEMBERSHIP_TTL = 6 * 3600          # checked again after this
+MEMBERSHIP_STALE = 7 * 86400       # a failed check falls back to the last answer this young
+STORE_ID = re.compile(r"9[0-9A-Z]{11}")
+_ENDED = {"expired", "revoked", "cancelled", "canceled", "suspended", "inactive", "refunded", "disabled", "none"}
 CATALOG_BATCH = 20
 CATALOG_CONCURRENCY = 8
 PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)%")
@@ -181,6 +208,87 @@ class _HostedLogin:
         if self._stderr_task:
             self._stderr_task.cancel()
             await asyncio.gather(self._stderr_task, return_exceptions=True)
+
+
+def _iso_time(value: Any) -> float | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return datetime.fromisoformat(value.strip()).timestamp()
+    except ValueError:
+        return None
+
+
+def _entitlement_active(node: dict[str, Any], now: float) -> bool:
+    status = str(node.get("status") or node.get("state") or "").strip().casefold()
+    if status in _ENDED or node.get("active") is False:
+        return False
+    for key in ("endDate", "expiresAt", "expirationDate", "expiryDate"):
+        end = _iso_time(node.get(key))
+        if end is not None and end < now:
+            return False
+    return True
+
+
+def parse_membership(out: str, now: float | None = None) -> dict[str, Any] | None:
+    """What ``xodus-cli library --json`` says the account has: its best Game
+    Pass membership (``tier``, None when it could not be verified) and the
+    Store products it owns. None when the output is not that report at all.
+
+    Read defensively: active subscription product ids in a ``productIds``
+    list (the nexus-subscription block) or as entitlement ``productId``s,
+    each skipped when its status says it ended or its end date is past."""
+    now = time.time() if now is None else now
+    text = (out or "").strip()
+    data: Any = None
+    for candidate in (text, *reversed(text.splitlines())):
+        try:
+            data = json.loads(candidate)
+            break
+        except ValueError:
+            continue
+    if not isinstance(data, (dict, list)):
+        return None
+    memberships: set[str] = set()
+    owned: set[str] = set()
+    read_entitlements = False
+    said_inactive = False
+    stack: list[Any] = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+        if isinstance(node.get("entitlements"), list) and not node.get("partial"):
+            read_entitlements = True
+        ids: list[str] = []
+        if node.get("productId") or node.get("ProductId"):
+            ids = [str(node.get("productId") or node.get("ProductId"))]
+        elif isinstance(node.get("productIds"), list):
+            ids = [str(x) for x in node["productIds"]]
+            if str(node.get("status") or "").casefold() in _ENDED:
+                said_inactive = True
+        else:
+            continue
+        if not _entitlement_active(node, now):
+            continue
+        for pid in (i.strip().upper() for i in ids):
+            if pid in GAMEPASS_MEMBERSHIPS:
+                memberships.add(GAMEPASS_MEMBERSHIPS[pid])
+            elif STORE_ID.fullmatch(pid):
+                owned.add(pid)
+    if memberships:
+        tier: str | None = max(memberships, key=TIER_RANK.__getitem__)
+    elif said_inactive or read_entitlements:
+        tier = "none"
+    else:
+        tier = None
+    if tier is None and not owned:
+        return None
+    return {"tier": tier, "owned": sorted(owned)}
 
 
 def _http_json(url: str, timeout: float = 15.0) -> Any:
@@ -412,6 +520,39 @@ class XodusProvider(Provider):
                     pass
         return found
 
+    async def membership(self, market: str) -> dict[str, Any]:
+        """The account's Game Pass membership and owned products (OBS-10),
+        read with ``xodus-cli library --json`` (read only: it never starts a
+        sign-in) at most every MEMBERSHIP_TTL. A failed read (offline, an
+        older xodus-cli) uses the last answer while it is under a week old,
+        else says the tier is unknown ({"tier": None}), which keeps the full
+        PC Game Pass list as before rather than hiding games."""
+        auth = self._auth()
+        cached = auth.get("membership") if isinstance(auth.get("membership"), dict) else {}
+        now = time.time()
+        age = now - float(cached.get("checkedAt") or 0)
+        if cached and cached.get("market") == market and age < MEMBERSHIP_TTL:
+            return cached
+        report = None
+        if self.exe:
+            try:
+                out = await procutil.run([self.exe, "library", "--json", "--market", market], timeout=45)
+                report = parse_membership(out, now)
+            except (TimeoutError, procutil.CommandError, OSError) as err:
+                log.info("Game Pass membership check failed: %s", err)
+        recent = bool(cached) and cached.get("market") == market and age < MEMBERSHIP_STALE
+        if report is None:
+            return cached if recent else {"tier": None, "owned": []}
+        tier = report["tier"]
+        if tier is None and recent:
+            tier = cached.get("tier")      # owned games read, membership not: keep the last known
+        fresh = {"tier": tier, "owned": report["owned"], "market": market, "checkedAt": now}
+        auth = self._auth()
+        if auth.get("signedIn"):
+            auth["membership"] = fresh
+            self._save_auth(auth)
+        return fresh
+
     async def catalogue(self) -> list[dict]:
         auth = self._auth()
         if not auth.get("signedIn"):
@@ -419,11 +560,17 @@ class XodusProvider(Provider):
         market = str(auth.get("market") or "US")
         installed = self._installed()
         extra_ids = [str(x).upper() for x in (auth.get("productIds") or [])]
+        member = await self.membership(market)
+        tier = member.get("tier")
+        # Unknown: as before, the whole PC Game Pass + EA Play list.
+        gamepass, ea_play, ubisoft_plus = TIER_ACCESS.get(tier, (True, True, True)) if tier else (True, True, True)
+        owned = [pid for pid in member.get("owned") or [] if pid not in installed and pid not in extra_ids]
 
-        product_ids = list(dict.fromkeys([*installed.keys(), *extra_ids]))
+        product_ids = list(dict.fromkeys([*installed.keys(), *extra_ids, *owned]))
+        owned_only = set(owned)
         quoted_market = urllib.parse.quote(market)
         sigl_ids: list[str] = []
-        for sigl_tpl in (GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL):
+        for sigl_tpl in ((GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL) if gamepass else ()):
             try:
                 sigl = await asyncio.to_thread(_http_json, sigl_tpl.format(market=quoted_market), 12.0)
                 if isinstance(sigl, list):
@@ -436,8 +583,12 @@ class XodusProvider(Provider):
                         break
             except Exception as err:  # noqa: BLE001
                 log.info("Game Pass PC catalog fetch failed (%s): %s", sigl_tpl, err)
-        if not sigl_ids:
+        if not sigl_ids and gamepass:
             log.info("Game Pass PC catalog unavailable; showing installed/custom titles only")
+        elif not gamepass:
+            log.info("Game Pass membership %s has no PC Game Pass list; showing owned/installed titles", tier)
+        for pid in sigl_ids:
+            owned_only.discard(pid)
         for pid in sigl_ids:
             if pid not in product_ids:
                 product_ids.append(pid)
@@ -472,6 +623,17 @@ class XodusProvider(Provider):
                     continue
                 if not show_unsupported and not entry["installed"] and (entry.get("extra") or {}).get("unsupported"):
                     continue
+                # Owned (not Game Pass) products: games only, not their add-ons.
+                if entry["key"] in owned_only and str(prod.get("ProductType") or "Game") != "Game":
+                    continue
+                # A Game Pass title outside the membership: EA Play titles need
+                # EA Play (Ultimate, PC Game Pass), Ubisoft+ Classics Ultimate.
+                partner = (entry.get("extra") or {}).get("partnerLauncher")
+                if not entry["installed"] and entry["key"] not in owned_only and entry["key"] not in extra_ids and (
+                        partner == EA and not ea_play or partner == UBISOFT and not ubisoft_plus):
+                    continue
+                if entry["key"] in owned_only:
+                    entry.setdefault("extra", {})["owned"] = True
                 seen.add(entry["key"])
                 entries.append(entry)
 

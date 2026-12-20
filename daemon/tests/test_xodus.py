@@ -6,7 +6,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -114,6 +114,7 @@ class XodusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td))
             prov = XodusProvider(ctx)
+            prov.exe = ""   # no membership check: the unknown-tier fallback (OBS-10)
             prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
             fake_sigl = [{"id": "9NGDK"}, {"id": "9NEXT"}, {"id": "9NUWP"}]
             fake_cat = {
@@ -158,6 +159,7 @@ class XodusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td))
             prov = XodusProvider(ctx)
+            prov.exe = ""   # no membership check: the unknown-tier fallback (OBS-10)
             prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
             ids = [f"9P{i:04d}" for i in range(150)]
             fake_sigl = [{"id": pid} for pid in ids]
@@ -195,6 +197,7 @@ class XodusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td))
             prov = XodusProvider(ctx)
+            prov.exe = ""   # no membership check: the unknown-tier fallback (OBS-10)
             prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
             called_sigls: list[str] = []
 
@@ -431,3 +434,158 @@ class ProviderListTests(unittest.TestCase):
             self.assertEqual([(m, p["id"], p["available"]) for m, p in sent], [("provider.changed", "slow", True)])
         with tempfile.TemporaryDirectory() as td:
             asyncio.run(go(Path(td)))
+
+
+# OBS-10: a PC Game Pass list with one plain, one EA Play and one Ubisoft+ title.
+MEMBERSHIP_SIGL = [{"id": "9NGPGAME0001"}, {"id": "9NEAPLAY0001"}, {"id": "9NUBIPLUS001"}]
+
+
+class MembershipTests(unittest.TestCase):
+    """OBS-10: the Xodus catalogue follows the account's Game Pass membership."""
+
+    NOW = 1_800_000_000.0   # 2027-01-15
+
+    def _make_prov(self, tmp: Path) -> XodusProvider:
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        prov = XodusProvider(ctx)
+        prov.exe = "/fake/xodus-cli"
+        prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
+        return prov
+
+    # ---- parsing -----------------------------------------------------------
+    def test_parse_subscription_block_and_entitlements(self):
+        from mudosd.providers.xodus import parse_membership
+        block = json.dumps({"schema": "nexus-subscription-v2", "account": "a",
+                            "subscription": {"status": "active", "productIds": ["CFQ7TTC0KGQ8"]},
+                            "checkedAt": "2027-01-15T00:00:00Z", "validUntil": "2027-01-15T06:00:00Z"})
+        self.assertEqual(parse_membership(block, self.NOW), {"tier": "pc", "owned": []})
+        ents = json.dumps({"market": "GB", "entitlements": [
+            {"productId": "CFQ7TTC0KGQ8", "status": "Active"},
+            {"productId": "CFQ7TTC0KHS0", "status": "Active", "endDate": "2027-06-01T00:00:00Z"},
+            {"productId": "9NBLGGH4R315", "status": "Active"},              # an owned game
+            {"productId": "9PLAPSED0000", "endDate": "2020-01-01T00:00:00Z"},  # ended
+            {"productId": "9NREVOKED000", "status": "Revoked"},
+        ]})
+        # Log lines before the JSON are skipped; the best membership wins.
+        self.assertEqual(parse_membership("starting\n" + ents, self.NOW),
+                         {"tier": "ultimate", "owned": ["9NBLGGH4R315"]})
+
+    def test_parse_no_membership_unknown_and_garbage(self):
+        from mudosd.providers.xodus import parse_membership
+        expired = json.dumps({"entitlements": [
+            {"productId": "CFQ7TTC0KHS0", "endDate": "2026-01-01T00:00:00Z"}]})
+        self.assertEqual(parse_membership(expired, self.NOW)["tier"], "none")
+        self.assertEqual(parse_membership(json.dumps({"entitlements": []}), self.NOW)["tier"], "none")
+        inactive = json.dumps({"subscription": {"status": "inactive", "productIds": []}})
+        self.assertEqual(parse_membership(inactive, self.NOW)["tier"], "none")
+        self.assertEqual(parse_membership(json.dumps({"entitlements": [
+            {"productId": "CFQ7TTC0K6L8"}]}), self.NOW)["tier"], "essential")
+        # A partial read with no membership in it proves nothing.
+        self.assertIsNone(parse_membership(json.dumps({"entitlements": [], "partial": True}), self.NOW))
+        self.assertIsNone(parse_membership("error: not signed in", self.NOW))
+        self.assertIsNone(parse_membership("", self.NOW))
+
+    # ---- catalogue ---------------------------------------------------------
+
+    def _fake_http(self, sigl_calls):
+        def pkg(pid):
+            return [{"PackageFormat": "MSIXVC", "ContentId": f"cid-{pid}",
+                     "PlatformDependencies": [{"PlatformName": "Windows.Desktop"}]}]
+        products = {
+            "9NGPGAME0001": {"LocalizedProperties": [{"ProductTitle": "Game Pass Game"}], "pk": pkg("9NGPGAME0001")},
+            "9NEAPLAY0001": {"LocalizedProperties": [{"ProductTitle": "EA Play Game", "PublisherName": "Electronic Arts"}], "pk": []},
+            "9NUBIPLUS001": {"LocalizedProperties": [{"ProductTitle": "Ubisoft+ Game", "PublisherName": "Ubisoft"}], "pk": []},
+            "9NOWNED00001": {"LocalizedProperties": [{"ProductTitle": "Bought Game"}], "pk": pkg("9NOWNED00001"),
+                             "ProductType": "Game"},
+            "9NOWNEDDLC01": {"LocalizedProperties": [{"ProductTitle": "Bought Add-on"}], "pk": pkg("9NOWNEDDLC01"),
+                             "ProductType": "Durable"},
+        }
+
+        def fake_http(url: str, timeout: float = 15.0):
+            if "sigls" in url:
+                sigl_calls.append(url)
+                return MEMBERSHIP_SIGL
+            import urllib.parse
+            ids = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["bigIds"][0].split(",")
+            out = []
+            for pid in ids:
+                p = dict(products[pid])
+                p["ProductId"] = pid
+                p["DisplaySkuAvailabilities"] = [{"Sku": {"Properties": {"Packages": p.pop("pk")}}}]
+                out.append(p)
+            return {"Products": out}
+        return fake_http
+
+    def _catalogue(self, prov, library_out):
+        from mudosd import procutil
+        calls = []
+        run = AsyncMock(side_effect=library_out) if isinstance(library_out, Exception) else AsyncMock(return_value=library_out)
+        with patch("mudosd.providers.xodus._http_json", side_effect=self._fake_http(calls)), \
+             patch.object(procutil, "run", run):
+            entries = asyncio.run(prov.catalogue())
+        return sorted(e["key"] for e in entries), calls, run
+
+    def _library(self, *pids):
+        return json.dumps({"entitlements": [{"productId": p, "status": "Active"} for p in pids]})
+
+    def test_ultimate_gets_everything_pc_game_pass_no_ubisoft_plus(self):
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._make_prov(Path(td))
+            keys, sigls, run = self._catalogue(prov, self._library("CFQ7TTC0KHS0"))
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001", "9NUBIPLUS001"])
+            self.assertEqual(run.await_args.args[0], ["/fake/xodus-cli", "library", "--json", "--market", "GB"])
+            self.assertIn("609d944c-d395-4c0a-9ea4-e9f39b52c1ad", sigls[0])
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._make_prov(Path(td))
+            keys, _, _ = self._catalogue(prov, self._library("CFQ7TTC0KGQ8"))
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001"])
+
+    def test_no_pc_game_pass_lists_owned_games_only(self):
+        for membership in ((), ("CFQ7TTC0K6L8",), ("CFQ7TTC0P85B",), ("CFQ7TTC0K5DJ",)):
+            with tempfile.TemporaryDirectory() as td:
+                prov = self._make_prov(Path(td))
+                keys, sigls, _ = self._catalogue(prov, self._library(*membership, "9NOWNED00001", "9NOWNEDDLC01"))
+                self.assertEqual(sigls, [], membership)                   # the Game Pass list is not even read
+                self.assertEqual(keys, ["9NOWNED00001"], membership)      # owned game, not its add-on
+                self.assertEqual(prov._auth()["membership"]["tier"],
+                                 {(): "none", ("CFQ7TTC0K6L8",): "essential", ("CFQ7TTC0P85B",): "premium",
+                                  ("CFQ7TTC0K5DJ",): "console"}[membership])
+
+    def test_installed_games_stay_whatever_the_membership(self):
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._make_prov(Path(td))
+            game = prov.ctx.paths.install_root(prov.id) / "9NOLDGAME001"
+            game.mkdir(parents=True)
+            (game / ".mudos-xodus.json").write_text(json.dumps({"productId": "9NOLDGAME001", "title": "Old Game"}))
+            keys, _, _ = self._catalogue(prov, self._library())
+            self.assertEqual(keys, ["9NOLDGAME001"])
+
+    def test_check_is_cached_and_failures_fall_back_safely(self):
+        from mudosd import procutil
+        from mudosd.providers import xodus as xmod
+        with tempfile.TemporaryDirectory() as td:
+            prov = self._make_prov(Path(td))
+            self._catalogue(prov, self._library("CFQ7TTC0KGQ8"))
+            # Within the TTL the CLI is not asked again.
+            keys, _, run = self._catalogue(prov, self._library())
+            run.assert_not_awaited()
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001"])
+            # Past the TTL a failed check (offline) keeps the last answer...
+            auth = prov._auth()
+            auth["membership"]["checkedAt"] -= xmod.MEMBERSHIP_TTL + 60
+            prov._save_auth(auth)
+            keys, _, run = self._catalogue(prov, procutil.CommandError(["xodus-cli"], 1, "offline"))
+            run.assert_awaited()
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001"])
+            # ...as does an answer that could not verify the membership.
+            keys, _, _ = self._catalogue(prov, json.dumps({"entitlements": [{"productId": "9NOWNED00001"}],
+                                                           "partial": True}))
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001", "9NOWNED00001"])
+            # Past a week with no answer: unknown, so the full list as before.
+            auth = prov._auth()
+            auth["membership"]["checkedAt"] -= xmod.MEMBERSHIP_STALE + 60
+            prov._save_auth(auth)
+            keys, _, _ = self._catalogue(prov, procutil.CommandError(["xodus-cli"], 1, "offline"))
+            self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001", "9NUBIPLUS001"])
