@@ -27,6 +27,7 @@ from mudosd.providers.ubisoft import (
     parse_ubisoft_capture,
     parse_ubisoft_link_capture,
     parse_ubisoft_profiles_xbox,
+    ubisoft_display_title,
 )
 from mudosd.rpc import RpcServer
 from mudosd.runners import RunnerManager
@@ -652,6 +653,47 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                         await fresh.install({"provider": "xodus", "key": "9NN1M88HL5M6", "title": "Assassin's Creed 2"}, None)
                     self.assertIn("429", str(cm.exception))
                     exec_mock.assert_not_called()
+
+    def test_demux_codenames_get_store_titles(self) -> None:
+        # The eight codenames seen in a real catalogue.json (dev.16 console).
+        seen = {
+            46: "Far Cry 03", 273: "Assassin's Creed 07", 420: "Far Cry 05", 1651: "Assassin's Creed 12",
+            1847: "Assassin's Creed 13", 1848: "Assassin's Creed 14", 1875: "Assassin's Creed 15",
+            3353: "watch_dogs03",
+        }
+        titles = {pid: ubisoft_display_title(pid, name) for pid, name in seen.items()}
+        self.assertEqual(titles[46], "Far Cry 3")
+        self.assertEqual(titles[420], "Far Cry 4")
+        self.assertEqual(titles[1875], "Assassin's Creed Syndicate")
+        self.assertEqual(titles[3353], "Watch Dogs: Legion")
+        for pid, title in titles.items():
+            self.assertNotRegex(title, r"\d{2}$", f"{pid} still a codename: {title}")
+        # Proper names are kept, even for a mapped ID; unknown codenames are left alone.
+        self.assertEqual(ubisoft_display_title(1875, "Assassin's Creed® Syndicate Gold"), "Assassin's Creed® Syndicate Gold")
+        self.assertEqual(ubisoft_display_title(5059, "Assassin's Creed® Odyssey"), "Assassin's Creed® Odyssey")
+        self.assertEqual(ubisoft_display_title(99999, "Some Game 04"), "Some Game 04")
+        self.assertEqual(ubisoft_display_title("x", "Far Cry 03"), "Far Cry 03")
+        self.assertEqual(ubisoft_display_title(273, ""), "Assassin's Creed IV Black Flag")
+
+    async def test_catalogue_and_resolve_use_store_titles_for_codenames(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._save_auth({"signedIn": True, "username": "UbiPlayer"})
+                provider._save_cached_catalogue([
+                    {"product_id": 1875, "name": "Assassin's Creed 15", "installable": True},
+                    {"product_id": 3353, "name": "watch_dogs03", "installable": True},
+                    {"product_id": 2688, "name": "WATCH_DOGS® 2", "installable": True},
+                ])
+                with patch.object(provider, "_run_optima") as run_mock:
+                    titles = sorted(e["title"] for e in await provider.catalogue())
+                    self.assertEqual(titles, ["Assassin's Creed Syndicate", "WATCH_DOGS® 2", "Watch Dogs: Legion"])
+                    # A Game Pass title named properly matches the codenamed product.
+                    pid, title = await provider._resolve_product(
+                        {"provider": "xodus", "key": "9P4D0K92BM7V", "title": "Watch Dogs: Legion"})
+                    self.assertEqual((pid, title), (3353, "Watch Dogs: Legion"))
+                    run_mock.assert_not_called()
 
 
 if __name__ == "__main__":

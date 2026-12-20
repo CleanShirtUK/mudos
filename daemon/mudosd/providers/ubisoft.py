@@ -54,6 +54,41 @@ GAMEPASS_API_BASE = (
 # Official Ubisoft Game Pass PC probe titles (Far Cry 5, AC Origins, R6 Siege).
 GAMEPASS_OWNERSHIP_PROBE_IDS = (1803, 3539, 635)
 
+# Ubisoft's ownership API (optima-cli list-games) names some products by
+# their internal Demux codenames ("Far Cry 03", "Assassin's Creed 15",
+# "watch_dogs03") instead of their store titles. Known product IDs get their
+# real names; a name is only replaced when it looks like such a codename, so
+# a product Ubisoft does name properly keeps its own title. IDs agree with
+# managed_launchers.UBISOFT_GAME_IDS (46, 420, 1875) and Ubisoft Connect's
+# uplay://launch/<id> links.
+UBISOFT_DEMUX_TITLES: dict[int, str] = {
+    46: "Far Cry 3",
+    273: "Assassin's Creed IV Black Flag",
+    420: "Far Cry 4",
+    1651: "Assassin's Creed Chronicles: China",
+    1847: "Assassin's Creed Chronicles: India",
+    1848: "Assassin's Creed Chronicles: Russia",
+    1875: "Assassin's Creed Syndicate",
+    3353: "Watch Dogs: Legion",
+}
+# "Far Cry 03", "Assassin's Creed 07", "watch_dogs03": a series name and a
+# bare two-digit number, never a store title's roman numeral or subtitle.
+_DEMUX_CODENAME = re.compile(r"^[A-Za-z][A-Za-z' _]*?[ _]?\d{2}$")
+
+
+def ubisoft_display_title(product_id: Any, name: str) -> str:
+    """The store title for a Ubisoft product whose name is a Demux codename."""
+    name = str(name or "").strip()
+    try:
+        pid = int(product_id)
+    except (TypeError, ValueError):
+        return name
+    real = UBISOFT_DEMUX_TITLES.get(pid)
+    if real and (not name or _DEMUX_CODENAME.match(name) or name == str(pid)):
+        return real
+    return name
+
+
 LOGGED_IN_URL = (
     f"https://connect.ubisoft.com/logged-in.html"
     f"?appId={CLUB_APP_ID}&lang=en-US&genomeId={CLUB_GENOME_ID}"
@@ -1018,7 +1053,7 @@ class UbisoftProvider(Provider):
                 pid = str(int(item["product_id"]))
             except (TypeError, ValueError):
                 continue
-            title = str(item.get("name") or pid).strip()
+            title = ubisoft_display_title(pid, str(item.get("name") or pid)) or pid
             rec = recorded.get(pid)
             inst_path = ""
             if rec and Path(rec["path"]).is_dir():
@@ -1048,7 +1083,7 @@ class UbisoftProvider(Provider):
             size = await asyncio.to_thread(_dir_size, path)
             entries[pid] = {
                 "key": pid,
-                "title": rec.get("title") or pid,
+                "title": ubisoft_display_title(pid, rec.get("title") or "") or pid,
                 "platform": "windows",
                 "installed": True,
                 "install_path": str(path),
@@ -1067,7 +1102,7 @@ class UbisoftProvider(Provider):
             size = await asyncio.to_thread(_dir_size, Path(inst_path))
             entries[pid] = {
                 "key": pid,
-                "title": str(centry.get("title") or pid),
+                "title": ubisoft_display_title(pid, str(centry.get("title") or "")) or pid,
                 "platform": "windows",
                 "installed": True,
                 "install_path": inst_path,
@@ -1096,21 +1131,24 @@ class UbisoftProvider(Provider):
 
         want = partner_title(str(game.get("title") or ""))
 
+        def _name(g: dict[str, Any]) -> str:
+            return ubisoft_display_title(g.get("product_id"), str(g.get("name") or ""))
+
         def _match_owned(items: list[dict[str, Any]]) -> tuple[int, str] | None:
             if not items or not want:
                 return None
-            exact = [g for g in items if partner_title(str(g.get("name") or "")) == want]
+            exact = [g for g in items if partner_title(_name(g)) == want]
             if len(exact) == 1:
                 g = exact[0]
-                return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
+                return int(g["product_id"]), _name(g) or str(game.get("title") or g["product_id"])
             prefix = [
                 g for g in items
-                if (cand := partner_title(str(g.get("name") or "")))
+                if (cand := partner_title(_name(g)))
                 and (cand.startswith(want) or want.startswith(cand))
             ]
             if len(prefix) == 1:
                 g = prefix[0]
-                return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
+                return int(g["product_id"]), _name(g) or str(game.get("title") or g["product_id"])
             return None
 
         # Prefer cached catalogue or static ID map before spawning `optima-cli list-games`
