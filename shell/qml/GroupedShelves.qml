@@ -75,7 +75,7 @@ FocusScope {
             readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
             readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
             width: rows.width
-            height: 64 + 448
+            height: header.height + 8 + 448
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -101,26 +101,12 @@ FocusScope {
                 onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
             }
 
-            Row {
+            ShelfHeader {   // title, its count under it (OBS-12)
                 id: header
                 x: view.sideMargin
-                spacing: 20
-                height: 56
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.name
-                    color: Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLarge
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: games.count + (games.count === 1 ? " game" : " games")
-                    color: Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                }
+                width: shelf.width - 2 * view.sideMargin
+                title: shelf.name
+                subtitle: (games.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(games.count)))
             }
 
             ListView {

@@ -90,18 +90,22 @@ FocusScope {
         bottomMargin: tab.footer > 0 ? 116 : 140
         cacheBuffer: 1600
         // What this space is, next to Library (installed) and Store (new games).
-        header: Text {
-            x: tab.side
-            width: shelves.width - 2 * tab.side
-            height: visible ? implicitHeight + 20 : 0
+        header: Item {   // its height from the text's: on the Text itself that looped
+            width: shelves.width
+            height: visible ? note.implicitHeight + 20 : 0
             visible: tab.portsUnavailable || tab.portsLoading
-            text: tab.portsLoading ? qsTr("Checking native versions…") : qsTr("Native ports unavailable. Press X to retry.")
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-            elide: Text.ElideRight
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+            Text {
+                id: note
+                x: tab.side
+                width: parent.width - 2 * tab.side
+                text: tab.portsLoading ? qsTr("Checking native versions…") : qsTr("Native ports unavailable. Press X to retry.")
+                wrapMode: Text.WordWrap   // wrapped, never shrunk or cut (OBS-12)
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
         }
 
         delegate: FocusScope {
@@ -121,7 +125,7 @@ FocusScope {
             readonly property bool onPortsAll: portsShelf && portRow.currentIndex === 0
             readonly property var focusPort: portsShelf && portRow.currentIndex > 0 ? tab.readyPorts[portRow.currentIndex - 1] : null
             width: shelves.width
-            height: 64 + (portsShelf ? 448 : signedOut || !provider.available || games.count === 0 ? 150 : 448)
+            height: header.height + 8 + (portsShelf ? 448 : signedOut || !provider.available || games.count === 0 ? 150 : 448)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -145,34 +149,23 @@ FocusScope {
                 onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
             }
 
-            Row {
+            // Title, then what the shelf holds or why it is empty, wrapped
+            // under it (OBS-12: beside it, a long line ran off the screen).
+            ShelfHeader {
                 id: header
                 x: tab.side
-                spacing: 20
-                height: 56
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.portsShelf ? "Native versions of games you own" : Sources.shelfName(shelf)
-                    color: Theme.text
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLarge
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: shelf.portsShelf ? "Often sharper and smoother. One press installs it, and the game too if needed"
-                        : shelf.platform ? shelf.provider.name + " · " + shelf.platform.games + " games"
-                        : shelf.provider.id === "flatpak" ? "Free games from Flathub"
-                        : !shelf.provider.available ? shelf.provider.reason
-                        : (shelf.provider.account ? "Signed in as " + shelf.provider.account.name : "")
-                          + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
-                          + (shelf.provider.refreshing ? "Updating…"
-                             : shelf.provider.error ? qsTr("Could not update: %1").arg(shelf.provider.error)
-                             : games.count ? games.count + (games.count === 1 ? " game" : " games") : "")
-                    color: shelf.provider.error || !shelf.provider.available ? Theme.warn : Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                }
+                width: shelf.width - 2 * tab.side
+                title: shelf.portsShelf ? qsTr("Native versions of games you own") : Sources.shelfName(shelf)
+                subtitle: shelf.portsShelf ? qsTr("Often sharper and smoother. One press installs it, and the game too if needed")
+                    : shelf.platform ? qsTr("%1 · %2").arg(shelf.provider.name).arg((shelf.platform.games === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(shelf.platform.games))))
+                    : shelf.provider.id === "flatpak" ? qsTr("Free games from Flathub")
+                    : !shelf.provider.available ? shelf.provider.reason
+                    : (shelf.provider.account ? qsTr("Signed in as %1").arg(shelf.provider.account.name) : "")
+                      + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
+                      + (shelf.provider.refreshing ? qsTr("Updating…")
+                         : shelf.provider.error ? qsTr("Could not update: %1").arg(shelf.provider.error)
+                         : games.count ? (games.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(games.count))) : "")
+                subtitleColor: shelf.provider.error || !shelf.provider.available ? Theme.warn : Theme.textDim
             }
 
             // Signed out / unavailable: one clear action instead of an empty shelf.

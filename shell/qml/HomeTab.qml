@@ -183,6 +183,10 @@ FocusScope {
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
+            width: parent.width - Theme.margin
+            wrapMode: Text.WordWrap   // a long source and history wrap, never run off (OBS-12)
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
     }
 
@@ -203,6 +207,9 @@ FocusScope {
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(implicitWidth, tab.width - 2 * Theme.margin)
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
             text: "Sign in to your stores, then install what you own from Available."
             color: Theme.textDim
             font.family: Theme.font

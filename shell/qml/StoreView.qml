@@ -127,18 +127,22 @@ FocusScope {
         preferredHighlightBegin: headerItem ? headerItem.height : 0
         preferredHighlightEnd: Math.max(0, height - 420)
         // What this space is, next to Library (installed) and Available (one press).
-        header: Text {
-            x: view.sideMargin
-            width: shelves.width - 2 * view.sideMargin
-            height: visible ? implicitHeight + 20 : 0
+        header: Item {   // its height from the text's: on the Text itself that looped
+            width: shelves.width
+            height: visible ? note.implicitHeight + 20 : 0
             visible: view.sections.length > 0 && (view.unavailable.length > 0 || !!view.error)
-            text: view.error || qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-            elide: Text.ElideRight
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+            Text {
+                id: note
+                x: view.sideMargin
+                width: parent.width - 2 * view.sideMargin
+                text: view.error || qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
+                wrapMode: Text.WordWrap   // wrapped, never shrunk or cut (OBS-12)
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
         }
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1400
@@ -154,33 +158,12 @@ FocusScope {
             height: shelfHeader.height + 4 + row.height
             focus: ListView.isCurrentItem
 
-            Column {
+            ShelfHeader {   // its subtitle wrapped under the title, never cut (OBS-12)
                 id: shelfHeader
                 x: view.sideMargin
                 width: parent.width - 2 * view.sideMargin
-                spacing: 4
-                Text {
-                    width: parent.width
-                    text: shelf.modelData.title
-                    color: Theme.text
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                    elide: Text.ElideRight
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLarge
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    visible: shelf.hasSub
-                    width: parent.width
-                    text: shelf.modelData.subtitle || ""
-                    color: Theme.textDim
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
-                    elide: Text.ElideRight
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                }
+                title: shelf.modelData.title || ""
+                subtitle: shelf.hasSub ? shelf.modelData.subtitle : ""
             }
             ListView {
                 id: row
