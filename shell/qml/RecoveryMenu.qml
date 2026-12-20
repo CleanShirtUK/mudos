@@ -42,7 +42,22 @@ FocusScope {
             { text: "Try 8 cores again", detail: "From the next full start. If it fails again, this screen comes back.",
               action: () => { Boot.coresRetry(); menu.say("The spare cores will be tried at the next start.") } },
         ]
-        return { title: "Recovery", items: cores.concat([
+        // Started from a snapshot: keep it for good, or go back (the main
+        // system is what the loader starts by default).
+        const snap = Boot.bootedSnapshot < 0 ? [] : [
+            { text: qsTr("Restore this snapshot permanently"),
+              detail: qsTr("Snapshot #%1 becomes the main system, then the console restarts").arg(Format.number(Boot.bootedSnapshot)),
+              action: () => menu.open({ title: qsTr("Restore Snapshot #%1 permanently?").arg(Format.number(Boot.bootedSnapshot)),
+                                        note: qsTr("It replaces the system the console normally starts. Your games, saves and settings are not touched."),
+                                        items: [
+                  { text: qsTr("Yes, restore and restart"),
+                    action: () => { Boot.restoreSnapshot(Boot.bootedSnapshot); menu.say(qsTr("Restoring. The console restarts by itself.")) } },
+                  { text: qsTr("No"), action: () => menu.back() },
+              ] }) },
+            { text: qsTr("Return to main system"), detail: qsTr("Restart into the system the console normally starts"),
+              action: () => menu.open(confirmPage(qsTr("Restart into the main system?"), () => Boot.restart())) },
+        ]
+        return { title: "Recovery", items: cores.concat(snap).concat([
             { text: Boot.standalone ? "Start the console" : "Continue to the console",
               detail: "Carry on as normal", action: () => menu.continued() },
             { text: "Start an earlier version", detail: "Another kernel, or the system as it was before a change. Only for the next start.",
@@ -137,7 +152,10 @@ FocusScope {
         Text {
             width: parent.width
             visible: text !== ""
-            text: menu.pages.length > 1 ? (menu.page.note || "") : (menu.reasons[menu.reason] || "")
+            text: menu.pages.length > 1 ? (menu.page.note || "")
+                  : [menu.reasons[menu.reason] || "",
+                     Boot.bootedSnapshot >= 0 ? qsTr("The console is running from Snapshot #%1.").arg(Format.number(Boot.bootedSnapshot)) : ""]
+                        .filter(t => !!t).join(" ")
             color: menu.dim
             font.family: menu.font
             font.pixelSize: 28

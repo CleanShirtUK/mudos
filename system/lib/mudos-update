@@ -18,7 +18,12 @@ Mudos updates and system updates run independently from System › Updates:
   * "all": both (legacy CLI default).
 
 Before anything changes, a btrfs snapshot (Snapper), which the recovery menu
-can start. Progress goes to /run/mudos/update.json, readable by the console
+can start. Started from one of those snapshots (Limine's Snapshots entries: /
+is /@/.snapshots/<N>/snapshot, read-only), nothing is updated: Snapper cannot
+snapshot from there (".snapshots is not a btrfs subvolume"), and the update
+would be lost anyway. System › Updates offers to restore that snapshot
+permanently (mudos-helper restore-snapshot:<N>) or to go back to the main
+system instead. Progress goes to /run/mudos/update.json, readable by the console
 user; mudosd follows it. Nothing here takes input from the console user
 beyond the channel file root owns: what to install is worked out again here.
 """
@@ -148,6 +153,37 @@ def pending_packages() -> list[dict]:
     return out
 
 
+_SNAPSHOT_SOURCE = re.compile(r"/\.?snapshots/([0-9]+)/snapshot\]?$")
+_SNAPSHOT_CMDLINE = re.compile(r"rootflags=\S*subvol=\S*?/([0-9]+)/snapshot(?:\s|,|$)")
+
+
+def booted_snapshot(source: str | None = None, cmdline: str | None = None) -> int | None:
+    """The Snapper snapshot / was started from (findmnt's SOURCE, e.g.
+    /dev/nvme0n1p2[/@/.snapshots/12/snapshot]; else the kernel command
+    line's rootflags), or None on the main system."""
+    if source is None:
+        try:
+            source = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/"], capture_output=True,
+                                    text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            source = ""
+    if m := _SNAPSHOT_SOURCE.search(source or ""):
+        return int(m.group(1))
+    if cmdline is None:
+        try:
+            cmdline = Path("/proc/cmdline").read_text()
+        except OSError:
+            cmdline = ""
+    if m := _SNAPSHOT_CMDLINE.search(cmdline or ""):
+        return int(m.group(1))
+    return None
+
+
+def snapshot_refusal(number: int) -> str:
+    return (f"This console is running from Snapshot #{number}. Restore it permanently or return to "
+            "the main system in System › Updates before updating.")
+
+
 def restart_for(packages: list[str], mudos: bool) -> str:
     if any(REBOOT.match(p) for p in packages):
         return "reboot"
@@ -158,7 +194,8 @@ def check() -> dict:
     have = installed()
     chan = channel()
     result = {"channel": chan, "installed": {k: have.get(k, "") for k in ("tag", "commit")},
-              "release": None, "packages": [], "restart": "", "error": "", "checked": time.time()}
+              "release": None, "packages": [], "restart": "", "error": "", "checked": time.time(),
+              "snapshot": booted_snapshot()}
     errors = []
     try:
         result["release"] = offered(chan, have)
@@ -392,6 +429,12 @@ def apply(scope: str = "all") -> int:
         print("an update is already running", file=sys.stderr)
         return 1
     status = Status()
+    if (booted := booted_snapshot()) is not None:
+        # Never snapper (or pacman) inside a read-only snapshot: say why instead.
+        status.set(scope=scope, state="failed", stage="Running from a snapshot", error=snapshot_refusal(booted),
+                   finished=time.time(), snapshot=booted)
+        print(snapshot_refusal(booted), file=sys.stderr)
+        return 1
     status.set(scope=scope, stage="Checking what is new")
     rel: dict | None = None
     before = installed_versions()

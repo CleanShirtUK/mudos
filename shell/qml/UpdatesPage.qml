@@ -11,6 +11,31 @@ SubPage {
     property var status: ({})
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
+    // Started from a Snapper snapshot (the boot menu's Snapshots, or
+    // Recovery › Start an earlier version): updates wait, and the page offers
+    // to keep that snapshot for good or to go back to the main system. The
+    // daemon says which; the shell knows too when the daemon has not answered.
+    readonly property int snapshot: page.status.snapshot !== undefined && page.status.snapshot !== null
+                                    ? page.status.snapshot : Boot.bootedSnapshot
+    readonly property bool inSnapshot: page.snapshot >= 0
+    property bool restoring: false
+    function restoreSnapshot() {
+        confirm.ask(qsTr("Restore Snapshot #%1 permanently?").arg(Format.number(page.snapshot)),
+                    qsTr("The system as it is in this snapshot becomes the main system, replacing the one the console normally starts. The console restarts when it is done. Your games, saves and settings in your home folder are not touched."),
+                    qsTr("Restore and restart"), () => {
+                        page.restoring = true
+                        Backend.call("updates.restoreSnapshot", { id: page.snapshot }, (r, e) => {
+                            page.restoring = false
+                            if (e) page.shell.toast(e, "bad")
+                        })
+                    })
+    }
+    function returnToMain() {
+        confirm.ask(qsTr("Return to the main system?"),
+                    qsTr("The console restarts into its main system. Snapshot #%1 stays available in Recovery › Start an earlier version.").arg(Format.number(page.snapshot)),
+                    qsTr("Restart"), () => Backend.call("updates.returnToMain", {}, (r, e) => { if (e) page.shell.toast(e, "bad") }), false)
+    }
+
     readonly property var run: page.status.run || {}
     readonly property bool running: page.run.state === "running"
     readonly property var release: page.status.release || null
@@ -69,14 +94,16 @@ SubPage {
 
     aside: ({
         title: qsTr("System details"),
-        about: page.running
+        about: page.inSnapshot
+               ? qsTr("This console is running from Snapshot #%1, a read-only copy of the system from before a change. Updates wait until you either restore this snapshot permanently or return to the main system.").arg(Format.number(page.snapshot))
+               : page.running
                ? qsTr("The console stays usable while updating. Keep it powered on.")
                : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
                : page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
                : (page.mudosAvailable || page.packagesAvailable)
                  ? qsTr("Mudos updates and system updates run independently. A snapshot is taken before either installs so you can recover the previous version.")
                : qsTr("Games, ports, apps and Proton update by themselves when nothing is playing; you'll see them in Downloads. Mudos and system updates ask first."),
-        facts: [
+        facts: (page.inSnapshot ? [{ label: qsTr("Running from"), value: qsTr("Snapshot #%1").arg(Format.number(page.snapshot)), tone: "warn" }] : []).concat([
             { label: qsTr("Mudos"), value: page.mudosFact,
               tone: page.mudosAvailable ? "warn"
                     : (page.status.checked && !page.status.checking && !page.status.unavailable && !page.status.error ? "good" : "") },
@@ -84,8 +111,8 @@ SubPage {
               tone: page.packagesAvailable ? "warn" : page.status.error ? "bad"
                     : (page.status.checked && !page.status.checking && !page.status.unavailable ? "good" : "") },
             { label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) },
-        ].concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
-        note: page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
+        ]).concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
+        note: page.inSnapshot ? "" : page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
               : page.status.error || (page.release && page.release.notes ? page.release.notes.split("\n")[0] : "") })
     asideMinHeight: 560
 
@@ -94,7 +121,19 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: true
-        items: [].concat(
+        items: page.inSnapshot ? [
+            { heading: qsTr("Running from Snapshot #%1").arg(Format.number(page.snapshot)) },
+            { text: page.restoring ? qsTr("Restoring…") : qsTr("Restore this snapshot permanently"),
+              subtitle: qsTr("Makes Snapshot #%1 the main system, then restarts").arg(Format.number(page.snapshot)),
+              enabled: !page.restoring && !page.status.playing,
+              action: () => page.restoreSnapshot() },
+            { text: qsTr("Return to main system"),
+              subtitle: qsTr("Restarts into the system the console normally starts"),
+              enabled: !page.restoring,
+              action: () => page.returnToMain() },
+            { text: qsTr("Update Mudos"), subtitle: qsTr("Waits until the console runs its main system"), enabled: false },
+            { text: qsTr("Update system"), subtitle: qsTr("Waits until the console runs its main system"), enabled: false },
+        ] : [].concat(
             page.running ? [{ text: page.runningLabel, detail: page.run.stage || "", enabled: false, action: () => {} }] : [],
             !page.running && page.status.restart
                 ? [{ text: qsTr("Restart now"), detail: page.status.restart === "session" ? qsTr("A few seconds") : "",
@@ -122,4 +161,5 @@ SubPage {
                                        r => page.shell.toast(page.dev ? qsTr("Following pre-releases (Dev): newer, less tested")
                                                                       : qsTr("Following full releases (Stable)"), "info")) }])
     }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

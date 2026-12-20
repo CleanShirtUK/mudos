@@ -13,6 +13,9 @@
 #                 after uses the standard kernel and the console shows recovery
 #   trial-ok      the trial start finished: back to the normal default
 #   update-channel:<main|dev>  the release channel System › Updates follows
+#   restore-snapshot:<N>  started from Snapper snapshot N (Limine's Snapshots
+#                 entries): make it the main system for good, then restart.
+#                 N must be digits and the snapshot / is running from now.
 #   remote-on     SSH on, keys only, home network (System › Remote access)
 #   remote-off    SSH off
 #   bc250-cores:<trial|keep|retry|stock>  the BC-250's two spare CPU cores
@@ -38,6 +41,20 @@ main_entry() {
         sed -nE 's|^default_entry:[[:space:]]*\+?(.*[^[:space:]])[[:space:]]*$|\1|p' "$conf" | head -1 | tr '/' '.'
         return
     done
+}
+
+# The Snapper snapshot / was started from (/@/.snapshots/<N>/snapshot), or "".
+booted_snapshot() {
+    local src cmdline
+    src=$(findmnt -n -o SOURCE / 2>/dev/null || true)
+    if [[ $src =~ /\.?snapshots/([0-9]+)/snapshot\]?$ ]]; then
+        echo "${BASH_REMATCH[1]}"
+        return
+    fi
+    cmdline=$(</proc/cmdline)
+    if [[ $cmdline =~ rootflags=[^[:space:]]*subvol=[^[:space:]]*/([0-9]+)/snapshot([[:space:],]|$) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    fi
 }
 
 # Keep mount targets below a root-controlled directory. A writable parent
@@ -455,6 +472,28 @@ timezone:*)
     [[ "$zone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$ && "$zone" != *..* && -f "/usr/share/zoneinfo/$zone" ]] \
         || { echo "unknown time zone: $zone" >&2; exit 2; }
     timedatectl set-timezone "$zone"
+    ;;
+restore-snapshot:*)
+    # System › Updates, started from a snapshot: make it the main system.
+    id=${action#restore-snapshot:}
+    [[ $id =~ ^[0-9]{1,9}$ ]] || { echo "not a snapshot number: $id" >&2; exit 2; }
+    booted=$(booted_snapshot)
+    [[ -n $booted ]] || { echo "not running from a snapshot" >&2; exit 2; }
+    [[ $booted == "$id" ]] || { echo "running from snapshot $booted, not $id" >&2; exit 2; }
+    command -v limine-snapper-restore >/dev/null \
+        || { echo "limine-snapper-restore is not installed" >&2; exit 2; }
+    # As root it runs `limine-snapper-sync --restore` (RESTORE_METHOD from
+    # /etc/limine-snapper-sync.conf, "replace" on Mudos), which asks first:
+    # "Restore snapshot N? [r] restore | [l] list | [c] cancel", then y/N
+    # questions (clean up, close the terminal), then its own "Reboot now?
+    # [Y/n]". Answer restore, and no to everything after, so the restart is
+    # ours and only follows a restore that succeeded. Anything it asks that
+    # these answers do not fit ends it (EOF) or the timeout does: no restart.
+    if ! printf 'r\nn\nn\nn\nn\n' | timeout 1200 limine-snapper-restore; then
+        echo "the restore of snapshot $id did not finish" >&2
+        exit 1
+    fi
+    systemctl reboot
     ;;
 update-channel:main|update-channel:dev)
     install -d -m755 /etc/mudos

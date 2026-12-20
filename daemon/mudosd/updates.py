@@ -16,6 +16,11 @@
   the graphics/Vulkan SONAME check, and asks for a restart when needed.
 
 Checks run a few minutes after start and every six hours, and on request.
+
+Started from a Snapper snapshot (Limine's Snapshots entries), nothing updates:
+the page says the console runs from Snapshot #N and offers to restore it
+permanently (mudos-helper restore-snapshot:<N>, then a restart) or to return
+to the main system (a plain restart: the default entry boots /@).
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -44,12 +50,40 @@ UNIT_MUDOS = "mudos-update@mudos.service"
 UNIT_SYSTEM = "mudos-update@system.service"
 UNITS = (UNIT_MUDOS, UNIT_SYSTEM, UNIT)
 CHANNELS = ("main", "dev")
+MOUNTINFO = Path("/proc/self/mountinfo")
+# The root of the filesystem mounted at / (mountinfo's 4th field), when it is
+# a Snapper snapshot: /@/.snapshots/<N>/snapshot.
+_SNAPSHOT_ROOT = re.compile(r"/\.?snapshots/([0-9]+)/snapshot$")
+
+
+def booted_snapshot(mountinfo: Path = MOUNTINFO) -> int | None:
+    """The Snapper snapshot / is mounted from, or None on the main system."""
+    try:
+        lines = mountinfo.read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 4 and fields[4] == "/":
+            root = fields[3].replace("\\040", " ")
+            if m := _SNAPSHOT_ROOT.search(root):
+                return int(m.group(1))
+            return None
+    return None
+
+
+def snapshot_refusal(number: int) -> str:
+    return (f"This console is running from Snapshot #{number}. Restore it permanently or "
+            "return to the main system before updating.")
 
 
 class Updates:
-    def __init__(self, ctx: "Context", status_file: Path = STATUS) -> None:
+    def __init__(self, ctx: "Context", status_file: Path = STATUS, mountinfo: Path = MOUNTINFO) -> None:
         self.ctx = ctx
         self.status_file = status_file
+        # What / is for this whole boot: a snapshot only by starting from one.
+        self.snapshot = booted_snapshot(mountinfo)
+        self._restoring = False
         self._system: dict = {}
         self._games: dict[str, str] = {}      # game id -> title
         self._apps = 0
@@ -211,6 +245,8 @@ class Updates:
             return {}
 
     async def _start_update(self, unit: str) -> dict:
+        if self.snapshot is not None:
+            raise RpcError(snapshot_refusal(self.snapshot), code=409)
         if self._run_state().get("state") == "running":
             return self.rpc_status()
         if self._playing():
@@ -253,6 +289,39 @@ class Updates:
             if await proc.wait() == 0:
                 return True
         return False
+
+    # ---- started from a snapshot ---------------------------------------------------
+    async def rpc_restore_snapshot(self, id: Any) -> dict:   # noqa: A002 - the RPC's own name
+        """Make the snapshot running now the main system, then restart (root's
+        mudos-helper checks the number again against what / is)."""
+        number = str(id).strip()
+        if not number.isdigit() or not number.isascii():
+            raise RpcError("Not a snapshot number")
+        if self.snapshot is None:
+            raise RpcError("The console is not running from a snapshot", code=409)
+        if int(number) != self.snapshot:
+            raise RpcError(f"The console is running from Snapshot #{self.snapshot}, not #{int(number)}", code=409)
+        if self._playing():
+            raise RpcError("Quit the game first.", code=409)
+        if self._restoring:
+            return self.rpc_status()
+        self._restoring = True
+        self._push()
+        try:
+            # The helper restarts the console once the restore succeeded.
+            await procutil.run_helper(f"restore-snapshot:{self.snapshot}", timeout=1500)
+        except procutil.CommandError as err:
+            raise RpcError(f"Could not restore Snapshot #{self.snapshot}: {err}") from err
+        finally:
+            self._restoring = False
+            self._push()
+        return self.rpc_status()
+
+    async def rpc_return_to_main(self) -> None:
+        """Back to the main system: the loader's default entry boots /@."""
+        if self.snapshot is None:
+            raise RpcError("The console is already running the main system", code=409)
+        await self.ctx.system.rpc_restart()
 
     async def rpc_set_channel(self, channel: str) -> dict:
         if channel not in CHANNELS:
@@ -303,6 +372,10 @@ class Updates:
             "checked": self._checked,
             "playing": self._playing(),
             "gamesWaiting": self._games_pending,
+            # Started from Snapper snapshot N (else None): updates wait, and
+            # the page offers restoring it or returning to the main system.
+            "snapshot": self.snapshot,
+            "restoringSnapshot": self._restoring,
         }
 
     def _push(self) -> None:

@@ -24,6 +24,10 @@ class Boot : public QObject {
     Q_PROPERTY(bool hasInstaller READ hasInstaller CONSTANT)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     Q_PROPERTY(QString address READ address NOTIFY onlineChanged)
+    // Started from Snapper snapshot N (Limine's Snapshots entries: / is
+    // /@/.snapshots/N/snapshot, read-only), else -1. Updates wait then; the
+    // snapshot can be made the main system, or the console go back to it.
+    Q_PROPERTY(int bootedSnapshot READ bootedSnapshot CONSTANT)
 
 public:
     explicit Boot(bool standalone, QObject *parent = nullptr);
@@ -34,6 +38,7 @@ public:
     bool hasInstaller() const;
     bool online() const { return m_online; }
     QString address() const;
+    int bootedSnapshot() const { return m_bootedSnapshot; }
 
     // What the loader can start: [{ id, title, detail, current }], newest first.
     Q_INVOKABLE QVariantList entries() const;
@@ -53,6 +58,9 @@ public:
     Q_INVOKABLE void resetMudos();        // settings and preferences; setup again (F23)
     Q_INVOKABLE void factoryRestore();    // everything of the player's (F23)
     Q_INVOKABLE void powerOff();
+    // Make the snapshot running now the main system for good, then restart
+    // (mudos-helper restore-snapshot:N checks N against / again).
+    Q_INVOKABLE void restoreSnapshot(int id);
 
 signals:
     void onlineChanged();
@@ -64,4 +72,5 @@ private:
     QString m_reason;
     bool m_standalone = false;
     bool m_online = false;
+    int m_bootedSnapshot = -1;
 };

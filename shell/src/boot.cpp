@@ -50,6 +50,24 @@ QString unitEscape(const QString &s) {
     return out;
 }
 
+// The Snapper snapshot / is mounted from (mountinfo's root field
+// /@/.snapshots/<N>/snapshot), or -1 on the main system.
+int snapshotFromMountinfo() {
+    // The preview shell (MUDOS_READONLY) can pretend, for screenshots.
+    if (qEnvironmentVariableIsSet("MUDOS_READONLY") && qEnvironmentVariableIsSet("MUDOS_PREVIEW_SNAPSHOT"))
+        return qEnvironmentVariableIntValue("MUDOS_PREVIEW_SNAPSHOT");
+    QFile f(QStringLiteral("/proc/self/mountinfo"));
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    static const QRegularExpression snap(QStringLiteral(R"(/\.?snapshots/(\d+)/snapshot$)"));
+    while (!f.atEnd()) {
+        const QList<QByteArray> cols = f.readLine().split(' ');
+        if (cols.size() < 5 || cols[4] != "/") continue;
+        const auto m = snap.match(QString::fromUtf8(cols[3]));
+        return m.hasMatch() ? m.captured(1).toInt() : -1;
+    }
+    return -1;
+}
+
 QString kernelName(const QString &kernel) {
     if (kernel.endsWith("-bc250")) return QStringLiteral("BC250 kernel");
     if (kernel.endsWith("-lts")) return QStringLiteral("long-term kernel");
@@ -61,6 +79,7 @@ Boot::Boot(bool standalone, QObject *parent) : QObject(parent), m_standalone(sta
     s_instance = this;
     m_reason = qEnvironmentVariable("MUDOS_RECOVERY");
     if (m_standalone && m_reason.isEmpty()) m_reason = QStringLiteral("crashed");
+    m_bootedSnapshot = snapshotFromMountinfo();
     // The network: a default route is enough to say it is up (the providers'
     // own sign-ins say whether the internet answers).
     auto *timer = new QTimer(this);
@@ -167,6 +186,11 @@ void Boot::finished() {
 }
 
 void Boot::startEntry(const QString &id) { helper("boot:" + id); }
+
+void Boot::restoreSnapshot(int id) {
+    if (id < 0 || id != m_bootedSnapshot) return;
+    helper(QStringLiteral("restore-snapshot:%1").arg(id));
+}
 
 void Boot::restartToRecovery() {
     if (readOnly("restart to recovery")) return;

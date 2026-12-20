@@ -178,12 +178,15 @@ FocusScope {
                                                     + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
         { text: "Updates", icon: "download",
-          detail: (tab.updates.run || {}).state === "running" ? "Updating…"
+          detail: Boot.bootedSnapshot >= 0 ? qsTr("Running from Snapshot #%1").arg(Format.number(Boot.bootedSnapshot))
+                  : (tab.updates.run || {}).state === "running" ? "Updating…"
                   : tab.updates.restart ? "Restart to finish"
                   : tab.updates.systemAvailable ? "Update available" : "",
           action: () => tab.open("UpdatesPage.qml"),
           panel: { title: "Updates",
-                   about: "Games, ports, apps and Proton update by themselves when nothing is playing. "
+                   about: Boot.bootedSnapshot >= 0
+                        ? qsTr("Running from Snapshot #%1. Restore it permanently or return to the main system before updating.").arg(Format.number(Boot.bootedSnapshot))
+                        : "Games, ports, apps and Proton update by themselves when nothing is playing. "
                         + "Updates to the system itself wait for you.",
                    facts: [
                        { label: qsTr("Mudos"),

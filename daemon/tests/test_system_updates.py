@@ -255,7 +255,8 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                                    paths=SimpleNamespace(libexec=home), jobs=SimpleNamespace(submit=mock.Mock()),
                                    rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m)))
         self.status = home / "update.json"
-        self.u = updates.Updates(self.ctx, status_file=self.status)
+        # Not this machine's /: the flow on the main system.
+        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=home / "no-mountinfo")
 
     async def check(self):
         with mock.patch.object(updates.Updates, "_check_apps", mock.AsyncMock(return_value=0)), \
@@ -504,3 +505,141 @@ class RecoveryUnits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@\n"
+SNAP_MOUNTINFO = ("22 29 0:21 / /proc rw shared:5 - proc proc rw\n"
+                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme0n1p2 "
+                  "ro,subvol=/@/.snapshots/12/snapshot\n"
+                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme0n1p2 rw,subvol=/@home\n")
+
+
+class BootedSnapshot(unittest.TestCase):
+    def test_tool_reads_findmnt_source_then_cmdline(self):
+        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2[/@/.snapshots/12/snapshot]", ""), 12)
+        self.assertIsNone(tool.booted_snapshot("/dev/nvme0n1p2[/@]", "rootflags=subvol=/@ quiet"))
+        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
+        self.assertIsNone(tool.booted_snapshot("", "rootflags=subvol=/@/.snapshots/x/snapshot"))
+
+    def test_daemon_reads_mountinfo(self):
+        with tempfile.TemporaryDirectory() as td:
+            info = Path(td) / "mountinfo"
+            info.write_text(SNAP_MOUNTINFO)
+            self.assertEqual(updates.booted_snapshot(info), 12)
+            info.write_text(MAIN_MOUNTINFO)
+            self.assertIsNone(updates.booted_snapshot(info))
+            self.assertIsNone(updates.booted_snapshot(Path(td) / "missing"))
+
+    def test_apply_refuses_inside_a_snapshot_without_snapper(self):
+        with tempfile.TemporaryDirectory() as td:
+            status = Path(td) / "update.json"
+            with mock.patch.object(tool, "STATUS", status), \
+                 mock.patch.object(tool, "booted_snapshot", return_value=12), \
+                 mock.patch.object(tool.os, "geteuid", return_value=0), \
+                 mock.patch.object(tool, "installed_versions", return_value={}), \
+                 mock.patch.object(tool, "snapshot") as snap, \
+                 mock.patch.object(tool, "run") as run:
+                self.assertEqual(tool.apply("system"), 1)
+            snap.assert_not_called()
+            run.assert_not_called()
+            data = json.loads(status.read_text())
+            self.assertEqual(data["state"], "failed")
+            self.assertEqual(data["snapshot"], 12)
+            self.assertIn("Snapshot #12", data["error"])
+            self.assertNotIn("IO error", data["error"])
+
+
+class HelperRestoreSnapshot(unittest.TestCase):
+    """mudos-helper restore-snapshot:<N>: digits only, and only the snapshot running now."""
+    HELPER = ROOT / "system/lib/mudos-helper"
+
+    def run_helper(self, action, source):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            bin_dir = Path(td)
+            log = bin_dir / "calls"
+            for name, body in {
+                "findmnt": f'echo "{source}"',
+                "limine-snapper-restore": f'cat > "{bin_dir}/answers"; echo restore >> "{log}"',
+                "systemctl": f'echo "systemctl $*" >> "{log}"',
+                "timeout": 'shift; exec "$@"',
+            }.items():
+                (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+                (bin_dir / name).chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env)
+            calls = log.read_text().splitlines() if log.exists() else []
+            answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
+            return proc.returncode, proc.stderr, calls, answers
+
+    def test_restores_the_running_snapshot_then_restarts(self):
+        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, ["restore", "systemctl reboot"])
+        self.assertTrue(answers.startswith("r\n"))         # [r] restore, then no to every question
+
+    def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
+        for action, source in [("restore-snapshot:11", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12;reboot", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:../12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12", "/dev/nvme0n1p2[/@]")]:
+            with self.subTest(action=action, source=source):
+                code, _, calls, _ = self.run_helper(action, source)
+                self.assertEqual(code, 2)
+                self.assertEqual(calls, [])
+
+
+class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await Flow.asyncSetUp(self)
+        info = Path(tempfile.mkdtemp()) / "mountinfo"
+        info.write_text(SNAP_MOUNTINFO)
+        self.ctx.system = SimpleNamespace(rpc_restart=mock.AsyncMock())
+        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=info)
+
+    async def test_status_says_which_snapshot_and_updates_wait(self):
+        self.assertEqual(self.u.rpc_status()["snapshot"], 12)
+        run_mock = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run", run_mock):
+            for start in (self.u.rpc_install_mudos, self.u.rpc_install_system):
+                with self.assertRaises(RpcError) as cm:
+                    await start()
+                self.assertEqual(cm.exception.code, 409)
+                self.assertIn("Snapshot #12", str(cm.exception))
+        run_mock.assert_not_awaited()                     # never mudos-update (and its snapper) here
+
+    async def test_restore_only_the_running_snapshot(self):
+        helper = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run_helper", helper):
+            for bad in ("11", "12; reboot", "-1", "١٢"):
+                with self.subTest(bad=bad), self.assertRaises(RpcError):
+                    await self.u.rpc_restore_snapshot(bad)
+            helper.assert_not_awaited()
+            await self.u.rpc_restore_snapshot(12)
+        helper.assert_awaited_once_with("restore-snapshot:12", timeout=1500)
+        self.assertFalse(self.u.rpc_status()["restoringSnapshot"])
+
+    async def test_restore_not_while_playing_and_errors_reported(self):
+        self.ctx.launcher.current = {"gameId": "steam:9"}
+        with self.assertRaises(RpcError):
+            await self.u.rpc_restore_snapshot("12")
+        self.ctx.launcher.current = None
+        failing = mock.AsyncMock(side_effect=updates.procutil.CommandError(["systemctl"], 1, "the restore did not finish"))
+        with mock.patch.object(updates.procutil, "run_helper", failing), self.assertRaises(RpcError) as cm:
+            await self.u.rpc_restore_snapshot("12")
+        self.assertIn("Snapshot #12", str(cm.exception))
+
+    async def test_return_to_main_restarts(self):
+        await self.u.rpc_return_to_main()
+        self.ctx.system.rpc_restart.assert_awaited_once()
+
+    async def test_main_system_has_no_snapshot_actions(self):
+        main = Path(tempfile.mkdtemp()) / "mountinfo"
+        main.write_text(MAIN_MOUNTINFO)
+        u = updates.Updates(self.ctx, status_file=self.status, mountinfo=main)
+        self.assertIsNone(u.rpc_status()["snapshot"])
+        with self.assertRaises(RpcError):
+            await u.rpc_restore_snapshot("12")
+        with self.assertRaises(RpcError):
+            await u.rpc_return_to_main()
