@@ -146,6 +146,10 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
             "text": "Linked accounts\nXbox\nLink\n"
         }))
         self.assertEqual(dom_unlinked, (False, ""))
+        dom_portal_done = parse_ubisoft_link_capture(json.dumps({
+            "text": "Your access is already granted\nIt seems you have already activated your access."
+        }))
+        self.assertEqual(dom_portal_done, (True, ""))
 
         self.assertEqual(
             parse_optima_install_line("  [500/1000 B] 0.00/0.00 GB — file.bin"),
@@ -198,6 +202,7 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                 patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
                 patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
                 patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)),
+                patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(200, True)),
             ):
                 await provider.sign_in_complete(captured)
                 auth_toml = provider._optima_auth_path()
@@ -273,6 +278,7 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                     patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
                     patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
                     patch("mudosd.providers.ubisoft._http_get_profiles", side_effect=responses),
+                    patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(200, True)),
                 ):
                     result = await ctx.library.rpc_complete_xbox_link("ubisoft", "{}")
                 self.assertTrue(any("refresh" in c for c in calls))
@@ -450,6 +456,66 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                 await spec.background_task(handle)
                 self.assertEqual(handle.revealed, [UBISOFT_QUIET_WINDOWS])
                 self.assertIn("Sign in to Ubisoft Connect…", handle.stages[0][0])
+
+    async def test_xbox_profile_linked_without_gamepass_activation_reports_unlinked(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._write_optima_auth({
+                    "ticket": "valid-ticket",
+                    "session_id": "sid-1",
+                    "profile_id": "p1",
+                    "user_id": "u1",
+                    "name_on_platform": "cleanshirtuk2",
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "remember_me_ticket": "rm-1",
+                })
+                provider._save_auth({
+                    "signedIn": True,
+                    "username": "cleanshirtuk2",
+                    "userId": "u1",
+                    "xboxLinked": None,
+                    "xboxGamertag": "",
+                    "checkedAt": 0.0,
+                })
+                ctx.db.sync_provider("xodus", [{
+                    "key": "9NN1M88HL5M6",
+                    "title": "Assassin's Creed 2",
+                    "platform": "windows",
+                    "installed": False,
+                    "extra": {"partnerLauncher": "ubisoft"},
+                }])
+                profiles_resp = {
+                    "profiles": [
+                        {"platformType": "uplay", "nameOnPlatform": "cleanshirtuk2"},
+                        {"platformType": "xbl", "nameOnPlatform": "LostBass3165"},
+                    ]
+                }
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)),
+                    patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(200, False)),
+                ):
+                    status = await provider.xbox_link_status()
+                ctx.library.update_partners()
+                self.assertFalse(status["linked"])
+                self.assertTrue(status["known"])
+                self.assertEqual(status["gamertag"], "LostBass3165")
+                self.assertEqual(status["linkUrl"], "https://gamepass.ubisoft.com")
+                self.assertFalse(PARTNER_STATES["xodus:9NN1M88HL5M6"]["partnerXboxLinked"])
+
+                # Simulate user completing activation on gamepass.ubisoft.com.
+                provider._catalogue_cache = (time.monotonic(), [{"product_id": 1803, "name": "Far Cry 5"}])
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)),
+                    patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(200, True)),
+                ):
+                    done = await ctx.library.rpc_complete_xbox_link("ubisoft", "{}")
+                self.assertTrue(done["linked"])
+                self.assertEqual(provider._catalogue_cache[1], [])
+                self.assertTrue(PARTNER_STATES["xodus:9NN1M88HL5M6"]["partnerXboxLinked"])
 
 
 if __name__ == "__main__":

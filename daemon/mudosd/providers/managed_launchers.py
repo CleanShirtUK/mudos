@@ -50,7 +50,7 @@ CLIENTS = {
 XBOX_LINK_URLS = {
     BATTLE_NET: "https://account.battle.net/connections",
     EA: "https://myaccount.ea.com/cp-ui/connectaccounts/index",
-    UBISOFT: "https://account.ubisoft.com/en-US/account-information",
+    UBISOFT: "https://gamepass.ubisoft.com",
 }
 
 # Battle.net logs this UAuth milestone when the desktop client receives the OAuth token.

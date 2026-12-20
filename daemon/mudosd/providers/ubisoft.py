@@ -44,7 +44,14 @@ log = logging.getLogger("mudosd.ubisoft")
 CLUB_APP_ID = "82b650c0-6cb3-40c0-9f41-25a53b62b206"
 CLUB_GENOME_ID = "42d07c95-9914-4450-8b38-267c4e462b21"
 UBI_APP_ID = "685a3038-2b04-47ee-9c5a-6403381a46aa"
+GAMEPASS_APP_ID = "9e3466c8-56c7-4e4b-aacc-6c408ec18611"
+SESSIONS_URL = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 PROFILES_URL = "https://public-ubiservices.ubi.com/v3/profiles"
+GAMEPASS_API_BASE = (
+    "https://public-ubiservices.ubi.com/v1/applications/global/webservices/msgamepass/api/user"
+)
+# Official Ubisoft Game Pass PC probe titles (Far Cry 5, AC Origins, R6 Siege).
+GAMEPASS_OWNERSHIP_PROBE_IDS = (1803, 3539, 635)
 
 LOGGED_IN_URL = (
     f"https://connect.ubisoft.com/logged-in.html"
@@ -237,7 +244,7 @@ def parse_ubisoft_profiles_xbox(payload: Any) -> tuple[bool | None, str, str]:
 
 
 def parse_ubisoft_link_capture(captured: str) -> tuple[bool | None, str]:
-    """DOM fallback parser for ``account.ubisoft.com/en-US/account-information``."""
+    """DOM fallback parser for ``gamepass.ubisoft.com`` and ``account.ubisoft.com``."""
     payload = _extract_json_object(captured)
     text = str(payload.get("text") or "")
     if not text:
@@ -249,6 +256,12 @@ def parse_ubisoft_link_capture(captured: str) -> tuple[bool | None, str]:
             text = raw
     if not text:
         return None, ""
+    if re.search(
+        r"your access is already granted|access granted|successfully activated|you(?:'|’)re all set",
+        text,
+        re.IGNORECASE,
+    ):
+        return True, ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for idx, line in enumerate(lines):
         if re.search(r"\bxbox(?:\s+network|\s+live)?\b", line, re.IGNORECASE):
@@ -313,6 +326,66 @@ def _http_get_profiles(
         return 0, None
 
 
+def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
+    """Read-only check whether PC Game Pass entitlements are activated on Ubisoft.
+
+    Exchanges ``ticket`` for a ``GAMEPASS_APP_ID`` session and queries the
+    read-only ``/ownership/{pid}`` endpoint. Never calls ``/delivery`` because
+    activation is irreversible and must be confirmed by the user on
+    ``https://gamepass.ubisoft.com``.
+    """
+    ex_req = urllib.request.Request(
+        SESSIONS_URL,
+        data=b"{}",
+        headers={
+            "Content-Type": "application/json",
+            "Ubi-AppId": GAMEPASS_APP_ID,
+            "Ubi-RequestedPlatformType": "uplay",
+            "Authorization": f"ubi_v1 t={ticket}",
+            "User-Agent": "Mudos/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(ex_req, timeout=15) as resp:
+            ex_body = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+    except urllib.error.HTTPError as err:
+        return err.code, None
+    except (OSError, ValueError):
+        return 0, None
+    gp_ticket = str(ex_body.get("ticket") or "").strip()
+    if not gp_ticket:
+        return 0, None
+
+    saw_false = False
+    for pid in GAMEPASS_OWNERSHIP_PROBE_IDS:
+        req = urllib.request.Request(
+            f"{GAMEPASS_API_BASE}/ownership/{pid}",
+            headers={
+                "Ubi-AppId": GAMEPASS_APP_ID,
+                "Authorization": f"ubi_v1 t={gp_ticket}",
+                "User-Agent": "Mudos/1.0",
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
+        except urllib.error.HTTPError as err:
+            if err.code == 401:
+                return 401, None
+            continue
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            if data.get("ownership") is True:
+                return 200, True
+            if data.get("ownership") is False:
+                saw_false = True
+    return (200, False) if saw_false else (0, None)
+
+
 def _friendly_optima_error(output: str, code: int) -> str:
     low = (output or "").lower()
     if "not enough free space" in low:
@@ -320,7 +393,8 @@ def _friendly_optima_error(output: str, code: int) -> str:
     if "not in your owned games" in low:
         return (
             "Ubisoft does not show this game on your account yet. "
-            "Check that your Xbox Game Pass account is linked in Ubisoft Account Information."
+            "Activate PC Game Pass access on gamepass.ubisoft.com "
+            "(via Link Xbox to Ubisoft Connect in System › Accounts) and try again."
         )
     if "not logged in" in low or "no ticket stored" in low:
         return "Ubisoft sign-in expired. Sign in again in System › Accounts."
@@ -520,7 +594,18 @@ class UbisoftProvider(Provider):
             if status:
                 log.warning("UbiServices profiles query returned HTTP %s", status)
             return None, "", ""
-        return parse_ubisoft_profiles_xbox(payload)
+        xbl_linked, xbl_tag, uplay_name = parse_ubisoft_profiles_xbox(payload)
+        if xbl_linked is True:
+            gp_status, gp_owned = await asyncio.to_thread(_http_check_gamepass_ownership, ticket)
+            if gp_status == 401 and allow_refresh and opt_auth.get("remember_me_ticket") and self._optima():
+                rc, _, err = await self._run_optima("refresh", timeout=30.0)
+                if rc == 0:
+                    return await self._fetch_xbox_link_rest(allow_refresh=False)
+                log.info("optima refresh failed during Game Pass ownership check: %s", err.strip()[:200])
+                return None, xbl_tag, uplay_name
+            if gp_owned is False:
+                return False, xbl_tag, uplay_name
+        return xbl_linked, xbl_tag, uplay_name
 
     async def xbox_link_status(self) -> dict[str, Any] | None:
         if not await self.account():
@@ -533,7 +618,7 @@ class UbisoftProvider(Provider):
             if rest_linked is not None:
                 linked = rest_linked
                 data["xboxLinked"] = rest_linked
-                data["xboxGamertag"] = rest_tag if rest_linked else ""
+                data["xboxGamertag"] = rest_tag or ("" if rest_linked is False and not rest_tag else str(data.get("xboxGamertag") or ""))
                 if uplay_name:
                     data["username"] = uplay_name
                 data["checkedAt"] = time.time()
@@ -545,8 +630,9 @@ class UbisoftProvider(Provider):
             "linkUrl": XBOX_LINK_URLS[UBISOFT],
             "probeScript": XBOX_LINK_PROBE_SCRIPT,
             "instructions": (
-                "On Ubisoft Account Information, scroll to Linked Accounts and click Link next to Xbox. "
-                "Once Xbox shows as linked, Mudos detects it automatically (or press B to return)."
+                "Sign in on gamepass.ubisoft.com with your Xbox and Ubisoft accounts, "
+                "tick the confirmation box, and click Confirm and activate. "
+                "Mudos detects activation automatically (or press B to return)."
             ),
         }
 
@@ -604,7 +690,7 @@ class UbisoftProvider(Provider):
             "profileId": merged.get("profile_id") or parsed["profileId"],
             "userId": merged.get("user_id") or parsed["userId"],
             "xboxLinked": rest_linked,
-            "xboxGamertag": rest_tag if rest_linked else "",
+            "xboxGamertag": rest_tag,
             "checkedAt": time.time(),
         })
         self._catalogue_cache = (0.0, [])
@@ -616,7 +702,7 @@ class UbisoftProvider(Provider):
         rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
         if rest_linked is not None:
             data["xboxLinked"] = rest_linked
-            data["xboxGamertag"] = rest_tag if rest_linked else ""
+            data["xboxGamertag"] = rest_tag
             if uplay_name:
                 data["username"] = uplay_name
         else:
@@ -626,6 +712,8 @@ class UbisoftProvider(Provider):
                 data["xboxGamertag"] = dom_tag if dom_linked else ""
         data["checkedAt"] = time.time()
         self._save_auth(data)
+        if data.get("xboxLinked") is True:
+            self._catalogue_cache = (0.0, [])
         return await self.xbox_link_status() or {
             "linked": False,
             "known": False,
@@ -897,14 +985,16 @@ class UbisoftProvider(Provider):
             if owned and not any(int(g["product_id"]) == pid for g in owned):
                 raise ProviderError(
                     f"{game.get('title', 'This game')} is not in your Ubisoft account yet. "
-                    "Link your Xbox Game Pass account in Ubisoft Account Information and try again."
+                    "Activate PC Game Pass access on gamepass.ubisoft.com "
+                    "(via Link Xbox to Ubisoft Connect in System › Accounts) and try again."
                 )
             return pid, str(game.get("title") or pid)
 
         if owned:
             raise ProviderError(
                 f"{game.get('title', 'This game')} was not found in your Ubisoft account. "
-                "Link your Xbox Game Pass account in Ubisoft Account Information and make sure it is activated."
+                "Activate PC Game Pass access on gamepass.ubisoft.com "
+                "(via Link Xbox to Ubisoft Connect in System › Accounts) and try again."
             )
         raise ProviderError(
             f"Could not match {game.get('title', 'this game')} to a Ubisoft product ID."
