@@ -771,6 +771,59 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                     await provider._claim_ea_play_game("EA SPORTS™ WRC")
                 self.assertIn("not included in your current EA Play", str(tier_err.exception))
 
+            # Eventual consistency after grantEntitlement: first offer denied (tier error),
+            # second offer granted, first list-games poll empty, second poll returns the game.
+            list_calls = 0
+
+            def race_gql(token, op, query, variables=None):
+                if op == "GetSubscriptionStatus":
+                    return 200, {"data": {"me": {"subscriptions": [
+                        {"status": "ACTIVE", "platform": "PC", "acquisitionMethod": "XGP_LINKING"},
+                    ]}}}
+                if op == "getGameProducts":
+                    return 200, {"data": {"gameProducts": {"items": [
+                        {"originOfferId": "Origin.OFR.50.0005669", "gameSlug": "wrc"},
+                    ]}}}
+                if op == "GetGameProductOfferIds":
+                    return 200, {"data": {"game": {"slug": "wrc", "products": {"items": [
+                        {"originOfferId": "Origin.OFR.50.0004928", "edition": "Standard Edition", "name": "WRC", "purchaseStatus": {"purchasable": True}},
+                    ]}}}}
+                if op == "grantEntitlement":
+                    oid = variables["input"]["offerId"]
+                    if oid == "Origin.OFR.50.0005669":
+                        return 200, {"data": {"grantEntitlement": {
+                            "success": False, "entitledOfferIds": [],
+                            "errors": [{"__typename": "GrantEntitlementNotFreeOrNoAppropriateSubscriptionError"}],
+                        }}}
+                    return 200, {"data": {"grantEntitlement": {
+                        "success": True, "entitledOfferIds": [oid], "errors": [],
+                    }}}
+                return 404, None
+
+            async def race_exec(*args, **kwargs):
+                nonlocal list_calls
+                if "list-games" in args:
+                    list_calls += 1
+                    body = (
+                        json.dumps([{"slug": "wrc", "name": "EA SPORTS™ WRC", "offer_id": "Origin.OFR.50.0004928", "content_id": "16425636"}])
+                        if list_calls >= 2 else "[]"
+                    ).encode("utf-8")
+                    return _FakeProc(stdout_lines=[body], returncode=0)
+                return _FakeProc(returncode=0)
+
+            provider._invalidate_catalogue()
+            with (
+                patch("mudosd.providers.ea._CLAIM_POLL_DELAYS", (0.0, 0.0)),
+                patch("mudosd.providers.ea._http_fetch_ea_play_vault", return_value=[{"slug": "wrc-24", "title": "EA SPORTS™ WRC"}]),
+                patch("mudosd.providers.ea._http_fetch_drop_game", return_value={"lowestPriceGameEdition": {"checkoutId": "Origin.OFR.50.0005669"}}),
+                patch("mudosd.providers.ea._http_ea_graphql", side_effect=race_gql),
+                patch("mudosd.providers.ea.asyncio.create_subprocess_exec", side_effect=race_exec),
+            ):
+                claimed_item = await provider._claim_ea_play_game("EA SPORTS™ WRC")
+            self.assertIsNotNone(claimed_item)
+            self.assertEqual(claimed_item["slug"], "wrc")
+            self.assertEqual(list_calls, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

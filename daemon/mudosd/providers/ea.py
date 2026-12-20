@@ -75,6 +75,7 @@ _LINK_PROBE_MIN_INTERVAL = 15.0
 _RATE_LIMIT_COOLDOWN = 180.0
 _OAUTH_URL_TIMEOUT = 15.0
 _TOKEN_REFRESH_MIN_INTERVAL = 60.0
+_CLAIM_POLL_DELAYS = (0.0, 1.5, 2.5, 4.0)
 _JAVELIN_MESSAGE = "This game uses EA Javelin Anticheat, which prevents play on Linux."
 
 EA_SAL_GRAPHQL_URL = "https://service-aggregation-layer.juno.ea.com/graphql"
@@ -1463,20 +1464,26 @@ class EaProvider(Provider):
             all_errors.extend(errors)
             if granted:
                 log.info("Granted EA Play entitlement for %s (%s -> %s)", title, offer_id, entitled_ids)
-                self._invalidate_catalogue()
-                owned = await self._list_owned_games(force=True)
                 wanted_ids = set(entitled_ids) | {offer_id}
-                for item in owned:
-                    if str(item.get("offer_id") or "") in wanted_ids:
-                        return item
-                if game_slug:
+                for delay in _CLAIM_POLL_DELAYS:
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    self._invalidate_catalogue()
+                    owned = await self._list_owned_games(force=True)
                     for item in owned:
-                        if str(item.get("slug") or "") == game_slug:
+                        if str(item.get("offer_id") or "") in wanted_ids:
                             return item
-                matched = self._match_owned_game(title, owned)
-                if matched:
-                    return matched
-                continue
+                    if game_slug:
+                        for item in owned:
+                            if str(item.get("slug") or "") == game_slug:
+                                return item
+                    matched = self._match_owned_game(title, owned)
+                    if matched:
+                        return matched
+                raise ProviderError(
+                    f"Added {title} to your EA library, but EA is still syncing it. "
+                    "Try installing again in a moment."
+                )
 
         if all_errors and all(err in _TIER_ERROR_TYPES for err in all_errors):
             raise ProviderError(f"{title} is not included in your current EA Play / Xbox Game Pass tier.")
