@@ -1,14 +1,17 @@
 #pragma once
 
 #include <QMutex>
+#include <QNetworkCookie>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 #include <QWebEngineUrlRequestInterceptor>
 
 class QQuickWebEngineProfile;
+class QWebEngineCookieStore;
 
 // Extra HTTP headers for one page: added to the top-level request for `url`
 // in `profile`'s views, and to nothing else (not its images or scripts, not
@@ -45,4 +48,46 @@ private:
     mutable QMutex m_lock;      // the page's requests may be seen off the UI thread
     QUrl m_url;
     QVariantMap m_headers;
+};
+
+// Watches a WebEngine profile's cookie store for specific HttpOnly session
+// cookies (e.g. EA's `remid`/`sid`) when Chromium blocks a non-HTTP OAuth
+// redirect like `qrc:///`.
+class CookieCapture : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QObject *profile READ profile WRITE setProfile NOTIFY profileChanged)
+    Q_PROPERTY(QString domain READ domain WRITE setDomain NOTIFY domainChanged)
+    Q_PROPERTY(QStringList names READ names WRITE setNames NOTIFY namesChanged)
+    Q_PROPERTY(QVariantMap cookies READ cookies NOTIFY cookiesChanged)
+
+public:
+    explicit CookieCapture(QObject *parent = nullptr);
+    ~CookieCapture() override;
+
+    QObject *profile() const;
+    void setProfile(QObject *profile);
+    QString domain() const;
+    void setDomain(const QString &domain);
+    QStringList names() const;
+    void setNames(const QStringList &names);
+    QVariantMap cookies() const;
+
+signals:
+    void profileChanged();
+    void domainChanged();
+    void namesChanged();
+    void cookiesChanged();
+
+private:
+    bool matches(const QNetworkCookie &cookie) const;
+    void onCookieAdded(const QNetworkCookie &cookie);
+    void onCookieRemoved(const QNetworkCookie &cookie);
+
+    QPointer<QQuickWebEngineProfile> m_profile;
+    QPointer<QWebEngineCookieStore> m_store;
+    QString m_domain;
+    QStringList m_names;
+    QVariantMap m_cookies;
 };

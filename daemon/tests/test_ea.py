@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +24,7 @@ from mudosd.paths import Paths
 from mudosd.providers.base import ProviderError
 from mudosd.providers.ea import (
     EaProvider,
+    _exchange_ea_cookies_for_redirect,
     parse_ea_auth_toml,
     parse_ea_link_capture,
     parse_ea_personas_xbox,
@@ -209,6 +212,11 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             signin = await provider.sign_in_start()
             self.assertEqual(signin.method, "webview")
             self.assertTrue(signin.url.startswith("https://accounts.ea.com/connect/auth"))
+            self.assertEqual(signin.capture_cookie_domain, "ea.com")
+            self.assertEqual(signin.capture_cookie_names, ["remid", "sid"])
+            signin_dict = signin.as_dict()
+            self.assertEqual(signin_dict["captureCookieDomain"], "ea.com")
+            self.assertEqual(signin_dict["captureCookieNames"], ["remid", "sid"])
             with patch("mudosd.providers.ea._http_get_ea_personas", return_value=(200, {
                 "personas": {"persona": [
                     {"namespaceName": "cem_ea_id", "displayName": "EaPlayerOne", "status": "ACTIVE"},
@@ -229,7 +237,7 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             # Start + cancel cleans up pending process and temp dir
             await provider.sign_in_start()
             self.assertIsNotNone(provider._pending_signin)
-            _, tmpdir = provider._pending_signin
+            _, tmpdir, _ = provider._pending_signin
             self.assertTrue(tmpdir.exists())
             await provider.sign_in_cancel()
             self.assertIsNone(provider._pending_signin)
@@ -243,6 +251,81 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(provider.auth_file.exists())
             self.assertFalse(provider.catalogue_file.exists())
             self.assertIsNone(await provider.account())
+
+    async def test_oauth_cookie_exchange_and_remid_fallback(self) -> None:
+        # _exchange_ea_cookies_for_redirect captures Location from 302 without following qrc://
+        headers = Message()
+        headers["Location"] = "qrc:///html/login_successful.html?code=XYZ123"
+        redir = urllib.error.HTTPError(
+            "https://accounts.ea.com/connect/auth", 302, "Found", headers, None
+        )
+
+        class _FakeOpener:
+            def open(self, req, timeout=15):
+                raise redir
+
+        with patch("mudosd.providers.ea.urllib.request.build_opener", return_value=_FakeOpener()):
+            loc = _exchange_ea_cookies_for_redirect(
+                "https://accounts.ea.com/connect/auth?client_id=JUNO_PC_CLIENT",
+                {"remid": "abc", "sid": "def"},
+            )
+        self.assertEqual(loc, "qrc:///html/login_successful.html?code=XYZ123")
+
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            auth_toml = provider._maxima_auth_path()
+            script = (
+                f"#!{sys.executable}\n"
+                "import os, subprocess, sys, time\n"
+                "from pathlib import Path\n"
+                "oauth_url = 'https://accounts.ea.com/connect/auth?client_id=JUNO_PC_CLIENT&response_type=code'\n"
+                "browser = os.environ.get('BROWSER', '')\n"
+                "if browser:\n"
+                "    subprocess.run([browser, oauth_url], check=True)\n"
+                "line = sys.stdin.readline().strip()\n"
+                "if 'code=OKCODE' not in line and not line.startswith('remid='):\n"
+                "    sys.stderr.write(f'unexpected input: {line}\\n')\n"
+                "    sys.exit(1)\n"
+                f"p = Path({json.dumps(str(auth_toml))})\n"
+                "p.parent.mkdir(parents=True, exist_ok=True)\n"
+                "p.write_text('selected = \"888\"\\n[accounts.\"888\"]\\nuser_id = \"888\"\\n"
+                "access_token = \"fresh-tok\"\\nrefresh_token = \"fresh-ref\"\\n"
+                "expires_at = ' + str(int(time.time()) + 3600) + '\\n')\n"
+                "print('INFO Username: EaCookieUser')\n"
+                "print('INFO User ID: 888')\n"
+            )
+            self._install_fake_maxima(provider, script)
+
+            # Cookie exchange happy path
+            await provider.sign_in_start()
+            with (
+                patch(
+                    "mudosd.providers.ea._exchange_ea_cookies_for_redirect",
+                    return_value="qrc:///html/login_successful.html?code=OKCODE",
+                ) as mock_exchange,
+                patch("mudosd.providers.ea._http_get_ea_personas", return_value=(200, {
+                    "personas": {"persona": [
+                        {"namespaceName": "cem_ea_id", "displayName": "EaCookieUser", "status": "ACTIVE"},
+                    ]}
+                })),
+            ):
+                await provider.sign_in_complete(json.dumps({"cookies": {"remid": "R1", "sid": "S1"}}))
+            self.assertEqual(mock_exchange.call_count, 1)
+            self.assertTrue(provider.has_credentials())
+
+            # Fallback to remid=... when redirect exchange returns empty
+            await provider.sign_out()
+            await provider.sign_in_start()
+            with (
+                patch("mudosd.providers.ea._exchange_ea_cookies_for_redirect", return_value=""),
+                patch("mudosd.providers.ea._http_get_ea_personas", return_value=(200, {
+                    "personas": {"persona": [
+                        {"namespaceName": "cem_ea_id", "displayName": "EaCookieUser", "status": "ACTIVE"},
+                    ]}
+                })),
+            ):
+                await provider.sign_in_complete(json.dumps({"cookies": {"remid": "R" * 40}}))
+            self.assertTrue(provider.has_credentials())
 
     async def test_xbox_link_throttle_dom_fallback_and_rate_limit(self) -> None:
         with tempfile.TemporaryDirectory() as td:

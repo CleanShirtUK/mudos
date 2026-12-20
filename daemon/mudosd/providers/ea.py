@@ -323,6 +323,54 @@ def _http_get_ea_personas(user_id: str, access_token: str) -> tuple[int, Any]:
     return last_status, None
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _sanitize_cookie_val(raw: Any) -> str:
+    return re.sub(r"[\r\n;]+", "", str(raw or "")).strip()
+
+
+def _exchange_ea_cookies_for_redirect(oauth_url: str, cookies: dict[str, Any]) -> str:
+    """Follow EA's OAuth authorize URL with captured ``remid``/``sid`` cookies without following ``qrc://``."""
+    parts: list[str] = []
+    for key in ("remid", "sid"):
+        val = _sanitize_cookie_val(cookies.get(key))
+        if val:
+            parts.append(f"{key}={val}")
+    if not parts:
+        return ""
+    cookie_header = "; ".join(parts)
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    url = oauth_url
+    for _ in range(3):
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Cookie": cookie_header,
+                "User-Agent": "Mozilla/5.0",
+            },
+            method="GET",
+        )
+        try:
+            with opener.open(req, timeout=15):
+                return ""
+        except urllib.error.HTTPError as err:
+            if err.code not in (301, 302, 303, 307, 308):
+                return ""
+            loc = (err.headers.get("Location") or "").strip()
+            if "code=" in loc:
+                return loc
+            if loc.startswith("https://accounts.ea.com/"):
+                url = loc
+                continue
+            return ""
+        except OSError:
+            return ""
+    return ""
+
+
 def _friendly_maxima_error(output: str, rc: int) -> str:
     clean = _strip_ansi(output).strip()
     low = clean.lower()
@@ -355,7 +403,7 @@ class EaProvider(Provider):
         self._last_link_rest_at = 0.0
         self._last_token_refresh_at = 0.0
         self._rate_limit_until = 0.0
-        self._pending_signin: tuple[asyncio.subprocess.Process, Path] | None = None
+        self._pending_signin: tuple[asyncio.subprocess.Process, Path, str] | None = None
 
     # ---- paths & runtime helpers -------------------------------------------
     def _maxima(self) -> str:
@@ -641,12 +689,14 @@ class EaProvider(Provider):
             shutil.rmtree(tmpdir, ignore_errors=True)
             raise ProviderError("EA sign-in returned an invalid login URL.")
 
-        self._pending_signin = (proc, tmpdir)
+        self._pending_signin = (proc, tmpdir, oauth_url)
         return SignIn(
             method="webview",
             url=oauth_url,
             capture=CAPTURE_PATTERN,
             message="Sign in with your EA account. Mudos will return automatically once sign-in finishes.",
+            capture_cookie_domain="ea.com",
+            capture_cookie_names=["remid", "sid"],
         )
 
     async def sign_in_complete(self, captured: str, session: str = "") -> None:
@@ -654,13 +704,27 @@ class EaProvider(Provider):
         self._pending_signin = None
         if not pending:
             raise ProviderError("No EA sign-in is in progress.")
-        proc, tmpdir = pending
+        proc, tmpdir, oauth_url = pending
 
-        line = next((part.strip() for part in (captured or "").splitlines() if part.strip()), "")
-        if not line or ("code=" not in line and len(line) <= 30):
-            await self._terminate_proc(proc)
-            shutil.rmtree(tmpdir, ignore_errors=True)
-            raise ProviderError("EA sign-in did not return an authorization code. Please try again.")
+        payload = _extract_json_object(captured)
+        cookies = payload.get("cookies") if isinstance(payload.get("cookies"), dict) else None
+        if cookies is not None:
+            redirect_url = await asyncio.to_thread(_exchange_ea_cookies_for_redirect, oauth_url, cookies)
+            remid = _sanitize_cookie_val(cookies.get("remid"))
+            if "code=" in redirect_url:
+                line = redirect_url
+            elif len(remid) > 30:
+                line = f"remid={remid}"
+            else:
+                await self._terminate_proc(proc)
+                shutil.rmtree(tmpdir, ignore_errors=True)
+                raise ProviderError("EA sign-in did not produce a valid session cookie. Please try again.")
+        else:
+            line = next((part.strip() for part in (captured or "").splitlines() if part.strip()), "")
+            if not line or ("code=" not in line and len(line) <= 30):
+                await self._terminate_proc(proc)
+                shutil.rmtree(tmpdir, ignore_errors=True)
+                raise ProviderError("EA sign-in did not return an authorization code. Please try again.")
 
         try:
             assert proc.stdin is not None
@@ -728,7 +792,7 @@ class EaProvider(Provider):
         self._pending_signin = None
         if not pending:
             return
-        proc, tmpdir = pending
+        proc, tmpdir, _ = pending
         await self._terminate_proc(proc)
         shutil.rmtree(tmpdir, ignore_errors=True)
 

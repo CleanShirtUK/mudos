@@ -104,6 +104,8 @@ class SignIn:
     host: dict = field(default_factory=dict)
     headers: dict = field(default_factory=dict)
     capture_script: str = ""
+    capture_cookie_domain: str = ""
+    capture_cookie_names: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         out = {"method": self.method, "url": self.url, "capture": self.capture,
@@ -113,6 +115,9 @@ class SignIn:
             out["headers"] = self.headers
         if self.capture_script:
             out["captureScript"] = self.capture_script
+        if self.capture_cookie_domain:
+            out["captureCookieDomain"] = self.capture_cookie_domain
+            out["captureCookieNames"] = self.capture_cookie_names
         return out
 
 

@@ -15,6 +15,10 @@ FocusScope {
     property alias url: view.url
     property string capture: ""
     property string captureScript: ""
+    property string captureCookieDomain: ""
+    property var captureCookieNames: []
+    property bool _awaitingCookie: false
+    property string _pendingError: ""
     property bool allowCaptureProbe: false
     property bool active: false
     signal captured(string value)
@@ -37,7 +41,28 @@ FocusScope {
     function finish(value) {
         if (done) return
         done = true
+        _awaitingCookie = false
+        cookieWaitTimer.stop()
         root.captured(value)
+    }
+    function hasCapturedCookie() {
+        const bag = cookieCapture.cookies || {}
+        const names = root.captureCookieNames || []
+        for (let i = 0; i < names.length; ++i) {
+            const val = bag[names[i]]
+            if (typeof val === "string" && val.length > 0) return true
+        }
+        return false
+    }
+    function finishWithCookies() {
+        if (!hasCapturedCookie()) return false
+        cookieWaitTimer.stop()
+        root._awaitingCookie = false
+        root.finish(JSON.stringify({ cookies: cookieCapture.cookies }))
+        return true
+    }
+    function isUnsafeRedirect(info) {
+        return info.errorCode === -311 || /unsafe.?redirect/i.test(String(info.errorString || ""))
     }
     readonly property bool pointerShown: pointer && active && !keyboard.visible
     readonly property real kbDockHeight: keyboard.visible ? Math.round(keyboard.visualHeight + fieldPreview.height + 24) : 0
@@ -121,7 +146,11 @@ FocusScope {
 
     function pageLoaded(v, info) {
         const url = info.url.toString()
-        if (info.status === WebEngineView.LoadStartedStatus && v === root.front) root.pageLoadStarted()
+        if (info.status === WebEngineView.LoadStartedStatus && v === root.front) {
+            cookieWaitTimer.stop()
+            root._awaitingCookie = false
+            root.pageLoadStarted()
+        }
         if (info.status === WebEngineView.LoadSucceededStatus) {
             v.runJavaScript("(function(){var s=document.createElement('style');s.textContent="
                             + JSON.stringify(root.focusCss) + ";document.head&&document.head.appendChild(s);})()")
@@ -136,6 +165,12 @@ FocusScope {
             }
         } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url) && !root.captureScript) {
             root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
+        } else if (info.status === WebEngineView.LoadFailedStatus && root.captureCookieDomain && root.isUnsafeRedirect(info)) {
+            if (root.finishWithCookies()) return
+            const safeUrl = url.split("?")[0].split("#")[0]
+            root._pendingError = String(info.errorString || "").replace(/\$1/g, safeUrl)
+            root._awaitingCookie = true
+            cookieWaitTimer.restart()
         } else if (info.status === WebEngineView.LoadFailedStatus && v === root.front) {
             const safeUrl = url.split("?")[0].split("#")[0]
             root.pageLoadFailed(String(info.errorString || "").replace(/\$1/g, safeUrl))
@@ -244,6 +279,26 @@ FocusScope {
         })
     }
     RequestHeaders { id: headerRule; profile: root.host ? profile : null }
+    CookieCapture {
+        id: cookieCapture
+        profile: root.captureCookieDomain ? profile : null
+        domain: root.captureCookieDomain
+        names: root.captureCookieNames
+        onCookiesChanged: {
+            if (root._awaitingCookie) root.finishWithCookies()
+        }
+    }
+    Timer {
+        id: cookieWaitTimer
+        interval: 2500
+        repeat: false
+        onTriggered: {
+            if (!root._awaitingCookie) return
+            if (root.finishWithCookies()) return
+            root._awaitingCookie = false
+            root.pageLoadFailed(root._pendingError || qsTr("Sign-in redirect failed."))
+        }
+    }
 
     WebEngineView {
         id: view
@@ -259,6 +314,13 @@ FocusScope {
         onLoadingChanged: (info) => {
             root.pageLoaded(view, info)
             if (info.status === WebEngineView.LoadSucceededStatus) root.hostLoaded(info.url.toString())
+        }
+        onNavigationRequested: (request) => {
+            const u = request.url.toString()
+            if (root.matches(u) && /[?&]code=/.test(u)) {
+                request.reject()
+                root.finish(u + "\n")
+            }
         }
         onUrlChanged: root.urlSeen(url)
         onCertificateError: (cert) => {
@@ -293,6 +355,13 @@ FocusScope {
         profile: profile
         settings.focusOnNavigationEnabled: true
         onLoadingChanged: (info) => root.pageLoaded(popup, info)
+        onNavigationRequested: (request) => {
+            const u = request.url.toString()
+            if (root.matches(u) && /[?&]code=/.test(u)) {
+                request.reject()
+                root.finish(u + "\n")
+            }
+        }
         onUrlChanged: root.urlSeen(url)
         onCertificateError: (cert) => {
             if (root.observeBattleNetCallback && root.isBattleNetLoopback(cert.url.toString()))

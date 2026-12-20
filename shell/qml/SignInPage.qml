@@ -169,6 +169,8 @@ SubPage {
             persistSso: page.provider.id === "xodus" || page.provider.id === "battlenet" || page.provider.id === "ubisoft" || page.provider.id === "ea"
             capture: page.request.capture
             captureScript: page.request.captureScript || ""
+            captureCookieDomain: page.request.captureCookieDomain || ""
+            captureCookieNames: page.request.captureCookieNames || []
             Component.onCompleted: page.openWeb(this)
             onCaptured: (value) => page.complete(value)
             onHostMessage: (frame) => Backend.call("library.signInMessage",
