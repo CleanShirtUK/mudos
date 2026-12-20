@@ -959,6 +959,22 @@ Window {
                 if (target) target[step.call](...(step.args || [])); else console.warn("preview: no", step.call)
             })
             console.info("preview: step", home.previewStep)
+            if (Backend.previewValue("SHOTS")) previewShot.restart()
+        }
+    }
+    // MUDOS_PREVIEW_SHOTS=<folder>: the window saves its own picture of each
+    // step there (NN-name.png), so screenshots need no X server or grabber
+    // (QT_QPA_PLATFORM=offscreen works).
+    Timer {
+        id: previewShot
+        interval: Math.max(400, previewOpen.interval - 600)
+        onTriggered: {
+            const n = home.previewStep, step = home.previewSteps[n] || {}
+            const name = String(n).padStart(2, "0") + "-" + String(step.name || "step").replace(/ /g, "-")
+            home.contentItem.grabToImage(result => {
+                result.saveToFile(Backend.previewValue("SHOTS") + "/" + name + ".png")
+                console.info("preview: shot", name)
+            })
         }
     }
     property bool built: false
