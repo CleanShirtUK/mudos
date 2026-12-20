@@ -160,5 +160,23 @@ class GamePassUnderPublisher(unittest.TestCase):
         self.assertEqual(shown["xodus:9P"]["provider"], "xodus")
         self.assertEqual(shown["xodus:9P"]["entitlement"], "")
 
+    def test_xodus_stub_without_partner_launcher_collapses_onto_publisher(self) -> None:
+        self.library(signed_in=True, linked=True)
+        self.ctx.db.sync_provider("xodus", [
+            {"key": "9NC2HVPRQQ9F", "title": "Assassin's Creed Origins", "platform": "windows",
+             "installed": False, "extra": {"designation": "GDK / MSIXVC", "contentId": "cid-1"}},
+            {"key": "9PP5G1F0C2B6", "title": "Halo Infinite", "platform": "windows",
+             "installed": False, "extra": {"designation": "GDK / MSIXVC", "contentId": "cid-2"}},
+        ])
+        self.ctx.db.sync_provider("ubisoft", [own("3539", "Assassin's Creed® Origins")])
+        shown = self.listed()
+        self.assertNotIn("xodus:9NC2HVPRQQ9F", shown)
+        self.assertIn("ubisoft:3539", shown)
+        self.assertEqual(shown["ubisoft:3539"]["entitlement"], "gamepass")
+        self.assertTrue(shown["ubisoft:3539"]["gamePass"])
+        # Native Xodus title not listed in any publisher stays on Xodus.
+        self.assertIn("xodus:9PP5G1F0C2B6", shown)
+        self.assertEqual(shown["xodus:9PP5G1F0C2B6"]["provider"], "xodus")
+
 if __name__ == "__main__":
     unittest.main()

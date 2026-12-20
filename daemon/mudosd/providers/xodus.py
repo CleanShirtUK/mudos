@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from .. import procutil
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
-from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT
+from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT, partner_title
 
 if TYPE_CHECKING:
     from ..jobs import Job
@@ -672,7 +672,7 @@ class XodusProvider(Provider):
                         "source": "Xbox / Game Pass",
                     },
                 })
-        return entries
+        return _dedupe_entries(entries)
 
     # ---- lifecycle ---------------------------------------------------------
     async def install(self, game: dict, job: Job, install_root=None) -> None:
@@ -938,6 +938,69 @@ class XodusProvider(Provider):
             close = {"argv": [str(wine), "taskkill", "/IM", exe_name], "env": {"WINEPREFIX": str(prefix / "pfx")}}
         return LaunchSpec(argv=argv, env=env, cwd=str(install_path), quit_keeps=(Path(self.exe).name[:15],),
                           close_request=close)
+
+
+def _merge_entry_metadata(keep: dict[str, Any], drop: dict[str, Any]) -> None:
+    """Fill missing art and preserve owned=True when collapsing duplicate SKUs."""
+    k_art = keep.setdefault("art", {})
+    d_art = drop.get("art") or {}
+    for field in ("cover", "hero", "landscape"):
+        if not k_art.get(field) and d_art.get(field):
+            k_art[field] = d_art[field]
+    if (drop.get("extra") or {}).get("owned"):
+        keep.setdefault("extra", {})["owned"] = True
+
+
+def _dedupe_entries(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse duplicate Xodus GDK Bundle / SKU entries for the same title."""
+    by_key = {e["key"]: e for e in entries}
+    dropped: set[str] = set()
+
+    # Pass 1: drop uninstalled GDK Bundles whose bundled child is present under the same title.
+    for entry in entries:
+        if entry["installed"]:
+            continue
+        extra = entry.get("extra") or {}
+        if extra.get("designation") != "GDK Bundle":
+            continue
+        title_key = partner_title(entry.get("title") or "")
+        for bid in extra.get("bundledIds") or []:
+            child = by_key.get(str(bid).upper())
+            if child and child["key"] != entry["key"] and partner_title(child.get("title") or "") == title_key:
+                _merge_entry_metadata(child, entry)
+                dropped.add(entry["key"])
+                break
+
+    remaining = [e for e in entries if e["key"] not in dropped]
+
+    # Pass 2: collapse remaining same-title SKU duplicates (never drop an installed copy).
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in remaining:
+        title_key = partner_title(entry.get("title") or "")
+        if title_key:
+            groups.setdefault(title_key, []).append(entry)
+
+    def rank(e: dict[str, Any]) -> tuple[bool, bool, bool, bool]:
+        ex = e.get("extra") or {}
+        return (
+            bool(e.get("installed")),
+            bool(ex.get("partnerLauncher")),
+            bool(ex.get("contentId")),
+            bool((e.get("art") or {}).get("cover")),
+        )
+
+    final_dropped: set[str] = set()
+    for group in groups.values():
+        if len(group) <= 1 or sum(1 for e in group if e.get("installed")) > 1:
+            continue
+        best = max(group, key=rank)
+        for other in group:
+            if other["key"] == best["key"]:
+                continue
+            _merge_entry_metadata(best, other)
+            final_dropped.add(other["key"])
+
+    return [e for e in remaining if e["key"] not in final_dropped]
 
 
 def _partner_launcher(prod: dict, loc: dict) -> str:

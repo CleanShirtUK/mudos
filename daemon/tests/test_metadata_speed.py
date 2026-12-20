@@ -15,9 +15,11 @@ class SearchManyTest(unittest.TestCase):
         calls = []
 
         def query(endpoint, body):
+            import re
             calls.append((endpoint, body))
             parts = body.split("\n")
-            return [{"name": str(n), "result": [{"id": 100 + n, "name": f"Game {n}"}]}
+            names = [m.group(1) if (m := re.search(r'search "([^"]+)"', p)) else f"Game {n}" for n, p in enumerate(parts)]
+            return [{"name": str(n), "result": [{"id": 100 + n, "name": names[n]}]}
                     for n in range(len(parts)) if n != 3]           # one not found
         igdb.query = query
         wanted = [(f"Game {n}", (6,)) for n in range(12)]

@@ -162,7 +162,7 @@ ListView {
             }
         }
         Rectangle {
-            visible: list.onBlade && !row.heading
+            visible: list.onBlade && !row.heading && row.index < list.count - 1
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: 1
             color: "#40000000"

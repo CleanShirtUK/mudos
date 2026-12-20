@@ -26,6 +26,68 @@ class Titles(unittest.TestCase):
     def test_no_loose_match(self):
         self.assertIsNone(metadata.best_match("Halo", [{"name": "Halo Infinite"}, {"name": "Hello Neighbor"}]))
 
+    def test_mismatched_numbers_do_not_fuzzy_match(self):
+        self.assertIsNone(metadata.best_match("Assassin's Creed 07", [{"name": "Assassin's Creed 2"}]))
+        self.assertIsNone(metadata.best_match("Assassin's Creed 15", [{"name": "Assassin's Creed 2"}]))
+        self.assertEqual(metadata.best_match("Assassin's Creed 2", [{"name": "Assassin's Creed 2"}])["name"],
+                         "Assassin's Creed 2")
+
+    def test_collided_and_renamed_metadata_are_stale(self):
+        games = [
+            {"id": "ubisoft:273", "title": "Assassin's Creed IV Black Flag", "extra": {},
+             "meta": {"sgdbId": 1451, "sgdbArt": {"cover": "old"}}},
+            {"id": "ubisoft:1875", "title": "Assassin's Creed Syndicate", "extra": {},
+             "meta": {"sgdbId": 1451, "sgdbArt": {"cover": "old"}}},
+            {"id": "ubisoft:5059", "title": "Assassin's Creed Odyssey", "extra": {},
+             "meta": {"sgdbId": 26179, "sgdbArt": {"cover": "ok"}}},
+            {"id": "ubisoft:46", "title": "Far Cry 3", "extra": {},
+             "meta": {"sgdbId": 999, "lookupTitle": "Far Cry 03", "sgdbArt": {"cover": "old"}}},
+        ]
+        collided = metadata._collided_sgdb_ids(games)
+        self.assertEqual(collided, {1451})
+        self.assertTrue(metadata._stale_lookup(games[0], collided))
+        self.assertTrue(metadata._stale_lookup(games[1], collided))
+        self.assertFalse(metadata._stale_lookup(games[2], collided))
+        self.assertTrue(metadata._stale_lookup(games[3], collided))
+
+    def test_stale_lookup_batch_refreshes_sgdb_and_records_lookup_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(Path(tmp) / "l.db")
+            db.sync_provider("ubisoft", [
+                {"key": "273", "title": "Assassin's Creed IV Black Flag"},
+                {"key": "1875", "title": "Assassin's Creed Syndicate"},
+            ])
+            db.set_metadata("ubisoft:273", {"sgdbId": 1451, "sgdbArt": {"cover": "ac2"}})
+            db.set_metadata("ubisoft:1875", {"sgdbId": 1451, "sgdbArt": {"cover": "ac2"}})
+
+            class FakeCtx:
+                pass
+
+            ctx = FakeCtx()
+            ctx.db = db
+            ctx.paths = type("P", (), {"config": Path(tmp), "data": Path(tmp)})()
+            meta = metadata.Metadata(ctx)
+            meta.keys.save({"sgdbKey": "k"})
+            pending = meta._pending()
+            self.assertEqual({g["id"] for g in pending}, {"ubisoft:273", "ubisoft:1875"})
+
+            class FakeSgdb:
+                def game_id(self, title, steam_app="", known=0):
+                    return 4001 if "Black Flag" in title else 4002
+
+                def assets(self, sid, kind):
+                    return [{"url": f"https://img/{sid}/{kind}.jpg"}] if kind == "cover" else []
+
+            results = meta._lookup_batch(pending, None, FakeSgdb(), {})
+            self.assertEqual(results["ubisoft:273"]["sgdbId"], 4001)
+            self.assertEqual(results["ubisoft:273"]["lookupTitle"], "Assassin's Creed IV Black Flag")
+            self.assertEqual(results["ubisoft:1875"]["sgdbId"], 4002)
+            self.assertEqual(results["ubisoft:1875"]["lookupTitle"], "Assassin's Creed Syndicate")
+            for gid, data in results.items():
+                db.set_metadata(gid, data)
+            # Next pass sees clean lookupTitle and no longer queues them.
+            self.assertEqual(meta._pending(), [])
+
     def test_igdb_data(self):
         row = {"id": 7, "summary": "s", "first_release_date": 946684800, "genres": [{"name": "Platform"}],
                "total_rating": 81.6, "cover": {"image_id": "abc"}, "artworks": [{"image_id": "w1"}],

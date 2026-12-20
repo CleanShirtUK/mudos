@@ -261,8 +261,8 @@ FocusScope {
                             font.pixelSize: 23
                         }
                     }
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.22) }
-                    Rectangle { anchors.bottom: parent.bottom; anchors.bottomMargin: -1; width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.55) }
+                    Rectangle { visible: row.index < list.count - 1; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Qt.rgba(0, 0, 0, 0.22) }
+                    Rectangle { visible: row.index < list.count - 1; anchors.bottom: parent.bottom; anchors.bottomMargin: -1; width: parent.width; height: 1; color: Qt.rgba(1, 1, 1, 0.55) }
                 }
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a)) {

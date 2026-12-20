@@ -616,3 +616,43 @@ class MembershipTests(unittest.TestCase):
             prov._save_auth(auth)
             keys, _, _ = self._catalogue(prov, procutil.CommandError(["xodus-cli"], 1, "offline"))
             self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001", "9NUBIPLUS001"])
+
+    def test_dedupe_entries_collapses_gdk_bundle_and_keeps_direct_sku(self):
+        from mudosd.providers.xodus import _dedupe_entries
+
+        entries = [
+            {
+                "key": "9P2CHXX6D861",
+                "title": "Assassin's Creed Origins",
+                "installed": False,
+                "art": {"cover": "https://img/bundle-cover.jpg"},
+                "extra": {"designation": "GDK Bundle", "bundledIds": ["9NC2HVPRQQ9F"], "owned": True},
+            },
+            {
+                "key": "9NC2HVPRQQ9F",
+                "title": "Assassin's Creed Origins",
+                "installed": False,
+                "art": {},
+                "extra": {"designation": "GDK / MSIXVC", "contentId": "cid-1"},
+            },
+            {
+                "key": "9NP1P1WFS0LB",
+                "title": "Halo Infinite",
+                "installed": False,
+                "art": {"hero": "https://img/halo-hero.jpg"},
+                "extra": {"designation": "GDK Bundle", "bundledIds": ["9PD22XJDR74N", "9PP5G1F0C2B6"]},
+            },
+            {
+                "key": "9PP5G1F0C2B6",
+                "title": "Halo Infinite",
+                "installed": False,
+                "art": {"cover": "https://img/halo-cover.jpg"},
+                "extra": {"designation": "GDK / MSIXVC", "contentId": "cid-2"},
+            },
+        ]
+        deduped = _dedupe_entries(entries)
+        self.assertEqual([e["key"] for e in deduped], ["9NC2HVPRQQ9F", "9PP5G1F0C2B6"])
+        self.assertEqual(deduped[0]["art"]["cover"], "https://img/bundle-cover.jpg")
+        self.assertTrue(deduped[0]["extra"]["owned"])
+        self.assertEqual(deduped[1]["art"]["cover"], "https://img/halo-cover.jpg")
+        self.assertEqual(deduped[1]["art"]["hero"], "https://img/halo-hero.jpg")

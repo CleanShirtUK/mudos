@@ -1251,6 +1251,9 @@ class BattleNetProvider(ManagedLauncher):
 
             if state["running"]:
                 saw_running = True
+                if revealed:
+                    revealed = False
+                    handle.restore_gamepad()
 
             if saw_running and state["exited"]:
                 log.info("battlenet: %s exited; shutting down Battle.net runtime", uid)

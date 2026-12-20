@@ -135,6 +135,22 @@ class _LaunchHandle:
         if changed:
             self._launcher._push()
 
+    def restore_gamepad(self) -> None:
+        """Return from temporary launcher pointer mode to the game's gamepad profile."""
+        cur = self._launcher.current
+        if not cur or cur.get("gameId") != self.game_id:
+            return
+        gp_profile = (
+            self._launcher.ctx.gamepad.resolve_for_game(self.game_id)
+            if hasattr(self._launcher.ctx, "gamepad")
+            else None
+        )
+        changed = bool(cur.get("pointer")) or cur.get("gamepadProfile") != gp_profile
+        cur["pointer"] = False
+        cur["gamepadProfile"] = gp_profile
+        if changed:
+            self._launcher._push()
+
     async def stop(self) -> None:
         if self.is_running():
             await self._launcher.quit()

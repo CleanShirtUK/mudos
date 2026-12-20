@@ -113,9 +113,47 @@ def best_match(title: str, candidates: list[dict], key: str = "name") -> dict | 
     for c in candidates:
         if loose and norm_loose(c.get(key, "")) == loose:
             return c
-    scored = [(difflib.SequenceMatcher(None, want, norm(c.get(key, ""))).ratio(), c) for c in candidates]
+    want_nums = re.findall(r"\d+", clean_title(title))
+    scored = []
+    for c in candidates:
+        cand_name = c.get(key, "")
+        cand_nums = re.findall(r"\d+", clean_title(cand_name))
+        if want_nums and cand_nums and want_nums != cand_nums:
+            continue
+        scored.append((difflib.SequenceMatcher(None, want, norm(cand_name)).ratio(), c))
     scored.sort(key=lambda s: s[0], reverse=True)
     return scored[0][1] if scored and scored[0][0] >= 0.88 else None
+
+
+def _collided_sgdb_ids(games: list[dict]) -> set[int]:
+    """SteamGridDB IDs shared by distinct normalised titles (legacy collisions)."""
+    by_sid: dict[int, set[str]] = {}
+    for game in games:
+        meta = game.get("meta") or {}
+        try:
+            sid = int(meta.get("sgdbId") or 0)
+        except (TypeError, ValueError):
+            continue
+        if sid <= 0:
+            continue
+        want = norm(_lookup(game))
+        if want:
+            by_sid.setdefault(sid, set()).add(want)
+    return {sid for sid, titles in by_sid.items() if len(titles) > 1}
+
+
+def _stale_lookup(game: dict, collided_sgdb: set[int]) -> bool:
+    """True when cached metadata came from a different title or collided ID."""
+    meta = game.get("meta") or {}
+    want = norm(_lookup(game))
+    recorded = str(meta.get("lookupTitle") or "")
+    if recorded:
+        return bool(want) and norm(recorded) != want
+    try:
+        sid = int(meta.get("sgdbId") or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(sid and sid in collided_sgdb)
 
 
 class Keys:
@@ -415,6 +453,7 @@ class Metadata:
         self._free_task: asyncio.Task | None = None
         self._task: asyncio.Task | None = None
         self._again = False
+        self._stale_ids: set[str] = set()
         self.progress = {"running": False, "done": 0, "total": 0, "matched": 0, "error": ""}
 
     # ---- clients ---------------------------------------------------------------
@@ -564,10 +603,14 @@ class Metadata:
         self.ctx.rpc.notify("metadata.changed", self.rpc_status())
 
     def _pending(self) -> list[dict]:
-        """Games to look up: never looked up, a miss old enough to retry, or
-        (with a SteamGridDB key) no SteamGridDB pass yet."""
+        """Games to look up: never looked up, a miss old enough to retry,
+        stale/collided titles, or (with a SteamGridDB key) no SteamGridDB pass yet."""
         has_sgdb = bool(self.keys.load().get("sgdbKey"))
-        return [g for g in self.ctx.db.games() if self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
+        all_games = self.ctx.db.games()
+        collided = _collided_sgdb_ids(all_games)
+        self._stale_ids = {g["id"] for g in all_games if _stale_lookup(g, collided)}
+        return [g for g in all_games
+                if g["id"] in self._stale_ids or self._needs_igdb(g) or (has_sgdb and "sgdbArt" not in (g.get("meta") or {}))]
 
     @staticmethod
     def _needs_igdb(game: dict) -> bool:
@@ -660,17 +703,19 @@ class Metadata:
         out: dict[str, dict] = {}
         for game in batch:
             old = game.get("meta") or {}
-            if self._needs_igdb(game):
+            stale = game["id"] in self._stale_ids
+            if stale or self._needs_igdb(game):
                 data: dict = {"art": {}}
                 if (gid := ids.get(game["id"])) and gid in details:
                     data = igdb_data(details[gid])
-                elif old.get("igdbId"):   # a top-up that failed: keep what was known
+                elif not stale and old.get("igdbId"):   # a top-up that failed: keep what was known
                     data = {k: v for k, v in old.items()}
                     data.setdefault("modes", [])
-                if "sgdbArt" in old:      # SteamGridDB already done: keep it
+                if not stale and "sgdbArt" in old:      # SteamGridDB already done: keep it
                     data["sgdbArt"] = old["sgdbArt"]
                     if old.get("sgdbId"):
                         data["sgdbId"] = old["sgdbId"]
+                    data["lookupTitle"] = _lookup(game)
                     out[game["id"]] = data
                     continue
             else:   # IGDB already done: keep it, add SteamGridDB
@@ -681,6 +726,7 @@ class Metadata:
                 sid, data["sgdbArt"] = art[game["id"]]
                 if sid:
                     data["sgdbId"] = sid
+            data["lookupTitle"] = _lookup(game)
             out[game["id"]] = data
         return out
 
@@ -690,10 +736,11 @@ class Metadata:
         ids: dict[str, int] = {}
         search: list[dict] = []
         for game in batch:
-            if not self._needs_igdb(game):
+            stale = game["id"] in self._stale_ids
+            if not stale and not self._needs_igdb(game):
                 continue
             own = game["extra"].get("info") or {}
-            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (game.get("meta") or {}).get("igdbId") or 0
+            gid = igdb_ids.get(game["id"]) or own.get("igdbId") or (0 if stale else (game.get("meta") or {}).get("igdbId") or 0)
             if gid:
                 ids[game["id"]] = int(gid)
             elif igdb:
@@ -718,8 +765,8 @@ class Metadata:
                     if found := sgdb.assets(sid, kind):
                         art[kind] = found[0]["url"]
             return sid, art
-        todo = [g for g in batch   # done already: kept as it is
-                if not (self._needs_igdb(g) and "sgdbArt" in (g.get("meta") or {}))]
+        todo = [g for g in batch   # done already: kept as it is (unless stale/collided)
+                if g["id"] in self._stale_ids or not (self._needs_igdb(g) and "sgdbArt" in (g.get("meta") or {}))]
         # A few games at once: the waits for replies overlap, the rate stays
         # the same (Http hands out start times).
         with concurrent.futures.ThreadPoolExecutor(SGDB_THREADS) as pool:

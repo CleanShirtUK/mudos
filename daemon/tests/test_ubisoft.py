@@ -695,6 +695,46 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((pid, title), (3353, "Watch Dogs: Legion"))
                     run_mock.assert_not_called()
 
+    async def test_drive_launch_keeps_gamepad_when_game_runs_and_restores_after_signin(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _ctx, provider = self._make_env(td)
+
+            class FakeHandle:
+                def __init__(self) -> None:
+                    self.revealed: list[tuple[str, ...]] = []
+                    self.restored = 0
+                    self.stages: list[tuple[str, str]] = []
+
+                def is_running(self) -> bool:
+                    return True
+
+                def set_stage(self, stage: str, detail: str = "") -> None:
+                    self.stages.append((stage, detail))
+
+                def reveal_launcher(self, patterns: tuple[str, ...] = ()) -> None:
+                    self.revealed.append(patterns)
+
+                def restore_gamepad(self) -> None:
+                    self.restored += 1
+
+            # Game already running: never reveals launcher / switches to KB/M even if unsigned.
+            handle = FakeHandle()
+            with (patch.object(provider, "_game_process_running", return_value=True),
+                  patch.object(provider, "client_signed_in", return_value=False)):
+                await provider._drive_launch(handle, td, "Riders Republic", {"ridersrepublic.exe"})
+            self.assertEqual(handle.revealed, [])
+            self.assertEqual(handle.restored, 0)
+
+            # Unsigned first -> reveals launcher; once game starts -> restores gamepad mode.
+            handle2 = FakeHandle()
+            running_seq = iter([False, True])
+            with (patch.object(provider, "_game_process_running", side_effect=lambda *_: next(running_seq)),
+                  patch.object(provider, "client_signed_in", return_value=False),
+                  patch("mudosd.providers.ubisoft.asyncio.sleep", return_value=None)):
+                await provider._drive_launch(handle2, td, "Riders Republic", {"ridersrepublic.exe"})
+            self.assertEqual(len(handle2.revealed), 1)
+            self.assertEqual(handle2.restored, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

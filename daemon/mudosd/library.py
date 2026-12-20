@@ -535,8 +535,27 @@ class Library:
                         for title in titles - {""}:
                             installed.setdefault((client_id, title), []).append(game)
         for game in self.ctx.db.games("xodus"):
+            if game["installed"]:
+                continue
             client_id = game["extra"].get("partnerLauncher")
-            if client_id not in CLIENTS or game["installed"]:
+            title_key = partner_title(game["title"])
+            if client_id not in CLIENTS:
+                # Xodus GDK stubs without partnerLauncher can still match a
+                # publisher catalogue entry (e.g. Ubisoft Connect / EA / Battle.net).
+                if not title_key:
+                    continue
+                matches = {
+                    g["id"]: g
+                    for cid in CLIENTS
+                    for g in listed.get((cid, title_key), [])
+                }
+                if len(matches) == 1:
+                    target = next(iter(matches.values()))
+                    PARTNER_STATES[game["id"]] = {"publisherGameId": target["id"]}
+                    t_state = PARTNER_STATES.setdefault(target["id"], {})
+                    t_state["gamePass"] = True
+                    if game["extra"].get("unsupported") and not target["extra"].get("unsupported"):
+                        t_state["unsupported"] = game["extra"]["unsupported"]
                 continue
             is_native = native_install[client_id]
             is_guided = guided_install[client_id]

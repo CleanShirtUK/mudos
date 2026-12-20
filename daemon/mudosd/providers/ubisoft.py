@@ -164,6 +164,36 @@ _XBOX_UNLINKED_RECHECK_TTL = 60.0
 _LINK_PROBE_MIN_INTERVAL = 15.0
 _RATE_LIMIT_COOLDOWN = 180.0
 _LAUNCH_TIMEOUT = 45.0
+_UBISOFT_HELPER_EXES = {
+    "upc.exe",
+    "uplaywebcore.exe",
+    "ubisoftgamelauncher.exe",
+    "ubisoftgamelauncher64.exe",
+    "ubisoftconnect.exe",
+    "ubisoftextension.exe",
+    "crashreporter.exe",
+    "crashreport.exe",
+    "vcredist_x64.exe",
+    "vcredist_x86.exe",
+    "dxsetup.exe",
+}
+_SKIP_EXE_PARTS = ("unins", "redist", "setup", "crash", "eac", "battleye")
+
+
+def _game_exe_names(install_path: Path) -> set[str]:
+    """Return lowercased game executable basenames up to 3 levels deep."""
+    names: set[str] = set()
+    if not install_path.is_dir():
+        return names
+    for pattern in ("*.exe", "*/*.exe", "*/*/*.exe"):
+        for cand in install_path.glob(pattern):
+            if not cand.is_file():
+                continue
+            low = cand.name.casefold()
+            if low in _UBISOFT_HELPER_EXES or any(part in low for part in _SKIP_EXE_PARTS):
+                continue
+            names.add(low)
+    return names
 _GP_TICKET_CACHE: dict[str, tuple[float, str]] = {}
 
 
@@ -1291,6 +1321,57 @@ class UbisoftProvider(Provider):
         )
         return candidates[0] if candidates else None
 
+    def _game_process_running(self, install_path: str, exe_names: set[str]) -> bool:
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return False
+        norm_root = install_path.replace("\\", "/").rstrip("/").casefold()
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                raw = (entry / "cmdline").read_bytes().decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            if not raw:
+                continue
+            cmd = raw.replace("\\", "/").casefold()
+            if any(h in cmd for h in ("optima-cli", "upc.exe", "uplaywebcore.exe", "ubisoftgamelauncher")):
+                continue
+            if norm_root and norm_root in cmd and ".exe" in cmd:
+                return True
+            if exe_names:
+                parts = {p.rsplit("/", 1)[-1] for p in cmd.split("\0") if p}
+                if parts & exe_names:
+                    return True
+        return False
+
+    async def _drive_launch(self, handle: Any, raw_path: str, title: str, exe_names: set[str]) -> None:
+        started_at = time.monotonic()
+        revealed = False
+        while handle.is_running():
+            if self._game_process_running(raw_path, exe_names):
+                if revealed:
+                    handle.restore_gamepad()
+                return
+            if not revealed:
+                elapsed = time.monotonic() - started_at
+                if not self.client_signed_in():
+                    revealed = True
+                    handle.set_stage(
+                        "Sign in to Ubisoft Connect…",
+                        "Complete sign-in so the game can launch.",
+                    )
+                    handle.reveal_launcher(UBISOFT_QUIET_WINDOWS)
+                elif elapsed >= _LAUNCH_TIMEOUT:
+                    revealed = True
+                    handle.set_stage(
+                        f"Waiting for {title}…",
+                        "Showing Ubisoft Connect so you can check its status.",
+                    )
+                    handle.reveal_launcher(UBISOFT_QUIET_WINDOWS)
+            await asyncio.sleep(0.5)
+
     async def launch(self, game: dict[str, Any]) -> LaunchSpec:
         ok, reason = await self.available()
         if not ok:
@@ -1308,28 +1389,10 @@ class UbisoftProvider(Provider):
             "WINEDEBUG": "-all",
         }
         title = str(game.get("title") or pid_str)
+        exe_names = _game_exe_names(Path(raw_path))
 
         async def drive_launch(handle: Any) -> None:
-            started_at = time.monotonic()
-            revealed = False
-            while handle.is_running():
-                if not revealed:
-                    elapsed = time.monotonic() - started_at
-                    if not self.client_signed_in() or elapsed >= _LAUNCH_TIMEOUT:
-                        revealed = True
-                        if not self.client_signed_in():
-                            handle.set_stage(
-                                "Sign in to Ubisoft Connect…",
-                                "Complete sign-in so the game can launch.",
-                            )
-                        else:
-                            handle.set_stage(
-                                f"Waiting for {title}…",
-                                "Showing Ubisoft Connect so you can check its status.",
-                            )
-                        handle.reveal_launcher(UBISOFT_QUIET_WINDOWS)
-                        return
-                await asyncio.sleep(0.5)
+            await self._drive_launch(handle, raw_path, title, exe_names)
 
         return LaunchSpec(
             argv=[self._optima(), "launch", pid_str, "--path", raw_path],
