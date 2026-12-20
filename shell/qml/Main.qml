@@ -137,7 +137,14 @@ Window {
                 return jobs[i]
         return null
     }
-    function toast(text, kind, artwork) { toasts.show(text, kind || "info", artwork) }
+    // Over a game (the Guide's sheets included: they are in the overlay
+    // window, and this one is behind the game) a toast goes to the notifier
+    // window gamescope draws above everything; on the console's own home
+    // window it would never be seen (OBS-09: Controls errors went unseen).
+    function toast(text, kind, artwork) {
+        const overGame = runningId !== "" && Gamescope.available && (Gamescope.gameInFront || guideOpen)
+        ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork)
+    }
     function gameImage(id) {
         const g = id && Backend.games.get(id)
         return g && g.art && (g.art.cover || g.art.landscape || g.art.hero)

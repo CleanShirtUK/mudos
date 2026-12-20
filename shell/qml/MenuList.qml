@@ -41,8 +41,11 @@ ListView {
         return curveBulge * curveT2(yInList)
     }
     // How far the row's words step right, following the curve: most at the
-    // middle of the sheet, none at its top and foot.
-    function curveShift(yInList) { return curveRef ? curveBulge * (1 - curveT2(yInList)) : 0 }
+    // middle of the sheet, none at its top and foot. Only for a list that
+    // reaches the curve; one far from it (Controls) keeps a straight margin.
+    readonly property bool curveNear: !!curveRef && (!curveSpine
+        || curveLeft + width >= curveRef.spineX(curveRef.height / 2) - curveClear - 2 * curveBulge)
+    function curveShift(yInList) { return curveNear ? curveBulge * (1 - curveT2(yInList)) : 0 }
     readonly property var selected: items[currentIndex] || null
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and

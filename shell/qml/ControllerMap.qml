@@ -1,124 +1,341 @@
 import QtQuick
+import QtQuick.Shapes
 import Mudos
 
-// Physical controls in their pad positions. Bindings use the engine's
-// positional names, while each glyph follows the connected pad's labels.
+// The pad as a line drawing (OBS-09), every control called out beside it in
+// two columns: its glyph, then what it does in this game (keyboard and mouse)
+// or its name (buttons straight to the game), a leader line running to it.
+// Vector throughout, so it stays crisp at any size: dark ink on the Blades
+// metal, light lines on Liquid's glass. Bindings use the engine's positional
+// names; each glyph follows the connected pad's labels.
 Item {
     id: map
     property var profile
     property bool onBlade: false
-    readonly property color bindingText: onBlade ? "#1a2024" : Theme.text
-    readonly property color labelText: onBlade ? "#444b51" : Theme.textDim
     readonly property bool keyboard: !!profile && profile.mode === "kbm"
-    readonly property var labels: ({
-        l3: "L3", r3: "R3", ls: "Left stick", rs: "Right stick", guide: "◉",
-        up: "↑", down: "↓", left: "←", right: "→"
+
+    readonly property color ink: onBlade ? "#161b1f" : Theme.text
+    readonly property color inkDim: onBlade ? "#3d454b" : Theme.textDim
+    readonly property color line: onBlade ? "#2a3237" : Qt.rgba(1, 1, 1, 0.82)
+    readonly property color bodyFill: onBlade ? Qt.rgba(1, 1, 1, 0.42) : Qt.rgba(1, 1, 1, 0.06)
+    readonly property color partFill: onBlade ? Qt.rgba(1, 1, 1, 0.78) : Qt.rgba(1, 1, 1, 0.14)
+    readonly property color chipFill: onBlade ? "#2a3237" : Qt.rgba(1, 1, 1, 0.16)
+    readonly property real stroke: Math.max(2, pad.width * 0.006)
+
+    // ---- geometry -------------------------------------------------------------
+    readonly property var leftControls: ["lt", "lb", "ls", "select", "up", "left", "right", "down"]
+    readonly property var rightControls: ["rt", "rb", "y", "b", "x", "a", "start", "rs"]
+    readonly property real captionH: 96
+    readonly property real rowH: Math.min(66, (height - captionH) / leftControls.length)
+    readonly property real colW: Math.min(280, width * 0.27)
+    readonly property real gap: 18
+    readonly property real colTop: Math.max(0, pad.y + pad.height / 2 - leftControls.length * rowH / 2)
+    // Where each control is on the drawing, in units of its width (y too), and
+    // how far its edge is from there (a leader stops at the edge).
+    readonly property var spots: ({
+        lt: [0.255, 0.030, 0.03], rt: [0.745, 0.030, 0.03],
+        lb: [0.215, 0.098, 0.012], rb: [0.785, 0.098, 0.012],
+        ls: [0.25, 0.25, 0.058], rs: [0.63, 0.37, 0.058],
+        select: [0.415, 0.25, 0.022], start: [0.585, 0.25, 0.022], guide: [0.5, 0.19, 0.03],
+        up: [0.37, 0.33, 0.012], down: [0.37, 0.41, 0.012], left: [0.33, 0.37, 0.012], right: [0.41, 0.37, 0.012],
+        y: [0.75, 0.19, 0.029], x: [0.69, 0.25, 0.029], b: [0.81, 0.25, 0.029], a: [0.75, 0.31, 0.029]
     })
-    // Measured against the controller illustration, in its own image space.
-    readonly property var positions: [
-        ["lt", .31, .043], ["rt", .69, .043],
-        ["lb", .27, .106], ["rb", .73, .106],
-        ["l3", .244, .324], ["r3", .616, .547],
-        ["select", .409, .308], ["guide", .50, .310], ["start", .59, .308],
-        ["y", .756, .226], ["x", .696, .32], ["b", .82, .32], ["a", .756, .413],
-        ["up", .366, .494], ["left", .319, .562], ["right", .413, .562], ["down", .366, .636]
-    ]
-    function label(control) { return labels[control] || Buttons.label(control) || control }
-    function binding(button) {
-        if (button === "guide") return "Console menu"
-        if (button === "ls" || button === "rs") {
-            const stick = button === "ls" ? profile.leftStick : profile.rightStick
-            return ({wasd: "WASD", arrows: "Arrow keys", mouse: "Mouse", scroll: "Wheel", none: "Disabled"})[stick] || "Disabled"
-        }
-        const value = (profile.bindings || {})[button] || ""
-        const names = {"mouse:1": "Left click", "mouse:2": "Middle click", "mouse:3": "Right click",
-                       "mouse:4": "Scroll up", "mouse:5": "Scroll down", "key:Shift_L": "Left Shift",
-                       "key:Control_L": "Left Ctrl", "key:Alt_L": "Left Alt", "key:space": "Space"}
-        if (!value) return "Unbound"
-        const key = value.replace(/^key:/, "")
-        return names[value] || (key.length === 1 ? key.toUpperCase() : key)
+    function spot(control) {
+        const s = spots[control]
+        return Qt.point(pad.x + s[0] * pad.width, pad.y + s[1] * pad.width)
     }
-    Image {
-        id: controller
-        anchors.centerIn: parent
-        anchors.verticalCenterOffset: map.keyboard ? -43 : -20
-        width: Math.min(parent.width - (map.keyboard ? 430 : 80), parent.height * 1.18)
-        height: width * 2 / 3
-        source: "qrc:/qt/qml/Mudos/assets/controller-front.png"
-        fillMode: Image.PreserveAspectFit
-        smooth: true
+
+    // ---- what each control says ----------------------------------------------
+    readonly property var names: ({
+        lt: qsTr("Left trigger"), rt: qsTr("Right trigger"), lb: qsTr("Left bumper"), rb: qsTr("Right bumper"),
+        ls: qsTr("Left stick"), rs: qsTr("Right stick"),
+        up: qsTr("D-pad up"), down: qsTr("D-pad down"), left: qsTr("D-pad left"), right: qsTr("D-pad right")
+    })
+    // Face, View and Menu buttons by the connected pad's own labels (✕, Options…).
+    function name(control) { return names[control] || qsTr("%1 button").arg(Buttons.label(control) || control) }
+    function glyph(control) {
+        return ({ ls: "LS", rs: "RS", up: "↑", down: "↓", left: "←", right: "→" })[control]
+               || Buttons.label(control) || control.toUpperCase()
+    }
+    readonly property var keyNames: ({
+        Control_L: "Ctrl", Control_R: "Right Ctrl", Shift_L: "Shift", Shift_R: "Right Shift",
+        Alt_L: "Alt", Alt_R: "Alt Gr", Super_L: "Super", space: "Space", Return: "Enter", Escape: "Esc",
+        Tab: "Tab", BackSpace: "Backspace", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End",
+        Prior: "Page Up", Next: "Page Down", Caps_Lock: "Caps Lock", Up: "↑", Down: "↓", Left: "←", Right: "→",
+        period: ".", comma: ",", minus: "-", equal: "=", semicolon: ";", apostrophe: "'", slash: "/",
+        backslash: "\\", bracketleft: "[", bracketright: "]", grave: "`"
+    })
+    readonly property var mouseNames: ({
+        "mouse:1": qsTr("Left click"), "mouse:2": qsTr("Middle click"), "mouse:3": qsTr("Right click"),
+        "mouse:4": qsTr("Scroll up"), "mouse:5": qsTr("Scroll down")
+    })
+    function action(value) {
+        if (!value) return qsTr("Unbound")
+        if (mouseNames[value]) return mouseNames[value]
+        return value.replace(/^key:/, "").split("+").map(k => keyNames[k] || (k.length === 1 ? k.toUpperCase() : k)).join(" + ")
+    }
+    function stickMode(mode) {
+        return ({ wasd: "WASD", arrows: qsTr("Arrow keys"), mouse: qsTr("Mouse"), scroll: qsTr("Scroll wheel") })[mode]
+               || qsTr("Off")
+    }
+    function says(control) {
+        if (!keyboard) return name(control)
+        if (control === "ls" || control === "rs") {
+            const left = control === "ls"
+            const click = (profile.bindings || {})[left ? "l3" : "r3"]
+            const move = stickMode(left ? profile.leftStick : profile.rightStick)
+            return click ? qsTr("%1 · click %2").arg(move).arg(action(click)) : move
+        }
+        return action((profile.bindings || {})[control])
+    }
+
+    // ---- the drawing ----------------------------------------------------------
+    Item {
+        id: pad
+        readonly property real avail: map.width - 2 * (map.colW + map.gap)
+        width: Math.max(120, Math.min(avail, (map.height - map.captionH) / 0.68))
+        height: width * 0.68
+        x: map.colW + map.gap + (avail - width) / 2
+        y: Math.max(0, (map.height - map.captionH - height) / 2)
+        function p(x, y) { return (x * width).toFixed(1) + " " + (y * width).toFixed(1) }
+
+        // Triggers, behind the body
         Repeater {
-            model: map.positions
-            Text {
-                required property var modelData
-                x: controller.width * modelData[1] - width / 2
-                y: controller.height * modelData[2] - height / 2
-                text: map.label(modelData[0])
-                font.family: Theme.font
-                font.weight: Font.DemiBold
-                font.pixelSize: Theme.textSmall
-                color: Buttons.color(modelData[0])
-                style: Text.Outline
-                styleColor: "#11161b"
+            model: [0.20, 0.69]
+            Rectangle {
+                required property real modelData
+                x: modelData * pad.width; y: 0
+                width: 0.11 * pad.width; height: 0.085 * pad.width
+                radius: width * 0.28
+                color: map.partFill
+                border.color: map.line; border.width: map.stroke
+            }
+        }
+        Shape {   // the body
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: map.line; strokeWidth: map.stroke; fillColor: map.bodyFill
+                joinStyle: ShapePath.RoundJoin
+                PathSvg {
+                    path: "M " + pad.p(0.50, 0.115) + " L " + pad.p(0.34, 0.115)
+                        + " C " + pad.p(0.27, 0.115) + " " + pad.p(0.22, 0.105) + " " + pad.p(0.17, 0.135)
+                        + " C " + pad.p(0.10, 0.17) + " " + pad.p(0.065, 0.28) + " " + pad.p(0.05, 0.42)
+                        + " C " + pad.p(0.035, 0.55) + " " + pad.p(0.065, 0.645) + " " + pad.p(0.135, 0.65)
+                        + " C " + pad.p(0.195, 0.655) + " " + pad.p(0.225, 0.60) + " " + pad.p(0.27, 0.535)
+                        + " C " + pad.p(0.30, 0.49) + " " + pad.p(0.34, 0.475) + " " + pad.p(0.40, 0.475)
+                        + " L " + pad.p(0.60, 0.475)
+                        + " C " + pad.p(0.66, 0.475) + " " + pad.p(0.70, 0.49) + " " + pad.p(0.73, 0.535)
+                        + " C " + pad.p(0.775, 0.60) + " " + pad.p(0.805, 0.655) + " " + pad.p(0.865, 0.65)
+                        + " C " + pad.p(0.935, 0.645) + " " + pad.p(0.965, 0.55) + " " + pad.p(0.95, 0.42)
+                        + " C " + pad.p(0.935, 0.28) + " " + pad.p(0.90, 0.17) + " " + pad.p(0.83, 0.135)
+                        + " C " + pad.p(0.78, 0.105) + " " + pad.p(0.73, 0.115) + " " + pad.p(0.66, 0.115) + " Z"
+                }
+            }
+        }
+        Repeater {   // bumpers: a raised band along each shoulder
+            model: [false, true]
+            Shape {
+                id: bumper
+                required property bool modelData
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                readonly property string arc: modelData
+                    ? "M " + pad.p(0.825, 0.118) + " C " + pad.p(0.785, 0.08) + " " + pad.p(0.72, 0.078) + " " + pad.p(0.665, 0.098)
+                    : "M " + pad.p(0.175, 0.118) + " C " + pad.p(0.215, 0.08) + " " + pad.p(0.28, 0.078) + " " + pad.p(0.335, 0.098)
+                ShapePath {
+                    strokeColor: map.line; strokeWidth: 0.026 * pad.width + 2 * map.stroke
+                    fillColor: "transparent"; capStyle: ShapePath.RoundCap
+                    PathSvg { path: bumper.arc }
+                }
+                ShapePath {
+                    strokeColor: map.partFill; strokeWidth: 0.026 * pad.width
+                    fillColor: "transparent"; capStyle: ShapePath.RoundCap
+                    PathSvg { path: bumper.arc }
+                }
+            }
+        }
+        Shape {   // the d-pad: one plus-shaped outline
+            id: dpad
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            readonly property real cx: 0.37
+            readonly property real cy: 0.37
+            readonly property real a: 0.019
+            readonly property real l: 0.058
+            ShapePath {
+                strokeColor: map.line; strokeWidth: map.stroke; fillColor: map.partFill
+                joinStyle: ShapePath.RoundJoin
+                PathSvg {
+                    readonly property var s: dpad
+                    path: "M " + pad.p(s.cx - s.a, s.cy - s.l) + " L " + pad.p(s.cx + s.a, s.cy - s.l)
+                        + " L " + pad.p(s.cx + s.a, s.cy - s.a) + " L " + pad.p(s.cx + s.l, s.cy - s.a)
+                        + " L " + pad.p(s.cx + s.l, s.cy + s.a) + " L " + pad.p(s.cx + s.a, s.cy + s.a)
+                        + " L " + pad.p(s.cx + s.a, s.cy + s.l) + " L " + pad.p(s.cx - s.a, s.cy + s.l)
+                        + " L " + pad.p(s.cx - s.a, s.cy + s.a) + " L " + pad.p(s.cx - s.l, s.cy + s.a)
+                        + " L " + pad.p(s.cx - s.l, s.cy - s.a) + " L " + pad.p(s.cx - s.a, s.cy - s.a) + " Z"
+                }
+            }
+        }
+        Repeater {   // sticks: a ring and its cap
+            model: ["ls", "rs"]
+            Item {
+                required property string modelData
+                readonly property var s: map.spots[modelData]
+                x: s[0] * pad.width; y: s[1] * pad.width
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 2 * 0.058 * pad.width; height: width; radius: width / 2
+                    color: map.bodyFill; border.color: map.line; border.width: map.stroke
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 2 * 0.038 * pad.width; height: width; radius: width / 2
+                    color: map.partFill; border.color: map.line; border.width: map.stroke
+                }
+            }
+        }
+        Repeater {   // View, Menu and Guide
+            model: ["select", "start", "guide"]
+            Rectangle {
+                required property string modelData
+                readonly property var s: map.spots[modelData]
+                readonly property bool round: modelData === "guide"
+                width: (round ? 0.06 : 0.044) * pad.width
+                height: (round ? 0.06 : 0.028) * pad.width
+                radius: height / 2
+                x: s[0] * pad.width - width / 2; y: s[1] * pad.width - height / 2
+                color: map.partFill; border.color: round ? Theme.accent : map.line; border.width: map.stroke
+            }
+        }
+        Repeater {   // the face buttons, in their own colours with their own letters
+            model: ["y", "x", "b", "a"]
+            Rectangle {
+                required property string modelData
+                readonly property var s: map.spots[modelData]
+                width: 2 * 0.029 * pad.width; height: width; radius: width / 2
+                x: s[0] * pad.width - width / 2; y: s[1] * pad.width - height / 2
+                color: Buttons.color(modelData)
+                border.color: map.line; border.width: map.stroke
+                Text {
+                    anchors.centerIn: parent
+                    text: Buttons.label(modelData)
+                    color: "#14181b"
+                    font.family: Theme.font
+                    font.weight: Font.Bold
+                    font.pixelSize: Math.max(12, parent.height * 0.56)
+                }
             }
         }
     }
 
-    component BindingsColumn: Column {
-        property var controls: []
-        width: 200
-        spacing: 8
-        Repeater {
-            model: parent.controls
-            Row {
-                required property string modelData
-                spacing: 10
-                Text {
-                    width: 68
-                    text: map.label(parent.modelData)
-                    color: map.labelText
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                }
-                Text {
-                    width: 118
-                    text: map.binding(parent.modelData)
-                    color: map.bindingText
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: 18
-                    elide: Text.ElideRight
-                }
+    // ---- callouts ---------------------------------------------------------------
+    // Leader lines first, so the columns' chips sit over their ends.
+    Repeater {
+        model: map.leftControls.map((c, i) => ({ control: c, row: i, right: false }))
+               .concat(map.rightControls.map((c, i) => ({ control: c, row: i, right: true })))
+        Shape {
+            id: leader
+            required property var modelData
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            readonly property real fromX: modelData.right ? map.width - map.colW - 4 : map.colW + 4
+            readonly property real fromY: map.colTop + (modelData.row + 0.5) * map.rowH
+            readonly property point to: map.spot(modelData.control)
+            // Stop at the control's edge, not over its label.
+            readonly property real len: Math.max(1, Math.hypot(to.x - fromX, to.y - fromY))
+            readonly property real edge: map.spots[modelData.control][2] * pad.width + 3
+            readonly property real toX: to.x - (to.x - fromX) / len * edge
+            readonly property real toY: to.y - (to.y - fromY) / len * edge
+            ShapePath {
+                strokeColor: map.inkDim; strokeWidth: 2; fillColor: "transparent"
+                startX: leader.fromX; startY: leader.fromY
+                PathLine { x: leader.toX; y: leader.toY }
+            }
+            Rectangle {
+                x: leader.toX - 4; y: leader.toY - 4
+                width: 8; height: 8; radius: 4
+                color: map.inkDim
             }
         }
     }
-    BindingsColumn {
-        anchors { left: parent.left; verticalCenter: controller.verticalCenter }
-        visible: map.keyboard
-        controls: ["lt", "lb", "l3", "select", "up", "down", "left", "right"]
+    component Callout: Item {
+        id: callout
+        property string control
+        property bool rightSide
+        width: map.colW
+        height: map.rowH
+        readonly property bool face: ["a", "b", "x", "y"].indexOf(control) >= 0
+        Rectangle {   // the glyph, at the end nearest the pad
+            id: chip
+            anchors.verticalCenter: parent.verticalCenter
+            x: callout.rightSide ? 0 : parent.width - width
+            height: Math.min(44, callout.height - 10)
+            width: callout.face ? height : Math.max(height, chipText.implicitWidth + 22)
+            radius: callout.face ? height / 2 : 8
+            color: callout.face ? Buttons.color(callout.control) : map.chipFill
+            border.color: map.onBlade ? "#14181b" : Qt.rgba(1, 1, 1, 0.35)
+            border.width: callout.face ? 2 : 1
+            Text {
+                id: chipText
+                anchors.centerIn: parent
+                text: map.glyph(callout.control)
+                color: callout.face ? "#14181b" : (map.onBlade ? "white" : Theme.text)
+                font.family: Theme.font
+                font.weight: Font.Bold
+                font.pixelSize: Theme.textSmall
+            }
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            x: callout.rightSide ? chip.width + 14 : 0
+            width: parent.width - chip.width - 14
+            horizontalAlignment: callout.rightSide ? Text.AlignLeft : Text.AlignRight
+            text: map.says(callout.control)
+            color: map.keyboard ? map.ink : map.inkDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+            font.weight: map.keyboard ? Font.DemiBold : Font.Normal
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Theme.textSmall
+            elide: callout.rightSide ? Text.ElideRight : Text.ElideLeft
+        }
     }
-    BindingsColumn {
-        anchors { right: parent.right; verticalCenter: controller.verticalCenter }
-        visible: map.keyboard
-        controls: ["rt", "rb", "r3", "start", "y", "x", "b", "a"]
+    Column {
+        x: 0; y: map.colTop
+        Repeater {
+            model: map.leftControls
+            Callout { required property string modelData; control: modelData; rightSide: false }
+        }
     }
-    Text {
-        anchors { horizontalCenter: parent.horizontalCenter; top: controller.bottom; topMargin: 20 }
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        text: map.keyboard ? "Left stick   " + map.binding("ls") + "     · Right stick   " + map.binding("rs")
-                           : "Buttons go directly to the game."
-        color: map.bindingText
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
+    Column {
+        x: map.width - map.colW; y: map.colTop
+        Repeater {
+            model: map.rightControls
+            Callout { required property string modelData; control: modelData; rightSide: true }
+        }
     }
-    Text {
+
+    Column {
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-        text: "Guide opens the console menu"
-        color: map.labelText
-        font.family: Theme.font
-        font.pixelSize: Theme.textSmall
+        width: parent.width
+        spacing: 6
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: map.keyboard ? qsTr("Keyboard and mouse for this game") : qsTr("Buttons go directly to the game.")
+            color: map.ink
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("Guide opens the console menu")
+            color: map.inkDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
     }
 }
