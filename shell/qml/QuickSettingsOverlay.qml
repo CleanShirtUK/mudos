@@ -506,6 +506,7 @@ FocusScope {
             visible: root.blade && root.view === "main"
             focus: visible && !kb.visible
             onBlade: true
+            curveRef: root.blade ? panel : null
             anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom
                       leftMargin: panel.inset; rightMargin: 94; topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
@@ -520,6 +521,7 @@ FocusScope {
             visible: root.view !== "main"
             focus: root.view !== "main" && !kb.visible
             onBlade: root.blade
+            curveRef: root.blade ? panel : null
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top
                       margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 20 }
             rowHeight: 84

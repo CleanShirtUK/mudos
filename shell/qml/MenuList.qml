@@ -9,6 +9,19 @@ ListView {
     property var items: []
     property int rowHeight: 84
     property bool onBlade: false
+    // On a Blades guide sheet (OBS-03): the rows follow its curved edge,
+    // x = width - bulge * t² down the sheet `curveRef` (t from -1 to 1):
+    // each row ends where the edge is beside it, its text set along the
+    // same curve. Off unless a sheet is given.
+    property Item curveRef: null
+    property real curveBulge: 22
+    readonly property real curveTop: curveRef ? (y, height, curveRef.height, mapToItem(curveRef, 0, 0).y) : 0
+    function curveInset(yInList) {
+        if (!curveRef || curveBulge <= 0 || curveRef.height <= 0) return 0
+        const half = curveRef.height / 2
+        const t = (curveTop + yInList - half) / half
+        return curveBulge * t * t
+    }
     readonly property var selected: items[currentIndex] || null
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
@@ -89,7 +102,8 @@ ListView {
         readonly property var modelData: list.items[index] || ({})
         readonly property bool current: ListView.isCurrentItem && list.activeFocus
         readonly property bool heading: !!modelData.heading
-        width: list.width
+        readonly property real inset: list.curveInset(y - list.contentY + height / 2)
+        width: list.width - inset
         height: heading ? 56 : list.rowHeight
         radius: Theme.radius
         color: "transparent"
@@ -131,8 +145,8 @@ ListView {
 
         Column {
             visible: !row.heading
-            anchors { left: parent.left; leftMargin: 28; right: detailText.left; rightMargin: 20
-                      verticalCenter: parent.verticalCenter }
+            anchors { left: parent.left; leftMargin: 28 + (list.curveRef ? list.curveBulge - row.inset : 0)
+                      right: detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width
                 text: row.modelData.text || ""

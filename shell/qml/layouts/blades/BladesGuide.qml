@@ -17,6 +17,13 @@ FocusScope {
     readonly property real sheetW: Math.round(width * 0.415)
     readonly property real strip: 64
     readonly property real bulge: 22
+    // How far in the curved edge is at y (0 at the middle, `bulge` at the
+    // ends), so what sits beside it follows it (OBS-03): the bands' ends,
+    // each line and its glow, the buttons at the foot.
+    function curveInset(y) {
+        const t = (y - height / 2) / (height / 2)
+        return bulge * t * t
+    }
     // The row to stand on after the blades are built again: any change to
     // them (frame generation's status arriving just after the guide opens,
     // A on a line whose text changes) makes the Repeater build new lists and
@@ -139,7 +146,7 @@ FocusScope {
         z: 5
         width: root.sheetW - root.strip * 0.5 - 10
         height: root.height
-        BladeBand { width: parent.width; height: 132 }
+        BladeBand { width: parent.width; height: 132; bulge: root.bulge; bladeHeight: root.height }
         Text {
             x: 92; y: 0; height: 132
             verticalAlignment: Text.AlignVCenter
@@ -167,13 +174,21 @@ FocusScope {
             anchors.bottom: parent.bottom
             width: parent.width; height: 190
             clip: true
-            BladeBand { anchors.fill: parent; footer: true }
-            Column {
-                anchors { right: parent.right; rightMargin: 46; top: parent.top; topMargin: 24 }
-                spacing: 10
-                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "b"; text: "Back to game" }
-                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "a"; text: "Select" }
-                ButtonHint { anchors.right: parent.right; layoutDirection: Qt.RightToLeft; button: "guide"; text: "Hold: Power" }
+            id: foot
+            BladeBand { anchors.fill: parent; footer: true; bulge: root.bulge; bladeHeight: root.height; bladeY: root.height - foot.height }
+            // The buttons step in with the edge, each beside the curve at its height.
+            Repeater {
+                model: [{ button: "b", text: qsTr("Back to game") }, { button: "a", text: qsTr("Select") },
+                        { button: "guide", text: qsTr("Hold: Power") }]
+                ButtonHint {
+                    required property var modelData
+                    required property int index
+                    x: foot.width - 46 - width - root.curveInset(root.height - foot.height + y + height / 2)
+                    y: 24 + index * 50
+                    layoutDirection: Qt.RightToLeft
+                    button: modelData.button
+                    text: modelData.text
+                }
             }
             Column {
                 anchors { left: parent.left; leftMargin: 92; top: parent.top; topMargin: 24 }
@@ -201,7 +216,8 @@ FocusScope {
                 interactive: false
                 keyNavigationEnabled: true
                 highlightMoveDuration: 90
-                highlight: Rectangle {   // the chosen line: a soft glow of white
+                highlight: Rectangle {   // the chosen line: a soft glow of white, ending at the curve
+                    width: list.width - root.curveInset(list.y + y - list.contentY + height / 2)
                     radius: 6
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
@@ -214,10 +230,13 @@ FocusScope {
                     id: row
                     required property var modelData
                     required property int index
-                    width: list.width
+                    // How far in the edge is beside this line: its rule stops
+                    // there and its words sit along the same curve.
+                    readonly property real inset: root.curveInset(list.y + y - list.contentY + height / 2)
+                    width: list.width - inset
                     height: modelData.subtitle ? 96 : 70
                     Column {
-                        anchors { left: parent.left; leftMargin: 20; right: parent.right; verticalCenter: parent.verticalCenter }
+                        anchors { left: parent.left; leftMargin: 20 + root.bulge - row.inset; right: parent.right; verticalCenter: parent.verticalCenter }
                         Text {
                             text: row.modelData.text
                             color: row.modelData.danger ? "#9a1c14" : "#16191b"

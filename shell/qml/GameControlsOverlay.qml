@@ -60,6 +60,7 @@ FocusScope {
             width: Math.min(550, parent.width * 0.31)
             height: parent.height - y - 110
             onBlade: root.blade
+            curveRef: root.blade ? panel : null
             items: root.shell.managedLauncherRunning ? [
                 {text: qsTr("Launcher keyboard and mouse controls"), enabled: false}
             ] : [

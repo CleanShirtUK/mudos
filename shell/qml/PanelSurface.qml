@@ -15,6 +15,9 @@ Item {
     readonly property bool blade: Theme.layout === "blades"
     readonly property bool guideBlade: blade && bladeForm === "guide"
     readonly property bool bladeNotice: blade && bladeForm === "notice"
+    // How far the guide sheet's edge bows: lists on it follow the curve
+    // (MenuList.curveRef: this panel).
+    readonly property real curveBulge: 22
 
     Glass {
         anchors.fill: parent
@@ -40,10 +43,12 @@ Item {
                     }
                     border.color: Theme.glassRim
                 }
-                Blades.BladeBand {
+                Blades.BladeBand {   // its end follows the edge's curve (OBS-03)
                     visible: panel.guideBlade
                     width: parent.width - 40
                     height: panel.bladeHeader
+                    bulge: panel.curveBulge
+                    bladeHeight: parent.height
                 }
                 Blades.BladeBand {
                     visible: panel.guideBlade
@@ -51,13 +56,16 @@ Item {
                     width: parent.width - 40
                     height: panel.bladeFooter
                     footer: true
+                    bulge: panel.curveBulge
+                    bladeHeight: parent.height
+                    bladeY: parent.height - height
                 }
                 Blades.BladeEdge {
                     visible: panel.guideBlade
                     inner: parent.width - 8
                     reach: 124
                     strip: 64
-                    bulge: 22
+                    bulge: panel.curveBulge
                     height: parent.height
                     grooveTop: parent.height * 0.25
                     labelSize: 28

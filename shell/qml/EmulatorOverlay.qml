@@ -107,6 +107,7 @@ FocusScope {
                       topMargin: root.blade ? 151 : 135; bottomMargin: 18 }
             focus: true
             onBlade: root.blade
+            curveRef: root.blade ? panel : null
             rowHeight: 70
             snapMode: ListView.SnapToItem
             items: root.picker
