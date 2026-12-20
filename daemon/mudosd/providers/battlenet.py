@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .base import LaunchSpec, ProviderError, SignIn
 from .battlenet_agent import (
+    BATTLE_PRODUCTS,
     _loopback_listening_ports,
     resolve_battle_product,
     to_windows_path,
@@ -39,6 +40,7 @@ from .managed_launchers import (
     BATTLE_TITLES,
     XBOX_LINK_URLS,
     ManagedLauncher,
+    partner_title,
 )
 from .windows import prepare_prefix, proton_path, umu_env, umu_run
 
@@ -241,24 +243,110 @@ def _pick_xvfb_display() -> str:
     raise ProviderError("No free virtual display is available for Battle.net install.")
 
 # Runs inside the authenticated account.battle.net page on capture (never reads
-# passwords or cookies; only queries Blizzard's own same-origin account summary
-# and connections status).
+# passwords or cookies; only queries Blizzard's own same-origin account summary,
+# connections status and, OBS-08, the account's games: games-and-subs lists
+# the modern Battle.net titles the account owns, classic-games the older
+# ones).
 CAPTURE_SCRIPT = (
     "(function(){"
     "var done=false;"
     "function emit(payload){if(done)return;done=true;"
     "console.log('\\u0001mudos-capture\\u0001'+JSON.stringify(payload));}"
+    "function get(path){return fetch(path,{credentials:'include'})"
+    ".then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}"
     "setTimeout(function(){emit({url:location.href,text:(document.body?document.body.innerText:'').slice(0,12000)});},3500);"
-    "Promise.all(["
-    "fetch('/api/overview',{credentials:'include'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;}),"
-    "fetch('/api/connections',{credentials:'include'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;})"
-    "]).then(function(res){"
+    "Promise.all([get('/api/overview'),get('/api/connections'),get('/api/games-and-subs'),get('/api/classic-games')])"
+    ".then(function(res){"
     "setTimeout(function(){"
-    "emit({url:location.href,overview:res[0],connections:res[1],text:(document.body?document.body.innerText:'').slice(0,12000)});"
+    "emit({url:location.href,overview:res[0],connections:res[1],games:res[2],classicGames:res[3],"
+    "text:(document.body?document.body.innerText:'').slice(0,12000)});"
     "},400);"
     "});"
     "})();"
 )
+
+# Blizzard's account-site title ids for the products whose id is well known
+# (the same ids the client and Blizzard's own account pages use). Entries are
+# matched by product code and name first; these cover a game listed by id only.
+BATTLE_TITLE_IDS: dict[int, str] = {
+    5730135: "wow",
+    1465140039: "hsb",
+    1214607983: "hero",
+    5272175: "pro",
+    17459: "d3",
+    21298: "s2",
+    21297: "s1",
+}
+# Names the account site uses that differ from the product table's.
+BATTLE_OWNED_ALIASES: dict[str, str] = {
+    "overwatch": "pro",
+    "starcraftremastered": "s1",
+    "starcraftanthology": "s1",
+    "starcraftii": "s2",
+    "starcraft2": "s2",
+    "warcraftiii": "w3",
+    "warcraftiiireforged": "w3",
+    "diabloiiresurrected": "osi",
+    "diablo2resurrected": "osi",
+    "diabloiv": "fenris",
+    "diablo4": "fenris",
+    "diabloiii": "d3",
+    "diablo3": "d3",
+    "crashbandicoot4itsabouttime": "wlby",
+    "worldofwarcraftclassic": "wow_classic",
+}
+# An account entry in these states is not playable, so not offered.
+_INACTIVE_STATES = {"cancelled", "canceled", "banned", "suspended", "closed", "refunded", "revoked"}
+
+
+def _owned_product_for(node: dict[str, Any]) -> str:
+    """The BATTLE_PRODUCTS key one account-site game entry stands for, or ""."""
+    uid_to_key = {uid.casefold(): key for key, (_t, _code, uid, _f) in BATTLE_PRODUCTS.items()}
+    code_to_key = {code.casefold(): key for key, (_t, code, _u, _f) in BATTLE_PRODUCTS.items()}
+    for field in ("productCode", "product", "programId", "uid", "titleCode", "gameCode"):
+        raw = str(node.get(field) or "").strip().casefold()
+        if not raw:
+            continue
+        if raw in BATTLE_PRODUCTS:
+            return raw
+        if raw in uid_to_key:
+            return uid_to_key[raw]
+        if raw in code_to_key:
+            return code_to_key[raw]
+    for field in ("localizedGameName", "gameName", "titleName", "name", "title"):
+        name = str(node.get(field) or "").strip()
+        if not name:
+            continue
+        norm = partner_title(name)
+        if norm in BATTLE_OWNED_ALIASES:
+            return BATTLE_OWNED_ALIASES[norm]
+        if resolved := resolve_battle_product({"title": name}):
+            return resolved[0]
+    title_id = node.get("titleId")
+    if isinstance(title_id, (int, str)) and str(title_id).isdigit():
+        return BATTLE_TITLE_IDS.get(int(title_id), "")
+    return ""
+
+
+def parse_owned_products(payload: dict[str, Any]) -> list[str] | None:
+    """Battle.net products the signed-in account owns, from the capture's
+    games-and-subs / classic-games answers. None when neither answered (the
+    page was not signed in, or Blizzard moved the endpoints): the list last
+    known is kept then, never replaced by an empty one."""
+    sources = [payload.get(key) for key in ("games", "classicGames")]
+    if all(src is None for src in sources):
+        return None
+    owned: set[str] = set()
+    for src in sources:
+        for node in _walk_values(src):
+            if not any(k in node for k in ("titleId", "localizedGameName", "gameName", "productCode", "uid")):
+                continue
+            status = str(node.get("gameAccountStatus") or node.get("status") or "").strip().casefold()
+            if status in _INACTIVE_STATES:
+                continue
+            if key := _owned_product_for(node):
+                owned.add(key)
+    return sorted(owned)
 
 
 def _walk_values(obj: Any):
@@ -388,6 +476,7 @@ def parse_battlenet_capture(captured: str) -> dict[str, Any]:
         "battleTag": battle_tag,
         "xboxLinked": xbox_linked,
         "xboxGamertag": xbox_gamertag,
+        "ownedProducts": parse_owned_products(payload),
     }
 
 
@@ -628,13 +717,30 @@ class BattleNetProvider(ManagedLauncher):
         if xbox_linked is None:
             log_linked, _ = await asyncio.to_thread(self._log_xbox_connection)
             xbox_linked = log_linked if log_linked is not None else existing.get("xboxLinked")
-        self._save_auth({
+        data = {
             "signedIn": True,
             "battleTag": battle_tag,
             "xboxLinked": xbox_linked,
             "xboxGamertag": parsed["xboxGamertag"] or (str(existing.get("xboxGamertag") or "") if xbox_linked else ""),
             "checkedAt": time.time(),
-        })
+        }
+        self._remember_owned(data, parsed["ownedProducts"], existing)
+        self._save_auth(data)
+
+    @staticmethod
+    def _remember_owned(data: dict[str, Any], owned: list[str] | None, existing: dict[str, Any]) -> None:
+        """Keep the account's owned products: the capture's when it read them,
+        else the list known before (same account), else none."""
+        if owned is not None:
+            data["ownedProducts"] = owned
+            data["ownedCheckedAt"] = time.time()
+        elif isinstance(existing.get("ownedProducts"), list):
+            data["ownedProducts"] = existing["ownedProducts"]
+            data["ownedCheckedAt"] = existing.get("ownedCheckedAt") or 0.0
+
+    def owned_products(self) -> list[str]:
+        owned = self._auth().get("ownedProducts")
+        return [str(k) for k in owned if str(k) in BATTLE_PRODUCTS] if isinstance(owned, list) else []
 
     async def complete_xbox_link(self, captured: str) -> dict[str, Any]:
         parsed = parse_battlenet_capture(captured)
@@ -652,6 +758,8 @@ class BattleNetProvider(ManagedLauncher):
         elif data.get("xboxLinked") is False:
             data["xboxGamertag"] = ""
         data["checkedAt"] = time.time()
+        # The connections page re-run here reads the owned games again too.
+        self._remember_owned(data, parsed["ownedProducts"], data)
         self._save_auth(data)
         return await self.xbox_link_status() or {"linked": False, "known": False, "gamertag": "", "linkUrl": CONNECTIONS_URL}
 
@@ -1203,4 +1311,17 @@ class BattleNetProvider(ManagedLauncher):
         for item in entries:
             extra = item.setdefault("extra", {})
             extra.pop("managedInstall", None)
+        # OBS-08: what the account owns and is not installed, for Available.
+        # Each installs through the silent Agent UID install (resolve_battle_product).
+        if self.has_credentials():
+            installed = {resolved[0] for item in entries if (resolved := resolve_battle_product(item))}
+            for key in self.owned_products():
+                if key in installed:
+                    continue
+                title = BATTLE_PRODUCTS[key][0]
+                extra: dict[str, Any] = {"battleProduct": key, "owned": True}
+                if key == "codhq":
+                    extra["unsupported"] = "This game uses RICOCHET Anti-Cheat, which prevents play on Linux."
+                entries.append({"key": key, "title": title, "platform": "windows",
+                                "installed": False, "extra": extra})
         return entries

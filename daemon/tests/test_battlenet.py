@@ -218,6 +218,22 @@ class BattleNetAgentTests(unittest.IsolatedAsyncioTestCase):
                         await agent.install_product("fenris", "fenris", Path(tmp) / "out", poll_interval=0.01)
 
 
+# OBS-08: what account.battle.net's games endpoints answer (games-and-subs, classic-games).
+OWNED_GAMES_AND_SUBS = {
+    "gameAccounts": [
+        {"titleId": 5730135, "localizedGameName": "World of Warcraft", "gameAccountStatus": "Good"},
+        {"titleId": 17459, "localizedGameName": "Diablo® III", "gameAccountStatus": "Good"},
+        {"titleId": 5272175, "localizedGameName": "Overwatch", "gameAccountStatus": "Good"},
+        {"titleId": 1, "localizedGameName": "Diablo IV", "gameAccountStatus": "Cancelled"},
+        {"titleId": 21298},                                   # listed by id only
+        {"localizedGameName": "Some Future Game", "gameAccountStatus": "Good"},
+    ],
+    "subscriptions": [],
+}
+OWNED_CLASSIC = {"classicGames": [{"localizedGameName": "Warcraft III: Reforged"},
+                                  {"localizedGameName": "Diablo II: Resurrected"}]}
+
+
 class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -312,6 +328,73 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         parsed_copy = bn.parse_battlenet_capture(linked_dom_ui_copy)
         self.assertTrue(parsed_copy["xboxLinked"])
         self.assertEqual(parsed_copy["xboxGamertag"], "")
+
+    # ---- OBS-08: owned library discovery ----------------------------------
+    def _capture(self, **extra):
+        body = {"overview": {"battleTag": "CleanShirt#2468"},
+                "connections": [{"platform": "XBOX", "connected": False}]}
+        body.update(extra)
+        return "https://account.battle.net/connections\n" + json.dumps(body)
+
+    def test_capture_script_reads_owned_games_same_origin(self):
+        self.assertIn("/api/games-and-subs", bn.CAPTURE_SCRIPT)
+        self.assertIn("/api/classic-games", bn.CAPTURE_SCRIPT)
+        self.assertNotIn("document.cookie", bn.CAPTURE_SCRIPT)
+
+    def test_parse_owned_products(self):
+        payload = {"games": OWNED_GAMES_AND_SUBS, "classicGames": OWNED_CLASSIC}
+        self.assertEqual(bn.parse_owned_products(payload), ["d3", "osi", "pro", "s2", "w3", "wow"])
+        # Product codes and agent uids are understood too.
+        self.assertEqual(bn.parse_owned_products({"games": [{"uid": "prometheus"}, {"productCode": "FEN"}]}),
+                         ["fenris", "pro"])
+        # One endpoint answering is enough; an empty answer is "owns nothing".
+        self.assertEqual(bn.parse_owned_products({"games": None, "classicGames": OWNED_CLASSIC}), ["osi", "w3"])
+        self.assertEqual(bn.parse_owned_products({"games": {"gameAccounts": []}}), [])
+        # Neither answered (endpoint moved, page not signed in): unknown, not empty.
+        self.assertIsNone(bn.parse_owned_products({}))
+        self.assertIsNone(bn.parse_owned_products({"games": None, "classicGames": None}))
+        self.assertIsNone(bn.parse_battlenet_capture("https://account.battle.net/connections\nCleanShirt#2468")["ownedProducts"])
+
+    async def test_owned_games_listed_uninstalled_and_kept_when_capture_misses(self):
+        await self.bnet.sign_in_complete(self._capture(games=OWNED_GAMES_AND_SUBS, classicGames=OWNED_CLASSIC))
+        self.assertEqual(self.bnet.owned_products(), ["d3", "osi", "pro", "s2", "w3", "wow"])
+        installed = [{"key": "wow", "title": "World of Warcraft", "platform": "windows", "installed": True,
+                      "install_path": "/x", "extra": {"managedInstall": True}}]
+        with patch.object(managed.ManagedLauncher, "catalogue", new=AsyncMock(return_value=installed)):
+            entries = await self.bnet.catalogue()
+        by_key = {e["key"]: e for e in entries}
+        self.assertTrue(by_key["wow"]["installed"])                 # installed: not duplicated
+        self.assertNotIn("managedInstall", by_key["wow"]["extra"])
+        self.assertEqual(sorted(by_key), ["d3", "osi", "pro", "s2", "w3", "wow"])
+        d3 = by_key["d3"]
+        self.assertFalse(d3["installed"])
+        self.assertEqual((d3["title"], d3["extra"]["battleProduct"], d3["extra"]["owned"]),
+                         ("Diablo III", "d3", True))
+        # It installs through the existing silent Agent UID install.
+        self.assertEqual(agent_mod.resolve_battle_product(d3)[2], "diablo3")
+        self.assertEqual(agent_mod.resolve_battle_product(by_key["pro"])[2], "prometheus")
+
+        # A later capture that could not read the games keeps the known list...
+        await self.bnet.complete_xbox_link(self._capture())
+        self.assertEqual(self.bnet.owned_products(), ["d3", "osi", "pro", "s2", "w3", "wow"])
+        await self.bnet.sign_in_complete(self._capture())
+        self.assertEqual(self.bnet.owned_products(), ["d3", "osi", "pro", "s2", "w3", "wow"])
+        # ...and one that read them replaces it.
+        await self.bnet.complete_xbox_link(self._capture(games={"gameAccounts": [{"localizedGameName": "Hearthstone"}]}))
+        self.assertEqual(self.bnet.owned_products(), ["hsb"])
+
+        # Signed out: nothing owned is offered.
+        await self.bnet.sign_out()
+        with patch.object(managed.ManagedLauncher, "catalogue", new=AsyncMock(return_value=[])):
+            self.assertEqual(await self.bnet.catalogue(), [])
+
+    async def test_owned_call_of_duty_is_marked_unsupported(self):
+        await self.bnet.sign_in_complete(self._capture(games={"gameAccounts": [
+            {"localizedGameName": "Call of Duty®: Black Ops 6"}]}))
+        with patch.object(managed.ManagedLauncher, "catalogue", new=AsyncMock(return_value=[])):
+            (cod,) = await self.bnet.catalogue()
+        self.assertEqual(cod["key"], "codhq")
+        self.assertIn("RICOCHET", cod["extra"]["unsupported"])
 
     async def test_account_sign_in_xbox_link_verification_and_log_upgrade(self):
         req = await self.bnet.sign_in_start()
