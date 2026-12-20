@@ -154,6 +154,78 @@ class XodusTests(unittest.TestCase):
                 all_entries = asyncio.run(prov.catalogue())
             self.assertEqual([e["key"] for e in all_entries], ["9NGDK", "9NEXT", "9NUWP"])
 
+    def test_catalogue_does_not_truncate_at_120_and_batches_in_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
+            ids = [f"9P{i:04d}" for i in range(150)]
+            fake_sigl = [{"id": pid} for pid in ids]
+            seen_urls: list[str] = []
+
+            def fake_http(url: str, timeout: float = 15.0):
+                seen_urls.append(url)
+                if "sigls" in url:
+                    self.assertIn("609d944c-d395-4c0a-9ea4-e9f39b52c1ad", url)
+                    return fake_sigl
+                import urllib.parse
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+                batch = qs["bigIds"][0].split(",")
+                return {
+                    "Products": [
+                        {
+                            "ProductId": pid,
+                            "LocalizedProperties": [{"ProductTitle": f"Game {pid}"}],
+                            "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": [
+                                {"PackageFormat": "MSIXVC", "ContentId": f"cid-{pid}",
+                                 "PlatformDependencies": [{"PlatformName": "Windows.Desktop"}],
+                                 "MaxDownloadSizeInBytes": 1000}
+                            ]}}}],
+                        }
+                        for pid in batch
+                    ]
+                }
+
+            with patch("mudosd.providers.xodus._http_json", side_effect=fake_http):
+                entries = asyncio.run(prov.catalogue())
+            self.assertEqual([e["key"] for e in entries], ids)
+            self.assertEqual(len([u for u in seen_urls if "displaycatalog" in u]), 8)
+
+    def test_catalogue_falls_back_to_legacy_sigl_and_exposes_ea_play(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": []})
+            called_sigls: list[str] = []
+
+            def fake_http(url: str, timeout: float = 15.0):
+                if "sigls" in url:
+                    called_sigls.append(url)
+                    if "609d944c-d395-4c0a-9ea4-e9f39b52c1ad" in url:
+                        raise OSError("network down")
+                    return [{"id": "9NEA01"}]
+                return {
+                    "Products": [
+                        {
+                            "ProductId": "9NEA01",
+                            "LocalizedProperties": [{
+                                "ProductTitle": "Battlefield 2042",
+                                "PublisherName": "Electronic Arts",
+                            }],
+                            "DisplaySkuAvailabilities": [{"Sku": {"Properties": {"Packages": []}}}],
+                        }
+                    ]
+                }
+
+            with patch("mudosd.providers.xodus._http_json", side_effect=fake_http):
+                entries = asyncio.run(prov.catalogue())
+            self.assertEqual(len(called_sigls), 2)
+            self.assertIn("609d944c-d395-4c0a-9ea4-e9f39b52c1ad", called_sigls[0])
+            self.assertIn("fdd9e2a7-0fee-49f6-ad69-4354098401ff", called_sigls[1])
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["extra"]["partnerLauncher"], "ea")
+            self.assertEqual(entries[0]["extra"]["designation"], "EA app")
+
     def test_installed_ignores_hidden_xodus_chain_views(self):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td))

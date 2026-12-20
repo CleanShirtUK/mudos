@@ -36,6 +36,10 @@ log = logging.getLogger("mudosd.xodus")
 
 GAMEPASS_PC_SIGL = (
     "https://catalog.gamepass.com/sigls/v2"
+    "?id=609d944c-d395-4c0a-9ea4-e9f39b52c1ad&language=en-us&market={market}"
+)
+GAMEPASS_PC_FALLBACK_SIGL = (
+    "https://catalog.gamepass.com/sigls/v2"
     "?id=fdd9e2a7-0fee-49f6-ad69-4354098401ff&language=en-us&market={market}"
 )
 DISPLAY_CATALOG = (
@@ -43,7 +47,7 @@ DISPLAY_CATALOG = (
     "?bigIds={ids}&market={market}&languages=en-us&MS-CV=DGU1mcuYo0WMMp+F.1"
 )
 CATALOG_BATCH = 20
-MAX_GAMEPASS_ITEMS = 120
+CATALOG_CONCURRENCY = 8
 PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 
 
@@ -417,36 +421,51 @@ class XodusProvider(Provider):
         extra_ids = [str(x).upper() for x in (auth.get("productIds") or [])]
 
         product_ids = list(dict.fromkeys([*installed.keys(), *extra_ids]))
-        try:
-            sigl = await asyncio.to_thread(_http_json, GAMEPASS_PC_SIGL.format(market=urllib.parse.quote(market)), 12.0)
-            if isinstance(sigl, list):
-                for item in sigl:
-                    if isinstance(item, dict) and item.get("id"):
-                        pid = str(item["id"]).upper()
-                        if pid not in product_ids:
-                            product_ids.append(pid)
-                        if len(product_ids) >= MAX_GAMEPASS_ITEMS:
-                            break
-        except Exception as err:  # noqa: BLE001
-            log.info("Game Pass PC catalog fetch failed (%s); showing installed/custom titles only", err)
+        quoted_market = urllib.parse.quote(market)
+        sigl_ids: list[str] = []
+        for sigl_tpl in (GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL):
+            try:
+                sigl = await asyncio.to_thread(_http_json, sigl_tpl.format(market=quoted_market), 12.0)
+                if isinstance(sigl, list):
+                    sigl_ids = [
+                        str(item["id"]).upper()
+                        for item in sigl
+                        if isinstance(item, dict) and item.get("id")
+                    ]
+                    if sigl_ids:
+                        break
+            except Exception as err:  # noqa: BLE001
+                log.info("Game Pass PC catalog fetch failed (%s): %s", sigl_tpl, err)
+        if not sigl_ids:
+            log.info("Game Pass PC catalog unavailable; showing installed/custom titles only")
+        for pid in sigl_ids:
+            if pid not in product_ids:
+                product_ids.append(pid)
+
+        batches = [product_ids[i:i + CATALOG_BATCH] for i in range(0, len(product_ids), CATALOG_BATCH)]
+        sem = asyncio.Semaphore(CATALOG_CONCURRENCY)
+
+        async def _fetch_batch(batch: list[str]) -> Any:
+            async with sem:
+                try:
+                    return await asyncio.to_thread(
+                        _http_json,
+                        DISPLAY_CATALOG.format(
+                            ids=urllib.parse.quote(",".join(batch)),
+                            market=quoted_market,
+                        ),
+                        15.0,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    log.debug("Microsoft displaycatalog batch failed: %s", err)
+                    return None
+
+        batch_results = await asyncio.gather(*(_fetch_batch(b) for b in batches)) if batches else []
 
         entries: list[dict] = []
         seen: set[str] = set()
-        for i in range(0, len(product_ids), CATALOG_BATCH):
-            batch = product_ids[i:i + CATALOG_BATCH]
-            try:
-                data = await asyncio.to_thread(
-                    _http_json,
-                    DISPLAY_CATALOG.format(
-                        ids=urllib.parse.quote(",".join(batch)),
-                        market=urllib.parse.quote(market),
-                    ),
-                    15.0,
-                )
-            except Exception as err:  # noqa: BLE001
-                log.debug("Microsoft displaycatalog batch failed: %s", err)
-                continue
-            show_unsupported = bool(auth.get("showUnsupported"))
+        show_unsupported = bool(auth.get("showUnsupported"))
+        for data in batch_results:
             for prod in (data or {}).get("Products") or []:
                 entry = _parse_ms_product(prod, installed, market)
                 if not entry or entry["key"] in seen:
