@@ -1,0 +1,561 @@
+"""Live installer: disk inspection, dual-boot planning and PARTUUID lookups.
+
+A fake shell models one GPT disk in memory, so planning, shrinking and
+partition creation are checked without touching a real drive. The real
+filesystems are exercised by tools/dualboot-vm-test.sh in a throwaway VM.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "builds/common"))
+import mudos_dualboot as dualboot
+import mudos_recovery_media as recovery
+
+GiB, MiB = dualboot.GiB, dualboot.MiB
+SECTOR = 512
+DISK = "/dev/nvme0n1"
+
+
+def load_script(name: str, path: Path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class FakePart:
+    def __init__(self, number, start, size, fstype="", partlabel="", parttype="0fc63daf-8483-4772-8e79-3d69d8477de4",
+                 partuuid="", used=0, mounted=False, devices=1, state="clean", ntfs_ok=True):
+        self.number, self.start, self.size = number, start, size
+        self.fstype, self.partlabel, self.parttype = fstype, partlabel, parttype
+        self.partuuid = partuuid or f"0000000{number}-1111-2222-3333-444444444444"
+        self.used, self.mounted, self.devices, self.state, self.ntfs_ok = used, mounted, devices, state, ntfs_ok
+        self.fs_size = size
+
+    @property
+    def path(self):
+        return f"{DISK}p{self.number}"
+
+
+class FakeDisk(dualboot.Shell):
+    """Just enough of lsblk, blkid, parted, sgdisk, sfdisk and the filesystem
+    tools for the planner; records every command that would write."""
+
+    def __init__(self, size_gib=500, parts=(), table="gpt", uefi=True):
+        super().__init__()
+        self.size = size_gib * GiB
+        self.parts = list(parts)
+        self.table, self.uefi = table, uefi
+        self.calls: list[list[str]] = []
+        self.efi = {"0000": ("Limine", "HD(1,GPT,00000001-1111-2222-3333-444444444444)/\\EFI\\limine\\limine_x64.efi"),
+                    "0001": ("Windows Boot Manager", "HD(1,GPT,abc)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi")}
+        self.order = ["0000", "0001"]
+        self.fail_shrink = False
+
+    # -- helpers
+    def part(self, path):
+        return next(p for p in self.parts if p.path == path)
+
+    def is_uefi(self):
+        return self.uefi
+
+    @contextlib.contextmanager
+    def mounted(self, device, options):
+        self.calls.append(["mount", "-o", options, device, "/run/mudos/shrink"])
+        yield Path("/run/mudos/shrink")
+        self.calls.append(["umount", "/run/mudos/shrink"])
+
+    def settle(self, disk):
+        self.calls.append(["partprobe", disk])
+
+    def read_bytes(self, path, offset, length):
+        p = self.part(path)
+        boot = bytearray(512)
+        boot[3:11] = b"NTFS    "
+        boot[0x0B:0x0D] = (512).to_bytes(2, "little")
+        boot[0x28:0x30] = (p.fs_size // 512).to_bytes(8, "little")
+        return bytes(boot[offset:offset + length])
+
+    # -- read-only commands
+    def out(self, argv, *, ok=(0,)):
+        cmd = argv[0]
+        if cmd == "lsblk":
+            children = [{"name": Path(p.path).name, "path": p.path, "type": "part", "start": p.start // 512,
+                         "size": p.size, "partn": p.number, "mountpoints": ["/x"] if p.mounted else [None]}
+                        for p in self.parts]
+            return json.dumps({"blockdevices": [{"name": "nvme0n1", "path": DISK, "type": "disk",
+                                                 "size": self.size, "children": children}]})
+        if cmd == "blkid":
+            p = self.part(argv[-1])
+            rows = {"PART_ENTRY_UUID": p.partuuid, "PART_ENTRY_NAME": p.partlabel.replace(" ", "\\ "),
+                    "PART_ENTRY_TYPE": p.parttype, "PART_ENTRY_NUMBER": str(p.number)}
+            if p.fstype:
+                rows["TYPE"] = p.fstype
+            return "".join(f"{k}={v}\n" for k, v in rows.items())
+        if cmd == "parted":
+            lines = ["BYT;", f"{DISK}:{self.size}B:nvme:{SECTOR}:{SECTOR}:{self.table}:Fake:;"]
+            pos = 17408
+            for p in sorted(self.parts, key=lambda p: p.start):
+                if p.start - pos > 0:
+                    lines.append(f"1:{pos}B:{p.start - 1}B:{p.start - pos}B:free;")
+                lines.append(f"{p.number}:{p.start}B:{p.start + p.size - 1}B:{p.size}B:{p.fstype}::;")
+                pos = p.start + p.size
+            end = self.size - 33 * SECTOR
+            if end - pos > 0:
+                lines.append(f"1:{pos}B:{end - 1}B:{end - pos}B:free;")
+            return "\n".join(lines) + "\n"
+        if cmd == "btrfs":
+            p = self.part(argv[-1])
+            return (f"bytes_used\t\t{p.used}\nnum_devices\t\t{p.devices}\n"
+                    f"dev_item.total_bytes\t{p.fs_size}\ndev_item.devid\t\t1\n")
+        if cmd == "dumpe2fs":
+            p = self.part(argv[-1])
+            return (f"Filesystem state:         {p.state}\nBlock count:              {p.fs_size // 4096}\n"
+                    f"Free blocks:              {(p.fs_size - p.used) // 4096}\nBlock size:               4096\n")
+        if cmd == "ntfsresize":
+            p = self.part(argv[-1])
+            if not p.ntfs_ok:
+                return "ERROR: Windows is hibernated, refused to mount.\n"
+            return f"Space in use       : {p.used // 1000000} MB (10%)\nYou might resize at {p.used} bytes or ...\n"
+        if cmd == "sfdisk" and argv[1] == "--part-uuid":
+            p = next(p for p in self.parts if str(p.number) == argv[3])
+            return p.partuuid.upper() + "\n"
+        if cmd == "efibootmgr":
+            rows = ["BootCurrent: 0000", "BootOrder: " + ",".join(self.order)]
+            rows += [f"Boot{k}* {label}\t{path}" for k, (label, path) in self.efi.items()]
+            return "\n".join(rows) + "\n"
+        raise AssertionError(f"unexpected read: {argv}")
+
+    # -- writes
+    def run(self, argv, *, ok=(0,), input_text=None):
+        self.calls.append(list(argv))
+        cmd = argv[0]
+        if cmd == "sgdisk" and argv[1] == "-n" and not all(x.isdigit() for x in argv[2].split(":")):
+            pass                                # erase mode's relative sizes: not modelled
+        elif cmd == "sgdisk" and argv[1] == "-n":
+            num = next(n for n in range(1, 129) if n not in {p.number for p in self.parts})
+            _, first, last = argv[2].split(":")
+            typecode = argv[4].split(":")[1]
+            name = argv[6].split(":", 1)[1]
+            guid = argv[8].split(":", 1)[1]
+            start, end = int(first) * SECTOR, (int(last) + 1) * SECTOR
+            for p in self.parts:
+                assert end <= p.start or start >= p.start + p.size, f"overlap with {p.path}"
+            self.parts.append(FakePart(num, start, end - start, partlabel=name, partuuid=guid,
+                                       parttype=dualboot.ESP_GUID if typecode == "ef00" else "8300"))
+        elif cmd == "sfdisk" and "-N" in argv:
+            p = next(p for p in self.parts if str(p.number) == argv[argv.index("-N") + 1])
+            p.size = int(input_text.strip().lstrip(",").strip()) * SECTOR
+        elif cmd == "btrfs" and argv[1:3] == ["filesystem", "resize"]:
+            p = self.part(self.calls[-2][3])
+            if not self.fail_shrink:
+                p.fs_size = int(argv[3].split(":")[1])
+        elif cmd == "resize2fs":
+            self.part(argv[1]).fs_size = int(argv[2].rstrip("M")) * MiB
+        elif cmd == "ntfsresize" and "--force" in argv:
+            self.part(argv[-1]).fs_size = int(argv[argv.index("--size") + 1])
+        elif cmd == "efibootmgr" and "--create-only" in argv:
+            label = argv[argv.index("--label") + 1]
+            esp_num = argv[argv.index("--part") + 1]
+            esp = next(p for p in self.parts if str(p.number) == esp_num)
+            self.efi["0003"] = (label, f"HD({esp_num},GPT,{esp.partuuid})/\\EFI\\limine\\limine_x64.efi")
+        elif cmd == "efibootmgr" and "--bootorder" in argv:
+            self.order = argv[-1].split(",")
+        return 0
+
+
+def cachyos(free_gib=0, root_gib=None, fstype="btrfs", used_gib=30, **kw):
+    """A typical CachyOS disk: 2 GiB ESP, then the root filesystem, then free space."""
+    esp = FakePart(1, MiB, 2 * GiB, "vfat", "EFI", parttype=dualboot.ESP_GUID)
+    size = 500
+    root_gib = root_gib if root_gib is not None else size - 3 - free_gib
+    root = FakePart(2, MiB + 2 * GiB, root_gib * GiB, fstype, "CachyOS", used=used_gib * GiB, **kw)
+    return FakeDisk(size, [esp, root])
+
+
+class DiskParsing(unittest.TestCase):
+    def test_parted_free_and_table(self):
+        text = ("BYT;\n/dev/sda:1000204886016B:scsi:512:4096:gpt:Samsung:;\n"
+                "1:17408B:1048575B:1031168B:free;\n1:1048576B:2148532223B:2147483648B:fat32:EFI:boot, esp;\n"
+                "1:2148532224B:1000204869119B:998056336896B:free;\n")
+        table, sector, free = dualboot.parse_parted(text)
+        self.assertEqual((table, sector), ("gpt", 512))
+        self.assertEqual(free[1], (2148532224, 1000204869120))
+
+    def test_free_space_is_aligned_and_keeps_off_the_backup_gpt(self):
+        size = 100 * GiB
+        segs = dualboot.usable_free([(17408, 1048576), (5 * GiB + 4096, size - 16896)], size)
+        self.assertEqual(len(segs), 1)                       # the 1 MiB gap is slack, not free space
+        self.assertEqual(segs[0].start % MiB, 0)
+        self.assertEqual(segs[0].end, size - MiB)
+
+    def test_blkid_values_are_unescaped(self):
+        kv = dualboot.parse_blkid_export("PART_ENTRY_NAME=Basic\\ data\\ partition\nTYPE=ntfs\n")
+        self.assertEqual(kv["PART_ENTRY_NAME"], "Basic data partition")
+
+    def test_inspect_uses_blkid_identity(self):
+        sh = cachyos(free_gib=100)
+        info = dualboot.inspect(DISK, sh)
+        self.assertEqual([p.number for p in info.partitions], [1, 2])
+        self.assertTrue(info.partitions[0].is_esp)
+        self.assertEqual(info.partitions[1].fstype, "btrfs")
+        self.assertEqual(info.largest_free.size // GiB, 100)
+
+
+class FreeSpacePlans(unittest.TestCase):
+    def test_free_space_of_48_gib_or_more_is_used_without_shrinking(self):
+        sh = cachyos(free_gib=120)
+        out = dualboot.suggest(dualboot.inspect(DISK, sh), sh)
+        self.assertEqual(out["alongside"]["strategy"], "free")
+        self.assertTrue(out["alongside"]["recovery"])
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        self.assertIsNone(plan.shrink)
+        self.assertEqual([n.label for n in plan.create], ["MUDOS-ESP", "MUDOS-ROOT", "MUDOS-RECOVERY"])
+        self.assertEqual(plan.create[0].size, 2 * GiB)
+        self.assertEqual(plan.create[-1].size, 24 * GiB)
+        root_end = sh.parts[1].start + sh.parts[1].size
+        self.assertGreaterEqual(plan.create[0].start, root_end)
+
+    def test_slice_under_64_gib_has_no_recovery_partition(self):
+        sh = cachyos(free_gib=55)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        self.assertFalse(plan.recovery)
+        self.assertEqual([n.label for n in plan.create], ["MUDOS-ESP", "MUDOS-ROOT"])
+        self.assertTrue(any("No on-disk recovery" in n for n in plan.summary()["notes"]))
+
+    def test_size_limit_inside_free_space(self):
+        sh = cachyos(free_gib=200)
+        info = dualboot.inspect(DISK, sh)
+        self.assertEqual(dualboot.plan_alongside(info, sh, size_gib=100).slice_size, 100 * GiB)
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.plan_alongside(info, sh, size_gib=300)
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.plan_alongside(info, sh, size_gib=47)
+
+    def test_blockers(self):
+        cases = {
+            "UEFI": {"uefi": False}, "GPT": {"table": "msdos"},
+        }
+        for word, kw in cases.items():
+            sh = cachyos(free_gib=100)
+            sh.uefi, sh.table = kw.get("uefi", True), kw.get("table", "gpt")
+            with self.assertRaisesRegex(dualboot.PlanError, word):
+                dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        sh = cachyos(free_gib=100)
+        sh.parts.append(FakePart(3, 480 * GiB, 10 * GiB, "btrfs", "MUDOS-ROOT"))
+        with self.assertRaisesRegex(dualboot.PlanError, "already has Mudos"):
+            dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+
+    def test_blank_disk_offers_only_erase(self):
+        sh = FakeDisk(500, [], table="unknown")
+        out = dualboot.suggest(dualboot.inspect(DISK, sh), sh)
+        self.assertFalse(out["show_alongside"])
+
+
+class ShrinkPlans(unittest.TestCase):
+    def suggest(self, sh):
+        return dualboot.suggest(dualboot.inspect(DISK, sh), sh)
+
+    def test_btrfs_ext4_and_ntfs_can_be_shrunk(self):
+        for fs in ("btrfs", "ext4", "ntfs"):
+            with self.subTest(fs=fs):
+                out = self.suggest(cachyos(fstype=fs, used_gib=100))
+                a = out["alongside"]
+                self.assertEqual((a["strategy"], a["partition"]), ("shrink", f"{DISK}p2"))
+                # 497 GiB partition, 100 used + 20 kept free + margin: 376 GiB can go.
+                self.assertEqual(a["max_gib"], 376)
+                self.assertEqual(a["default_gib"], 128)
+                self.assertEqual(a["presets"], [64, 128, 256, 376])
+
+    def test_refused_filesystems(self):
+        for fs, word in (("crypto_LUKS", "LUKS"), ("LVM2_member", "LVM"), ("xfs", "XFS"),
+                         ("BitLocker", "BitLocker"), ("", "unknown"), ("zfs_member", "ZFS")):
+            with self.subTest(fs=fs):
+                sh = cachyos(fstype=fs)
+                out = self.suggest(sh)
+                self.assertIsNone(out["alongside"])
+                self.assertIn(word, out["reason"])
+                with self.assertRaisesRegex(dualboot.PlanError, word):
+                    dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2")
+
+    def test_insufficient_headroom_is_refused(self):
+        sh = cachyos(used_gib=440)          # 497 - 440 - 20 kept free = 36 GiB < 48
+        out = self.suggest(sh)
+        self.assertIsNone(out["alongside"])
+        self.assertIn("keep 20 GiB free", out["reason"])
+
+    def test_requested_size_above_the_safety_floor_is_refused(self):
+        sh = cachyos(used_gib=400)          # at most 76 GiB
+        info = dualboot.inspect(DISK, sh)
+        with self.assertRaisesRegex(dualboot.PlanError, "At most 76 GiB"):
+            dualboot.plan_alongside(info, sh, size_gib=80, shrink=f"{DISK}p2")
+        plan = dualboot.plan_alongside(info, sh, size_gib=76, shrink=f"{DISK}p2")
+        left_free = plan.shrink.fs_size - 400 * GiB
+        self.assertGreaterEqual(left_free, 20 * GiB)
+
+    def test_other_refusals(self):
+        for kw, word in (({"mounted": True}, "in use"), ({"devices": 2}, "several devices"),
+                         ({"ntfs_ok": False, "fstype": "ntfs"}, "Fast Startup"),
+                         ({"state": "not clean", "fstype": "ext4"}, "cleanly")):
+            with self.subTest(kw=kw):
+                fstype = kw.pop("fstype", "btrfs")
+                out = self.suggest(cachyos(fstype=fstype, **kw))
+                self.assertIsNone(out["alongside"])
+                self.assertIn(word, out["reason"])
+
+    def test_esp_is_never_a_candidate(self):
+        sh = cachyos(fstype="xfs")
+        info = dualboot.inspect(DISK, sh)
+        with self.assertRaisesRegex(dualboot.PlanError, "EFI system partition"):
+            dualboot.plan_alongside(info, sh, size_gib=48, shrink=f"{DISK}p1")
+
+    def test_shrink_plan_geometry(self):
+        sh = cachyos(used_gib=50)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=128, shrink=f"{DISK}p2")
+        old = sh.parts[1]
+        self.assertEqual(plan.shrink.new_size, old.size - 128 * GiB)
+        self.assertEqual(plan.shrink.fs_size, plan.shrink.new_size - dualboot.FS_MARGIN)
+        self.assertEqual(plan.create[0].start, old.start + plan.shrink.new_size)
+        self.assertEqual(plan.create[-1].end, old.start + old.size)
+        self.assertTrue(plan.recovery)
+
+    def test_free_space_after_the_partition_reduces_the_shrink(self):
+        sh = cachyos(free_gib=30, used_gib=50)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2")
+        taken = sh.parts[1].size - plan.shrink.new_size
+        # 64 GiB minus the ~31 GiB already free after it (the disk's last MiB stays unused).
+        self.assertGreaterEqual(taken, 33 * GiB)
+        self.assertLessEqual(taken, 33 * GiB + 2 * MiB)
+        self.assertEqual(plan.slice_size, 64 * GiB)
+
+
+class Applying(unittest.TestCase):
+    def assert_drive_never_wiped(self, sh):
+        for c in sh.calls:
+            self.assertFalse(c[0] == "wipefs" and c[-1] == DISK, c)
+            self.assertNotIn("--zap-all", c)
+
+    def test_free_space_install_creates_partitions_by_partuuid(self):
+        sh = cachyos(free_gib=100)
+        before = [(p.partuuid, p.start, p.size) for p in sh.parts]
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        devices = dualboot.apply(plan, sh)
+        self.assertEqual(devices, {"MUDOS-ESP": f"{DISK}p3", "MUDOS-ROOT": f"{DISK}p4",
+                                   "MUDOS-RECOVERY": f"{DISK}p5"})
+        self.assertEqual([(p.partuuid, p.start, p.size) for p in sh.parts[:2]], before)
+        news = [c for c in sh.calls if c[0] == "sgdisk"]
+        self.assertTrue(all(c[1] == "-n" and c[2].startswith("0:") and "-u" in c for c in news))
+        self.assert_drive_never_wiped(sh)
+        self.assertFalse(any(c[0] in ("sfdisk", "btrfs", "resize2fs", "ntfsresize") for c in sh.calls))
+
+    def test_partitions_resolve_whatever_their_numbers(self):
+        sh = cachyos(free_gib=100)
+        sh.parts[1].number = 6                 # a disk with gaps in its numbering
+        sh.parts.append(FakePart(3, 300 * GiB, 0, "", "spare"))
+        sh.parts[-1].size = MiB
+        sh.parts[-1].start = sh.parts[1].start + sh.parts[1].size
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        devices = dualboot.apply(plan, sh)
+        self.assertEqual(devices["MUDOS-ESP"], f"{DISK}p2")
+        self.assertEqual(devices["MUDOS-ROOT"], f"{DISK}p4")
+
+    def test_btrfs_shrink_order_and_invariants(self):
+        sh = cachyos(used_gib=50)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=128, shrink=f"{DISK}p2")
+        devices = dualboot.apply(plan, sh)
+        names = [c[0] if c[0] != "btrfs" else "btrfs-resize" for c in sh.calls
+                 if c[0] in ("btrfs", "sfdisk", "sgdisk", "mount")]
+        self.assertEqual(names[:3], ["mount", "btrfs-resize", "sfdisk"])     # filesystem first, then the entry
+        root = sh.parts[1]
+        self.assertEqual(root.size, plan.shrink.new_size)
+        self.assertLessEqual(root.fs_size, root.size - dualboot.FS_MARGIN)
+        self.assertEqual(root.partuuid, "00000002-1111-2222-3333-444444444444")
+        self.assertEqual(set(devices), {"MUDOS-ESP", "MUDOS-ROOT", "MUDOS-RECOVERY"})
+        self.assert_drive_never_wiped(sh)
+
+    def test_ext4_and_ntfs_commands(self):
+        sh = cachyos(fstype="ext4", used_gib=50)
+        dualboot.apply(dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2"), sh)
+        tools = [c[0] for c in sh.calls if c[0] in ("e2fsck", "resize2fs", "sfdisk")]
+        self.assertEqual(tools, ["e2fsck", "resize2fs", "e2fsck", "sfdisk"])
+        sh = cachyos(fstype="ntfs", used_gib=50)
+        dualboot.apply(dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2"), sh)
+        nt = [c for c in sh.calls if c[0] == "ntfsresize"]
+        self.assertIn("--no-action", nt[0])       # dry run first
+        self.assertIn("--force", nt[1])
+
+    def test_failed_filesystem_shrink_leaves_the_partition_alone(self):
+        sh = cachyos(used_gib=50)
+        sh.fail_shrink = True
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2")
+        size = sh.parts[1].size
+        with self.assertRaisesRegex(dualboot.PlanError, "left unchanged"):
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.parts[1].size, size)
+        self.assertFalse(any(c[0] in ("sfdisk", "sgdisk") for c in sh.calls))
+
+    def test_partition_number_must_match_partuuid(self):
+        sh = cachyos(used_gib=50)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, size_gib=64, shrink=f"{DISK}p2")
+        sh.parts[1].partuuid = "deadbeef-1111-2222-3333-444444444444"
+        plan.keep = list(dualboot.inspect(DISK, sh).partitions)
+        with self.assertRaisesRegex(dualboot.PlanError, "nothing was changed"):
+            dualboot.apply(plan, sh)
+        self.assertFalse(any(c[0] == "sfdisk" and "-N" in c for c in sh.calls))
+
+    def test_changed_drive_is_refused(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        sh.parts[1].size -= GiB
+        with self.assertRaisesRegex(dualboot.PlanError, "changed"):
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.calls, [])
+
+    def test_erase_mode_keeps_its_layout(self):
+        sh = FakeDisk(500, [])
+        plan = dualboot.plan_erase(dualboot.inspect(DISK, sh))
+        with patch.object(dualboot, "resolve", return_value={"x": "y"}) as res:
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.calls[0], ["wipefs", "-af", DISK])
+        self.assertEqual(sh.calls[1], ["sgdisk", "--zap-all", DISK])
+        labels = [c[c.index("-c") + 1] for c in sh.calls if c[0] == "sgdisk" and "-n" in c]
+        self.assertEqual(labels, ["0:MUDOS-ESP", "0:MUDOS-ROOT", "0:MUDOS-RECOVERY"])
+        self.assertEqual(set(res.call_args[0][1]), {"MUDOS-ESP", "MUDOS-ROOT", "MUDOS-RECOVERY"})
+
+
+class BootEntry(unittest.TestCase):
+    def test_mudos_entry_goes_first_and_others_stay(self):
+        sh = cachyos(free_gib=100)
+        dualboot.apply(dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh), sh)
+        esp = next(p for p in dualboot.inspect(DISK, sh).partitions if p.partlabel == "MUDOS-ESP")
+        entry = dualboot.register_boot_entry(DISK, esp, sh)
+        self.assertEqual(entry, "0003")
+        self.assertEqual(sh.order, ["0003", "0000", "0001"])
+        self.assertEqual(sh.efi["0000"][0], "Limine")       # CachyOS's entry is untouched
+        create = next(c for c in sh.calls if "--create-only" in c)
+        self.assertEqual(create[create.index("--part") + 1], str(esp.number))
+        self.assertEqual(create[create.index("--label") + 1], "Mudos")
+        # Running again reuses the entry instead of adding another.
+        dualboot.register_boot_entry(DISK, esp, sh)
+        self.assertEqual(sum("--create-only" in c for c in sh.calls), 1)
+
+
+class InstallerCli(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_script("mudos_live_installer_test", REPO / "builds/common/mudos-live-installer")
+
+    def args(self, **kw):
+        base = {"mode": "erase", "shrink": None, "size_gib": None, "inspect": False, "plan": False, "target": "/dev/vda"}
+        base.update(kw)
+        return argparse.Namespace(**base)
+
+    def test_validation(self):
+        v = self.mod.validate_args
+        self.assertEqual(v(self.args()), "")
+        self.assertEqual(v(self.args(mode="alongside")), "")
+        self.assertEqual(v(self.args(mode="alongside", shrink="/dev/vda2", size_gib=64)), "")
+        self.assertIn("--mode alongside", v(self.args(shrink="/dev/vda2", size_gib=64)))
+        self.assertIn("--mode alongside", v(self.args(size_gib=64)))
+        self.assertIn("needs --size-gib", v(self.args(mode="alongside", shrink="/dev/vda2")))
+        self.assertIn("at least 48", v(self.args(mode="alongside", size_gib=20)))
+        self.assertIn("partition device", v(self.args(mode="alongside", shrink="vda2", size_gib=64)))
+        self.assertIn("--target", v(self.args(mode="alongside", target=None)))
+        self.assertIn("either", v(self.args(inspect=True, plan=True)))
+
+    def test_parser_rejects_bad_combinations(self):
+        with patch.object(self.mod, "list_install_disks", return_value=[]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            self.mod.main(["--target", "/dev/vda", "--shrink", "/dev/vda2", "--size-gib", "64"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_alongside_install_never_wipes_the_drive(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        ran: list[list[str]] = []
+
+        def fake_run(cmd, *, check=True, input_text=None):
+            ran.append(list(cmd))
+            return self.mod.subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(self.mod, "run", fake_run), \
+                patch.object(self.mod.dualboot, "apply", lambda plan, _sh: {
+                    "MUDOS-ESP": f"{DISK}p3", "MUDOS-ROOT": f"{DISK}p4", "MUDOS-RECOVERY": f"{DISK}p5"}), \
+                patch.object(self.mod.subprocess, "run"), \
+                patch.object(self.mod, "MOUNT_ROOT", Path("/nonexistent-mudos-test")), \
+                patch.object(Path, "mkdir"):
+            self.mod.partition_and_format(DISK, plan=plan)
+        wipes = [c for c in ran if c[0] == "wipefs"]
+        self.assertEqual(sorted(c[-1] for c in wipes), [f"{DISK}p3", f"{DISK}p4", f"{DISK}p5"])
+        self.assertFalse(any("--zap-all" in c for c in ran))
+
+
+class RecoveryLookups(unittest.TestCase):
+    """Recovery finds MUDOS-* partitions by name and PARTUUID, not number."""
+
+    LSBLK = json.dumps({"blockdevices": [{"path": DISK, "type": "disk", "pkname": None, "children": [
+        {"path": f"{DISK}p1", "type": "part", "pkname": "nvme0n1", "partuuid": "AAAAAAAA-0000-0000-0000-000000000001",
+         "partlabel": "EFI system partition"},
+        {"path": f"{DISK}p2", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000002",
+         "partlabel": "CachyOS"},
+        {"path": f"{DISK}p5", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000005",
+         "partlabel": "MUDOS-ESP"},
+        {"path": f"{DISK}p6", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000006",
+         "partlabel": "MUDOS-ROOT"},
+        {"path": f"{DISK}p7", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000007",
+         "partlabel": "MUDOS-RECOVERY"},
+    ]}]})
+
+    def fake_get(self, *argv):
+        if argv[:2] == ("lsblk", "-J"):
+            return self.LSBLK
+        if argv[:2] == ("lsblk", "-dnro"):
+            name, dev = argv[2], argv[3]
+            if name == "PKNAME":
+                return "nvme0n1"
+            if name == "MOUNTPOINTS":
+                return ""
+            part = next(p for p in json.loads(self.LSBLK)["blockdevices"][0]["children"] if p["path"] == dev)
+            return part[name.lower()]
+        if argv[0] == "findmnt":
+            return {"SOURCE": f"{DISK}p5", "UUID": "11111111-2222-3333-4444-555555555555"}[argv[3]]
+        raise AssertionError(argv)
+
+    def test_reinstall_target_by_label(self):
+        with patch.object(recovery, "get", self.fake_get):
+            esp, root = recovery.check_reinstall_target(DISK, f"{DISK}p7")
+            self.assertEqual((esp, root), (f"{DISK}p5", f"{DISK}p6"))
+            with self.assertRaisesRegex(ValueError, "not the installer source"):
+                recovery.check_reinstall_target(DISK, f"{DISK}p6")
+
+    def test_partition_by_partuuid(self):
+        with patch.object(recovery, "get", self.fake_get):
+            self.assertEqual(recovery.partition_by_partuuid("AAAAAAAA-0000-0000-0000-000000000007"), f"{DISK}p7")
+            with self.assertRaises(ValueError):
+                recovery.partition_by_partuuid("bbbbbbbb-0000-0000-0000-000000000007")
+
+    def test_mudos_recovery_finds_partition_7(self):
+        mod = load_script("mudos_recovery_cli_test", REPO / "system/lib/mudos-recovery")
+        with patch.object(recovery, "get", self.fake_get), \
+                patch.object(mod.INSTALL_ID.__class__, "read_text",
+                             lambda _self: "aaaaaaaa-0000-0000-0000-000000000007\n"):
+            disk, device = mod.installed_partitions()
+        self.assertEqual((disk, device), (DISK, f"{DISK}p7"))
+        self.assertIsNone(re.search(r"partition_path\(disk, [123]\)", (REPO / "system/lib/mudos-recovery").read_text()))
+
+
+if __name__ == "__main__":
+    unittest.main()

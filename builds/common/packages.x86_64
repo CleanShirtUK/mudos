@@ -21,6 +21,7 @@ btrfs-progs
 dosfstools
 parted
 gptfdisk
+ntfsprogs
 snapper
 limine
 networkmanager

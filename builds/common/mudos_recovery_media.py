@@ -51,6 +51,52 @@ def partition_path(disk: str, number: int) -> str:
     return f"{disk}{'p' if disk[-1].isdigit() else ''}{number}"
 
 
+ESP_LABEL = "MUDOS-ESP"
+ROOT_LABEL = "MUDOS-ROOT"
+
+
+def _partitions(*argv: str) -> list[dict[str, str]]:
+    data = json.loads(get("lsblk", "-J", "-p", "-o", "PATH,TYPE,PKNAME,PARTUUID,PARTLABEL", *argv))
+    out, todo = [], list(data.get("blockdevices") or [])
+    while todo:
+        dev = todo.pop(0)
+        todo.extend(dev.get("children") or [])
+        if dev.get("type") == "part":
+            out.append({"path": str(dev.get("path") or ""), "parent": str(dev.get("pkname") or ""),
+                        "partuuid": str(dev.get("partuuid") or "").lower(),
+                        "partlabel": str(dev.get("partlabel") or "")})
+    return out
+
+
+def disk_partitions(disk: str) -> list[dict[str, str]]:
+    """Partitions of one disk with path, PARTLABEL and PARTUUID."""
+    return _partitions(disk)
+
+
+def partition_by_partuuid(part_id: str) -> str:
+    """The partition device with this PARTUUID, whatever its number."""
+    if not ID_RE.fullmatch(part_id):
+        raise ValueError("Invalid partition identifier.")
+    matches = {p["path"] for p in _partitions() if p["partuuid"] == part_id.lower()}
+    if len(matches) != 1:
+        raise ValueError("The partition was not found.")
+    return matches.pop()
+
+
+def labelled_partition(disk: str, label: str) -> str:
+    """The single partition on ``disk`` with this GPT name (PARTLABEL)."""
+    matches = [p["path"] for p in disk_partitions(disk) if p["partlabel"] == label]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one {label} partition on {disk}, found {len(matches)}.")
+    return matches[0]
+
+
+def partition_number(device: str) -> int:
+    """The GPT entry number of a partition, from sysfs (no naming assumptions)."""
+    name = Path(device).resolve().name
+    return int(Path("/sys/class/block", name, "partition").read_text().strip())
+
+
 def recovery_boot() -> bool:
     return any(opt.startswith("mudos.recovery=") for opt in Path("/proc/cmdline").read_text().split())
 
@@ -73,17 +119,28 @@ def recovery_source() -> tuple[str, str, Path] | None:
     return device, version, LIVE_MOUNT / "versions" / version
 
 
-def check_reinstall_target(disk: str, boot: str) -> None:
+def check_reinstall_target(disk: str, boot: str) -> tuple[str, str]:
+    """Return (ESP, root) of the Mudos installation on ``disk``, found by name.
+
+    The partitions are not assumed to be 1, 2 and 3: Mudos may share the disk
+    with another system (dual boot), so only the MUDOS-* partitions are used.
+    """
     if Path(disk).resolve() != device_parent(boot).resolve():
         raise ValueError("Recovery can only reinstall to its own disk.")
-    for number, label in ((1, "MUDOS-ESP"), (2, "MUDOS-ROOT"), (3, RECOVERY_LABEL)):
-        partition = partition_path(disk, number)
-        if attr(partition, "PARTLABEL") != label or device_parent(partition).resolve() != Path(disk).resolve():
+    found = {}
+    for label in (ESP_LABEL, ROOT_LABEL, RECOVERY_LABEL):
+        try:
+            partition = labelled_partition(disk, label)
+        except ValueError as err:
+            raise ValueError("The disk does not match the Mudos partition layout.") from err
+        if device_parent(partition).resolve() != Path(disk).resolve():
             raise ValueError("The disk does not match the Mudos partition layout.")
-        if number != 3 and attr(partition, "MOUNTPOINTS"):
+        if label != RECOVERY_LABEL and attr(partition, "MOUNTPOINTS"):
             raise ValueError("A partition to be restored is still mounted.")
-    if Path(partition_path(disk, 3)).resolve() != Path(boot).resolve():
+        found[label] = partition
+    if Path(found[RECOVERY_LABEL]).resolve() != Path(boot).resolve():
         raise ValueError("The recovery partition is not the installer source.")
+    return found[ESP_LABEL], found[ROOT_LABEL]
 
 
 def digest(path: Path) -> str:

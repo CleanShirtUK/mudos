@@ -1,0 +1,729 @@
+"""Disk inspection and partition planning for the Mudos live installer.
+
+Two installation modes share this module:
+
+* ``erase``: the whole drive becomes Mudos (the original layout).
+* ``alongside``: Mudos takes a slice of a GPT drive that already holds another
+  operating system, either unallocated space or space freed by shrinking one
+  Btrfs, ext4 or NTFS filesystem. Existing partitions keep their numbers,
+  PARTUUIDs, types and names; the drive is never wiped.
+
+New partitions are created with ``sgdisk -n 0:…`` and found again by the
+PARTUUID given to them, so nothing assumes partition numbers 1, 2 and 3.
+Everything that reads or writes a disk goes through a ``Shell`` object so the
+planning logic can be tested without real drives.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+import subprocess
+import tempfile
+import time
+import uuid as uuidlib
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+MiB = 1 << 20
+GiB = 1 << 30
+
+ALONGSIDE_MIN_GIB = 48       # the smallest slice Mudos will install into
+RECOVERY_SLICE_GIB = 64      # from this size on, the slice gets MUDOS-RECOVERY
+RECOVERY_GIB = 24
+ERASE_ESP_GIB = 4
+ALONGSIDE_ESP_GIB = 2
+KEEP_FREE_GIB = 20           # free space a shrunk filesystem always keeps
+FS_MARGIN = 64 * MiB         # a shrunk partition stays this much larger than its filesystem
+MIN_FREE_SEGMENT = GiB       # smaller gaps are alignment slack, not free space
+PRESETS_GIB = (64, 128, 256, 512)
+
+ESP_LABEL = "MUDOS-ESP"
+ROOT_LABEL = "MUDOS-ROOT"
+RECOVERY_LABEL = "MUDOS-RECOVERY"
+MUDOS_LABELS = (ESP_LABEL, ROOT_LABEL, RECOVERY_LABEL)
+ESP_TYPE = "ef00"
+LINUX_TYPE = "8300"
+ESP_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
+SHRINKABLE = ("btrfs", "ext4", "ntfs")
+REFUSED = {
+    "crypto_LUKS": "it is encrypted (LUKS); Mudos never resizes encrypted volumes",
+    "LVM2_member": "it is an LVM volume; Mudos never resizes LVM",
+    "xfs": "XFS filesystems cannot be shrunk",
+    "BitLocker": "it is encrypted with BitLocker",
+    "zfs_member": "ZFS pools cannot be shrunk here",
+    "linux_raid_member": "it is part of a RAID array",
+    "swap": "it is a swap partition",
+    "vfat": "it is a FAT/EFI system partition",
+    "ext2": "only ext4 is resized here",
+    "ext3": "only ext4 is resized here",
+}
+
+LIMINE_LOADER = r"\EFI\limine\limine_x64.efi"
+BOOT_LABEL = "Mudos"
+
+
+class PlanError(ValueError):
+    """The requested layout is not possible or not safe on this drive."""
+
+
+def align_up(value: int, step: int = MiB) -> int:
+    return -(-value // step) * step
+
+
+def align_down(value: int, step: int = MiB) -> int:
+    return value // step * step
+
+
+def gib(value: int) -> float:
+    return round(value / GiB, 1)
+
+
+# ---- Running commands ----------------------------------------------------
+
+class Shell:
+    """Runs the commands the installer needs; tests replace it with a fake."""
+
+    def __init__(self, log: Callable[[list[str]], None] | None = None) -> None:
+        self._log = log
+
+    def out(self, argv: list[str], *, ok: tuple[int, ...] = (0,)) -> str:
+        r = subprocess.run(argv, check=False, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if r.returncode not in ok:
+            raise subprocess.CalledProcessError(r.returncode, argv, r.stdout, r.stderr)
+        return r.stdout
+
+    def run(self, argv: list[str], *, ok: tuple[int, ...] = (0,), input_text: str | None = None) -> int:
+        if self._log:
+            self._log(argv)
+        r = subprocess.run(argv, check=False, text=True, input=input_text,
+                           stdin=None if input_text is not None else subprocess.DEVNULL)
+        if r.returncode not in ok:
+            raise subprocess.CalledProcessError(r.returncode, argv)
+        return r.returncode
+
+    def read_bytes(self, path: str, offset: int, length: int) -> bytes:
+        with open(path, "rb") as fh:
+            fh.seek(offset)
+            return fh.read(length)
+
+    def is_uefi(self) -> bool:
+        return Path("/sys/firmware/efi").is_dir()
+
+    @contextlib.contextmanager
+    def mounted(self, device: str, options: str) -> Iterator[Path]:
+        # Outside /mnt so the new system's fstab never sees it.
+        Path("/run/mudos").mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(prefix="shrink-", dir="/run/mudos"))
+        try:
+            self.run(["mount", "-o", options, device, str(folder)])
+            try:
+                yield folder
+            finally:
+                self.run(["sync"])
+                self.run(["umount", str(folder)])
+        finally:
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+
+    def settle(self, disk: str) -> None:
+        self.run(["partprobe", disk], ok=(0, 1))
+        self.run(["udevadm", "settle"], ok=(0, 1, 2))
+
+
+# ---- Inspecting a drive -------------------------------------------------
+
+@dataclass
+class Partition:
+    path: str
+    number: int
+    start: int          # bytes
+    size: int           # bytes
+    fstype: str = ""
+    label: str = ""
+    partlabel: str = ""
+    partuuid: str = ""
+    parttype: str = ""
+    uuid: str = ""
+    mounted: bool = False
+
+    @property
+    def end(self) -> int:       # exclusive
+        return self.start + self.size
+
+    @property
+    def is_esp(self) -> bool:
+        return self.parttype.lower() == ESP_GUID
+
+    def describe(self) -> str:
+        name = self.partlabel or self.label or self.fstype or "partition"
+        return f"{self.path} · {name} · {self.fstype or 'unknown'} · {gib(self.size)} GiB"
+
+
+@dataclass
+class Segment:
+    start: int          # bytes, aligned
+    end: int            # exclusive, aligned
+
+    @property
+    def size(self) -> int:
+        return self.end - self.start
+
+
+@dataclass
+class ShrinkCandidate:
+    partition: Partition
+    used: int = 0
+    min_fs: int = 0               # the filesystem may not go below this
+    following_free: int = 0       # free bytes directly after the partition
+    max_give: int = 0             # bytes Mudos can have in total from here
+    reason: str = ""              # why it cannot be shrunk, if it cannot
+    devid: int = 1
+
+    @property
+    def eligible(self) -> bool:
+        return not self.reason and self.max_give >= ALONGSIDE_MIN_GIB * GiB
+
+    def to_json(self) -> dict:
+        return {"path": self.partition.path, "fstype": self.partition.fstype,
+                "name": self.partition.partlabel or self.partition.label,
+                "size_gib": gib(self.partition.size), "used_gib": gib(self.used),
+                "max_gib": self.max_give // GiB, "eligible": self.eligible, "reason": self.reason}
+
+
+@dataclass
+class DiskInfo:
+    path: str
+    size: int
+    sector: int
+    table: str                    # gpt, msdos, loop, unknown
+    partitions: list[Partition] = field(default_factory=list)
+    free: list[Segment] = field(default_factory=list)
+
+    @property
+    def largest_free(self) -> Segment | None:
+        return max(self.free, key=lambda s: s.size, default=None)
+
+
+def parse_parted(text: str) -> tuple[str, int, list[tuple[int, int]]]:
+    """(table, logical sector, free segments as (start, end exclusive) bytes)."""
+    lines = [ln.strip().rstrip(";") for ln in text.splitlines() if ln.strip()]
+    table, sector, free = "unknown", 512, []
+    for ln in lines:
+        fields = ln.split(":")
+        if ln.startswith("/dev/") and len(fields) >= 6:
+            sector = int(fields[3] or 512)
+            table = fields[5] or "unknown"
+        elif len(fields) >= 5 and fields[4] == "free":
+            start, end = int(fields[1].rstrip("B")), int(fields[2].rstrip("B"))
+            free.append((start, end + 1))
+    return table, sector, free
+
+
+def parse_lsblk(text: str, disk: str) -> tuple[int, list[Partition]]:
+    """Disk size and its partitions from ``lsblk -J -b -o …`` (START in 512-byte units)."""
+    data = json.loads(text)
+    devs = data.get("blockdevices") or []
+    if not devs:
+        raise PlanError(f"{disk} was not found.")
+    top = devs[0]
+    parts = []
+    for child in top.get("children") or []:
+        if child.get("type") != "part":
+            continue
+        name = str(child.get("name") or "")
+        number = child.get("partn")
+        if number is None:
+            m = re.search(r"(\d+)$", name)
+            number = int(m[1]) if m else 0
+        mps = child.get("mountpoints") or []
+        parts.append(Partition(
+            path=str(child.get("path") or ""), number=int(number),
+            start=int(child.get("start") or 0) * 512, size=int(child.get("size") or 0),
+            fstype=str(child.get("fstype") or ""), label=str(child.get("label") or ""),
+            partlabel=str(child.get("partlabel") or ""), partuuid=str(child.get("partuuid") or "").lower(),
+            parttype=str(child.get("parttype") or "").lower(), uuid=str(child.get("uuid") or ""),
+            mounted=any(mps),
+        ))
+    return int(top.get("size") or 0), sorted(parts, key=lambda p: p.start)
+
+
+def usable_free(raw: list[tuple[int, int]], disk_size: int) -> list[Segment]:
+    out = []
+    for start, end in raw:
+        start = align_up(start)
+        # The backup GPT lives in the last 33 sectors: never come near it.
+        end = align_down(min(end, disk_size - MiB))
+        if end - start >= MIN_FREE_SEGMENT:
+            out.append(Segment(start, end))
+    return out
+
+
+def parse_blkid_export(text: str) -> dict[str, str]:
+    """``blkid -o export`` lines; values have shell-style backslash escapes."""
+    pairs = (ln.split("=", 1) for ln in text.splitlines() if "=" in ln)
+    return {k: re.sub(r"\\(.)", r"\1", v) for k, v in pairs}
+
+
+def probe(p: Partition, sh: Shell) -> None:
+    """Fill identity fields from the disk itself (``blkid -p``), not udev's
+    database, which may lag behind a partition table that was just written."""
+    kv = parse_blkid_export(sh.out(["blkid", "-p", "-o", "export", p.path], ok=(0, 2)))
+    p.fstype = kv.get("TYPE", "")
+    p.label = kv.get("LABEL", "")
+    p.uuid = kv.get("UUID", "")
+    p.partuuid = kv.get("PART_ENTRY_UUID", p.partuuid).lower()
+    p.partlabel = kv.get("PART_ENTRY_NAME", p.partlabel)
+    p.parttype = kv.get("PART_ENTRY_TYPE", p.parttype).lower()
+    if kv.get("PART_ENTRY_NUMBER", "").isdigit():
+        p.number = int(kv["PART_ENTRY_NUMBER"])
+
+
+LSBLK_COLUMNS ="NAME,PATH,TYPE,START,SIZE,FSTYPE,LABEL,PARTLABEL,PARTUUID,PARTTYPE,UUID,MOUNTPOINTS,PARTN"
+
+
+def inspect(disk: str, sh: Shell) -> DiskInfo:
+    try:
+        lsblk = sh.out(["lsblk", "-J", "-b", "-o", LSBLK_COLUMNS, disk])
+    except subprocess.CalledProcessError:   # util-linux without PARTN
+        lsblk = sh.out(["lsblk", "-J", "-b", "-o", LSBLK_COLUMNS.removesuffix(",PARTN"), disk])
+    size, parts = parse_lsblk(lsblk, disk)
+    for p in parts:
+        probe(p, sh)
+    # parted exits 1 on a drive with no partition table; that's "unknown".
+    table, sector, raw = parse_parted(sh.out(["parted", "-m", "-s", disk, "unit", "B", "print", "free"], ok=(0, 1)))
+    return DiskInfo(disk, size, sector, table, parts, usable_free(raw, size))
+
+
+def _kv(text: str, sep: str) -> dict[str, str]:
+    out = {}
+    for ln in text.splitlines():
+        if sep in ln:
+            k, v = ln.split(sep, 1)
+            out.setdefault(k.strip(), v.strip())
+    return out
+
+
+def btrfs_super(dev: str, sh: Shell) -> dict[str, int]:
+    # dump-super prints "name<tabs>value"; keep the numeric ones.
+    vals: dict[str, int] = {}
+    for ln in sh.out(["btrfs", "inspect-internal", "dump-super", dev]).splitlines():
+        bits = ln.split()
+        if len(bits) >= 2 and bits[1].isdigit():
+            vals.setdefault(bits[0], int(bits[1]))
+    return vals
+
+
+def ext4_info(dev: str, sh: Shell) -> dict[str, str]:
+    return _kv(sh.out(["dumpe2fs", "-h", dev]), ":")
+
+
+def ntfs_volume_size(dev: str, sh: Shell) -> int:
+    """The NTFS volume size from its boot sector (bytes per sector × total sectors)."""
+    boot = sh.read_bytes(dev, 0, 512)
+    if boot[3:11] != b"NTFS    ":
+        raise PlanError(f"{dev} has no NTFS boot sector.")
+    bps = int.from_bytes(boot[0x0B:0x0D], "little")
+    total = int.from_bytes(boot[0x28:0x30], "little")
+    return bps * total
+
+
+def fs_size(part: Partition, sh: Shell) -> int:
+    if part.fstype == "btrfs":
+        return btrfs_super(part.path, sh)["dev_item.total_bytes"]
+    if part.fstype == "ext4":
+        info = ext4_info(part.path, sh)
+        return int(info["Block count"]) * int(info["Block size"])
+    if part.fstype == "ntfs":
+        return ntfs_volume_size(part.path, sh)
+    raise PlanError(f"Cannot read the size of {part.fstype or 'an unknown filesystem'}.")
+
+
+def probe_candidate(part: Partition, info: DiskInfo, sh: Shell) -> ShrinkCandidate:
+    cand = ShrinkCandidate(part)
+    following = next((s for s in info.free if 0 <= s.start - part.end < MiB * 2), None)
+    cand.following_free = following.size if following else 0
+    fs = part.fstype
+    if part.partlabel in MUDOS_LABELS:
+        cand.reason = "it belongs to Mudos"
+    elif part.is_esp:
+        cand.reason = "it is an EFI system partition"
+    elif fs in REFUSED:
+        cand.reason = REFUSED[fs]
+    elif fs not in SHRINKABLE:
+        cand.reason = f"its filesystem ({fs or 'unknown'}) cannot be shrunk safely"
+    elif part.mounted:
+        cand.reason = "it is mounted"
+    if cand.reason:
+        return cand
+    try:
+        if fs == "btrfs":
+            sup = btrfs_super(part.path, sh)
+            if sup.get("num_devices", 1) != 1:
+                cand.reason = "the Btrfs filesystem spans several devices"
+                return cand
+            cand.used = sup["bytes_used"]
+            cand.devid = sup.get("dev_item.devid", 1)
+            cand.min_fs = cand.used
+        elif fs == "ext4":
+            e = ext4_info(part.path, sh)
+            bs = int(e["Block size"])
+            cand.used = (int(e["Block count"]) - int(e["Free blocks"])) * bs
+            cand.min_fs = cand.used
+            if e.get("Filesystem state", "clean") not in ("clean",):
+                cand.reason = "the ext4 filesystem was not cleanly unmounted; boot its system and shut it down cleanly"
+                return cand
+        elif fs == "ntfs":
+            text = sh.out(["ntfsresize", "--info", "--no-action", part.path], ok=(0, 1))
+            m = re.search(r"You might resize at (\d+) bytes", text)
+            used = re.search(r"Space in use\s*:\s*(\d+) MB", text)
+            if not m:
+                cand.reason = ("Windows did not shut down fully (hibernation or Fast Startup); "
+                               "turn off Fast Startup and shut Windows down")
+                return cand
+            cand.min_fs = int(m[1])
+            cand.used = int(used[1]) * 1000 * 1000 if used else cand.min_fs
+    except (subprocess.CalledProcessError, KeyError, ValueError, OSError) as err:
+        cand.reason = f"its filesystem could not be checked ({err.__class__.__name__})"
+        return cand
+    floor = max(cand.used, cand.min_fs) + KEEP_FREE_GIB * GiB + FS_MARGIN
+    give = align_down(part.size - floor, GiB) if part.size > floor else 0
+    cand.max_give = give + align_down(cand.following_free, GiB)
+    if cand.max_give < ALONGSIDE_MIN_GIB * GiB:
+        cand.reason = (f"it would need to keep {KEEP_FREE_GIB} GiB free and Mudos needs {ALONGSIDE_MIN_GIB} GiB; "
+                       f"only {cand.max_give // GiB} GiB could be freed")
+    return cand
+
+
+# ---- Planning ------------------------------------------------------------
+
+@dataclass
+class NewPartition:
+    label: str
+    typecode: str
+    start: int          # bytes
+    end: int            # exclusive
+
+    @property
+    def size(self) -> int:
+        return self.end - self.start
+
+
+@dataclass
+class ShrinkStep:
+    partition: Partition
+    new_size: int       # the partition's new size
+    fs_size: int        # the filesystem's new size (new_size - FS_MARGIN)
+    devid: int = 1
+
+
+@dataclass
+class Plan:
+    disk: str
+    mode: str           # erase | alongside
+    strategy: str       # erase | free | shrink
+    sector: int = 512
+    slice_size: int = 0
+    recovery: bool = True
+    shrink: ShrinkStep | None = None
+    create: list[NewPartition] = field(default_factory=list)
+    keep: list[Partition] = field(default_factory=list)
+
+    def summary(self) -> dict:
+        resize = []
+        if self.shrink:
+            p = self.shrink.partition
+            resize.append(f"{p.path} ({p.fstype}, {p.partlabel or p.label or 'unnamed'}): "
+                          f"{gib(p.size)} GiB → {gib(self.shrink.new_size)} GiB")
+        notes = []
+        if self.mode == "alongside":
+            notes.append("Mudos gets its own EFI partition; the existing EFI partition and bootloader are not touched.")
+            notes.append("Mudos becomes the first UEFI boot entry; other entries stay. "
+                         "Pick the other system from the firmware boot menu.")
+            if not self.recovery:
+                notes.append(f"No on-disk recovery partition: the Mudos slice is under {RECOVERY_SLICE_GIB} GiB. "
+                             "System › Reset › Factory restore erases Mudos's data instead.")
+            if self.shrink and self.shrink.partition.fstype == "ntfs":
+                notes.append("Windows will check its disk once on its next start.")
+        return {
+            "disk": self.disk, "mode": self.mode, "strategy": self.strategy,
+            "slice_gib": gib(self.slice_size), "recovery": self.recovery,
+            "keep": [p.describe() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
+            "resize": resize,
+            "create": [f"{n.label} · {gib(n.size)} GiB" for n in self.create],
+            "notes": notes,
+        }
+
+
+def layout(start: int, end: int, esp_gib: int, with_recovery: bool) -> list[NewPartition]:
+    start, end = align_up(start), align_down(end)
+    esp_end = start + esp_gib * GiB
+    rec_start = end - RECOVERY_GIB * GiB if with_recovery else end
+    if rec_start - esp_end < 16 * GiB:
+        raise PlanError("Not enough space for the Mudos system partition.")
+    out = [NewPartition(ESP_LABEL, ESP_TYPE, start, esp_end),
+           NewPartition(ROOT_LABEL, LINUX_TYPE, esp_end, rec_start)]
+    if with_recovery:
+        out.append(NewPartition(RECOVERY_LABEL, LINUX_TYPE, rec_start, end))
+    return out
+
+
+def suggest(info: DiskInfo, sh: Shell) -> dict:
+    """What the Installation Mode screen offers for this drive."""
+    has_existing = bool(info.partitions) or info.table == "gpt"
+    out: dict = {"disk": info.path, "size_gib": gib(info.size), "table": info.table,
+                 "partitions": [asdict(p) for p in info.partitions],
+                 "largest_free_gib": gib(info.largest_free.size) if info.largest_free else 0,
+                 "show_alongside": has_existing, "alongside": None, "reason": "", "candidates": []}
+    if not has_existing:
+        return out
+    reason = alongside_blocker(info, sh)
+    if reason:
+        out["reason"] = reason
+        return out
+    big = info.largest_free
+    if big and big.size >= ALONGSIDE_MIN_GIB * GiB:
+        out["alongside"] = {"strategy": "free", "size_gib": big.size // GiB,
+                            "recovery": big.size >= RECOVERY_SLICE_GIB * GiB}
+        return out
+    cands = [probe_candidate(p, info, sh) for p in info.partitions]
+    out["candidates"] = [c.to_json() for c in cands]
+    best = max((c for c in cands if c.eligible), key=lambda c: c.max_give, default=None)
+    if best is None:
+        why = "; ".join(f"{c.partition.path}: {c.reason}" for c in cands if c.reason) or "no partition can be shrunk"
+        out["reason"] = (f"There is not {ALONGSIDE_MIN_GIB} GiB of free space and no partition can be shrunk "
+                         f"safely ({why}). Free up space from the other system first, or erase the drive.")
+        return out
+    top = best.max_give // GiB
+    presets = [p for p in PRESETS_GIB if p <= top]
+    if top not in presets:
+        presets.append(top)
+    out["alongside"] = {"strategy": "shrink", "partition": best.partition.path, "fstype": best.partition.fstype,
+                        "min_gib": ALONGSIDE_MIN_GIB, "max_gib": top, "presets": presets,
+                        "default_gib": min(128, top)}
+    return out
+
+
+def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
+    if not sh.is_uefi():
+        return "Installing alongside another system needs the installer to be started in UEFI mode."
+    if info.table != "gpt":
+        return "Installing alongside another system needs a GPT drive; this one uses " + (
+            "an MBR (DOS) partition table." if info.table == "msdos" else f"'{info.table}'.")
+    if any(p.partlabel in MUDOS_LABELS for p in info.partitions):
+        return ("This drive already has Mudos partitions. Erase the drive, "
+                "or remove the old Mudos partitions from the other system first.")
+    if any(p.mounted for p in info.partitions):
+        return "A partition on this drive is in use."
+    return ""
+
+
+def plan_erase(info: DiskInfo) -> Plan:
+    return Plan(info.path, "erase", "erase", info.sector, info.size, True)
+
+
+def plan_alongside(info: DiskInfo, sh: Shell, *, size_gib: int | None = None, shrink: str | None = None) -> Plan:
+    if reason := alongside_blocker(info, sh):
+        raise PlanError(reason)
+    if size_gib is not None and size_gib < ALONGSIDE_MIN_GIB:
+        raise PlanError(f"Mudos needs at least {ALONGSIDE_MIN_GIB} GiB.")
+    plan = Plan(info.path, "alongside", "shrink" if shrink else "free", info.sector)
+    plan.keep = list(info.partitions)
+    if not shrink:
+        big = info.largest_free
+        if not big or big.size < ALONGSIDE_MIN_GIB * GiB:
+            raise PlanError(f"There is no {ALONGSIDE_MIN_GIB} GiB block of free space on {info.path}.")
+        size = big.size if size_gib is None else size_gib * GiB
+        if size > big.size:
+            raise PlanError(f"Only {big.size // GiB} GiB of free space is available.")
+        start, end = big.start, big.start + size
+    else:
+        if size_gib is None:
+            raise PlanError("Choose how much space to give Mudos.")
+        part = next((p for p in info.partitions if Path(p.path).resolve() == Path(shrink).resolve()
+                     or p.path == shrink), None)
+        if part is None:
+            raise PlanError(f"{shrink} is not a partition on {info.path}.")
+        cand = probe_candidate(part, info, sh)
+        if cand.reason:
+            raise PlanError(f"{part.path} cannot be shrunk: {cand.reason}.")
+        if size_gib * GiB > cand.max_give:
+            raise PlanError(f"At most {cand.max_give // GiB} GiB can be freed from {part.path} "
+                            f"(it keeps {KEEP_FREE_GIB} GiB free).")
+        give = size_gib * GiB
+        take = max(0, give - align_down(cand.following_free))
+        new_size = align_down(part.size - take)
+        fs_target = new_size - FS_MARGIN
+        if fs_target < max(cand.used, cand.min_fs) + KEEP_FREE_GIB * GiB:
+            raise PlanError(f"{part.path} must keep {KEEP_FREE_GIB} GiB free.")
+        plan.shrink = ShrinkStep(part, new_size, fs_target, cand.devid)
+        start = align_up(part.start + new_size)
+        end = start + give
+    plan.slice_size = end - start
+    plan.recovery = plan.slice_size >= RECOVERY_SLICE_GIB * GiB
+    plan.create = layout(start, end, ALONGSIDE_ESP_GIB, plan.recovery)
+    check_no_overlap(plan, info)
+    return plan
+
+
+def check_no_overlap(plan: Plan, info: DiskInfo) -> None:
+    for new in plan.create:
+        if new.start < MiB or new.end > info.size - MiB:
+            raise PlanError("A new partition would fall outside the drive.")
+        for p in info.partitions:
+            end = p.start + plan.shrink.new_size if plan.shrink and p.path == plan.shrink.partition.path else p.end
+            if new.start < end and p.start < new.end:
+                raise PlanError(f"A new partition would overlap {p.path}.")
+
+
+# ---- Applying ------------------------------------------------------------
+
+def fingerprint(parts: list[Partition]) -> list[tuple[str, int, int]]:
+    return [(p.partuuid, p.start, p.size) for p in parts]
+
+
+def shrink_filesystem(step: ShrinkStep, sh: Shell) -> None:
+    """Shrink the filesystem only; the partition entry is changed afterwards."""
+    p, target = step.partition, step.fs_size
+    if target % MiB:
+        raise PlanError("Internal error: unaligned filesystem size.")
+    if p.fstype == "btrfs":
+        with sh.mounted(p.path, "rw,noatime") as mnt:
+            sh.run(["btrfs", "filesystem", "resize", f"{step.devid}:{target}", str(mnt)])
+    elif p.fstype == "ext4":
+        sh.run(["e2fsck", "-f", "-p", p.path], ok=(0, 1))
+        sh.run(["resize2fs", p.path, f"{target // MiB}M"])
+        sh.run(["e2fsck", "-f", "-n", p.path])
+    elif p.fstype == "ntfs":
+        sh.run(["ntfsresize", "--no-action", "--size", str(target), p.path])
+        sh.run(["ntfsresize", "--force", "--size", str(target), p.path])
+    else:
+        raise PlanError(f"{p.fstype} cannot be shrunk.")
+    actual = fs_size(p, sh)
+    if actual > step.new_size - MiB:
+        raise PlanError(f"{p.path} is still {actual} bytes; its partition was left unchanged.")
+
+
+def shrink_partition(disk: str, step: ShrinkStep, sector: int, sh: Shell) -> None:
+    """Change only the size of the partition entry: start, type, PARTUUID and name stay."""
+    sectors = step.new_size // sector
+    number = str(step.partition.number)
+    # The number must still name the same partition, or nothing is written.
+    on_disk = sh.out(["sfdisk", "--part-uuid", disk, number]).strip().lower()
+    if not on_disk or on_disk != step.partition.partuuid.lower():
+        raise PlanError(f"Partition {number} on {disk} is not {step.partition.path}; nothing was changed.")
+    if step.new_size % sector or step.new_size >= step.partition.size:
+        raise PlanError("Internal error: the new partition size is invalid.")
+    sh.run(["sfdisk", "--no-reread", "--no-tell-kernel", "-N", str(step.partition.number), disk],
+           input_text=f", {sectors}\n")
+
+
+def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = None) -> dict[str, str]:
+    """Create the Mudos partitions; return {label: device}. Formatting is the caller's."""
+    if plan.mode == "erase":
+        return _apply_erase(plan, sh)
+    if plan.mode != "alongside":
+        raise PlanError("Unknown installation mode.")
+    info = inspect(plan.disk, sh)
+    before = fingerprint(info.partitions)
+    if expect is not None and before != expect:
+        raise PlanError("The drive changed since it was inspected. Inspect it again.")
+    if fingerprint(plan.keep) != before:
+        raise PlanError("The drive changed since the plan was made.")
+    if plan.shrink:
+        shrink_filesystem(plan.shrink, sh)
+        shrink_partition(plan.disk, plan.shrink, plan.sector, sh)
+        sh.settle(plan.disk)
+        after = inspect(plan.disk, sh)
+        moved = next((p for p in after.partitions if p.partuuid == plan.shrink.partition.partuuid), None)
+        if (moved is None or moved.start != plan.shrink.partition.start or moved.size != plan.shrink.new_size
+                or fs_size(moved, sh) > moved.size):
+            raise PlanError("The shrunk partition does not match the plan; stopping before creating anything.")
+    created: dict[str, str] = {}
+    for new in plan.create:
+        guid = str(uuidlib.uuid4())
+        first = new.start // plan.sector
+        last = new.end // plan.sector - 1
+        sh.run(["sgdisk", "-n", f"0:{first}:{last}", "-t", f"0:{new.typecode}",
+                "-c", f"0:{new.label}", "-u", f"0:{guid}", plan.disk])
+        created[new.label] = guid
+    sh.settle(plan.disk)
+    devices = resolve(plan.disk, created, sh)
+    final = inspect(plan.disk, sh)
+    keep = {p.partuuid: (p.start, plan.shrink.new_size if plan.shrink and p.partuuid == plan.shrink.partition.partuuid
+                         else p.size) for p in plan.keep}
+    for p in final.partitions:
+        if p.partuuid in keep and keep.pop(p.partuuid) != (p.start, p.size):
+            raise PlanError(f"{p.path} changed unexpectedly.")
+    if keep:
+        raise PlanError("An existing partition is missing after partitioning.")
+    return devices
+
+
+def _apply_erase(plan: Plan, sh: Shell) -> dict[str, str]:
+    disk = plan.disk
+    sh.run(["wipefs", "-af", disk])
+    sh.run(["sgdisk", "--zap-all", disk])
+    ids = {label: str(uuidlib.uuid4()) for label in MUDOS_LABELS}
+    # Same places and numbers as before: ESP (1), root (2), recovery at the end (3).
+    sh.run(["sgdisk", "-n", f"0:0:+{ERASE_ESP_GIB}G", "-t", f"0:{ESP_TYPE}", "-c", f"0:{ESP_LABEL}",
+            "-u", f"0:{ids[ESP_LABEL]}", disk])
+    sh.run(["sgdisk", "-n", f"0:0:-{RECOVERY_GIB}G", "-t", f"0:{LINUX_TYPE}", "-c", f"0:{ROOT_LABEL}",
+            "-u", f"0:{ids[ROOT_LABEL]}", disk])
+    sh.run(["sgdisk", "-n", "0:0:0", "-t", f"0:{LINUX_TYPE}", "-c", f"0:{RECOVERY_LABEL}",
+            "-u", f"0:{ids[RECOVERY_LABEL]}", disk])
+    sh.settle(disk)
+    return resolve(disk, ids, sh)
+
+
+def resolve(disk: str, ids: dict[str, str], sh: Shell, tries: int = 10) -> dict[str, str]:
+    """Find each new partition by its PARTUUID and check its PARTLABEL."""
+    for attempt in range(tries):
+        info = inspect(disk, sh)
+        by_id = {p.partuuid: p for p in info.partitions}
+        found = {label: by_id.get(guid.lower()) for label, guid in ids.items()}
+        if all(found.values()):
+            for label, p in found.items():
+                if p.partlabel != label:
+                    raise PlanError(f"{p.path} has label {p.partlabel!r}, expected {label}.")
+            return {label: p.path for label, p in found.items()}
+        if attempt + 1 < tries:
+            time.sleep(1)
+            sh.settle(disk)
+    raise PlanError("The new Mudos partitions did not appear.")
+
+
+# ---- UEFI boot entry -------------------------------------------------------
+
+def register_boot_entry(disk: str, esp: Partition, sh: Shell, *, label: str = BOOT_LABEL,
+                        loader: str = LIMINE_LOADER) -> str:
+    """Add Mudos to the firmware boot menu, first in BootOrder; leave every other entry."""
+    def find(rows: str) -> str | None:
+        for line in rows.splitlines():
+            m = re.match(r"Boot([0-9A-Fa-f]{4})\*?\s", line)
+            if m and esp.partuuid.lower() in line.lower() and loader.lower() in line.lower().replace("/", "\\"):
+                return m[1]
+        return None
+
+    before = sh.out(["efibootmgr", "--verbose"])
+    entry = find(before)
+    if entry is None:
+        sh.run(["efibootmgr", "--create-only", "--disk", disk, "--part", str(esp.number),
+                "--label", label, "--loader", loader, "--unicode"])
+        entry = find(sh.out(["efibootmgr", "--verbose"]))
+        if entry is None:
+            raise PlanError("The firmware did not register the Mudos boot entry.")
+    order_line = next((ln for ln in sh.out(["efibootmgr"]).splitlines() if ln.startswith("BootOrder:")), "")
+    order = [x for x in order_line.partition(":")[2].strip().split(",") if x]
+    order = [entry] + [x for x in order if x.upper() != entry.upper()]
+    sh.run(["efibootmgr", "--bootorder", ",".join(order)])
+    return entry
+
+
+def partition_by_uuid(disk: str, partuuid: str, sh: Shell) -> Partition:
+    p = next((p for p in inspect(disk, sh).partitions if p.partuuid == partuuid.lower()), None)
+    if p is None:
+        raise PlanError(f"No partition with PARTUUID {partuuid}.")
+    return p

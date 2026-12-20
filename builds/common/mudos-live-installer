@@ -8,8 +8,17 @@ Installs CachyOS + Mudos onto the selected internal drive with:
   - Automatic detection & copy of MUDOS-SEED/mudos-seed.json (mode 0600) so first
     boot applies Wi-Fi, theme, metadata keys, RomM, RetroAchievements, and Home Saves.
 
+Two installation modes:
+  erase      the whole drive becomes Mudos (default)
+  alongside  Mudos takes free space, or space freed by shrinking one Btrfs, ext4
+             or NTFS partition, next to an existing system on a GPT drive. The
+             drive is never wiped; Mudos gets its own EFI partition and boot entry.
+
 Supports unattended installation for VMs/automation:
   mudos-live-installer --target /dev/vda --yes
+  mudos-live-installer --target /dev/nvme0n1 --mode alongside --yes
+  mudos-live-installer --target /dev/nvme0n1 --mode alongside --shrink /dev/nvme0n1p2 --size-gib 128 --yes
+  mudos-live-installer --target /dev/nvme0n1 --inspect     # JSON: what the drive allows
 """
 
 from __future__ import annotations
@@ -26,6 +35,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/usr/lib/mudos")
+sys.path.insert(1, str(Path(__file__).resolve().parent))
+import mudos_dualboot as dualboot
 import mudos_recovery_media as recovery
 
 PROFILE_FILE = Path("/etc/mudos-iso-profile")
@@ -129,24 +140,45 @@ def list_install_disks() -> list[dict]:
     return disks
 
 
-def partition_and_format(disk: str, *, reinstalling: bool = False) -> tuple[str, str, str]:
-    """Set up the system volumes while preserving recovery on reinstall."""
-    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not reinstalling:
-        run(["wipefs", "-af", disk])
-        run(["sgdisk", "--zap-all", disk])
-        run(["sgdisk", "-n", "1:0:+4G", "-t", "1:ef00", "-c", "1:MUDOS-ESP", disk])
-        run(["sgdisk", "-n", f"3:-{recovery.RECOVERY_GIB}G:0", "-t", "3:8300",
-             "-c", f"3:{recovery.RECOVERY_LABEL}", disk])
-        run(["sgdisk", "-n", "2:0:0", "-t", "2:8300", "-c", "2:MUDOS-ROOT", disk])
-        run(["partprobe", disk])
-        run(["udevadm", "settle"])
+class InstallerShell(dualboot.Shell):
+    """dualboot's commands, echoed and logged like the installer's own."""
 
-    efi_part, root_part, recovery_part = (recovery.partition_path(disk, n) for n in (1, 2, 3))
-    if not reinstalling:
-        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
-        run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL, recovery_part])
+    def run(self, argv: list[str], *, ok: tuple[int, ...] = (0,), input_text: str | None = None) -> int:
+        rc = run(argv, check=False, input_text=input_text).returncode
+        if rc not in ok:
+            raise subprocess.CalledProcessError(rc, argv)
+        return rc
+
+
+def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "",
+                         plan: dualboot.Plan | None = None) -> tuple[str, str, str | None]:
+    """Set up the system volumes while preserving recovery on reinstall.
+
+    Returns (ESP, root, recovery or None). Partitions are found by PARTUUID
+    and PARTLABEL, never by number. In alongside mode nothing outside the
+    plan's new partitions (and the one partition it shrinks) is written.
+    """
+    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    recovery_part: str | None
+    if reinstalling:
+        efi_part, root_part = recovery.check_reinstall_target(disk, boot)
+        recovery_part = boot
     else:
+        if plan is None:
+            raise ValueError("No partition plan.")
+        devices = dualboot.apply(plan, InstallerShell())
+        efi_part, root_part = devices[dualboot.ESP_LABEL], devices[dualboot.ROOT_LABEL]
+        recovery_part = devices.get(dualboot.RECOVERY_LABEL)
+        if plan.mode == "alongside":
+            # Only the partitions just created: stale signatures from whatever
+            # used that space before must not confuse blkid.
+            for dev in devices.values():
+                run(["wipefs", "-a", dev])
+        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+        if recovery_part:
+            run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL, recovery_part])
+
+    if reinstalling:
         # The live system's udev may already have registered the old Btrfs
         # device. Forget it before creating a new filesystem UUID.
         run(["btrfs", "device", "scan", "--forget", root_part], check=False)
@@ -251,7 +283,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     emit("Verifying the on-disk installer…", 0.05)
     recovery.validate_bundle(bundle, profile)
     emit("Preparing the system partition…", 0.14, "Recovery files stay on disk")
-    _efi, root_part, _recovery = partition_and_format(disk, reinstalling=True)
+    _efi, root_part, _recovery = partition_and_format(disk, reinstalling=True, boot=boot)
     root_uuid = recovery.attr(root_part, "UUID")
     emit("Reinstalling Mudos…", 0.30, "Using the offline recovery image")
     run(["tar", "--extract", "--zstd", "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls",
@@ -280,10 +312,13 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
 
 
-def install_system(disk: str, profile: str, hostname: str) -> None:
+def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan | None = None) -> None:
     if source := recovery.recovery_source():
         reinstall(disk, profile, source)
         return
+    if plan is None:
+        plan = dualboot.plan_erase(dualboot.inspect(disk, InstallerShell()))
+    alongside = plan.mode == "alongside"
     emit("Preparing package mirrors & keys…", 0.04, "Initializing Arch & CachyOS keyring")
     recovery.live_payload()
     ensure_pacman_ready()
@@ -292,8 +327,12 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
         run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
 
-    emit("Partitioning & formatting drive…", 0.08, f"{disk} (GPT + Btrfs subvolumes)")
-    _efi, root_part, recovery_part = partition_and_format(disk)
+    if alongside and plan.shrink:
+        emit("Making room for Mudos…", 0.08, f"Shrinking {plan.shrink.partition.path}; this can take a while")
+    else:
+        emit("Partitioning & formatting drive…", 0.08,
+             f"{disk}: {'new Mudos partitions in free space' if alongside else 'GPT + Btrfs subvolumes'}")
+    efi_part, root_part, recovery_part = partition_and_format(disk, plan=plan)
 
     pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
@@ -353,7 +392,12 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
         f'BOOT_ORDER="*, *lts, *fallback, Snapshots"\n',
         encoding="utf-8",
     )
-    run(["arch-chroot", str(MOUNT_ROOT), "limine-install"], check=False)
+    if alongside:
+        # Files only, on Mudos's own ESP; the boot entry is added below, named
+        # "Mudos", so another system's "Limine" entry is never confused with it.
+        run(["arch-chroot", str(MOUNT_ROOT), "limine-install", "--no-efi-register"], check=False)
+    else:
+        run(["arch-chroot", str(MOUNT_ROOT), "limine-install"], check=False)
     # Ensure UEFI fallback bootloader exists in /boot/EFI/BOOT/BOOTX64.EFI for firmware
     # that resets or ignores NVRAM entries (common on handhelds and VMs).
     limine_efi = MOUNT_ROOT / "usr/share/limine/BOOTX64.EFI"
@@ -373,11 +417,15 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
 
     # Get the clean installation onto the recovery volume before importing
     # any of the player's Wi-Fi, account, seed or developer SSH credentials.
-    emit("Keeping a clean installer on disk…", 0.90, "Creating the offline recovery image")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
-    (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(
-        recovery.attr(recovery_part, "PARTUUID") + "\n")
-    recovery.capture(recovery_part, MOUNT_ROOT, profile, uuid)
+    if recovery_part:
+        emit("Keeping a clean installer on disk…", 0.90, "Creating the offline recovery image")
+        (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(
+            recovery.attr(recovery_part, "PARTUUID") + "\n")
+        recovery.capture(recovery_part, MOUNT_ROOT, profile, uuid)
+    else:
+        emit("Skipping the on-disk installer…", 0.90,
+             f"The Mudos space is under {dualboot.RECOVERY_SLICE_GIB} GiB; factory reset erases data instead")
 
     # Copy MUDOS-SEED from installer USB if present
     emit("Applying pre-seeded USB configuration…", 0.92, "Checking MUDOS-SEED partition")
@@ -420,8 +468,54 @@ def install_system(disk: str, profile: str, hostname: str) -> None:
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
+    if alongside:
+        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
+        sh = InstallerShell()
+        esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
+        if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
+            raise ValueError("Limine was not installed on the Mudos EFI partition.")
+        dualboot.register_boot_entry(disk, esp, sh)
     run(["sync"])
     emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
+
+
+def validate_args(args: argparse.Namespace) -> str:
+    """The CLI's own rules; an empty string when the options are consistent."""
+    if args.mode != "alongside" and (args.shrink or args.size_gib is not None):
+        return "--shrink and --size-gib need --mode alongside"
+    if args.shrink and args.size_gib is None:
+        return "--shrink needs --size-gib (how much space to give Mudos)"
+    if args.size_gib is not None and args.size_gib < dualboot.ALONGSIDE_MIN_GIB:
+        return f"--size-gib must be at least {dualboot.ALONGSIDE_MIN_GIB}"
+    if args.shrink and not args.shrink.startswith("/dev/"):
+        return "--shrink takes a partition device such as /dev/nvme0n1p2"
+    if (args.inspect or args.plan or args.mode == "alongside") and not args.target:
+        return "this needs --target"
+    if args.inspect and args.plan:
+        return "use either --inspect or --plan"
+    return ""
+
+
+def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dualboot.Plan | None:
+    """None for the on-disk reinstall, which keeps its own layout."""
+    if recovery.recovery_source():
+        if args.mode == "alongside":
+            raise dualboot.PlanError("The on-disk installer only reinstalls Mudos in place.")
+        return None
+    info = dualboot.inspect(target, sh)
+    if args.mode == "erase":
+        return dualboot.plan_erase(info)
+    return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink)
+
+
+def describe_plan(plan: dualboot.Plan) -> str:
+    s = plan.summary()
+    lines = [f"\nInstall Mudos alongside the existing system on {plan.disk} ({s['slice_gib']} GiB for Mudos)"]
+    for title, key in (("Left untouched", "keep"), ("Shrunk", "resize"), ("Created", "create"), ("Notes", "notes")):
+        if s[key]:
+            lines.append(f"  {title}:")
+            lines.extend(f"    - {item}" for item in s[key])
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -432,7 +526,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list-disks", action="store_true", help="List eligible drives without making changes")
     parser.add_argument("--yes", action="store_true", help="Skip interactive confirmation (unattended install)")
     parser.add_argument("--json-progress", action="store_true", help="Emit JSON progress events for mudos-installer-ui")
+    parser.add_argument("--mode", choices=("erase", "alongside"), default="erase",
+                        help="erase: the whole drive; alongside: next to the existing system (never wipes the drive)")
+    parser.add_argument("--shrink", metavar="PARTITION",
+                        help="alongside: shrink this Btrfs/ext4/NTFS partition to make room")
+    parser.add_argument("--size-gib", type=int, metavar="N",
+                        help=f"alongside: space for Mudos in GiB (at least {dualboot.ALONGSIDE_MIN_GIB})")
+    parser.add_argument("--inspect", action="store_true",
+                        help="Print what the target drive allows (JSON) without making changes")
+    parser.add_argument("--plan", action="store_true",
+                        help="Print the partition plan for these options (JSON) without making changes")
     args = parser.parse_args(argv)
+    if err := validate_args(args):
+        parser.error(err)
     global JSON_PROGRESS
     JSON_PROGRESS = bool(args.json_progress)
 
@@ -469,15 +575,32 @@ def main(argv: list[str] | None = None) -> int:
     if target is None:
         print("Selected drive is not an eligible Mudos installation target.", file=sys.stderr)
         return 1
+    sh = InstallerShell()
+    try:
+        if args.inspect:
+            print(json.dumps(dualboot.suggest(dualboot.inspect(target, sh), sh)))
+            return 0
+        plan = make_plan(target, args, sh)
+    except (dualboot.PlanError, OSError, ValueError, subprocess.SubprocessError) as err:
+        print(f"Cannot install this way: {err}", file=sys.stderr)
+        return 1
+    if args.plan:
+        print(json.dumps(plan.summary() if plan else {"mode": "reinstall"}))
+        return 0
     if not args.yes:
-        ans = input(f"\nALL DATA on {target} will be erased and replaced with Mudos OS ({profile}). Type YES to continue: ").strip()
-        if ans != "YES":
+        if plan and plan.mode == "alongside":
+            print(describe_plan(plan))
+            prompt = "\nType YES to change the drive as listed above: "
+        else:
+            prompt = (f"\nALL DATA on {target} will be erased and replaced with Mudos OS ({profile}). "
+                      "Type YES to continue: ")
+        if input(prompt).strip() != "YES":
             print("Cancelled.")
             return 0
 
     try:
-        install_system(target, profile, hostname)
-    except (OSError, ValueError) as err:
+        install_system(target, profile, hostname, plan)
+    except (OSError, ValueError) as err:  # dualboot.PlanError is a ValueError
         print(f"Installation stopped: {err}", file=sys.stderr)
         _log_line(str(err))
         return 1

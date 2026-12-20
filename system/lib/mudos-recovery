@@ -21,15 +21,29 @@ EFI_PATH = r"\EFI\mudos\installer.efi"
 
 
 def installed_partitions() -> tuple[str, str]:
+    """(disk, recovery partition), found by PARTUUID rather than by number.
+
+    Mudos may share its disk with another system, so MUDOS-RECOVERY is not
+    necessarily partition 3, nor MUDOS-ESP partition 1.
+    """
     part_id = INSTALL_ID.read_text().strip()
     if not recovery.ID_RE.fullmatch(part_id):
         raise ValueError("No on-disk installer is registered.")
-    source = recovery.get("findmnt", "-n", "-o", "SOURCE", "--mountpoint", "/boot")
-    disk = recovery.device_parent(source)
-    device = recovery.partition_path(str(disk), 3)
-    if recovery.attr(device, "PARTLABEL") != recovery.RECOVERY_LABEL or recovery.attr(device, "PARTUUID") != part_id:
+    disk = recovery.device_parent(esp_device())
+    try:
+        device = recovery.partition_by_partuuid(part_id)
+    except ValueError as err:
+        raise ValueError("The installer partition is missing.") from err
+    if (recovery.attr(device, "PARTLABEL") != recovery.RECOVERY_LABEL
+            or recovery.attr(device, "PARTUUID").lower() != part_id.lower()
+            or recovery.device_parent(device).resolve() != disk.resolve()):
         raise ValueError("The installer partition is missing.")
     return str(disk), device
+
+
+def esp_device() -> str:
+    """The partition mounted at /boot: Mudos's own EFI system partition."""
+    return recovery.get("findmnt", "-n", "-o", "SOURCE", "--mountpoint", str(ESP))
 
 
 def boot_installer(disk: str, device: str, requested: str = "") -> None:
@@ -48,7 +62,8 @@ def boot_installer(disk: str, device: str, requested: str = "") -> None:
         os.sync()
 
     output = recovery.get("efibootmgr", "--verbose")
-    part_id = recovery.attr(recovery.partition_path(disk, 1), "PARTUUID")
+    esp = esp_device()
+    part_id = recovery.attr(esp, "PARTUUID")
     # Reuse only a firmware entry which already points to this ESP and the
     # exact file. This leaves BootOrder and other disks alone.
     def find_entry(rows: str) -> str | None:
@@ -60,7 +75,7 @@ def boot_installer(disk: str, device: str, requested: str = "") -> None:
 
     entry = find_entry(output)
     if entry is None:
-        subprocess.run(["efibootmgr", "--create-only", "--disk", disk, "--part", "1",
+        subprocess.run(["efibootmgr", "--create-only", "--disk", disk, "--part", str(recovery.partition_number(esp)),
                         "--label", TITLE, "--loader", EFI_PATH], check=True)
         entry = find_entry(recovery.get("efibootmgr", "--verbose"))
     if entry is None:
@@ -100,7 +115,7 @@ def import_version(disk: str, device: str, source: Path, version: str) -> None:
         raise ValueError("Enter a valid installer version.")
     manifest = recovery.validate_bundle(source, profile())
     part_id, fs_id = recovery.attr(device, "PARTUUID"), recovery.attr(device, "UUID")
-    root_id = recovery.attr(recovery.partition_path(disk, 2), "UUID")
+    root_id = recovery.get("findmnt", "-n", "-o", "UUID", "--mountpoint", "/")
     with recovery.mount_partition(device, writable=True) as media:
         versions = media / "versions"
         target = versions / version
