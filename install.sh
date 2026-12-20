@@ -250,6 +250,8 @@ install -D -o root -g root -m755 "$SRC/system/lib/mudos-polkit-caller" "$PREFIX/
 install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
 install -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"
 install -Dm755 "$SRC/system/lib/mudos-recovery" "$PREFIX/lib/mudos/mudos-recovery"
+install -Dm755 "$SRC/system/lib/mudos-recovery-session" "$PREFIX/lib/mudos/mudos-recovery-session"
+install -Dm755 "$SRC/system/lib/mudos-recovery-fallback" "$PREFIX/lib/mudos/mudos-recovery-fallback"
 install -Dm644 "$SRC/builds/common/mudos_recovery_media.py" "$PREFIX/lib/mudos/mudos_recovery_media.py"
 # What answers a PC port's own file dialogs (see system/pick/mudos-pick.c).
 install -Dm755 -t "$PREFIX/lib/mudos/pick/bin" "$SRC/system/pick/zenity" "$SRC/system/pick/kdialog"

@@ -298,5 +298,97 @@ class Flow(unittest.IsolatedAsyncioTestCase):
             await self.u.rpc_set_channel("nightly")
 
 
+class GraphicsGuard(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.icd_dir = self.d / "icd.d"
+        self.icd_dir.mkdir()
+        self.lib = self.d / "libvulkan_radeon.so"
+        self.lib.write_text("")
+        (self.icd_dir / "radeon_icd.x86_64.json").write_text(
+            json.dumps({"ICD": {"library_path": str(self.lib)}})
+        )
+        self.cache = self.d / "cache"
+        self.cache.mkdir()
+        self.status = tool.Status.__new__(tool.Status)
+        self.status.data = {"log": []}
+        self.status._write = lambda: None
+
+    def test_find_missing_shared_libs_detects_soname_break(self):
+        ldd_out = (
+            "\tlinux-vdso.so.1 (0x00007fff)\n"
+            "\tlibdisplay-info.so.3 => not found\n"
+            "\tlibc.so.6 => /usr/lib/libc.so.6 (0x00007f00)\n"
+        )
+        proc = SimpleNamespace(returncode=0, stdout=ldd_out, stderr="")
+        with mock.patch.object(tool.subprocess, "run", return_value=proc):
+            missing = tool.find_missing_shared_libs([self.lib])
+        self.assertEqual(missing, {str(self.lib): ["libdisplay-info.so.3"]})
+
+    def test_verify_graphics_runtime_passes_when_clean(self):
+        proc = SimpleNamespace(returncode=0, stdout="\tlibc.so.6 => /usr/lib/libc.so.6\n", stderr="")
+        with (mock.patch.object(tool.subprocess, "run", return_value=proc),
+              mock.patch.object(tool, "run") as mock_run):
+            tool.verify_graphics_runtime(
+                self.status,
+                {"libdisplay-info": "0.3.0-1.1"},
+                {"libdisplay-info": "0.4.0-1.1"},
+                icd_dir=self.icd_dir,
+                cache_dir=self.cache,
+            )
+        mock_run.assert_not_called()
+
+    def test_verify_graphics_runtime_reverts_cached_packages(self):
+        pkg1 = self.cache / "libdisplay-info-0.3.0-1.1-x86_64_v3.pkg.tar.zst"
+        pkg2 = self.cache / "lib32-libdisplay-info-0.3.0-1-x86_64.pkg.tar.zst"
+        pkg1.write_text("")
+        pkg2.write_text("")
+        (self.cache / "libdisplay-info-0.3.0-1.1-x86_64_v3.pkg.tar.zst.sig").write_text("")
+        before = {"libdisplay-info": "0.3.0-1.1", "lib32-libdisplay-info": "0.3.0-1", "python": "3.13-1"}
+        after = {"libdisplay-info": "0.4.0-1.1", "lib32-libdisplay-info": "0.4.0-3", "python": "3.13-1"}
+        calls = []
+
+        def fake_run(status, argv, **kw):
+            calls.append(argv)
+
+        with (mock.patch.object(tool, "find_missing_shared_libs", return_value={str(self.lib): ["libdisplay-info.so.3"]}),
+              mock.patch.object(tool, "run", side_effect=fake_run),
+              self.assertRaisesRegex(RuntimeError, r"reverted 2 package\(s\)")):
+            tool.verify_graphics_runtime(self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache)
+        self.assertEqual(calls, [["pacman", "-U", "--noconfirm", str(pkg2), str(pkg1)]])
+
+    def test_verify_graphics_runtime_guides_snapshot_when_cache_incomplete(self):
+        before = {"libdisplay-info": "0.3.0-1.1"}
+        after = {"libdisplay-info": "0.4.0-1.1"}
+        with (mock.patch.object(tool, "find_missing_shared_libs", return_value={str(self.lib): ["libdisplay-info.so.3"]}),
+              mock.patch.object(tool, "run") as mock_run,
+              self.assertRaisesRegex(RuntimeError, "pre-update snapshot")):
+            tool.verify_graphics_runtime(self.status, before, after, icd_dir=self.icd_dir, cache_dir=self.cache)
+        mock_run.assert_not_called()
+
+
+class RecoveryUnits(unittest.TestCase):
+    def test_systemd_units_never_drop_to_getty_login(self):
+        units = ROOT / "system/systemd/system"
+        session = (units / "mudos-session.service").read_text()
+        recovery = (units / "mudos-recovery.service").read_text()
+        failed = (units / "mudos-session-failed.service").read_text()
+
+        self.assertIn("Restart=no", session)
+        self.assertIn("StartLimitIntervalSec=0", session)
+        self.assertIn("OnFailure=mudos-recovery.service", session)
+        self.assertNotIn("StartLimitBurst=", session)
+
+        self.assertIn("StartLimitIntervalSec=0", recovery)
+        self.assertIn("ExecStart=/usr/lib/mudos/mudos-recovery-session", recovery)
+        self.assertIn("OnFailure=mudos-session-failed.service", recovery)
+
+        self.assertIn("ExecStart=/usr/lib/mudos/mudos-recovery-fallback", failed)
+        self.assertIn("! systemctl is-active --quiet mudos-recovery.service", failed)
+        for text in (session, recovery, failed):
+            self.assertNotIn("getty@tty2", text)
+            self.assertNotIn("chvt 2", text)
+
+
 if __name__ == "__main__":
     unittest.main()

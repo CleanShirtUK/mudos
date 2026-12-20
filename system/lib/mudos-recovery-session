@@ -1,0 +1,23 @@
+#!/bin/sh
+# Run the Mudos recovery menu directly on the screen.
+# Try GPU-accelerated eglfs first; if that fails (e.g. a broken Vulkan/Mesa
+# driver update), fall back to the CPU software framebuffer (linuxfb).
+set -u
+
+rc=0
+QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_ALWAYS_SET_MODE=1 MUDOS_RECOVERY=crashed \
+    /usr/bin/mudos-shell --recovery || rc=$?
+if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+    exit 0
+fi
+
+echo "mudos-recovery-session: eglfs recovery exited ${rc}; retrying with software linuxfb" >&2
+rc=0
+QT_QPA_PLATFORM=linuxfb QT_QUICK_BACKEND=software MUDOS_RECOVERY=crashed \
+    /usr/bin/mudos-shell --recovery || rc=$?
+if [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; then
+    exit 0
+fi
+
+echo "mudos-recovery-session: software recovery exited ${rc}" >&2
+exit "$rc"

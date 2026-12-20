@@ -1,12 +1,12 @@
 [Unit]
-Description=Mudos console failed to start: enable the recovery console
+Description=Mudos console and recovery menu failed to start: fallback recovery
 DefaultDependencies=no
 
 [Service]
 Type=oneshot
 # OnFailure also fires when a stop merely ends uncleanly during a restart.
-# Only fall back if the console is still not running a few seconds later.
-ExecCondition=/bin/sh -c 'sleep 5; ! systemctl is-active --quiet mudos-session.service'
-# Give whoever is in front of the box a login prompt.
-ExecStart=/usr/bin/systemctl start getty@tty2.service
-ExecStart=/usr/bin/chvt 2
+# Only fall back if neither the console nor the recovery menu is active.
+ExecCondition=/bin/sh -c 'sleep 3; ! systemctl is-active --quiet mudos-session.service && ! systemctl is-active --quiet mudos-recovery.service'
+# Boot the on-disk recovery installer when available, or display snapshot
+# rollback guidance on tty1 (never drop to a login prompt).
+ExecStart=/usr/lib/mudos/mudos-recovery-fallback

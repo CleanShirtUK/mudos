@@ -7,10 +7,9 @@ Documentation=file:///usr/share/doc/mudos/architecture.md
 # blank the screen first, does not run; nor does the recovery menu.
 Conflicts=getty@tty1.service plymouth-quit.service mudos-recovery.service
 After=systemd-user-sessions.service plymouth-start.service getty@tty1.service systemd-logind.service
-# A crash brings the console straight back; repeated crashes open the recovery
-# menu on its own (mudos-recovery) instead of a black screen.
-StartLimitIntervalSec=60
-StartLimitBurst=5
+# mudos-session retries quick crashes internally (up to 3 times) and exits
+# non-zero to hand straight over to mudos-recovery without fighting it.
+StartLimitIntervalSec=0
 OnFailure=mudos-recovery.service
 
 [Service]
@@ -29,8 +28,7 @@ UtmpMode=user
 # (which is what grants it the GPU and the controllers).
 ExecStartPre=+/usr/bin/chvt 1
 ExecStart=/usr/lib/mudos/mudos-session
-Restart=always
-RestartSec=1
+Restart=no
 # The stop signal goes to mudos-session alone, which stops gamescope itself
 # and exits cleanly however gamescope dies on its way out (see the script);
 # whatever is left after it exits is killed as usual.

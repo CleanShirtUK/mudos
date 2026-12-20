@@ -1,0 +1,37 @@
+#!/bin/sh
+# Last-resort fallback when both the console session and the on-screen recovery
+# menu fail to start. Never drops the player to a login prompt (getty).
+set -u
+
+if [ -e /usr/lib/mudos/recovery-installed ] && [ -d /sys/firmware/efi/efivars ]; then
+    echo "mudos-recovery-fallback: booting on-disk recovery installer" >&2
+    if /usr/lib/mudos/mudos-recovery boot; then
+        exit 0
+    fi
+    echo "mudos-recovery-fallback: on-disk recovery boot failed; showing guidance" >&2
+fi
+
+chvt 1 2>/dev/null || true
+print_banner() {
+    printf '\033[2J\033[H'
+    cat <<'EOF'
+
+  Mudos could not start the console or the recovery menu.
+
+  To roll back to a working state:
+    1. Restart this console (hold the power button if needed).
+    2. When the Limine boot menu appears, open "Snapshots".
+    3. Select a snapshot from before the last update and press Enter.
+
+  After booting into a working snapshot, check System > Updates or run
+  journalctl -u mudos-session -u mudos-recovery for details.
+
+EOF
+}
+
+if [ -w /dev/tty1 ]; then
+    print_banner > /dev/tty1
+else
+    print_banner >&2
+fi
+exit 0

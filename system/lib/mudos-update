@@ -223,6 +223,104 @@ def installed_versions() -> dict[str, str]:
     return dict(line.split(" ", 1) for line in out.splitlines() if " " in line)
 
 
+def graphics_binaries(icd_dir: Path = Path("/usr/share/vulkan/icd.d"),
+                      bins: tuple[Path, ...] = (Path("/usr/bin/gamescope"), Path("/usr/bin/mudos-shell"))) -> list[Path]:
+    """Return Vulkan ICD libraries and core compositor/shell binaries that exist."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def add(path: Path) -> None:
+        if path.is_file() and path not in seen:
+            seen.add(path)
+            found.append(path)
+
+    if icd_dir.is_dir():
+        for manifest in sorted(icd_dir.glob("*.json")):
+            try:
+                data = json.loads(manifest.read_text())
+                lib = str(data.get("ICD", {}).get("library_path") or "").strip()
+            except (OSError, ValueError, AttributeError):
+                continue
+            if not lib:
+                continue
+            raw = Path(lib)
+            if raw.is_absolute():
+                add(raw)
+            elif "/" in lib:
+                add((icd_dir / raw).resolve())
+            else:
+                for base in (Path("/usr/lib"), Path("/usr/lib32")):
+                    add(base / lib)
+    for binary in bins:
+        add(binary)
+    return found
+
+
+def find_missing_shared_libs(targets: list[Path]) -> dict[str, list[str]]:
+    """Run ldd on targets and return {path: [missing_soname, ...]}."""
+    missing: dict[str, list[str]] = {}
+    for target in targets:
+        try:
+            proc = subprocess.run(["ldd", str(target)], check=False, capture_output=True, text=True, timeout=30)
+        except OSError:
+            continue
+        libs: list[str] = []
+        for line in proc.stdout.splitlines():
+            match = re.match(r"^\s*(\S+)\s*=>\s*not found\b", line)
+            if match:
+                soname = match.group(1)
+                if soname not in libs:
+                    libs.append(soname)
+        if libs:
+            missing[str(target)] = libs
+    return missing
+
+
+def cached_packages_for(versions: dict[str, str],
+                        cache_dir: Path = Path("/var/cache/pacman/pkg")) -> tuple[list[Path], list[str]]:
+    """Match {pkg: old_version} against cached pacman archives (excluding .sig)."""
+    if not cache_dir.is_dir():
+        return [], sorted(versions)
+    entries = sorted(p for p in cache_dir.iterdir() if p.is_file() and not p.name.endswith(".sig"))
+    found: list[Path] = []
+    missing: list[str] = []
+    for name, version in sorted(versions.items()):
+        pat = re.compile(rf"^{re.escape(name)}-{re.escape(version)}-[^-]+\.pkg\.tar\.[^.]+$")
+        match = next((p for p in entries if pat.match(p.name)), None)
+        if match:
+            found.append(match)
+        else:
+            missing.append(f"{name}-{version}")
+    return found, missing
+
+
+def verify_graphics_runtime(status: Status, before: dict[str, str], after: dict[str, str],
+                            icd_dir: Path = Path("/usr/share/vulkan/icd.d"),
+                            cache_dir: Path = Path("/var/cache/pacman/pkg")) -> None:
+    """Abort (and revert upgraded packages if cached) if Vulkan/compositor libs broke."""
+    targets = graphics_binaries(icd_dir=icd_dir)
+    missing = find_missing_shared_libs(targets)
+    if not missing:
+        return
+    summary = "; ".join(f"{path}: {', '.join(libs)}" for path, libs in missing.items())
+    status.line(f"Graphics library check failed: {summary}")
+    upgraded = {n: before[n] for n, v in after.items() if n in before and before[n] != v}
+    old_pkgs, uncached = cached_packages_for(upgraded, cache_dir=cache_dir)
+    if upgraded and old_pkgs and not uncached:
+        status.set(stage="Reverting broken package update")
+        run(status, ["pacman", "-U", "--noconfirm", *(str(p) for p in old_pkgs)])
+        raise RuntimeError(
+            f"System update broke graphics libraries ({summary}); reverted "
+            f"{len(old_pkgs)} package(s) to their previous versions. Try updating "
+            "again once your package mirror finishes syncing."
+        )
+    raise RuntimeError(
+        f"System update broke graphics libraries ({summary}); automatic revert "
+        f"was unavailable ({len(uncached)} package(s) missing from cache). "
+        "Roll back to the pre-update snapshot from Recovery."
+    )
+
+
 def update_mudos(status: Status, rel: dict) -> None:
     status.set(stage=f"Downloading Mudos {rel['tag']}", progress=-1)
     cache = Path("/var/cache/mudos")
@@ -300,6 +398,8 @@ def apply() -> int:
         snapshot(status)
         status.set(stage="Updating system packages", progress=0.15)
         run(status, ["pacman", "-Syu", "--noconfirm"])
+        status.set(stage="Checking graphics libraries", progress=0.55)
+        verify_graphics_runtime(status, before, installed_versions())
         if rel:
             status.set(progress=0.6)
             update_mudos(status, rel)

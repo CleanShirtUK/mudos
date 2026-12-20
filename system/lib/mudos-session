@@ -78,33 +78,65 @@ fi
 
 # QEMU/KVM virtio-gpu KMS cannot scan out Venus DRM modifiers directly under
 # gamescope --backend drm; fall back cleanly to Cage Wayland on VirtIO GPUs.
+use_cage=0
 if grep -qs 'DRIVER=virtio-pci' /sys/class/drm/card*/device/uevent 2>/dev/null \
    && command -v cage >/dev/null 2>&1; then
-    export QT_QPA_PLATFORM=wayland
-    exec cage -s -- /usr/bin/mudos-shell
+    use_cage=1
 fi
 
-# gamescope runs as a child, not exec'd: it can abort while exiting (heap
-# corruption in its libseat/logind teardown, on most deliberate stops on the
-# Steam Deck), and as the unit's main process that dump made every stop a
-# failure, which opened the recovery menu instead of restarting the console.
-# A stop (SIGTERM from systemd) ends here cleanly whatever gamescope does on
-# its way out; gamescope ending by itself (a crash while playing) still
-# passes its status on, so the unit restarts it and a crash loop still
-# reaches recovery.
-# shellcheck disable=SC2086
-gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell &
-gamescope_pid=$!
-# The unit's KillMode=mixed sends systemd's SIGTERM to this script only, so
-# the trap always runs before gamescope is told to go. Every command in it
-# must not fail: under set -e a failing `wait` (gamescope's 134/139) or
-# `kill` (gamescope already gone) would exit with that status, not 0.
+# Run the compositor inside a bounded retry loop instead of relying on systemd
+# Restart=always. Rapid restarts used to race OnFailure=mudos-recovery.service
+# (which Conflicts= with this unit) until both hit start-limit-hit and fell
+# through to a login prompt.
+#
+# The compositor also runs as a child, not exec'd: gamescope can abort while
+# exiting (heap corruption in its libseat/logind teardown), and as the unit's
+# main process that dump made every deliberate stop look like a failure.
+# The unit's KillMode=mixed sends systemd's SIGTERM to this script only, so the
+# trap sets stopping=1 before forwarding SIGTERM and always exits 0.
+child_pid=""
+stopping=0
 stop() {
-    kill -TERM "$gamescope_pid" 2>/dev/null || true
-    ( sleep 5; kill -KILL "$gamescope_pid" 2>/dev/null || true ) &
-    wait "$gamescope_pid" 2>/dev/null || true
+    stopping=1
+    if [ -n "$child_pid" ]; then
+        kill -TERM "$child_pid" 2>/dev/null || true
+        ( sleep 5; kill -KILL "$child_pid" 2>/dev/null || true ) &
+        wait "$child_pid" 2>/dev/null || true
+    fi
     exit 0
 }
 trap stop TERM INT HUP
-wait "$gamescope_pid"
-exit $?
+
+quick_failures=0
+while :; do
+    started=$(date +%s)
+    if [ "$use_cage" -eq 1 ]; then
+        QT_QPA_PLATFORM=wayland cage -s -- /usr/bin/mudos-shell &
+    else
+        # shellcheck disable=SC2086
+        gamescope -e --backend drm --xwayland-count 1 $prefer $MUDOS_GAMESCOPE_EXTRA_ARGS -- /usr/bin/mudos-shell &
+    fi
+    child_pid=$!
+    rc=0
+    wait "$child_pid" || rc=$?
+    child_pid=""
+    if [ "$stopping" -eq 1 ]; then
+        exit 0
+    fi
+    elapsed=$(( $(date +%s) - started ))
+    if [ "$elapsed" -ge 30 ]; then
+        quick_failures=0
+        sleep 1 || true
+        [ "$stopping" -eq 1 ] && exit 0
+        continue
+    fi
+    quick_failures=$((quick_failures + 1))
+    echo "mudos-session: compositor exited after ${elapsed}s (status ${rc}, quick failure ${quick_failures}/3)" >&2
+    if [ "$quick_failures" -ge 3 ]; then
+        echo "mudos-session: compositor failed 3 times rapidly; handing over to recovery" >&2
+        [ "$rc" -ne 0 ] || rc=1
+        exit "$rc"
+    fi
+    sleep 1 || true
+    [ "$stopping" -eq 1 ] && exit 0
+done
