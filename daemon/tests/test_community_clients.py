@@ -151,7 +151,7 @@ class Releases(unittest.TestCase):
 
 
 class CommandRewrite(unittest.TestCase):
-    REWRITES = [
+    REWRITES = (
         ({"replace": {"EAAntiCheat.GameServiceLauncher.exe": "/c/ReSkateLauncher.exe"}},
          ["proton", "waitforexitandrun", "/games/skate/EAAntiCheat.GameServiceLauncher.exe", "-x"],
          ["proton", "waitforexitandrun", "/c/ReSkateLauncher.exe", "-x"]),
@@ -161,7 +161,7 @@ class CommandRewrite(unittest.TestCase):
         ({"append": {"Titanfall2.exe": ["-northstar"]}},
          ["Titanfall2.exe", "-northstar"], ["Titanfall2.exe", "-northstar"]),     # not twice
         ({}, ["aurelia", "play", "1"], ["aurelia", "play", "1"]),
-    ]
+    )
 
     def test_daemon_and_wrapper_agree(self) -> None:
         wrapper = runpy.run_path(str(WRAPPER), run_name="wrapper")

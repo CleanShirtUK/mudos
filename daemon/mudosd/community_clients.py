@@ -386,9 +386,8 @@ class CommunityClients:
     def rpc_install(self, game_id: str, client: str) -> dict:
         game = self._game(game_id)
         recipe = self._recipe(game, client)
-        if recipe.layout == "overlay":
-            if not game["installed"] or not self._game_dir(game):
-                raise RpcError(f"Install {game['title']} first: {recipe.name} goes into its folder.", code=412)
+        if recipe.layout == "overlay" and (not game["installed"] or not self._game_dir(game)):
+            raise RpcError(f"Install {game['title']} first: {recipe.name} goes into its folder.", code=412)
 
         async def work(job: Job) -> None:
             await asyncio.to_thread(self._install, game, recipe, job)
