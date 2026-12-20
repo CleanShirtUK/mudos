@@ -94,8 +94,18 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
     compat_badge = compat.cached_for(game) if compat is not None else {}
     partner = PARTNER_STATES.get(game["id"], {})
     linked = partner.get("partnerGameId", "")
+    # A Game Pass title that Battle.net, Ubisoft Connect or the EA app installs
+    # and launches is that publisher's game, included with Game Pass: it is
+    # listed under the publisher (its id stays xodus:<key>, so installing and
+    # playing go the Game Pass way), and when the publisher already lists the
+    # same game it is that entry, marked Game Pass, never a second card.
+    publisher = game["extra"].get("partnerLauncher", "") if game["provider"] == "xodus" else ""
+    publisher = publisher if publisher in CLIENTS else ""
+    entitled = bool(publisher or partner.get("gamePass"))
     return {
-        "id": game["id"], "provider": game["provider"], "title": game["title"],
+        "id": game["id"], "provider": publisher or game["provider"], "title": game["title"],
+        # Where the entry comes from, when it is shown under another provider.
+        "catalogProvider": game["provider"],
         "sortTitle": game.get("sort_title") or game["title"].casefold(),
         "platform": game["platform"], "installed": game["installed"] or bool(VIA.get(game["id"])) or bool(linked),
         # Installed ports that play it, and which way Play goes ("game" or a
@@ -103,7 +113,7 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "ports": VIA.get(game["id"], []), "playWith": PLAY_WITH.get(game["id"], ""),
         "playVia": play_via(game), "installedOwn": game["installed"],
         # An alternate entry for a game in the library: shown as that game.
-        "playsFor": linked or PLAYS.get(game["id"], ""),
+        "playsFor": linked or partner.get("publisherGameId", "") or PLAYS.get(game["id"], ""),
         "installSize": game["install_size"], "downloadSize": game["download_size"],
         "installPath": game.get("install_path") or "",
         "storageId": storage_id,
@@ -143,7 +153,9 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "partnerNeedsSetup": partner.get("partnerNeedsSetup", False),
         "partnerLinkUrl": partner.get("partnerLinkUrl", ""),
         "partnerGameId": linked,
-        "gamePass": partner.get("gamePass", False),
+        "gamePass": entitled,
+        # How the player has it: "gamepass" (included with Game Pass), else "".
+        "entitlement": "gamepass" if entitled else "",
         "supportsMods": mods_supported(game),
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
@@ -448,6 +460,9 @@ class Library:
         xbox_linked = {}
         setup_seen = set(self.ctx.db.setting("partner_setup_seen", []) or [])
         installed: dict[tuple[str, str], list[dict]] = {}
+        # Every game the publisher lists (installed or not), for one card per
+        # game: a Game Pass entry the publisher also lists is that entry.
+        listed: dict[tuple[str, str], list[dict]] = {}
         for client_id in CLIENTS:
             client = self.providers.get(client_id)
             is_native = bool(client and client.supports_native_install)
@@ -473,6 +488,11 @@ class Library:
                 xbox_linked[client_id] = bool(auth_data.get("xboxLinked"))
             else:
                 xbox_linked[client_id] = False
+            for game in self.ctx.db.games(client_id):
+                titles = {partner_title(title) for title in
+                          [game["title"], *game["extra"].get("partnerTitles", [])]}
+                for title in titles - {""}:
+                    listed.setdefault((client_id, title), []).append(game)
             if is_installed or is_native:
                 for game in self.ctx.db.games(client_id):
                     if game["installed"]:
@@ -511,6 +531,18 @@ class Library:
                 state["partnerGameId"] = target["id"]
                 state["unsupported"] = game["extra"].get("unsupported") or target["extra"].get("unsupported", "")
                 PARTNER_STATES[target["id"]] = {"gamePass": True}
+                continue
+            # Not installed, but the publisher lists it (signed in, Xbox
+            # linked: its catalogue has the Game Pass titles): the publisher's
+            # entry is the card, marked Game Pass; this one stays out of lists.
+            same = {g["id"]: g for g in listed.get((client_id, partner_title(game["title"])), [])}
+            if len(same) == 1:
+                target = next(iter(same.values()))
+                state["publisherGameId"] = target["id"]
+                PARTNER_STATES[target["id"]] = {"gamePass": True}
+                # The card shown says why it cannot run, whichever entry knew.
+                if game["extra"].get("unsupported") and not target["extra"].get("unsupported"):
+                    PARTNER_STATES[target["id"]]["unsupported"] = game["extra"]["unsupported"]
         return {gid for gid in before.keys() | PARTNER_STATES.keys()
                 if before.get(gid) != PARTNER_STATES.get(gid) and self.ctx.db.game(gid)}
 
