@@ -25,11 +25,15 @@ from mudosd.providers.base import ProviderError
 from mudosd.providers.ea import (
     EaProvider,
     _exchange_ea_cookies_for_redirect,
+    parse_drop_game_offers,
+    parse_ea_active_pc_subscription,
     parse_ea_auth_toml,
     parse_ea_link_capture,
     parse_ea_personas_xbox,
+    parse_grant_entitlement_result,
     parse_maxima_games_json,
     parse_maxima_install_line,
+    parse_sal_game_offers,
 )
 from mudosd.rpc import RpcServer
 from mudosd.runners import RunnerManager
@@ -593,6 +597,178 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(captured["LD_PRELOAD"], "")
             self.assertEqual(captured["STORE"], "ea")
             self.assertEqual(captured["WINEPREFIX"], str(root / "home/.local/share/maxima/wine/prefix"))
+
+    def test_ea_play_vault_parsers(self) -> None:
+        sub_xgp = parse_ea_active_pc_subscription({
+            "data": {"me": {"subscriptions": [
+                {"status": "EXPIRED", "platform": "PC", "acquisitionMethod": "EA"},
+                {"status": "ACTIVE", "platform": "CONSOLE", "acquisitionMethod": "XGP_LINKING"},
+                {"status": "ACTIVE", "platform": "PC", "acquisitionMethod": "EA"},
+                {"status": "ACTIVE", "platform": "PC", "acquisitionMethod": "XGP_LINKING", "level": "STANDARD"},
+            ]}}
+        })
+        self.assertIsNotNone(sub_xgp)
+        self.assertEqual(sub_xgp["acquisitionMethod"], "XGP_LINKING")
+        self.assertIsNone(parse_ea_active_pc_subscription({"data": {"me": {"subscriptions": [
+            {"status": "ACTIVE", "platform": "CONSOLE"},
+        ]}}}))
+
+        drop_offers = parse_drop_game_offers({
+            "subscriptionInfo": {"play": {"ANNUAL": {"offerId": "Origin.OFR.50.0000751"}}},
+            "lowestPriceGameEdition": {"checkoutId": "Origin.OFR.50.0005669", "title": "EA SPORTS WRC"},
+            "editions": [
+                {"checkoutId": "Origin.OFR.50.0005270", "edition": "EA Play Pro Edition"},
+                {"checkoutId": "Origin.OFR.50.0004928", "edition": "Standard Edition"},
+            ],
+            "platformDetails": [{"editions": [{"checkoutId": "Origin.OFR.50.0004322", "edition": "Trial"}]}],
+        })
+        self.assertEqual(drop_offers, ["Origin.OFR.50.0005669", "Origin.OFR.50.0004928"])
+        self.assertNotIn("Origin.OFR.50.0000751", drop_offers)
+
+        slug, sal_offers = parse_sal_game_offers({
+            "data": {"game": {"slug": "wrc", "products": {"items": [
+                {"originOfferId": "Origin.OFR.50.0004322", "edition": "Trial", "trialDetails": {"trialType": "OPEN_TRIAL"}, "purchaseStatus": {"purchasable": True}},
+                {"originOfferId": "Origin.OFR.50.0005270", "edition": "EA Play Pro Edition", "name": "WRC Pro", "purchaseStatus": {"purchasable": False}},
+                {"originOfferId": "Origin.OFR.50.0004928", "edition": "Standard Edition", "name": "WRC", "purchaseStatus": {"purchasable": True}},
+                {"originOfferId": "Origin.OFR.50.0005669", "edition": "EA SPORTS WRC", "name": "EA SPORTS WRC", "purchaseStatus": {"purchasable": True}},
+            ]}}}
+        })
+        self.assertEqual(slug, "wrc")
+        self.assertEqual(sal_offers, ["Origin.OFR.50.0004928", "Origin.OFR.50.0005669"])
+
+        self.assertEqual(
+            parse_grant_entitlement_result({"data": {"grantEntitlement": {
+                "success": True, "entitledOfferIds": ["Origin.OFR.50.0005669"], "errors": [],
+            }}}),
+            (True, ["Origin.OFR.50.0005669"], []),
+        )
+        self.assertEqual(
+            parse_grant_entitlement_result({"data": {"grantEntitlement": {
+                "success": False, "entitledOfferIds": [],
+                "errors": [{"__typename": "GrantEntitlementUpstreamConflictError"}],
+            }}}),
+            (True, [], ["GrantEntitlementUpstreamConflictError"]),
+        )
+        self.assertEqual(
+            parse_grant_entitlement_result({"data": {"grantEntitlement": {
+                "success": False, "entitledOfferIds": [],
+                "errors": [{"__typename": "GrantEntitlementNotFreeOrNoAppropriateSubscriptionError"}],
+            }}}),
+            (False, [], ["GrantEntitlementNotFreeOrNoAppropriateSubscriptionError"]),
+        )
+
+    async def test_install_auto_claims_ea_play_vault_game_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            provider._save_auth({
+                "signedIn": True,
+                "username": "LostBass3165",
+                "userId": "1026457861634",
+                "xboxLinked": True,
+                "xboxGamertag": "LostBass3165",
+                "xboxCheckedAt": time.time(),
+            })
+
+            claimed = False
+            gql_ops: list[str] = []
+            install_cmds: list[tuple[str, ...]] = []
+
+            def fake_gql(token, op, query, variables=None):
+                nonlocal claimed
+                gql_ops.append(op)
+                if op == "GetSubscriptionStatus":
+                    return 200, {"data": {"me": {"subscriptions": [
+                        {"status": "ACTIVE", "platform": "PC", "acquisitionMethod": "XGP_LINKING", "level": "STANDARD"},
+                    ]}}}
+                if op == "getGameProducts":
+                    return 200, {"data": {"gameProducts": {"items": [
+                        {"originOfferId": "Origin.OFR.50.0005669", "gameSlug": "wrc", "name": "EA SPORTS WRC"},
+                    ]}}}
+                if op == "GetGameProductOfferIds":
+                    return 200, {"data": {"game": {"slug": "wrc", "products": {"items": [
+                        {"originOfferId": "Origin.OFR.50.0004928", "edition": "Standard Edition", "name": "WRC", "purchaseStatus": {"purchasable": True}},
+                    ]}}}}
+                if op == "grantEntitlement":
+                    self.assertEqual(variables["input"]["offerId"], "Origin.OFR.50.0005669")
+                    claimed = True
+                    return 200, {"data": {"grantEntitlement": {
+                        "success": True, "entitledOfferIds": ["Origin.OFR.50.0005669"], "errors": [],
+                    }}}
+                return 404, None
+
+            async def fake_exec(*args, **kwargs):
+                install_cmds.append(tuple(str(a) for a in args))
+                if "list-games" in args:
+                    body = (
+                        json.dumps([{"slug": "wrc", "name": "EA SPORTS™ WRC", "offer_id": "Origin.OFR.50.0005669", "content_id": "C.WRC"}])
+                        if claimed else "[]"
+                    ).encode("utf-8")
+                    return _FakeProc(stdout_lines=[body], returncode=0)
+                if "install" in args:
+                    dest = Path(args[args.index("--path") + 1])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    return _FakeProc(stdout_lines=[b'{"event":"done","elapsed_secs":1.0}\n'], returncode=0)
+                return _FakeProc(returncode=0)
+
+            ctx.db.sync_provider("xodus", [{
+                "key": "9NRDH9Z85Q9B",
+                "title": "EA SPORTS™ WRC",
+                "platform": "windows",
+                "installed": False,
+                "extra": {"partnerLauncher": "ea"},
+            }])
+            ctx.jobs.start()
+            self.addCleanup(lambda: ctx.jobs._runner and ctx.jobs._runner.cancel())
+            with (
+                patch("mudosd.providers.ea._http_fetch_ea_play_vault", return_value=[{"slug": "wrc-24", "title": "EA SPORTS™ WRC"}]),
+                patch("mudosd.providers.ea._http_fetch_drop_game", return_value={"lowestPriceGameEdition": {"checkoutId": "Origin.OFR.50.0005669", "title": "EA SPORTS WRC"}}),
+                patch("mudosd.providers.ea._http_ea_graphql", side_effect=fake_gql),
+                patch("mudosd.providers.ea.asyncio.create_subprocess_exec", side_effect=fake_exec),
+            ):
+                queued = ctx.library.rpc_install("xodus:9NRDH9Z85Q9B")
+                job = None
+                for _ in range(100):
+                    job = next((j for j in ctx.jobs.jobs if j.id == queued["id"]), None)
+                    if job and job.state in ("done", "failed"):
+                        break
+                    await asyncio.sleep(0.05)
+
+            self.assertIsNotNone(job)
+            self.assertEqual(job.state, "done", f"job failed: {job.error}")
+            self.assertEqual(gql_ops, ["GetSubscriptionStatus", "getGameProducts", "GetGameProductOfferIds", "grantEntitlement"])
+            self.assertTrue(any("install" in cmd and "wrc" in cmd for cmd in install_cmds))
+
+            # Inactive subscription surfaces a clear subscription error
+            provider._invalidate_catalogue()
+            with (
+                patch("mudosd.providers.ea._http_ea_graphql", return_value=(200, {"data": {"me": {"subscriptions": []}}})),
+                patch("mudosd.providers.ea.asyncio.create_subprocess_exec", return_value=_FakeProc(stdout_lines=[b"[]"], returncode=0)),
+            ):
+                with self.assertRaises(ProviderError) as sub_err:
+                    await provider._claim_ea_play_game("EA SPORTS™ WRC")
+                self.assertIn("active EA Play", str(sub_err.exception))
+
+            # Not-in-tier error surfaces a clear tier error
+            def tier_gql(token, op, query, variables=None):
+                if op == "GetSubscriptionStatus":
+                    return 200, {"data": {"me": {"subscriptions": [{"status": "ACTIVE", "platform": "PC"}]}}}
+                if op == "grantEntitlement":
+                    return 200, {"data": {"grantEntitlement": {
+                        "success": False, "entitledOfferIds": [],
+                        "errors": [{"__typename": "GrantEntitlementNotFreeOrNoAppropriateSubscriptionError"}],
+                    }}}
+                return 200, {"data": {}}
+
+            with (
+                patch("mudosd.providers.ea._http_fetch_ea_play_vault", return_value=[{"slug": "wrc-24", "title": "EA SPORTS™ WRC"}]),
+                patch("mudosd.providers.ea._http_fetch_drop_game", return_value={"lowestPriceGameEdition": {"checkoutId": "Origin.OFR.50.0005669"}}),
+                patch("mudosd.providers.ea._http_ea_graphql", side_effect=tier_gql),
+            ):
+                with self.assertRaises(ProviderError) as tier_err:
+                    await provider._claim_ea_play_game("EA SPORTS™ WRC")
+                self.assertIn("not included in your current EA Play", str(tier_err.exception))
 
 
 if __name__ == "__main__":

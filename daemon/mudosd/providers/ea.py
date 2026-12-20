@@ -68,6 +68,7 @@ _USER_ID_RE = re.compile(r"User ID:\s*(\S+)", re.IGNORECASE)
 
 _CATALOGUE_TTL = 300.0
 _DISK_CATALOGUE_TTL = 1800.0
+_VAULT_CACHE_TTL = 86400.0
 _XBOX_RECHECK_TTL = 900.0
 _XBOX_UNLINKED_RECHECK_TTL = 60.0
 _LINK_PROBE_MIN_INTERVAL = 15.0
@@ -75,6 +76,46 @@ _RATE_LIMIT_COOLDOWN = 180.0
 _OAUTH_URL_TIMEOUT = 15.0
 _TOKEN_REFRESH_MIN_INTERVAL = 60.0
 _JAVELIN_MESSAGE = "This game uses EA Javelin Anticheat, which prevents play on Linux."
+
+EA_SAL_GRAPHQL_URL = "https://service-aggregation-layer.juno.ea.com/graphql"
+EA_DROP_API_BASE = "https://drop-api.ea.com"
+_GQL_SUBSCRIPTION_STATUS = (
+    "query GetSubscriptionStatus {"
+    " me { id: pd subscriptions {"
+    " start end level status acquisitionMethod offerId platform"
+    " } } }"
+)
+_GQL_GAME_PRODUCTS = (
+    "query getGameProducts($offerIds: [String!]!, $locale: Locale) {"
+    " gameProducts(offerIds: $offerIds, locale: $locale) {"
+    " items { name originOfferId gameSlug baseItem { title baseGameSlug } }"
+    " } }"
+)
+_GQL_GAME_OFFERS = (
+    "query GetGameProductOfferIds($slug: String!, $locale: Locale!) {"
+    " game(slug: $slug, locale: $locale) {"
+    " id slug gameType"
+    " products(availabilities: [ACQUIRABLE]) {"
+    " items { id originOfferId name edition trialDetails { trialType } purchaseStatus { purchasable } }"
+    " } } }"
+)
+_GQL_GRANT_ENTITLEMENT = (
+    "mutation grantEntitlement($input: GrantEntitlementInput!) {"
+    " grantEntitlement(input: $input) {"
+    " success entitledOfferIds entitlementType"
+    " errors {"
+    " ... on GrantEntitlementOfferDoesNotExistError { __typename }"
+    " ... on GrantEntitlementNotQualifiedError { __typename }"
+    " ... on GrantEntitlementNotFreeOrNoAppropriateSubscriptionError { __typename }"
+    " ... on GrantEntitlementUpstreamConflictError { __typename }"
+    " __typename"
+    " } __typename"
+    " } }"
+)
+_TIER_ERROR_TYPES = frozenset({
+    "GrantEntitlementNotFreeOrNoAppropriateSubscriptionError",
+    "GrantEntitlementNotQualifiedError",
+})
 
 
 def _is_rate_limit_error(text: str) -> bool:
@@ -295,6 +336,204 @@ def parse_maxima_games_json(stdout: str) -> list[dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict) and item.get("slug")]
 
 
+def parse_ea_active_pc_subscription(payload: Any) -> dict[str, Any] | None:
+    """Return an active PC EA Play subscription from ``GetSubscriptionStatus`` JSON."""
+    if not isinstance(payload, dict):
+        return None
+    me = (payload.get("data") or {}).get("me") if isinstance(payload.get("data"), dict) else None
+    subs = me.get("subscriptions") if isinstance(me, dict) else None
+    if not isinstance(subs, list):
+        return None
+    active_pc = [
+        s for s in subs
+        if isinstance(s, dict)
+        and str(s.get("status") or "").strip().upper() == "ACTIVE"
+        and str(s.get("platform") or "").strip().upper() == "PC"
+    ]
+    if not active_pc:
+        return None
+    for sub in active_pc:
+        if str(sub.get("acquisitionMethod") or "").strip().upper() == "XGP_LINKING":
+            return sub
+    return active_pc[0]
+
+
+def _is_pro_or_trial_edition(*labels: Any) -> bool:
+    combined = " ".join(str(x or "") for x in labels).casefold()
+    return "ea play pro" in combined or "trial" in combined
+
+
+def parse_drop_game_offers(detail: Any) -> list[str]:
+    """Extract candidate standard ``Origin.OFR.*`` IDs from ``drop-api.ea.com/game/<slug>``."""
+    if not isinstance(detail, dict):
+        return []
+    preferred: list[str] = []
+    fallback: list[str] = []
+
+    def _record(oid: Any, *labels: Any) -> None:
+        val = str(oid or "").strip()
+        if not val.startswith("Origin.OFR."):
+            return
+        bucket = fallback if _is_pro_or_trial_edition(*labels) else preferred
+        if val not in preferred and val not in fallback:
+            bucket.append(val)
+
+    lowest = detail.get("lowestPriceGameEdition")
+    if isinstance(lowest, dict):
+        _record(lowest.get("checkoutId"), lowest.get("title"), lowest.get("edition"), lowest.get("slug"))
+
+    for ed in detail.get("editions") or []:
+        if isinstance(ed, dict):
+            _record(ed.get("checkoutId"), ed.get("title"), ed.get("edition"), ed.get("slug"))
+
+    for plat in detail.get("platformDetails") or []:
+        if not isinstance(plat, dict):
+            continue
+        for ed in plat.get("editions") or []:
+            if isinstance(ed, dict):
+                _record(ed.get("checkoutId"), ed.get("title"), ed.get("edition"), ed.get("slug"))
+
+    return preferred or fallback
+
+
+def parse_sal_game_offers(payload: Any) -> tuple[str, list[str]]:
+    """Extract ``(game_slug, offer_ids)`` from EA SAL ``GetGameProductOfferIds`` JSON."""
+    if not isinstance(payload, dict):
+        return "", []
+    game = (payload.get("data") or {}).get("game") if isinstance(payload.get("data"), dict) else None
+    if not isinstance(game, dict):
+        return "", []
+    game_slug = str(game.get("slug") or "").strip()
+    items = (game.get("products") or {}).get("items") if isinstance(game.get("products"), dict) else None
+    if not isinstance(items, list):
+        return game_slug, []
+    preferred: list[str] = []
+    secondary: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("trialDetails"):
+            continue
+        oid = str(item.get("originOfferId") or "").strip()
+        if not oid.startswith("Origin.OFR."):
+            continue
+        if _is_pro_or_trial_edition(item.get("edition"), item.get("name")):
+            continue
+        purch = item.get("purchaseStatus")
+        is_standard = "standard" in str(item.get("edition") or "").casefold()
+        if is_standard or (isinstance(purch, dict) and purch.get("purchasable")):
+            if oid not in preferred:
+                preferred.append(oid)
+        elif oid not in preferred and oid not in secondary:
+            secondary.append(oid)
+    return game_slug, preferred + [o for o in secondary if o not in preferred]
+
+
+def parse_grant_entitlement_result(payload: Any) -> tuple[bool, list[str], list[str]]:
+    """Return ``(granted_or_already_owned, entitled_offer_ids, error_typenames)``."""
+    if not isinstance(payload, dict):
+        return False, [], []
+    data = payload.get("data")
+    res = data.get("grantEntitlement") if isinstance(data, dict) else None
+    if not isinstance(res, dict):
+        return False, [], []
+    entitled = [str(x).strip() for x in (res.get("entitledOfferIds") or []) if str(x).strip()]
+    errors = [
+        str(e.get("__typename") or "").strip()
+        for e in (res.get("errors") or [])
+        if isinstance(e, dict) and e.get("__typename")
+    ]
+    granted = bool(res.get("success")) or "GrantEntitlementUpstreamConflictError" in errors
+    return granted, entitled, errors
+
+
+def _http_ea_graphql(
+    access_token: str,
+    operation: str,
+    query: str,
+    variables: dict[str, Any] | None = None,
+) -> tuple[int, Any]:
+    body = json.dumps({
+        "operationName": operation,
+        "query": query,
+        "variables": variables or {},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        EA_SAL_GRAPHQL_URL,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(text) if text else {}
+    except urllib.error.HTTPError as err:
+        return err.code, None
+    except (OSError, ValueError):
+        return 0, None
+
+
+def _http_fetch_ea_play_vault() -> list[dict[str, str]]:
+    """Fetch the public EA Play PC Vault catalog from ``drop-api.ea.com``."""
+    items: list[dict[str, str]] = []
+    seen: set[str] = set()
+    limit = 20  # EA ValidationFilter rejects limit > 20
+    for page in range(15):
+        offset = page * limit
+        url = (
+            f"{EA_DROP_API_BASE}/game/list/subscription"
+            f"?subscriptionLevel=ea-play&limit={limit}&offset={offset}&locale=en"
+        )
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except (OSError, ValueError):
+            break
+        if not isinstance(data, dict):
+            break
+        batch = data.get("items")
+        if not isinstance(batch, list) or not batch:
+            break
+        for entry in batch:
+            if not isinstance(entry, dict):
+                continue
+            slug = str(entry.get("slug") or "").strip()
+            title = str(entry.get("title") or "").strip()
+            if slug and slug not in seen:
+                seen.add(slug)
+                items.append({"slug": slug, "title": title})
+        total = int(data.get("totalItems") or 0)
+        if total and (offset + len(batch)) >= total:
+            break
+    return items
+
+
+def _http_fetch_drop_game(drop_slug: str) -> dict[str, Any]:
+    url = f"{EA_DROP_API_BASE}/game/{urllib.parse.quote(drop_slug, safe='')}?locale=en"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(text) if text else {}
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _http_get_ea_personas(user_id: str, access_token: str) -> tuple[int, Any]:
     targets = [urllib.parse.quote(user_id, safe="")] if user_id else []
     if "me" not in targets:
@@ -446,6 +685,12 @@ class EaProvider(Provider):
         d = self.ctx.paths.provider_config(self.id)
         d.mkdir(parents=True, exist_ok=True)
         return d / "catalogue.json"
+
+    @property
+    def vault_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "vault.json"
 
     def _sync_wine_links(self, proton_dir: str | Path) -> None:
         wine_dir = self._maxima_dir() / "wine"
@@ -1067,7 +1312,154 @@ class EaProvider(Provider):
             return prefix[0]
         return None
 
-    async def _resolve_game(self, game: dict[str, Any]) -> tuple[str, str, str, str]:
+    # ---- EA Play Vault auto-claim -----------------------------------------
+    async def _load_ea_play_vault(self) -> list[dict[str, str]]:
+        try:
+            raw = json.loads(self.vault_file.read_text(encoding="utf-8")) if self.vault_file.is_file() else {}
+        except (OSError, ValueError):
+            raw = {}
+        if isinstance(raw, dict):
+            fetched_at = float(raw.get("fetchedAt") or 0.0)
+            items = raw.get("items")
+            if isinstance(items, list) and items and (time.time() - fetched_at) < _VAULT_CACHE_TTL:
+                return [
+                    {"slug": str(x["slug"]), "title": str(x.get("title") or "")}
+                    for x in items
+                    if isinstance(x, dict) and x.get("slug")
+                ]
+        fetched = await asyncio.to_thread(_http_fetch_ea_play_vault)
+        if fetched:
+            self.vault_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.vault_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"fetchedAt": time.time(), "items": fetched}) + "\n", encoding="utf-8")
+            tmp.replace(self.vault_file)
+            return fetched
+        if isinstance(raw, dict) and isinstance(raw.get("items"), list):
+            return [
+                {"slug": str(x["slug"]), "title": str(x.get("title") or "")}
+                for x in raw["items"]
+                if isinstance(x, dict) and x.get("slug")
+            ]
+        return []
+
+    def _match_vault_entry(self, title: str, items: list[dict[str, str]]) -> dict[str, str] | None:
+        want = partner_title(title)
+        if not want or not items:
+            return None
+        exact = [g for g in items if partner_title(g.get("title") or "") == want]
+        if len(exact) == 1:
+            return exact[0]
+        prefix = [
+            g for g in items
+            if (cand := partner_title(g.get("title") or ""))
+            and (cand.startswith(want) or want.startswith(cand))
+        ]
+        if len(prefix) == 1:
+            return prefix[0]
+        return None
+
+    async def _claim_ea_play_game(self, title: str) -> dict[str, Any] | None:
+        now_mono = time.monotonic()
+        if now_mono < self._rate_limit_until:
+            raise ProviderError("EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again.")
+        acct = await self._maybe_refresh_token(self._read_maxima_auth())
+        token = str(acct.get("access_token") or "").strip()
+        if not token:
+            return None
+
+        sub_status, sub_payload = await asyncio.to_thread(
+            _http_ea_graphql, token, "GetSubscriptionStatus", _GQL_SUBSCRIPTION_STATUS
+        )
+        if sub_status == 429:
+            self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+            raise ProviderError("EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again.")
+        if sub_status == 200 and parse_ea_active_pc_subscription(sub_payload) is None:
+            raise ProviderError(
+                "EA does not show an active EA Play / Xbox Game Pass subscription on your account. "
+                "Confirm your Xbox link on EA's Connections page and that your Game Pass subscription is active, then try again."
+            )
+
+        vault = await self._load_ea_play_vault()
+        entry = self._match_vault_entry(title, vault)
+        drop_slug = entry["slug"] if entry else re.sub(r"[^a-z0-9]+", "-", partner_title(title)).strip("-")
+        if not drop_slug:
+            return None
+
+        detail = await asyncio.to_thread(_http_fetch_drop_game, drop_slug)
+        candidate_offers = parse_drop_game_offers(detail)
+
+        game_slug = ""
+        if candidate_offers:
+            gp_status, gp_payload = await asyncio.to_thread(
+                _http_ea_graphql,
+                token,
+                "getGameProducts",
+                _GQL_GAME_PRODUCTS,
+                {"offerIds": [candidate_offers[0]], "locale": "DEFAULT"},
+            )
+            if gp_status == 200 and isinstance(gp_payload, dict):
+                gp_items = ((gp_payload.get("data") or {}).get("gameProducts") or {}).get("items") or []
+                if gp_items and isinstance(gp_items[0], dict):
+                    game_slug = str(gp_items[0].get("gameSlug") or "").strip()
+
+        lookup_slug = game_slug or drop_slug
+        off_status, off_payload = await asyncio.to_thread(
+            _http_ea_graphql,
+            token,
+            "GetGameProductOfferIds",
+            _GQL_GAME_OFFERS,
+            {"slug": lookup_slug, "locale": "DEFAULT"},
+        )
+        if off_status == 200:
+            sal_slug, sal_offers = parse_sal_game_offers(off_payload)
+            if sal_slug and not game_slug:
+                game_slug = sal_slug
+            for oid in sal_offers:
+                if oid not in candidate_offers:
+                    candidate_offers.append(oid)
+
+        if not candidate_offers:
+            return None
+
+        all_errors: list[str] = []
+        for offer_id in candidate_offers:
+            gr_status, gr_payload = await asyncio.to_thread(
+                _http_ea_graphql,
+                token,
+                "grantEntitlement",
+                _GQL_GRANT_ENTITLEMENT,
+                {"input": {"offerId": offer_id}},
+            )
+            if gr_status == 429:
+                self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+                raise ProviderError("EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again.")
+            if gr_status != 200:
+                log.warning("EA grantEntitlement(%s) returned HTTP %s", offer_id, gr_status)
+                continue
+            granted, entitled_ids, errors = parse_grant_entitlement_result(gr_payload)
+            all_errors.extend(errors)
+            if granted:
+                log.info("Granted EA Play entitlement for %s (%s -> %s)", title, offer_id, entitled_ids)
+                self._invalidate_catalogue()
+                owned = await self._list_owned_games(force=True)
+                wanted_ids = set(entitled_ids) | {offer_id}
+                for item in owned:
+                    if str(item.get("offer_id") or "") in wanted_ids:
+                        return item
+                if game_slug:
+                    for item in owned:
+                        if str(item.get("slug") or "") == game_slug:
+                            return item
+                matched = self._match_owned_game(title, owned)
+                if matched:
+                    return matched
+                continue
+
+        if all_errors and all(err in _TIER_ERROR_TYPES for err in all_errors):
+            raise ProviderError(f"{title} is not included in your current EA Play / Xbox Game Pass tier.")
+        return None
+
+    async def _resolve_game(self, game: dict[str, Any], *, allow_claim: bool = False) -> tuple[str, str, str, str]:
         extra = game.get("extra") or {}
         if game.get("provider") == self.id:
             slug = str(extra.get("slug") or game.get("key") or "").strip()
@@ -1097,7 +1489,11 @@ class EaProvider(Provider):
         if not matched:
             owned = await self._list_owned_games(force=True)
             matched = self._match_owned_game(title, owned)
+        if not matched and allow_claim:
+            matched = await self._claim_ea_play_game(title)
         if not matched:
+            if self._auth().get("xboxLinked"):
+                raise ProviderError(f"Could not find {title or 'this game'} in your EA library or the EA Play catalog.")
             raise ProviderError(
                 "EA does not show this game on your account yet. Make sure your Xbox account "
                 "is linked on EA's Connections page and your Xbox Game Pass / EA Play "
@@ -1118,7 +1514,8 @@ class EaProvider(Provider):
         if not ok:
             raise ProviderError(reason)
 
-        slug, resolved_title, offer_id, content_id = await self._resolve_game(game)
+        job.update(stage="Preparing download…", progress=-1, force=True)
+        slug, resolved_title, offer_id, content_id = await self._resolve_game(game, allow_claim=True)
         title = str(game.get("title") or resolved_title or slug)
 
         recorded = self._load_installed()
