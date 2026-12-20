@@ -156,3 +156,87 @@ class LosslessOwnedTest(unittest.TestCase):
         calls = []
         self.assertEqual(self.run_owned(None, calls)[:2], (False, False))
         self.assertEqual(len(calls), 2)              # no answer is not kept
+
+
+class SteamBetaBranchUpdatesTest(unittest.TestCase):
+    """Aurelia cannot fetch beta-branch manifests (CDN 401): updates() skips
+    non-public branches, catalogue() preserves them, and update() delegates to
+    Valve's Steam client via fetch_branch()."""
+
+    def _make_provider(self):
+        from mudosd.providers.steam import SteamProvider
+        provider = object.__new__(SteamProvider)
+        provider.has_credentials = lambda: True
+        provider.rejected = lambda: False
+        return provider
+
+    def test_updates_skips_non_public_branches(self):
+        import asyncio
+        provider = self._make_provider()
+
+        async def fake_json(*_args, **_kwargs):
+            return {
+                "games": [
+                    {"app_id": 993090, "update_available": True, "active_branch": "lsfg-vk"},
+                    {"app_id": 100, "update_available": True, "active_branch": "beta"},
+                    {"app_id": 200, "update_available": True, "active_branch": "public"},
+                    {"app_id": 300, "update_available": True, "active_branch": ""},
+                    {"app_id": 400, "update_available": True},
+                    {"app_id": 500, "update_available": False, "active_branch": "public"},
+                ]
+            }
+
+        provider._json = fake_json
+        self.assertEqual(asyncio.run(provider.updates()), ["200", "300", "400"])
+
+    def test_catalogue_records_non_public_branch(self):
+        import asyncio
+        provider = self._make_provider()
+
+        async def fake_json(*_args, **_kwargs):
+            return [
+                {"app_id": 993090, "name": "Lossless Scaling", "is_owned": True,
+                 "is_installed": True, "install_path": "/games/Lossless Scaling lsfg-vk",
+                 "active_branch": "lsfg-vk"},
+                {"app_id": 200, "name": "Public App", "is_owned": True, "active_branch": "public"},
+                {"app_id": 300, "name": "Default App", "is_owned": True, "active_branch": ""},
+            ]
+
+        provider._json = fake_json
+        entries = {e["key"]: e for e in asyncio.run(provider.catalogue())}
+        self.assertEqual(entries["993090"]["extra"].get("branch"), "lsfg-vk")
+        self.assertNotIn("branch", entries["200"]["extra"])
+        self.assertNotIn("branch", entries["300"]["extra"])
+
+    def test_update_delegates_beta_branch_to_fetch_branch(self):
+        import asyncio
+
+        from mudosd.providers.base import ProviderError
+        provider = self._make_provider()
+        delegated = []
+        installed = []
+
+        async def fake_fetch(app, branch, folder):
+            delegated.append((app, branch, folder))
+            return Path("/games") / folder
+
+        async def fake_ensure_ready():
+            pass
+
+        async def fake_install(*args, **kwargs):
+            installed.append((args, kwargs))
+
+        provider.fetch_branch = fake_fetch
+        provider._ensure_ready = fake_ensure_ready
+        provider._install = fake_install
+
+        asyncio.run(provider.update({
+            "install_path": "/home/mudos/.local/share/Steam/steamapps/common/Lossless Scaling lsfg-vk",
+            "extra": {"appId": "993090", "branch": "lsfg-vk"},
+        }, SimpleNamespace()))
+        self.assertEqual(delegated, [("993090", "lsfg-vk", "Lossless Scaling lsfg-vk")])
+        self.assertEqual(installed, [])
+
+        with self.assertRaises(ProviderError):
+            asyncio.run(provider.update({"extra": {"appId": "993090", "branch": "lsfg-vk"}}, SimpleNamespace()))
+        self.assertEqual(installed, [])

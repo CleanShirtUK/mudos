@@ -390,6 +390,10 @@ class SteamProvider(Provider):
             if not app_id.isdecimal():
                 continue
             installed = row.get("is_installed") is True
+            branch = str(row.get("active_branch") or "").strip()
+            extra = {"appId": app_id}
+            if branch and branch.lower() != "public":
+                extra["branch"] = branch
             entries.append({
                 "key": app_id,
                 "title": str(row.get("name") or f"App {app_id}"),
@@ -404,7 +408,7 @@ class SteamProvider(Provider):
                     "logo": CDN.format(app_id, "logo.png"),
                     "landscape": CDN.format(app_id, "header.jpg"),
                 },
-                "extra": {"appId": app_id},
+                "extra": extra,
             })
         return entries
 
@@ -502,14 +506,31 @@ class SteamProvider(Provider):
         keys = []
         for item in items if isinstance(items, list) else []:
             if isinstance(item, dict) and item.get("update_available"):
+                # Steam's manifest server denies beta-branch manifest requests
+                # (AccessDenied -> CDN 401 Unauthorized) from Aurelia; Valve's
+                # Steam client updates beta-branch installs itself.
+                branch = str(item.get("active_branch") or "").strip().lower()
+                if branch and branch != "public":
+                    continue
                 app = item.get("app_id", item.get("appid", item.get("id")))
                 if app is not None:
                     keys.append(str(app))
         return keys
 
     async def update(self, game: dict, job: Job) -> None:
+        extra = game.get("extra") or {}
+        app_id = extra["appId"]
+        branch = str(extra.get("branch") or "").strip()
+        if branch and branch.lower() != "public":
+            install_path = game.get("install_path")
+            if not install_path:
+                raise ProviderError(
+                    f"This app is on the '{branch}' beta branch and updates through Valve's Steam client."
+                )
+            await self.fetch_branch(app_id, branch, Path(install_path).name)
+            return
         await self._ensure_ready()
-        await self._install(game["extra"]["appId"], job, verb="update")
+        await self._install(app_id, job, verb="update")
 
     async def _install(self, app_id: str, job: Job, *options: str, verb: str = "install") -> None:
         job.update(stage="Preparing", progress=-1, force=True)
