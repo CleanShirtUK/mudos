@@ -15,9 +15,11 @@ QtObject {
     function time(value, locale = region) {
         return value.toLocaleTimeString(locale, Locale.ShortFormat)
     }
+    // Hardware temperatures (processor, graphics, power board, fans) are
+    // always in °C, whatever the region (OBS-11): that is how every tool,
+    // datasheet and throttle limit states them. Only the digits follow the
+    // locale.
     function temperature(celsius, locale = region) {
-        if (locale.measurementSystem === Locale.ImperialUSSystem)
-            return qsTr("%1 °F").arg(number(celsius * 9 / 5 + 32, 0, locale))
         return qsTr("%1 °C").arg(number(celsius, 0, locale))
     }
     function providerName(id) {

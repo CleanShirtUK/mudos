@@ -104,7 +104,8 @@ ready": wait ~15 s.
 
 The console shell stores regional formats separately from the interface
 language. `Format.qml` applies the selected locale to displayed dates,
-times, numbers and temperatures. Use the existing formatters when adding
+times and numbers. Hardware temperatures are always shown in °C
+(`Format.temperature`), whatever the region. Use the existing formatters when adding
 those values to a screen. The operating system time zone follows the
 separate Time zone preference.
 

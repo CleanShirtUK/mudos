@@ -52,12 +52,11 @@ SubPage {
 
     aside: ({
         title: qsTr("Format preview"),
-        about: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
+        about: qsTr("Choose how the console shows dates, times and numbers. Hardware temperatures are always shown in °C."),
         facts: [
             { label: qsTr("Date"), value: Format.date(page.example, Locale.ShortFormat, page.preview) },
             { label: qsTr("Time"), value: Format.time(page.example, page.preview) },
             { label: qsTr("Number"), value: Format.number(1234.5, 2, page.preview) },
-            { label: qsTr("Temperature"), value: Format.temperature(22, page.preview) },
         ]
     })
 
