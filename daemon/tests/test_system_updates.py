@@ -297,6 +297,110 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RpcError):
             await self.u.rpc_set_channel("nightly")
 
+    async def test_install_mudos_and_system_use_separate_units(self):
+        self.ctx.launcher.current = {"gameId": "steam:9"}
+        with self.assertRaises(RpcError) as cm:
+            await self.u.rpc_install_mudos()
+        self.assertEqual(cm.exception.code, 409)
+
+        self.ctx.launcher.current = None
+        run_mock = mock.AsyncMock(return_value="")
+        with mock.patch.object(updates.procutil, "run", run_mock):
+            await self.u.rpc_install_mudos()
+            await self.u.rpc_install_system()
+        self.assertEqual(
+            run_mock.await_args_list,
+            [
+                mock.call(["systemctl", "start", "--no-block", "mudos-update@mudos.service"], timeout=30),
+                mock.call(["systemctl", "start", "--no-block", "mudos-update@system.service"], timeout=30),
+            ],
+        )
+
+    async def test_status_reports_mudos_and_packages_independently(self):
+        self.u._system = {"channel": "dev", "release": {"tag": "v2"}, "packages": [], "installed": {"commit": A}}
+        st = self.u.rpc_status()
+        self.assertTrue(st["mudosAvailable"])
+        self.assertFalse(st["packagesAvailable"])
+        self.assertTrue(st["systemAvailable"])
+
+        self.u._system = {"channel": "dev", "release": None, "packages": [{"name": "mesa"}], "installed": {"commit": A}}
+        st = self.u.rpc_status()
+        self.assertFalse(st["mudosAvailable"])
+        self.assertTrue(st["packagesAvailable"])
+        self.assertTrue(st["systemAvailable"])
+
+
+class ScopedApply(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.status_path = self.d / "update.json"
+
+    def _run_apply(self, scope, *, rel=None, before=None, after=None):
+        before = before or {"mesa": "1-1"}
+        after = after or before
+        versions_iter = iter([before, after, after])
+        calls = []
+
+        def fake_run(status, argv, **kw):
+            calls.append(argv)
+
+        with (mock.patch.object(tool, "STATUS", self.status_path),
+              mock.patch.object(tool.os, "geteuid", return_value=0),
+              mock.patch.object(tool.fcntl, "flock"),
+              mock.patch.object(tool, "offered", return_value=rel) as mock_offered,
+              mock.patch.object(tool, "installed", return_value={"commit": A}),
+              mock.patch.object(tool, "installed_versions", side_effect=lambda: next(versions_iter, after)),
+              mock.patch.object(tool, "snapshot") as mock_snap,
+              mock.patch.object(tool, "run", side_effect=fake_run),
+              mock.patch.object(tool, "verify_graphics_runtime") as mock_verify,
+              mock.patch.object(tool, "update_mudos") as mock_update_mudos,
+              mock.patch.object(tool.shutil, "which", return_value="/usr/bin/flatpak")):
+            rc = tool.apply(scope)
+        data = json.loads(self.status_path.read_text()) if self.status_path.is_file() else {}
+        return rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos
+
+    def test_apply_mudos_skips_pacman_and_flatpak(self):
+        rel = {"tag": "v2", "commit": B}
+        rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos = self._run_apply("mudos", rel=rel)
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["scope"], "mudos")
+        self.assertEqual(data["restart"], "session")
+        mock_offered.assert_called_once()
+        mock_snap.assert_called_once()
+        mock_update_mudos.assert_called_once()
+        mock_verify.assert_not_called()
+        self.assertEqual(calls, [])
+
+    def test_apply_system_skips_mudos_release_update(self):
+        rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos = self._run_apply(
+            "system",
+            rel={"tag": "v2", "commit": B},
+            before={"mesa": "1-1"},
+            after={"mesa": "2-1"},
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["scope"], "system")
+        self.assertEqual(data["restart"], "reboot")
+        mock_offered.assert_not_called()
+        mock_snap.assert_called_once()
+        mock_verify.assert_called_once()
+        mock_update_mudos.assert_not_called()
+        self.assertEqual(calls, [
+            ["pacman", "-Syu", "--noconfirm"],
+            ["flatpak", "update", "--system", "-y", "--noninteractive"],
+        ])
+
+    def test_apply_invalid_scope_returns_two(self):
+        self.assertEqual(tool.apply("invalid"), 2)
+
+    def test_polkit_and_templated_unit_allow_only_scoped_updates(self):
+        rules = (ROOT / "system/polkit-1/rules.d/50-mudos.rules").read_text()
+        self.assertIn('"mudos-update@mudos.service"', rules)
+        self.assertIn('"mudos-update@system.service"', rules)
+        self.assertNotIn("mudos-update@", rules.replace('"mudos-update@mudos.service"', "").replace('"mudos-update@system.service"', ""))
+        unit = (ROOT / "system/systemd/system/mudos-update@.service").read_text()
+        self.assertIn("ExecStart=/usr/lib/mudos/mudos-update apply %i", unit)
+
 
 class GraphicsGuard(unittest.TestCase):
     def setUp(self):

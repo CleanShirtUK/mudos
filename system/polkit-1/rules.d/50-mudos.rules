@@ -12,7 +12,7 @@ polkit.addRule(function (action, subject) {
         var unit = action.lookup("unit") || "";
         // Updates; the session itself (recovery's "Start the console"); and
         // the start-up and recovery actions (mudos-helper, its own allow-list).
-        if (["mudos-update.service", "mudos-session.service"].indexOf(unit) >= 0 ||
+        if (["mudos-update.service", "mudos-update@mudos.service", "mudos-update@system.service", "mudos-session.service"].indexOf(unit) >= 0 ||
             /^mudos-helper@[^\/]+\.service$/.test(unit)) {
             var verb = action.lookup("verb") || "";
             var validVerb = unit === "mudos-session.service"

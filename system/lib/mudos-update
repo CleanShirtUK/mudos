@@ -2,17 +2,20 @@
 """mudos-update: the console's system update (System › Updates).
 
   mudos-update check     what an update would bring, as JSON (any user)
-  mudos-update apply     do it (root; mudos-update.service)
+  mudos-update apply [mudos|system|all]
+                         do it (root; mudos-update@mudos, mudos-update@system,
+                         or mudos-update.service). Defaults to "all".
 
-One update brings everything that is not a game:
-  * Mudos itself, from the channel in /etc/mudos/update.conf (CHANNEL=main for
-    full releases, the default; dev for pre-releases too). The release's source
-    replaces /opt/mudos and its install.sh runs, which also brings the pinned
-    store tools (Aurelia, legendary, gogdl, Comet, Ludusavi, Xodus) of that
-    release, each checked against its SHA-256.
-  * Every system package (pacman -Syu): kernel, drivers, emulators, the Steam
-    client's package, ... A kernel update arms the boot trial (pacman hook).
-  * System-wide Flatpaks (the player's own are the daemon's, as games).
+Mudos updates and system updates run independently from System › Updates:
+  * "mudos": Mudos itself from the channel in /etc/mudos/update.conf (CHANNEL=main
+    for full releases, the default; dev for pre-releases too). The release's
+    source replaces /opt/mudos and its install.sh runs, which also brings the
+    pinned store tools (Aurelia, legendary, gogdl, Comet, Ludusavi, Xodus) of
+    that release, each checked against its SHA-256.
+  * "system": every system package (pacman -Syu: kernel, drivers, emulators,
+    the Steam client's package, ... — a kernel update arms the boot trial) and
+    system-wide Flatpaks (the player's own are the daemon's, as games).
+  * "all": both (legacy CLI default).
 
 Before anything changes, a btrfs snapshot (Snapper), which the recovery menu
 can start. Progress goes to /run/mudos/update.json, readable by the console
@@ -173,7 +176,7 @@ def check() -> dict:
 # ---- applying ----------------------------------------------------------------------------
 class Status:
     def __init__(self) -> None:
-        self.data = {"state": "running", "stage": "Starting", "progress": -1, "log": [], "error": "",
+        self.data = {"state": "running", "scope": "", "stage": "Starting", "progress": -1, "log": [], "error": "",
                      "restart": "", "started": time.time(), "finished": 0, "release": None, "packages": 0}
 
     def set(self, **fields) -> None:
@@ -374,7 +377,10 @@ def update_mudos(status: Status, rel: dict) -> None:
         raise
 
 
-def apply() -> int:
+def apply(scope: str = "all") -> int:
+    if scope not in ("mudos", "system", "all"):
+        print(f"unknown update scope: {scope} (expected mudos, system, or all)", file=sys.stderr)
+        return 2
     if os.geteuid() != 0:
         print("mudos-update apply must run as root", file=sys.stderr)
         return 1
@@ -386,24 +392,33 @@ def apply() -> int:
         print("an update is already running", file=sys.stderr)
         return 1
     status = Status()
-    status.set(stage="Checking what is new")
-    try:
-        rel = offered(channel(), installed())
-    except Exception as err:
-        rel = None
-        status.line(f"Mudos release not checked: {err}")
+    status.set(scope=scope, stage="Checking what is new")
+    rel: dict | None = None
     before = installed_versions()
     try:
+        if scope == "mudos":
+            rel = offered(channel(), installed())
+            if rel is None:
+                status.set(state="done", stage="Mudos is up to date", progress=1.0,
+                           finished=time.time(), packages=0, restart="")
+                return 0
+        elif scope == "all":
+            try:
+                rel = offered(channel(), installed())
+            except Exception as err:
+                rel = None
+                status.line(f"Mudos release not checked: {err}")
         status.set(stage="Taking a snapshot to go back to", progress=0.05, release=rel)
         snapshot(status)
-        status.set(stage="Updating system packages", progress=0.15)
-        run(status, ["pacman", "-Syu", "--noconfirm"])
-        status.set(stage="Checking graphics libraries", progress=0.55)
-        verify_graphics_runtime(status, before, installed_versions())
-        if rel:
-            status.set(progress=0.6)
+        if scope in ("system", "all"):
+            status.set(stage="Updating system packages", progress=0.15)
+            run(status, ["pacman", "-Syu", "--noconfirm"])
+            status.set(stage="Checking graphics libraries", progress=0.55)
+            verify_graphics_runtime(status, before, installed_versions())
+        if scope in ("mudos", "all") and rel:
+            status.set(progress=0.3 if scope == "mudos" else 0.6)
             update_mudos(status, rel)
-        if shutil.which("flatpak"):
+        if scope in ("system", "all") and shutil.which("flatpak"):
             status.set(stage="Updating system apps", progress=0.9)
             run(status, ["flatpak", "update", "--system", "-y", "--noninteractive"])
     except Exception as err:
@@ -415,8 +430,9 @@ def apply() -> int:
         return 1
     after = installed_versions()
     changed = [n for n, v in after.items() if before.get(n) != v]
+    mudos_updated = bool(rel and scope in ("mudos", "all"))
     status.set(state="done", stage="Up to date", progress=1.0, finished=time.time(), packages=len(changed),
-               restart=restart_for(changed, bool(rel)))
+               restart=restart_for(changed, mudos_updated))
     return 0
 
 
@@ -426,7 +442,8 @@ def main(argv: list[str]) -> int:
         print(json.dumps(check()))
         return 0
     if cmd == "apply":
-        return apply()
+        scope = argv[2] if len(argv) > 2 else "all"
+        return apply(scope)
     print(__doc__, file=sys.stderr)
     return 2
 

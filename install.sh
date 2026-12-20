@@ -402,5 +402,20 @@ if systemctl --user -M "$CONSOLE_USER@" is-active --quiet mudosd.service 2>/dev/
     systemctl --user -M "$CONSOLE_USER@" restart mudosd.service
     log "restarted the console service"
 fi
+# One-time bridge repair: if an older coupled mudos-update upgraded
+# libdisplay-info ahead of vulkan-radeon before this install.sh ran, roll back
+# cached 0.3.0 packages so Vulkan stays working after reboot.
+if [[ -f /usr/lib/libvulkan_radeon.so ]] \
+   && ldd /usr/lib/libvulkan_radeon.so 2>/dev/null | grep -q 'libdisplay-info\.so\.3 => not found'; then
+    old_di=()
+    for prefix in libdisplay-info-0.3.0- lib32-libdisplay-info-0.3.0-; do
+        match=$(find /var/cache/pacman/pkg -maxdepth 1 -type f -name "${prefix}*.pkg.tar.*" ! -name '*.sig' 2>/dev/null | sort -V | tail -n 1)
+        [[ -n "$match" ]] && old_di+=("$match")
+    done
+    if (( ${#old_di[@]} > 0 )); then
+        log "repairing libdisplay-info.so.3 mismatch for vulkan-radeon"
+        pacman -U --noconfirm "${old_di[@]}" || true
+    fi
+fi
 log "done: console user $CONSOLE_USER, home $home"
 echo "Start it now with: systemctl restart mudos-session.service"

@@ -186,13 +186,20 @@ FocusScope {
                    about: "Games, ports, apps and Proton update by themselves when nothing is playing. "
                         + "Updates to the system itself wait for you.",
                    facts: [
-                       { label: "Mudos", value: (tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—" },
-                       { label: "System", value: tab.updates.checking ? qsTr("Checking…")
-                                 : tab.updates.systemAvailable ? qsTr("Update available")
-                                 : tab.updates.error ? qsTr("Couldn’t check")
-                                 : tab.updates.unavailable ? qsTr("Unavailable")
-                                 : tab.updates.checked ? qsTr("Up to date on this channel") : qsTr("Not checked yet"),
-                         tone: tab.updates.systemAvailable ? "warn" : tab.updates.error ? "bad"
+                       { label: qsTr("Mudos"),
+                         value: tab.updates.release
+                                ? qsTr("%1 → %2").arg((tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—").arg(tab.updates.release.tag)
+                                : ((tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—"),
+                         tone: tab.updates.release ? "warn"
+                               : tab.updates.checked && !tab.updates.checking && !tab.updates.unavailable && !tab.updates.error ? "good" : "" },
+                       { label: qsTr("System"),
+                         value: tab.updates.checking ? qsTr("Checking…")
+                                : tab.updates.packages
+                                  ? (tab.updates.packages === 1 ? qsTr("1 package") : qsTr("%1 packages").arg(Format.number(tab.updates.packages)))
+                                  : tab.updates.error ? qsTr("Couldn’t check")
+                                  : tab.updates.unavailable ? qsTr("Unavailable")
+                                  : tab.updates.checked ? qsTr("Up to date") : qsTr("Not checked yet"),
+                         tone: tab.updates.packages ? "warn" : tab.updates.error ? "bad"
                                : tab.updates.checked && !tab.updates.checking && !tab.updates.unavailable ? "good" : "" },
                    ] } },
         { text: "Time zone", icon: "about",

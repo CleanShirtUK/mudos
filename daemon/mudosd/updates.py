@@ -7,11 +7,13 @@
   Eden and RPCS3) and their runtimes: one `flatpak update`, also by itself.
 * Proton: a newer GE-Proton when the console already uses GE-Proton (older
   builds stay, for games set to them).
-* The system: Mudos itself from its release channel (and with it the pinned
-  store tools), every system package (kernel, drivers, emulators), system
-  Flatpaks. Root does this (mudos-update.service, see system/lib/mudos-update)
-  only when the player asks: System › Updates › Update now. It takes a
-  snapshot first, and asks for a restart when one is needed.
+* Mudos: Mudos itself from its release channel (and with it the pinned store
+  tools), run by root via mudos-update@mudos.service (System › Updates ›
+  Update Mudos). Takes a snapshot first and asks for a session restart.
+* System: every system package (kernel, drivers, emulators) and system
+  Flatpaks, run by root via mudos-update@system.service (System › Updates ›
+  Update system). Independent of Mudos updates; takes a snapshot first, runs
+  the graphics/Vulkan SONAME check, and asks for a restart when needed.
 
 Checks run a few minutes after start and every six hours, and on request.
 """
@@ -38,6 +40,9 @@ EVERY = 6 * 3600.0
 RETRY_WHILE_PLAYING = 600.0
 STATUS = Path("/run/mudos/update.json")
 UNIT = "mudos-update.service"
+UNIT_MUDOS = "mudos-update@mudos.service"
+UNIT_SYSTEM = "mudos-update@system.service"
+UNITS = (UNIT_MUDOS, UNIT_SYSTEM, UNIT)
 CHANNELS = ("main", "dev")
 
 
@@ -205,18 +210,24 @@ class Updates:
         except (OSError, ValueError):
             return {}
 
-    async def rpc_install_system(self) -> dict:
+    async def _start_update(self, unit: str) -> dict:
         if self._run_state().get("state") == "running":
             return self.rpc_status()
         if self._playing():
-            raise RpcError("Quit the game first: the system updates while nothing is playing.", code=409)
+            raise RpcError("Quit the game first: updates run while nothing is playing.", code=409)
         try:
-            await procutil.run(["systemctl", "start", "--no-block", UNIT], timeout=30)
+            await procutil.run(["systemctl", "start", "--no-block", unit], timeout=30)
         except procutil.CommandError as err:
             raise RpcError(f"Could not start the update: {err}") from err
         if not self._follow or self._follow.done():
             self._follow = asyncio.get_running_loop().create_task(self._follow_system())
         return self.rpc_status()
+
+    async def rpc_install_mudos(self) -> dict:
+        return await self._start_update(UNIT_MUDOS)
+
+    async def rpc_install_system(self) -> dict:
+        return await self._start_update(UNIT_SYSTEM)
 
     async def _follow_system(self) -> None:
         """Pass the root updater's progress on until it is done. (The daemon
@@ -237,8 +248,11 @@ class Updates:
             await self.check()
 
     async def _unit_active(self) -> bool:
-        proc = await asyncio.create_subprocess_exec("systemctl", "is-active", "--quiet", UNIT)
-        return await proc.wait() == 0
+        for unit in UNITS:
+            proc = await asyncio.create_subprocess_exec("systemctl", "is-active", "--quiet", unit)
+            if await proc.wait() == 0:
+                return True
+        return False
 
     async def rpc_set_channel(self, channel: str) -> dict:
         if channel not in CHANNELS:
@@ -278,10 +292,12 @@ class Updates:
             "packages": len(packages),
             "packageNames": [p["name"] for p in packages[:50]],
             "systemRestart": system.get("restart", ""),
+            "mudosAvailable": bool(release),
+            "packagesAvailable": bool(packages),
             "systemAvailable": bool(release or packages),
             "unavailable": bool(system.get("unavailable")),
             "error": system.get("error", ""),
-            "run": {k: run.get(k) for k in ("state", "stage", "progress", "error", "log", "finished")} if run else {},
+            "run": {k: run.get(k) for k in ("state", "scope", "stage", "progress", "error", "log", "finished")} if run else {},
             "restart": restart,
             "checking": bool(self._checking and not self._checking.done()),
             "checked": self._checked,
