@@ -62,9 +62,20 @@ first check. Keep account details out of the test notes. Official downloads:
 - [ ] EA app. Finish setup and find or install an eligible title. Check that
   its library entry launches the same title after the app is closed, and
   that the launcher updates without losing its managed prefix.
-- [ ] Ubisoft Connect. Finish setup and install an eligible title. Check that
-  a Windows registry entry becomes a library entry, Play opens the right game,
-  and removing it in Ubisoft Connect removes it from the library.
+- [ ] Ubisoft Connect (Mudos-owned Phase 2). Sign into Ubisoft Connect from
+  System › Accounts (uses Mudos's web view on `connect.ubisoft.com`, reads
+  `PRODloginData` automatically, stores the session via `optima-cli`, and
+  checks Xbox link status via UbiServices `platformType == "xbl"`). If Xbox
+  shows `Not linked`, select `Link Xbox to Ubisoft Connect`, link Xbox on
+  `account.ubisoft.com`, and verify Mudos detects the link and returns
+  automatically. Complete the one-time `Finish Ubisoft Connect sign-in` runtime
+  prompt (`optima-cli connect setup` + `connect signin`, verified via
+  `ConnectSecureStorage.dat`). Pick a Game Pass Ubisoft title in Available and
+  click Install: verify Mudos downloads it headlessly in Downloads via
+  `optima-cli` with live byte progress and speed, installs into Mudos's chosen
+  drive, shows one deduplicated entry in Library, launches directly through
+  Ubisoft Connect with Play (keeping Connect hidden unless sign-in is needed),
+  and uninstalls cleanly from Mudos.
 - [ ] On console, the left stick moves the pointer, A clicks, the right stick
   scrolls, and the keyboard-navigation bindings work in setup and sign-in.
   Open the Guide and dismiss it repeatedly (Guide and B), including while
