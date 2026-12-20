@@ -473,7 +473,11 @@ def _http_ea_graphql(
             text = resp.read().decode("utf-8", errors="replace")
             return resp.status, json.loads(text) if text else {}
     except urllib.error.HTTPError as err:
-        return err.code, None
+        try:
+            err_text = err.read().decode("utf-8", errors="replace")
+            return err.code, json.loads(err_text) if err_text else None
+        except (OSError, ValueError):
+            return err.code, None
     except (OSError, ValueError):
         return 0, None
 
@@ -1373,11 +1377,17 @@ class EaProvider(Provider):
         if sub_status == 429:
             self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
             raise ProviderError("EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again.")
-        if sub_status == 200 and parse_ea_active_pc_subscription(sub_payload) is None:
+        active_sub = parse_ea_active_pc_subscription(sub_payload) if sub_status == 200 else None
+        if sub_status == 200 and active_sub is None:
             raise ProviderError(
                 "EA does not show an active EA Play / Xbox Game Pass subscription on your account. "
                 "Confirm your Xbox link on EA's Connections page and that your Game Pass subscription is active, then try again."
             )
+        grant_source = (
+            "XGP"
+            if active_sub and str(active_sub.get("acquisitionMethod") or "").strip().upper() == "XGP_LINKING"
+            else "EA"
+        )
 
         vault = await self._load_ea_play_vault()
         entry = self._match_vault_entry(title, vault)
@@ -1428,15 +1438,28 @@ class EaProvider(Provider):
                 token,
                 "grantEntitlement",
                 _GQL_GRANT_ENTITLEMENT,
-                {"input": {"offerId": offer_id}},
+                {"input": {"offerId": offer_id, "source": grant_source}},
             )
             if gr_status == 429:
                 self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
                 raise ProviderError("EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again.")
             if gr_status != 200:
-                log.warning("EA grantEntitlement(%s) returned HTTP %s", offer_id, gr_status)
+                log.warning(
+                    "EA grantEntitlement(%s, source=%s) returned HTTP %s: %s",
+                    offer_id,
+                    grant_source,
+                    gr_status,
+                    json.dumps(gr_payload)[:300] if gr_payload is not None else "",
+                )
                 continue
             granted, entitled_ids, errors = parse_grant_entitlement_result(gr_payload)
+            if not granted:
+                log.warning(
+                    "EA grantEntitlement(%s, source=%s) denied: %s",
+                    offer_id,
+                    grant_source,
+                    errors or json.dumps(gr_payload)[:300],
+                )
             all_errors.extend(errors)
             if granted:
                 log.info("Granted EA Play entitlement for %s (%s -> %s)", title, offer_id, entitled_ids)

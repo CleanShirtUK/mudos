@@ -692,6 +692,7 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                     ]}}}}
                 if op == "grantEntitlement":
                     self.assertEqual(variables["input"]["offerId"], "Origin.OFR.50.0005669")
+                    self.assertEqual(variables["input"]["source"], "XGP")
                     claimed = True
                     return 200, {"data": {"grantEntitlement": {
                         "success": True, "entitledOfferIds": ["Origin.OFR.50.0005669"], "errors": [],
