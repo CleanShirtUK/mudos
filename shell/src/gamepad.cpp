@@ -672,7 +672,8 @@ void Gamepad::updatePointerTimer() {
     // while GameLinkPage or OnScreenKeyboard is open over an unfrozen launcher
     // (B2): releasing the grab while a launcher runs behind the browser lets
     // Wine's winedevice.exe read B presses and cancel Battle.net's OAuth popup.
-    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode;
+    const bool kbActive = activeKeyboard() != nullptr;
+    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode || kbActive;
     const bool live = (m_mouseMode && m_passthrough) || itemPointer();
     if (live && !m_pointer.isActive()) {
         m_accX = m_accY = m_accScroll = 0;
@@ -920,6 +921,7 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     qCDebug(lcPad) << "button" << button << pressed;
     if (pressed) emit anyInput();
     if (button == kGuide) {
+        m_guideDown = pressed;
         if (pressed) {
             m_guideHeldFired = false;
             m_guideHold.start();
@@ -930,6 +932,20 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
             if (!m_guideHeldFired) emit guidePressed();
         }
         return;
+    }
+    if (button == SDL_GAMEPAD_BUTTON_WEST) {
+        if (pressed && m_guideDown) {
+            m_guideHold.stop();
+            m_guideHeldFired = true;
+            m_swallowXRelease = true;
+            qCInfo(lcPad) << "guide+x: keyboard requested";
+            emit guideKeyboardRequested();
+            return;
+        }
+        if (!pressed && m_swallowXRelease) {
+            m_swallowXRelease = false;
+            return;
+        }
     }
     if (m_passthrough) {
         // Guide held and the right stick moved (F1): a pointer for as long

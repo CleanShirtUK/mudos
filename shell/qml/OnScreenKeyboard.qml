@@ -9,6 +9,7 @@ FocusScope {
     signal typed(string text)
     signal backspace()
     signal enter()
+    signal tab()
     signal closed()
 
     property bool shift: false
@@ -73,6 +74,7 @@ FocusScope {
             if (canFlipDock) dockTop = !dockTop
             break
         case Buttons.start: enter(); break
+        case Buttons.select: tab(); break
         case Buttons.b: closed(); break
         default: return false
         }

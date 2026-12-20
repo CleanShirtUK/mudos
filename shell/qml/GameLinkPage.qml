@@ -148,6 +148,9 @@ SubPage {
         }
     }
 
+    function toggleKeyboard() {
+        if (!failed) web.toggleKeyboard()
+    }
     WebSignIn {
         id: web
         anchors { left: parent.left; right: parent.right; top: linkGuideBanner.bottom; bottom: parent.bottom }

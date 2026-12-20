@@ -371,3 +371,62 @@ void Gamescope::fakeKey(quint32 keysym, bool down) {
                         XCB_NONE, 0, 0, 0);
     xcb_flush(m_conn);
 }
+
+void Gamescope::fakeTapKey(quint32 keysym) {
+    if (!m_conn) return;
+    if (!m_keysyms) m_keysyms = xcb_key_symbols_alloc(m_conn);
+    xcb_keycode_t *codes = xcb_key_symbols_get_keycode(m_keysyms, keysym);
+    if (!codes) return;
+    xcb_keycode_t code = XCB_NO_SYMBOL;
+    bool needShift = false;
+    for (int i = 0; codes[i] != XCB_NO_SYMBOL; ++i) {
+        const xcb_keycode_t c = codes[i];
+        if (xcb_key_symbols_get_keysym(m_keysyms, c, 0) == keysym) {
+            code = c;
+            needShift = false;
+            break;
+        }
+        if (code == XCB_NO_SYMBOL && xcb_key_symbols_get_keysym(m_keysyms, c, 1) == keysym) {
+            code = c;
+            needShift = true;
+        }
+    }
+    if (code == XCB_NO_SYMBOL) code = codes[0];
+    free(codes);
+    if (code == XCB_NO_SYMBOL) return;
+
+    xcb_keycode_t shiftCode = XCB_NO_SYMBOL;
+    if (needShift) {
+        xcb_keycode_t *sc = xcb_key_symbols_get_keycode(m_keysyms, 0xffe1 /* XK_Shift_L */);
+        if (sc) {
+            shiftCode = sc[0];
+            free(sc);
+        }
+    }
+    if (needShift && shiftCode != XCB_NO_SYMBOL) {
+        xcb_test_fake_input(m_conn, XCB_KEY_PRESS, shiftCode, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        xcb_flush(m_conn);
+    }
+    xcb_test_fake_input(m_conn, XCB_KEY_PRESS, code, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+    xcb_flush(m_conn);
+    xcb_test_fake_input(m_conn, XCB_KEY_RELEASE, code, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+    xcb_flush(m_conn);
+    if (needShift && shiftCode != XCB_NO_SYMBOL) {
+        xcb_test_fake_input(m_conn, XCB_KEY_RELEASE, shiftCode, XCB_CURRENT_TIME, XCB_NONE, 0, 0, 0);
+        xcb_flush(m_conn);
+    }
+}
+
+void Gamescope::fakeText(const QString &text) {
+    if (!m_conn || text.isEmpty()) return;
+    for (const QChar ch : text) {
+        const ushort u = ch.unicode();
+        if (u >= 0x20 && u <= 0x7e) {
+            fakeTapKey(quint32(u));
+        } else if (u == '\n' || u == '\r') {
+            fakeTapKey(0xff0d);   // XK_Return
+        } else if (u == '\t') {
+            fakeTapKey(0xff09);   // XK_Tab
+        }
+    }
+}

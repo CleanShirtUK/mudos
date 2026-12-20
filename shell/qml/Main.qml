@@ -53,7 +53,9 @@ Window {
         home.activeGamepadProfileId = p.id || "gamepad"
         Gamepad.profile = p
     }
-    readonly property bool managedLauncherRunning: runningId.startsWith("system:") && runningId.endsWith("-launcher")
+    readonly property bool managedLauncherRunning: runningId.startsWith("system:")
+        && (runningId.endsWith("-launcher") || runningId.endsWith("-client"))
+    readonly property bool clientSignInRunning: runningId.startsWith("system:") && runningId.endsWith("-client")
     property var gameControlsOverride: null
     function rememberGameControls(result) {
         if (managedLauncherRunning || result.gameId !== runningId || !result.profile) return
@@ -83,6 +85,8 @@ Window {
     }
     property bool guideOpen: false
     property bool overlayPowerOpen: false
+    property bool overlayKeyboardOpen: false
+    property bool homeKeyboardOpen: false
     property var overlayGameLink: null
     // Latch once the game window has actually appeared during this launch, so
     // window teardown on exit never flashes "Starting…" again.
@@ -104,14 +108,25 @@ Window {
     property bool quitting: false
     readonly property bool stopCover: runningId !== "" && (quitting
         || Gamescope.gameInFront && !Gamescope.gameShown && (isStopping || (hasShownGame && !managedLauncherRunning)))
-    // Gamescope draws the overlay window above the game: the Guide, quick menus, power, or splash.
-    readonly property bool overlayShown: guideOpen || overlayPowerOpen || !!overlayGameLink || launchCover || stopCover
+    // Gamescope draws the overlay window above the game: the Guide, quick menus, power, keyboard, or splash.
+    readonly property bool overlayShown: guideOpen || overlayPowerOpen || overlayKeyboardOpen || !!overlayGameLink || launchCover || stopCover
         || transitionCover.opacity > 0
     onOverlayShownChanged: Gamescope.setOverlayShown(overlay, overlayShown)
     Connections {
         target: Gamescope
         function onGameSettledChanged() {
-            if (Gamescope.gameSettled && home.runningId !== "") home.hasShownGame = true
+            const firstShow = !home.hasShownGame
+            if (Gamescope.gameSettled && home.runningId !== "") {
+                home.hasShownGame = true
+                if (firstShow && home.clientSignInRunning) {
+                    Qt.callLater(() => {
+                        if (home.clientSignInRunning && !home.guideOpen && !home.overlayPowerOpen
+                            && !home.overlayGameLink && !home.overlayKeyboardOpen) {
+                            home.openOverlayKeyboard()
+                        }
+                    })
+                }
+            }
         }
     }
 
@@ -483,15 +498,43 @@ Window {
     function resumeGame() {
         if (!runningId) return
         overlayPowerOpen = false
+        overlayKeyboardOpen = false
         overlayGameLink = null
         closeGuide(false)
         Gamepad.target = null
         Gamescope.showGame()
         const id = runningId
         Backend.call("library.setFrozen", { frozen: false }, () => {
-            if (runningId === id && !guideOpen && !overlayPowerOpen && !overlayGameLink && !quitting)
+            if (runningId === id && !guideOpen && !overlayPowerOpen && !overlayKeyboardOpen && !overlayGameLink && !quitting)
                 Gamescope.showGame()
         })
+        if (managedLauncherRunning && running.pointer) applyGamepadProfile(running.gamepadProfile)
+        Gamepad.passthrough = true
+    }
+    function openOverlayKeyboard() {
+        if (!runningId || overlayKeyboardOpen) return
+        if (overlayGameLink) {
+            if (overlayLinkLoader.item && typeof overlayLinkLoader.item.toggleKeyboard === "function")
+                overlayLinkLoader.item.toggleKeyboard()
+            return
+        }
+        guideOpen = false
+        guideMenu.subPanel = ""
+        overlayPowerOpen = false
+        Backend.call("library.setFrozen", { frozen: false })
+        Gamescope.showGame()
+        overlayKeyboardOpen = true
+        Gamepad.target = overlay
+        Gamepad.passthrough = false
+        Qt.callLater(() => {
+            if (overlayKeyboardLoader.item) overlayKeyboardLoader.item.forceActiveFocus()
+        })
+    }
+    function closeOverlayKeyboard() {
+        if (!overlayKeyboardOpen) return
+        overlayKeyboardOpen = false
+        Gamepad.target = null
+        Gamescope.showGame()
         if (managedLauncherRunning && running.pointer) applyGamepadProfile(running.gamepadProfile)
         Gamepad.passthrough = true
     }
@@ -519,6 +562,7 @@ Window {
             guideOpen = false
             guideMenu.subPanel = ""
             overlayPowerOpen = false
+            overlayKeyboardOpen = false
             overlayGameLink = { url: params.url, title: params.title }
             Gamepad.target = overlay
             Gamepad.passthrough = false
@@ -575,6 +619,7 @@ Window {
     function quitGame() {
         quitting = true
         overlayPowerOpen = false
+        overlayKeyboardOpen = false
         overlayGameLink = null
         closeGuide(false)
         // The shell keeps the controller while the game closes: nothing is
@@ -621,6 +666,7 @@ Window {
             refreshEmulatorSettings()
             closeHomeQuick()
             overlayPowerOpen = false
+            overlayKeyboardOpen = false
             Gamescope.gameInFront = true
             Backend.call("library.setFrozen", { frozen: true })
             guideOpen = true
@@ -644,6 +690,7 @@ Window {
     function openOverlayPowerMenu() {
         if (!runningId) { powerMenu.open(); return }
         guideOpen = false
+        overlayKeyboardOpen = false
         Backend.call("library.setFrozen", { frozen: true })
         overlayPowerOpen = true
         Gamepad.target = overlay
@@ -677,6 +724,7 @@ Window {
         loadRunningAchievements()
         hasShownGame = false
         overlayPowerOpen = false
+        overlayKeyboardOpen = false
         overlayGameLink = null
         Gamescope.game = runningId
         if (runningId) {
@@ -687,7 +735,7 @@ Window {
             announcedProfileId = running.gamepadProfile ? prof.id : ""
             applyGamepadProfile(prof)
             if (running.pointer)
-                toast(qsTr("Left stick moves the pointer, A clicks, right stick scrolls."))
+                toast(qsTr("Left stick moves pointer · A clicks · Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
                 toast(qsTr("Gamepad mode: %1").arg(prof.name), "info")
         } else {
@@ -938,9 +986,25 @@ Window {
             if (home.overlayPowerOpen) home.closeOverlayPowerMenu()
             else if (powerMenu.visible) powerMenu.close()
             else if (home.overlayGameLink) home.closeGameLink()
+            else if (home.overlayKeyboardOpen) home.closeOverlayKeyboard()
             else if (home.guideOpen) home.resumeGame()
             else if (home.quickOpen) home.closeHomeQuick()
             else home.openGuide()
+        }
+        function onGuideKeyboardRequested() {
+            if (home.overlayGameLink) {
+                if (overlayLinkLoader.item && typeof overlayLinkLoader.item.toggleKeyboard === "function")
+                    overlayLinkLoader.item.toggleKeyboard()
+            } else if (home.runningId !== "") {
+                if (home.overlayKeyboardOpen) home.closeOverlayKeyboard()
+                else home.openOverlayKeyboard()
+            } else if (stack.currentItem && typeof stack.currentItem.toggleKeyboard === "function") {
+                stack.currentItem.toggleKeyboard()
+            } else {
+                home.homeKeyboardOpen = !home.homeKeyboardOpen
+                if (home.homeKeyboardOpen)
+                    Qt.callLater(() => { if (homeKeyboardLoader.item) homeKeyboardLoader.item.forceActiveFocus() })
+            }
         }
         function onGuideHeld() {
             if (home.runningId !== "") {
@@ -1184,6 +1248,59 @@ Window {
         onLoaded: forceActiveFocus()
     }
 
+    Loader {
+        id: homeKeyboardLoader
+        active: home.homeKeyboardOpen && !home.runningId
+        visible: active
+        z: 50
+        width: stage.width
+        height: stage.height
+        anchors.centerIn: parent
+        scale: home.uiScale
+        sourceComponent: Component {
+            FocusScope {
+                id: homeKbScope
+                focus: true
+                OnScreenKeyboard {
+                    id: homeKb
+                    canFlipDock: true
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    scale: parent.width > 0 ? Math.min(1, (parent.width - 24) / width) : 1
+                    transformOrigin: dockTop ? Item.Top : Item.Bottom
+                    y: dockTop ? 16 : Math.max(16, parent.height - height - 16)
+                    focus: true
+                    onTyped: (text) => Gamescope.fakeText(text)
+                    onBackspace: Gamescope.fakeTapKey(0xff08)
+                    onEnter: Gamescope.fakeTapKey(0xff0d)
+                    onTab: Gamescope.fakeTapKey(0xff09)
+                    onClosed: home.homeKeyboardOpen = false
+                }
+                Rectangle {
+                    anchors.horizontalCenter: homeKb.horizontalCenter
+                    anchors.bottom: homeKb.dockTop ? undefined : homeKb.top
+                    anchors.bottomMargin: 8
+                    anchors.top: homeKb.dockTop ? homeKb.bottom : undefined
+                    anchors.topMargin: 8
+                    width: homeKbHint.implicitWidth + 32
+                    height: 36
+                    radius: 18
+                    color: Theme.fade(Theme.surface, 0.9)
+                    border.width: 1
+                    border.color: Theme.glassRim
+                    Text {
+                        id: homeKbHint
+                        anchors.centerIn: parent
+                        text: qsTr("A Type · X Delete · Y Space · View Tab · LB/RB Move · Start Enter · B Close · Guide + X Toggle")
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
+                }
+            }
+        }
+        onLoaded: item.forceActiveFocus()
+    }
+
     // ---- Notices over a game: drawn by gamescope above everything, no input ----
     Window {
         id: notifier
@@ -1229,12 +1346,12 @@ Window {
             anchors.fill: parent
             color: "black"
             opacity: (home.launchCover || home.switchCover) ? 1 : 0
-            visible: opacity > 0 && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
+            visible: opacity > 0 && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
             // In at once (from clear), out slowly (from black).
             Behavior on opacity { NumberAnimation { duration: transitionCover.opacity > 0.5 ? 450 : 0; easing.type: Easing.InOutQuad } }
         }
         LaunchScreen {
-            visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink
+            visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
             width: stage.width
             height: stage.height
             anchors.centerIn: parent
@@ -1285,6 +1402,57 @@ Window {
                     url: home.overlayGameLink ? home.overlayGameLink.url : ""
                     gameTitle: home.overlayGameLink ? home.overlayGameLink.title : ""
                     onBackOverride: () => home.closeGameLink()
+                }
+            }
+            onLoaded: item.forceActiveFocus()
+        }
+        Loader {
+            id: overlayKeyboardLoader
+            active: home.overlayKeyboardOpen
+            visible: active
+            width: stage.width
+            height: stage.height
+            anchors.centerIn: parent
+            scale: home.uiScale
+            sourceComponent: Component {
+                FocusScope {
+                    id: kbScope
+                    focus: true
+                    OnScreenKeyboard {
+                        id: ovKb
+                        canFlipDock: true
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        scale: parent.width > 0 ? Math.min(1, (parent.width - 24) / width) : 1
+                        transformOrigin: dockTop ? Item.Top : Item.Bottom
+                        y: dockTop ? 16 : Math.max(16, parent.height - height - 16)
+                        focus: true
+                        onTyped: (text) => Gamescope.fakeText(text)
+                        onBackspace: Gamescope.fakeTapKey(0xff08)
+                        onEnter: Gamescope.fakeTapKey(0xff0d)
+                        onTab: Gamescope.fakeTapKey(0xff09)
+                        onClosed: home.closeOverlayKeyboard()
+                    }
+                    Rectangle {
+                        anchors.horizontalCenter: ovKb.horizontalCenter
+                        anchors.bottom: ovKb.dockTop ? undefined : ovKb.top
+                        anchors.bottomMargin: 8
+                        anchors.top: ovKb.dockTop ? ovKb.bottom : undefined
+                        anchors.topMargin: 8
+                        width: ovKbHint.implicitWidth + 32
+                        height: 36
+                        radius: 18
+                        color: Theme.fade(Theme.surface, 0.9)
+                        border.width: 1
+                        border.color: Theme.glassRim
+                        Text {
+                            id: ovKbHint
+                            anchors.centerIn: parent
+                            text: qsTr("A Type · X Delete · Y Space · View Tab · LB/RB Move · Start Enter · B Close · Guide + X Toggle")
+                            color: Theme.textDim
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textSmall
+                        }
+                    }
                 }
             }
             onLoaded: item.forceActiveFocus()

@@ -137,8 +137,14 @@ SubPage {
         }
     }
 
+    function toggleKeyboard() {
+        if (web.item && typeof web.item.toggleKeyboard === "function") web.item.toggleKeyboard()
+        else if (formSignIn && formSignIn.visible && typeof formSignIn.toggleKeyboard === "function") formSignIn.toggleKeyboard()
+    }
+
     // ---- form (server address, pairing code) ---------------------------------
     FormSignIn {
+        id: formSignIn
         anchors.fill: parent
         visible: !page.finishing && !!page.request && page.request.method === "form"
         focus: visible

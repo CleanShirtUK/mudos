@@ -38,6 +38,10 @@ FocusScope {
         editing = -1
         list.forceActiveFocus()
     }
+    function toggleKeyboard() {
+        if (keyboard.visible) stopEditing()
+        else if (fields && fields.length) edit(0)
+    }
     function filled(f) { return (values[f.id] || "").trim() !== "" && values[f.id] !== "https://" }
     // A field marked optional never holds the form back.
     readonly property bool complete: requireAll ? fields.every(f => f.optional || filled(f)) : fields.some(f => filled(f))

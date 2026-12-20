@@ -79,6 +79,8 @@ public slots:
     void fakeMotion(int dx, int dy, bool relative = false);
     void fakeButton(int button, bool down);   // X buttons: 1 left, 3 right, 4-7 wheel
     void fakeKey(quint32 keysym, bool down);
+    void fakeTapKey(quint32 keysym);
+    void fakeText(const QString &text);
 
 signals:
     void gameChanged();

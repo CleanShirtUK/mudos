@@ -166,6 +166,10 @@ FocusScope {
         if (["pending", "received", "failed"].includes(state)) battleNetCallback(state)
     }
 
+    function toggleKeyboard() {
+        if (keyboard.visible) keyboard.close()
+        else keyboard.open()
+    }
     function runCaptureProbe(script) {
         if (!script || !root.allowCaptureProbe) return
         root.front.runJavaScript(script)

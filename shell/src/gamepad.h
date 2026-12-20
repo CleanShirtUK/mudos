@@ -94,6 +94,7 @@ signals:
     void readyChanged();
     void guidePressed();
     void guideHeld();       // ~0.8 s hold: quick power menu
+    void guideKeyboardRequested();   // Guide + X: toggle on-screen keyboard anywhere
     void anyInput();        // for idle/dim tracking
     void mouseModeChanged();
     void profileChanged();
@@ -143,7 +144,9 @@ private:
     QTimer m_repeat;
     int m_repeatKey = 0;
     QTimer m_guideHold;
+    bool m_guideDown = false;
     bool m_guideHeldFired = false;
+    bool m_swallowXRelease = false;
     bool m_mouseMode = false;
     QVariantMap m_profile;
     // Guide + right stick in a game (F1): the profile and mode it replaced.
