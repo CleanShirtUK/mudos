@@ -84,7 +84,7 @@ FocusScope {
         bladeForm: "guide"
         bladeLabel: "Controls"
         readonly property int leftInset: root.blade ? 72 : 52
-        readonly property int rightInset: root.blade ? 96 : 65
+        readonly property int rightInset: root.blade ? bladeRightInset : 65
         Text {
             id: title
             x: panel.leftInset; y: 34
@@ -129,9 +129,11 @@ FocusScope {
             profile: root.previewProfile
             onBlade: root.blade
         }
-        HintBar {
+        HintBar {   // on Blades, in the foot band's left end, clear of the curved edge
             pill: !root.blade
-            anchors { bottom: parent.bottom; bottomMargin: 35; right: parent.right; rightMargin: panel.rightInset }
+            anchors { bottom: parent.bottom; bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 35
+                      right: root.blade ? undefined : parent.right; rightMargin: panel.rightInset
+                      left: root.blade ? parent.left : undefined; leftMargin: panel.leftInset }
             hints: [{button: "a", text: root.layouts ? qsTr("Use") : qsTr("Select")}, {button: "b", text: qsTr("Back")}]
         }
     }

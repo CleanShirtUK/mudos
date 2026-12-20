@@ -20,6 +20,8 @@ layout(std140, binding = 0) uniform buf {
     float g0;         // the channel, as fractions of strip in from the edge
     float g1;
     float coloured;   // 1: the open blade's own edge (a raised, lit channel)
+    float clipInner;  // 1: paint only the strip; the sheet it edges shows through
+                      // beside it, meeting it along the same curve (OBS-03)
 };
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -107,7 +109,20 @@ void main() {
     c += vec3(1.0) * exp(-pow((dPerpPos - 4.0) / 2.4, 2.0)) * 0.40;
     c *= 1.0 - 0.38 * smoothstep(2.4, 0.0, dPerpPos);
 
-    // Smooth pre-multiplied blend between cast shadow and blade surface
+    // Clipped to its strip: its inner boundary is the outer curve moved in by
+    // `strip`, anti-aliased like it, with a crease along it and a soft
+    // contact shadow on the sheet just inside, so the two meet as one curve
+    // and never as a straight slab.
     vec4 bladeCol = vec4(c, 1.0);
+    if (clipInner > 0.5) {
+        float dIn = (strip - d) * invNorm;     // > 0 inside the strip
+        float inFW = max(fwidth(dIn), 0.9);
+        float stripMask = smoothstep(-inFW, inFW, dIn);
+        bladeCol.rgb *= 1.0 - 0.30 * smoothstep(3.0, 0.0, max(dIn, 0.0));
+        bladeCol.rgb += vec3(0.16) * exp(-pow((dIn - 4.5) / 1.8, 2.0));
+        vec4 contact = vec4(0.0, 0.0, 0.0, 0.30 * exp(min(dIn, 0.0) / 7.0));
+        bladeCol = mix(contact, bladeCol, stripMask);
+    }
+    // Smooth pre-multiplied blend between cast shadow and blade surface
     fragColor = mix(shadowCol, bladeCol, bladeMask) * qt_Opacity;
 }

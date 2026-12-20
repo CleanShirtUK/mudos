@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Shapes
 
-// A darker band across the top (or, `footer`, the foot) of a blade, its inner
-// corners rounded. With a `bulge` its outer end follows the blade's curved
+// A darker band across the top (or, `footer`, the foot) of a blade, square
+// along its left side. With a `bulge` its outer end follows the blade's curved
 // edge (OBS-03) instead of stopping square beside it: the edge is
 // x = width - bulge * t², t running from -1 at the top of the blade
 // (`bladeHeight` tall, this band `bladeY` down it) to 1 at its foot, the
@@ -14,6 +14,9 @@ Item {
     property real bladeHeight: height
     property real bladeY: 0
     readonly property real r: Math.min(44, height / 2)
+    // How far in from its curved end the bright line along its inner edge
+    // stops: where the edge's strip starts (it is drawn over this end).
+    property real lineInset: 40
 
     // Where the outer end is at y (in the band).
     function endX(y) {
@@ -41,12 +44,12 @@ Item {
                 GradientStop { position: 0.65; color: "#69383d42" }
                 GradientStop { position: 1; color: band.footer ? "#9e23262b" : "#4d4d5257" }
             }
-            // Header: square at the top (the blade's own edge), rounded below.
-            // Footer: rounded at the top, square at the foot.
+            // Square along x = 0, where the sheet meets the screen's left
+            // edge (OBS-03), and along the blade's own top (or foot); only
+            // the end beside the curve is rounded, then runs up (or down)
+            // the curve to the square corner.
             startX: 0; startY: band.footer ? band.height : 0
-            PathLine { x: 0; y: band.footer ? band.r : band.height - band.r }
-            PathQuad { controlX: 0; controlY: band.footer ? 0 : band.height
-                       x: band.r; y: band.footer ? 0 : band.height }
+            PathLine { x: 0; y: band.footer ? 0 : band.height }
             PathLine { x: band.endX(band.footer ? 0 : band.height) - band.r; y: band.footer ? 0 : band.height }
             PathQuad { controlX: band.endX(band.footer ? 0 : band.height); controlY: band.footer ? 0 : band.height
                        x: band.endX(band.footer ? band.r : band.height - band.r); y: band.footer ? band.r : band.height - band.r }
@@ -59,9 +62,9 @@ Item {
             PathLine { x: 0; y: band.footer ? band.height : 0 }
         }
     }
-    Rectangle {   // the bright line along its inner edge, stopping short of the curve
+    Rectangle {   // the bright line along its inner edge, meeting the edge's strip
         x: 0
-        width: band.endX(band.footer ? 0 : band.height) - 40
+        width: band.endX(band.footer ? 0 : band.height) - band.lineInset
         y: band.footer ? 0 : band.height - height
         height: 2
         color: "#88ffffff"

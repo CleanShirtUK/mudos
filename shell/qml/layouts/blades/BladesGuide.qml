@@ -122,6 +122,7 @@ FocusScope {
         labelSize: 30
         grooveTop: root.height * 0.30
         tint: "#d9dee1"
+        clipInner: true   // the metal sheet meets its strip along the curve (OBS-03)
         label: root.blades[root.current].name
     }
     Rectangle {   // a ring of light near the top of the edge
@@ -141,12 +142,14 @@ FocusScope {
         }
     }
 
-    Item {   // the bands and what is on the metal
+    Item {   // the bands and what is on the metal: under the edge's strip, so
+             // the bands' ends tuck beneath it and all meet along its curve
         id: face
-        z: 5
+        z: 2.5
         width: root.sheetW - root.strip * 0.5 - 10
         height: root.height
-        BladeBand { width: parent.width; height: 132; bulge: root.bulge; bladeHeight: root.height }
+        BladeBand { width: parent.width; height: 132; bulge: root.bulge; bladeHeight: root.height
+                    lineInset: root.strip * 0.5 - 10 }
         Text {
             x: 92; y: 0; height: 132
             verticalAlignment: Text.AlignVCenter
@@ -163,7 +166,7 @@ FocusScope {
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.35)
         }
         BladesClock {
-            anchors { right: parent.right; rightMargin: 50 }
+            anchors { right: parent.right; rightMargin: 50 + root.bulge }   // clear of the curve up here
             y: 66 - height / 2
             color: "white"
             font.weight: Font.Normal
@@ -175,7 +178,8 @@ FocusScope {
             width: parent.width; height: 190
             clip: true
             id: foot
-            BladeBand { anchors.fill: parent; footer: true; bulge: root.bulge; bladeHeight: root.height; bladeY: root.height - foot.height }
+            BladeBand { anchors.fill: parent; footer: true; bulge: root.bulge; bladeHeight: root.height
+                        bladeY: root.height - foot.height; lineInset: root.strip * 0.5 - 10 }
             // The buttons step in with the edge, each beside the curve at its height.
             Repeater {
                 model: [{ button: "b", text: qsTr("Back to game") }, { button: "a", text: qsTr("Select") },

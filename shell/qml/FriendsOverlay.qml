@@ -43,7 +43,8 @@ FocusScope {
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 34 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 34
+                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
             spacing: 6
             Text {
                 text: root.activeFriend ? (root.activeFriend.name || "Chat") : "Friends"
@@ -73,7 +74,8 @@ FocusScope {
 
         FocusScope {
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top
-                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 20 }
+                      margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 20
+                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
             clip: true
             focus: true
 

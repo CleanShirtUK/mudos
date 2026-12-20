@@ -88,7 +88,7 @@ FocusScope {
         bladeLabel: "Game settings"
         bladeFooter: 168
         readonly property int leftInset: root.blade ? 72 : 48
-        readonly property int rightInset: root.blade ? 92 : 48
+        readonly property int rightInset: root.blade ? bladeRightInset : 48
 
         Text {
             id: heading
@@ -103,7 +103,8 @@ FocusScope {
 
         MenuList {
             id: menu
-            anchors { left: heading.left; right: heading.right; top: parent.top; bottom: foot.top
+            anchors { left: heading.left; right: parent.right; top: parent.top; bottom: foot.top
+                      rightMargin: root.blade ? panel.spineGap + panel.spineStrip : panel.rightInset
                       topMargin: root.blade ? 151 : 135; bottomMargin: 18 }
             focus: true
             onBlade: root.blade

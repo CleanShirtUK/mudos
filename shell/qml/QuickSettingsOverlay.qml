@@ -345,7 +345,8 @@ FocusScope {
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 42 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 42
+                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
             spacing: 6
             Text {
                 text: root.heading
@@ -508,7 +509,8 @@ FocusScope {
             onBlade: true
             curveRef: root.blade ? panel : null
             anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom
-                      leftMargin: panel.inset; rightMargin: 94; topMargin: 158; bottomMargin: 118 }
+                      leftMargin: panel.inset; rightMargin: panel.spineGap + panel.spineStrip
+                      topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
             items: root.tiles.map(t => ({
                 tile: t, text: t.label, detail: t.value, enabled: t.enabled,
@@ -523,7 +525,8 @@ FocusScope {
             onBlade: root.blade
             curveRef: root.blade ? panel : null
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top
-                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 20 }
+                      margins: panel.inset; topMargin: root.blade ? 60 : 24; bottomMargin: 20
+                      rightMargin: root.blade ? panel.spineGap + panel.spineStrip : panel.inset }
             rowHeight: 84
             items: root.view === "wifi" ? root.wifiItems : root.view === "downloads" ? root.downloadItems : root.btItems
         }
@@ -531,7 +534,8 @@ FocusScope {
         HintBar {
             id: qHints
             pill: !root.blade
-            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset; bottomMargin: root.blade ? 33 : 44 }
+            anchors { left: parent.left; bottom: parent.bottom; leftMargin: panel.inset
+                      bottomMargin: root.blade ? Math.round((panel.bladeFooter - height) / 2) : 44 }
             hints: root.view === "main"
                 ? (root.activeTile && root.activeTile.kind === "slider" && root.activeTile.enabled !== false
                    ? [{ button: "lr", text: "Adjust" }] : [])

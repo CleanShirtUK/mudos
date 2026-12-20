@@ -95,7 +95,8 @@ FocusScope {
 
         Column {
             id: header
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 32 }
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.inset; topMargin: 32
+                      rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
             spacing: 10
             Text {
                 width: parent.width
@@ -130,7 +131,8 @@ FocusScope {
         Item {
             id: viewport
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: hints.top
-                      leftMargin: panel.inset; rightMargin: panel.inset + (root.blade ? 18 : 0); topMargin: 24; bottomMargin: 20 }
+                      leftMargin: panel.inset; rightMargin: root.blade ? panel.bladeRightInset : panel.inset
+                      topMargin: 24; bottomMargin: 20 }
         Item {
             id: list
             width: parent.width

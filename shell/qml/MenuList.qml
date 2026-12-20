@@ -10,18 +10,39 @@ ListView {
     property int rowHeight: 84
     property bool onBlade: false
     // On a Blades guide sheet (OBS-03): the rows follow its curved edge,
-    // x = width - bulge * t² down the sheet `curveRef` (t from -1 to 1):
-    // each row ends where the edge is beside it, its text set along the
-    // same curve. Off unless a sheet is given.
+    // x = width - bulge * t² down the sheet `curveRef` (t from -1 to 1).
+    // Each row ends `curveClear` short of the edge's metal strip beside it
+    // (PanelSurface.spineX: its true inner curve, wherever the list sits on
+    // the sheet), so its highlight, rule and right-aligned detail never
+    // reach the strip, and its text is set along the same curve. Off unless
+    // a sheet is given.
     property Item curveRef: null
     property real curveBulge: 22
-    readonly property real curveTop: curveRef ? (y, height, curveRef.height, mapToItem(curveRef, 0, 0).y) : 0
-    function curveInset(yInList) {
+    property real curveClear: 24
+    // Where the list sits on the sheet. Bound to x and y when it is the
+    // sheet's own child (every guide sheet's list): mapToItem() alone is
+    // read once, before anchoring places the list, and left the curve 0.
+    readonly property real curveTop: !curveRef ? 0 : parent === curveRef ? y
+                                     : (y, height, curveRef.height, mapToItem(curveRef, 0, 0).y)
+    readonly property real curveLeft: !curveRef ? 0 : parent === curveRef ? x
+                                      : (x, width, curveRef.width, mapToItem(curveRef, 0, 0).x)
+    readonly property bool curveSpine: !!curveRef && typeof curveRef.spineX === "function"
+    function curveT2(yInList) {
         if (!curveRef || curveBulge <= 0 || curveRef.height <= 0) return 0
         const half = curveRef.height / 2
-        const t = (curveTop + yInList - half) / half
-        return curveBulge * t * t
+        const t = Math.max(-1, Math.min(1, (curveTop + yInList - half) / half))
+        return t * t
     }
+    // How much shorter than the list the row at y must be.
+    function curveInset(yInList) {
+        if (!curveRef) return 0
+        if (curveSpine)
+            return Math.max(0, curveLeft + width - (curveRef.spineX(curveTop + yInList) - curveClear))
+        return curveBulge * curveT2(yInList)
+    }
+    // How far the row's words step right, following the curve: most at the
+    // middle of the sheet, none at its top and foot.
+    function curveShift(yInList) { return curveRef ? curveBulge * (1 - curveT2(yInList)) : 0 }
     readonly property var selected: items[currentIndex] || null
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
@@ -103,6 +124,7 @@ ListView {
         readonly property bool current: ListView.isCurrentItem && list.activeFocus
         readonly property bool heading: !!modelData.heading
         readonly property real inset: list.curveInset(y - list.contentY + height / 2)
+        readonly property real shift: list.curveShift(y - list.contentY + height / 2)
         width: list.width - inset
         height: heading ? 56 : list.rowHeight
         radius: Theme.radius
@@ -110,7 +132,7 @@ ListView {
         opacity: modelData.enabled === false ? 0.45 : 1
         Text {
             visible: row.heading
-            anchors { left: parent.left; leftMargin: 28; bottom: parent.bottom; bottomMargin: 8 }
+            anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
             color: list.onBlade ? "#444b51" : Theme.accent
             font.family: Theme.font
@@ -145,7 +167,7 @@ ListView {
 
         Column {
             visible: !row.heading
-            anchors { left: parent.left; leftMargin: 28 + (list.curveRef ? list.curveBulge - row.inset : 0)
+            anchors { left: parent.left; leftMargin: 28 + row.shift
                       right: detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width

@@ -18,6 +18,15 @@ Item {
     property real labelSize: 34
     readonly property real shadowW: 22
     property real reach: 640
+    // Paint only the strip (a sheet's own edge, OBS-03): what lies inside it
+    // shows through, meeting it along the same curve. Off for the blades
+    // stacked one under another, which are solid all the way under.
+    property bool clipInner: false
+    // Where the strip's inner boundary is at y, in this item.
+    function innerX(y) {
+        const t = (y - height / 2) / (height / 2)
+        return rightSide ? shadowW + bulge * t * t + strip : width - shadowW - bulge * t * t - strip
+    }
     x: rightSide ? inner - shadowW : inner + shadowW - reach
     width: reach
 
@@ -34,6 +43,7 @@ Item {
         readonly property real g0: 0.14
         readonly property real g1: 0.80
         readonly property real coloured: edge.coloured ? 1 : 0
+        readonly property real clipInner: edge.clipInner ? 1 : 0
         fragmentShader: "qrc:/shaders/bladeedge.frag.qsb"
     }
     Text {

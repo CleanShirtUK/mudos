@@ -18,6 +18,20 @@ Item {
     // How far the guide sheet's edge bows: lists on it follow the curve
     // (MenuList.curveRef: this panel).
     readonly property real curveBulge: 22
+    // The guide sheet's curved metal edge (OBS-03): `spineGap` in from the
+    // right at its middle, `spineStrip` wide, bowing in by curveBulge at the
+    // top and foot. The sheet, its bands and the strip all meet along
+    // spineX(y), the strip's inner curve.
+    readonly property real spineGap: 8
+    readonly property real spineStrip: 64
+    function spineX(y) {
+        if (!guideBlade || height <= 0) return width
+        const t = (y - height / 2) / (height / 2)
+        return width - spineGap - spineStrip - curveBulge * t * t
+    }
+    // The right margin that keeps straight-edged content (a header, a grid)
+    // clear of the strip at every height: its furthest-in point and a gap.
+    readonly property real bladeRightInset: guideBlade ? spineGap + spineStrip + curveBulge + 28 : 0
 
     Glass {
         anchors.fill: parent
@@ -30,8 +44,8 @@ Item {
         active: panel.blade
         sourceComponent: Component {
             Item {
-                Blades.BladeMetal {
-                    width: parent.width - (panel.guideBlade ? 40 : 0)
+                Blades.BladeMetal {   // under the strip, ending well short of its outer edge
+                    width: parent.width - (panel.guideBlade ? panel.spineGap + panel.curveBulge + 10 : 0)
                     height: parent.height
                 }
                 Rectangle {
@@ -45,26 +59,29 @@ Item {
                 }
                 Blades.BladeBand {   // its end follows the edge's curve (OBS-03)
                     visible: panel.guideBlade
-                    width: parent.width - 40
+                    width: parent.width - panel.spineGap - panel.curveBulge - 10
                     height: panel.bladeHeader
                     bulge: panel.curveBulge
                     bladeHeight: parent.height
+                    lineInset: panel.spineStrip - panel.curveBulge - 10
                 }
                 Blades.BladeBand {
                     visible: panel.guideBlade
                     anchors.bottom: parent.bottom
-                    width: parent.width - 40
+                    width: parent.width - panel.spineGap - panel.curveBulge - 10
                     height: panel.bladeFooter
                     footer: true
                     bulge: panel.curveBulge
                     bladeHeight: parent.height
                     bladeY: parent.height - height
+                    lineInset: panel.spineStrip - panel.curveBulge - 10
                 }
-                Blades.BladeEdge {
+                Blades.BladeEdge {   // only its strip: the sheet shows up to its curve
                     visible: panel.guideBlade
-                    inner: parent.width - 8
-                    reach: 124
-                    strip: 64
+                    clipInner: true
+                    inner: parent.width - panel.spineGap
+                    reach: panel.spineStrip + panel.curveBulge + 2 * shadowW
+                    strip: panel.spineStrip
                     bulge: panel.curveBulge
                     height: parent.height
                     grooveTop: parent.height * 0.25
