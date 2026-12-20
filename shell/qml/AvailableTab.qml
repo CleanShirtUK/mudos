@@ -17,16 +17,24 @@ FocusScope {
     property var readyPorts: []
     property bool portsLoading: false
     property bool portsUnavailable: false
+    // Only the first check says so above the shelves: later ones (after
+    // every finished job) ran quietly, but the note appearing and going
+    // moved every shelf and faded the top edge for a moment (FB-03).
+    property bool portsChecked: false
     function loadReadyPorts() {
         if (portsLoading) return
         portsLoading = true
         Backend.call("ports.ready", {}, (r, err) => {
             tab.portsLoading = false
+            tab.portsChecked = true
             tab.portsUnavailable = !!err
-            if (!err) tab.readyPorts = r || []
+            if (err) return
+            // The same list again changes nothing (no rows rebuilt).
+            const next = r || []
+            if (JSON.stringify(next) !== JSON.stringify(tab.readyPorts)) tab.readyPorts = next
         })
     }
-    Component.onCompleted: loadReadyPorts()
+    Component.onCompleted: { syncShelves(); loadReadyPorts() }
     onVisibleChanged: if (visible) loadReadyPorts()
     Connections {
         target: Backend
@@ -40,6 +48,32 @@ FocusScope {
         const list = Sources.available()
         return tab.readyPorts.length ? [{ ports: true }].concat(list) : list
     }
+    // The shelves, by key, in a model changed in place (FB-03): any store's
+    // state changing (updating, signed in, a count) made a new shelfList,
+    // and handing that to the ListView rebuilt every shelf and put the
+    // selection back on the first line while the player was further down.
+    // Now a shelf that stays keeps its row and its place; only shelves that
+    // come or go are inserted or removed, and each reads its current data
+    // from shelfInfo.
+    function shelfKey(s) { return s.ports ? "ports" : s.provider.id + "/" + (s.platform ? s.platform.id : "") }
+    property var shelfInfo: ({})
+    ListModel { id: shelfModel }
+    function syncShelves() {
+        const next = tab.shelfList, info = {}
+        const keys = next.map(shelfKey)
+        next.forEach((s, i) => info[keys[i]] = s)
+        tab.shelfInfo = info
+        for (let i = shelfModel.count - 1; i >= 0; i--)
+            if (!(shelfModel.get(i).key in info)) shelfModel.remove(i)
+        for (let i = 0; i < keys.length; i++) {
+            if (i < shelfModel.count && shelfModel.get(i).key === keys[i]) continue
+            let from = -1
+            for (let j = i + 1; j < shelfModel.count; j++) if (shelfModel.get(j).key === keys[i]) { from = j; break }
+            if (from >= 0) shelfModel.move(from, i, 1)
+            else shelfModel.insert(i, { key: keys[i] })
+        }
+    }
+    onShelfListChanged: syncShelves()
     readonly property var noProvider: ({ id: "", name: "", available: true, needsAccount: false })
     readonly property bool anyRefreshing: Backend.providers.some(p => !!p.refreshing)
 
@@ -77,7 +111,7 @@ FocusScope {
             rightMargin: tab.footer > 0 ? -28 : 0
             bottomMargin: tab.footer > 0 ? tab.footer + 4 : 0
         }
-        model: tab.shelfList
+        model: shelfModel
         spacing: 32
         topMargin: 8
         clip: true
@@ -93,7 +127,7 @@ FocusScope {
         header: Item {   // its height from the text's: on the Text itself that looped
             width: shelves.width
             height: visible ? note.implicitHeight + 20 : 0
-            visible: tab.portsUnavailable || tab.portsLoading
+            visible: tab.portsUnavailable || (tab.portsLoading && !tab.portsChecked)
             Text {
                 id: note
                 x: tab.side
@@ -110,8 +144,9 @@ FocusScope {
 
         delegate: FocusScope {
             id: shelf
-            required property var modelData
+            required property string key
             required property int index
+            readonly property var modelData: tab.shelfInfo[key] || ({})
             // The native-versions shelf: store cards, no provider.
             readonly property bool portsShelf: !!modelData.ports
             readonly property var provider: modelData.provider || tab.noProvider
@@ -338,10 +373,12 @@ FocusScope {
         }
     }
 
+    // No fade along the top (FB-04): it dimmed the title of whichever shelf
+    // the list had scrolled to, and the note above the shelves coming and
+    // going switched it on for a moment (FB-03). Only the foot fades.
     EdgeFade {
         id: shelvesFade
         target: shelves
-        topFadeHeight: shelves.contentY > shelves.originY + shelves.topMargin + 4 ? 72 : 0
         fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 115 : 140)
     }
 
