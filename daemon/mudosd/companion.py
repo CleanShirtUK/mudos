@@ -42,11 +42,22 @@ log = logging.getLogger("mudosd.companion")
 
 PORT = 8090
 PAIR_TTL = 300.0
+PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIR_PIN_MAX_ATTEMPTS = 5
 REQUEST_TTL = 1800.0
 COOKIE = "mudos_device"
 MAX_HEADER = 16 * 1024
 # Folder hints a player may pick for files the console cannot identify itself.
 SAFE_NAME = re.compile(r"[^\w .,()\[\]+&!'#@-]", re.UNICODE)
+
+
+def _new_pair_pin() -> str:
+    chars = "".join(secrets.choice(PAIR_PIN_ALPHABET) for _ in range(6))
+    return f"{chars[:3]}-{chars[3:]}"
+
+
+def _normalise_pin(raw: str) -> str:
+    return re.sub(r"[\s-]+", "", str(raw or "")).upper()
 
 
 class Companion:
@@ -55,7 +66,9 @@ class Companion:
         self.port = port
         self._server: asyncio.base_events.Server | None = None
         self._pair_code = ""
+        self._pair_pin = ""
         self._pair_until = 0.0
+        self._pair_attempts = 0
         self._refresh_handle: asyncio.TimerHandle | None = None
         # One-time links asking for one file: {token: {key, title, ask, note, extensions, accept, until}}
         self._requests: dict[str, dict] = {}
@@ -98,12 +111,13 @@ class Companion:
 
     # ---- RPC -----------------------------------------------------------------------
     def rpc_status(self) -> dict:
-        pairing = self._pair_code and time.monotonic() < self._pair_until
+        pairing = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
         base = f"http://{_lan_address()}:{self.port}"
         return {
             "running": self._server is not None,
             "url": base + "/",
-            "pairUrl": f"{base}/pair?code={self._pair_code}" if pairing else "",
+            "pairUrl": f"{base}/pair?code={self._pair_code}" if pairing and self._pair_code else "",
+            "pairPin": self._pair_pin if pairing else "",
             "pairExpires": max(0, int(self._pair_until - time.monotonic())) if pairing else 0,
             "devices": [{"id": k, "name": v.get("name", "Device"), "added": v.get("added", 0),
                          "lastSeen": v.get("lastSeen", 0)} for k, v in self._devices().items()],
@@ -113,6 +127,8 @@ class Companion:
         if not self._server:
             raise RpcError("the companion page is not running")
         self._pair_code = secrets.token_urlsafe(9)
+        self._pair_pin = _new_pair_pin()
+        self._pair_attempts = 0
         self._pair_until = time.monotonic() + PAIR_TTL
         return self.rpc_status()
 
@@ -273,7 +289,7 @@ class Companion:
         return target
 
     def rpc_stop_pairing(self) -> None:
-        self._pair_code, self._pair_until = "", 0.0
+        self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
 
     def rpc_remove_device(self, device_id: str) -> None:
         devices = self._devices()
@@ -320,8 +336,8 @@ class Companion:
             writer.close()
 
     async def _route(self, method, path, query, headers, reader, writer) -> None:
-        if method == "GET" and path == "/pair":
-            await self._pair(query, headers, writer)
+        if path == "/pair" and method in ("GET", "POST"):
+            await self._pair(method, query, headers, reader, writer)
             return
         if path.startswith("/send/"):           # a one-time link: its token is the only key
             token = path[len("/send/"):]
@@ -407,14 +423,52 @@ class Companion:
         else:
             await _respond(writer, 404, "text/plain", b"Not found")
 
-    async def _pair(self, query, headers, writer) -> None:
-        code = (query.get("code") or [""])[0]
-        valid = (self._pair_code and time.monotonic() < self._pair_until
-                 and secrets.compare_digest(code, self._pair_code))
-        if not valid:
-            await _respond(writer, 403, "text/html; charset=utf-8", PAGE_EXPIRED.encode())
+    async def _pair(self, method, query, headers, reader, writer) -> None:
+        code = ""
+        pin = ""
+        if method == "POST":
+            try:
+                length = int(headers.get("content-length", "0") or "0")
+            except ValueError:
+                await _respond(writer, 400, "text/plain", b"Bad Content-Length")
+                return
+            if length < 0 or length > 1024:
+                await _respond(writer, 400, "text/plain", b"Request body too large")
+                return
+            raw = await asyncio.wait_for(reader.readexactly(length), 10) if length else b""
+            ctype = headers.get("content-type", "").lower()
+            if "application/json" in ctype:
+                try:
+                    data = json.loads(raw.decode("utf-8", errors="replace") or "{}")
+                except ValueError:
+                    data = {}
+                if isinstance(data, dict):
+                    code = str(data.get("code") or "")
+                    pin = str(data.get("pin") or "")
+            else:
+                form = urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"))
+                code = (form.get("code") or [""])[0]
+                pin = (form.get("pin") or [""])[0]
+        else:
+            code = (query.get("code") or [""])[0]
+            pin = (query.get("pin") or [""])[0]
+
+        active = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
+        code_ok = bool(active and code and self._pair_code and secrets.compare_digest(code, self._pair_code))
+        norm_in = _normalise_pin(pin)
+        norm_want = _normalise_pin(self._pair_pin)
+        pin_ok = bool(active and norm_in and norm_want and secrets.compare_digest(norm_in, norm_want))
+        if not (code_ok or pin_ok):
+            if pin and active:
+                self._pair_attempts += 1
+                if self._pair_attempts >= PAIR_PIN_MAX_ATTEMPTS:
+                    self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
+                    self._push()
+            page = PAGE_UNPAIRED_ERROR if (method == "POST" or pin) else PAGE_EXPIRED
+            await _respond(writer, 403, "text/html; charset=utf-8", page.encode())
             return
-        self._pair_code, self._pair_until = "", 0.0  # one device per code
+
+        self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0  # one device per code
         token = secrets.token_urlsafe(32)
         devices = self._devices()
         device_id = secrets.token_hex(4)
@@ -711,15 +765,30 @@ _STYLE = """
  ul{list-style:none;padding:0} li{padding:8px 0;border-bottom:1px solid #232836;display:flex;justify-content:space-between;gap:12px}
  .bar{height:4px;background:#232836;border-radius:2px;margin-top:6px}.bar i{display:block;height:100%;background:#5aa0ff;border-radius:2px}
  .err{color:#ff7a7a}.ok{color:#6fd08c}
+ .pair-form{display:flex;gap:10px;align-items:center;margin:18px 0}
+ .pair-form input[name="pin"]{font:600 20px ui-monospace,monospace;letter-spacing:0.18em;text-transform:uppercase;padding:10px 14px;width:180px;text-align:center;border-radius:10px;border:1px solid #3a4152;background:#1b1f29;color:#eef0f5}
+ .pair-form button{padding:11px 20px;font-weight:600;background:#5aa0ff;color:#0b1220;border:none;cursor:pointer}
 </style>"""
 
+_PAIR_FORM = """<form class="pair-form" method="post" action="/pair">
+  <input name="pin" type="text" placeholder="ABC-DEF" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" autofocus required>
+  <button type="submit">Pair</button>
+</form>"""
+
 PAGE_UNPAIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
-<h1>Pair this device first</h1>
-<p>On the console, open <b>Tools &rsaquo; Files from your phone</b> and scan the code shown there.</p>"""
+<h1>Pair this device</h1>
+<p>On the console, open <b>Tools &rsaquo; Files from phone or computer</b>. Scan the QR code with a phone, or enter the 6-character code shown on screen:</p>
+{_PAIR_FORM}"""
+
+PAGE_UNPAIRED_ERROR = f"""<!doctype html><title>Mudos</title>{_STYLE}
+<h1>Pair this device</h1>
+<p class="err">That code did not match or has expired. Check the code on the console and try again.</p>
+<p>On the console, open <b>Tools &rsaquo; Files from phone or computer</b>. Scan the QR code with a phone, or enter the 6-character code shown on screen:</p>
+{_PAIR_FORM}"""
 
 PAGE_EXPIRED = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>That pairing code has expired</h1>
-<p>Open <b>Tools &rsaquo; Files from your phone</b> on the console again for a fresh code.</p>"""
+<p>Open <b>Tools &rsaquo; Files from phone or computer</b> on the console again for a fresh code.</p>"""
 
 PAGE_MISSING = f"""<!doctype html><title>Mudos</title>{_STYLE}
 <h1>The companion page is missing</h1><p>Reinstall the console software.</p>"""

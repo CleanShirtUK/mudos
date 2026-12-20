@@ -67,7 +67,7 @@ SubPage {
             items: [
                 { text: "SteamGridDB", detail: page.status.sgdb ? "Key set" : "Not set", action: () => page.editing = true },
                 { text: "IGDB", detail: page.status.igdb ? "Key set" : "Not set", action: () => page.editing = true },
-                { text: "Enter keys from your phone", action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
+                { text: qsTr("Enter keys from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
                 { text: "Look every game up again", enabled: !page.status.running,
                   action: () => Backend.call("metadata.refresh", {}, (r, err) => { if (err) page.shell.toast(err, "bad") }) },
             ]

@@ -47,7 +47,7 @@ SubPage {
         rowHeight: 96
         focus: !page.editing
         items: [{ text: page.status.username ? "Change sign-in" : "Sign in", action: () => page.editing = true },
-                { text: "Sign in from your phone", action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) }]
+                { text: qsTr("Sign in from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) }]
                .concat(page.status.username ? [{ text: "Sign out", danger: true,
                    action: () => Backend.call("achievements.retroSignOut", {}, (r, err) => {
                        if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Signed out of RetroAchievements", "good") }

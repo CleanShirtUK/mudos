@@ -123,6 +123,63 @@ class Server(unittest.IsolatedAsyncioTestCase):
         status, _, _ = await request(self.port, "GET", "/api/inbox", headers={"Cookie": cookie})
         self.assertEqual(status, 403)                       # removed devices lose access
 
+    async def test_pin_pairing_and_lockout(self):
+        status, _, body = await request(self.port, "GET", "/")
+        self.assertEqual(status, 403)
+        self.assertIn(b'<form class="pair-form" method="post" action="/pair">', body)
+        self.assertIn(b'name="pin"', body)
+
+        started = self.c.rpc_start_pairing()
+        pin = started["pairPin"]
+        self.assertRegex(pin, r"^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$")
+        self.assertEqual(self.c.rpc_status()["pairPin"], pin)
+
+        self.c.rpc_stop_pairing()
+        self.assertEqual(self.c.rpc_status()["pairPin"], "")
+
+        started = self.c.rpc_start_pairing()
+        pin = started["pairPin"]
+        url_code = started["pairUrl"].split("code=")[1]
+        plain = pin.replace("-", "").lower()
+
+        status, hdrs, _ = await request(
+            self.port,
+            "POST",
+            "/pair",
+            body=f"pin={plain}".encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Mozilla (X11; Linux)"},
+        )
+        self.assertEqual(status, 303)
+        cookie = hdrs["Set-Cookie"].split(";")[0]
+        # Both PIN and QR token are invalidated once one device pairs.
+        status, _, _ = await request(self.port, "GET", f"/pair?code={url_code}")
+        self.assertEqual(status, 403)
+        status, _, err_body = await request(
+            self.port, "POST", "/pair", body=f"pin={pin}".encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIn(b"did not match or has expired", err_body)
+        status, _, _ = await request(self.port, "GET", "/", headers={"Cookie": cookie})
+        self.assertEqual(status, 200)
+
+        # Five wrong PIN attempts invalidate the pairing session.
+        fresh = self.c.rpc_start_pairing()
+        fresh_pin = fresh["pairPin"]
+        for _ in range(5):
+            status, _, err_body = await request(
+                self.port, "POST", "/pair", body=b"pin=ZZZ-ZZZ",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            self.assertEqual(status, 403)
+            self.assertIn(b"did not match or has expired", err_body)
+        self.assertEqual(self.c.rpc_status()["pairPin"], "")
+        status, _, _ = await request(
+            self.port, "POST", "/pair", body=f"pin={fresh_pin}".encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(status, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

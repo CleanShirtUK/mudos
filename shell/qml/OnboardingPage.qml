@@ -129,7 +129,7 @@ FocusScope {
               { label: qsTr("Library"), value: qsTr("Play your installed games") },
               { label: qsTr("Available"), value: qsTr("Install in one press") },
               { label: qsTr("Store"), value: qsTr("Find new games") },
-              { label: qsTr("Your own files"), value: qsTr("Tools › Files from your phone") },
+              { label: qsTr("Your own files"), value: qsTr("Tools › Files from phone or computer") },
               { label: qsTr("Saves"), value: qsTr("Follow you through the cloud") },
               { label: qsTr("Later"), value: qsTr("Accounts, Wi-Fi, streaming and saves are in System") },
           ],

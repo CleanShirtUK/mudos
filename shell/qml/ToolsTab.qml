@@ -40,10 +40,10 @@ FocusScope {
                        { label: "Motion quality", value: Math.round(fgSettings.flowScale * 100) + "%" },
                    ],
                    note: frameGen.reason || "Each game's page can turn it on or off for that game." } },
-        { text: "Files from your phone", icon: "phone", subtitle: "Inbox",
+        { text: qsTr("Files from phone or computer"), icon: "phone", subtitle: qsTr("Inbox"),
           detail: (companion.devices || []).length ? (companion.devices.length === 1 ? "1 device" : companion.devices.length + " devices") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: tab.shell }),
-          panel: { title: "Files from your phone",
+          panel: { title: qsTr("Files from phone or computer"),
                    about: "Send ROMs, firmware and keys from a phone or laptop on the same network, "
                         + "and type long keys there instead of here.",
                    facts: companion.running ? [
@@ -51,7 +51,7 @@ FocusScope {
                        { label: "Paired devices", value: String((companion.devices || []).length) },
                    ] : [{ label: "Status", value: "Not running", tone: "bad" }],
                    qr: companion.running ? companion.url : "",
-                   qrCaption: "Scan with your phone's camera. Open this tool to pair a new device." } },
+                   qrCaption: qsTr("Scan with a phone, or open this tool for a computer pairing code.") } },
         { text: "Downloads", icon: "download",
           detail: active.length ? active.length + " active" : "",
           action: () => tab.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: tab.shell }),

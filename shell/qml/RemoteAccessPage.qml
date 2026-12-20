@@ -56,7 +56,7 @@ SubPage {
             { label: "Saved logs", value: page.logs.length ? page.logs[0].name.replace("mudos-logs-", "").replace(".tar.gz", "")
                                                            : "None" },
         ],
-        note: qsTr("Turn on Remote access, pair the computer using Files from your phone, then request a key in Remote access on its companion page. Compare the fingerprint and approve on this console.") })
+        note: qsTr("Turn on Remote access, pair the computer using Files from phone or computer, then request a key in Remote access on its companion page. Compare the fingerprint and approve on this console.") })
     asideMinHeight: 520
 
     MenuList {

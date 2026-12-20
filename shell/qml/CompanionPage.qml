@@ -6,9 +6,9 @@ import Mudos
 // page shows a one-time pairing code; leaving it closes pairing again.
 SubPage {
     id: page
-    title: "Files from your phone"
-    hints: (status.devices || []).length ? [{ button: "a", text: "Remove" }, { button: "b", text: "Back" }]
-                                         : [{ button: "b", text: "Back" }]
+    title: qsTr("Files from phone or computer")
+    hints: (status.devices || []).length ? [{ button: "a", text: qsTr("Remove") }, { button: "b", text: qsTr("Back") }]
+                                         : [{ button: "b", text: qsTr("Back") }]
     property var status: ({})
     property int secondsLeft: 0
 
@@ -35,12 +35,13 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "companion.paired") {
-                page.shell.toast(params.name + " paired. Open the page on it to send files.", "good")
+                page.shell.toast(qsTr("%1 paired. Open the page on it to send files.").arg(params.name), "good")
                 page.load(true)       // the code was used: offer another
             } else if (method === "companion.changed") {
                 page.status = Object.assign({}, page.status, { devices: params.devices })
+                if (page.visible && params.pairPin === "") page.load(true)
             } else if (method === "companion.received") {
-                page.shell.toast("Received " + params.name, "info")
+                page.shell.toast(qsTr("Received %1").arg(params.name), "info")
             }
         }
     }
@@ -50,26 +51,55 @@ SubPage {
         spacing: 72
 
         Column {
-            spacing: 20
-            width: 420
+            spacing: 16
+            width: 340
             Rectangle {
-                width: 420; height: 420
+                width: 340; height: 340
                 radius: Theme.radius
                 color: "white"
                 Image {
-                    anchors { fill: parent; margins: 24 }
+                    anchors { fill: parent; margins: 20 }
                     source: page.status.pairUrl ? "image://qr/" + encodeURIComponent(page.status.pairUrl) : ""
-                    sourceSize: Qt.size(372, 372)
+                    sourceSize: Qt.size(300, 300)
                     smooth: false
                     fillMode: Image.PreserveAspectFit
                 }
                 BusyDots { anchors.centerIn: parent; visible: !page.status.pairUrl }
             }
+            Rectangle {
+                visible: !!(page.status.pairPin)
+                width: parent.width
+                height: pinCol.implicitHeight + 24
+                radius: Theme.radius
+                color: Theme.surface
+                Column {
+                    id: pinCol
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("Pairing code")
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: page.status.pairPin || ""
+                        color: Theme.accent
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textLarge
+                        font.weight: Font.Bold
+                        font.letterSpacing: 6
+                    }
+                }
+            }
             Text {
                 width: parent.width
-                text: page.status.pairUrl ? "Code changes in " + Math.floor(page.secondsLeft / 60) + ":"
-                                              + String(page.secondsLeft % 60).padStart(2, "0")
-                                          : page.status.running === false ? "The file service is not running." : ""
+                text: page.status.pairUrl ? qsTr("Code changes in %1:%2")
+                                                .arg(Math.floor(page.secondsLeft / 60))
+                                                .arg(String(page.secondsLeft % 60).padStart(2, "0"))
+                                          : page.status.running === false ? qsTr("The file service is not running.") : ""
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -78,14 +108,13 @@ SubPage {
         }
 
         Column {
-            width: parent.width - 420 - 72
+            width: parent.width - 340 - 72
             spacing: 28
             Text {
                 width: parent.width
-                text: "Scan the code with your phone's camera. It opens a page where you can send games, "
-                      + "ROMs and BIOS files to the console (it sorts them into your library), browse, download, "
-                      + "rename or delete what is already on it (ROMs, saves, screenshots), and enter the keys "
-                      + "for game info and artwork. Your phone stays paired, so next time just open:"
+                text: qsTr("Scan the QR code with your phone, or open this address on a computer and enter the pairing code. "
+                      + "You can send games, ROMs and BIOS files, manage saves and screenshots, and enter metadata or SSH keys. "
+                      + "Paired devices stay authorised, so next time just open:")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
