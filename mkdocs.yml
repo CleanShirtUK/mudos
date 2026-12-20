@@ -1,0 +1,79 @@
+site_name: Mudos User Guide
+site_description: Set up your Mudos console, find games and make the most of your hardware.
+site_url: https://cleanshirtuk.github.io/mudos/
+repo_url: https://github.com/CleanShirtUK/mudos
+repo_name: CleanShirtUK/mudos
+docs_dir: docs-site
+site_dir: site
+exclude_docs: |
+  SCREENSHOTS_TODO.md
+strict: true
+theme:
+  name: material
+  logo: null
+  icon:
+    logo: material/gamepad-variant
+  palette:
+    - scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+    - scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+  features:
+    - navigation.instant
+    - navigation.instant.progress
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.tabs.link
+plugins:
+  - search
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+extra_css:
+  - assets/stylesheets/extra.css
+nav:
+  - Getting Started:
+      - Introduction: index.md
+      - Choosing your hardware & requirements: getting-started/requirements.md
+      - Installing Mudos: getting-started/install.md
+  - Using Mudos Every Day:
+      - Navigating the console: everyday/navigation.md
+      - In-game guide, performance & controls: everyday/guide.md
+  - Games, Stores & Game Pass:
+      - Connecting your game stores: games/stores.md
+      - Xbox Game Pass & external publishers: games/game-pass.md
+      - Community clients & private servers: games/community-clients.md
+  - Emulation, Native Ports & Mods:
+      - Emulators, ROMs & BIOS files: emulation/emulators.md
+      - Native versions (ports & recompilations): emulation/native-versions.md
+      - Installing mods: emulation/mods.md
+  - Files, Saves, Friends & Streaming:
+      - Sending files from a phone or computer: connected/files.md
+      - Cloud saves & Home Saves: connected/saves.md
+      - Friends, achievements & streaming: connected/friends-streaming.md
+  - Hardware Tuning:
+      - ASRock BC-250 guide: hardware/bc250.md
+      - Steam Deck guide: hardware/steam-deck.md
+  - Updates, Safety & Recovery:
+      - Keeping Mudos up to date: recovery/updates.md
+      - Snapshots, reset & factory restore: recovery/snapshots.md
+      - Troubleshooting & FAQ: recovery/faq.md
+  - Credits & Open-Source Projects: credits.md

@@ -2,3 +2,6 @@ shell/build/
 __pycache__/
 *.pyc
 third_party/discord-social-sdk/
+
+# MkDocs generated output
+/site/
