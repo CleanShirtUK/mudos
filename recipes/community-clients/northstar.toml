@@ -1,0 +1,38 @@
+# Northstar (R2Northstar/Northstar): Titanfall 2 multiplayer on community
+# servers, with mods. Its release is one zip (Northstar.release.v<version>.zip)
+# extracted into the game's own folder: NorthstarLauncher.exe, R2Northstar/
+# (Northstar.dll, plugins, the core mods) and bin/x64_retail/wsock32.dll, the
+# proxy that loads Northstar when Titanfall2.exe is started with -northstar.
+# Under Proton that proxy must win over Wine's own wsock32
+# (WINEDLLOVERRIDES="wsock32=n,b"), as Northstar's Linux guide sets up.
+# Removed, its files go and any game file it replaced comes back; mods the
+# player added to R2Northstar/mods stay.
+id = "northstar"
+name = "Northstar"
+summary = "Community servers, custom game modes and mods for Titanfall 2"
+homepage = "https://northstar.tf"
+kind = "community-client"
+replaces_vanilla = false
+notes = "Titanfall 2 checks your EA account when it starts: sign in to the EA app once. Turn Northstar off to play the original multiplayer and campaign as they were."
+
+[source]
+repo = "R2Northstar/Northstar"
+assets = ['^Northstar\.release\.v[0-9.]+\.zip$']
+prerelease = false
+
+[install]
+layout = "overlay"
+
+[launch]
+append_after = "Titanfall2.exe"
+args = ["-northstar"]
+env = { WINEDLLOVERRIDES = "wsock32=n,b" }
+
+[[games]]
+provider = "steam"
+app_id = "1237970"
+title = "Titanfall 2"
+
+[[games]]
+provider = "ea"
+title = "Titanfall 2"

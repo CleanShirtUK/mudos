@@ -99,6 +99,10 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.launcher = Launcher(ctx)
     ctx.library = Library(ctx, build_providers(ctx))
     ctx.mods = Mods(ctx)
+    from .community_clients import CommunityClients
+    from .library import use_community_clients
+    ctx.clients = CommunityClients(ctx)
+    use_community_clients(ctx.clients)
     ctx.metadata = Metadata(ctx)
     ctx.framegen = FrameGen(ctx)
     from .prefetch import Prefetch
@@ -116,6 +120,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("session", Session(ctx))
     ctx.rpc.register_object("library", ctx.library)
     ctx.rpc.register_object("mods", ctx.mods)
+    ctx.rpc.register_object("clients", ctx.clients)
     ctx.rpc.register_object("metadata", ctx.metadata)
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)

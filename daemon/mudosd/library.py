@@ -68,6 +68,26 @@ PLAY_WITH: dict[str, str] = {}         # game id → "game" or a port's game id
 # play history, saves and per-game Controls. The Game Pass listing links to it.
 PARTNER_STATES: dict[str, dict] = {}
 
+# Community clients (community_clients.CommunityClients), once the daemon has
+# them: which a game can use, and whether one plays it when its own client
+# cannot (EA Javelin). Set by use_community_clients().
+COMMUNITY: list = [None]
+
+
+def use_community_clients(clients) -> None:
+    COMMUNITY[0] = clients
+
+
+def community_info(game: dict) -> list[dict]:
+    clients = COMMUNITY[0]
+    return clients.info(game) if clients is not None else []
+
+
+def rescued(game: dict) -> bool:
+    """Its own client cannot run here, but a community client plays it."""
+    clients = COMMUNITY[0]
+    return clients is not None and clients.rescues(game)
+
 
 def play_via(game: dict) -> str:
     """The port Play starts for this game, or "" for the game itself: the
@@ -93,6 +113,15 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
     storage_name = storage.drive_name(storage_id) if storage is not None else ("Internal Storage" if storage_id == "internal" else storage_id)
     compat_badge = compat.cached_for(game) if compat is not None else {}
     partner = PARTNER_STATES.get(game["id"], {})
+    clients = community_info(game)
+    blocked = partner.get("unsupported", game["extra"].get("unsupported", ""))
+    # Not dead when a community client plays it: the card says so, the page
+    # explains why the original cannot run and offers the client.
+    saved_by = next((c for c in clients if c["replacesVanilla"]), None) if blocked else None
+    if saved_by:
+        compat_badge = {"tier": "community", "source": "community", "label": saved_by["name"],
+                        "plain": f"Plays with {saved_by['name']}", "plainTone": "good",
+                        "upstream": blocked}
     linked = partner.get("partnerGameId", "")
     # A Game Pass title that Battle.net, Ubisoft Connect or the EA app installs
     # and launches is that publisher's game, included with Game Pass: it is
@@ -131,8 +160,13 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "customArt": sorted(k for k, v in (user.get("art") or {}).items() if v),
         # BIOS files an emulated game still needs.
         "needs": game["extra"].get("missing", []),
-        # Why it can never run here (anti-cheat), or "".
-        "unsupported": partner.get("unsupported", game["extra"].get("unsupported", "")),
+        # Why it can never run here (anti-cheat), or "". With a community
+        # client that plays it, "" here and the reason in vanillaUnsupported.
+        "unsupported": "" if saved_by else blocked,
+        "vanillaUnsupported": blocked if saved_by else "",
+        "anticheat": game["extra"].get("anticheat", "") if blocked else "",
+        # [{id, name, summary, kind, installed, enabled, version, ...}]
+        "communityClients": clients,
         "managedInstall": (
             bool(game["extra"].get("managedInstall"))
             or (
@@ -854,7 +888,7 @@ class Library:
             raise RpcError("A game is already starting.", code=409)
         game = self.game(game_id)
         if client_id := game["extra"].get("partnerLauncher"):
-            if game["extra"].get("unsupported"):
+            if game["extra"].get("unsupported") and not rescued(game):
                 raise RpcError(game["extra"]["unsupported"], code=412)
             self.update_partners()
             state = PARTNER_STATES.get(game_id, {})
@@ -870,7 +904,13 @@ class Library:
     async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
         if game["extra"].get("unsupported"):
-            raise RpcError(game["extra"]["unsupported"], code=412)
+            clients = COMMUNITY[0]
+            if clients is None or not clients.active(game):
+                if rescued(game):
+                    names = " or ".join(c.name for c in clients.for_game(game) if c.replaces_vanilla)
+                    raise RpcError(f"{game['extra']['unsupported']} Install {names} from its page to play it.",
+                                   code=412)
+                raise RpcError(game["extra"]["unsupported"], code=412)
         via = self.play_with(game)
         if not game["installed"] and not via:
             raise RpcError(f"{game['title']} is not installed", code=412)
@@ -911,6 +951,8 @@ class Library:
                 self.ctx.runners.apply_to_spec(target, spec, extra_env=tuning_env)
                 if hasattr(self.ctx, "tuning"):
                     self.ctx.tuning.wrap_spec(target, spec)
+            if not port and COMMUNITY[0] is not None:
+                COMMUNITY[0].apply(target, spec)       # its community client, when Play uses one
             if hasattr(self.ctx, "mods"):
                 self.ctx.mods.prepare(target, spec)
             self.ctx.launcher.set_stage(f"Starting {game['title']}…", "Launching process")
@@ -971,7 +1013,7 @@ class Library:
         install job, or another's that needs it first (a port installing the
         store game it plays, as one download)."""
         game = self.game(game_id)
-        if game["extra"].get("unsupported"):
+        if game["extra"].get("unsupported") and not rescued(game):
             raise RpcError(game["extra"]["unsupported"], code=412)
         if client_id := game["extra"].get("partnerLauncher"):
             partner = self.providers.get(client_id)
@@ -1100,7 +1142,7 @@ class Library:
     def rpc_install(self, game_id: str, storage_id: str = "", platform: str = "") -> dict | Awaitable[dict]:
         game = self.game(game_id)
         if client_id := game["extra"].get("partnerLauncher"):
-            if game["extra"].get("unsupported"):
+            if game["extra"].get("unsupported") and not rescued(game):
                 raise RpcError(game["extra"]["unsupported"], code=412)
             partner = self.providers.get(client_id)
             if partner and partner.supports_native_install:
@@ -1121,7 +1163,7 @@ class Library:
             partner = self.providers.get(client_id)
             if not partner or not partner.supports_native_install:
                 raise RpcError("Open the game's publisher launcher to install it.", code=412)
-        if game["extra"].get("unsupported"):
+        if game["extra"].get("unsupported") and not rescued(game):
             raise RpcError(game["extra"]["unsupported"], code=412)
         if platform:
             # The build the player picked on the install screen (see

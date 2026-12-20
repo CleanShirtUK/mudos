@@ -73,28 +73,54 @@ Item {
         }
     }
 
-    // Status badge pill (top-left): "Installed", "New", "Playing", or "Unplugged".
+    // Status badge pill (top-left): "Installed", "New", "Playing", "Unplugged",
+    // or "Unsupported" (its anti-cheat refuses Linux: said before a download).
+    readonly property bool unsupported: !!(card.game && card.game.unsupported)
     readonly property string effectiveBadge: card.badge !== "" ? card.badge
-        : (card.game && card.game.driveDisconnected ? "Drive unplugged" : "")
+        : (card.game && card.game.driveDisconnected ? qsTr("Drive unplugged")
+           : card.unsupported ? qsTr("Unsupported") : "")
     readonly property string effectiveBadgeTone: card.badge !== "" ? card.badgeTone
-        : (card.game && card.game.driveDisconnected ? "warn" : "accent")
-    Rectangle {
-        visible: card.effectiveBadge !== ""
+        : (card.game && card.game.driveDisconnected ? "warn" : card.unsupported ? "bad" : "accent")
+    // Played through a subscription rather than owned (a Game Pass title
+    // under its publisher, Battle.net, Ubisoft or the EA app).
+    readonly property bool gamePass: !!(card.game && card.game.entitlement === "gamepass")
+    Column {
         anchors { left: frame.left; top: frame.top; margins: 12 }
-        width: badgeLabel.implicitWidth + 22
-        height: 32
-        radius: Theme.pill(32)
-        color: card.effectiveBadgeTone === "good" ? Theme.good
-             : card.effectiveBadgeTone === "warn" ? Theme.warn
-             : Theme.accent
-        Text {
-            id: badgeLabel
-            anchors.centerIn: parent
-            text: card.effectiveBadge
-            color: "white"
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall - 2
-            font.weight: Font.Bold
+        spacing: 6
+        Rectangle {
+            visible: card.effectiveBadge !== ""
+            width: badgeLabel.implicitWidth + 22
+            height: 32
+            radius: Theme.pill(32)
+            color: card.effectiveBadgeTone === "good" ? Theme.good
+                 : card.effectiveBadgeTone === "warn" ? Theme.warn
+                 : card.effectiveBadgeTone === "bad" ? Theme.bad
+                 : Theme.accent
+            Text {
+                id: badgeLabel
+                anchors.centerIn: parent
+                text: card.effectiveBadge
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall - 2
+                font.weight: Font.Bold
+            }
+        }
+        Rectangle {
+            visible: card.gamePass
+            width: gamePassLabel.implicitWidth + 18
+            height: 26
+            radius: 13
+            color: "#107c10"          // Xbox green: the subscription's own colour
+            Text {
+                id: gamePassLabel
+                anchors.centerIn: parent
+                text: qsTr("Game Pass")
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall - 5
+                font.weight: Font.Bold
+            }
         }
     }
 
@@ -135,10 +161,12 @@ Item {
     readonly property string sourceLabel: {
         const g = card.game || {}
         if (g.partnerLauncher) return Format.providerName(g.partnerLauncher)
-        if (g.gamePass) return qsTr("Game Pass")
+        if (g.gamePass && !card.gamePass) return qsTr("Game Pass")   // else its own badge says so
         const stores = { steam: "Steam", epic: "Epic", gog: "GOG", xodus: "Xbox", kyty_ps5: "PS5",
                          flatpak: "Flathub", ports: "Port", steam_desktop: "Steam" }
         if (stores[g.provider]) return card.storeShown ? "" : stores[g.provider]
+        if (["battlenet", "ubisoft", "ea"].includes(g.provider))
+            return card.storeShown ? "" : Format.providerName(g.provider)
         if (card.systemShown) return ""
         const systems = { psx: "PS1", ps2: "PS2", ps3: "PS3", psp: "PSP", n64: "N64", nes: "NES",
                           snes: "SNES", gb: "Game Boy", gbc: "GBC", gba: "GBA", nds: "DS",

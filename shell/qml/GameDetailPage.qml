@@ -10,7 +10,20 @@ FocusScope {
     // Its own download, or a native version's being installed for it (that
     // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
-                               || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j) || null
+                               || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j)
+                               || clients.map(c => shell.jobFor("client:" + c.id + ":" + gameId)).find(j => !!j) || null
+    // Community clients for it (ReSkate, Northstar): [{id, name, summary,
+    // installed, enabled, replacesVanilla, layout, notes, version}].
+    readonly property var clients: (game && game.communityClients) || []
+    readonly property var activeClient: clients.find(c => c.enabled) || null
+    // Its own client cannot run here (EA Javelin) but a community client plays it.
+    readonly property bool rescued: !!(game && game.vanillaUnsupported)
+    function clientCall(method, c, done) {
+        Backend.call(method, { gameId: gameId, client: c.id }, function (result, error) {
+            if (error) shell.notice(qsTr("%1 for %2").arg(c.name).arg(game.title), error)
+            else if (done) done(result)
+        })
+    }
     readonly property bool running: shell.runningId === gameId
 
     Connections {
@@ -165,8 +178,12 @@ FocusScope {
                          subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "", action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
         } else if (g.unsupported) {
             // Nothing to install or play: the reason is shown above.
+        } else if (g.installed && page.rescued && !page.activeClient) {
+            // The original cannot start here: its community client first (below).
         } else if (g.installed) {
-            items.push({ text: "Play", subtitle: page.ports.some(p => p.installed)
+            items.push({ text: "Play", subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
+                                                 : page.clients.some(c => c.installed) ? qsTr("Original game")
+                                                 : page.ports.some(p => p.installed)
                                                  ? (page.playingWith ? "With " + page.playingWith : "Original game")
                                                  : "", action: () => shell.launch(g.id) })
         } else if (g.partnerLauncher) {
@@ -217,6 +234,35 @@ FocusScope {
                                        : "Native version: gets the game too, one download",
                              enabled: !p.noBuild,
                              action: () => shell.installPort(g.id, p.slug) })
+            }
+        // Community clients: install one, choose whether Play uses it, remove it.
+        if (!running && !job)
+            for (const c of page.clients) {
+                if (!c.installed) {
+                    const needsGame = c.layout === "overlay" && !g.installed
+                    items.push({ text: qsTr("Install %1").arg(c.name),
+                                 subtitle: needsGame ? qsTr("Install %1 first: %2 goes into its folder").arg(g.title).arg(c.name)
+                                           : c.summary,
+                                 enabled: !needsGame,
+                                 action: () => page.clientCall("clients.install", c,
+                                                               () => shell.toast(qsTr("Added to downloads"), "info", shell.gameImage(g.id))) })
+                    continue
+                }
+                if (!page.rescued || c.enabled === false)
+                    items.push({ text: c.enabled ? qsTr("Play the original game") : qsTr("Play with %1").arg(c.name),
+                                 subtitle: c.enabled ? qsTr("%1 stays installed").arg(c.name)
+                                           : qsTr("%1 %2").arg(c.name).arg(c.version),
+                                 action: () => Backend.call("clients.setEnabled",
+                                                            { gameId: g.id, client: c.id, enabled: !c.enabled },
+                                                            function (r, error) { if (error) shell.notice(c.name, error) }) })
+                items.push({ text: qsTr("Remove %1").arg(c.name), danger: true,
+                             subtitle: c.layout === "overlay" ? qsTr("The game's own files come back")
+                                       : qsTr("The game itself stays installed"),
+                             action: () => confirm.ask(qsTr("Remove %1?").arg(c.name),
+                                                       c.layout === "overlay"
+                                                       ? qsTr("Its files leave %1's folder; mods you added stay.").arg(g.title)
+                                                       : qsTr("Its folder is deleted. %1 stays installed.").arg(g.title),
+                                                       qsTr("Remove"), () => page.clientCall("clients.remove", c)) })
             }
         const a = page.achievements
         if (a && a.supported && (a.total > 0 || a.signIn))
@@ -488,6 +534,58 @@ FocusScope {
             maximumLineCount: 7
             elide: Text.ElideRight
         }
+        Rectangle {   // a Game Pass title under its publisher: how it is played
+            visible: !!(page.game.entitlement === "gamepass")
+            width: parent.width
+            height: gamePassText.implicitHeight + 40
+            radius: Theme.radius
+            color: Theme.fade("#107c10", 0.22)
+            border.color: "#107c10"
+            Text {
+                id: gamePassText
+                anchors { fill: parent; margins: 20 }
+                readonly property string launcher: Format.providerName(page.game.partnerLauncher || page.game.provider)
+                text: {
+                    const g = page.game
+                    const head = qsTr("Included with Game Pass. %1 installs and starts it.").arg(launcher)
+                    if (g.partnerAccountFlow && !g.partnerAccountSignedIn)
+                        return head + " " + qsTr("Sign in to %1, then link your Xbox account, to install it.").arg(launcher)
+                    if (g.partnerAccountFlow && !g.partnerXboxLinked)
+                        return head + " " + qsTr("Link your Xbox account to %1 to install it.").arg(launcher)
+                    if (g.partnerNeedsSetup)
+                        return head + " " + qsTr("Set up %1 and link your Xbox account to install it.").arg(launcher)
+                    return head
+                }
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+            }
+        }
+        Rectangle {   // its own client cannot run here; a community client plays it
+            visible: page.rescued
+            width: parent.width
+            height: rescueText.implicitHeight + 40
+            radius: Theme.radius
+            color: Theme.fade(Theme.good, 0.16)
+            border.color: Theme.good
+            Text {
+                id: rescueText
+                anchors { fill: parent; margins: 20 }
+                text: {
+                    const c = page.clients.find(x => x.replacesVanilla) || {}
+                    const lead = page.game.vanillaUnsupported + " "
+                    const how = c.installed
+                        ? qsTr("%1, a community client, plays it here instead.").arg(c.name)
+                        : qsTr("%1, a community client, plays it here: install it from this page.").arg(c.name)
+                    return lead + how + (c.notes ? "\n" + c.notes : "")
+                }
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                wrapMode: Text.WordWrap
+            }
+        }
         Rectangle {   // anti-cheat or disconnected drive warning
             visible: !!(page.game.unsupported || page.game.warning || page.game.driveDisconnected)
             width: parent.width
@@ -498,7 +596,9 @@ FocusScope {
             Text {
                 id: unsupportedText
                 anchors { fill: parent; margins: 20 }
-                text: page.game.unsupported || page.game.warning
+                text: (page.game.unsupported
+                       ? qsTr("Unsupported on this console. %1").arg(page.game.unsupported) : "")
+                      || page.game.warning
                       || (page.game.driveDisconnected ? "Storage drive disconnected — reconnect " + (page.game.storageName || "the drive") + " to play." : "")
                 color: Theme.text
                 font.family: Theme.font

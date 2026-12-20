@@ -75,6 +75,10 @@ class LaunchSpec:
     # Optional async helper started alongside the game scope (receives a control
     # handle with set_stage, reveal_launcher, stop, is_running) and cancelled on exit.
     background_task: Callable[[Any], Awaitable[Any]] | None = None
+    # A community client's change to the game's start (community_clients):
+    # {"replace": {exe: path}, "append": {exe: [args]}}. Applied to argv here
+    # and, through game.json, by mudos-game-wrapper to a launcher's %command%.
+    command_rewrite: dict = field(default_factory=dict)
 
 
 @dataclass

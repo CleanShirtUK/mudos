@@ -1,0 +1,38 @@
+# ReSkate (Dingo-Shenanigans/ReSkate, GPL-3.0): skate. played offline, in
+# Steam lobbies and on community dedicated servers, with mods. EA's own client
+# starts EA Javelin Anticheat (EAAntiCheat.GameServiceLauncher.exe), which
+# refuses Proton (E111000B), so skate. cannot run here without it.
+#
+# Its release publishes ReSkateLauncher.exe and ReSkate.dll as separate assets
+# (and launcher.json with the same SHA-256s GitHub reports). They go in a
+# folder of their own: ReSkate's README says never Steam's skate. folder (the
+# launcher refuses to run there); it keeps its own copy of the supported game
+# build there (Steam build 25414733, ~14 GB), which the launcher downloads
+# with the player's Steam sign-in on its first run. Following its Linux
+# instructions, the Steam entry's start is kept (skate.'s app id and Proton
+# prefix) and only EA's anti-cheat launcher is swapped for ReSkate's.
+id = "reskate"
+name = "ReSkate"
+summary = "Offline play, Steam lobbies and community servers, with mods"
+homepage = "https://github.com/Dingo-Shenanigans/ReSkate"
+kind = "community-client"
+replaces_vanilla = true
+notes = "Needs skate. installed from Steam. On its first start ReSkate signs in to Steam (QR code or password) and downloads its own copy of the supported game build, about 14 GB. Its launcher is mouse-driven: the controller moves the pointer."
+
+[source]
+repo = "Dingo-Shenanigans/ReSkate"
+assets = ['^ReSkateLauncher\.exe$', '^ReSkate\.dll$']
+prerelease = false
+
+[install]
+layout = "separate"
+
+[launch]
+replace_exe = "EAAntiCheat.GameServiceLauncher.exe"
+exe = "ReSkateLauncher.exe"
+pointer = true
+
+[[games]]
+provider = "steam"
+app_id = "3354750"
+title = "skate."

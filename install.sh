@@ -233,6 +233,8 @@ install -d "$PREFIX/lib/mudos/daemon"
 cp -r "$SRC/daemon/mudosd" "$PREFIX/lib/mudos/daemon/"
 find "$PREFIX/lib/mudos/daemon" -name __pycache__ -prune -exec rm -rf {} +
 install -Dm755 "$SRC/daemon/mudosctl" "$PREFIX/bin/mudosctl"
+# Recipes: systems, ports, port-setup, flatpak, kyty and community-clients
+# (ReSkate, Northstar: community_clients.py), all read by mudosd.
 rm -rf "$PREFIX/share/mudos/recipes"
 install -d "$PREFIX/share/mudos"
 cp -r "$SRC/recipes" "$PREFIX/share/mudos/recipes"

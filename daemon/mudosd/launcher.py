@@ -263,7 +263,7 @@ class Launcher:
             env_full.pop(key, None)
         argv += ["--", *spec.argv]
         log.info("launch %s: %s (cwd=%s)", game["id"], spec.argv, spec.cwd)
-        self._write_game_file(unit + ".scope", env)
+        self._write_game_file(unit + ".scope", env, spec.command_rewrite)
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.
         pipes = {}
@@ -572,7 +572,7 @@ class Launcher:
                 self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
                                                      "title": current.get("title", "") if current else ""})
 
-    def _write_game_file(self, unit: str | None, env: dict[str, str]) -> None:
+    def _write_game_file(self, unit: str | None, env: dict[str, str], rewrite: dict | None = None) -> None:
         path = self.ctx.paths.game_file
         try:
             if unit is None:
@@ -580,7 +580,10 @@ class Launcher:
                 return
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"unit": unit, "env": env}))
+            data: dict = {"unit": unit, "env": env}
+            if rewrite:
+                data["rewrite"] = rewrite     # a community client's (mudos-game-wrapper)
+            tmp.write_text(json.dumps(data))
             tmp.chmod(0o600)
             tmp.replace(path)
         except OSError as err:

@@ -40,12 +40,34 @@ def main() -> int:
     # needs a directory, and otherwise manages UMU-Proton itself.
     if env.get("PROTONPATH") and not os.path.isdir(env["PROTONPATH"]):
         del env["PROTONPATH"]
+    command = rewrite_command(command, game.get("rewrite") or {})
     command = in_runtime(command, env)
     try:
         os.execvpe(command[0], command, env)
     except OSError as err:
         print(f"mudos-game-wrapper: cannot run {command[0]}: {err}", file=sys.stderr)
     return 126
+
+
+def _base(arg: str) -> str:
+    return arg.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+
+
+def rewrite_command(command: list[str], rewrite: dict) -> list[str]:
+    """A community client's change to the game's start (mudosd's
+    community_clients.rewrite_command, kept identical): an exe swapped for
+    the client's, arguments added after the game's exe."""
+    replace = {str(k).casefold(): str(v) for k, v in (rewrite.get("replace") or {}).items()}
+    append = {str(k).casefold(): [str(a) for a in v] for k, v in (rewrite.get("append") or {}).items()}
+    if not replace and not append:
+        return command
+    out = []
+    for arg in command:
+        base = _base(arg)
+        out.append(replace.get(base, arg))
+        if base in append:
+            out += [a for a in append[base] if a not in command]
+    return out
 
 
 def in_runtime(command: list[str], env: dict) -> list[str]:

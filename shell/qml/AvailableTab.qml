@@ -152,6 +152,10 @@ FocusScope {
             readonly property var provider: modelData.provider || tab.noProvider
             readonly property var platform: modelData.platform || null
             readonly property bool signedOut: provider.needsAccount && !provider.account
+            // Signed out with nothing to show: only the sign-in action. A
+            // publisher's Game Pass titles are listed signed out too (their
+            // pages say to sign in), so its shelf keeps its games.
+            readonly property bool signInOnly: signedOut && games.count === 0
             readonly property bool onViewAll: row.visible && row.currentIndex === 0 && games.count > 0
             readonly property var focusGame: row.visible && row.currentIndex > 0 && games.count
                                              ? games.get(row.currentIndex - 1) : null
@@ -160,7 +164,7 @@ FocusScope {
             readonly property bool onPortsAll: portsShelf && portRow.currentIndex === 0
             readonly property var focusPort: portsShelf && portRow.currentIndex > 0 ? tab.readyPorts[portRow.currentIndex - 1] : null
             width: shelves.width
-            height: header.height + 8 + (portsShelf ? 448 : signedOut || !provider.available || games.count === 0 ? 150 : 448)
+            height: header.height + 8 + (portsShelf ? 448 : signInOnly || !provider.available || games.count === 0 ? 150 : 448)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -195,6 +199,9 @@ FocusScope {
                     : shelf.platform ? qsTr("%1 · %2").arg(shelf.provider.name).arg((shelf.platform.games === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(shelf.platform.games))))
                     : shelf.provider.id === "flatpak" ? qsTr("Free games from Flathub")
                     : !shelf.provider.available ? shelf.provider.reason
+                    : shelf.signedOut && games.count
+                      ? qsTr("Included with Game Pass · sign in to %1 to install").arg(shelf.provider.name)
+                        + " · " + (games.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(games.count)))
                     : (shelf.provider.account ? qsTr("Signed in as %1").arg(shelf.provider.account.name) : "")
                       + (shelf.provider.account && (shelf.provider.refreshing || shelf.provider.error || games.count) ? " · " : "")
                       + (shelf.provider.refreshing ? qsTr("Updating…")
@@ -206,7 +213,7 @@ FocusScope {
             // Signed out / unavailable: one clear action instead of an empty shelf.
             Rectangle {
                 id: action
-                visible: !shelf.portsShelf && (shelf.signedOut || !shelf.provider.available || games.count === 0)
+                visible: !shelf.portsShelf && (shelf.signInOnly || !shelf.provider.available || games.count === 0)
                 focus: visible
                 x: tab.side
                 anchors.top: header.bottom
