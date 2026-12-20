@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,8 +12,6 @@ from unittest.mock import AsyncMock, patch
 from mudosd.context import Context
 from mudosd.db import Database
 from mudosd.paths import Paths
-import json
-
 from mudosd.providers.base import ProviderError
 from mudosd.providers.xodus import XodusProvider, _parse_ms_product
 from mudosd.rpc import RpcServer
@@ -471,6 +470,34 @@ class MembershipTests(unittest.TestCase):
         # Log lines before the JSON are skipped; the best membership wins.
         self.assertEqual(parse_membership("starting\n" + ents, self.NOW),
                          {"tier": "ultimate", "owned": ["9NBLGGH4R315"]})
+
+    def test_parse_real_report_reads_membership_from_satisfied_by(self):
+        """The shape a console's xodus-cli printed (2026-12-20): no
+        subscription productId, every Game Pass title satisfied by the
+        narrowest pass granting it; only unsatisfied ones are owned."""
+        from mudosd.providers.xodus import parse_membership
+
+        def ent(pid, by, end="2027-03-01T00:00:00Z"):
+            return {"productId": pid, "status": "Active", "endDate": end, "isTrial": False,
+                    "satisfiedByProductId": by, "sharingSource": "None", "special": False, "isPositron": False}
+        report = {"schema": 1, "account": "a", "market": "GB", "checkedAt": "2027-01-15T00:00:00Z",
+                  "skippedEntitlements": 0, "entitlements": [
+                      ent("9NESSENTIAL1", "CFQ7TTC0K6L8"), ent("9NPCPASS0001", "CFQ7TTC0KGQ8"),
+                      ent("9NCONSOLE001", "CFQ7TTC0K5DJ"), ent("9NEAPLAY0001", "CFQ7TTBZT8LN"),
+                      ent("9NULTIMATE01", "CFQ7TTC0KHS0"),
+                      ent("9NBOUGHT0001", "", "9999-12-31T23:59:59Z"),
+                      ent("9NBUNDLED001", "9NQLBUNDLE01", "9999-12-31T23:59:59Z")]}
+        self.assertEqual(parse_membership(json.dumps(report), self.NOW),
+                         {"tier": "ultimate", "owned": ["9NBOUGHT0001", "9NBUNDLED001"]})
+        # PC Game Pass alone: its titles and Essential's (it includes them).
+        pc = dict(report, entitlements=[e for e in report["entitlements"]
+                                        if e["satisfiedByProductId"] not in ("CFQ7TTC0KHS0", "CFQ7TTC0K5DJ")])
+        self.assertEqual(parse_membership(json.dumps(pc), self.NOW)["tier"], "pc")
+        # Lapsed: the granted titles' end dates have passed.
+        lapsed = dict(report, entitlements=[ent("9NPCPASS0001", "CFQ7TTC0KGQ8", "2026-01-01T00:00:00Z"),
+                                            ent("9NBOUGHT0001", "", "9999-12-31T23:59:59Z")])
+        self.assertEqual(parse_membership(json.dumps(lapsed), self.NOW),
+                         {"tier": "none", "owned": ["9NBOUGHT0001"]})
 
     def test_parse_no_membership_unknown_and_garbage(self):
         from mudosd.providers.xodus import parse_membership

@@ -72,6 +72,10 @@ TIER_ACCESS = {
 MEMBERSHIP_TTL = 6 * 3600          # checked again after this
 MEMBERSHIP_STALE = 7 * 86400       # a failed check falls back to the last answer this young
 STORE_ID = re.compile(r"9[0-9A-Z]{11}")
+# Microsoft Store subscription products (Game Pass tiers, EA Play
+# CFQ7TTBZT8LN, others): an entitlement one of these satisfies is a title the
+# subscription grants, not one the account bought.
+SUBSCRIPTION_ID = re.compile(r"CFQ7[0-9A-Z]{8}")
 _ENDED = {"expired", "revoked", "cancelled", "canceled", "suspended", "inactive", "refunded", "disabled", "none"}
 CATALOG_BATCH = 20
 CATALOG_CONCURRENCY = 8
@@ -237,7 +241,14 @@ def parse_membership(out: str, now: float | None = None) -> dict[str, Any] | Non
 
     Read defensively: active subscription product ids in a ``productIds``
     list (the nexus-subscription block) or as entitlement ``productId``s,
-    each skipped when its status says it ended or its end date is past."""
+    each skipped when its status says it ended or its end date is past.
+
+    A real report (schema 1, a BC-250's, 2026-12-20) names no subscription
+    as a ``productId`` at all: each Game Pass title is an entitlement whose
+    ``satisfiedByProductId`` is the narrowest pass that grants it (Essential,
+    PC, Console, EA Play, Ultimate...), so the membership is read from those,
+    and only entitlements no subscription satisfies count as owned (2 of
+    840 there, where reading every 9... id as owned made 802)."""
     now = time.time() if now is None else now
     text = (out or "").strip()
     data: Any = None
@@ -275,10 +286,14 @@ def parse_membership(out: str, now: float | None = None) -> dict[str, Any] | Non
             continue
         if not _entitlement_active(node, now):
             continue
+        granted_by = str(node.get("satisfiedByProductId") or node.get("SatisfiedByProductId") or "").strip().upper()
+        if granted_by in GAMEPASS_MEMBERSHIPS:
+            memberships.add(GAMEPASS_MEMBERSHIPS[granted_by])
+        by_subscription = bool(SUBSCRIPTION_ID.fullmatch(granted_by))
         for pid in (i.strip().upper() for i in ids):
             if pid in GAMEPASS_MEMBERSHIPS:
                 memberships.add(GAMEPASS_MEMBERSHIPS[pid])
-            elif STORE_ID.fullmatch(pid):
+            elif STORE_ID.fullmatch(pid) and not by_subscription:
                 owned.add(pid)
     if memberships:
         tier: str | None = max(memberships, key=TIER_RANK.__getitem__)
