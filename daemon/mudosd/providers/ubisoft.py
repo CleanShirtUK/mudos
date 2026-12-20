@@ -1,0 +1,1067 @@
+"""Ubisoft Connect provider backed by pinned ``optima-cli`` (v0.4.0).
+
+Mudos owns account sign-in (capturing Ubisoft's ``PRODloginData`` session from
+``connect.ubisoft.com`` in the controller-driven web view), Xbox Game Pass link
+verification (via UbiServices ``/v3/profiles?userId=...`` looking for
+``platformType == "xbl"``), headless catalogue/downloads/uninstalls inside
+Mudos's Downloads queue, and direct launches through Ubisoft's official Connect
+client with Connect kept behind Mudos's launch cover.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import stat
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .managed_launchers import (
+    UBISOFT,
+    UBISOFT_GAME_IDS,
+    XBOX_LINK_URLS,
+    partner_title,
+    ubisoft_games,
+)
+from .windows import proton_path, umu_run
+
+if TYPE_CHECKING:
+    from ..context import Context
+    from ..jobs import Job
+
+log = logging.getLogger("mudosd.ubisoft")
+
+CLUB_APP_ID = "82b650c0-6cb3-40c0-9f41-25a53b62b206"
+CLUB_GENOME_ID = "42d07c95-9914-4450-8b38-267c4e462b21"
+UBI_APP_ID = "685a3038-2b04-47ee-9c5a-6403381a46aa"
+PROFILES_URL = "https://public-ubiservices.ubi.com/v3/profiles"
+
+LOGGED_IN_URL = (
+    f"https://connect.ubisoft.com/logged-in.html"
+    f"?appId={CLUB_APP_ID}&lang=en-US&genomeId={CLUB_GENOME_ID}"
+)
+LOGIN_URL = (
+    f"https://connect.ubisoft.com/login"
+    f"?appId={CLUB_APP_ID}&genomeId={CLUB_GENOME_ID}&lang=en-US"
+    f"&nextUrl={urllib.parse.quote(LOGGED_IN_URL, safe='')}"
+)
+CAPTURE_PATTERN = r"^https://connect\.ubisoft\.com/(?:logged-in\.html|ready|login(?:\?|$)|$)"
+UBISOFT_QUIET_WINDOWS = (r"^Ubisoft Connect", r"^Uplay")
+
+# Runs inside connect.ubisoft.com in WebSignIn.qml (never touches passwords or
+# cookies; only reads Ubisoft's own PRODloginData session written after login).
+SIGNIN_CAPTURE_SCRIPT = (
+    "(function(){"
+    f"var LOGGED_IN={json.dumps(LOGGED_IN_URL)};"
+    "var sent=false;"
+    "function readData(){"
+    "try{var raw=localStorage.getItem('PRODloginData');if(!raw)return null;"
+    "var d=JSON.parse(raw);if(!d||!d.ticket||!d.sessionId)return null;"
+    "if(d.expiration){var t=Date.parse(d.expiration);if(!isNaN(t)&&t<=Date.now())return null;}"
+    "return d;}catch(_){return null;}"
+    "}"
+    "function emit(d){if(sent)return;sent=true;"
+    "console.log('\\u0001mudos-capture\\u0001'+JSON.stringify({url:location.href,loginData:d}));}"
+    "var path=location.pathname||'';"
+    "if(path.indexOf('/ready')===0){"
+    "var rd=readData();if(rd){emit(rd);return;}"
+    "location.replace(LOGGED_IN);return;}"
+    "if(path.indexOf('/logged-in.html')===0){"
+    "var ld=readData();if(ld){emit(ld);return;}"
+    "var ltries=0;var ltimer=setInterval(function(){ltries++;var d=readData();"
+    "if(d){clearInterval(ltimer);emit(d);}else if(ltries>20){clearInterval(ltimer);}},500);return;}"
+    "var initial=(readData()||{}).ticket||'';"
+    "var tries=0;"
+    "var timer=setInterval(function(){"
+    "tries++;if(sent||tries>1800){clearInterval(timer);return;}"
+    "var d=readData();"
+    "if(d&&d.ticket&&d.ticket!==initial){clearInterval(timer);emit(d);}"
+    "},500);"
+    "})();"
+)
+
+XBOX_LINK_PROBE_SCRIPT = (
+    "(function(){"
+    "console.log('\\u0001mudos-capture\\u0001'+JSON.stringify({"
+    "url:location.href,"
+    "text:(document.body?document.body.innerText:'').slice(0,12000)"
+    "}));"
+    "})();"
+)
+
+_PROGRESS_BYTES_RE = re.compile(r"\[(\d+)/(\d+)\s+B\]")
+_UI_GAMERTAG_NOISE = re.compile(
+    r"\b(link|unlink|connect|disconnect|xbox|learn more|manage|account|ubisoft|connected|linked|refresh|settings)\b",
+    re.IGNORECASE,
+)
+_SAFE_DIR_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_AUTH_TOML_KEYS = (
+    "ticket",
+    "session_id",
+    "profile_id",
+    "user_id",
+    "name_on_platform",
+    "expiration",
+    "remember_me_ticket",
+)
+_CATALOGUE_TTL = 30.0
+_XBOX_RECHECK_TTL = 300.0
+_LAUNCH_TIMEOUT = 45.0
+
+
+def _clean_gamertag(raw: str) -> str:
+    cand = (raw or "").strip()
+    if not cand or len(cand) > 20 or len(cand.split()) > 2:
+        return ""
+    if _UI_GAMERTAG_NOISE.search(cand):
+        return ""
+    return cand
+
+
+def _safe_dir_name(title: str, product_id: int) -> str:
+    cleaned = _SAFE_DIR_RE.sub("", (title or "").replace(":", " -")).strip(" .-_")
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip()
+    return cleaned or str(product_id)
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    seen = 0
+    try:
+        for root, _, files in os.walk(path):
+            for name in files:
+                seen += 1
+                if seen > 50000:
+                    return total
+                try:
+                    total += (Path(root) / name).stat().st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _parse_optima_auth_toml(text: str) -> dict[str, str]:
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: str(v) for k, v in raw.items() if isinstance(v, str)}
+
+
+def _render_optima_auth_toml(data: dict[str, str]) -> str:
+    lines: list[str] = []
+    for key in _AUTH_TOML_KEYS:
+        val = str(data.get(key) or "")
+        lines.append(f"{key} = {json.dumps(val)}")
+    return "\n".join(lines) + "\n"
+
+
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    candidates = [text]
+    if "\n" in text:
+        _, _, rest = text.partition("\n")
+        candidates.insert(0, rest.strip())
+    for cand in candidates:
+        if cand.startswith("{"):
+            try:
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                continue
+    return {}
+
+
+def parse_ubisoft_capture(captured: str) -> dict[str, str]:
+    """Extract normalized UbiServices session fields from WebSignIn capture."""
+    payload = _extract_json_object(captured)
+    source = payload.get("loginData") if isinstance(payload.get("loginData"), dict) else payload
+    if not isinstance(source, dict):
+        source = {}
+    return {
+        "ticket": str(source.get("ticket") or "").strip(),
+        "sessionId": str(source.get("sessionId") or source.get("session_id") or "").strip(),
+        "profileId": str(source.get("profileId") or source.get("profile_id") or "").strip(),
+        "userId": str(source.get("userId") or source.get("user_id") or "").strip(),
+        "nameOnPlatform": str(source.get("nameOnPlatform") or source.get("name_on_platform") or "").strip(),
+        "expiration": str(source.get("expiration") or "").strip(),
+        "rememberMeTicket": str(source.get("rememberMeTicket") or source.get("remember_me_ticket") or "").strip(),
+    }
+
+
+def parse_ubisoft_profiles_xbox(payload: Any) -> tuple[bool | None, str, str]:
+    """Inspect UbiServices ``/v3/profiles?userId=...`` JSON.
+
+    Returns ``(xbox_linked_or_None, xbox_gamertag, uplay_username)``.
+    """
+    if not isinstance(payload, dict):
+        return None, "", ""
+    profiles = payload.get("profiles")
+    if not isinstance(profiles, list):
+        return None, "", ""
+    entries = [p for p in profiles if isinstance(p, dict)]
+    if not entries:
+        return None, "", ""
+    uplay_name = ""
+    xbl_found = False
+    xbl_gamertag = ""
+    for item in entries:
+        platform = str(item.get("platformType") or "").strip().casefold()
+        name = str(item.get("nameOnPlatform") or "").strip()
+        if platform == "uplay" and name and not uplay_name:
+            uplay_name = name
+        elif platform == "xbl":
+            xbl_found = True
+            if name and not xbl_gamertag:
+                xbl_gamertag = name
+    if xbl_found:
+        return True, xbl_gamertag, uplay_name
+    return False, "", uplay_name
+
+
+def parse_ubisoft_link_capture(captured: str) -> tuple[bool | None, str]:
+    """DOM fallback parser for ``account.ubisoft.com/en-US/account-information``."""
+    payload = _extract_json_object(captured)
+    text = str(payload.get("text") or "")
+    if not text:
+        raw = (captured or "").strip()
+        if "\n" in raw:
+            _, _, rest = raw.partition("\n")
+            text = rest.strip()
+        else:
+            text = raw
+    if not text:
+        return None, ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for idx, line in enumerate(lines):
+        if re.search(r"\bxbox(?:\s+network|\s+live)?\b", line, re.IGNORECASE):
+            window = lines[idx:idx + 6]
+            joined = " ".join(window)
+            if re.search(r"\bunlink\b|\bdisconnect\b|\blinked\b|\bconnected\b", joined, re.IGNORECASE):
+                gamertag = ""
+                for cand in window[1:4]:
+                    if clean := _clean_gamertag(cand):
+                        gamertag = clean
+                        break
+                return True, gamertag
+            if re.search(r"\blink\b|\bconnect\b", joined, re.IGNORECASE):
+                return False, ""
+    return None, ""
+
+
+def parse_optima_install_line(line: str) -> dict[str, Any]:
+    """Parse one stdout/stderr line from ``optima-cli install``."""
+    out: dict[str, Any] = {}
+    if match := _PROGRESS_BYTES_RE.search(line):
+        done = int(match.group(1))
+        total = int(match.group(2))
+        out["downloaded"] = done
+        out["total"] = total
+        out["progress"] = (done / total) if total > 0 else -1
+        out["stage"] = "Downloading…"
+        return out
+    low = line.lower()
+    if "requesting ownership token" in low or "download_service ready" in low:
+        out["stage"] = "Preparing download…"
+    elif "hash-checked" in low:
+        out["stage"] = "Verifying files…"
+    elif "wrote connect's install records" in low or line.startswith("Installed "):
+        out["stage"] = "Finishing install…"
+    return out
+
+
+def _http_get_profiles(
+    user_id: str,
+    ticket: str,
+    session_id: str,
+) -> tuple[int, Any]:
+    url = f"{PROFILES_URL}?userId={urllib.parse.quote(user_id, safe='')}"
+    headers = {
+        "Authorization": f"ubi_v1 t={ticket}",
+        "Ubi-AppId": UBI_APP_ID,
+        "Ubi-RequestedPlatformType": "uplay",
+        "User-Agent": "Mudos/1.0",
+        "Accept": "application/json",
+    }
+    if session_id:
+        headers["Ubi-SessionId"] = session_id
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(body) if body else {}
+    except urllib.error.HTTPError as err:
+        return err.code, None
+    except (OSError, ValueError):
+        return 0, None
+
+
+def _friendly_optima_error(output: str, code: int) -> str:
+    low = (output or "").lower()
+    if "not enough free space" in low:
+        return "Not enough free space on the chosen drive."
+    if "not in your owned games" in low:
+        return (
+            "Ubisoft does not show this game on your account yet. "
+            "Check that your Xbox Game Pass account is linked in Ubisoft Account Information."
+        )
+    if "not logged in" in low or "no ticket stored" in low:
+        return "Ubisoft sign-in expired. Sign in again in System › Accounts."
+    if "steam-linked" in low or "no ubisoft cdn build" in low:
+        return "This copy is linked through Steam and must be installed from Steam."
+    lines = [ln.strip() for ln in (output or "").splitlines() if ln.strip()]
+    tail = lines[-1] if lines else f"exit code {code}"
+    return f"Ubisoft download failed: {tail[:240]}"
+
+
+class UbisoftProvider(Provider):
+    """First-class Mudos Ubisoft Connect provider backed by ``optima-cli``."""
+
+    id = UBISOFT
+    name = "Ubisoft Connect"
+    kind = "store"
+    needs_account = True
+    managed_launcher = False
+    supports_native_install = True
+    supports_guided_install = False
+
+    def __init__(self, ctx: Context) -> None:
+        super().__init__(ctx)
+        self._catalogue_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
+
+    # ---- paths & runtime helpers -------------------------------------------
+    def _optima(self) -> str:
+        bundled = self.ctx.paths.libexec / "bin" / "optima-cli"
+        if bundled.is_file() and os.access(bundled, os.X_OK):
+            return str(bundled)
+        return shutil.which("optima-cli") or ""
+
+    def _optima_data_dir(self) -> Path:
+        base = os.environ.get("XDG_DATA_HOME") or str(self.ctx.paths.home / ".local/share")
+        return Path(base) / "optima"
+
+    def _optima_auth_path(self) -> Path:
+        return self._optima_data_dir() / "auth.toml"
+
+    @property
+    def connect_prefix(self) -> Path:
+        return self._optima_data_dir() / "connect-prefix"
+
+    @property
+    def auth_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "auth.json"
+
+    @property
+    def installed_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "installed.json"
+
+    def _optima_env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["HOME"] = str(self.ctx.paths.home)
+        env["XDG_DATA_HOME"] = str(self._optima_data_dir().parent)
+        pp = proton_path(self.ctx.paths.home)
+        if pp:
+            env["PROTONPATH"] = pp
+            env["OPTIMA_PROTON"] = pp
+            env["OPTIMA_CONNECT_PROTON"] = pp
+        return env
+
+    # ---- persistence -------------------------------------------------------
+    def _auth(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.auth_file.read_text(encoding="utf-8")) if self.auth_file.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_auth(self, data: dict[str, Any]) -> None:
+        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.auth_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(self.auth_file)
+
+    def _load_optima_auth(self) -> dict[str, str]:
+        path = self._optima_auth_path()
+        try:
+            meta = path.lstat()
+        except OSError:
+            return {}
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISREG(meta.st_mode):
+            return {}
+        try:
+            return _parse_optima_auth_toml(path.read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def _write_optima_auth(self, data: dict[str, str]) -> None:
+        path = self._optima_auth_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            raise ProviderError(f"Refusing to write Ubisoft credentials through symlink: {path}")
+        tmp = path.parent / f".{path.name}.tmp{os.getpid()}"
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(_render_optima_auth_toml(data))
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def _load_installed(self) -> dict[str, dict[str, str]]:
+        try:
+            raw = json.loads(self.installed_file.read_text(encoding="utf-8")) if self.installed_file.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict[str, str]] = {}
+        for k, v in raw.items():
+            if isinstance(v, dict) and v.get("path"):
+                out[str(k)] = {"path": str(v["path"]), "title": str(v.get("title") or "")}
+        return out
+
+    def _save_installed(self, data: dict[str, dict[str, str]]) -> None:
+        self.installed_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.installed_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self.installed_file)
+
+    # ---- status & account --------------------------------------------------
+    async def available(self) -> tuple[bool, str]:
+        if not self._optima():
+            return False, "optima-cli is not installed."
+        if not umu_run():
+            return False, "Windows game support (umu-run) is required."
+        return True, ""
+
+    def has_credentials(self) -> bool:
+        return bool(self._auth().get("signedIn") or self._optima_auth_path().is_file())
+
+    def recheck_account(self) -> None:
+        super().recheck_account()
+        self._catalogue_cache = (0.0, [])
+
+    async def account(self) -> dict[str, Any] | None:
+        data = self._auth()
+        if data.get("signedIn"):
+            name = str(data.get("username") or "").strip()
+            if not name:
+                name = str(self._load_optima_auth().get("name_on_platform") or "").strip()
+            return {"name": name or "Ubisoft Account"}
+        opt_auth = self._load_optima_auth()
+        if opt_auth.get("ticket"):
+            return {"name": opt_auth.get("name_on_platform") or "Ubisoft Account"}
+        return None
+
+    # ---- Optima subprocess helper ------------------------------------------
+    async def _run_optima(self, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
+        optima = self._optima()
+        if not optima:
+            raise ProviderError("optima-cli is not installed.")
+        proc = await asyncio.create_subprocess_exec(
+            optima,
+            *args,
+            env=self._optima_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise ProviderError(f"optima-cli {args[0] if args else ''} timed out.") from None
+        return (
+            proc.returncode or 0,
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+        )
+
+    # ---- Xbox link verification --------------------------------------------
+    async def _fetch_xbox_link_rest(self, allow_refresh: bool = True) -> tuple[bool | None, str, str]:
+        opt_auth = self._load_optima_auth()
+        mudos_auth = self._auth()
+        ticket = opt_auth.get("ticket") or ""
+        session_id = opt_auth.get("session_id") or ""
+        user_id = opt_auth.get("user_id") or str(mudos_auth.get("userId") or "")
+        if not ticket or not user_id:
+            return None, "", ""
+        status, payload = await asyncio.to_thread(_http_get_profiles, user_id, ticket, session_id)
+        if status == 401 and allow_refresh and opt_auth.get("remember_me_ticket") and self._optima():
+            rc, _, err = await self._run_optima("refresh", timeout=30.0)
+            if rc == 0:
+                return await self._fetch_xbox_link_rest(allow_refresh=False)
+            log.info("optima refresh failed during Xbox-link check: %s", err.strip()[:200])
+            return None, "", ""
+        if status != 200 or payload is None:
+            if status:
+                log.warning("UbiServices profiles query returned HTTP %s", status)
+            return None, "", ""
+        return parse_ubisoft_profiles_xbox(payload)
+
+    async def xbox_link_status(self) -> dict[str, Any] | None:
+        if not await self.account():
+            return None
+        data = self._auth()
+        linked = data.get("xboxLinked")
+        checked_at = float(data.get("checkedAt") or 0.0)
+        if linked is None or (time.time() - checked_at) > _XBOX_RECHECK_TTL:
+            rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
+            if rest_linked is not None:
+                linked = rest_linked
+                data["xboxLinked"] = rest_linked
+                data["xboxGamertag"] = rest_tag if rest_linked else ""
+                if uplay_name:
+                    data["username"] = uplay_name
+                data["checkedAt"] = time.time()
+                self._save_auth(data)
+        return {
+            "linked": bool(linked) if linked is not None else False,
+            "known": linked is not None,
+            "gamertag": str(data.get("xboxGamertag") or ""),
+            "linkUrl": XBOX_LINK_URLS[UBISOFT],
+            "probeScript": XBOX_LINK_PROBE_SCRIPT,
+            "instructions": (
+                "On Ubisoft Account Information, scroll to Linked Accounts and click Link next to Xbox. "
+                "Once Xbox shows as linked, Mudos detects it automatically (or press B to return)."
+            ),
+        }
+
+    # ---- sign in & sign out ------------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+        return SignIn(
+            method="webview",
+            url=LOGIN_URL,
+            capture=CAPTURE_PATTERN,
+            capture_script=SIGNIN_CAPTURE_SCRIPT,
+            message="Sign in to your Ubisoft account.",
+        )
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        parsed = parse_ubisoft_capture(captured)
+        ticket = parsed["ticket"]
+        if not ticket:
+            raise ProviderError("Ubisoft sign-in did not return a session ticket. Please try again.")
+        args = ["login", "--ticket", ticket]
+        if parsed["sessionId"]:
+            args.extend(["--session-id", parsed["sessionId"]])
+        rc, stdout, stderr = await self._run_optima(*args, timeout=45.0)
+        if rc != 0:
+            detail = (stderr or stdout).strip()[:240]
+            log.warning("optima-cli login --ticket failed (%s): %s", rc, detail)
+            raise ProviderError(f"Could not save Ubisoft sign-in: {detail or f'exit {rc}'}")
+
+        # Merge any metadata from PRODloginData that Optima's exchange may have omitted.
+        merged = self._load_optima_auth()
+        fallback = {
+            "ticket": ticket,
+            "session_id": parsed["sessionId"],
+            "profile_id": parsed["profileId"],
+            "user_id": parsed["userId"],
+            "name_on_platform": parsed["nameOnPlatform"],
+            "expiration": parsed["expiration"],
+            "remember_me_ticket": parsed["rememberMeTicket"],
+        }
+        changed = not merged
+        for key, val in fallback.items():
+            if not merged.get(key) and val:
+                merged[key] = val
+                changed = True
+        if changed:
+            self._write_optima_auth(merged)
+
+        rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
+        username = uplay_name or merged.get("name_on_platform") or parsed["nameOnPlatform"] or "Ubisoft Account"
+        self._save_auth({
+            "signedIn": True,
+            "username": username,
+            "profileId": merged.get("profile_id") or parsed["profileId"],
+            "userId": merged.get("user_id") or parsed["userId"],
+            "xboxLinked": rest_linked,
+            "xboxGamertag": rest_tag if rest_linked else "",
+            "checkedAt": time.time(),
+        })
+        self._catalogue_cache = (0.0, [])
+
+    async def complete_xbox_link(self, captured: str) -> dict[str, Any]:
+        data = self._auth()
+        if not data.get("signedIn") and self._load_optima_auth().get("ticket"):
+            data["signedIn"] = True
+        rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
+        if rest_linked is not None:
+            data["xboxLinked"] = rest_linked
+            data["xboxGamertag"] = rest_tag if rest_linked else ""
+            if uplay_name:
+                data["username"] = uplay_name
+        else:
+            dom_linked, dom_tag = parse_ubisoft_link_capture(captured)
+            if dom_linked is not None:
+                data["xboxLinked"] = dom_linked
+                data["xboxGamertag"] = dom_tag if dom_linked else ""
+        data["checkedAt"] = time.time()
+        self._save_auth(data)
+        return await self.xbox_link_status() or {
+            "linked": False,
+            "known": False,
+            "gamertag": "",
+            "linkUrl": XBOX_LINK_URLS[UBISOFT],
+        }
+
+    async def sign_out(self) -> None:
+        self.auth_file.unlink(missing_ok=True)
+        self._optima_auth_path().unlink(missing_ok=True)
+        self._catalogue_cache = (0.0, [])
+
+    # ---- one-time Ubisoft Connect runtime sign-in --------------------------
+    def client_installed(self) -> bool:
+        return (
+            self.connect_prefix
+            / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        ).is_file()
+
+    def client_signed_in(self) -> bool:
+        if not self.client_installed():
+            return False
+        primary = (
+            self.connect_prefix
+            / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat"
+        )
+        try:
+            if primary.is_file() and primary.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+        users_dir = self.connect_prefix / "drive_c/users"
+        if not users_dir.is_dir():
+            return False
+        for dat in users_dir.glob("*/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat"):
+            try:
+                if dat.is_file() and dat.stat().st_size > 0:
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def client_ready(self) -> bool:
+        return self.client_installed() and self.client_signed_in()
+
+    async def client(self) -> dict[str, Any] | None:
+        if not await self.account():
+            return None
+        return {
+            "name": "Ubisoft Connect runtime",
+            "why": "Ubisoft games need Ubisoft Connect signed in once so Mudos can verify ownership and launch them directly.",
+            "signedIn": self.client_ready(),
+        }
+
+    async def client_sign_in(self, on_stage=None) -> LaunchSpec:
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+        env = {**self._optima_env(), "PROTON_USE_XALIA": "0"}
+        if not self.client_installed():
+            if on_stage:
+                on_stage("Installing Ubisoft Connect…", "One-time silent setup")
+            rc, stdout, stderr = await self._run_optima("connect", "setup", timeout=900.0)
+            if rc != 0 or not self.client_installed():
+                detail = (stderr or stdout).strip()[:240]
+                raise ProviderError(f"Could not install Ubisoft Connect: {detail or f'exit {rc}'}")
+        return LaunchSpec(
+            argv=[self._optima(), "connect", "signin"],
+            env=env,
+            pointer=True,
+        )
+
+    def _wine_bin(self) -> str:
+        pp = proton_path(self.ctx.paths.home)
+        if pp:
+            cand = Path(pp) / "files/bin/wine"
+            if cand.is_file():
+                return str(cand)
+        return shutil.which("wine") or ""
+
+    def _upc_running(self) -> bool:
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return False
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmd = (entry / "cmdline").read_bytes().decode("utf-8", errors="replace").lower()
+            except OSError:
+                continue
+            if "upc.exe" in cmd:
+                return True
+        return False
+
+    async def client_close(self) -> None:
+        # Give `optima-cli connect signin`'s 10s grace window time to flush
+        # ConnectSecureStorage.dat and shut Connect down cleanly.
+        for _ in range(24):
+            if not self._upc_running():
+                return
+            await asyncio.sleep(0.5)
+        wine = self._wine_bin()
+        if not wine:
+            return
+        env = {
+            **self._optima_env(),
+            "WINEPREFIX": str(self.connect_prefix),
+            "WINEDLLOVERRIDES": "mscoree,mshtml=",
+            "WINEDEBUG": "-all",
+        }
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                wine,
+                "taskkill",
+                "/IM",
+                "upc.exe",
+                env=env,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+        except (TimeoutError, OSError):
+            pass
+
+    # ---- catalogue ---------------------------------------------------------
+    async def _list_owned_games(self, force: bool = False) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if not force and self._catalogue_cache[1] and (now - self._catalogue_cache[0]) < _CATALOGUE_TTL:
+            return self._catalogue_cache[1]
+        if not self._optima() or not self.has_credentials():
+            return []
+        try:
+            rc, stdout, stderr = await self._run_optima("list-games", "--json", timeout=60.0)
+        except ProviderError as err:
+            log.info("optima list-games unavailable: %s", err)
+            return []
+        if rc != 0:
+            log.info("optima list-games returned %s: %s", rc, (stderr or stdout).strip()[:200])
+            return []
+        text = stdout.strip()
+        start = text.find("[")
+        if start < 0:
+            return []
+        try:
+            parsed = json.loads(text[start:])
+        except ValueError:
+            return []
+        if not isinstance(parsed, list):
+            return []
+        items = [g for g in parsed if isinstance(g, dict) and g.get("product_id") is not None]
+        self._catalogue_cache = (now, items)
+        return items
+
+    def _connect_installed_map(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        if not self.connect_prefix.is_dir():
+            return out
+        for entry in ubisoft_games(self.connect_prefix):
+            out[str(entry["key"])] = entry
+        return out
+
+    async def catalogue(self) -> list[dict[str, Any]]:
+        owned = await self._list_owned_games() if await self.account() else []
+        recorded = self._load_installed()
+        connect_entries = self._connect_installed_map()
+        entries: dict[str, dict[str, Any]] = {}
+
+        for item in owned:
+            try:
+                pid = str(int(item["product_id"]))
+            except (TypeError, ValueError):
+                continue
+            title = str(item.get("name") or pid).strip()
+            rec = recorded.get(pid)
+            inst_path = ""
+            if rec and Path(rec["path"]).is_dir():
+                inst_path = rec["path"]
+            elif pid in connect_entries and Path(connect_entries[pid]["install_path"]).is_dir():
+                inst_path = connect_entries[pid]["install_path"]
+            installed = bool(inst_path)
+            size = await asyncio.to_thread(_dir_size, Path(inst_path)) if installed else 0
+            entries[pid] = {
+                "key": pid,
+                "title": title,
+                "platform": "windows",
+                "installed": installed,
+                "install_path": inst_path,
+                "install_size": size,
+                "download_size": 0,
+                "art": {},
+                "extra": {"ubisoftId": pid},
+            }
+
+        for pid, rec in recorded.items():
+            if pid in entries:
+                continue
+            path = Path(rec["path"])
+            if not path.is_dir():
+                continue
+            size = await asyncio.to_thread(_dir_size, path)
+            entries[pid] = {
+                "key": pid,
+                "title": rec.get("title") or pid,
+                "platform": "windows",
+                "installed": True,
+                "install_path": str(path),
+                "install_size": size,
+                "download_size": 0,
+                "art": {},
+                "extra": {"ubisoftId": pid},
+            }
+
+        for pid, centry in connect_entries.items():
+            if pid in entries:
+                continue
+            inst_path = str(centry.get("install_path") or "")
+            if not inst_path or not Path(inst_path).is_dir():
+                continue
+            size = await asyncio.to_thread(_dir_size, Path(inst_path))
+            entries[pid] = {
+                "key": pid,
+                "title": str(centry.get("title") or pid),
+                "platform": "windows",
+                "installed": True,
+                "install_path": inst_path,
+                "install_size": size,
+                "download_size": 0,
+                "art": {},
+                "extra": {"ubisoftId": pid},
+            }
+
+        return list(entries.values())
+
+    # ---- product resolution ------------------------------------------------
+    async def _resolve_product(self, game: dict[str, Any]) -> tuple[int, str]:
+        extra = game.get("extra") or {}
+        if game.get("provider") == self.id:
+            try:
+                return int(game["key"]), str(game.get("title") or game["key"])
+            except (TypeError, ValueError) as err:
+                raise ProviderError(f"Invalid Ubisoft product ID: {game.get('key')}") from err
+
+        if uid := str(extra.get("ubisoftId") or "").strip():
+            try:
+                return int(uid), str(game.get("title") or uid)
+            except ValueError:
+                pass
+
+        want = partner_title(str(game.get("title") or ""))
+        owned = await self._list_owned_games()
+        if owned and want:
+            exact = [g for g in owned if partner_title(str(g.get("name") or "")) == want]
+            if len(exact) == 1:
+                g = exact[0]
+                return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
+            prefix = [
+                g for g in owned
+                if (cand := partner_title(str(g.get("name") or "")))
+                and (cand.startswith(want) or want.startswith(cand))
+            ]
+            if len(prefix) == 1:
+                g = prefix[0]
+                return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
+
+        mapped = UBISOFT_GAME_IDS.get(want, "")
+        if mapped:
+            pid = int(mapped)
+            if owned and not any(int(g["product_id"]) == pid for g in owned):
+                raise ProviderError(
+                    f"{game.get('title', 'This game')} is not in your Ubisoft account yet. "
+                    "Link your Xbox Game Pass account in Ubisoft Account Information and try again."
+                )
+            return pid, str(game.get("title") or pid)
+
+        if owned:
+            raise ProviderError(
+                f"{game.get('title', 'This game')} was not found in your Ubisoft account. "
+                "Link your Xbox Game Pass account in Ubisoft Account Information and make sure it is activated."
+            )
+        raise ProviderError(
+            f"Could not match {game.get('title', 'this game')} to a Ubisoft product ID."
+        )
+
+    # ---- install & uninstall -----------------------------------------------
+    async def install(self, game: dict[str, Any], job: Job, install_root: Path | None = None) -> None:
+        if not await self.account():
+            raise ProviderError("Sign in to Ubisoft Connect in System › Accounts first.")
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+        pid, resolved_title = await self._resolve_product(game)
+        title = str(game.get("title") or resolved_title or pid)
+        pid_str = str(pid)
+
+        recorded = self._load_installed()
+        existing = recorded.get(pid_str, {}).get("path", "")
+        if existing and Path(existing).is_dir():
+            dest = Path(existing)
+        else:
+            root = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
+            dest = root / _safe_dir_name(resolved_title or title, pid)
+        dest.mkdir(parents=True, exist_ok=True)
+
+        job.update(stage="Preparing download…", progress=-1, force=True)
+        proc = await asyncio.create_subprocess_exec(
+            self._optima(),
+            "install",
+            pid_str,
+            "--path",
+            str(dest),
+            env=self._optima_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        lines: list[str] = []
+        last_bytes = 0
+        last_time = time.monotonic()
+        try:
+            assert proc.stdout is not None
+            while raw_line := await proc.stdout.readline():
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                lines.append(line)
+                if len(lines) > 80:
+                    del lines[:40]
+                parsed = parse_optima_install_line(line)
+                if not parsed:
+                    continue
+                if "downloaded" in parsed:
+                    now = time.monotonic()
+                    dt = now - last_time
+                    rate = 0.0
+                    if dt > 0.25 and parsed["downloaded"] >= last_bytes:
+                        rate = (parsed["downloaded"] - last_bytes) / dt
+                        last_bytes = parsed["downloaded"]
+                        last_time = now
+                        parsed["rate"] = rate
+                job.update(**parsed)
+            rc = await proc.wait()
+        except asyncio.CancelledError:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+            raise
+
+        if rc != 0:
+            raise ProviderError(_friendly_optima_error("\n".join(lines), rc))
+
+        recorded[pid_str] = {"path": str(dest), "title": resolved_title or title}
+        self._save_installed(recorded)
+        self._catalogue_cache = (0.0, [])
+
+        if self.client_installed():
+            try:
+                await self._run_optima("connect", "register", pid_str, "--path", str(dest), timeout=30.0)
+            except ProviderError as err:
+                log.info("optima connect register skipped for %s: %s", pid_str, err)
+
+        job.update(stage="Installed", progress=1.0, force=True)
+
+    async def uninstall(self, game: dict[str, Any]) -> None:
+        pid_str = str(game.get("key") or "")
+        recorded = self._load_installed()
+        raw_path = str(game.get("install_path") or recorded.get(pid_str, {}).get("path") or "").strip()
+        if raw_path:
+            target = Path(raw_path).resolve()
+            home = self.ctx.paths.home.resolve()
+            if target == Path("/") or target == home:
+                raise ProviderError(f"Refusing to remove unsafe install path: {target}")
+            if target.exists():
+                await asyncio.to_thread(shutil.rmtree, target)
+        if pid_str in recorded:
+            recorded.pop(pid_str, None)
+            self._save_installed(recorded)
+        self._catalogue_cache = (0.0, [])
+
+    # ---- direct launch via official Connect --------------------------------
+    def _launcher_log_file(self) -> Path | None:
+        candidates = list(
+            self.connect_prefix.glob("drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/logs/launcher_log.txt")
+        )
+        return candidates[0] if candidates else None
+
+    async def launch(self, game: dict[str, Any]) -> LaunchSpec:
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+        pid, _ = await self._resolve_product(game)
+        pid_str = str(pid)
+        recorded = self._load_installed()
+        raw_path = str(game.get("install_path") or recorded.get(pid_str, {}).get("path") or "").strip()
+        if not raw_path or not Path(raw_path).is_dir():
+            raise ProviderError(f"{game.get('title', 'This game')} is not installed.")
+
+        env = {
+            **self._optima_env(),
+            "PROTON_USE_XALIA": "0",
+            "WINEDEBUG": "-all",
+        }
+        title = str(game.get("title") or pid_str)
+
+        async def drive_launch(handle: Any) -> None:
+            started_at = time.monotonic()
+            revealed = False
+            while handle.is_running():
+                if not revealed:
+                    elapsed = time.monotonic() - started_at
+                    if not self.client_signed_in() or elapsed >= _LAUNCH_TIMEOUT:
+                        revealed = True
+                        if not self.client_signed_in():
+                            handle.set_stage(
+                                "Sign in to Ubisoft Connect…",
+                                "Complete sign-in so the game can launch.",
+                            )
+                        else:
+                            handle.set_stage(
+                                f"Waiting for {title}…",
+                                "Showing Ubisoft Connect so you can check its status.",
+                            )
+                        handle.reveal_launcher(UBISOFT_QUIET_WINDOWS)
+                        return
+                await asyncio.sleep(0.5)
+
+        return LaunchSpec(
+            argv=[self._optima(), "launch", pid_str, "--path", raw_path],
+            env=env,
+            quiet_windows=UBISOFT_QUIET_WINDOWS,
+            background_task=drive_launch,
+            failure_reasons=(
+                (r"not in your owned games", "Ubisoft does not show this game on your account."),
+                (r"did not start within", "The game did not start in Ubisoft Connect."),
+                (r"not installed", "Ubisoft Connect is not set up yet. Finish sign-in in System › Accounts."),
+            ),
+        )

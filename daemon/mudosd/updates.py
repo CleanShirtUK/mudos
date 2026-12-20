@@ -157,8 +157,11 @@ class Updates:
         if not have:
             return ""                         # the console does not use GE-Proton: nothing to keep fresh
         releases = await runners._fetch_family("ge-proton")
-        newest = releases[0]["tag"] if releases else ""
-        return newest if newest and newest not in have else ""
+        if not releases:
+            return ""
+        from .runners import _release_installed
+        newest = releases[0]
+        return newest["tag"] if newest.get("tag") and not _release_installed(newest, have) else ""
 
     # ---- games, apps, Proton: by themselves --------------------------------------
     def install_games(self) -> None:

@@ -134,7 +134,7 @@ FocusScope {
                     v.runJavaScript("document.body ? document.body.innerText : ''",
                                     (body) => root.finish(url + "\n" + (body || "")))
             }
-        } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url)) {
+        } else if (info.status === WebEngineView.LoadFailedStatus && root.matches(url) && !root.captureScript) {
             root.finish(url + "\n")     // the landing page may not load at all; its URL is enough
         } else if (info.status === WebEngineView.LoadFailedStatus && v === root.front) {
             const safeUrl = url.split("?")[0].split("#")[0]

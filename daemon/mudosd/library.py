@@ -457,7 +457,10 @@ class Library:
             guided_install[client_id] = is_guided
             account_flow[client_id] = is_account_flow
             is_installed = bool(client and (client.managed_launcher or is_account_flow) and client.client_installed())
-            is_client_signed_in = bool(client and (client.managed_launcher or is_account_flow) and client.client_signed_in())
+            is_client_signed_in = bool(
+                client and (client.managed_launcher or is_account_flow)
+                and hasattr(client, "client_signed_in") and client.client_signed_in()
+            )
             ready[client_id] = is_installed
             signed_in[client_id] = is_client_signed_in
             if is_account_flow and client and hasattr(client, "client_ready"):
@@ -470,7 +473,7 @@ class Library:
                 xbox_linked[client_id] = bool(auth_data.get("xboxLinked"))
             else:
                 xbox_linked[client_id] = False
-            if is_installed:
+            if is_installed or is_native:
                 for game in self.ctx.db.games(client_id):
                     if game["installed"]:
                         titles = {partner_title(title) for title in

@@ -1,0 +1,456 @@
+"""Unit tests for the Mudos-owned Ubisoft Connect provider (optima-cli v0.4.0)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import stat
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.jobs import JobQueue
+from mudosd.library import PARTNER_STATES, Library
+from mudosd.paths import Paths
+from mudosd.providers.ubisoft import (
+    UBISOFT_QUIET_WINDOWS,
+    UbisoftProvider,
+    parse_optima_install_line,
+    parse_ubisoft_capture,
+    parse_ubisoft_link_capture,
+    parse_ubisoft_profiles_xbox,
+)
+from mudosd.rpc import RpcServer
+from mudosd.runners import RunnerManager
+
+
+class _FakeProc:
+    def __init__(self, stdout_lines: list[bytes] | None = None, stderr: bytes = b"", returncode: int = 0) -> None:
+        self._stdout_data = b"".join(stdout_lines or [])
+        self._stderr_data = stderr
+        self.returncode = returncode
+        self.stdout = asyncio.StreamReader()
+        if stdout_lines:
+            for line in stdout_lines:
+                self.stdout.feed_data(line)
+        self.stdout.feed_eof()
+        self.terminated = False
+        self.killed = False
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout_data, self._stderr_data
+
+    async def wait(self) -> int:
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+class _FakeLaunchHandle:
+    def __init__(self, running_steps: int = 3) -> None:
+        self._steps = running_steps
+        self.stages: list[tuple[str, str]] = []
+        self.revealed: list[tuple[str, ...]] = []
+
+    def is_running(self) -> bool:
+        if self._steps <= 0:
+            return False
+        self._steps -= 1
+        return True
+
+    def set_stage(self, stage: str, detail: str = "") -> None:
+        self.stages.append((stage, detail))
+
+    def reveal_launcher(self, patterns: tuple[str, ...]) -> None:
+        self.revealed.append(patterns)
+
+
+class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _make_env(self, td: str) -> tuple[Path, Context, UbisoftProvider]:
+        root = Path(td)
+        paths = Paths(home=root / "home", runtime=root / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        ctx.jobs = JobQueue(ctx)
+        ctx.runners = RunnerManager(ctx)
+        provider = UbisoftProvider(ctx)
+        ctx.library = Library(ctx, [provider])
+        ctx.library.quiet = True
+        return root, ctx, provider
+
+    def _install_fake_optima(self, provider: UbisoftProvider) -> Path:
+        bin_dir = provider.ctx.paths.home.parent / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        fake = bin_dir / "optima-cli"
+        fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake.chmod(0o755)
+        provider._optima = lambda: str(fake)
+        return fake
+
+    def test_parse_ubisoft_capture_and_link_parsers(self) -> None:
+        nested = (
+            "https://connect.ubisoft.com/logged-in.html?appId=123\n"
+            + json.dumps({
+                "url": "https://connect.ubisoft.com/logged-in.html",
+                "loginData": {
+                    "ticket": "tok-123",
+                    "sessionId": "sid-456",
+                    "profileId": "prof-1",
+                    "userId": "user-1",
+                    "nameOnPlatform": "UbiTester",
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "rememberMeTicket": "rm-789",
+                },
+            })
+        )
+        parsed = parse_ubisoft_capture(nested)
+        self.assertEqual(parsed["ticket"], "tok-123")
+        self.assertEqual(parsed["sessionId"], "sid-456")
+        self.assertEqual(parsed["userId"], "user-1")
+        self.assertEqual(parsed["nameOnPlatform"], "UbiTester")
+        self.assertEqual(parsed["rememberMeTicket"], "rm-789")
+
+        direct = parse_ubisoft_capture(json.dumps({"ticket": "t2", "session_id": "s2"}))
+        self.assertEqual(direct["ticket"], "t2")
+        self.assertEqual(direct["sessionId"], "s2")
+        self.assertEqual(parse_ubisoft_capture("not json")["ticket"], "")
+
+        linked = parse_ubisoft_profiles_xbox({
+            "profiles": [
+                {"platformType": "uplay", "nameOnPlatform": "UbiHero"},
+                {"platformType": "xbl", "nameOnPlatform": "XboxHero"},
+            ]
+        })
+        self.assertEqual(linked, (True, "XboxHero", "UbiHero"))
+
+        unlinked = parse_ubisoft_profiles_xbox({
+            "profiles": [{"platformType": "uplay", "nameOnPlatform": "UbiSolo"}]
+        })
+        self.assertEqual(unlinked, (False, "", "UbiSolo"))
+        self.assertEqual(parse_ubisoft_profiles_xbox({}), (None, "", ""))
+
+        dom_linked = parse_ubisoft_link_capture(json.dumps({
+            "text": "Linked accounts\nXbox\nXboxGamer\nUnlink\n"
+        }))
+        self.assertEqual(dom_linked, (True, "XboxGamer"))
+        dom_unlinked = parse_ubisoft_link_capture(json.dumps({
+            "text": "Linked accounts\nXbox\nLink\n"
+        }))
+        self.assertEqual(dom_unlinked, (False, ""))
+
+        self.assertEqual(
+            parse_optima_install_line("  [500/1000 B] 0.00/0.00 GB — file.bin"),
+            {"downloaded": 500, "total": 1000, "progress": 0.5, "stage": "Downloading…"},
+        )
+        self.assertEqual(
+            parse_optima_install_line("[install] hash-checked 3 existing file(s)"),
+            {"stage": "Verifying files…"},
+        )
+
+    async def test_sign_in_complete_writes_auth_toml_verifies_xbox_and_sign_out(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            captured = json.dumps({
+                "loginData": {
+                    "ticket": "ubi-ticket",
+                    "sessionId": "ubi-sid",
+                    "profileId": "prof-42",
+                    "userId": "user-42",
+                    "nameOnPlatform": "UbiPlayer",
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "rememberMeTicket": "rm-secret",
+                }
+            })
+
+            async def fake_exec(*args, **kwargs):
+                if "login" in args:
+                    # Simulate optima-cli writing a partial auth.toml without remember_me_ticket
+                    provider._write_optima_auth({
+                        "ticket": "exchanged-ticket",
+                        "session_id": "ubi-sid",
+                        "profile_id": "prof-42",
+                        "user_id": "user-42",
+                        "name_on_platform": "UbiPlayer",
+                        "expiration": "",
+                        "remember_me_ticket": "",
+                    })
+                    return _FakeProc(returncode=0)
+                return _FakeProc(returncode=0)
+
+            profiles_resp = {
+                "profiles": [
+                    {"platformType": "uplay", "nameOnPlatform": "UbiPlayer"},
+                    {"platformType": "xbl", "nameOnPlatform": "FlameXbox"},
+                ]
+            }
+            with (
+                patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}),
+                patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
+                patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)),
+            ):
+                await provider.sign_in_complete(captured)
+                auth_toml = provider._optima_auth_path()
+                self.assertTrue(auth_toml.is_file())
+                self.assertEqual(stat.S_IMODE(auth_toml.stat().st_mode), 0o600)
+                loaded = provider._load_optima_auth()
+                self.assertEqual(loaded["ticket"], "exchanged-ticket")
+                self.assertEqual(loaded["remember_me_ticket"], "rm-secret")
+
+                acct = await provider.account()
+                self.assertEqual(acct, {"name": "UbiPlayer"})
+                status = await provider.xbox_link_status()
+                self.assertTrue(status["linked"])
+                self.assertTrue(status["known"])
+                self.assertEqual(status["gamertag"], "FlameXbox")
+
+                await provider.sign_out()
+                self.assertFalse(provider.auth_file.exists())
+                self.assertFalse(auth_toml.exists())
+                self.assertIsNone(await provider.account())
+
+    async def test_xbox_link_status_refresh_on_401_and_complete_xbox_link(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._write_optima_auth({
+                    "ticket": "expired-ticket",
+                    "session_id": "sid-1",
+                    "profile_id": "p1",
+                    "user_id": "u1",
+                    "name_on_platform": "UbiOne",
+                    "expiration": "",
+                    "remember_me_ticket": "rm-1",
+                })
+                provider._save_auth({
+                    "signedIn": True,
+                    "username": "UbiOne",
+                    "userId": "u1",
+                    "xboxLinked": False,
+                    "xboxGamertag": "",
+                    "checkedAt": time.time() - 600,
+                })
+                ctx.db.sync_provider("xodus", [{
+                    "key": "MSUBI1",
+                    "title": "Assassin's Creed Valhalla",
+                    "platform": "windows",
+                    "installed": False,
+                    "extra": {"partnerLauncher": "ubisoft"},
+                }])
+
+                calls: list[tuple[str, ...]] = []
+
+                async def fake_exec(*args, **kwargs):
+                    calls.append(tuple(str(a) for a in args))
+                    if "refresh" in args:
+                        provider._write_optima_auth({
+                            "ticket": "fresh-ticket",
+                            "session_id": "sid-2",
+                            "profile_id": "p1",
+                            "user_id": "u1",
+                            "name_on_platform": "UbiOne",
+                            "expiration": "2099-01-01T00:00:00Z",
+                            "remember_me_ticket": "rm-2",
+                        })
+                    return _FakeProc(returncode=0)
+
+                responses = [
+                    (401, None),
+                    (200, {"profiles": [{"platformType": "uplay", "nameOnPlatform": "UbiOne"}, {"platformType": "xbl", "nameOnPlatform": "LinkedGT"}]}),
+                ]
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
+                    patch("mudosd.providers.ubisoft._http_get_profiles", side_effect=responses),
+                ):
+                    result = await ctx.library.rpc_complete_xbox_link("ubisoft", "{}")
+                self.assertTrue(any("refresh" in c for c in calls))
+                self.assertTrue(result["linked"])
+                self.assertEqual(result["gamertag"], "LinkedGT")
+                self.assertTrue(PARTNER_STATES["xodus:MSUBI1"]["partnerXboxLinked"])
+
+    async def test_headless_game_pass_install_dedup_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            install_root = Path(td) / "games"
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._write_optima_auth({
+                    "ticket": "ok",
+                    "session_id": "s",
+                    "profile_id": "p",
+                    "user_id": "u",
+                    "name_on_platform": "UbiPlayer",
+                    "expiration": "",
+                    "remember_me_ticket": "rm",
+                })
+                provider._save_auth({
+                    "signedIn": True,
+                    "username": "UbiPlayer",
+                    "userId": "u",
+                    "xboxLinked": True,
+                    "xboxGamertag": "XB",
+                    "checkedAt": time.time(),
+                })
+                ctx.db.sync_provider("xodus", [{
+                    "key": "9NUBI001",
+                    "title": "Far Cry 5 (PC)",
+                    "platform": "windows",
+                    "installed": False,
+                    "extra": {"partnerLauncher": "ubisoft"},
+                }])
+                ctx.library.update_partners()
+                self.assertTrue(PARTNER_STATES["xodus:9NUBI001"]["partnerNativeInstall"])
+
+                owned_json = json.dumps([
+                    {"product_id": 1803, "name": "Far Cry 5", "installable": True}
+                ]).encode("utf-8")
+
+                async def fake_exec(*args, **kwargs):
+                    if "list-games" in args:
+                        return _FakeProc(stdout_lines=[owned_json], returncode=0)
+                    if "install" in args:
+                        dest = Path(args[args.index("--path") + 1])
+                        dest.mkdir(parents=True, exist_ok=True)
+                        (dest / "FarCry5.exe").write_bytes(b"MZ" + b"\x00" * 32)
+                        return _FakeProc(
+                            stdout_lines=[
+                                b"[install] requesting ownership token...\n",
+                                b"  [500/1000 B] 0.00/0.00 GB - file\n",
+                                b"  [1000/1000 B] 0.00/0.00 GB - done\n",
+                                b"Installed Far Cry 5\n",
+                            ],
+                            returncode=0,
+                        )
+                    return _FakeProc(returncode=0)
+
+                ctx.jobs.start()
+                self.addCleanup(lambda: ctx.jobs._runner and ctx.jobs._runner.cancel())
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
+                ):
+                    queued = ctx.library.rpc_install("xodus:9NUBI001")
+                    job_id = queued["id"]
+                    job = None
+                    for _ in range(100):
+                        job = next((j for j in ctx.jobs.jobs if j.id == job_id), None)
+                        if job and job.state in ("done", "failed"):
+                            break
+                        await asyncio.sleep(0.05)
+                    self.assertIsNotNone(job)
+                    self.assertEqual(job.state, "done", job.error)
+                    self.assertEqual(job.progress, 1.0)
+
+                    # Deduplication links xodus entry to installed ubisoft:1803 without managedInstall.
+                    self.assertEqual(PARTNER_STATES["xodus:9NUBI001"].get("partnerGameId"), "ubisoft:1803")
+                    self.assertTrue(PARTNER_STATES["ubisoft:1803"].get("gamePass"))
+                    bgame = ctx.db.game("ubisoft:1803")
+                    self.assertIsNotNone(bgame)
+                    self.assertFalse(bgame["extra"].get("managedInstall", False))
+                    inst_dir = Path(bgame["install_path"])
+                    self.assertTrue(inst_dir.is_dir())
+
+                    # Mudos-owned uninstall deletes files and drops installed state.
+                    await provider.uninstall(bgame)
+                    self.assertFalse(inst_dir.exists())
+                    self.assertEqual(provider._load_installed(), {})
+                    _ = install_root
+
+    async def test_client_runtime_sign_in_and_safe_close(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._save_auth({"signedIn": True, "username": "UbiUser"})
+                info = await provider.client()
+                self.assertEqual(info["name"], "Ubisoft Connect runtime")
+                self.assertFalse(info["signedIn"])
+
+                exe = provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+                dat = provider.connect_prefix / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat"
+
+                stages: list[tuple[str, str]] = []
+                setup_calls: list[tuple[str, ...]] = []
+
+                async def fake_exec(*args, **kwargs):
+                    setup_calls.append(tuple(str(a) for a in args))
+                    if "setup" in args:
+                        exe.parent.mkdir(parents=True, exist_ok=True)
+                        exe.write_bytes(b"MZ")
+                    return _FakeProc(returncode=0)
+
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
+                ):
+                    spec = await provider.client_sign_in(on_stage=lambda s, d="": stages.append((s, d)))
+                self.assertTrue(any("setup" in c for c in setup_calls))
+                self.assertTrue(stages)
+                self.assertEqual(spec.argv[-2:], ["connect", "signin"])
+                self.assertEqual(spec.env["PROTON_USE_XALIA"], "0")
+                self.assertTrue(spec.pointer)
+
+                dat.parent.mkdir(parents=True, exist_ok=True)
+                dat.write_bytes(b"token-bytes")
+                self.assertTrue(provider.client_ready())
+                self.assertTrue((await provider.client())["signedIn"])
+
+                with patch.object(provider, "_upc_running", return_value=False):
+                    await provider.client_close()
+
+    async def test_launch_spec_quiet_windows_proton_override_and_reveal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            compat = ctx.runners.user_compat_dir
+            pdir = compat / "GE-Proton11-20-x86_64"
+            pdir.mkdir(parents=True)
+            (pdir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+
+            game_dir = Path(td) / "installed-game"
+            game_dir.mkdir(parents=True)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._save_installed({"1803": {"path": str(game_dir), "title": "Far Cry 5"}})
+                ctx.db.sync_provider("ubisoft", [{
+                    "key": "1803",
+                    "title": "Far Cry 5",
+                    "platform": "windows",
+                    "installed": True,
+                    "install_path": str(game_dir),
+                    "extra": {"ubisoftId": "1803"},
+                }])
+                ctx.runners.rpc_set_game("ubisoft:1803", proton="GE-Proton11-20-x86_64")
+                game = ctx.db.game("ubisoft:1803")
+
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.proton_path", return_value="/old/proton"),
+                ):
+                    spec = await provider.launch(game)
+                self.assertEqual(spec.quiet_windows, UBISOFT_QUIET_WINDOWS)
+                self.assertEqual(spec.argv[-4:], ["launch", "1803", "--path", str(game_dir)])
+                ctx.runners.apply_to_spec(game, spec)
+                self.assertEqual(spec.env["PROTONPATH"], str(pdir))
+                self.assertEqual(spec.env["OPTIMA_PROTON"], str(pdir))
+                self.assertEqual(spec.env["OPTIMA_CONNECT_PROTON"], str(pdir))
+
+                handle = _FakeLaunchHandle(running_steps=2)
+                await spec.background_task(handle)
+                self.assertEqual(handle.revealed, [UBISOFT_QUIET_WINDOWS])
+                self.assertIn("Sign in to Ubisoft Connect…", handle.stages[0][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

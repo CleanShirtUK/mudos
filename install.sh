@@ -152,6 +152,10 @@ fetch_tool gogdl \
 fetch_tool comet \
     https://github.com/imLinguin/comet/releases/download/v0.4.1/comet-x86_64-unknown-linux-gnu \
     868dd0b510f2c1c63a524b8e0466dd92bb2aecdb697217a690bf9effd04d3a5a
+# Optima: ownership-backed Ubisoft Connect CLI (Demux catalogue & CDN downloads).
+fetch_tool optima-cli \
+    https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64 \
+    76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952
 # Ludusavi: where PC games keep their saves (PCGamingWiki's manifest), for
 # backups to the player's home server of saves no store's cloud keeps.
 LUDUSAVI=$TOOLS_DIR/ludusavi

@@ -43,7 +43,7 @@ STEAM_RUNTIMES = (
 )
 # winetricks verb -> the cache folder it leaves behind.
 REDISTS = ("directx9", "vcrun2022", "d3dcompiler_47")
-WINDOWS_STORES = ("epic", "gog", "steam", "xodus")
+WINDOWS_STORES = ("epic", "gog", "steam", "xodus", "battlenet", "ubisoft")
 
 
 def winetricks_cache() -> Path:

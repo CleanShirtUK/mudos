@@ -19,6 +19,7 @@ import shlex
 import shutil
 import stat
 import tarfile
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -66,6 +67,26 @@ def _classify_runner(name: str, path: Path) -> str:
     if "steamapps/common" in str(path) or low.startswith("proton "):
         return "valve"
     return "custom"
+
+
+_ARCH_SUFFIX_RE = re.compile(r"-(?:x86_64|amd64)$", re.IGNORECASE)
+
+
+def _release_installed(rel: dict[str, Any], installed_ids: set[str]) -> bool:
+    """Return True if a GitHub release is already installed under its tag or arch-suffixed folder."""
+    tag = str(rel.get("tag") or "")
+    if tag and tag in installed_ids:
+        return True
+    asset_name = str(rel.get("assetName") or "")
+    stem = re.sub(r"\.tar\.(?:gz|xz|zst)$", "", asset_name)
+    if stem and stem in installed_ids:
+        return True
+    if tag:
+        tag_norm = _ARCH_SUFFIX_RE.sub("", tag).casefold()
+        for rid in installed_ids:
+            if _ARCH_SUFFIX_RE.sub("", rid).casefold() == tag_norm:
+                return True
+    return False
 
 
 def _is_runner_dir(d: Path) -> bool:
@@ -205,6 +226,9 @@ class RunnerManager:
         if runner:
             if "PROTONPATH" in spec.env and not (game.get("provider") == "xodus" and not opts["proton"]):
                 spec.env["PROTONPATH"] = runner["path"]
+                if "OPTIMA_PROTON" in spec.env:
+                    spec.env["OPTIMA_PROTON"] = runner["path"]
+                    spec.env["OPTIMA_CONNECT_PROTON"] = runner["path"]
             elif spec.argv and Path(spec.argv[0]).name == "aurelia" and "play" in spec.argv:
                 if (
                     (opts["proton"] or explicit_default)
@@ -380,7 +404,7 @@ class RunnerManager:
         items: list[dict[str, Any]] = []
         for batch in results:
             for item in batch:
-                items.append({**item, "installed": item["tag"] in installed_ids})
+                items.append({**item, "installed": _release_installed(item, installed_ids)})
         return items
 
     def rpc_set_default(self, runner_id: str) -> dict[str, Any]:
@@ -435,6 +459,11 @@ class RunnerManager:
                 raise RpcError(f"Release {tag} not found for {family}", code=404)
 
         async def work(job: "Job") -> None:
+            installed_ids = {r["id"] for r in self.discover()}
+            if _release_installed(rel, installed_ids):
+                job.update(stage="Already installed", progress=1.0, force=True)
+                self.ctx.rpc.notify("runners.changed", self.rpc_list())
+                return
             dest_root = self.user_compat_dir
             dest_root.mkdir(parents=True, exist_ok=True)
             tmp_dir = self.ctx.paths.data / "tmp-runners"
@@ -538,21 +567,32 @@ def _verify_checksum(archive: Path, sha_url: str) -> None:
 
 
 def _extract_archive(archive: Path, dest_root: Path) -> None:
-    if archive.name.endswith(".tar.zst"):
-        import subprocess
-        subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(dest_root)], check=True)
-        return
-    with tarfile.open(archive, "r:*") as tf:
-        # Guard against path traversal
-        root_resolved = dest_root.resolve()
-        for member in tf.getmembers():
-            target = (dest_root / member.name).resolve()
-            if not (target == root_resolved or str(target).startswith(str(root_resolved) + os.sep)):
-                raise RpcError(f"Unsafe path in runner archive: {member.name}")
-        tf.extractall(dest_root)
-    # Ensure extracted proton script is executable
-    for p in dest_root.glob("*/proton"):
-        try:
-            p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        except OSError:
-            pass
+    dest_root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".extract-", dir=dest_root))
+    try:
+        if archive.name.endswith(".tar.zst"):
+            import subprocess
+            subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(staging)], check=True)
+        else:
+            with tarfile.open(archive, "r:*") as tf:
+                # Guard against path traversal
+                root_resolved = staging.resolve()
+                for member in tf.getmembers():
+                    target = (staging / member.name).resolve()
+                    if not (target == root_resolved or str(target).startswith(str(root_resolved) + os.sep)):
+                        raise RpcError(f"Unsafe path in runner archive: {member.name}")
+                tf.extractall(staging)
+        # Ensure extracted proton script is executable
+        for p in staging.glob("*/proton"):
+            try:
+                p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError:
+                pass
+        for entry in staging.iterdir():
+            target = dest_root / entry.name
+            if target.exists():
+                log.info("skipping extraction for already-installed runner directory: %s", target.name)
+                continue
+            entry.replace(target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
