@@ -22,6 +22,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -121,9 +122,13 @@ _AUTH_TOML_KEYS = (
     "expiration",
     "remember_me_ticket",
 )
-_CATALOGUE_TTL = 30.0
-_XBOX_RECHECK_TTL = 300.0
+_CATALOGUE_TTL = 300.0
+_XBOX_RECHECK_TTL = 900.0
+_XBOX_UNLINKED_RECHECK_TTL = 60.0
+_LINK_PROBE_MIN_INTERVAL = 15.0
+_RATE_LIMIT_COOLDOWN = 180.0
 _LAUNCH_TIMEOUT = 45.0
+_GP_TICKET_CACHE: dict[str, tuple[float, str]] = {}
 
 
 def _clean_gamertag(raw: str) -> str:
@@ -326,14 +331,21 @@ def _http_get_profiles(
         return 0, None
 
 
-def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
-    """Read-only check whether PC Game Pass entitlements are activated on Ubisoft.
+def _parse_ticket_ttl(expiration: str) -> float:
+    """Return usable TTL in seconds (with a 5 min safety margin), clamped to [60, 7200]."""
+    if not expiration:
+        return 3300.0
+    try:
+        exp = datetime.fromisoformat(expiration)
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        remaining = (exp - datetime.now(UTC)).total_seconds() - 300.0
+        return max(60.0, min(7200.0, remaining))
+    except ValueError:
+        return 3300.0
 
-    Exchanges ``ticket`` for a ``GAMEPASS_APP_ID`` session and queries the
-    read-only ``/ownership/{pid}`` endpoint. Never calls ``/delivery`` because
-    activation is irreversible and must be confirmed by the user on
-    ``https://gamepass.ubisoft.com``.
-    """
+
+def _http_exchange_gamepass_ticket(ticket: str) -> tuple[int, str, float]:
     ex_req = urllib.request.Request(
         SESSIONS_URL,
         data=b"{}",
@@ -350,13 +362,17 @@ def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
         with urllib.request.urlopen(ex_req, timeout=15) as resp:
             ex_body = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
     except urllib.error.HTTPError as err:
-        return err.code, None
+        return err.code, "", 0.0
     except (OSError, ValueError):
-        return 0, None
+        return 0, "", 0.0
     gp_ticket = str(ex_body.get("ticket") or "").strip()
     if not gp_ticket:
-        return 0, None
+        return 0, "", 0.0
+    ttl = _parse_ticket_ttl(str(ex_body.get("expiration") or "").strip())
+    return 200, gp_ticket, ttl
 
+
+def _http_probe_gamepass_ownership(gp_ticket: str) -> tuple[int, bool | None]:
     saw_false = False
     for pid in GAMEPASS_OWNERSHIP_PROBE_IDS:
         req = urllib.request.Request(
@@ -373,8 +389,8 @@ def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace") or "{}")
         except urllib.error.HTTPError as err:
-            if err.code == 401:
-                return 401, None
+            if err.code in (401, 429):
+                return err.code, None
             continue
         except (OSError, ValueError):
             continue
@@ -386,8 +402,37 @@ def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
     return (200, False) if saw_false else (0, None)
 
 
+def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
+    """Read-only check whether PC Game Pass entitlements are activated on Ubisoft.
+
+    Caches the exchanged ``GAMEPASS_APP_ID`` ticket per source ``ticket`` so
+    repeated checks never hit Ubisoft's rate-limited Shipyard session endpoint.
+    Never calls ``/delivery`` because activation is irreversible and must be
+    confirmed by the user on ``https://gamepass.ubisoft.com``.
+    """
+    now = time.monotonic()
+    cached = _GP_TICKET_CACHE.get(ticket)
+    if cached and now < cached[0]:
+        gp_ticket = cached[1]
+    else:
+        status, gp_ticket, ttl = _http_exchange_gamepass_ticket(ticket)
+        if status != 200 or not gp_ticket:
+            return status, None
+        _GP_TICKET_CACHE.clear()
+        _GP_TICKET_CACHE[ticket] = (now + ttl, gp_ticket)
+    status, owned = _http_probe_gamepass_ownership(gp_ticket)
+    if status == 401:
+        _GP_TICKET_CACHE.pop(ticket, None)
+    return status, owned
+
+
 def _friendly_optima_error(output: str, code: int) -> str:
     low = (output or "").lower()
+    if "429" in low or "too many calls" in low or "too many requests" in low:
+        return (
+            "Ubisoft temporarily rate-limited account checks (HTTP 429). "
+            "Wait 2–3 minutes and try installing again."
+        )
     if "not enough free space" in low:
         return "Not enough free space on the chosen drive."
     if "not in your owned games" in low:
@@ -419,6 +464,8 @@ class UbisoftProvider(Provider):
     def __init__(self, ctx: Context) -> None:
         super().__init__(ctx)
         self._catalogue_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._last_link_rest_at: float = 0.0
+        self._rate_limit_until: float = 0.0
 
     # ---- paths & runtime helpers -------------------------------------------
     def _optima(self) -> str:
@@ -576,6 +623,9 @@ class UbisoftProvider(Provider):
 
     # ---- Xbox link verification --------------------------------------------
     async def _fetch_xbox_link_rest(self, allow_refresh: bool = True) -> tuple[bool | None, str, str]:
+        now = time.monotonic()
+        if now < self._rate_limit_until:
+            return None, "", ""
         opt_auth = self._load_optima_auth()
         mudos_auth = self._auth()
         ticket = opt_auth.get("ticket") or ""
@@ -583,7 +633,12 @@ class UbisoftProvider(Provider):
         user_id = opt_auth.get("user_id") or str(mudos_auth.get("userId") or "")
         if not ticket or not user_id:
             return None, "", ""
+        self._last_link_rest_at = now
         status, payload = await asyncio.to_thread(_http_get_profiles, user_id, ticket, session_id)
+        if status == 429:
+            self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+            log.warning("UbiServices rate-limited profiles query (HTTP 429); backing off %ss", int(_RATE_LIMIT_COOLDOWN))
+            return None, "", ""
         if status == 401 and allow_refresh and opt_auth.get("remember_me_ticket") and self._optima():
             rc, _, err = await self._run_optima("refresh", timeout=30.0)
             if rc == 0:
@@ -597,6 +652,10 @@ class UbisoftProvider(Provider):
         xbl_linked, xbl_tag, uplay_name = parse_ubisoft_profiles_xbox(payload)
         if xbl_linked is True:
             gp_status, gp_owned = await asyncio.to_thread(_http_check_gamepass_ownership, ticket)
+            if gp_status == 429:
+                self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+                log.warning("UbiServices rate-limited Game Pass check (HTTP 429); backing off %ss", int(_RATE_LIMIT_COOLDOWN))
+                return None, xbl_tag, uplay_name
             if gp_status == 401 and allow_refresh and opt_auth.get("remember_me_ticket") and self._optima():
                 rc, _, err = await self._run_optima("refresh", timeout=30.0)
                 if rc == 0:
@@ -607,22 +666,8 @@ class UbisoftProvider(Provider):
                 return False, xbl_tag, uplay_name
         return xbl_linked, xbl_tag, uplay_name
 
-    async def xbox_link_status(self) -> dict[str, Any] | None:
-        if not await self.account():
-            return None
-        data = self._auth()
+    def _format_xbox_link(self, data: dict[str, Any]) -> dict[str, Any]:
         linked = data.get("xboxLinked")
-        checked_at = float(data.get("checkedAt") or 0.0)
-        if linked is None or (time.time() - checked_at) > _XBOX_RECHECK_TTL:
-            rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
-            if rest_linked is not None:
-                linked = rest_linked
-                data["xboxLinked"] = rest_linked
-                data["xboxGamertag"] = rest_tag or ("" if rest_linked is False and not rest_tag else str(data.get("xboxGamertag") or ""))
-                if uplay_name:
-                    data["username"] = uplay_name
-                data["checkedAt"] = time.time()
-                self._save_auth(data)
         return {
             "linked": bool(linked) if linked is not None else False,
             "known": linked is not None,
@@ -635,6 +680,30 @@ class UbisoftProvider(Provider):
                 "Mudos detects activation automatically (or press B to return)."
             ),
         }
+
+    async def xbox_link_status(self) -> dict[str, Any] | None:
+        if not await self.account():
+            return None
+        data = self._auth()
+        linked = data.get("xboxLinked")
+        checked_at = float(data.get("checkedAt") or 0.0)
+        ttl = _XBOX_RECHECK_TTL if linked is True else _XBOX_UNLINKED_RECHECK_TTL
+        now_mono = time.monotonic()
+        should_check = (
+            (linked is None or (time.time() - checked_at) > ttl)
+            and now_mono >= self._rate_limit_until
+            and (self._last_link_rest_at == 0.0 or (now_mono - self._last_link_rest_at) >= _LINK_PROBE_MIN_INTERVAL)
+        )
+        if should_check:
+            rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
+            if rest_linked is not None:
+                data["xboxLinked"] = rest_linked
+                data["xboxGamertag"] = rest_tag or ("" if rest_linked is False and not rest_tag else str(data.get("xboxGamertag") or ""))
+                if uplay_name:
+                    data["username"] = uplay_name
+                data["checkedAt"] = time.time()
+                self._save_auth(data)
+        return self._format_xbox_link(data)
 
     # ---- sign in & sign out ------------------------------------------------
     async def sign_in_start(self) -> SignIn:
@@ -694,37 +763,47 @@ class UbisoftProvider(Provider):
             "checkedAt": time.time(),
         })
         self._catalogue_cache = (0.0, [])
+        self._last_link_rest_at = 0.0
+        self._rate_limit_until = 0.0
 
     async def complete_xbox_link(self, captured: str) -> dict[str, Any]:
         data = self._auth()
         if not data.get("signedIn") and self._load_optima_auth().get("ticket"):
             data["signedIn"] = True
+        dom_linked, dom_tag = parse_ubisoft_link_capture(captured)
+        raw_stripped = (captured or "").strip()
+        force_rest = dom_linked is True or raw_stripped in ("", "{}")
+        now_mono = time.monotonic()
+        interval_ok = self._last_link_rest_at == 0.0 or (now_mono - self._last_link_rest_at) >= _LINK_PROBE_MIN_INTERVAL
+        if not (force_rest or interval_ok) or now_mono < self._rate_limit_until:
+            return self._format_xbox_link(data)
         rest_linked, rest_tag, uplay_name = await self._fetch_xbox_link_rest(allow_refresh=True)
         if rest_linked is not None:
             data["xboxLinked"] = rest_linked
             data["xboxGamertag"] = rest_tag
             if uplay_name:
                 data["username"] = uplay_name
-        else:
-            dom_linked, dom_tag = parse_ubisoft_link_capture(captured)
-            if dom_linked is not None:
-                data["xboxLinked"] = dom_linked
-                data["xboxGamertag"] = dom_tag if dom_linked else ""
-        data["checkedAt"] = time.time()
-        self._save_auth(data)
-        if data.get("xboxLinked") is True:
-            self._catalogue_cache = (0.0, [])
-        return await self.xbox_link_status() or {
-            "linked": False,
-            "known": False,
-            "gamertag": "",
-            "linkUrl": XBOX_LINK_URLS[UBISOFT],
-        }
+            data["checkedAt"] = time.time()
+            self._save_auth(data)
+            if data.get("xboxLinked") is True:
+                self._catalogue_cache = (0.0, [])
+            return self._format_xbox_link(data)
+        if dom_linked is not None:
+            data["xboxLinked"] = dom_linked
+            data["xboxGamertag"] = dom_tag if dom_linked else str(data.get("xboxGamertag") or "")
+            data["checkedAt"] = time.time()
+            self._save_auth(data)
+            if data.get("xboxLinked") is True:
+                self._catalogue_cache = (0.0, [])
+        return self._format_xbox_link(data)
 
     async def sign_out(self) -> None:
         self.auth_file.unlink(missing_ok=True)
         self._optima_auth_path().unlink(missing_ok=True)
+        _GP_TICKET_CACHE.clear()
         self._catalogue_cache = (0.0, [])
+        self._last_link_rest_at = 0.0
+        self._rate_limit_until = 0.0
 
     # ---- one-time Ubisoft Connect runtime sign-in --------------------------
     def client_installed(self) -> bool:

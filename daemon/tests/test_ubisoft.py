@@ -18,8 +18,11 @@ from mudosd.jobs import JobQueue
 from mudosd.library import PARTNER_STATES, Library
 from mudosd.paths import Paths
 from mudosd.providers.ubisoft import (
+    _GP_TICKET_CACHE,
     UBISOFT_QUIET_WINDOWS,
     UbisoftProvider,
+    _friendly_optima_error,
+    _http_check_gamepass_ownership,
     parse_optima_install_line,
     parse_ubisoft_capture,
     parse_ubisoft_link_capture,
@@ -516,6 +519,87 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(done["linked"])
                 self.assertEqual(provider._catalogue_cache[1], [])
                 self.assertTrue(PARTNER_STATES["xodus:9NN1M88HL5M6"]["partnerXboxLinked"])
+
+    def test_gamepass_ticket_cache_and_401_eviction(self) -> None:
+        _GP_TICKET_CACHE.clear()
+        try:
+            with (
+                patch("mudosd.providers.ubisoft._http_exchange_gamepass_ticket", return_value=(200, "gp-1", 300.0)) as ex_mock,
+                patch("mudosd.providers.ubisoft._http_probe_gamepass_ownership", return_value=(200, False)) as probe_mock,
+            ):
+                self.assertEqual(_http_check_gamepass_ownership("src-1"), (200, False))
+                self.assertEqual(_http_check_gamepass_ownership("src-1"), (200, False))
+                self.assertEqual(ex_mock.call_count, 1)
+                self.assertEqual(probe_mock.call_count, 2)
+
+            with (
+                patch("mudosd.providers.ubisoft._http_exchange_gamepass_ticket", return_value=(200, "gp-2", 300.0)) as ex_mock,
+                patch("mudosd.providers.ubisoft._http_probe_gamepass_ownership", return_value=(401, None)),
+            ):
+                self.assertEqual(_http_check_gamepass_ownership("src-1"), (401, None))
+                self.assertEqual(ex_mock.call_count, 0)  # used cached gp-1, evicted on 401
+                self.assertNotIn("src-1", _GP_TICKET_CACHE)
+        finally:
+            _GP_TICKET_CACHE.clear()
+
+    async def test_complete_xbox_link_throttles_and_429_backs_off(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._write_optima_auth({
+                    "ticket": "valid-ticket",
+                    "session_id": "sid-1",
+                    "profile_id": "p1",
+                    "user_id": "u1",
+                    "name_on_platform": "cleanshirtuk2",
+                    "expiration": "2099-01-01T00:00:00Z",
+                    "remember_me_ticket": "rm-1",
+                })
+                provider._save_auth({
+                    "signedIn": True,
+                    "username": "cleanshirtuk2",
+                    "userId": "u1",
+                    "xboxLinked": False,
+                    "xboxGamertag": "LostBass3165",
+                    "checkedAt": time.time(),
+                })
+                profiles_resp = {
+                    "profiles": [
+                        {"platformType": "uplay", "nameOnPlatform": "cleanshirtuk2"},
+                        {"platformType": "xbl", "nameOnPlatform": "LostBass3165"},
+                    ]
+                }
+                with (
+                    patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)) as prof_mock,
+                    patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(200, False)),
+                ):
+                    await provider.complete_xbox_link(json.dumps({"text": "Loading..."}))
+                    await provider.complete_xbox_link(json.dumps({"text": "Still loading..."}))
+                    self.assertEqual(prof_mock.call_count, 1)
+
+                # DOM completion bypasses throttle immediately.
+                with (
+                    patch("mudosd.providers.ubisoft._http_get_profiles", return_value=(200, profiles_resp)) as prof_mock,
+                    patch("mudosd.providers.ubisoft._http_check_gamepass_ownership", return_value=(429, None)),
+                    patch.object(provider, "_run_optima") as optima_mock,
+                ):
+                    await provider.complete_xbox_link(json.dumps({"text": "Your access is already granted"}))
+                    self.assertEqual(prof_mock.call_count, 1)
+                    optima_mock.assert_not_called()
+                    self.assertGreater(provider._rate_limit_until, time.monotonic())
+
+                # During cooldown, subsequent REST checks are skipped.
+                with patch("mudosd.providers.ubisoft._http_get_profiles") as prof_mock:
+                    self.assertEqual(await provider._fetch_xbox_link_rest(), (None, "", ""))
+                    prof_mock.assert_not_called()
+
+        msg = _friendly_optima_error(
+            'ticket exchange returned 429 Too Many Requests: {"errorCode":1100,"message":"Too many calls per profile."}',
+            1,
+        )
+        self.assertIn("429", msg)
+        self.assertIn("2–3 minutes", msg)
 
 
 if __name__ == "__main__":
