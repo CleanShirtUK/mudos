@@ -159,7 +159,9 @@ class EdenControlsTest(unittest.TestCase):
         self.assertIn("engine:sdl", ctrl["player_0_button_a"])
         self.assertIn("guid:030000005e040000130b000000007200", ctrl["player_0_button_a"])
         self.assertIn("axis_x:0,axis_y:1", ctrl["player_0_lstick"])
-        self.assertNotIn("player_1_connected", ctrl)
+        for unused in range(1, 8):
+            self.assertEqual(ctrl[f"player_{unused}_connected"], "false")
+            self.assertEqual(ctrl[f"player_{unused}_connected\\default"], "false")
 
 
 class PortsNamingTest(unittest.TestCase):

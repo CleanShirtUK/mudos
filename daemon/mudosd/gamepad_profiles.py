@@ -343,6 +343,10 @@ class GamepadProfiles:
             raise RpcError("Steam Input layouts are for Steam games.", code=412)
         return game, app_id
 
+    # Retained and unit-tested for future use, but intentionally NOT exposed
+    # in GameControlsOverlay.qml: Steam rejects plain Workshop browse queries
+    # for app 241100 (InvalidParam) without controller-binding filetype=15
+    # support in Aurelia or an alternate fetch path outside Aurelia.
     async def rpc_layouts(self, game_id: str, query: str = "") -> dict:
         """The player's own Steam Input layouts for a game and the Steam
         Community's (searched by the game's title, or `query`)."""

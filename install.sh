@@ -295,6 +295,12 @@ if command -v snapper >/dev/null && [[ $(findmnt -n -o FSTYPE /) == btrfs ]]; th
         sed -i -E 's/^NUMBER_LIMIT=.*/NUMBER_LIMIT="5"/; s/^TIMELINE_CREATE=.*/TIMELINE_CREATE="no"/' /etc/snapper/configs/root
     fi
     systemctl enable limine-snapper-sync.service >/dev/null 2>&1 || true
+    systemctl enable snapper-cleanup.timer >/dev/null 2>&1 || true
+fi
+# Keep pacman's cache bounded (last 2 versions kept for mudos-update rollback).
+if command -v paccache >/dev/null; then
+    install -Dm644 "$SRC/system/systemd/system/paccache-mudos.conf" /etc/systemd/system/paccache.service.d/mudos.conf
+    systemctl enable paccache.timer >/dev/null 2>&1 || true
 fi
 install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules

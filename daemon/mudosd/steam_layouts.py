@@ -8,6 +8,12 @@ same keyboard-and-mouse profile the per-game editor makes: the buttons of the
 default action set's active groups, the sticks as mouse, WASD, arrows or
 scroll, and anything Mudos cannot do (gyro, trackpads, mode shifts, gamepad
 outputs) left out.
+
+NOTE: This module (and gamepad.layouts / gamepad.applyLayout) is intentionally
+retained and unit-tested for future use, but is NOT currently surfaced in
+GameControlsOverlay.qml because Steam rejects plain Workshop browse queries
+for app 241100 (InvalidParam) without controller-binding filetype=15 support
+in Aurelia or an alternate fetch path.
 """
 
 from __future__ import annotations

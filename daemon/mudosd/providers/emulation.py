@@ -1275,10 +1275,13 @@ def _eden_controls_ini(pads: list[dict] | None = None, *, names: bool = True) ->
         "controller_navigation\\default": "false",
         "controller_navigation": "true",
     }
-    for player, pad in enumerate(pads[:4]):
+    bound = 0
+    for pad in pads[:4]:
         guid = str(pad.get("guid", "")).lower()
         if not re.fullmatch(r"[0-9a-f]{32}", guid):
             continue
+        player = bound
+        bound += 1
         port = seen_guid.get(guid, 0)
         seen_guid[guid] = port + 1
         prefix = f"engine:sdl,port:{port},guid:{guid}"
@@ -1309,6 +1312,9 @@ def _eden_controls_ini(pads: list[dict] | None = None, *, names: bool = True) ->
                     f'"{prefix},axis_x:{sx["index"]},axis_y:{sy["index"]},'
                     f'deadzone:0.15,invert_x:+,invert_y:+,range:1.0,threshold:0.5"'
                 )
+    for unused in range(bound, 8):
+        out[f"player_{unused}_connected\\default"] = "false"
+        out[f"player_{unused}_connected"] = "false"
     return out
 
 

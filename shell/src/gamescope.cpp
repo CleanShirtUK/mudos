@@ -288,10 +288,18 @@ void Gamescope::readEvents() {
             if (prop->window == m_root && (prop->atom == m_focusedApp || prop->atom == m_focusedWindow))
                 updateShown();
         }
-        if (type == XCB_UNMAP_NOTIFY)
-            m_gameWindows.removeAll(reinterpret_cast<xcb_unmap_notify_event_t *>(event)->window);
-        else if (type == XCB_DESTROY_NOTIFY)
-            m_gameWindows.removeAll(reinterpret_cast<xcb_destroy_notify_event_t *>(event)->window);
+        if (type == XCB_UNMAP_NOTIFY || type == XCB_DESTROY_NOTIFY) {
+            const xcb_window_t win = type == XCB_UNMAP_NOTIFY
+                ? reinterpret_cast<xcb_unmap_notify_event_t *>(event)->window
+                : reinterpret_cast<xcb_destroy_notify_event_t *>(event)->window;
+            if (m_gameWindows.removeAll(win) > 0 && m_gameInFront && m_gameAppId && !m_gameWindows.isEmpty()) {
+                // Closing a modal/child dialog (e.g. Eden's controller applet)
+                // can leave the remaining main game window unfocused under gamescope.
+                xcb_set_input_focus(m_conn, XCB_INPUT_FOCUS_POINTER_ROOT, m_gameWindows.last(), XCB_CURRENT_TIME);
+                xcb_flush(m_conn);
+                showGame();
+            }
+        }
         free(event);
     }
     if (xcb_connection_has_error(m_conn)) {

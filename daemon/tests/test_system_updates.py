@@ -501,6 +501,11 @@ class RecoveryUnits(unittest.TestCase):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn("timeout: 1", installer)
         self.assertNotIn("timeout: 0", installer)
+        self.assertIn("snapper-cleanup.timer", installer)
+        self.assertIn("paccache.timer", installer)
+        self.assertIn("paccache-mudos.conf", installer)
+        paccache_conf = (ROOT / "system/systemd/system/paccache-mudos.conf").read_text()
+        self.assertIn("ExecStart=/usr/bin/paccache -rk2", paccache_conf)
 
 
 if __name__ == "__main__":
