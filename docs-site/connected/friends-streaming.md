@@ -7,8 +7,16 @@
 3. Check the page says **Signed in**. Go to **Friends** to see online status and direct messages. Select a friend with **A** to open their details.
 4. While in a game, choose **Guide › Friends** to see activity without leaving the game.
 
+## Sign in to Discord
+
+Discord is available on builds that bundle the Discord Social SDK.
+
+1. Open **System › Accounts › Discord**, or choose Discord directly from **Friends**.
+2. Use Discord's device sign-in. Scan the QR code with your phone, or open [discord.com/activate](https://discord.com/activate) on your phone and enter the displayed code. Approve the sign-in in Discord.
+3. Once signed in, open **Friends** to see your Discord friends online, what they are playing and your direct messages. While playing, open **Guide › Friends** to see the same activity and messages.
+
 !!! info "Powered by"
-    [Fluxer](https://fluxer.com/) provides friends, messaging and account connectivity. Other connected stores can supply their supported social features.
+    [Fluxer](https://fluxer.com/) and the [Discord Social SDK](https://discord.com/developers/docs/social-sdk/index.html) provide friends, messaging and account connectivity. Other connected stores can supply their supported social features.
 
 ## RetroAchievements
 
@@ -21,6 +29,9 @@
     [RetroAchievements](https://retroachievements.org/) and its volunteer achievement authors add challenges to classic games.
 
 ## Stream your console to another screen
+
+!!! warning "ASRock BC-250 streaming"
+    **Streaming from an ASRock BC-250 is not recommended** due to the board's hardware limitations.
 
 1. Install [Moonlight](https://moonlight-stream.org/) on the phone, tablet, TV or computer you'll play from. Connect it to the same network as Mudos.
 2. On Mudos, open **System › Streaming** and turn **Streaming** on. Wait for Moonlight to find the console.

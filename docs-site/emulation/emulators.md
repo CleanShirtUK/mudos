@@ -2,6 +2,8 @@
 
 Mudos combines emulated games with your PC library, so you can find and launch them from the same controller-driven interface. Use ROMs, firmware and keys you obtained from your own games and hardware.
 
+RomM is a self-hosted ROM manager and web server you can run on a home server, NAS (network-attached storage) or another PC. It stores your retro games, BIOS and firmware files, and saves in one place, so Mudos can browse your collection and download what it needs on demand. If you are new to RomM, follow its [official setup documentation](https://docs.romm.app/).
+
 ## Option 1 — Connect your RomM library
 
 1. On your RomM server, open **Administration › Client API Tokens**. Create a token for this console and choose **Pair** to get a code.

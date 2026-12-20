@@ -5,7 +5,7 @@ You can add ROMs, BIOS files and mods, manage your own files, collect screenshot
 ## Pair a device
 
 1. Connect the console and your phone or computer to the same network.
-2. On Mudos, open **Tools › Files from phone or computer** (in Liquid and Blades, under System).
+2. On Mudos, open **Tools › Files from phone or computer** under System.
 3. On a **phone**, open the camera and scan the QR code on the TV. Open the offered link.
 4. On a **laptop or desktop**, type the address shown on the TV into the browser and enter the six-character **Pairing code**.
 5. Complete pairing. You should see **Send files**, **Files**, **Keys** and **Remote access** in the browser. If the code expires, use the fresh code on the console.

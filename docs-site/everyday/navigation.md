@@ -2,23 +2,26 @@
 
 Mudos is designed to be used with a controller. Move with the D-pad or left stick, press **A** to select and **B** to go back. Follow the button hints along the bottom of the screen, which change depending on the page and connected controller.
 
-## Home, Library and Available
+## Home, Library, Available and Store
 
-On Liquid, use **LB / RB** to move between the tabs. Blades uses the same major sections in a different layout.
+Use **LB / RB** to move between the main sections.
 
 | Section | What you can do |
 | --- | --- |
 | **Home** | Jump back into recently played, installed or added games. **A** opens details and **X** plays, resumes or installs the selected game. |
-| **Library** | Find and play installed games by source or system. |
-| **Available** | Install games you own, Game Pass titles you can access and native builds you can use. |
-| **Store** | Discover games and browse new releases or offers. |
+| **Library** | Games installed on your console's disk right now, ready to play. Browse them by source or system. |
+| **Available** | Everything your connected accounts and libraries already entitle you to download without another purchase, including owned store games, active Game Pass titles, your RomM ROMs and native versions of games you own. |
+| **Store** | Browse, discover or buy games you do not own yet, and find new or free titles for which you do not have the files yet. |
 | **Friends** | See activity and friends from connected services. |
 | **System** | Manage controllers, accounts, storage, updates and appearance. |
-| **Tools** | Frame generation, file transfer and downloads. In Liquid and Blades, find these under the **Tools** heading in System. |
+| **Tools** | Frame generation, file transfer and downloads. Find these under the **Tools** heading in System. |
+
+!!! tip "Where should I look for a game?"
+    Open **Library** to play something installed right now. Open **Available** to download a game you already have access to. Open **Store** to discover or acquire new games.
 
 <figure markdown>
-  ![Mudos Home in the Liquid theme, showing recently played game cards](../assets/screenshots/home-liquid.webp)
-  <figcaption>Liquid Home, captured from the console shell with example library data.</figcaption>
+  ![Mudos Home showing recently played game cards](../assets/screenshots/home-liquid.webp)
+  <figcaption>Home, captured from the console shell with example library data.</figcaption>
 </figure>
 
 <figure markdown>

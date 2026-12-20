@@ -16,7 +16,7 @@ Check **System › Network & Wi-Fi**. Go back to **Accounts**, check whether the
 
 ## The game will not start, or starts to a black screen
 
-1. Read any compatibility note on the game page. **Unsupported** can mean anti-cheat will block it, even with the correct account. [Game Pass & publisher support](../games/game-pass.md) explains EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.
+1. Read any compatibility note on the game page. **Unsupported** can mean anti-cheat will block it, even with the correct account. See [Game Pass and Unsupported badges](../games/stores.md#understand-the-badges) for details on EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.
 2. On a compatible game's details page, press **Y** for **More…** and select **Launch options**. For a Windows game, try the recommended settings first. If its community recommends a specific Proton build, choose **Proton version** there. Use **Use the recommended settings** to undo custom settings.
 3. If you recently installed a mod, try disabling it under **Mods › Manage installed mods** and relaunch the game.
 4. On an emulated game, check that all required BIOS, firmware and keys are present. See the [emulation guide](../emulation/emulators.md).

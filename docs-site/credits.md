@@ -89,6 +89,8 @@ The BC-250 is a remarkable example of a community giving hardware a second life.
 
 ## Build & system tooling
 
+For writing bootable USB installation media on Windows, macOS or Linux, the guide uses [balenaEtcher](https://etcher.balena.io/).
+
 Thank you to maintainers of the additional tools used to make, install, boot and service the system images. These are direct build and system dependencies from the packaging and installer scripts.
 
 - [systemd](https://systemd.io/), [Polkit](https://gitlab.freedesktop.org/polkit/polkit), [mkinitcpio](https://gitlab.archlinux.org/archlinux/mkinitcpio/mkinitcpio), [archiso](https://gitlab.archlinux.org/archlinux/archiso), [Syslinux](https://wiki.syslinux.org/), [efibootmgr](https://github.com/rhboot/efibootmgr), [Arch install scripts](https://github.com/archlinux/arch-install-scripts) and [pacman](https://gitlab.archlinux.org/pacman/pacman) / [pacman-contrib](https://gitlab.archlinux.org/pacman/pacman-contrib).

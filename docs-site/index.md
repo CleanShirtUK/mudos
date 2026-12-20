@@ -1,6 +1,6 @@
 # Welcome to Mudos
 
-Mudos turns your gaming PC into a controller-first console. Bring your existing PC games, emulation library and native ports together in one place, then play from the sofa, a handheld or another screen in your home.
+Mudos OS turns your gaming PC into a controller-first console. Bring your existing PC games, emulation library and native ports together in one place, then play from the sofa, a handheld or another screen in your home.
 
 ## Choose your Mudos
 
@@ -9,14 +9,17 @@ Mudos turns your gaming PC into a controller-first console. Bring your existing 
 | Living-room PC with an AMD, Intel or NVIDIA GPU | Standard PC Build |
 | Steam Deck LCD or OLED | Handheld Build (Steam Deck) |
 | ASRock BC-250 | ASRock BC-250 Build |
-| Your existing Linux desktop | Mudos Desktop, the GTK launcher and USB Stick Creator |
 
-The console is a complete CachyOS-based gaming system. Mudos Desktop runs alongside your usual Linux apps and makes the bootable installation USB for the console. It can also manage games and prepare optional setup information for a new console.
+All three builds install the complete CachyOS-based Mudos OS gaming system.
 
-## Get playing
+## Mudos Desktop
+
+Mudos Desktop is the companion game launcher and USB Stick Creator for your existing Linux PC. It runs alongside your usual Linux apps, lets you manage games and can make a bootable USB with optional setup information for a separate Mudos console. See [Mudos Desktop installation](getting-started/install.md#installing-mudos-desktop-instead-of-mudos-os).
+
+## Get playing on Mudos OS
 
 1. [Check your hardware and prepare a USB stick](getting-started/requirements.md).
-2. [Install Mudos and finish setup](getting-started/install.md).
+2. [Install Mudos OS and finish setup](getting-started/install.md).
 3. [Connect the stores you use](games/stores.md).
 4. Open **Available**, select a game you own and install it. When the download finishes, open **Library** to play.
 

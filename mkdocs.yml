@@ -58,8 +58,7 @@ nav:
       - Navigating the console: everyday/navigation.md
       - In-game guide, performance & controls: everyday/guide.md
   - Games, Stores & Game Pass:
-      - Connecting your game stores: games/stores.md
-      - Xbox Game Pass & external publishers: games/game-pass.md
+      - Game stores, Game Pass & publishers: games/stores.md
       - Community clients & private servers: games/community-clients.md
   - Emulation, Native Ports & Mods:
       - Emulators, ROMs & BIOS files: emulation/emulators.md

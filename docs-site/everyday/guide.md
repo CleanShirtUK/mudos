@@ -19,7 +19,7 @@ To enable an FPS counter or more detail, select **Performance overlay** in Quick
 
 ### Frame generation
 
-1. Open **Tools › Frame generation** (under System in Liquid and Blades).
+1. Open **Tools › Frame generation** under System.
 2. Sign in to Steam and make sure your account owns Lossless Scaling. Select **Install Lossless Scaling** if offered.
 3. When ready, choose **For every game** or leave it off and set a per-game preference. Choose a **Multiplier**, **Motion quality** and **Performance mode** that suit your hardware.
 4. Start a game and use the **Frame generation** tile in Quick settings when available.
