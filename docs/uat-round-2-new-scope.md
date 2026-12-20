@@ -65,11 +65,12 @@ first check. Keep account details out of the test notes. Official downloads:
 - [ ] Ubisoft Connect (Mudos-owned Phase 2). Sign into Ubisoft Connect from
   System › Accounts (uses Mudos's web view on `connect.ubisoft.com`, reads
   `PRODloginData` automatically, stores the session via `optima-cli`, and
-  checks Xbox link status via UbiServices `platformType == "xbl"`). If Xbox
-  shows `Not linked`, select `Link Xbox to Ubisoft Connect`, link Xbox on
-  `account.ubisoft.com`, and verify Mudos detects the link and returns
-  automatically. Complete the one-time `Finish Ubisoft Connect sign-in` runtime
-  prompt (`optima-cli connect setup` + `connect signin`, verified via
+  checks both Xbox linking via `platformType == "xbl"` and PC Game Pass
+  activation via Ubisoft's read-only `msgamepass/api/user/ownership` endpoint).
+  If Xbox shows `Not linked`, select `Link Xbox to Ubisoft Connect`, complete
+  activation on `gamepass.ubisoft.com`, and verify Mudos detects activation and
+  returns automatically. Complete the one-time `Finish Ubisoft Connect sign-in`
+  runtime prompt (`optima-cli connect setup` + `connect signin`, verified via
   `ConnectSecureStorage.dat`). Pick a Game Pass Ubisoft title in Available and
   click Install: verify Mudos downloads it headlessly in Downloads via
   `optima-cli` with live byte progress and speed, installs into Mudos's chosen
