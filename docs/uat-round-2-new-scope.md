@@ -59,9 +59,18 @@ first check. Keep account details out of the test notes. Official downloads:
   shows one deduplicated entry in Library, launches directly into the game with
   Play (keeping Battle.net hidden and closing it automatically when you exit
   the game), and uninstalls cleanly from Mudos.
-- [ ] EA app. Finish setup and find or install an eligible title. Check that
-  its library entry launches the same title after the app is closed, and
-  that the launcher updates without losing its managed prefix.
+- [ ] EA app (Mudos-owned Phase 3). Sign into EA app from System › Accounts
+  (uses Mudos's web view for EA's PKCE OAuth flow via `maxima-cli`, persists
+  credentials in `~/.local/share/maxima/auth.toml`, and checks Xbox linking via
+  EA Identity personas with Connections-page fallback). No separate EA app
+  runtime sign-in is required. If Xbox shows `Not linked`, select
+  `Link Xbox to EA app`, connect Xbox on `myaccount.ea.com/cp-ui/connectaccounts/index`,
+  and verify Mudos detects the link and returns automatically. Pick an EA Play
+  Game Pass title (without EA Javelin Anticheat) in Available and click Install:
+  verify Mudos downloads it headlessly in Downloads via `maxima-cli install --json`,
+  registers it in Maxima's prefix, shows one deduplicated entry in Library,
+  launches directly via `maxima-cli launch <slug>` + `mudos-maxima-bootstrap`,
+  and uninstalls cleanly from Mudos.
 - [ ] Ubisoft Connect (Mudos-owned Phase 2). Sign into Ubisoft Connect from
   System › Accounts (uses Mudos's web view on `connect.ubisoft.com`, reads
   `PRODloginData` automatically, stores the session via `optima-cli`, and
