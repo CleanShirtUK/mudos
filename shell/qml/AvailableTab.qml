@@ -195,8 +195,7 @@ FocusScope {
                         : shelf.signedOut ? "Sign in to " + shelf.provider.name
                         : shelf.provider.refreshing ? qsTr("Checking your library…")
                         : shelf.provider.error ? qsTr("Retry %1").arg(shelf.provider.name)
-                        : !shelf.provider.needsAccount ? "All of these are installed"
-                        : "Everything you own here is installed"
+                        : qsTr("Nothing left to install")
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody

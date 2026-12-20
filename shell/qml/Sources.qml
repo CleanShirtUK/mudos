@@ -39,10 +39,28 @@ QtObject {
     // source (RomM's, then what is on the console without its emulator).
     // A ROM source not signed in is one shelf, after the stores.
     // [{provider, platform, first}]
+    // Stores with something left to install, as "provider:<id>" keys. A
+    // string, so shelves rebuild only when the set changes, not on every
+    // library update (which would reset Available's focus).
+    readonly property string storesWithGames: {
+        Backend.games.revision
+        return Object.keys(Backend.games.availableCounts())
+            .filter(k => k.startsWith("provider:")).sort().join(",")
+    }
     function available() {
+        const left = storesWithGames.split(",")
         const list = [], perSystem = []
         for (const p of Backend.providers) {
-            if (isStore(p)) { list.push({ provider: p, platform: null, first: true }); continue }
+            if (isStore(p)) {
+                // OBS-07: a store with everything installed has no shelf,
+                // like a system with nothing left (below). Signed out,
+                // unavailable, updating or failing stores keep theirs: it
+                // carries the action that fixes it.
+                const settled = p.available && !(p.needsAccount && !p.account) && !p.refreshing && !p.error
+                if (settled && !left.includes("provider:" + p.id)) continue
+                list.push({ provider: p, platform: null, first: true })
+                continue
+            }
             const platforms = p.platforms || []
             if (p.needsAccount && !p.account || !platforms.length) {
                 if (p.needsAccount) list.push({ provider: p, platform: null, first: true })

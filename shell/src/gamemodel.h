@@ -33,6 +33,9 @@ public:
     Q_INVOKABLE QVariantMap get(const QString &id) const;
     // Installed, visible games per source: {"provider:<id>": n, "platform:<id>": n}.
     Q_INVOKABLE QVariantMap installedCounts() const;
+    // Visible games not yet installed, per source (same keys): what
+    // Available's shelves would list. A source missing here has nothing left.
+    Q_INVOKABLE QVariantMap availableCounts() const;
 
     int revision() const { return m_revision; }
 

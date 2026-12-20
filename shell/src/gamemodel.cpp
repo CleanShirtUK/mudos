@@ -117,6 +117,20 @@ QVariantMap GameModel::installedCounts() const {
     return out;
 }
 
+QVariantMap GameModel::availableCounts() const {
+    QHash<QString, int> counts;
+    for (const auto &g : m_games) {
+        if (g.value("installed").toBool() || g.value("hidden").toBool() || g.value("tool").toBool()
+            || !g.value("playsFor").toString().isEmpty()) continue;
+        ++counts[QStringLiteral("provider:") + g.value("provider").toString()];
+        const QString platform = g.value("platform").toString();
+        if (!platform.isEmpty()) ++counts[QStringLiteral("platform:") + platform];
+    }
+    QVariantMap out;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) out.insert(it.key(), it.value());
+    return out;
+}
+
 void GameModel::reindex() {
     m_index.clear();
     for (int i = 0; i < m_games.size(); ++i) m_index.insert(m_games[i].value("id").toString(), i);
