@@ -169,7 +169,7 @@ FocusScope {
 
             function openAll() {
                 if (shelf.portsShelf) {
-                    tab.shell.push(Qt.resolvedUrl("PortsBrowsePage.qml"), { shell: tab.shell })
+                    tab.shell.push(Qt.resolvedUrl("PortsBrowsePage.qml"), { shell: tab.shell, ports: tab.readyPorts })
                     return
                 }
                 tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
