@@ -22,6 +22,7 @@ FocusScope {
     // Grid, or rows by a grouping (Format.groupings). Grouped, the chip bar
     // lists the groupings instead of sources, and LT/RT moves between them.
     property string view: "grid"
+    property bool startSearch: false
     property string groupBy: "platform"
     readonly property bool grouped: view === "groups" && !fixedGroupBy
     readonly property var groupChips: Format.groupings.map(g => ({ name: g.text, groupBy: g.value }))
@@ -69,6 +70,7 @@ FocusScope {
     Component.onCompleted: {
         if (!shows.some(x => x.value === show)) show = "all"
         if (!Format.groupings.some(x => x.value === groupBy)) groupBy = "platform"
+        if (startSearch) Qt.callLater(() => { browser.search = ""; browser.openSearch() })
     }
     readonly property var views: [{ value: "grid", text: "Grid" }, { value: "groups", text: "Grouped" }]
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }

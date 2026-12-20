@@ -12,6 +12,7 @@ SubPage {
     property bool availableMode: true   // games to install; false: installed ones
     property string settingsKey: ""
     property string view: "grid"         // the first time: grid | groups
+    property bool startSearch: false
     hints: []
 
     GameBrowser {
@@ -29,6 +30,7 @@ SubPage {
         availableMode: page.availableMode
         settingsKey: page.settingsKey || (page.availableMode ? "store" : "library-group")
         view: page.view
+        startSearch: page.startSearch
         topInset: 0
     }
 }

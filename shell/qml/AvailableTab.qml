@@ -88,10 +88,24 @@ FocusScope {
         if (tab.shell) tab.shell.toast("Refreshing your game stores…", "info")
     }
 
+    function openSearch() {
+        tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
+            shell: tab.shell,
+            title: qsTr("Search available"),
+            settingsKey: "available-search",
+            availableMode: true,
+            view: "grid",
+            startSearch: true
+        })
+    }
+
     Keys.onPressed: (event) => {
         if (event.key === Buttons.start) {
             tab.shell.push(Qt.resolvedUrl("BrowsePage.qml"), {
                 shell: tab.shell, title: "Everything available", settingsKey: "available-all", view: "groups" })
+            event.accepted = true
+        } else if (event.key === Buttons.y) {
+            openSearch()
             event.accepted = true
         } else if (event.key === Buttons.x) {
             refreshAll()
@@ -299,7 +313,7 @@ FocusScope {
                 }
                 Keys.onPressed: (event) => {
                     if (currentIndex === 0) {
-                        if (Buttons.is(event, Buttons.a) || event.key === Buttons.y) {
+                        if (Buttons.is(event, Buttons.a)) {
                             shelf.openAll()
                             event.accepted = true
                         }
@@ -309,9 +323,6 @@ FocusScope {
                     if (!g || !g.id) return
                     if (Buttons.is(event, Buttons.a)) {
                         tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: g.id })
-                        event.accepted = true
-                    } else if (event.key === Buttons.y) {
-                        shelf.openAll()
                         event.accepted = true
                     }
                 }
@@ -361,7 +372,7 @@ FocusScope {
                     }
                 }
                 Keys.onPressed: (event) => {
-                    if ((Buttons.is(event, Buttons.a) && shelf.onPortsAll) || event.key === Buttons.y) {
+                    if (Buttons.is(event, Buttons.a) && shelf.onPortsAll) {
                         shelf.openAll()
                         event.accepted = true
                     } else if (Buttons.is(event, Buttons.a) && shelf.focusPort) {
@@ -396,20 +407,21 @@ FocusScope {
         readonly property var shelf: shelves.currentItem
         hints: {
             const sh = shelf, g = sh ? sh.focusGame : null
+            const searchHint = { button: "y", text: qsTr("Search") }
             const refreshHint = { button: "x", text: tab.anyRefreshing ? "Refreshing…" : "Refresh" }
             if (sh && sh.onPortsAll)
-                return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "View all" }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.portsShelf)
-                return [{ button: "a", text: "Open" }, refreshHint, { button: "y", text: "See all" }, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Open" }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.onViewAll)
-                return [{ button: "a", text: "View all" }, refreshHint, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "View all" }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
             if (g && g.id)
-                return [{ button: "a", text: "Open" }, refreshHint, { button: "y", text: "See all" }, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Open" }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.signedOut && sh.provider.available)
-                return [{ button: "a", text: "Sign in" }, refreshHint, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: "Sign in" }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
             if (sh && sh.provider.error && sh.provider.available && !sh.provider.refreshing)
-                return [{ button: "a", text: qsTr("Retry") }, refreshHint, { button: "start", text: "Browse by…" }]
-            return [refreshHint, { button: "start", text: "Browse by…" }]
+                return [{ button: "a", text: qsTr("Retry") }, searchHint, refreshHint, { button: "start", text: "Browse by…" }]
+            return [searchHint, refreshHint, { button: "start", text: "Browse by…" }]
         }
     }
 }
