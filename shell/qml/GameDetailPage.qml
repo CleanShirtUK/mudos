@@ -387,15 +387,23 @@ FocusScope {
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.96) }
-            GradientStop { position: 0.55; color: Theme.fade(Theme.background, 0.8) }
-            GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.2) }
+            GradientStop { position: 0.5; color: Theme.fade(Theme.background, 0.78) }
+            GradientStop { position: 0.62; color: Theme.fade(Theme.background, 0.4) }
+            GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.55) }
         }
     }
 
+    // OBS-02: two columns that use the whole screen. The facts on the left,
+    // every action in a column of its own on the right, as tall as the
+    // screen allows, its rows sized so the whole list fits: never scrolled.
+    readonly property real contentTop: 140
+    readonly property real bottomRoom: 150      // the hints
+    readonly property real actionsWidth: Math.min(700, Math.round(page.width * 0.36))
+
     Column {
         id: info
-        anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: 140 }
-        width: 860
+        anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: page.contentTop }
+        width: Math.min(960, actionsPanel.x - Theme.margin - 64)
         spacing: 22
         Text {
             text: Format.sourceName(page.game)
@@ -476,6 +484,9 @@ FocusScope {
             font.pixelSize: Theme.textBody
             wrapMode: Text.WordWrap
             lineHeight: 1.15
+            // The rest is in About this game: the facts never run under the hints.
+            maximumLineCount: 7
+            elide: Text.ElideRight
         }
         Rectangle {   // anti-cheat or disconnected drive warning
             visible: !!(page.game.unsupported || page.game.warning || page.game.driveDisconnected)
@@ -509,12 +520,27 @@ FocusScope {
             ProgressStrip { width: parent.width; height: 10; value: page.job ? page.job.progress : 0 }
         }
     }
-    // Below the facts, as far down as the screen allows: past that it scrolls.
+    Rectangle {
+        id: actionsPanel
+        x: page.width - Theme.margin - page.actionsWidth
+        y: page.contentTop - 24
+        width: page.actionsWidth
+        height: Math.min(page.height - y - page.bottomRoom + 24, actions.height + 48)
+        radius: Theme.radius
+        color: Theme.fade(Theme.background, 0.62)
+        border.width: 1
+        border.color: Theme.fade(Theme.text, 0.08)
+    }
     MenuList {
         id: actions
-        anchors { left: info.left; top: info.bottom; topMargin: 34 }
-        width: 620
-        height: Math.min(implicitHeight, page.height - y - 110)
+        // As many rows as there are actions, shrunk (to a floor that still
+        // holds a subtitle) when there are more than the full size fits.
+        readonly property real room: page.height - page.contentTop - page.bottomRoom
+        readonly property int rows: Math.max(1, page.actionItems.length)
+        anchors { left: actionsPanel.left; right: actionsPanel.right; top: actionsPanel.top; margins: 24 }
+        rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
+        height: Math.min(implicitHeight, room)
+        interactive: contentHeight > height
         clip: true
         focus: true
         items: page.actionItems
