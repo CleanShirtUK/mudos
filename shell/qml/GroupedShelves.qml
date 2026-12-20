@@ -190,15 +190,12 @@ FocusScope {
                     }
                     const g = games.get(currentIndex - 1)
                     if (!g || !g.id) return
+                    // OBS-01: A opens the game's page; X plays or installs.
                     if (Buttons.is(event, Buttons.a)) {
-                        if (view.availableMode)
-                            view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: g.id })
-                        else
-                            view.shell.launch(g.id)
+                        view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: g.id })
                         event.accepted = true
                     } else if (event.key === Buttons.x) {
-                        if (!view.availableMode)
-                            view.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: view.shell, gameId: g.id })
+                        if (g.installed) view.shell.launch(g.id)
                         else if (!g.unsupported) view.shell.install(g.id)
                         event.accepted = true
                     } else if (event.key === Buttons.y) {
@@ -239,10 +236,9 @@ FocusScope {
         if (sh && sh.onViewAll) return [{ button: "a", text: "View all" }]
         const g = sh ? sh.focusGame : null
         if (!g || !g.id) return []
-        const h = [{ button: "a", text: view.availableMode ? "Details" : "Play" }]
-        if (!view.availableMode) h.push({ button: "x", text: "Details" })
-        else if (!g.installed && !g.unsupported && !view.shell.jobFor(g.id))
-            h.push({ button: "x", text: "Install" })
+        const h = [{ button: "a", text: qsTr("Details") }]
+        if (g.installed) h.push({ button: "x", text: view.shell.runningId === g.id ? qsTr("Resume") : qsTr("Play") })
+        else if (!g.unsupported && !view.shell.jobFor(g.id)) h.push({ button: "x", text: qsTr("Install") })
         h.push({ button: "y", text: "See all" })
         return h
     }

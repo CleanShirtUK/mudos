@@ -130,13 +130,14 @@ FocusScope {
                 if (Buttons.is(event, Buttons.a)) { tab.shell.showTab(2); event.accepted = true }
                 return
             }
+            // OBS-01: A always opens the game's page (as SteamOS does);
+            // X is the shortcut: Play / Resume, or Install.
             if (Buttons.is(event, Buttons.a)) {
-                if (tab.current.installed) tab.shell.launch(tab.current.id)
-                else tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
+                tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.x) {
-                if (!tab.current.installed) tab.shell.install(tab.current.id)
-                else tab.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: tab.shell, gameId: tab.current.id })
+                if (tab.current.installed) tab.shell.launch(tab.current.id)
+                else tab.shell.install(tab.current.id)
                 event.accepted = true
             } else if (event.key === Buttons.y && tab.currentRunning) {
                 tab.shell.quitGame(); event.accepted = true
@@ -212,9 +213,8 @@ FocusScope {
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
         hints: !tab.current ? [{ button: "a", text: "Open Available" }]
-             : tab.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" },
-                                     { button: "x", text: "Details" }]
-             : !tab.current.installed ? [{ button: "a", text: "Details" }, { button: "x", text: "Install" }]
-             : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]
+             : tab.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
+             : !tab.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
+             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]
     }
 }

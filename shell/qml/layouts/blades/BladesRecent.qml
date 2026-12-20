@@ -97,13 +97,14 @@ FocusScope {
                 if (Buttons.is(event, Buttons.a)) { blade.shell.showTab(2); event.accepted = true }
                 return
             }
+            // OBS-01: A always opens the game's page (as SteamOS does);
+            // X is the shortcut: Play / Resume, or Install.
             if (Buttons.is(event, Buttons.a)) {
-                if (blade.current.installed) blade.shell.launch(blade.current.id)
-                else blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
+                blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.x) {
-                if (!blade.current.installed) blade.shell.install(blade.current.id)
-                else blade.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: blade.shell, gameId: blade.current.id })
+                if (blade.current.installed) blade.shell.launch(blade.current.id)
+                else blade.shell.install(blade.current.id)
                 event.accepted = true
             } else if (event.key === Buttons.y && blade.currentRunning) { blade.shell.quitGame(); event.accepted = true }
         }
@@ -156,7 +157,8 @@ FocusScope {
         pill: false
         anchors { right: parent.right; rightMargin: 6; bottom: parent.bottom; bottomMargin: (96 - height) / 2 }
         hints: !blade.current ? [{ button: "a", text: "Open Available" }]
-             : blade.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" }, { button: "x", text: "Details" }]
-             : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]
+             : blade.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
+             : !blade.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
+             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]
     }
 }

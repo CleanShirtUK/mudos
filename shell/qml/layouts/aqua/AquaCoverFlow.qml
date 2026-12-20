@@ -123,13 +123,12 @@ FocusScope {
             if (event.key === Qt.Key_Left) { decrementCurrentIndex(); event.accepted = true }
             else if (event.key === Qt.Key_Right) { incrementCurrentIndex(); event.accepted = true }
             else if (!flow.current) return
-            else if (Buttons.is(event, Buttons.a)) {
-                if (flow.current.installed) flow.shell.launch(flow.current.id)
-                else flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
+            else if (Buttons.is(event, Buttons.a)) {   // OBS-01: A opens the page, X plays or installs
+                flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
                 event.accepted = true
             } else if (event.key === Buttons.x) {
-                if (!flow.current.installed) flow.shell.install(flow.current.id)
-                else flow.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: flow.shell, gameId: flow.current.id })
+                if (flow.current.installed) flow.shell.launch(flow.current.id)
+                else flow.shell.install(flow.current.id)
                 event.accepted = true
             } else if (event.key === Buttons.y && flow.currentRunning) { flow.shell.quitGame(); event.accepted = true }
         }
@@ -163,7 +162,8 @@ FocusScope {
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: 28 }
         hints: !flow.current ? []
-             : flow.currentRunning ? [{ button: "a", text: "Resume" }, { button: "y", text: "Quit game" }, { button: "x", text: "Details" }]
-             : [{ button: "a", text: "Play" }, { button: "x", text: "Details" }]
+             : flow.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]
+             : !flow.current.installed ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Install") }]
+             : [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Play") }]
     }
 }

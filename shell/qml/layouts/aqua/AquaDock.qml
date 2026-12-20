@@ -47,10 +47,12 @@ FocusScope {
         else if (event.key === Qt.Key_Up) { toWindow(); event.accepted = true }
         else if (Buttons.is(event, Buttons.a)) {
             const it = items[selected]
-            if (it.game) shell.launch(it.game.id); else openSpace(it.space)
+            // OBS-01: A opens a game's page; X plays it.
+            if (it.game) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: it.game.id })
+            else openSpace(it.space)
             event.accepted = true
         } else if (event.key === Buttons.x && items[selected].game) {
-            shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: items[selected].game.id })
+            shell.launch(items[selected].game.id)
             event.accepted = true
         }
     }

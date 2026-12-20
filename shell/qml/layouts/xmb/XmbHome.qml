@@ -120,9 +120,8 @@ FocusScope {
             { name: "Friends", icon: "people", model: home.friendEntries },
         ]
         onActivated: (e) => {
-            if (e.game) {
-                if (e.game.installed) home.shell.launch(e.game.id)
-                else home.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: home.shell, gameId: e.game.id })
+            if (e.game) {   // OBS-01: the page; Play is in its options (Y)
+                home.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: home.shell, gameId: e.game.id })
             } else if (e.signIn) {
                 home.shell.push(Qt.resolvedUrl("../../SignInPage.qml"), { shell: home.shell, provider: e.signIn })
             } else if (e.action) e.action()

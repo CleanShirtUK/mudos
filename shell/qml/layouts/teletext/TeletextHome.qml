@@ -147,8 +147,9 @@ FocusScope {
         if (searching.running) { searching.stop(); home.rolling = home.target }
         const k = event.key
         if (game) {
-            if (Buttons.is(event, Buttons.a)) { game.installed ? shell.launch(game.id) : shell.install(game.id) }
-            else if (k === Buttons.y) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: game.id })
+            // OBS-01: A opens the page; Y is the shortcut (Play or Install).
+            if (Buttons.is(event, Buttons.a)) shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"), { shell: shell, gameId: game.id })
+            else if (k === Buttons.y) { game.installed ? shell.launch(game.id) : shell.install(game.id) }
             else if (k === Buttons.x) {
                 if (running) shell.quitGame()
                 else Backend.call("library.setFavourite", { gameId: game.id, favourite: !game.favourite })
@@ -284,8 +285,8 @@ FocusScope {
             // Fastext: coloured choices, the colours of the controller's buttons
             Repeater {
                 model: home.game
-                    ? [{ t: "Back", c: "#ff0000" }, { t: home.running ? "Resume" : home.game.installed ? "Play" : "Install", c: "#00ff00" },
-                       { t: "Details", c: "#ffff00" }, { t: home.running ? "Quit game" : home.game.favourite ? "Unfavourite" : "Favourite", c: "#00ffff" }]
+                    ? [{ t: "Back", c: "#ff0000" }, { t: qsTr("Details"), c: "#00ff00" },
+                       { t: home.running ? qsTr("Resume") : home.game.installed ? qsTr("Play") : qsTr("Install"), c: "#ffff00" }, { t: home.running ? "Quit game" : home.game.favourite ? "Unfavourite" : "Favourite", c: "#00ffff" }]
                     : [{ t: "Back", c: "#ff0000" }, { t: "Go", c: "#00ff00" }, { t: home.pages > 1 ? "More (RB)" : "", c: "#ffff00" }, { t: "Index", c: "#00ffff" }]
                 TT { required property var modelData; required property int index
                      col: 1 + index * 12; row: 24; text: modelData.t; fg: modelData.c }

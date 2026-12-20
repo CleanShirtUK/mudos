@@ -354,15 +354,13 @@ FocusScope {
         Keys.onPressed: (event) => {
             const g = games.get(currentIndex)
             if (!g.id) return
+            // OBS-01: A opens the game's page; X plays or installs.
             if (Buttons.is(event, Buttons.a)) {
-                if (!browser.availableMode) browser.shell.launch(g.id)
-                else browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
-                event.accepted = true
-            } else if (event.key === Buttons.x && browser.availableMode) {
-                if (!g.installed && !g.unsupported) browser.shell.install(g.id)
+                browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
                 event.accepted = true
             } else if (event.key === Buttons.x) {
-                browser.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: browser.shell, gameId: g.id })
+                if (g.installed) browser.shell.launch(g.id)
+                else if (!g.unsupported) browser.shell.install(g.id)
                 event.accepted = true
             }
         }
@@ -403,10 +401,9 @@ FocusScope {
         const g = n && grid.currentIndex >= 0 ? games.get(grid.currentIndex) : null
         const h = []
         if (g && g.id) {
-            h.push({ button: "a", text: browser.availableMode ? "Details" : "Play" })
-            if (!browser.availableMode) h.push({ button: "x", text: "Details" })
-            else if (!g.installed && !g.unsupported && !browser.shell.jobFor(g.id))
-                h.push({ button: "x", text: "Install" })
+            h.push({ button: "a", text: qsTr("Details") })
+            if (g.installed) h.push({ button: "x", text: browser.shell.runningId === g.id ? qsTr("Resume") : qsTr("Play") })
+            else if (!g.unsupported && !browser.shell.jobFor(g.id)) h.push({ button: "x", text: qsTr("Install") })
         }
         h.push({ button: "y", text: "Search" }, { button: "start", text: "Options" })
         if (n > 1) h.push({ button: "select", text: "Jump to letter" })
