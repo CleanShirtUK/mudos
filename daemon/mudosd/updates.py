@@ -291,7 +291,7 @@ class Updates:
         return False
 
     # ---- started from a snapshot ---------------------------------------------------
-    async def rpc_restore_snapshot(self, id: Any) -> dict:   # noqa: A002 - the RPC's own name
+    async def rpc_restore_snapshot(self, id: Any) -> dict:
         """Make the snapshot running now the main system, then restart (root's
         mudos-helper checks the number again against what / is)."""
         number = str(id).strip()

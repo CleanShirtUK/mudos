@@ -567,7 +567,7 @@ class HelperRestoreSnapshot(unittest.TestCase):
                 (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
                 (bin_dir / name).chmod(0o755)
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
-            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env)
+            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False)
             calls = log.read_text().splitlines() if log.exists() else []
             answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
             return proc.returncode, proc.stderr, calls, answers

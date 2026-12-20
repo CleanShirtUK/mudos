@@ -163,7 +163,7 @@ def booted_snapshot(source: str | None = None, cmdline: str | None = None) -> in
     line's rootflags), or None on the main system."""
     if source is None:
         try:
-            source = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/"], capture_output=True,
+            source = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/"], capture_output=True, check=False,
                                     text=True, timeout=10).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             source = ""
