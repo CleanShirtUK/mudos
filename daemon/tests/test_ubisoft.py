@@ -599,7 +599,59 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
             1,
         )
         self.assertIn("429", msg)
-        self.assertIn("2–3 minutes", msg)
+        self.assertIn("15 minutes", msg)
+
+    async def test_catalogue_disk_cache_and_resolve_without_list_games(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._save_auth({"signedIn": True, "username": "UbiPlayer"})
+                owned = [{"product_id": 4, "name": "Assassin's Creed 2", "installable": True}]
+                provider._save_cached_catalogue(owned)
+
+                # Fresh provider instance reads catalogue.json without calling optima-cli list-games.
+                fresh = UbisoftProvider(ctx)
+                self._install_fake_optima(fresh)
+                with patch.object(fresh, "_run_optima") as run_mock:
+                    items = await fresh._list_owned_games()
+                    self.assertEqual(items, owned)
+                    run_mock.assert_not_called()
+
+                    pid, title = await fresh._resolve_product({
+                        "provider": "xodus",
+                        "key": "9NN1M88HL5M6",
+                        "title": "Assassin's Creed 2",
+                        "extra": {"partnerLauncher": "ubisoft"},
+                    })
+                    self.assertEqual((pid, title), (4, "Assassin's Creed 2"))
+                    run_mock.assert_not_called()
+
+                # Static UBISOFT_GAME_IDS map also resolves without list-games when cache is empty.
+                await fresh.sign_out()
+                self.assertFalse(fresh.catalogue_file.exists())
+                with patch.object(fresh, "_run_optima") as run_mock:
+                    pid, _ = await fresh._resolve_product({
+                        "provider": "xodus",
+                        "key": "9NN1M88HL5M6",
+                        "title": "Assassin's Creed 2",
+                        "extra": {"partnerLauncher": "ubisoft"},
+                    })
+                    self.assertEqual(pid, 4)
+                    run_mock.assert_not_called()
+
+                # During active 429 cooldown, install() fails fast without spawning optima-cli.
+                fresh._save_auth({"signedIn": True, "username": "UbiPlayer"})
+                fresh._rate_limit_until = time.monotonic() + 120.0
+                from mudosd.providers.base import ProviderError
+                with (
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec") as exec_mock,
+                ):
+                    with self.assertRaises(ProviderError) as cm:
+                        await fresh.install({"provider": "xodus", "key": "9NN1M88HL5M6", "title": "Assassin's Creed 2"}, None)
+                    self.assertIn("429", str(cm.exception))
+                    exec_mock.assert_not_called()
 
 
 if __name__ == "__main__":

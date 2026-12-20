@@ -123,12 +123,25 @@ _AUTH_TOML_KEYS = (
     "remember_me_ticket",
 )
 _CATALOGUE_TTL = 300.0
+_DISK_CATALOGUE_TTL = 1800.0
 _XBOX_RECHECK_TTL = 900.0
 _XBOX_UNLINKED_RECHECK_TTL = 60.0
 _LINK_PROBE_MIN_INTERVAL = 15.0
 _RATE_LIMIT_COOLDOWN = 180.0
 _LAUNCH_TIMEOUT = 45.0
 _GP_TICKET_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def _is_rate_limit_error(text: str) -> bool:
+    low = (text or "").lower()
+    return "429" in low or "too many calls" in low or "too many requests" in low
+
+
+def _rate_limit_message() -> str:
+    return (
+        "Ubisoft temporarily rate-limited account checks (HTTP 429). "
+        "Wait 15 minutes and try installing again."
+    )
 
 
 def _clean_gamertag(raw: str) -> str:
@@ -428,11 +441,8 @@ def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
 
 def _friendly_optima_error(output: str, code: int) -> str:
     low = (output or "").lower()
-    if "429" in low or "too many calls" in low or "too many requests" in low:
-        return (
-            "Ubisoft temporarily rate-limited account checks (HTTP 429). "
-            "Wait 2–3 minutes and try installing again."
-        )
+    if _is_rate_limit_error(low):
+        return _rate_limit_message()
     if "not enough free space" in low:
         return "Not enough free space on the chosen drive."
     if "not in your owned games" in low:
@@ -496,6 +506,36 @@ class UbisoftProvider(Provider):
         d = self.ctx.paths.provider_config(self.id)
         d.mkdir(parents=True, exist_ok=True)
         return d / "installed.json"
+
+    @property
+    def catalogue_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "catalogue.json"
+
+    def _load_cached_catalogue(self) -> tuple[float, list[dict[str, Any]]]:
+        try:
+            raw = json.loads(self.catalogue_file.read_text(encoding="utf-8")) if self.catalogue_file.is_file() else {}
+        except (OSError, ValueError):
+            return 0.0, []
+        if not isinstance(raw, dict):
+            return 0.0, []
+        items = raw.get("items")
+        if not isinstance(items, list):
+            return 0.0, []
+        fetched_at = float(raw.get("fetchedAt") or 0.0)
+        clean = [g for g in items if isinstance(g, dict) and g.get("product_id") is not None]
+        return fetched_at, clean
+
+    def _save_cached_catalogue(self, items: list[dict[str, Any]]) -> None:
+        self.catalogue_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.catalogue_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"fetchedAt": time.time(), "items": items}) + "\n", encoding="utf-8")
+        tmp.replace(self.catalogue_file)
+
+    def _invalidate_catalogue(self) -> None:
+        self._catalogue_cache = (0.0, [])
+        self.catalogue_file.unlink(missing_ok=True)
 
     def _optima_env(self) -> dict[str, str]:
         env = dict(os.environ)
@@ -762,7 +802,7 @@ class UbisoftProvider(Provider):
             "xboxGamertag": rest_tag,
             "checkedAt": time.time(),
         })
-        self._catalogue_cache = (0.0, [])
+        self._invalidate_catalogue()
         self._last_link_rest_at = 0.0
         self._rate_limit_until = 0.0
 
@@ -786,7 +826,7 @@ class UbisoftProvider(Provider):
             data["checkedAt"] = time.time()
             self._save_auth(data)
             if data.get("xboxLinked") is True:
-                self._catalogue_cache = (0.0, [])
+                self._invalidate_catalogue()
             return self._format_xbox_link(data)
         if dom_linked is not None:
             data["xboxLinked"] = dom_linked
@@ -794,14 +834,14 @@ class UbisoftProvider(Provider):
             data["checkedAt"] = time.time()
             self._save_auth(data)
             if data.get("xboxLinked") is True:
-                self._catalogue_cache = (0.0, [])
+                self._invalidate_catalogue()
         return self._format_xbox_link(data)
 
     async def sign_out(self) -> None:
         self.auth_file.unlink(missing_ok=True)
         self._optima_auth_path().unlink(missing_ok=True)
         _GP_TICKET_CACHE.clear()
-        self._catalogue_cache = (0.0, [])
+        self._invalidate_catalogue()
         self._last_link_rest_at = 0.0
         self._rate_limit_until = 0.0
 
@@ -923,28 +963,40 @@ class UbisoftProvider(Provider):
         now = time.monotonic()
         if not force and self._catalogue_cache[1] and (now - self._catalogue_cache[0]) < _CATALOGUE_TTL:
             return self._catalogue_cache[1]
+        disk_at, disk_items = self._load_cached_catalogue()
+        if not force and disk_items and (time.time() - disk_at) < _DISK_CATALOGUE_TTL:
+            self._catalogue_cache = (now, disk_items)
+            return disk_items
+        if now < self._rate_limit_until:
+            return self._catalogue_cache[1] or disk_items
         if not self._optima() or not self.has_credentials():
-            return []
+            return self._catalogue_cache[1] or disk_items
         try:
             rc, stdout, stderr = await self._run_optima("list-games", "--json", timeout=60.0)
         except ProviderError as err:
             log.info("optima list-games unavailable: %s", err)
-            return []
+            return self._catalogue_cache[1] or disk_items
         if rc != 0:
-            log.info("optima list-games returned %s: %s", rc, (stderr or stdout).strip()[:200])
-            return []
+            detail = (stderr or stdout).strip()
+            if _is_rate_limit_error(detail):
+                self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+                log.warning("optima list-games rate-limited (HTTP 429); backing off %ss", int(_RATE_LIMIT_COOLDOWN))
+            else:
+                log.info("optima list-games returned %s: %s", rc, detail[:200])
+            return self._catalogue_cache[1] or disk_items
         text = stdout.strip()
         start = text.find("[")
         if start < 0:
-            return []
+            return self._catalogue_cache[1] or disk_items
         try:
             parsed = json.loads(text[start:])
         except ValueError:
-            return []
+            return self._catalogue_cache[1] or disk_items
         if not isinstance(parsed, list):
-            return []
+            return self._catalogue_cache[1] or disk_items
         items = [g for g in parsed if isinstance(g, dict) and g.get("product_id") is not None]
         self._catalogue_cache = (now, items)
+        self._save_cached_catalogue(items)
         return items
 
     def _connect_installed_map(self) -> dict[str, dict[str, Any]]:
@@ -1043,31 +1095,44 @@ class UbisoftProvider(Provider):
                 pass
 
         want = partner_title(str(game.get("title") or ""))
-        owned = await self._list_owned_games()
-        if owned and want:
-            exact = [g for g in owned if partner_title(str(g.get("name") or "")) == want]
+
+        def _match_owned(items: list[dict[str, Any]]) -> tuple[int, str] | None:
+            if not items or not want:
+                return None
+            exact = [g for g in items if partner_title(str(g.get("name") or "")) == want]
             if len(exact) == 1:
                 g = exact[0]
                 return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
             prefix = [
-                g for g in owned
+                g for g in items
                 if (cand := partner_title(str(g.get("name") or "")))
                 and (cand.startswith(want) or want.startswith(cand))
             ]
             if len(prefix) == 1:
                 g = prefix[0]
                 return int(g["product_id"]), str(g.get("name") or game.get("title") or g["product_id"])
+            return None
+
+        # Prefer cached catalogue or static ID map before spawning `optima-cli list-games`
+        # so installing a known title doesn't burn an extra Shipyard session exchange.
+        cached_owned = self._catalogue_cache[1] or self._load_cached_catalogue()[1]
+        if matched := _match_owned(cached_owned):
+            return matched
 
         mapped = UBISOFT_GAME_IDS.get(want, "")
         if mapped:
             pid = int(mapped)
-            if owned and not any(int(g["product_id"]) == pid for g in owned):
+            if cached_owned and not any(int(g["product_id"]) == pid for g in cached_owned):
                 raise ProviderError(
                     f"{game.get('title', 'This game')} is not in your Ubisoft account yet. "
                     "Activate PC Game Pass access on gamepass.ubisoft.com "
                     "(via Link Xbox to Ubisoft Connect in System › Accounts) and try again."
                 )
             return pid, str(game.get("title") or pid)
+
+        owned = await self._list_owned_games()
+        if matched := _match_owned(owned):
+            return matched
 
         if owned:
             raise ProviderError(
@@ -1086,6 +1151,8 @@ class UbisoftProvider(Provider):
         ok, reason = await self.available()
         if not ok:
             raise ProviderError(reason)
+        if time.monotonic() < self._rate_limit_until:
+            raise ProviderError(_rate_limit_message())
         pid, resolved_title = await self._resolve_product(game)
         title = str(game.get("title") or resolved_title or pid)
         pid_str = str(pid)
@@ -1146,7 +1213,10 @@ class UbisoftProvider(Provider):
             raise
 
         if rc != 0:
-            raise ProviderError(_friendly_optima_error("\n".join(lines), rc))
+            output = "\n".join(lines)
+            if _is_rate_limit_error(output):
+                self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+            raise ProviderError(_friendly_optima_error(output, rc))
 
         recorded[pid_str] = {"path": str(dest), "title": resolved_title or title}
         self._save_installed(recorded)
