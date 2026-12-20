@@ -138,7 +138,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
                                    "system.audioStatus", "system.wifiStatus", "system.bluetoothStatus",
                                    "gamepad.profiles", "gamepad.game", "gamepad.layouts",
                                    "metadata.status", "metadata.artOptions",
-                                   "companion.status", "companion.controllerPairLink", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame",
+                                   "companion.status", "companion.controllerPairLink", "store.home", "store.search", "store.game", "ports.detail", "ports.forGame", "ports.ready",
                                    "storage.list", "runners.list", "runners.available", "runners.game",
                                    "compat.forGame", "tuning.forGame", "bc250.status", "handheld.status", "kyty.status",
                                    "social.overview", "social.watch", "social.open", "social.close", "social.history",
