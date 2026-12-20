@@ -1,0 +1,22 @@
+.md-typeset figure {
+  margin: 1.5rem 0;
+  max-width: 100%;
+}
+
+.md-typeset figure img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.5rem;
+}
+
+.md-typeset figcaption {
+  max-width: 100%;
+  font-size: 0.72rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset kbd {
+  min-width: 1.5em;
+  text-align: center;
+}
