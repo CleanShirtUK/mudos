@@ -1160,7 +1160,9 @@ Window {
             mode: home.stopCover ? "stopping" : "starting"
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
-            visible: home.launchCover || home.stopCover
+            // The development Guide (F12, previews) sits under it: without
+            // gamescope a game never settles, so the cover would hide it.
+            visible: (home.launchCover || home.stopCover) && !guidePreview.active
         }
 
         QuickSettingsOverlay {

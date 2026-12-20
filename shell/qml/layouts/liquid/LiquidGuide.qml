@@ -42,7 +42,10 @@ FocusScope {
         tint: Qt.rgba(0, 0, 0, 0.25)
     }
     Text {
+        id: titleText
         x: 96; y: 110; width: 530
+        maximumLineCount: 2
+        elide: Text.ElideRight
         text: root.game.title || ""
         color: "white"; font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.Bold
         wrapMode: Text.WordWrap
@@ -50,18 +53,21 @@ FocusScope {
     ListView {
         id: list
         focus: true
-        x: 80; y: 300
-        width: 560; height: Math.min(contentHeight, parent.height - y - 72)
+        x: 80; y: titleText.y + titleText.height + 40
+        width: 560; height: Math.min(contentHeight, room)
+        // Every choice fits on the glass, never scrolled or cut (FB-01).
+        readonly property real room: parent.height - y - 72
+        readonly property real rowH: Math.max(56, Math.min(84, Math.floor((room - spacing * (count - 1)) / Math.max(1, count))))
         clip: true
         model: root.items
         interactive: false
         keyNavigationEnabled: true
-        spacing: 12
+        spacing: 8
         highlightMoveDuration: 260
         highlight: LiquidGlass { refraction: 50; aberration: 0.8; frost: 2; tint: Theme.fade(Theme.accent, 0.3) }
         delegate: Item {
             required property var modelData
-            width: list.width; height: 84
+            width: list.width; height: list.rowH
             Text {
                 anchors { left: parent.left; right: parent.right; rightMargin: 24; leftMargin: 34; verticalCenter: parent.verticalCenter }
                 fontSizeMode: Text.HorizontalFit

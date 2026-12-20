@@ -44,9 +44,10 @@ FocusScope {
         Column {
             id: body
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 56; topMargin: 72 }
-            spacing: 40
-            StatusRow { width: parent.width }
+            spacing: 28
+            StatusRow { id: status; width: parent.width }
             Column {
+                id: nowPlaying
                 width: parent.width
                 spacing: 8
                 Text {
@@ -73,6 +74,10 @@ FocusScope {
                 id: menu
                 width: parent.width
                 focus: true
+                // Every row fits in the panel, never scrolled or cut (FB-01).
+                readonly property real room: root.height - 48 - 72 - status.height - nowPlaying.height
+                                             - 2 * body.spacing - 56 - guideHints.height - 56
+                rowHeight: Math.max(60, Math.min(84, Math.floor((room - spacing * (items.length - 1)) / Math.max(1, items.length))))
                 items: [
                     { text: "Resume", action: () => root.shell.resumeGame() },
                     { text: "Quick settings", subtitle: "Wi-Fi, Bluetooth, Audio & toggles",

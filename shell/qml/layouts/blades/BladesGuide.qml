@@ -212,9 +212,14 @@ FocusScope {
                 function reset() { currentIndex = 0 }
                 visible: index === root.current
                 opacity: visible ? reveal.value : 0
-                x: 72; y: 170
+                x: 72; y: 152
                 width: face.width - 120
-                height: face.height - y - 210
+                height: face.height - y - 200
+                // Every line fits between the bands, never scrolled or cut
+                // (FB-01: an emulated game with achievements and frame
+                // generation has nine, and "Quit game" fell under the foot).
+                readonly property real natural: modelData.items.reduce((sum, it) => sum + (it.subtitle ? 96 : 70), 0)
+                readonly property real fit: natural > height ? height / natural : 1
                 clip: true
                 model: modelData.items
                 interactive: false
@@ -238,7 +243,7 @@ FocusScope {
                     // there and its words sit along the same curve.
                     readonly property real inset: root.curveInset(list.y + y - list.contentY + height / 2)
                     width: list.width - inset
-                    height: modelData.subtitle ? 96 : 70
+                    height: Math.floor((modelData.subtitle ? 96 : 70) * list.fit)
                     Column {
                         anchors { left: parent.left; leftMargin: 20 + root.bulge - row.inset; right: parent.right; verticalCenter: parent.verticalCenter }
                         Text {

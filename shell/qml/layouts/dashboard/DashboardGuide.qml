@@ -65,7 +65,8 @@ FocusScope {
             required property int index
             readonly property real d: index - (root.items.length - 1) / 2
             x: 900 - Math.abs(d) * Math.abs(d) * 26
-            y: 540 - height / 2 + d * 128
+            // Pods step closer when there are many, so the ends stay on screen (FB-01).
+            y: root.height / 2 - height / 2 + d * Math.min(128, (root.height - 240 - height) / Math.max(1, root.items.length - 1))
             text: modelData.text
             chosen: root.chosen === index
         }

@@ -57,7 +57,10 @@ FocusScope {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 44; topMargin: 70 }
             spacing: 26
             Text {
+                id: titleText
                 width: parent.width
+                maximumLineCount: 2
+                elide: Text.ElideRight
                 text: root.game.title || ""
                 color: "white"; font.family: Theme.font; font.pixelSize: Theme.textTitle; font.weight: Font.Bold
                 wrapMode: Text.WordWrap
@@ -71,11 +74,14 @@ FocusScope {
                 interactive: false
                 keyNavigationEnabled: true
                 spacing: 10
+                // Every button fits in the panel, never cut (FB-01).
+                readonly property real rowH: Math.max(54, Math.min(70, Math.floor(
+                    (root.height - 2 * hud.y - 120 - titleText.height - col.spacing - spacing * (count - 1)) / Math.max(1, count))))
                 delegate: Item {
                     required property var modelData
                     required property int index
                     readonly property bool chosen: ListView.isCurrentItem
-                    width: list.width; height: 70
+                    width: list.width; height: list.rowH
                     Gel { anchors.fill: parent; visible: parent.chosen; tint: parent.modelData.danger ? "#d23a3a" : Theme.accent; material: "gel" }
                     Text {
                         anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
