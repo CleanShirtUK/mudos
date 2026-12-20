@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("mudosd.system")
 
 
+MAX_VOLUME = 100
+
+
 class System:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
@@ -147,9 +150,10 @@ class System:
     async def rpc_set_volume(self, volume: int) -> dict:
         if not shutil.which("wpctl"):
             raise RpcError("Audio control is unavailable.")
-        lvl = max(0, min(120, int(volume)))
+        # OBS-04: never amplify past 100 %; -l 1.0 also caps wpctl's own math.
+        lvl = max(0, min(MAX_VOLUME, int(volume)))
         try:
-            await procutil.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{lvl}%"], timeout=5)
+            await procutil.run(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{lvl}%"], timeout=5)
         except procutil.CommandError as err:
             raise RpcError(str(err)) from err
         return await self.rpc_audio_status()

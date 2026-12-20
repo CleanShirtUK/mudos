@@ -114,7 +114,7 @@ FocusScope {
     }
     function stepVolume(delta) {
         if (!audio.available) return
-        const next = Math.max(0, Math.min(120, (audio.volume || 0) + delta))
+        const next = Math.max(0, Math.min(100, (audio.volume || 0) + delta))
         Backend.call("system.setVolume", { volume: next }, (r, e) => { if (!e && r) root.audio = r })
     }
     function cycleSink() {
