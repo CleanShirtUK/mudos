@@ -156,6 +156,11 @@ fetch_tool comet \
 fetch_tool optima-cli \
     https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64 \
     76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952
+# Maxima: headless EA app / EA Play CLI (OAuth, CDN downloads, LSX game launch).
+fetch_tool maxima-cli \
+    https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64 \
+    46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf
+install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$TOOLS_DIR/maxima-bootstrap"
 # Ludusavi: where PC games keep their saves (PCGamingWiki's manifest), for
 # backups to the player's home server of saves no store's cloud keeps.
 LUDUSAVI=$TOOLS_DIR/ludusavi

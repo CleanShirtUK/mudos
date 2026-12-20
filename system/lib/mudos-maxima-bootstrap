@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Minimal Linux bootstrap shim for pinned Starkka15/Maxima (maxima-cli).
+
+On Linux, ``maxima-cli launch <slug>`` invokes ``<maxima-cli dir>/maxima-bootstrap``
+with either ``--noop`` or ``launch <base64-json>`` where the decoded payload is
+``{"path": "<game.exe>", "args": [...]}``.  We exec ``umu-run`` (or
+``MAXIMA_WINE_COMMAND``) directly so PID tracking and EA LSX environment
+variables pass through untouched.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+
+def _maxima_data_dir() -> Path:
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "maxima"
+
+
+def _launch(encoded: str) -> int:
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as err:
+        print(f"maxima-bootstrap: invalid launch payload: {err}", file=sys.stderr)
+        return 2
+
+    if not isinstance(payload, dict):
+        print("maxima-bootstrap: launch payload must be a JSON object", file=sys.stderr)
+        return 2
+
+    game_path = payload.get("path")
+    if not isinstance(game_path, str) or not game_path.strip():
+        print("maxima-bootstrap: missing game path in launch payload", file=sys.stderr)
+        return 2
+
+    raw_args = payload.get("args") or []
+    if not isinstance(raw_args, list) or not all(isinstance(a, str) for a in raw_args):
+        print("maxima-bootstrap: invalid args list in launch payload", file=sys.stderr)
+        return 2
+
+    wine_cmd = os.environ.get("MAXIMA_WINE_COMMAND", "").strip() or shutil.which("umu-run")
+    if not wine_cmd:
+        print("maxima-bootstrap: umu-run not found (set MAXIMA_WINE_COMMAND)", file=sys.stderr)
+        return 127
+
+    maxima_dir = _maxima_data_dir()
+    env = dict(os.environ)
+    env.setdefault("WINEPREFIX", str(maxima_dir / "wine" / "prefix"))
+    env.setdefault("PROTONPATH", str(maxima_dir / "wine" / "proton"))
+    env.setdefault("GAMEID", "umu-0")
+    env.setdefault("PROTON_VERB", "waitforexitandrun")
+    env.setdefault("STORE", "ea")
+    env.setdefault("UMU_ZENITY", "1")
+    env.setdefault("WINEDEBUG", "fixme-all")
+    env["LD_PRELOAD"] = ""
+
+    eac_runtime = maxima_dir / "wine" / "eac_runtime"
+    if eac_runtime.is_dir():
+        env.setdefault("PROTON_EAC_RUNTIME", str(eac_runtime))
+
+    try:
+        os.execvpe(wine_cmd, [wine_cmd, game_path, *raw_args], env)
+    except OSError as err:
+        print(f"maxima-bootstrap: failed to exec {wine_cmd}: {err}", file=sys.stderr)
+        return 127
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[1] == "--noop":
+        return 0
+    if len(argv) >= 3 and argv[1] == "launch":
+        return _launch(argv[2])
+    print("usage: maxima-bootstrap --noop | launch <base64-json>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

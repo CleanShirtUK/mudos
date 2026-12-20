@@ -166,7 +166,7 @@ SubPage {
             active: web.visible
             focus: true
             host: page.request.host || null
-            persistSso: page.provider.id === "xodus" || page.provider.id === "battlenet" || page.provider.id === "ubisoft"
+            persistSso: page.provider.id === "xodus" || page.provider.id === "battlenet" || page.provider.id === "ubisoft" || page.provider.id === "ea"
             capture: page.request.capture
             captureScript: page.request.captureScript || ""
             Component.onCompleted: page.openWeb(this)

@@ -345,7 +345,7 @@ class SteamGridDb:
 STEAM_SEARCH = "https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US"
 STEAM_CDN = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
 # Games whose store gives art of its own kinds; a Steam search is for the rest.
-FREE_ART_PROVIDERS = ("steam", "epic", "gog", "xodus", "battlenet", "ubisoft", "ports", "flatpak", "kyty_ps5")
+FREE_ART_PROVIDERS = ("steam", "epic", "gog", "xodus", "battlenet", "ubisoft", "ea", "ports", "flatpak", "kyty_ps5")
 
 
 def steam_cdn_art(app: str | int) -> dict:

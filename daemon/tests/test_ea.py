@@ -1,0 +1,516 @@
+"""Unit tests for the Mudos-owned EA provider (maxima-cli v0.14.4) and bootstrap shim."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.jobs import JobQueue
+from mudosd.library import PARTNER_STATES, Library
+from mudosd.paths import Paths
+from mudosd.providers.base import ProviderError
+from mudosd.providers.ea import (
+    EaProvider,
+    parse_ea_auth_toml,
+    parse_ea_link_capture,
+    parse_ea_personas_xbox,
+    parse_maxima_games_json,
+    parse_maxima_install_line,
+)
+from mudosd.rpc import RpcServer
+from mudosd.runners import RunnerManager
+
+
+class _FakeProc:
+    def __init__(
+        self,
+        stdout_lines: list[bytes] | None = None,
+        stderr_lines: list[bytes] | None = None,
+        returncode: int = 0,
+    ) -> None:
+        self._stdout_data = b"".join(stdout_lines or [])
+        self._stderr_data = b"".join(stderr_lines or [])
+        self.returncode = returncode
+        self.stdout = asyncio.StreamReader()
+        for line in stdout_lines or []:
+            self.stdout.feed_data(line)
+        self.stdout.feed_eof()
+        self.stderr = asyncio.StreamReader()
+        for line in stderr_lines or []:
+            self.stderr.feed_data(line)
+        self.stderr.feed_eof()
+        self.terminated = False
+        self.killed = False
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout_data, self._stderr_data
+
+    async def wait(self) -> int:
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        if self.returncode is None:
+            self.returncode = -15
+
+    def kill(self) -> None:
+        self.killed = True
+        if self.returncode is None:
+            self.returncode = -9
+
+
+def _write_auth_toml(provider: EaProvider, *, user_id: str = "1001", access: str = "tok-abc", refresh: str = "ref-xyz", expires_at: int | None = None) -> Path:
+    exp = int(time.time()) + 3600 if expires_at is None else expires_at
+    path = provider._maxima_auth_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'selected = "{user_id}"\n\n'
+        f'[accounts."{user_id}"]\n'
+        f'user_id = "{user_id}"\n'
+        f'access_token = "{access}"\n'
+        f'refresh_token = "{refresh}"\n'
+        f'expires_at = {exp}\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+class EaProviderTests(unittest.IsolatedAsyncioTestCase):
+    def _make_env(self, td: str) -> tuple[Path, Context, EaProvider]:
+        root = Path(td)
+        paths = Paths(home=root / "home", runtime=root / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        ctx.jobs = JobQueue(ctx)
+        ctx.runners = RunnerManager(ctx)
+        provider = EaProvider(ctx)
+        ctx.library = Library(ctx, [provider])
+        ctx.library.quiet = True
+        return root, ctx, provider
+
+    def _install_fake_maxima(self, provider: EaProvider, body: str = "#!/bin/sh\nexit 0\n") -> Path:
+        bin_dir = provider.ctx.paths.home.parent / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        fake = bin_dir / "maxima-cli"
+        fake.write_text(body, encoding="utf-8")
+        fake.chmod(0o755)
+        boot = bin_dir / "maxima-bootstrap"
+        boot.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        boot.chmod(0o755)
+        provider._maxima = lambda: str(fake)
+        return fake
+
+    def test_pure_parsers(self) -> None:
+        # auth.toml parser
+        parsed_auth = parse_ea_auth_toml(
+            'selected = "42"\n[accounts."42"]\nuser_id = "42"\naccess_token = "a"\nrefresh_token = "r"\nexpires_at = 123456\n'
+        )
+        self.assertEqual(parsed_auth["user_id"], "42")
+        self.assertEqual(parsed_auth["access_token"], "a")
+        self.assertEqual(parsed_auth["refresh_token"], "r")
+        self.assertEqual(parsed_auth["expires_at"], 123456)
+        self.assertEqual(parse_ea_auth_toml("not toml [[["), {})
+
+        # EA Identity personas parser
+        linked = parse_ea_personas_xbox({
+            "personas": {
+                "persona": [
+                    {"namespaceName": "cem_ea_id", "displayName": "EaHero", "status": "ACTIVE"},
+                    {"namespaceName": "xbox", "displayName": "XboxHero", "status": "ACTIVE"},
+                ]
+            }
+        })
+        self.assertEqual(linked, (True, "XboxHero", "EaHero"))
+
+        unlinked = parse_ea_personas_xbox({
+            "personas": {
+                "persona": [
+                    {"namespaceName": "cem_ea_id", "displayName": "EaSolo", "status": "ACTIVE"},
+                    {"namespaceName": "xbox", "displayName": "OldTag", "status": "DELETED"},
+                ]
+            }
+        })
+        self.assertEqual(unlinked, (False, "", "EaSolo"))
+        self.assertEqual(parse_ea_personas_xbox({}), (None, "", ""))
+
+        # DOM fallback parser
+        self.assertEqual(
+            parse_ea_link_capture(json.dumps({"text": "Connections\nXbox\nXboxGT\nUnlink\n"})),
+            (True, "XboxGT"),
+        )
+        self.assertEqual(
+            parse_ea_link_capture(json.dumps({"text": "Connections\nXbox\nLink\n"})),
+            (False, ""),
+        )
+        self.assertEqual(parse_ea_link_capture(""), (None, ""))
+
+        # JSONL install progress parser
+        self.assertEqual(
+            parse_maxima_install_line('{"event":"progress","percent":42.5,"build_id":"b1"}'),
+            {"progress": 0.425, "stage": "Downloading…"},
+        )
+        self.assertEqual(
+            parse_maxima_install_line('{"event":"progress","percent":150}'),
+            {"progress": 1.0, "stage": "Downloading…"},
+        )
+        self.assertEqual(
+            parse_maxima_install_line('{"event":"done","elapsed_secs":12.3}'),
+            {"progress": 1.0, "stage": "Finishing install…", "done": True},
+        )
+        self.assertEqual(
+            parse_maxima_install_line('{"event":"error","message":"disk full"}'),
+            {"error": "disk full"},
+        )
+        self.assertEqual(parse_maxima_install_line("plain log noise"), {})
+
+        # list-games JSON parser tolerating leading log line
+        games = parse_maxima_games_json('INFO Starting\n[{"slug":"titanfall-2","name":"Titanfall 2"}]')
+        self.assertEqual(len(games), 1)
+        self.assertEqual(games[0]["slug"], "titanfall-2")
+
+    async def test_oauth_sign_in_complete_cancel_and_sign_out(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            auth_toml = provider._maxima_auth_path()
+            script = (
+                f"#!{sys.executable}\n"
+                "import os, subprocess, sys, time\n"
+                "from pathlib import Path\n"
+                "oauth_url = 'https://accounts.ea.com/connect/auth?client_id=JUNO_PC_CLIENT&response_type=code'\n"
+                "browser = os.environ.get('BROWSER', '')\n"
+                "if browser:\n"
+                "    subprocess.run([browser, oauth_url], check=True)\n"
+                "line = sys.stdin.readline().strip()\n"
+                "if 'code=OKCODE' not in line:\n"
+                "    sys.stderr.write('missing code\\n')\n"
+                "    sys.exit(1)\n"
+                f"p = Path({json.dumps(str(auth_toml))})\n"
+                "p.parent.mkdir(parents=True, exist_ok=True)\n"
+                "p.write_text('selected = \"999\"\\n[accounts.\"999\"]\\nuser_id = \"999\"\\n"
+                "access_token = \"fresh-tok\"\\nrefresh_token = \"fresh-ref\"\\n"
+                "expires_at = ' + str(int(time.time()) + 3600) + '\\n')\n"
+                "print('INFO Username: EaPlayerOne')\n"
+                "print('INFO User ID: 999')\n"
+            )
+            self._install_fake_maxima(provider, script)
+
+            # Start + complete happy path
+            signin = await provider.sign_in_start()
+            self.assertEqual(signin.method, "webview")
+            self.assertTrue(signin.url.startswith("https://accounts.ea.com/connect/auth"))
+            with patch("mudosd.providers.ea._http_get_ea_personas", return_value=(200, {
+                "personas": {"persona": [
+                    {"namespaceName": "cem_ea_id", "displayName": "EaPlayerOne", "status": "ACTIVE"},
+                    {"namespaceName": "xbox", "displayName": "XboxGT99", "status": "ACTIVE"},
+                ]}
+            })):
+                await provider.sign_in_complete("qrc:///html/login_successful.html?code=OKCODE\n")
+
+            self.assertTrue(provider.has_credentials())
+            acct = await provider.account()
+            self.assertEqual(acct, {"name": "EaPlayerOne", "id": "999"})
+            link = await provider.xbox_link_status()
+            self.assertIsNotNone(link)
+            self.assertTrue(link["linked"])
+            self.assertEqual(link["gamertag"], "XboxGT99")
+            self.assertEqual(link["source"], "ea_identity")
+
+            # Start + cancel cleans up pending process and temp dir
+            await provider.sign_in_start()
+            self.assertIsNotNone(provider._pending_signin)
+            _, tmpdir = provider._pending_signin
+            self.assertTrue(tmpdir.exists())
+            await provider.sign_in_cancel()
+            self.assertIsNone(provider._pending_signin)
+            self.assertFalse(tmpdir.exists())
+
+            # Sign out removes auth files and caches
+            provider._save_cached_catalogue([{"slug": "it-takes-two", "name": "It Takes Two"}])
+            await provider.sign_out()
+            self.assertFalse(provider.has_credentials())
+            self.assertFalse(provider._maxima_auth_path().exists())
+            self.assertFalse(provider.auth_file.exists())
+            self.assertFalse(provider.catalogue_file.exists())
+            self.assertIsNone(await provider.account())
+
+    async def test_xbox_link_throttle_dom_fallback_and_rate_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            provider._save_auth({
+                "signedIn": True,
+                "username": "EaUser",
+                "userId": "1001",
+                "xboxLinked": False,
+                "xboxGamertag": "",
+                "xboxCheckedAt": time.time(),
+                "xboxCheckSource": "ea_identity",
+            })
+
+            # REST returns 403 -> DOM fallback accepts verified Unlink state
+            with patch("mudosd.providers.ea._http_get_ea_personas", return_value=(403, None)) as mock_http:
+                res = await provider.complete_xbox_link(json.dumps({
+                    "url": "https://myaccount.ea.com/cp-ui/connectaccounts/index",
+                    "text": "Connected Accounts\nXbox\nGamerTagX\nUnlink\n",
+                }))
+                self.assertEqual(mock_http.call_count, 1)
+                self.assertTrue(res["linked"])
+                self.assertEqual(res["gamertag"], "GamerTagX")
+                self.assertEqual(res["source"], "connections_page")
+
+                # Immediate non-completed probe is throttled by _LINK_PROBE_MIN_INTERVAL
+                await provider.complete_xbox_link(json.dumps({
+                    "url": "https://myaccount.ea.com/cp-ui/connectaccounts/index",
+                    "text": "Loading...",
+                }))
+                self.assertEqual(mock_http.call_count, 1)
+
+            # HTTP 429 triggers cooldown
+            provider._last_link_rest_at = 0.0
+            with patch("mudosd.providers.ea._http_get_ea_personas", return_value=(429, None)) as mock_429:
+                await provider.xbox_link_status(refresh=True)
+                self.assertEqual(mock_429.call_count, 1)
+                await provider.complete_xbox_link("{}")
+                self.assertEqual(mock_429.call_count, 1)
+
+    async def test_catalogue_cache_and_javelin_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+
+            installed_dir = root / "home/Games/ea/Some EA Game"
+            (installed_dir / "__Installer/EAAntiCheat").mkdir(parents=True, exist_ok=True)
+            (installed_dir / "__Installer/EAAntiCheat/EAAntiCheat.Installer.exe").write_bytes(b"MZ")
+            provider._save_installed({
+                "some-ea-game": {"path": str(installed_dir), "title": "Some EA Game", "offerId": "OFR.1", "contentId": "C1"},
+            })
+
+            owned = json.dumps([
+                {"slug": "it-takes-two", "name": "It Takes Two", "offer_id": "OFR.ITT", "content_id": "C.ITT", "display_name": "It Takes Two", "has_cloud_save": True},
+                {"slug": "some-ea-game", "name": "Some EA Game", "offer_id": "OFR.1", "content_id": "C1", "display_name": "Some EA Game"},
+                {"slug": "bf6", "name": "Battlefield 6", "offer_id": "OFR.BF6", "content_id": "C.BF6", "display_name": "Battlefield 6"},
+            ]).encode("utf-8")
+            calls = 0
+
+            async def fake_exec(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                return _FakeProc(stdout_lines=[owned], returncode=0)
+
+            with patch("mudosd.providers.ea.asyncio.create_subprocess_exec", side_effect=fake_exec):
+                items = await provider.catalogue()
+                self.assertEqual(calls, 1)
+                by_key = {item["key"]: item for item in items}
+                self.assertFalse(by_key["it-takes-two"]["installed"])
+                self.assertFalse(by_key["it-takes-two"]["extra"]["managedInstall"])
+                self.assertTrue(by_key["some-ea-game"]["installed"])
+                self.assertIn("EA Javelin Anticheat", by_key["some-ea-game"]["extra"]["unsupported"])
+                self.assertIn("EA Javelin Anticheat", by_key["bf6"]["extra"]["unsupported"])
+
+                # Second instance uses disk cache (no extra subprocess call)
+                provider._catalogue_cache = (0.0, [])
+                items2 = await provider.catalogue()
+                self.assertEqual(len(items2), 3)
+                self.assertEqual(calls, 1)
+
+    async def test_headless_game_pass_install_dedup_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            provider._save_auth({
+                "signedIn": True,
+                "username": "EaPlayer",
+                "userId": "1001",
+                "xboxLinked": True,
+                "xboxGamertag": "XBTag",
+                "xboxCheckedAt": time.time(),
+            })
+            ctx.db.sync_provider("xodus", [{
+                "key": "9NEA001",
+                "title": "It Takes Two",
+                "platform": "windows",
+                "installed": False,
+                "extra": {"partnerLauncher": "ea"},
+            }])
+            ctx.library.update_partners()
+            state = PARTNER_STATES["xodus:9NEA001"]
+            self.assertTrue(state["partnerNativeInstall"])
+            self.assertTrue(state["partnerClientReady"])
+            self.assertTrue(state["partnerXboxLinked"])
+            self.assertFalse(state["partnerNeedsSetup"])
+
+            owned_json = json.dumps([
+                {"slug": "it-takes-two", "name": "It Takes Two", "offer_id": "OFR.ITT", "content_id": "C.ITT", "display_name": "It Takes Two"}
+            ]).encode("utf-8")
+            recorded_cmds: list[tuple[str, ...]] = []
+
+            async def fake_exec(*args, **kwargs):
+                recorded_cmds.append(tuple(str(a) for a in args))
+                if "list-games" in args:
+                    return _FakeProc(stdout_lines=[owned_json], returncode=0)
+                if "install" in args:
+                    dest = Path(args[args.index("--path") + 1])
+                    dest.mkdir(parents=True, exist_ok=True)
+                    (dest / "ItTakesTwo.exe").write_bytes(b"MZ" + b"\x00" * 64)
+                    return _FakeProc(
+                        stdout_lines=[
+                            b'{"event":"progress","percent":25.0,"build_id":"b1"}\n',
+                            b'{"event":"progress","percent":80.0,"build_id":"b1"}\n',
+                            b'{"event":"done","elapsed_secs":2.0,"offer_id":"OFR.ITT"}\n',
+                        ],
+                        stderr_lines=[b"INFO rust log on stderr\n"],
+                        returncode=0,
+                    )
+                return _FakeProc(returncode=0)
+
+            ctx.jobs.start()
+            self.addCleanup(lambda: ctx.jobs._runner and ctx.jobs._runner.cancel())
+            with patch("mudosd.providers.ea.asyncio.create_subprocess_exec", side_effect=fake_exec):
+                queued = ctx.library.rpc_install("xodus:9NEA001")
+                job_id = queued["id"]
+                job = None
+                for _ in range(100):
+                    job = next((j for j in ctx.jobs.jobs if j.id == job_id), None)
+                    if job and job.state in ("done", "failed"):
+                        break
+                    await asyncio.sleep(0.05)
+
+            self.assertIsNotNone(job)
+            self.assertEqual(job.state, "done", f"job failed: {job.error}")
+            self.assertTrue(any("register-install" in cmd for cmd in recorded_cmds))
+
+            ctx.library.update_partners()
+            self.assertEqual(PARTNER_STATES["xodus:9NEA001"]["partnerGameId"], "ea:it-takes-two")
+            self.assertTrue(PARTNER_STATES["ea:it-takes-two"]["gamePass"])
+
+            ea_game = ctx.db.game("ea:it-takes-two")
+            self.assertIsNotNone(ea_game)
+            self.assertTrue(ea_game["installed"])
+            self.assertFalse(ea_game["extra"]["managedInstall"])
+            install_dir = Path(ea_game["install_path"])
+            self.assertTrue(install_dir.is_dir())
+
+            # Reject unsafe path outside EA library
+            with self.assertRaises(ProviderError):
+                await provider.uninstall({"key": "bad", "install_path": str(provider.ctx.paths.home)})
+
+            # Clean uninstall removes files and registry record
+            await provider.uninstall(ea_game)
+            self.assertFalse(install_dir.exists())
+            self.assertNotIn("it-takes-two", provider._load_installed())
+
+    async def test_launch_spec_and_bootstrap_shim(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            fake_maxima = self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+
+            proton_dir = root / "proton-ge"
+            proton_dir.mkdir(parents=True)
+            game_dir = root / "home/Games/ea/Titanfall 2"
+            game_dir.mkdir(parents=True)
+            provider._save_installed({"titanfall-2": {"path": str(game_dir), "title": "Titanfall 2"}})
+
+            calls: list[tuple[str, ...]] = []
+
+            async def fake_exec(*args, **kwargs):
+                calls.append(tuple(str(a) for a in args))
+                return _FakeProc(returncode=0)
+
+            with (
+                patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"),
+                patch("mudosd.providers.ea.proton_path", return_value=str(proton_dir)),
+                patch("mudosd.providers.ea.asyncio.create_subprocess_exec", side_effect=fake_exec),
+            ):
+                spec = await provider.launch({
+                    "id": "ea:titanfall-2",
+                    "key": "titanfall-2",
+                    "provider": "ea",
+                    "title": "Titanfall 2",
+                    "install_path": str(game_dir),
+                    "extra": {"slug": "titanfall-2", "installDir": str(game_dir)},
+                })
+
+            self.assertEqual(spec.argv, [str(fake_maxima), "launch", "titanfall-2"])
+            self.assertNotIn("--game-path", spec.argv)
+            self.assertEqual(spec.env["PROTONPATH"], str(proton_dir))
+            self.assertEqual(spec.env["MAXIMA_WINE_COMMAND"], "/usr/bin/umu-run")
+            self.assertEqual(spec.env["MAXIMA_DISABLE_WINE_VERIFICATION"], "1")
+            self.assertEqual(spec.env["MAXIMA_DISABLE_QRC"], "1")
+            self.assertEqual(spec.env["MAXIMA_PACKAGED"], "1")
+            self.assertEqual(spec.env["MAXIMA_SKIP_TOUCHUP"], "1")
+            self.assertEqual(spec.env["LANG"], "C.UTF-8")
+            self.assertEqual(spec.env["LC_ALL"], "C.UTF-8")
+            self.assertTrue((provider._maxima_dir() / "wine/proton").is_symlink())
+            self.assertEqual((provider._maxima_dir() / "wine/proton").resolve(), proton_dir.resolve())
+            self.assertTrue(any("register-install" in c for c in calls))
+
+            # Directly exercise system/lib/mudos-maxima-bootstrap
+            bootstrap = Path(__file__).resolve().parents[2] / "system/lib/mudos-maxima-bootstrap"
+            noop = await asyncio.to_thread(
+                subprocess.run, [str(bootstrap), "--noop"], check=False, capture_output=True, text=True
+            )
+            self.assertEqual(noop.returncode, 0)
+
+            capture_file = root / "wine-exec.json"
+            fake_wine = root / "fake-wine.py"
+            fake_wine.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                f"Path({json.dumps(str(capture_file))}).write_text(json.dumps({{\n"
+                "    'argv': sys.argv[1:],\n"
+                "    'PROTONPATH': os.environ.get('PROTONPATH'),\n"
+                "    'EALsxPort': os.environ.get('EALsxPort'),\n"
+                "    'LD_PRELOAD': os.environ.get('LD_PRELOAD'),\n"
+                "    'STORE': os.environ.get('STORE'),\n"
+                "    'WINEPREFIX': os.environ.get('WINEPREFIX'),\n"
+                "}))\n",
+                encoding="utf-8",
+            )
+            fake_wine.chmod(0o755)
+            payload_b64 = base64.b64encode(
+                json.dumps({"path": str(game_dir / "Titanfall2.exe"), "args": ["-novid", "-windowed"]}).encode("utf-8")
+            ).decode("ascii")
+            env = {
+                **os.environ,
+                "XDG_DATA_HOME": str(root / "home/.local/share"),
+                "MAXIMA_WINE_COMMAND": str(fake_wine),
+                "PROTONPATH": str(proton_dir),
+                "EALsxPort": "3216",
+                "LD_PRELOAD": "/tmp/preload.so",
+            }
+            res = await asyncio.to_thread(
+                subprocess.run,
+                [str(bootstrap), "launch", payload_b64],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            captured = json.loads(capture_file.read_text(encoding="utf-8"))
+            self.assertEqual(captured["argv"], [str(game_dir / "Titanfall2.exe"), "-novid", "-windowed"])
+            self.assertEqual(captured["PROTONPATH"], str(proton_dir))
+            self.assertEqual(captured["EALsxPort"], "3216")
+            self.assertEqual(captured["LD_PRELOAD"], "")
+            self.assertEqual(captured["STORE"], "ea")
+            self.assertEqual(captured["WINEPREFIX"], str(root / "home/.local/share/maxima/wine/prefix"))
+
+
+if __name__ == "__main__":
+    unittest.main()

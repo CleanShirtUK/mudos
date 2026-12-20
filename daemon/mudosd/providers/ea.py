@@ -1,0 +1,1245 @@
+"""EA app / EA Play provider backed by pinned ``maxima-cli`` (v0.14.4).
+
+Mudos owns EA OAuth sign-in (capturing the PKCE Nucleus authorization URL from
+``maxima-cli account-info`` via ``$BROWSER`` and feeding the captured redirect
+URL back over stdin), Xbox-link verification (via EA Identity personas REST
+API with Connections-page DOM fallback), headless catalogue/downloads/uninstalls
+inside Mudos's Downloads queue, and direct launches through Maxima's LSX
+server + ``maxima-bootstrap`` shim (no EA app runtime required).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import stat
+import tempfile
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .base import LaunchSpec, Provider, ProviderError, SignIn
+from .managed_launchers import EA, XBOX_LINK_URLS, partner_title
+from .windows import proton_path, umu_run
+
+if TYPE_CHECKING:
+    from ..context import Context
+    from ..jobs import Job
+
+log = logging.getLogger("mudosd.ea")
+
+EA_PERSONAS_URL_TEMPLATE = "https://gateway.ea.com/proxy/identity/pids/{pid}/personas?status=ACTIVE"
+CAPTURE_PATTERN = (
+    r"(?:qrc:///html/login_successful\.html"
+    r"|https?://(?:127\.0\.0\.1|localhost)(?::\d+)?/auth).*[?&]code="
+)
+XBOX_LINK_INSTRUCTIONS = (
+    "Sign in on EA's Connections page and click Link next to Xbox, then finish "
+    "signing in with your Xbox Game Pass account. Mudos checks your link "
+    "automatically and returns as soon as Xbox is connected."
+)
+XBOX_LINK_PROBE_SCRIPT = (
+    "(function(){"
+    "console.log('\\u0001mudos-capture\\u0001'+JSON.stringify({"
+    "url:location.href,"
+    "text:(document.body?document.body.innerText:'').slice(0,12000)"
+    "}));"
+    "})();"
+)
+
+_XBOX_NAMESPACES = frozenset({"xbox", "xbl", "xbox_live", "xboxone", "xbox360"})
+_INACTIVE_STATUSES = frozenset({"deleted", "disabled", "banned", "suspended", "deactivated"})
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_SAFE_DIR_RE = re.compile(r"[^A-Za-z0-9._ -]+")
+_UI_GAMERTAG_NOISE = re.compile(
+    r"\b(link|unlink|connect|disconnect|xbox|learn more|manage|account|ea|connected|linked|refresh|settings|connections)\b",
+    re.IGNORECASE,
+)
+_USERNAME_RE = re.compile(r"Username:\s*(.+)", re.IGNORECASE)
+_USER_ID_RE = re.compile(r"User ID:\s*(\S+)", re.IGNORECASE)
+
+_CATALOGUE_TTL = 300.0
+_DISK_CATALOGUE_TTL = 1800.0
+_XBOX_RECHECK_TTL = 900.0
+_XBOX_UNLINKED_RECHECK_TTL = 60.0
+_LINK_PROBE_MIN_INTERVAL = 15.0
+_RATE_LIMIT_COOLDOWN = 180.0
+_OAUTH_URL_TIMEOUT = 15.0
+_TOKEN_REFRESH_MIN_INTERVAL = 60.0
+_JAVELIN_MESSAGE = "This game uses EA Javelin Anticheat, which prevents play on Linux."
+
+
+def _is_rate_limit_error(text: str) -> bool:
+    low = (text or "").lower()
+    return "429" in low or "too many calls" in low or "too many requests" in low
+
+
+def _clean_gamertag(raw: str) -> str:
+    cand = (raw or "").strip()
+    if not cand or len(cand) > 24 or len(cand.split()) > 2:
+        return ""
+    if _UI_GAMERTAG_NOISE.search(cand):
+        return ""
+    return cand
+
+
+def _safe_dir_name(title: str, slug: str) -> str:
+    cleaned = _SAFE_DIR_RE.sub("", (title or "").replace(":", " -")).strip(" .-_")
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].strip()
+    fallback = _SAFE_DIR_RE.sub("", (slug or "game")).strip(" .-_") or "game"
+    return cleaned or fallback
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    seen = 0
+    try:
+        for root, _, files in os.walk(path):
+            for name in files:
+                seen += 1
+                if seen > 50000:
+                    return total
+                try:
+                    total += (Path(root) / name).stat().st_size
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return total
+
+
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    candidates = [text]
+    if "\n" in text:
+        _, _, rest = text.partition("\n")
+        candidates.insert(0, rest.strip())
+    for cand in candidates:
+        if cand.startswith("{"):
+            try:
+                parsed = json.loads(cand)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                continue
+    return {}
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_ESCAPE_RE.sub("", text or "")
+
+
+def _javelin_reason(title: str, install_dir: Path | None) -> str:
+    if re.match(r"^battlefield 6\b", (title or "").strip(), re.IGNORECASE):
+        return _JAVELIN_MESSAGE
+    if install_dir and install_dir.is_dir():
+        if re.match(r"^battlefield 6\b", install_dir.name, re.IGNORECASE):
+            return _JAVELIN_MESSAGE
+        try:
+            if any(p.name.lower().startswith("eaanticheat.") for p in install_dir.glob("*.exe")):
+                return _JAVELIN_MESSAGE
+            if (install_dir / "__Installer/EAAntiCheat/EAAntiCheat.Installer.exe").is_file():
+                return _JAVELIN_MESSAGE
+        except OSError:
+            pass
+    return ""
+
+
+def parse_ea_auth_toml(text: str) -> dict[str, Any]:
+    """Extract the selected EA account from Maxima's ``auth.toml``."""
+    try:
+        raw = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    accounts = raw.get("accounts")
+    if not isinstance(accounts, dict):
+        return {}
+    selected = str(raw.get("selected") or "").strip()
+    entry = accounts.get(selected) if selected else None
+    if not isinstance(entry, dict):
+        return {}
+    expires_raw = entry.get("expires_at")
+    try:
+        expires_at = int(expires_raw) if expires_raw is not None else 0
+    except (TypeError, ValueError):
+        expires_at = 0
+    return {
+        "user_id": str(entry.get("user_id") or selected).strip(),
+        "access_token": str(entry.get("access_token") or "").strip(),
+        "refresh_token": str(entry.get("refresh_token") or "").strip(),
+        "expires_at": expires_at,
+    }
+
+
+def parse_ea_personas_xbox(payload: Any) -> tuple[bool | None, str, str]:
+    """Inspect EA Identity ``/pids/{id}/personas`` JSON.
+
+    Returns ``(xbox_linked_or_None, xbox_gamertag, ea_username)``.
+    """
+    if not isinstance(payload, dict):
+        return None, "", ""
+    personas_wrap = payload.get("personas")
+    if not isinstance(personas_wrap, dict):
+        return None, "", ""
+    persona_list = personas_wrap.get("persona")
+    if not isinstance(persona_list, list):
+        return None, "", ""
+    entries = [p for p in persona_list if isinstance(p, dict)]
+    if not entries:
+        return None, "", ""
+    ea_username = ""
+    xbox_found = False
+    xbox_gamertag = ""
+    for item in entries:
+        ns = str(item.get("namespaceName") or "").strip().casefold()
+        status = str(item.get("status") or "ACTIVE").strip().casefold()
+        if status in _INACTIVE_STATUSES:
+            continue
+        display = str(item.get("displayName") or "").strip()
+        if ns == "cem_ea_id" and display and not ea_username:
+            ea_username = display
+        elif ns in _XBOX_NAMESPACES:
+            xbox_found = True
+            if display and not xbox_gamertag:
+                xbox_gamertag = display
+    if xbox_found:
+        return True, xbox_gamertag, ea_username
+    return False, "", ea_username
+
+
+def parse_ea_link_capture(captured: str) -> tuple[bool | None, str]:
+    """DOM fallback parser for ``myaccount.ea.com/cp-ui/connectaccounts/index``."""
+    payload = _extract_json_object(captured)
+    text = str(payload.get("text") or "")
+    if not text:
+        raw = (captured or "").strip()
+        if "\n" in raw:
+            _, _, rest = raw.partition("\n")
+            text = rest.strip()
+        else:
+            text = raw
+    if not text:
+        return None, ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for idx, line in enumerate(lines):
+        if re.search(r"\bxbox(?:\s+network|\s+live|\s+account)?\b", line, re.IGNORECASE):
+            window = lines[idx:idx + 6]
+            joined = " ".join(window)
+            if re.search(r"\bunlink\b|\bdisconnect\b|\blinked\b|\bconnected\b", joined, re.IGNORECASE):
+                gamertag = ""
+                for cand in window[1:4]:
+                    if clean := _clean_gamertag(cand):
+                        gamertag = clean
+                        break
+                return True, gamertag
+            if re.search(r"\blink\b|\bconnect\b", joined, re.IGNORECASE):
+                return False, ""
+    return None, ""
+
+
+def parse_maxima_install_line(line: str) -> dict[str, Any]:
+    """Parse one stdout JSONL line from ``maxima-cli install --json``."""
+    text = (line or "").strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    event = str(payload.get("event") or "").strip().lower()
+    if event == "progress":
+        raw_pct = payload.get("percent")
+        try:
+            pct = float(raw_pct)
+        except (TypeError, ValueError):
+            return {"stage": "Downloading…"}
+        return {
+            "progress": max(0.0, min(1.0, pct / 100.0)),
+            "stage": "Downloading…",
+        }
+    if event == "done":
+        return {"progress": 1.0, "stage": "Finishing install…", "done": True}
+    if event == "error":
+        return {"error": str(payload.get("message") or "EA install failed.")}
+    return {}
+
+
+def parse_maxima_games_json(stdout: str) -> list[dict[str, Any]]:
+    """Parse ``maxima-cli list-games --json`` stdout, tolerating leading noise."""
+    text = (stdout or "").strip()
+    if not text:
+        return []
+    start = text.find("[")
+    if start < 0:
+        return []
+    try:
+        parsed = json.loads(text[start:])
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [item for item in parsed if isinstance(item, dict) and item.get("slug")]
+
+
+def _http_get_ea_personas(user_id: str, access_token: str) -> tuple[int, Any]:
+    targets = [urllib.parse.quote(user_id, safe="")] if user_id else []
+    if "me" not in targets:
+        targets.append("me")
+    last_status = 0
+    for pid in targets:
+        url = EA_PERSONAS_URL_TEMPLATE.format(pid=pid)
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            "X-Expand-Results": "true",
+            "User-Agent": "Mudos/1.0",
+        }
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+                return resp.status, json.loads(body) if body else {}
+        except urllib.error.HTTPError as err:
+            last_status = err.code
+            if err.code == 404 and pid != "me":
+                continue
+            return err.code, None
+        except (OSError, ValueError):
+            return 0, None
+    return last_status, None
+
+
+def _friendly_maxima_error(output: str, rc: int) -> str:
+    clean = _strip_ansi(output).strip()
+    low = clean.lower()
+    if _is_rate_limit_error(clean):
+        return "EA temporarily rate-limited account checks (HTTP 429). Wait a few minutes and try again."
+    if "no game found" in low or "offer" in low and "not found" in low:
+        return (
+            "EA does not show this game on your account yet. Make sure your Xbox account "
+            "is linked on EA's Connections page and your Game Pass / EA Play subscription is active."
+        )
+    if "not logged in" in low or "unauthorized" in low or "401" in low:
+        return "EA sign-in expired. Sign in to EA app again in System › Accounts."
+    lines = [line.strip() for line in clean.splitlines() if line.strip()]
+    tail = lines[-1] if lines else f"exit {rc}"
+    return f"EA install failed: {tail[:240]}"
+
+
+class EaProvider(Provider):
+    id = EA
+    name = "EA app"
+    kind = "store"
+    needs_account = True
+    managed_launcher = False
+    supports_native_install = True
+    supports_guided_install = False
+
+    def __init__(self, ctx: Context) -> None:
+        super().__init__(ctx)
+        self._catalogue_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
+        self._last_link_rest_at = 0.0
+        self._last_token_refresh_at = 0.0
+        self._rate_limit_until = 0.0
+        self._pending_signin: tuple[asyncio.subprocess.Process, Path] | None = None
+
+    # ---- paths & runtime helpers -------------------------------------------
+    def _maxima(self) -> str:
+        bundled = self.ctx.paths.libexec / "bin" / "maxima-cli"
+        if bundled.is_file() and os.access(bundled, os.X_OK):
+            return str(bundled)
+        return shutil.which("maxima-cli") or ""
+
+    def _bootstrap(self) -> str:
+        maxima = self._maxima()
+        if maxima:
+            sibling = Path(maxima).parent / "maxima-bootstrap"
+            if sibling.is_file() and os.access(sibling, os.X_OK):
+                return str(sibling)
+        bundled = self.ctx.paths.libexec / "bin" / "maxima-bootstrap"
+        if bundled.is_file() and os.access(bundled, os.X_OK):
+            return str(bundled)
+        return ""
+
+    def _maxima_dir(self) -> Path:
+        return self.ctx.paths.home / ".local/share/maxima"
+
+    def _maxima_auth_path(self) -> Path:
+        return self._maxima_dir() / "auth.toml"
+
+    @property
+    def auth_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "auth.json"
+
+    @property
+    def installed_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "installed.json"
+
+    @property
+    def catalogue_file(self) -> Path:
+        d = self.ctx.paths.provider_config(self.id)
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "catalogue.json"
+
+    def _sync_wine_links(self, proton_dir: str | Path) -> None:
+        wine_dir = self._maxima_dir() / "wine"
+        prefix_dir = wine_dir / "prefix"
+        proton_link = wine_dir / "proton"
+        try:
+            prefix_dir.mkdir(parents=True, exist_ok=True)
+            target = Path(proton_dir)
+            if proton_link.is_symlink():
+                try:
+                    if proton_link.resolve() == target.resolve():
+                        return
+                except OSError:
+                    pass
+            elif proton_link.exists():
+                # Never replace a real directory created by Maxima itself.
+                return
+            tmp = wine_dir / f".proton.link.{os.getpid()}"
+            tmp.unlink(missing_ok=True)
+            tmp.symlink_to(target)
+            os.replace(tmp, proton_link)
+        except OSError as err:
+            log.warning("Could not sync Maxima Proton symlink: %s", err)
+
+    def _maxima_env(self) -> dict[str, str]:
+        env = dict(os.environ)
+        env["HOME"] = str(self.ctx.paths.home)
+        env["XDG_DATA_HOME"] = str(self.ctx.paths.home / ".local/share")
+        env["MAXIMA_DISABLE_QRC"] = "1"
+        env["MAXIMA_PACKAGED"] = "1"
+        env["MAXIMA_SKIP_TOUCHUP"] = "1"
+        env["MAXIMA_DISABLE_WINE_VERIFICATION"] = "1"
+        env["NO_COLOR"] = "1"
+        env["LANG"] = "C.UTF-8"
+        env["LC_ALL"] = "C.UTF-8"
+        if umu := umu_run():
+            env["MAXIMA_WINE_COMMAND"] = umu
+        if pp := proton_path(self.ctx.paths.home):
+            env["PROTONPATH"] = pp
+            self._sync_wine_links(pp)
+        return env
+
+    # ---- persistence -------------------------------------------------------
+    def _auth(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.auth_file.read_text(encoding="utf-8")) if self.auth_file.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_auth(self, data: dict[str, Any]) -> None:
+        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.auth_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.chmod(0o600)
+        tmp.replace(self.auth_file)
+
+    def _read_maxima_auth(self) -> dict[str, Any]:
+        path = self._maxima_auth_path()
+        try:
+            meta = path.lstat()
+        except OSError:
+            return {}
+        if stat.S_ISLNK(meta.st_mode) or not stat.S_ISREG(meta.st_mode):
+            return {}
+        try:
+            return parse_ea_auth_toml(path.read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def _load_installed(self) -> dict[str, dict[str, str]]:
+        try:
+            raw = json.loads(self.installed_file.read_text(encoding="utf-8")) if self.installed_file.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, dict[str, str]] = {}
+        for k, v in raw.items():
+            if isinstance(v, dict) and v.get("path"):
+                out[str(k)] = {
+                    "path": str(v["path"]),
+                    "title": str(v.get("title") or ""),
+                    "offerId": str(v.get("offerId") or ""),
+                    "contentId": str(v.get("contentId") or ""),
+                }
+        return out
+
+    def _save_installed(self, data: dict[str, dict[str, str]]) -> None:
+        self.installed_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.installed_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self.installed_file)
+
+    def _load_cached_catalogue(self) -> tuple[float, list[dict[str, Any]]]:
+        try:
+            raw = json.loads(self.catalogue_file.read_text(encoding="utf-8")) if self.catalogue_file.is_file() else {}
+        except (OSError, ValueError):
+            return 0.0, []
+        if not isinstance(raw, dict):
+            return 0.0, []
+        items = raw.get("items")
+        if not isinstance(items, list):
+            return 0.0, []
+        fetched_at = float(raw.get("fetchedAt") or 0.0)
+        clean = [g for g in items if isinstance(g, dict) and g.get("slug")]
+        return fetched_at, clean
+
+    def _save_cached_catalogue(self, items: list[dict[str, Any]]) -> None:
+        self.catalogue_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.catalogue_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"fetchedAt": time.time(), "items": items}) + "\n", encoding="utf-8")
+        tmp.replace(self.catalogue_file)
+
+    def _invalidate_catalogue(self) -> None:
+        self._catalogue_cache = (0.0, [])
+        self.catalogue_file.unlink(missing_ok=True)
+
+    # ---- status & account --------------------------------------------------
+    async def available(self) -> tuple[bool, str]:
+        if not self._maxima():
+            return False, "EA support (maxima-cli) is not installed on this console."
+        return True, ""
+
+    def has_credentials(self) -> bool:
+        acct = self._read_maxima_auth()
+        return bool(acct.get("refresh_token") or acct.get("access_token"))
+
+    def recheck_account(self) -> None:
+        super().recheck_account()
+        self._catalogue_cache = (0.0, [])
+
+    async def account(self) -> dict[str, Any] | None:
+        if not self.has_credentials():
+            return None
+        acct = self._read_maxima_auth()
+        meta = self._auth()
+        name = str(meta.get("username") or "").strip() or str(acct.get("user_id") or "").strip() or "EA account"
+        out: dict[str, Any] = {"name": name}
+        user_id = str(acct.get("user_id") or meta.get("userId") or "").strip()
+        if user_id:
+            out["id"] = user_id
+        return out
+
+    # No separate EA app runtime client is needed with Maxima.
+    def client_installed(self) -> bool:
+        return bool(self._maxima())
+
+    def client_signed_in(self) -> bool:
+        return self.has_credentials()
+
+    def client_ready(self) -> bool:
+        return bool(self._maxima())
+
+    # ---- Maxima subprocess helper ------------------------------------------
+    async def _run_maxima(self, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
+        maxima = self._maxima()
+        if not maxima:
+            raise ProviderError("EA support (maxima-cli) is not installed on this console.")
+        proc = await asyncio.create_subprocess_exec(
+            maxima,
+            *args,
+            env=self._maxima_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise ProviderError(f"maxima-cli {args[0] if args else ''} timed out.") from None
+        return (
+            proc.returncode or 0,
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+        )
+
+    # ---- OAuth sign in & sign out ------------------------------------------
+    async def sign_in_start(self) -> SignIn:
+        await self.sign_in_cancel()
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+
+        # Remove any existing auth.toml so `account-info` runs begin_oauth_login_flow().
+        self._maxima_auth_path().unlink(missing_ok=True)
+        tmpdir = Path(tempfile.mkdtemp(prefix="mudos-ea-auth-"))
+        tmpdir.chmod(0o700)
+        url_file = tmpdir / "oauth.url"
+        browser_sh = tmpdir / "browser.sh"
+        browser_sh.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$1\" > {json.dumps(str(url_file))}.tmp\n"
+            f"mv {json.dumps(str(url_file))}.tmp {json.dumps(str(url_file))}\n",
+            encoding="utf-8",
+        )
+        browser_sh.chmod(0o700)
+
+        env = {**self._maxima_env(), "BROWSER": str(browser_sh)}
+        proc = await asyncio.create_subprocess_exec(
+            self._maxima(),
+            "account-info",
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+
+        oauth_url = ""
+        deadline = time.monotonic() + _OAUTH_URL_TIMEOUT
+        while time.monotonic() < deadline:
+            if url_file.is_file():
+                try:
+                    oauth_url = url_file.read_text(encoding="utf-8").strip()
+                except OSError:
+                    oauth_url = ""
+                if oauth_url:
+                    break
+            if proc.returncode is not None:
+                break
+            await asyncio.sleep(0.05)
+
+        if not oauth_url:
+            out = ""
+            try:
+                if proc.returncode is None:
+                    proc.terminate()
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+                out = _strip_ansi(stdout.decode("utf-8", errors="replace")).strip()
+            except (TimeoutError, ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            raise ProviderError(
+                f"Could not start EA sign-in: {out[:240]}" if out else "Could not start EA sign-in (timed out waiting for EA login URL)."
+            )
+
+        parsed_url = urllib.parse.urlparse(oauth_url)
+        if parsed_url.scheme != "https" or not parsed_url.netloc:
+            await self._terminate_proc(proc)
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            raise ProviderError("EA sign-in returned an invalid login URL.")
+
+        self._pending_signin = (proc, tmpdir)
+        return SignIn(
+            method="webview",
+            url=oauth_url,
+            capture=CAPTURE_PATTERN,
+            message="Sign in with your EA account. Mudos will return automatically once sign-in finishes.",
+        )
+
+    async def sign_in_complete(self, captured: str, session: str = "") -> None:
+        pending = self._pending_signin
+        self._pending_signin = None
+        if not pending:
+            raise ProviderError("No EA sign-in is in progress.")
+        proc, tmpdir = pending
+
+        line = next((part.strip() for part in (captured or "").splitlines() if part.strip()), "")
+        if not line or ("code=" not in line and len(line) <= 30):
+            await self._terminate_proc(proc)
+            shutil.rmtree(tmpdir, ignore_errors=True)
+            raise ProviderError("EA sign-in did not return an authorization code. Please try again.")
+
+        try:
+            assert proc.stdin is not None
+            proc.stdin.write((line + "\n").encode("utf-8"))
+            await proc.stdin.drain()
+            proc.stdin.close()
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise ProviderError("EA sign-in timed out completing authentication.") from None
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+        text = _strip_ansi(stdout.decode("utf-8", errors="replace"))
+        if proc.returncode != 0:
+            detail = text.strip().splitlines()[-1] if text.strip() else f"exit {proc.returncode}"
+            raise ProviderError(f"EA sign-in failed: {detail[:240]}")
+
+        acct = self._read_maxima_auth()
+        if not (acct.get("refresh_token") or acct.get("access_token")):
+            raise ProviderError("EA sign-in completed, but no credentials were saved.")
+
+        username = ""
+        user_id = str(acct.get("user_id") or "")
+        if match := _USERNAME_RE.search(text):
+            username = match.group(1).strip()
+        if not user_id and (match := _USER_ID_RE.search(text)):
+            user_id = match.group(1).strip()
+
+        self._save_auth({
+            "signedIn": True,
+            "username": username or user_id or "EA account",
+            "userId": user_id,
+            "xboxLinked": None,
+            "xboxGamertag": "",
+            "xboxCheckedAt": 0.0,
+            "xboxCheckSource": "",
+            "xboxCheckError": "",
+        })
+        self._invalidate_catalogue()
+        self._last_link_rest_at = 0.0
+        self._rate_limit_until = 0.0
+
+        try:
+            await self._refresh_xbox_link(force=True)
+        except (ProviderError, OSError, ValueError) as err:
+            log.info("Initial EA Xbox-link check failed: %s", err)
+
+    async def _terminate_proc(self, proc: asyncio.subprocess.Process) -> None:
+        if proc.returncode is not None:
+            return
+        try:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+        except (TimeoutError, ProcessLookupError):
+            try:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
+
+    async def sign_in_cancel(self) -> None:
+        pending = self._pending_signin
+        self._pending_signin = None
+        if not pending:
+            return
+        proc, tmpdir = pending
+        await self._terminate_proc(proc)
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    async def sign_out(self) -> None:
+        await self.sign_in_cancel()
+        self._maxima_auth_path().unlink(missing_ok=True)
+        self.auth_file.unlink(missing_ok=True)
+        self._invalidate_catalogue()
+        self._last_link_rest_at = 0.0
+        self._rate_limit_until = 0.0
+
+    # ---- Xbox link verification --------------------------------------------
+    async def _maybe_refresh_token(self, acct: dict[str, Any]) -> dict[str, Any]:
+        expires_at = int(acct.get("expires_at") or 0)
+        if not expires_at or expires_at - time.time() > 60:
+            return acct
+        now_mono = time.monotonic()
+        if self._last_token_refresh_at and (now_mono - self._last_token_refresh_at) < _TOKEN_REFRESH_MIN_INTERVAL:
+            return acct
+        if not self._maxima():
+            return acct
+        self._last_token_refresh_at = now_mono
+        try:
+            rc, _, stderr = await self._run_maxima("account-info", timeout=30.0)
+            if rc != 0:
+                log.info("EA token refresh via account-info exited %s: %s", rc, stderr.strip()[:200])
+        except ProviderError as err:
+            log.info("EA token refresh skipped: %s", err)
+        return self._read_maxima_auth() or acct
+
+    async def _fetch_xbox_link_rest(self) -> tuple[bool | None, str, str, str]:
+        now = time.monotonic()
+        if now < self._rate_limit_until:
+            return None, "", "", "EA rate-limited account checks (HTTP 429)."
+        acct = self._read_maxima_auth()
+        if not acct.get("access_token") and not acct.get("refresh_token"):
+            return None, "", "", ""
+        acct = await self._maybe_refresh_token(acct)
+        token = str(acct.get("access_token") or "").strip()
+        user_id = str(acct.get("user_id") or "").strip()
+        if not token:
+            return None, "", "", ""
+        self._last_link_rest_at = time.monotonic()
+        status, payload = await asyncio.to_thread(_http_get_ea_personas, user_id, token)
+        if status == 429:
+            self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
+            log.warning("EA rate-limited personas query (HTTP 429); backing off %ss", int(_RATE_LIMIT_COOLDOWN))
+            return None, "", "", "EA temporarily rate-limited account checks (HTTP 429)."
+        if status != 200 or payload is None:
+            if status:
+                log.warning("EA identity personas query returned HTTP %s", status)
+            return None, "", "", f"HTTP {status}" if status else "Network error"
+        linked, gamertag, ea_username = parse_ea_personas_xbox(payload)
+        return linked, gamertag, ea_username, ""
+
+    def _format_xbox_link(self, data: dict[str, Any]) -> dict[str, Any]:
+        linked = data.get("xboxLinked")
+        return {
+            "linked": bool(linked) if linked is not None else False,
+            "known": linked is not None,
+            "gamertag": str(data.get("xboxGamertag") or ""),
+            "linkUrl": XBOX_LINK_URLS[EA],
+            "probeScript": XBOX_LINK_PROBE_SCRIPT,
+            "instructions": XBOX_LINK_INSTRUCTIONS,
+            "checkedAt": int(float(data.get("xboxCheckedAt") or 0.0)),
+            "source": str(data.get("xboxCheckSource") or ""),
+            "error": str(data.get("xboxCheckError") or ""),
+        }
+
+    async def _refresh_xbox_link(self, force: bool = False) -> dict[str, Any]:
+        data = self._auth()
+        if not self.has_credentials():
+            return self._format_xbox_link(data)
+        linked = data.get("xboxLinked")
+        checked_at = float(data.get("xboxCheckedAt") or 0.0)
+        ttl = _XBOX_RECHECK_TTL if linked is True else _XBOX_UNLINKED_RECHECK_TTL
+        now_mono = time.monotonic()
+        if now_mono < self._rate_limit_until:
+            return self._format_xbox_link(data)
+        interval_ok = self._last_link_rest_at == 0.0 or (now_mono - self._last_link_rest_at) >= _LINK_PROBE_MIN_INTERVAL
+        should_check = force or ((linked is None or (time.time() - checked_at) > ttl) and interval_ok)
+        if not should_check:
+            return self._format_xbox_link(data)
+        rest_linked, rest_tag, ea_username, error = await self._fetch_xbox_link_rest()
+        if ea_username and (not data.get("username") or data.get("username") == data.get("userId")):
+            data["username"] = ea_username
+        if rest_linked is not None:
+            data["xboxLinked"] = rest_linked
+            data["xboxGamertag"] = rest_tag or ("" if rest_linked is False else str(data.get("xboxGamertag") or ""))
+            data["xboxCheckedAt"] = time.time()
+            data["xboxCheckSource"] = "ea_identity"
+            data["xboxCheckError"] = ""
+            self._save_auth(data)
+            if rest_linked is True:
+                self._invalidate_catalogue()
+        elif error:
+            data["xboxCheckError"] = error
+            self._save_auth(data)
+        return self._format_xbox_link(data)
+
+    async def xbox_link_status(self, refresh: bool = False) -> dict[str, Any] | None:
+        if not self.has_credentials():
+            return None
+        return await self._refresh_xbox_link(force=refresh)
+
+    async def complete_xbox_link(self, captured: str = "") -> dict[str, Any]:
+        data = self._auth()
+        if self.has_credentials() and not data.get("signedIn"):
+            data["signedIn"] = True
+        dom_linked, dom_tag = parse_ea_link_capture(captured)
+        raw_stripped = (captured or "").strip()
+        force_rest = dom_linked is True or raw_stripped in ("", "{}")
+        now_mono = time.monotonic()
+        interval_ok = self._last_link_rest_at == 0.0 or (now_mono - self._last_link_rest_at) >= _LINK_PROBE_MIN_INTERVAL
+        if not (force_rest or interval_ok) or now_mono < self._rate_limit_until:
+            return self._format_xbox_link(data)
+
+        rest_linked, rest_tag, ea_username, error = await self._fetch_xbox_link_rest()
+        if ea_username and (not data.get("username") or data.get("username") == data.get("userId")):
+            data["username"] = ea_username
+        if rest_linked is not None:
+            data["xboxLinked"] = rest_linked
+            data["xboxGamertag"] = rest_tag or ("" if rest_linked is False else str(data.get("xboxGamertag") or ""))
+            data["xboxCheckedAt"] = time.time()
+            data["xboxCheckSource"] = "ea_identity"
+            data["xboxCheckError"] = ""
+            self._save_auth(data)
+            if rest_linked is True:
+                self._invalidate_catalogue()
+            return self._format_xbox_link(data)
+
+        if dom_linked is not None:
+            data["xboxLinked"] = dom_linked
+            data["xboxGamertag"] = dom_tag if dom_linked else str(data.get("xboxGamertag") or "")
+            data["xboxCheckedAt"] = time.time()
+            data["xboxCheckSource"] = "connections_page"
+            data["xboxCheckError"] = ""
+            self._save_auth(data)
+            if dom_linked is True:
+                self._invalidate_catalogue()
+        elif error:
+            data["xboxCheckError"] = error
+            self._save_auth(data)
+        return self._format_xbox_link(data)
+
+    # ---- catalogue ---------------------------------------------------------
+    async def _list_owned_games(self, force: bool = False) -> list[dict[str, Any]]:
+        if not self.has_credentials() or not self._maxima():
+            return []
+        now = time.monotonic()
+        cached_at, cached_items = self._catalogue_cache
+        if not force and cached_items and (now - cached_at) < _CATALOGUE_TTL:
+            return cached_items
+
+        disk_at, disk_items = self._load_cached_catalogue()
+        if not force and disk_items and (time.time() - disk_at) < _DISK_CATALOGUE_TTL:
+            self._catalogue_cache = (now, disk_items)
+            return disk_items
+
+        try:
+            rc, stdout, stderr = await self._run_maxima("list-games", "--json", timeout=60.0)
+        except ProviderError as err:
+            log.warning("maxima-cli list-games failed: %s", err)
+            return cached_items or disk_items
+        if rc != 0:
+            log.warning("maxima-cli list-games exited %s: %s", rc, _strip_ansi(stderr or stdout).strip()[:240])
+            return cached_items or disk_items
+
+        items = parse_maxima_games_json(stdout)
+        if items:
+            self._catalogue_cache = (now, items)
+            self._save_cached_catalogue(items)
+            return items
+        return cached_items or disk_items
+
+    async def catalogue(self) -> list[dict]:
+        if not self.has_credentials() or not self._maxima():
+            return []
+        owned = await self._list_owned_games()
+        recorded = self._load_installed()
+        entries: dict[str, dict[str, Any]] = {}
+
+        for item in owned:
+            slug = str(item.get("slug") or "").strip()
+            if not slug:
+                continue
+            title = str(item.get("name") or item.get("display_name") or slug).strip()
+            display_name = str(item.get("display_name") or "").strip()
+            rec = recorded.get(slug, {})
+            inst_path = str(rec.get("path") or "").strip()
+            installed = bool(inst_path and Path(inst_path).is_dir())
+            size = await asyncio.to_thread(_dir_size, Path(inst_path)) if installed else 0
+            unsupported = _javelin_reason(title, Path(inst_path) if installed else None)
+            partner_titles = [t for t in dict.fromkeys((title, display_name)) if t]
+            extra: dict[str, Any] = {
+                "slug": slug,
+                "offerId": str(item.get("offer_id") or rec.get("offerId") or ""),
+                "contentId": str(item.get("content_id") or rec.get("contentId") or ""),
+                "installDir": inst_path if installed else "",
+                "hasCloudSave": bool(item.get("has_cloud_save")),
+                "partnerTitles": partner_titles,
+                "managedInstall": False,
+            }
+            if unsupported:
+                extra["unsupported"] = unsupported
+            entries[slug] = {
+                "key": slug,
+                "title": title,
+                "platform": "windows",
+                "installed": installed,
+                "install_path": inst_path if installed else "",
+                "install_size": size,
+                "download_size": 0,
+                "art": {},
+                "extra": extra,
+            }
+
+        for slug, rec in recorded.items():
+            if slug in entries:
+                continue
+            inst_path = str(rec.get("path") or "").strip()
+            if not inst_path or not Path(inst_path).is_dir():
+                continue
+            title = str(rec.get("title") or slug).strip()
+            size = await asyncio.to_thread(_dir_size, Path(inst_path))
+            unsupported = _javelin_reason(title, Path(inst_path))
+            extra = {
+                "slug": slug,
+                "offerId": str(rec.get("offerId") or ""),
+                "contentId": str(rec.get("contentId") or ""),
+                "installDir": inst_path,
+                "hasCloudSave": False,
+                "partnerTitles": [title] if title else [],
+                "managedInstall": False,
+            }
+            if unsupported:
+                extra["unsupported"] = unsupported
+            entries[slug] = {
+                "key": slug,
+                "title": title,
+                "platform": "windows",
+                "installed": True,
+                "install_path": inst_path,
+                "install_size": size,
+                "download_size": 0,
+                "art": {},
+                "extra": extra,
+            }
+
+        return list(entries.values())
+
+    # ---- product resolution ------------------------------------------------
+    def _match_owned_game(self, title: str, items: list[dict[str, Any]]) -> dict[str, Any] | None:
+        want = partner_title(title)
+        if not want or not items:
+            return None
+
+        def _names(item: dict[str, Any]) -> set[str]:
+            return {
+                partner_title(str(item.get(field) or ""))
+                for field in ("name", "display_name")
+            } - {""}
+
+        exact = [g for g in items if want in _names(g)]
+        if len(exact) == 1:
+            return exact[0]
+        prefix = [
+            g for g in items
+            if any(cand.startswith(want) or want.startswith(cand) for cand in _names(g))
+        ]
+        if len(prefix) == 1:
+            return prefix[0]
+        return None
+
+    async def _resolve_game(self, game: dict[str, Any]) -> tuple[str, str, str, str]:
+        extra = game.get("extra") or {}
+        if game.get("provider") == self.id:
+            slug = str(extra.get("slug") or game.get("key") or "").strip()
+            if not slug:
+                gid = str(game.get("id") or "")
+                slug = gid.split(":", 1)[1] if ":" in gid else gid
+            if not slug:
+                raise ProviderError("Invalid EA game identifier.")
+            return (
+                slug,
+                str(game.get("title") or slug),
+                str(extra.get("offerId") or ""),
+                str(extra.get("contentId") or ""),
+            )
+
+        if slug := str(extra.get("slug") or "").strip():
+            return (
+                slug,
+                str(game.get("title") or slug),
+                str(extra.get("offerId") or ""),
+                str(extra.get("contentId") or ""),
+            )
+
+        title = str(game.get("title") or "")
+        owned = await self._list_owned_games(force=False)
+        matched = self._match_owned_game(title, owned)
+        if not matched:
+            owned = await self._list_owned_games(force=True)
+            matched = self._match_owned_game(title, owned)
+        if not matched:
+            raise ProviderError(
+                "EA does not show this game on your account yet. Make sure your Xbox account "
+                "is linked on EA's Connections page and your Xbox Game Pass / EA Play "
+                "subscription is active, then try again."
+            )
+        return (
+            str(matched["slug"]),
+            str(matched.get("name") or matched.get("display_name") or title or matched["slug"]),
+            str(matched.get("offer_id") or ""),
+            str(matched.get("content_id") or ""),
+        )
+
+    # ---- install & uninstall -----------------------------------------------
+    async def install(self, game: dict[str, Any], job: Job, install_root: Path | None = None) -> None:
+        if not self.has_credentials():
+            raise ProviderError("Sign in to EA app in System › Accounts first.")
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+
+        slug, resolved_title, offer_id, content_id = await self._resolve_game(game)
+        title = str(game.get("title") or resolved_title or slug)
+
+        recorded = self._load_installed()
+        existing = recorded.get(slug, {}).get("path", "")
+        if existing and Path(existing).is_dir():
+            dest = Path(existing).resolve()
+        else:
+            root = Path(install_root) if install_root else self.ctx.paths.install_root(self.id)
+            dest = (root / _safe_dir_name(resolved_title or title, slug)).resolve()
+        dest.mkdir(parents=True, exist_ok=True)
+
+        job.update(stage="Preparing download…", progress=-1, force=True)
+        proc = await asyncio.create_subprocess_exec(
+            self._maxima(),
+            "install",
+            slug,
+            "--path",
+            str(dest),
+            "--json",
+            env=self._maxima_env(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        stderr_lines: list[str] = []
+        json_error = ""
+
+        async def _drain_stderr() -> None:
+            assert proc.stderr is not None
+            while raw := await proc.stderr.readline():
+                text = _strip_ansi(raw.decode("utf-8", errors="replace")).strip()
+                if text:
+                    stderr_lines.append(text)
+                    if len(stderr_lines) > 80:
+                        del stderr_lines[:40]
+
+        stderr_task = asyncio.create_task(_drain_stderr())
+        try:
+            assert proc.stdout is not None
+            while raw_line := await proc.stdout.readline():
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                parsed = parse_maxima_install_line(line)
+                if not parsed:
+                    continue
+                if "error" in parsed:
+                    json_error = parsed["error"]
+                    continue
+                if parsed.get("done"):
+                    job.update(stage=parsed["stage"], progress=1.0, force=True)
+                else:
+                    job.update(stage=parsed["stage"], progress=parsed.get("progress", -1))
+            rc = await proc.wait()
+            await stderr_task
+        except asyncio.CancelledError:
+            stderr_task.cancel()
+            await self._terminate_proc(proc)
+            try:
+                await stderr_task
+            except asyncio.CancelledError:
+                pass
+            raise
+
+        if rc != 0:
+            if json_error:
+                raise ProviderError(f"EA install failed: {json_error[:240]}")
+            raise ProviderError(_friendly_maxima_error("\n".join(stderr_lines), rc))
+
+        # Best-effort registry self-heal so Maxima recognizes the install path.
+        try:
+            reg_rc, _, reg_err = await self._run_maxima("register-install", slug, "--path", str(dest), timeout=30.0)
+            if reg_rc != 0:
+                log.info("maxima-cli register-install exited %s for %s: %s", reg_rc, slug, reg_err.strip()[:200])
+        except ProviderError as err:
+            log.info("maxima-cli register-install skipped for %s: %s", slug, err)
+
+        recorded[slug] = {
+            "path": str(dest),
+            "title": resolved_title or title,
+            "offerId": offer_id,
+            "contentId": content_id,
+        }
+        self._save_installed(recorded)
+        self._invalidate_catalogue()
+        job.update(stage="Installed", progress=1.0, force=True)
+
+    def _allowed_install_parents(self) -> list[Path]:
+        parents: list[Path] = []
+        default_root = self.ctx.paths.install_root(self.id)
+        try:
+            parents.append(default_root.resolve())
+        except OSError:
+            pass
+        games_dir = getattr(self.ctx.paths, "games", None)
+        if games_dir:
+            try:
+                parents.append((Path(games_dir) / self.id).resolve())
+            except OSError:
+                pass
+        return list(dict.fromkeys(parents))
+
+    async def uninstall(self, game: dict[str, Any]) -> None:
+        extra = game.get("extra") or {}
+        slug = str(extra.get("slug") or game.get("key") or "").strip()
+        recorded = self._load_installed()
+        raw_path = str(
+            game.get("install_path")
+            or extra.get("installDir")
+            or recorded.get(slug, {}).get("path")
+            or ""
+        ).strip()
+        if raw_path:
+            candidate = Path(raw_path)
+            if candidate.is_symlink():
+                raise ProviderError(f"Refusing to remove symlinked install path: {candidate}")
+            target = candidate.resolve()
+            home = self.ctx.paths.home.resolve()
+            if target == Path("/") or target == home:
+                raise ProviderError(f"Refusing to remove unsafe install path: {target}")
+            allowed_parents = self._allowed_install_parents()
+            # Ensure target is a strict child directory of an EA install root
+            # (or a custom storage root ending in /ea/<game_dir>).
+            if (
+                not any(target.parent == parent and target != parent for parent in allowed_parents)
+                and (target.parent.name != self.id or len(target.parts) < 3)
+            ):
+                raise ProviderError(f"Refusing to remove install path outside EA library: {target}")
+            if target.exists():
+                await asyncio.to_thread(shutil.rmtree, target)
+        if slug in recorded:
+            recorded.pop(slug, None)
+            self._save_installed(recorded)
+        self._invalidate_catalogue()
+
+    # ---- direct launch via Maxima LSX + bootstrap shim ---------------------
+    async def launch(self, game: dict[str, Any]) -> LaunchSpec:
+        ok, reason = await self.available()
+        if not ok:
+            raise ProviderError(reason)
+        if not self.has_credentials():
+            raise ProviderError("Sign in to EA app in System › Accounts first.")
+        if not self._bootstrap():
+            raise ProviderError("EA launcher shim (maxima-bootstrap) is not installed on this console.")
+        if not umu_run():
+            raise ProviderError("Windows game support (umu-run) is required to launch EA games.")
+        pp = proton_path(self.ctx.paths.home)
+        if not pp:
+            raise ProviderError("A Proton runner is required to launch EA games.")
+
+        slug, title, _, _ = await self._resolve_game(game)
+        extra = game.get("extra") or {}
+        recorded = self._load_installed()
+        raw_path = str(
+            game.get("install_path")
+            or extra.get("installDir")
+            or recorded.get(slug, {}).get("path")
+            or ""
+        ).strip()
+        install_dir = Path(raw_path) if raw_path else None
+
+        blocked = _javelin_reason(title, install_dir)
+        if blocked:
+            raise ProviderError(blocked)
+
+        env = self._maxima_env()
+
+        if install_dir and install_dir.is_dir():
+            try:
+                reg_rc, _, reg_err = await self._run_maxima(
+                    "register-install", slug, "--path", str(install_dir), timeout=30.0
+                )
+                if reg_rc != 0:
+                    log.info("maxima-cli register-install exited %s for %s: %s", reg_rc, slug, reg_err.strip()[:200])
+            except ProviderError as err:
+                log.info("maxima-cli register-install skipped for %s: %s", slug, err)
+
+        return LaunchSpec(
+            argv=[self._maxima(), "launch", slug],
+            env=env,
+            cwd=str(install_dir) if install_dir and install_dir.is_dir() else None,
+            failure_reasons=(
+                (r"is not installed", "EA could not find this game's installation. Try repairing or reinstalling it."),
+                (r"no offer was found", "EA does not show this game on your account. Check your Xbox link and EA Play subscription."),
+                (r"bootstrap was not found", "EA launcher shim (maxima-bootstrap) is missing."),
+                (r"unauthorized|401|not logged in", "EA sign-in expired. Sign in to EA app again in System › Accounts."),
+            ),
+        )
