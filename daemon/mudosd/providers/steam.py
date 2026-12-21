@@ -775,6 +775,15 @@ class SteamProvider(Provider):
                 if await asyncio.to_thread(self._client_logged_on):
                     log.info("Valve's Steam client signed in by itself")
                     break
+                # Turned away (it clears the token and turns automatic sign-in
+                # off): it would wait on its own sign-in screen. Close it.
+                if not await asyncio.to_thread(self._client_signed_in):
+                    log.warning("Valve's Steam client refused the sign-in; closing it")
+                    await self.client_close()
+                    self.ctx.rpc.notify("notice", {
+                        "title": "Valve's Steam client did not sign in",
+                        "text": "Steam games with DRM need it. Sign it in again in System › Accounts."})
+                    break
                 if not await asyncio.to_thread(_steam_running):
                     # Its first update restarts it once; give that a moment.
                     await asyncio.sleep(10)

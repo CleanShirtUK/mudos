@@ -184,7 +184,24 @@ class WriteLoginTest(unittest.TestCase):
         for path in (self.root / "config/loginusers.vdf", self.root / "local.vdf", self.registry):
             self.assertEqual(self._mode(path), 0o600)
         self.assertEqual(steam_qr.client_login_account(self.root), "player")
+        # Without the account's SteamID in config.vdf, a fresh client logs on
+        # as [U:1:0] and Steam refuses the token ("Invalid Password").
+        config = steam_qr.vdf_parse((self.root / "config/config.vdf").read_text())
+        accounts = config["InstallConfigStore"]["Software"]["Valve"]["Steam"]["Accounts"]
+        self.assertEqual(accounts, {"player": {"SteamID": "76561198000000001"}})
         self.assertEqual([p.name for p in self.root.rglob(".*mudos-*")], [])   # no temp files left
+
+    def test_config_vdf_keeps_the_clients_settings(self):
+        (self.root / "config").mkdir()
+        (self.root / "config/config.vdf").write_text(
+            '"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+            '\t\t\t\t"SteamController_XBoxSupport"\t\t"0"\n\t\t\t\t"Accounts"\n\t\t\t\t{\n'
+            '\t\t\t\t\t"Player"\n\t\t\t\t\t{\n\t\t\t\t\t\t"SteamID"\t\t"1"\n\t\t\t\t\t}\n'
+            '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n')
+        steam_qr.write_client_login(self.root, self.approved)
+        steam = steam_qr.vdf_parse((self.root / "config/config.vdf").read_text())["InstallConfigStore"]["Software"]["Valve"]["Steam"]
+        self.assertEqual(steam["SteamController_XBoxSupport"], "0")
+        self.assertEqual(steam["Accounts"], {"player": {"SteamID": "76561198000000001"}})
 
     def test_replaces_another_accounts_token_and_keeps_the_rest(self):
         (self.root / "local.vdf").write_text(LOCAL)
@@ -284,6 +301,33 @@ class ProviderQrTest(unittest.IsolatedAsyncioTestCase):
             await p.client_qr_cancel()
         self.assertTrue(task.cancelled())
         self.assertIsNone(p._client_qr_task)
+
+    async def test_bootstrap_closes_a_client_that_refused_the_sign_in(self):
+        steam, p = self._provider()
+        p.warm_client = mock.AsyncMock()
+        p.client_close = mock.AsyncMock()
+        p._client_logged_on = lambda: False
+        p._client_signed_in = lambda: False    # it cleared the token
+        with mock.patch.object(steam.asyncio, "sleep", mock.AsyncMock()), \
+             mock.patch.object(steam, "_steam_running", return_value=True):
+            await p._bootstrap_client()
+        p.client_close.assert_awaited_once()
+        self.assertEqual([m for m, _ in p.notes], ["notice"])
+        p.ctx.library.push_provider.assert_awaited()
+
+    async def test_bootstrap_waits_for_the_logon(self):
+        steam, p = self._provider()
+        p.warm_client = mock.AsyncMock()
+        p.client_close = mock.AsyncMock()
+        states = iter([False, False, True])
+        p._client_logged_on = lambda: next(states)
+        p._client_signed_in = lambda: True
+        with mock.patch.object(steam.asyncio, "sleep", mock.AsyncMock()), \
+             mock.patch.object(steam, "_steam_running", return_value=True):
+            await p._bootstrap_client()
+        p.client_close.assert_not_awaited()
+        self.assertEqual(p.notes, [])
+        self.assertIsNone(p._bootstrap_task)
 
     async def test_running_client_is_closed_before_writing(self):
         steam, p = self._provider()

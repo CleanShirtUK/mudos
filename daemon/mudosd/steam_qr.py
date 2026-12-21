@@ -10,13 +10,17 @@ Steam's own client keeps its login in two files: ``config/loginusers.vdf``
 
 in Valve's symmetric format (CCrypto::SymmetricEncrypt): a random 16-byte IV
 encrypted with AES-ECB, then the token in AES-CBC with that IV and PKCS#7
-padding. A 400-500 character JWT gives the 528 bytes seen there.
+padding. A 400-500 character JWT gives the 528 bytes seen there. A third
+file is needed too: ``config/config.vdf`` › Accounts › <name> › SteamID. A
+fresh client without it logs on as [U:1:0] with the token, and Steam
+answers "Invalid Password" (dev.8 on the BC-250; the same token worked from
+an install that had it).
 
 So the console can ask Steam for a client token itself, through the same
 ``IAuthenticationService`` web API the client's own QR code uses
 (``BeginAuthSessionViaQR`` with platform SteamClient, then
 ``PollAuthSessionStatus`` until the phone approves), show the code in its own
-interface at once, and write both files. Started afterwards, the client signs
+interface at once, and write those files. Started afterwards, the client signs
 in by itself, with no window: even a client that still has to download its
 ~200 MB of runtime first.
 
@@ -407,6 +411,18 @@ def write_client_login(root: Path, approved: Approved, registry: Path | None = N
         del steam[key]
     steam["ConnectCache"] = {connect_cache_key(name): encrypt_token(name, approved.refresh_token)}
     write_private(local_path, vdf_dump(tree))
+    # config.vdf: the account's SteamID. Without it a client logs on as
+    # [U:1:0] with the account's token, and Steam answers "Invalid Password"
+    # (a fresh install on the BC-250, dev.8; the same token worked from an
+    # install that had it).
+    config_path = root / "config/config.vdf"
+    config = _read_tree(config_path)
+    accounts = _child(_child(_child(_child(_child(config, "InstallConfigStore"), "Software"), "Valve"),
+                             "Steam"), "Accounts")
+    for key in [k for k in accounts if k.lower() == name.lower()]:
+        del accounts[key]
+    accounts[name] = {"SteamID": approved.steam_id}
+    write_private(config_path, vdf_dump(config))
     # registry.vdf (~/.steam): which account the client signs in as.
     if registry is not None:
         reg = _read_tree(registry)
