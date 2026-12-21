@@ -57,6 +57,10 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.set_default_size(860, 760)
         self.daemon = daemon
         self._on_finish = on_finish
+        # Background sign-ins (Discord's device flow) finish in the daemon after
+        # the browser step; follow them so the rows update (UAT DSK-03).
+        self.daemon.on_notification(self._on_daemon_notification)
+        self.connect("close-request", lambda *_: self.daemon.off_notification(self._on_daemon_notification) or False)
         self._step_idx = 0
         self._guard = False
         self._dirty_keys: set[str] = set()
@@ -555,6 +559,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         for pid, title, desc in (
             ("epic", "Epic Games", "Uses Legendary + umu-launcher — no Epic launcher needed"),
             ("gog", "GOG", "DRM-free installs via gogdl + Comet achievements"),
+            ("xodus", "Xbox / Game Pass", "Sign in with your Microsoft account for your Xbox PC and Game Pass library"),
         ):
             row = Adw.ActionRow(title=title, subtitle=desc)
             btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
@@ -896,14 +901,25 @@ class OnboardingWindow(Adw.ApplicationWindow):
             if err:
                 self.toast(err)
                 return
+            code = str(r.get("code") or "") if isinstance(r, dict) else ""
             if isinstance(r, dict) and r.get("url"):
                 open_url(str(r["url"]), self)
-                self.toast("Complete Discord authorization in your browser")
+                self.toast("Approve Mudos in your browser" + (f" — code {code}" if code else ""))
             else:
                 self.toast("Discord sign-in started")
+            self._discord_code = code or "…"
             self.daemon.call("social.overview", {}, self._on_social_status)
 
         self.daemon.call("social.signIn", {"network": "discord"}, started)
+
+    def _on_daemon_notification(self, method: str, params) -> bool:
+        if method == "social.changed" and isinstance(params, dict):
+            self._on_social_status(params, None)
+        elif method == "signin.failed" and isinstance(params, dict) and params.get("provider") == "discord":
+            self._discord_code = ""
+            self.toast(_esc(f"Discord: {params.get('message') or 'Sign-in failed'}"))
+            self.daemon.call("social.overview", {}, self._on_social_status)
+        return False  # GLib.idle_add: run once
 
     def _on_social_status(self, r, err) -> None:
         if err or not isinstance(r, dict) or not hasattr(self, "discord_row"):
@@ -915,10 +931,20 @@ class OnboardingWindow(Adw.ApplicationWindow):
         if not d:
             return
         st = str(d.get("state") or "")
+        pending = getattr(self, "_discord_code", "")
         if st == "ready":
+            self._discord_code = ""
             self.discord_row.set_subtitle("Connected ✓")
             self.discord_btn.set_label("Connected")
             self.discord_btn.set_sensitive(False)
+        elif pending or st == "checking":
+            # Approved in the browser (or still waiting): the daemon finishes in the
+            # background and sends social.changed when Discord is connected.
+            self.discord_row.set_subtitle(
+                _esc(f"Waiting for approval in your browser · code {pending}") if pending and pending != "…"
+                else "Connecting…")
+            self.discord_btn.set_label("Sign In Again")
+            self.discord_btn.set_sensitive(True)
         else:
             self.discord_row.set_subtitle("Sign in to show friends &amp; activity")
             self.discord_btn.set_label("Sign In")

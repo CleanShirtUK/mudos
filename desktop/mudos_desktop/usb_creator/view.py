@@ -310,12 +310,14 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
                 GLib.idle_add(done)
             except Exception as err:  # noqa: BLE001
-                def fail() -> bool:
+                # Bound now: Python unbinds `err` when the except block ends,
+                # before the idle callback runs.
+                def fail(reason: str = str(err)) -> bool:
                     self._flashing = False
                     if hasattr(self, "build_iso_btn"):
                         self.build_iso_btn.set_sensitive(True)
                     self.flash_btn.set_sensitive(bool(self.drives))
-                    self._finish_flash(False, str(err))
+                    self._finish_flash(False, reason)
                     return False
 
                 GLib.idle_add(fail)
@@ -655,6 +657,14 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         cancel.close()
                 if rc == WRITER_CANCELLED or (rc == 126 and cancel.event.is_set()):
                     raise Cancelled(cancelled_detail)
+                if rc in (126, 127) and pkexec and os.geteuid() != 0:
+                    # pkexec: the prompt was dismissed or the password refused. Three
+                    # wrong passwords lock the account for a while (pam_faillock), and
+                    # the prompt then rejects even the right one (UAT DSK-20).
+                    raise RuntimeError(
+                        "Administrator authorization failed, so the USB stick was not touched. "
+                        "After several wrong passwords your account is locked for about "
+                        "10 minutes; wait, then try again.")
                 if rc:
                     raise RuntimeError(last_err or f"USB writer exited with status {rc}")
                 success = True

@@ -81,8 +81,13 @@ def _present_provider_dialog(
         s1_lbl.add_css_class("dim-label")
         step1.append(s1_lbl)
         url_entry = Adw.EntryRow(title="RomM Server Address", text=init_url)
+        local_entry = Adw.EntryRow(
+            title="Address at home (optional, e.g. http://192.168.0.10:8080)",
+            text=str((fields_by_id.get("localUrl") or {}).get("value") or ""),
+        )
         g1 = Adw.PreferencesGroup()
         g1.add(url_entry)
+        g1.add(local_entry)
         step1.append(g1)
         next_btn = Gtk.Button(label="Continue to Pairing Code")
         next_btn.add_css_class("suggested-action")
@@ -107,7 +112,9 @@ def _present_provider_dialog(
         open_romm_btn.set_child(orb_inner)
         step2.append(open_romm_btn)
 
-        code_field_id = next((f["id"] for f in (info.get("fields") or []) if f["id"] != "url"), "code")
+        # By id: the daemon's form also carries an optional localUrl (51a24d5)
+        # ahead of the code, so "first field that isn't url" sent the code there.
+        code_field_id = "code"
         code_entry = Adw.EntryRow(title="Pairing Code or API Token")
         g2 = Adw.PreferencesGroup()
         g2.add(code_entry)
@@ -147,7 +154,8 @@ def _present_provider_dialog(
                 on_toast("Enter the pairing code or token first")
                 return
             conn_btn.set_sensitive(False)
-            payload = json.dumps({"url": normalized["url"], code_field_id: code})
+            payload = json.dumps({"url": normalized["url"], "localUrl": local_entry.get_text().strip(),
+                                  code_field_id: code})
 
             def finished(_r, e):
                 conn_btn.set_sensitive(True)
@@ -283,89 +291,140 @@ def _present_provider_dialog(
                 view.evaluate_javascript("document.body ? document.body.innerText : ''", -1, None, None, None, _js_cb)
 
         wv.connect("load-changed", on_load_changed)
+
+        # SSO buttons (Google, Apple, Xbox, PlayStation…) open pop-ups. Without a
+        # "create" handler WebKit refuses window.open() and Epic/GOG just reload
+        # the page (UAT DSK-03). Pop-ups share the view's session and opener, so
+        # the provider's postMessage back to the login page still works.
+        wv.get_settings().set_javascript_can_open_windows_automatically(True)
+
+        def on_create(view, _action):
+            popup = WebKit.WebView(related_view=view, vexpand=True, hexpand=True)
+            win = Gtk.Window(title=f"Sign in to {title}", default_width=520, default_height=680,
+                             transient_for=parent_win, modal=True, child=popup)
+            popup.connect("ready-to-show", lambda *_: win.present())
+            popup.connect("close", lambda *_: win.destroy())
+            popup.connect("load-changed", on_load_changed)  # a redirect may land in the pop-up
+            dlg.connect("closed", lambda *_: win.destroy())
+            return popup
+
+        wv.connect("create", on_create)
         wv.load_uri(url)
-        box.append(wv)
+
+        stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        stack.add_named(wv, "web")
+        manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                         margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
+        _manual_oauth(manual, dlg, parent_win, daemon, provider_id, title, info, on_toast, on_done)
+        stack.add_named(manual, "manual")
+        box.append(stack)
 
         fallback_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=6, margin_bottom=8, margin_start=12, margin_end=12)
         ext_btn = Gtk.Button(label="Open in External Browser Instead")
         ext_btn.add_css_class("flat")
-        ext_btn.connect("clicked", lambda *_: open_url(url, parent_win))
+
+        def use_external(*_) -> None:
+            # The external browser cannot hand the sign-in back to Mudos: go to the
+            # paste step, which has its own button to open the page.
+            stack.set_visible_child_name("manual")
+            banner.set_text(f"Sign in to {title} in your browser, then paste the result below.")
+            fallback_bar.set_visible(False)
+            open_url(url, parent_win)
+
+        ext_btn.connect("clicked", use_external)
         fallback_bar.append(ext_btn)
         box.append(fallback_bar)
     else:
-        url = str(info.get("url") or "")
-        if provider_id == "epic":
-            instructions = (
-                "1. Click the button below to open Epic Games in your browser and sign in.\n"
-                "2. After signing in, your browser will show a small JSON page containing \"authorizationCode\".\n"
-                "3. Copy either the entire JSON text or just the authorizationCode value and paste it below."
-            )
-            placeholder = "JSON response or authorizationCode"
-        elif provider_id == "gog":
-            instructions = (
-                "1. Click the button below to open GOG in your browser and sign in.\n"
-                "2. After signing in, you'll land on a blank page whose address starts with embed.gog.com/on_login_success?code=…\n"
-                "3. Copy the full address from your browser's URL bar and paste it below."
-            )
-            placeholder = "Full redirect URL (or code value)"
-        else:
-            instructions = (
-                "Open the login page in your browser, sign in, and paste the final redirect URL or authorization code below."
-            )
-            placeholder = "Redirect URL or Auth Code"
-
-        lbl = Gtk.Label(label=instructions, wrap=True, xalign=0)
-        lbl.add_css_class("dim-label")
-        box.append(lbl)
-
-        if url:
-            open_btn = Gtk.Button()
-            btn_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER)
-            btn_inner.append(Gtk.Label(label=f"Open {title} Sign-In Page"))
-            btn_inner.append(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
-            open_btn.set_child(btn_inner)
-            open_btn.add_css_class("pill")
-            open_btn.connect("clicked", lambda *_: open_url(url, parent_win))
-            box.append(open_btn)
-
-        code_row = Adw.EntryRow(title=placeholder)
-        grp = Adw.PreferencesGroup()
-        grp.add(code_row)
-        box.append(grp)
-
-        done_btn = Gtk.Button(label="Complete Sign-In")
-        done_btn.add_css_class("suggested-action")
-        done_btn.add_css_class("pill")
-
-        def finish_oauth(*_) -> None:
-            captured = code_row.get_text().strip()
-            if not captured:
-                on_toast("Paste the redirect URL or authorization code first")
-                return
-            done_btn.set_sensitive(False)
-
-            def finished(_r, e):
-                done_btn.set_sensitive(True)
-                if e:
-                    on_toast(e)
-                    return
-                on_toast(f"Signed in to {title}")
-                if on_done:
-                    on_done()
-                dlg.close()
-
-            daemon.call(
-                "library.completeSignIn",
-                {"provider": provider_id, "captured": captured, "session": info.get("session", "")},
-                finished,
-            )
-
-        done_btn.connect("clicked", finish_oauth)
-        box.append(done_btn)
+        _manual_oauth(box, dlg, parent_win, daemon, provider_id, title, info, on_toast, on_done)
 
     tv.set_content(box)
     dlg.set_child(tv)
     dlg.present(parent_win)
+
+
+def _manual_oauth(
+    box: Gtk.Box,
+    dlg: Adw.Dialog,
+    parent_win: Gtk.Window,
+    daemon: DaemonClient,
+    provider_id: str,
+    title: str,
+    info: dict[str, Any],
+    on_toast: Callable[[str], None],
+    on_done: Callable[[], None] | None,
+) -> None:
+    """Sign in through the system browser, then paste the redirect/code back.
+    Epic and GOG redirect to their own sites, never to Mudos, so this paste step
+    is the only way an external-browser sign-in can finish."""
+    url = str(info.get("url") or "")
+    if provider_id == "epic":
+        instructions = (
+            "1. Click the button below to open Epic Games in your browser and sign in.\n"
+            "2. After signing in, your browser will show a small JSON page containing \"authorizationCode\".\n"
+            "3. Copy either the entire JSON text or just the authorizationCode value and paste it below."
+        )
+        placeholder = "JSON response or authorizationCode"
+    elif provider_id == "gog":
+        instructions = (
+            "1. Click the button below to open GOG in your browser and sign in.\n"
+            "2. After signing in, you'll land on a blank page whose address starts with embed.gog.com/on_login_success?code=…\n"
+            "3. Copy the full address from your browser's URL bar and paste it below."
+        )
+        placeholder = "Full redirect URL (or code value)"
+    else:
+        instructions = (
+            "Open the login page in your browser, sign in, and paste the final redirect URL or authorization code below."
+        )
+        placeholder = "Redirect URL or Auth Code"
+
+    lbl = Gtk.Label(label=instructions, wrap=True, xalign=0)
+    lbl.add_css_class("dim-label")
+    box.append(lbl)
+
+    if url:
+        open_btn = Gtk.Button()
+        btn_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, halign=Gtk.Align.CENTER)
+        btn_inner.append(Gtk.Label(label=f"Open {title} Sign-In Page"))
+        btn_inner.append(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
+        open_btn.set_child(btn_inner)
+        open_btn.add_css_class("pill")
+        open_btn.connect("clicked", lambda *_: open_url(url, parent_win))
+        box.append(open_btn)
+
+    code_row = Adw.EntryRow(title=placeholder)
+    grp = Adw.PreferencesGroup()
+    grp.add(code_row)
+    box.append(grp)
+
+    done_btn = Gtk.Button(label="Complete Sign-In")
+    done_btn.add_css_class("suggested-action")
+    done_btn.add_css_class("pill")
+
+    def finish_oauth(*_) -> None:
+        captured = code_row.get_text().strip()
+        if not captured:
+            on_toast("Paste the redirect URL or authorization code first")
+            return
+        done_btn.set_sensitive(False)
+
+        def finished(_r, e):
+            done_btn.set_sensitive(True)
+            if e:
+                on_toast(e)
+                return
+            on_toast(f"Signed in to {title}")
+            if on_done:
+                on_done()
+            dlg.close()
+
+        daemon.call(
+            "library.completeSignIn",
+            {"provider": provider_id, "captured": captured, "session": info.get("session", "")},
+            finished,
+        )
+
+    done_btn.connect("clicked", finish_oauth)
+    box.append(done_btn)
 
 
 def open_retroachievements_dialog(

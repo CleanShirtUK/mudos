@@ -146,14 +146,18 @@ class GameDetailDialog(Adw.Dialog):
         refresh_meta.add_css_class("pill")
         refresh_meta.connect("clicked", lambda *_: self._refresh_meta())
         actions.append(refresh_meta)
-        steam_workshop = self.game.get("provider") == "steam" and self.game.get("installedOwn", installed)
-        if steam_workshop or (self.game.get("supportsMods") and not self.game.get("unsupported")):
-            mods_btn = Gtk.Button(label="Steam Workshop" if steam_workshop else "Mods")
+        if self.game.get("provider") == "steam" and self.game.get("installedOwn", installed):
+            # Shown once the store confirms the game has a Workshop (UAT DSK-12).
+            workshop_btn = Gtk.Button(label="Steam Workshop", visible=False)
+            workshop_btn.add_css_class("pill")
+            workshop_btn.connect("clicked", self._open_workshop)
+            actions.append(workshop_btn)
+            self.daemon.call("steamDesktop.hasWorkshop", {"gameId": self.game_id},
+                             lambda r, err: workshop_btn.set_visible(bool(r) and not err))
+        if self.game.get("supportsMods") and not self.game.get("unsupported"):
+            mods_btn = Gtk.Button(label="Mods")
             mods_btn.add_css_class("pill")
-            if steam_workshop:
-                mods_btn.connect("clicked", self._open_workshop)
-            else:
-                mods_btn.connect("clicked", lambda *_: ModsDialog(self.daemon, self.game, self.on_toast).present(self))
+            mods_btn.connect("clicked", lambda *_: ModsDialog(self.daemon, self.game, self.on_toast).present(self))
             actions.append(mods_btn)
         inner.append(actions)
 

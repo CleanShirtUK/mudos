@@ -113,6 +113,41 @@ def parse_vdf(text: str) -> dict[str, Any]:
     return parse_block()
 
 
+STEAM_START_WAIT = 120  # seconds to wait for a cold-starting Steam client
+STEAM_SETTLE = 8          # then this long before it reliably handles steam:// URLs
+WORKSHOP_CATEGORY = 30    # Steam store category "Steam Workshop"
+
+
+def steam_running(home: Path) -> bool:
+    """A live Steam client: its steam.pid (native or Flatpak) names a running process."""
+    for pid_file in (home / ".steam/steam.pid", home / ".var/app/com.valvesoftware.Steam/.steam/steam.pid"):
+        try:
+            pid = int(pid_file.read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if pid > 0 and Path(f"/proc/{pid}").exists():
+            return True
+    return False
+
+
+def _store_has_workshop(app_id: str) -> bool | None:
+    """The store's answer for one app, or None when it cannot be had."""
+    url = f"https://store.steampowered.com/api/appdetails?appids={app_id}&filters=categories"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "mudos"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            entry = (json.load(resp) or {}).get(app_id) or {}
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    if not entry.get("success"):
+        return None
+    data = entry.get("data")
+    cats = data.get("categories") if isinstance(data, dict) else None
+    if not isinstance(cats, list):
+        return False  # no categories at all: no Workshop
+    return any(isinstance(c, dict) and c.get("id") == WORKSHOP_CATEGORY for c in cats)
+
+
 def find_steam_root(home: Path) -> Path | None:
     """Locate the user's native desktop Steam installation directory."""
     for rel in STEAM_CANDIDATES:
@@ -258,21 +293,62 @@ class DesktopSteamProvider(Provider):
 
     # ---- RPC helpers (exposed as steamDesktop.*) ---------------------------
 
-    async def rpc_open_workshop(self, game_id: str) -> None:
+    def _workshop_app_id(self, game_id: str) -> str:
         game = self.ctx.library.game(game_id)
         app_id = str((game.get("extra") or {}).get("appId") or "")
         if game.get("provider") != self.id or not game.get("installed") or not re.fullmatch(r"[1-9][0-9]{0,9}", app_id):
             raise RpcError("Choose an installed Steam game to open its Workshop.", code=412)
+        return app_id
+
+    async def rpc_has_workshop(self, game_id: str) -> bool:
+        """Whether the game has a Steam Workshop (store category 30). Games without
+        one send steamcommunity.com/app/<id>/workshop to the Workshop home page
+        (UAT DSK-12), so Desktop only offers the button when this is true.
+        Unknown (offline, store error) counts as yes; answers are cached."""
+        app_id = self._workshop_app_id(game_id)
+        cache = dict(self.ctx.db.setting("steam_workshop_apps", {}) or {})
+        if app_id in cache:
+            return bool(cache[app_id])
+        found = await asyncio.to_thread(_store_has_workshop, app_id)
+        if found is None:
+            return True
+        cache[app_id] = found
+        self.ctx.db.set_setting("steam_workshop_apps", cache)
+        return found
+
+    async def rpc_open_workshop(self, game_id: str) -> None:
+        app_id = self._workshop_app_id(game_id)
         cmd = await asyncio.to_thread(self._steam_cmd)
         if not cmd:
             raise RpcError("Install desktop Steam to open the Workshop.", code=412)
+        url = f"steam://url/SteamWorkshopPage/{app_id}"
+        running = await asyncio.to_thread(steam_running, self.ctx.paths.home)
         try:
             await asyncio.create_subprocess_exec(
-                *cmd, f"steam://url/SteamWorkshopPage/{app_id}",
-                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                *cmd, url, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
             )
         except OSError as err:
             raise RpcError("Could not open Steam Workshop.") from err
+        if not running:
+            # A cold-starting Steam drops the URL and opens its library (UAT
+            # DSK-12): send it again once the client is up.
+            self._workshop_retry = asyncio.get_running_loop().create_task(self._open_when_ready(cmd, url))
+
+    async def _open_when_ready(self, cmd: list[str], url: str) -> None:
+        for _ in range(STEAM_START_WAIT):
+            await asyncio.sleep(1)
+            if await asyncio.to_thread(steam_running, self.ctx.paths.home):
+                break
+        else:
+            return
+        await asyncio.sleep(STEAM_SETTLE)  # the pid appears before the UI takes URLs
+        try:
+            await asyncio.create_subprocess_exec(
+                *cmd, url, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+        except OSError:
+            log.warning("steam: could not resend %s", url)
+
     def rpc_status(self) -> dict:
         root = find_steam_root(self.ctx.paths.home)
         cfg = self._config()
