@@ -71,5 +71,33 @@ class Reset(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class OnDiskInstallerGateTest(unittest.TestCase):
+    """Factory reset only hands over to an on-disk installer that retargets
+    the restored boot entries (Steam Deck UAT 2026-12-21)."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        import tempfile
+        loader = importlib.machinery.SourceFileLoader("mudos_reset_gate", str(SCRIPT))
+        spec = importlib.util.spec_from_loader("mudos_reset_gate", loader)
+        self.mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.mod)
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "usr/lib/mudos").mkdir(parents=True)
+
+    def test_no_installer(self):
+        self.assertFalse(self.mod.use_on_disk_installer(self.root))
+
+    def test_old_installer_erases_in_place(self):
+        (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
+        self.assertFalse(self.mod.use_on_disk_installer(self.root))
+
+    def test_fixed_installer_is_used(self):
+        (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
+        (self.root / "usr/lib/mudos/recovery-boot-safe").write_text("retarget_boot_entries\n")
+        self.assertTrue(self.mod.use_on_disk_installer(self.root))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -314,6 +314,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     # mounted only by its own live system or a recovery update.
     emit("Finalizing boot entries…", 0.94)
     (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(recovery.attr(boot, "PARTUUID") + "\n")
+    (MOUNT_ROOT / "usr/lib/mudos/recovery-boot-safe").write_text("retarget_boot_entries\n")
     (MOUNT_ROOT / "etc/machine-id").touch()
     fstab = subprocess.check_output(["genfstab", "-U", str(MOUNT_ROOT)], text=True)
     (MOUNT_ROOT / "etc/fstab").write_text(fstab + "\n/swap/swapfile none swap defaults 0 0\n")
@@ -444,6 +445,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         emit("Keeping a clean installer on disk…", 0.90, "Creating the offline recovery image")
         (MOUNT_ROOT / "usr/lib/mudos/recovery-installed").write_text(
             recovery.attr(recovery_part, "PARTUUID") + "\n")
+        (MOUNT_ROOT / "usr/lib/mudos/recovery-boot-safe").write_text("retarget_boot_entries\n")
         recovery.capture(recovery_part, MOUNT_ROOT, profile, uuid)
     else:
         emit("Skipping the on-disk installer…", 0.90,

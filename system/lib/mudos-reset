@@ -122,12 +122,29 @@ def factory(h: Path) -> None:
     log("Wi-Fi, Bluetooth pairings, remote access and the time zone cleared")
 
 
+# Written by installers whose on-disk reinstall retargets the restored Limine
+# entries (f250f57). An on-disk installer captured by an older ISO left the
+# console unbootable after a factory reset (Steam Deck UAT 2026-12-21:
+# "Timed out waiting for device /dev/disk/by-uuid/<old root>"), so without
+# this mark the reset erases in place instead.
+RECOVERY_SAFE = "usr/lib/mudos/recovery-boot-safe"
+
+
+def use_on_disk_installer(root: Path) -> bool:
+    if not (root / "usr/lib/mudos/recovery-installed").is_file():
+        return False
+    if not (root / RECOVERY_SAFE).is_file():
+        log("the on-disk installer predates the boot-entry fix: erasing in place instead")
+        return False
+    return True
+
+
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode not in ("settings", "factory"):
         print(__doc__, file=sys.stderr)
         return 2
-    if mode == "factory" and REAL and (ROOT / "usr/lib/mudos/recovery-installed").is_file():
+    if mode == "factory" and REAL and use_on_disk_installer(ROOT):
         # No desktop data is erased until the booted installer verifies its
         # image, confirms the disk and gets the player's confirmation.
         return subprocess.run(["/usr/lib/mudos/mudos-recovery", "boot"], check=False).returncode
