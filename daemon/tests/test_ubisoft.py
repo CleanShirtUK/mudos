@@ -825,6 +825,38 @@ class UbisoftLoginFormFocusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(click, [["xdotool", "mousemove", "--window", "12", "640", "220", "click", "1"]])
         self.assertEqual(notes, [("launcher.keyboard", {"gameId": "system:ubisoft-client"})])
 
+    async def test_tab_clicks_the_next_login_field(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers import ubisoft
+        provider = UbisoftProvider.__new__(UbisoftProvider)
+        provider._connect_storage = list
+        handle = SimpleNamespace(is_running=lambda: True)
+        provider._login_form = ({"DISPLAY": ":0"}, "12", 1280, 720, 0, handle)
+        run = AsyncMock(return_value="")
+        with patch.object(ubisoft.procutil, "run", run):
+            self.assertTrue(await provider.client_next_field())             # email -> password
+            self.assertTrue(await provider.client_next_field())             # password -> email
+            self.assertTrue(await provider.client_next_field(backwards=True))
+        clicks = [c.args[0][4:6] for c in run.await_args_list]
+        self.assertEqual(clicks, [["640", "324"], ["640", "220"], ["640", "324"]])
+
+    async def test_tab_without_a_login_form_is_a_real_tab(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers import ubisoft
+        provider = UbisoftProvider.__new__(UbisoftProvider)
+        provider._connect_storage = list
+        run = AsyncMock(side_effect=AssertionError("clicked"))
+        with patch.object(ubisoft.procutil, "run", run):
+            self.assertFalse(await provider.client_next_field())            # never clicked
+            provider._login_form = ({}, "12", 1280, 720, 0, SimpleNamespace(is_running=lambda: False))
+            self.assertFalse(await provider.client_next_field())            # Connect closed
+            self.assertIsNone(provider._login_form)
+            provider._login_form = ({}, "12", 1280, 720, 0, SimpleNamespace(is_running=lambda: True))
+            provider._connect_storage = lambda: [Path("x")]                 # signed in meanwhile
+            self.assertFalse(await provider.client_next_field())
+
     async def test_signed_in_meanwhile_clicks_nothing(self):
         from types import SimpleNamespace
 

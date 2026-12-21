@@ -814,6 +814,14 @@ class Library:
         if cancel is not None:
             await cancel()
 
+    async def rpc_client_next_field(self, provider: str, backwards: bool = False) -> bool:
+        """The on-screen keyboard's Tab during a launcher's own sign-in: True
+        if the provider moved to its next login field itself (Ubisoft
+        Connect's password field takes no keys when reached by Tab), False
+        to send a real Tab."""
+        step = getattr(self.provider(provider), "client_next_field", None)
+        return bool(step and await step(backwards))
+
     async def rpc_sign_out(self, provider: str) -> None:
         p = self.provider(provider)
         await p.sign_out()

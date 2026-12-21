@@ -59,6 +59,9 @@ STALE_SUFFIX = ".mudos-stale"
 # Connect's login form (its main window, 1280x720 on the console): the email
 # field's centre as fractions of the window, measured on the BC-250.
 CONNECT_EMAIL_FIELD = (0.5, 0.306)
+# Its login fields in order (email, password): the on-screen keyboard's Tab
+# clicks the next one (see client_next_field).
+CONNECT_LOGIN_FIELDS = (CONNECT_EMAIL_FIELD, (0.5, 0.451))
 CONNECT_MAIN_MIN_WIDTH = 900    # its splash (534x314) and updater (324x164) are smaller
 CONNECT_FORM_WAIT = 300         # seconds to wait for the form (first start updates Connect)
 CONNECT_FORM_SETTLE = 4.0
@@ -568,6 +571,8 @@ class UbisoftProvider(Provider):
     managed_launcher = False
     supports_native_install = True
     supports_guided_install = False
+    # Connect's login form once clicked: (env, window, width, height, field, handle).
+    _login_form: tuple | None = None
 
     def __init__(self, ctx: Context) -> None:
         super().__init__(ctx)
@@ -1074,8 +1079,33 @@ class UbisoftProvider(Provider):
                 log.info("Ubisoft Connect: could not click its login form: %s", err)
                 return
             log.info("Ubisoft Connect: login form focused for the on-screen keyboard")
+            self._login_form = (env, wid, width, height, 0, handle)
             self.ctx.rpc.notify("launcher.keyboard", {"gameId": handle.game_id})
             return
+
+    async def client_next_field(self, backwards: bool = False) -> bool:
+        """Move to Connect's next login field (the on-screen keyboard's Tab).
+        A Tab key moves its focus ring to the password field, but that field
+        then takes no keys, from any source, until clicked; Shift+Tab back
+        to the email field works (BC-250, dev.9). So click it, as a player
+        with a mouse would. False when no login form is showing: send a
+        real Tab then."""
+        form = self._login_form
+        if not form or not form[5].is_running() or self._connect_storage():
+            self._login_form = None
+            return False
+        env, wid, width, height, index, handle = form
+        index = (index + (-1 if backwards else 1)) % len(CONNECT_LOGIN_FIELDS)
+        fx, fy = CONNECT_LOGIN_FIELDS[index]
+        try:
+            await procutil.run(["xdotool", "mousemove", "--window", wid, str(int(width * fx)),
+                                str(int(height * fy)), "click", "1"], env=env, timeout=10)
+        except procutil.CommandError as err:
+            log.info("Ubisoft Connect: could not click its next login field: %s", err)
+            self._login_form = None
+            return False
+        self._login_form = (env, wid, width, height, index, handle)
+        return True
 
     def _wine_bin(self) -> str:
         pp = proton_path(self.ctx.paths.home)

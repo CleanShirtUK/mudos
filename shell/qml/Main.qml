@@ -1473,7 +1473,17 @@ Window {
                         onTyped: (text) => Gamescope.fakeText(text)
                         onBackspace: Gamescope.fakeTapKey(0xff08)
                         onEnter: Gamescope.fakeTapKey(0xff0d)
-                        onTab: Gamescope.fakeTapKey(0xff09)
+                        // Connect's password field takes no keys when reached by Tab:
+                        // the daemon clicks the next field instead.
+                        onTab: {
+                            if (home.runningId !== "system:ubisoft-client") {
+                                Gamescope.fakeTapKey(0xff09)
+                                return
+                            }
+                            Backend.call("library.clientNextField", { provider: "ubisoft" }, (moved, err) => {
+                                if (!moved) Gamescope.fakeTapKey(0xff09)
+                            })
+                        }
                         onClosed: home.closeOverlayKeyboard()
                     }
                     Rectangle {
