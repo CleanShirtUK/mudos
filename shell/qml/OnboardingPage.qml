@@ -90,7 +90,7 @@ FocusScope {
     readonly property bool steamClient: !!(steam && steam.client && steam.client.signedIn)
     function openSteam(clientOnly) {
         page.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: page.shell, provider: page.steam,
-                        clientOnly: clientOnly, onSignedIn: () => { page.step++ } })
+                        clientOnly: clientOnly, numbered: true, onSignedIn: () => { page.step++ } })
     }
     Timer {
         interval: 1000
@@ -326,7 +326,7 @@ FocusScope {
                     ? [{ text: qsTr("Continue"), detail: qsTr("Ready"), action: () => page.step++ }]
                     : page.steamAccount
                     ? [{ text: qsTr("Scan code 2 of 2"), detail: qsTr("DRM runtime"), action: () => page.openSteam(true) },
-                       { text: qsTr("Skip DRM runtime for now"), detail: qsTr("Later in System › Accounts"), action: () => page.step++ }]
+                       { text: qsTr("Skip DRM runtime for now"), detail: qsTr("Later"), action: () => page.step++ }]
                     : [{ text: qsTr("Scan the two codes"), detail: qsTr("Code 1 of 2 first"), action: () => page.openSteam(false) },
                        { text: qsTr("Skip Steam for now"), detail: qsTr("Optional"), action: () => page.step++ }])
                 : page.at === "time"

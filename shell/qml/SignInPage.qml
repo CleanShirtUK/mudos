@@ -22,6 +22,8 @@ SubPage {
     property bool hostBusy: false
     property bool twoStep: provider.id === "steam"
     property bool clientOnly: false
+    // "Code 1 of 2" / "Code 2 of 2" (setup numbers Code 2 alone too).
+    property bool numbered: twoStep && !clientOnly
     // "account" (Code 1), then "client" (Code 2).
     property string part: clientOnly ? "client" : "account"
     readonly property bool onClient: part === "client"
@@ -163,7 +165,7 @@ SubPage {
         Text {
             visible: page.twoStep || page.clientOnly
             anchors.horizontalCenter: parent.horizontalCenter
-            text: page.clientOnly ? qsTr("Code for Valve's Steam client")
+            text: !page.numbered ? qsTr("Code for Valve's Steam client")
                   : qsTr("Code %1 of %2").arg(Format.number(page.onClient ? 2 : 1)).arg(Format.number(2))
             color: Theme.text
             font.family: Theme.font
