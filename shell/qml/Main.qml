@@ -118,13 +118,21 @@ Window {
             const firstShow = !home.hasShownGame
             if (Gamescope.gameSettled && home.runningId !== "") {
                 home.hasShownGame = true
+                // Only Battle.net's first window is its login form. Ubisoft
+                // Connect shows a splash and its updater first: a keyboard
+                // opened over those held the controller while nothing could
+                // be typed. There, Guide + X opens it when the form is up.
                 if (firstShow && home.clientSignInRunning) {
-                    Qt.callLater(() => {
-                        if (home.clientSignInRunning && !home.guideOpen && !home.overlayPowerOpen
-                            && !home.overlayGameLink && !home.overlayKeyboardOpen) {
-                            home.openOverlayKeyboard()
-                        }
-                    })
+                    if (home.runningId === "system:battlenet-client") {
+                        Qt.callLater(() => {
+                            if (home.clientSignInRunning && !home.guideOpen && !home.overlayPowerOpen
+                                && !home.overlayGameLink && !home.overlayKeyboardOpen) {
+                                home.openOverlayKeyboard()
+                            }
+                        })
+                    } else {
+                        home.toast(qsTr("Guide + X opens the keyboard when the sign-in form is ready."), "info")
+                    }
                 }
             }
         }
@@ -692,7 +700,9 @@ Window {
         // Keep Qt focus off Home while the gamescope base layer is a session.
         Gamepad.target = stayHome ? home : null
         if (stayHome) Qt.callLater(() => { if (!runningId) Gamepad.focusTarget() })
-        Gamepad.passthrough = !stayHome && Gamescope.gameInFront
+        // Never pass the pad through under the on-screen keyboard: its keys
+        // would reach the launcher behind it as clicks (Battle.net sign-in).
+        Gamepad.passthrough = !stayHome && Gamescope.gameInFront && !overlayKeyboardOpen
     }
     function openOverlayPowerMenu() {
         if (!runningId) { powerMenu.open(); return }

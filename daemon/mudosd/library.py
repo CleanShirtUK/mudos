@@ -20,6 +20,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mudosd.library")
 
+# A launcher's own sign-in window (Battle.net, Ubisoft Connect) must never see
+# the controller: the shell grabs its evdev node for the on-screen keyboard,
+# but Wine also reads pads through hidraw (winebus, SDL's HIDAPI driver), and
+# a B press there cancels the sign-in.
+CLIENT_SIGN_IN_PAD_ENV = {
+    "PROTON_ENABLE_HIDRAW": "0",
+    "SDL_JOYSTICK_HIDAPI": "0",
+    "PROTON_USE_XALIA": "0",
+}
+
 
 def merged_info(game: dict) -> dict:
     """What is known about a game: the store's own facts first, then IGDB's."""
@@ -820,6 +830,7 @@ class Library:
             else:
                 spec = await p.client_sign_in()
             spec.pointer = True
+            spec.env = {**(spec.env or {}), **CLIENT_SIGN_IN_PAD_ENV}
             if hasattr(launcher, "set_stage"):
                 launcher.set_stage(f"Opening {p.name}…", "Sign in once; Mudos will close it automatically.")
             state = await launcher.launch(pseudo, spec)

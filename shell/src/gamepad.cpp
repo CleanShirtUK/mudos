@@ -729,7 +729,7 @@ void Gamepad::onPointerTick() {
         }
         return;
     }
-    if (!m_mouseMode || !m_passthrough) return;
+    if (!m_mouseMode || !m_passthrough || activeKeyboard()) return;
 
     const QString leftMode = m_profile.value(QStringLiteral("leftStick"), QStringLiteral("mouse")).toString();
     const QString rightMode = m_profile.value(QStringLiteral("rightStick"), QStringLiteral("scroll")).toString();
@@ -874,7 +874,7 @@ void Gamepad::onWorkerReady() {
 
 void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
     emit anyInput();
-    if (m_passthrough) {
+    if (m_passthrough && !activeKeyboard()) {
         if (m_mouseMode) {
             if (kind == 0) {
                 emit pointerMotion(int(dx * 1200.0f), int(dy * 900.0f), true);
@@ -947,7 +947,10 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
             return;
         }
     }
-    if (m_passthrough) {
+    // The on-screen keyboard comes first: while it is open over a running
+    // game or launcher (Battle.net's sign-in), every button types on it and
+    // none reaches the game as a mouse button.
+    if (m_passthrough && !activeKeyboard()) {
         // Guide held and the right stick moved (F1): a pointer for as long
         // as Guide is held, before its hold opens the power menu.
         if (pressed && !m_quickPointer && m_guideHold.isActive()

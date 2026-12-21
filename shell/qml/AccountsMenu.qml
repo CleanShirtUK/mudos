@@ -8,6 +8,10 @@ FocusScope {
     id: root
     property var shell
     property bool showLaunchers: false
+    // First-run setup: a launcher's own runtime (Ubisoft Connect, Battle.net)
+    // is not signed in here; it is heavy Wine setup, done on first play or
+    // in System › Accounts. Steam's client sign-in (a QR code) stays.
+    property bool deferRuntimes: false
     property Item dialogParent: parent   // full-screen item the confirm dialog covers
     property alias currentIndex: menu.currentIndex
     // The selected row's state, for a DetailPanel beside the list.
@@ -28,11 +32,12 @@ FocusScope {
             const xboxSignedIn = !!(xbox && xbox.account)
             for (const p of Backend.providers.filter(x => x.needsAccount)) {
                 const facts = []
+                const deferred = root.deferRuntimes && p.id !== "steam"
                 if (p.client && p.account) {
                     facts.push({
                         label: p.id === "steam" ? qsTr("For games that need it") : qsTr("Runtime"),
-                        value: p.client.signedIn ? qsTr("Ready") : qsTr("Needs signing in"),
-                        tone: p.client.signedIn ? "good" : "warn",
+                        value: p.client.signedIn ? qsTr("Ready") : deferred ? qsTr("Set up on first play") : qsTr("Needs signing in"),
+                        tone: p.client.signedIn ? "good" : deferred ? "" : "warn",
                     })
                 }
                 if (p.xboxLink && xboxSignedIn) {
@@ -76,7 +81,7 @@ FocusScope {
                 // A provider's own client some games need (Steam, Battle.net runtime):
                 // one more sign-in, offered only when it is missing (signed in, it is
                 // just a fact on the row above).
-                if (p.client && p.account && !p.client.signedIn) {
+                if (p.client && p.account && !p.client.signedIn && !deferred) {
                     const isSteam = p.id === "steam"
                     rows.push({
                         text: qsTr("Finish %1 sign-in").arg(p.name),
