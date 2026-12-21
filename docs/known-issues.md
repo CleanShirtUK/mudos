@@ -690,17 +690,51 @@ Phase 0 of USB account seeding, BC-250 to a desktop with the same Proton:
   Connect after collecting it. The Mudos Desktop flow collects right after
   sign-in, so this holds; re-collecting later does not.
 
-Open:
+Resolved since (see the next section):
 
-- `library.clientSignIn` for Ubisoft with a stale `ConnectSecureStorage.dat`
-  exits in about 2 s, and the shell says sign-in "did not start … reinstalling
-  may help". There is no way to sign in again short of deleting the file. The
-  BC-250 UAT console's Connect runtime is in this state (its token was used by
-  the Phase 0 test) and needs a fresh sign-in.
-- On the BC-250 (dev.6) the on-screen keyboard over Ubisoft Connect's login
-  form (Guide + X) did not type into the focused email field, nor send Tab;
-  Battle.net's form takes the same keys. Connect's window may not hold Wine's
-  keyboard focus while the pointer has not clicked it.
-- Mudos Desktop's USB creator has no Fluxer sign-in row in its staging home,
-  so it does not seed Fluxer yet (the console applies a Fluxer session if a
-  bundle carries one).
+- A stale `ConnectSecureStorage.dat` no longer ends `library.clientSignIn` in
+  2 s: it is set aside for the sign-in (7118d7f).
+- The on-screen keyboard types into Connect's login form: the daemon clicks
+  its email field first, and the keyboard's Tab clicks the password field
+  (7118d7f, d4594f4).
+- The USB creator has a Fluxer row (b5fb54d).
+
+## Steam's client signed in from the console, and Connect's keyboard (2026-12-21)
+
+Findings on the BC-250, dev.8 to dev.10:
+
+- **Valve's client keeps its login in four files.** `config/loginusers.vdf`
+  (the account, `AllowAutoLogin`, `MostRecent`), `local.vdf` ›
+  MachineUserConfigStore › Software › Valve › Steam › ConnectCache (the
+  refresh token), `config/config.vdf` › InstallConfigStore › Software › Valve
+  › Steam › Accounts › <name> › SteamID, and `~/.steam/registry.vdf`
+  (`AutoLoginUser`, `RememberPassword`). The ConnectCache key is
+  `format(crc32(name.lower()), "x") + "1"`; the value is hex of Valve's
+  symmetric format with key `sha256(account name)`: a random 16-byte IV under
+  AES-256-ECB, then the JWT in AES-256-CBC with that IV and PKCS#7. Checked
+  against the client's own file, and the client decrypts what
+  `steam_qr.encrypt_token` writes.
+- **Without the SteamID in config.vdf the token is refused.** A fresh client
+  read the token ("Using JWT …, steamid [U:1:…]") but logged on as [U:1:0],
+  and Steam answered `'Invalid Password'`; the client then cleared
+  ConnectCache and set `AllowAutoLogin "0"`. The same token logged on from an
+  install with the Accounts entry, and from the fresh install once it was
+  written (9e95058).
+- **Code 2 is a `BeginAuthSessionViaQR` session** (platform SteamClient,
+  website_id "Client", device "Mudos Console"); the client logged its token
+  as `persistence: 1`. The client's own token carries `aud`
+  client/web/renew/derive and `per` 1. Started with `-silent` and no
+  window, a fresh client downloaded about 3.3 GB before trying to log on.
+- **The console's clock runs about 48 s fast (NTP off).** It did not stop
+  Steam's sign-in; noted because the client logs `issued` times by it.
+- **Ubisoft Connect (CEF under Wine) takes keys only after a click.** Its
+  window is ICCCM globally active (`input False`, `WM_TAKE_FOCUS`); X focus
+  and the focus ring on the email field are not enough. After a click,
+  XTest keys type. A Tab then moves the focus ring to the password field,
+  but that field takes no keys, from xdotool or the keyboard, until it is
+  clicked; Shift+Tab back to the email field works. The X screen is
+  1280x720 while the capture is 1080p: convert before clicking by hand.
+- **End to end (dev.10):** with the client's directory wiped, setup's Code
+  2 of 2 was approved at 18:42:56 and the client, started out of sight,
+  downloaded and logged on with the console's token (`'OK'`) at 18:45:23;
+  no window showed.
