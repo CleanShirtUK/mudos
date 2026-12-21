@@ -415,6 +415,9 @@ class SeedService:
                         pass
         social = getattr(self.ctx, "social", None)
         if social is not None and hasattr(social, "refresh") and any(a in ("discord", "fluxer") for a in applied):
+            for net in (getattr(social, "networks", None) or {}).values():
+                if hasattr(net, "reload_session"):
+                    net.reload_session()   # Fluxer reads its session only at start
             asyncio.get_running_loop().create_task(social.refresh())
         log.info("seed: accounts applied: %s", ", ".join(applied) or "none")
         return {"applied": applied, "failed": failed,

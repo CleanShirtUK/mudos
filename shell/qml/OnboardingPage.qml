@@ -157,7 +157,9 @@ FocusScope {
 
     readonly property var panels: ({
         pin: { title: qsTr("From your USB stick"),
-          facts: (page.seedStatus.accounts || []).map(a => ({ label: a.name, value: qsTr("Waiting for the PIN") })),
+          // One line of names: a row each would run into the hint bar.
+          about: (page.seedStatus.accounts || []).map(a => a.name).join(qsTr(", ")),
+          facts: [{ label: qsTr("Accounts"), value: Format.number((page.seedStatus.accounts || []).filter(a => a.id !== "settings").length) }],
           note: qsTr("Mudos Desktop showed this PIN when it made the USB stick.") },
         welcome: { title: qsTr("Library and Store"),
           about: qsTr("Sign in to the stores you use, then install your owned games from Available. Browse Store for new games.") },

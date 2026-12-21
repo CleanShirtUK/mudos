@@ -225,6 +225,21 @@ class UnlockTest(unittest.TestCase):
         # No prefixes yet: both runtimes wait for them.
         self.assertEqual(sorted(r["runtimesPending"]), sorted(sa.RUNTIMES))
 
+    def test_social_networks_reload_their_sessions(self):
+        reloaded = []
+        net = SimpleNamespace(reload_session=lambda: reloaded.append("fluxer"))
+
+        async def refresh():
+            reloaded.append("refresh")
+        self.ctx.social = SimpleNamespace(networks={"fluxer": net}, refresh=refresh)
+
+        async def unlock():
+            r = await self.ctx.seed.rpc_unlock_accounts("424242")
+            await asyncio.sleep(0)
+            return r
+        self.assertTrue(self.run_(unlock())["ok"])
+        self.assertEqual(reloaded, ["fluxer", "refresh"])
+
     def test_wrong_pin_is_rate_limited(self):
         for i in range(seed.UNLOCK_FREE_TRIES - 1):
             r = self.run_(self.ctx.seed.rpc_unlock_accounts("000000"))

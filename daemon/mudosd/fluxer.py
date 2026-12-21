@@ -77,12 +77,7 @@ class FluxerNetwork(Network):
         self._connect = connect
         self._session_path = self.ctx.paths.provider_config("fluxer") / "session.json"
         self._session = {}
-        try:
-            saved = json.loads(self._session_path.read_text())
-            if isinstance(saved.get("token"), str) and saved["token"].startswith("flx_"):
-                self._session = saved
-        except (OSError, ValueError, AttributeError):
-            pass
+        self.reload_session()
         self._pending: dict | None = None
         self._handoff_task: asyncio.Task | None = None
         self._gateway_task: asyncio.Task | None = None
@@ -93,6 +88,15 @@ class FluxerNetwork(Network):
         self._relationships: dict[str, dict] = {}
         self._presence: dict[str, str] = {}
         self._channels: dict[str, str] = {}  # channel id -> friend id; DMs only
+
+    def reload_session(self) -> None:
+        """Read the saved session (at start, and once a seed has written one)."""
+        try:
+            saved = json.loads(self._session_path.read_text())
+            if isinstance(saved.get("token"), str) and saved["token"].startswith("flx_"):
+                self._session = saved
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def provider(self):
         return None

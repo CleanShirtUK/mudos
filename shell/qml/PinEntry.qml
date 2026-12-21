@@ -13,7 +13,7 @@ FocusScope {
     property string message: ""
     property bool messageBad: false
     signal submitted(string pin)
-    implicitWidth: pad.width
+    implicitWidth: keypadRow.width
     implicitHeight: column.implicitHeight
 
     readonly property var keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0", "ok"]
@@ -69,45 +69,51 @@ FocusScope {
             }
         }
 
-        Grid {
-            id: pad
-            columns: 3
-            spacing: 12
-            Repeater {
-                model: root.keys
-                Rectangle {
-                    required property int index
-                    required property string modelData
-                    readonly property bool current: root.cursor === index && root.activeFocus
-                    width: 128
-                    height: 72
-                    radius: Theme.radius
-                    color: current ? Theme.accent : Theme.surface
-                    opacity: root.busy ? 0.5 : 1
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData === "back" ? "⌫" : modelData === "ok" ? qsTr("OK") : Format.number(Number(modelData))
-                        color: parent.current ? Theme.selectedText : Theme.text
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textLarge
-                        font.weight: Font.DemiBold
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: { root.cursor = index; root.forceActiveFocus(); root.type(modelData) }
+        Row {
+            id: keypadRow
+            spacing: 28
+
+            Grid {
+                id: pad
+                columns: 3
+                spacing: 12
+                Repeater {
+                    model: root.keys
+                    Rectangle {
+                        required property int index
+                        required property string modelData
+                        readonly property bool current: root.cursor === index && root.activeFocus
+                        width: 128
+                        height: 72
+                        radius: Theme.radius
+                        color: current ? Theme.accent : Theme.surface
+                        opacity: root.busy ? 0.5 : 1
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData === "back" ? "⌫" : modelData === "ok" ? qsTr("OK") : Format.number(Number(modelData))
+                            color: parent.current ? Theme.selectedText : Theme.text
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textLarge
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { root.cursor = index; root.forceActiveFocus(); root.type(modelData) }
+                        }
                     }
                 }
             }
-        }
 
-        Text {
-            width: pad.width
-            wrapMode: Text.WordWrap
-            visible: text !== ""
-            text: root.busy ? root.busyText : root.message
-            color: root.messageBad && !root.busy ? Theme.bad : Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
+            // Beside the keypad: below it, it would reach the hint bar.
+            Text {
+                width: 300
+                wrapMode: Text.WordWrap
+                visible: text !== ""
+                text: root.busy ? root.busyText : root.message
+                color: root.messageBad && !root.busy ? Theme.bad : Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+            }
         }
     }
 }
