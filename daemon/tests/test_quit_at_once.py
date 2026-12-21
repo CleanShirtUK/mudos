@@ -1,4 +1,5 @@
-"""Quit ends an end-at-once game (RPCS3) frozen: no thaw, no SIGTERM, no grace."""
+"""Quit ends an end-at-once game (RPCS3) frozen: SIGKILL first, no SIGTERM, no grace;
+then thaw, or systemd refuses to stop the frozen unit (UAT SD-21)."""
 import asyncio
 import unittest
 from unittest import mock
@@ -10,7 +11,7 @@ class QuitTest(unittest.TestCase):
     def _run(self, at_once: bool) -> list[tuple]:
         calls: list[tuple] = []
 
-        async def fake_systemctl(verb, unit, check=True, args=()):
+        async def fake_systemctl(verb, unit, check=True, args=(), quiet=False):
             calls.append((verb, unit, *args))
             return True
 
@@ -28,7 +29,7 @@ class QuitTest(unittest.TestCase):
 
     def test_at_once_kills_frozen(self):
         verbs = [c[0] for c in self._run(True)]
-        self.assertEqual(verbs, ["kill", "stop"])
+        self.assertEqual(verbs, ["kill", "thaw", "stop"])
         self.assertIn("--signal=SIGKILL", self._run(True)[0])
 
     def test_normal_quit_thaws_and_asks_first(self):

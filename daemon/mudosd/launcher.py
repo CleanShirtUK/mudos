@@ -264,9 +264,10 @@ class Launcher:
             return {"gameId": game["id"], "state": "detached", "started": now}
 
         unit = unit_name(game["id"])
-        # A scope by this name still running (an untracked earlier start) would
-        # make systemd-run fail: end it first.
-        await _systemctl("stop", unit + ".scope", check=False)
+        # One game at a time: anything left of an earlier game (a frozen scope
+        # a quit could not stop, a Flatpak instance it started) ends now. A
+        # scope by this game's name would also make systemd-run fail.
+        await self._end_leftovers(unit + ".scope")
         env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
         argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
                 "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
@@ -607,11 +608,15 @@ class Launcher:
 
     async def _discover_units(self) -> None:
         # Launchers move themselves within the first seconds; note where to.
-        for _ in range(10):
-            await asyncio.sleep(1)
-            if not self.current:
-                return
-            self._units()
+        # Keep looking (more slowly) for as long as the game runs: a wrapper
+        # script may start its Flatpak only after a firmware install (RPCS3).
+        current = self.current
+        tick = 0
+        while self.current is current and current is not None and current.get("state") != "stopping":
+            await asyncio.sleep(1 if tick < 10 else 3)
+            tick += 1
+            if self.current is current:
+                self._units()
 
     async def _wait(self, game_id: str) -> None:
         assert self._proc is not None
@@ -632,7 +637,7 @@ class Launcher:
             # The main process is gone; make sure stragglers (wineserver,
             # launcher helpers) go with it before the player is back home.
             for unit in {current["unit"] + ".scope", *current.get("extraUnits", [])}:
-                await _systemctl("stop", unit, check=False)
+                await _end_unit(unit)
             ended = time.time()
             self._write_game_file(None, {})
             exit_tasks = current.setdefault("exitTasks", [])
@@ -706,14 +711,42 @@ class Launcher:
         if not self.current:
             return []
         extra = self.current.setdefault("extraUnits", [])
+        own = self.current["unit"] + ".scope"
+        daemon_unit = _unit_of(os.getpid())
+        candidates = []
         if self._proc and self._proc.returncode is None:
-            unit = _unit_of(self._proc.pid)
+            candidates.append(_unit_of(self._proc.pid))
+        # A wrapper (`sh -c "flatpak run …"`) stays in our scope while the
+        # Flatpak it starts moves to its own app-flatpak-*.scope: follow the
+        # children of what is in our scope (UAT SD-21: RPCS3 left running).
+        candidates += [_unit_of(child) for child in _scope_children(own)]
+        for unit in candidates:
             # Until systemd-run has moved into the game's scope it is still in
             # the daemon's own unit: never take that for the game's.
-            if unit and unit != self.current["unit"] + ".scope" and unit not in extra \
-                    and unit != _unit_of(os.getpid()) and unit.startswith(("mudos-game-", "app-", "flatpak-")):
+            if unit and unit != own and unit not in extra \
+                    and unit != daemon_unit and unit.startswith(("mudos-game-", "app-", "flatpak-")):
                 extra.append(unit)
-        return [self.current["unit"] + ".scope", *extra]
+        self._last_units = {own, *extra}
+        return [own, *extra]
+
+    async def _end_leftovers(self, own: str) -> None:
+        """Before a launch: end every game unit still active (no game is
+        tracked now, so any is left over) and the last game's other units."""
+        try:
+            out = await procutil.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
+                                      "--state=active", "mudos-game-*"], timeout=10)
+            active = {line.split()[0] for line in out.splitlines() if line.split()}
+        except Exception as err:  # noqa: BLE001 - never let the sweep block a launch
+            log.warning("could not list leftover games: %s", err)
+            active = set()
+        leftovers = {u for u in active | set(getattr(self, "_last_units", ())) if u}
+        self._last_units = set()
+        for unit in sorted(leftovers):
+            if unit != own:
+                if not await _systemctl("is-active", unit, check=False, quiet=True):
+                    continue
+                log.warning("ending %s, left running by an earlier game", unit)
+            await _end_unit(unit, kill=unit != own)
 
     async def stop_orphans(self) -> None:
         """Games left running by an earlier daemon (restarted for an update):
@@ -729,8 +762,7 @@ class Launcher:
             unit = line.split()[0] if line.split() else ""
             if unit.startswith("mudos-game-"):
                 log.info("stopping %s, left from before this daemon started", unit)
-                await _systemctl("thaw", unit, check=False)
-                await _systemctl("stop", unit, check=False)
+                await _end_unit(unit)
 
     async def _start_again(self, game: dict, spec: LaunchSpec) -> None:
         """The one second start after a quick exit: first wait for what the
@@ -743,25 +775,27 @@ class Launcher:
         await self.launch(game, replace(spec, retry_quick_exit=False, prepare_retry=None))
 
     async def quit(self) -> None:
-        if not self.current:
+        # The game may end (and _wait clear self.current) at any await below:
+        # work from this game's own record (UAT SD-21: a quit crashed on None
+        # and left a frozen Soulstorm running under the next game).
+        current = self.current
+        if not current:
             return
-        self.current["userQuit"] = True
-        self.current["state"] = "stopping"
-        self.current["stage"] = "Closing…"
-        self.current["detail"] = "Stopping game"
+        current["userQuit"] = True
+        current["state"] = "stopping"
+        current["stage"] = "Closing…"
+        current["detail"] = "Stopping game"
         self._push()
         units = self._units()
-        if self.current.get("endAtOnce"):
-            # SIGKILL reaches frozen processes; stop then thaws what is left.
+        if current.get("endAtOnce"):
             for unit in units:
-                await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
-                await _systemctl("stop", unit, check=False)
+                await _end_unit(unit, kill=True)
             return
-        if self.current["frozen"]:
-            for unit in units:
-                await _systemctl("thaw", unit, check=False)
-        keeps = set(self.current.get("quitKeeps") or ())
-        if request := self.current.get("closeRequest"):
+        # Thaw whether or not we think it is frozen: a freeze may be landing now.
+        for unit in units:
+            await _systemctl("thaw", unit, check=False, quiet=True)
+        keeps = set(current.get("quitKeeps") or ())
+        if request := current.get("closeRequest"):
             await self._ask_to_close(request, units, keeps)
         if keeps:
             await self._quit_sparing(units, keeps)
@@ -779,10 +813,9 @@ class Launcher:
             if helpers_only(left):
                 break
         else:
-            log.info("%s did not close when asked; ending it", self.current.get("gameId"))
+            log.info("%s did not close when asked; ending it", current.get("gameId"))
         for unit in units:
-            await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
-            await _systemctl("stop", unit, check=False)
+            await _end_unit(unit, kill=True)
 
     async def _ask_to_close(self, request: dict, units: list[str], keeps: set[str]) -> bool:
         """The game's own way of closing, then up to CLOSE_GRACE for it.
@@ -833,8 +866,7 @@ class Launcher:
             log.warning("%s: %s still running after %.0f s; ending it", game_id, ", ".join(sorted(keeps)),
                         QUIT_KEEP_WAIT)
         for unit in units:
-            await _systemctl("kill", unit, check=False, args=("--signal=SIGKILL",))
-            await _systemctl("stop", unit, check=False)
+            await _end_unit(unit, kill=True)
 
     async def _sync_saves_after(self, game_id: str) -> None:
         try:
@@ -849,8 +881,17 @@ class Launcher:
             current = self.current
             if not current or current["frozen"] == frozen:
                 return
+            # A closing game is never frozen: its window going away brings Home
+            # back, and a freeze then left it unstoppable (UAT SD-21).
+            if frozen and current.get("state") != "running":
+                return
+            units = self._units()
             results = [await _systemctl("freeze" if frozen else "thaw", unit, check=False)
-                       for unit in self._units()]
+                       for unit in units]
+            if frozen and (self.current is not current or current.get("state") != "running"):
+                for unit in units:   # it began closing while we froze it
+                    await _systemctl("thaw", unit, check=False, quiet=True)
+                return
             if self.current is not current or not any(results):
                 return
             current["frozen"] = frozen
@@ -1258,7 +1299,42 @@ async def _unit_pids(unit: str) -> list[tuple[int, str]]:
     return await asyncio.to_thread(read)
 
 
-async def _systemctl(verb: str, unit: str, *, check: bool = True, args: tuple = ()) -> bool:
+async def _end_unit(unit: str, *, kill: bool = False) -> None:
+    """Stop a game unit for good. A frozen unit cannot be stopped ("Cannot
+    perform operation on frozen unit") and its processes survive, frozen:
+    thaw it first, and if it is still there after the stop, kill and stop again.
+    With kill, SIGKILL goes first: it reaches frozen processes, so an
+    end-at-once game (RPCS3) never runs again between thaw and stop."""
+    if kill:
+        await _systemctl("kill", unit, check=False, quiet=True, args=("--signal=SIGKILL",))
+    await _systemctl("thaw", unit, check=False, quiet=True)
+    if await _systemctl("stop", unit, check=False):
+        return
+    if await _systemctl("is-active", unit, check=False, quiet=True):
+        log.warning("%s is still running after stop: ending it", unit)
+        await _systemctl("thaw", unit, check=False, quiet=True)
+        await _systemctl("kill", unit, check=False, quiet=True, args=("--signal=SIGKILL",))
+        await _systemctl("stop", unit, check=False)
+
+
+def _scope_children(unit: str) -> list[int]:
+    """Direct children of the processes in one of our scopes (cgroup v2)."""
+    children: list[int] = []
+    base = Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice", unit)
+    try:
+        pids = (base / "cgroup.procs").read_text().split()
+    except OSError:
+        return children
+    for pid in pids:
+        try:
+            for task in Path("/proc", pid, "task").iterdir():
+                children += [int(c) for c in (task / "children").read_text().split()]
+        except (OSError, ValueError):
+            continue
+    return children
+
+
+async def _systemctl(verb: str, unit: str, *, check: bool = True, args: tuple = (), quiet: bool = False) -> bool:
     proc = await asyncio.create_subprocess_exec(
         "systemctl", "--user", verb, *args, unit,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
@@ -1269,7 +1345,7 @@ async def _systemctl(verb: str, unit: str, *, check: bool = True, args: tuple = 
             # Normal: our scope empties once a launcher such as flatpak moves the game.
             log.debug("systemctl %s %s: %s", verb, unit, message)
             return False
-        log.warning("systemctl %s %s: %s", verb, unit, message)
+        (log.debug if quiet else log.warning)("systemctl %s %s: %s", verb, unit, message)
         if check:
             raise RpcError(message or f"systemctl {verb} failed")
         return False

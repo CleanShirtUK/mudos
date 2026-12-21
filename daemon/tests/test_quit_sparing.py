@@ -20,7 +20,7 @@ class QuitSparingTest(unittest.TestCase):
         async def fake_pids(unit):
             return list(procs.items())
 
-        async def fake_systemctl(verb, unit, check=True, args=()):
+        async def fake_systemctl(verb, unit, check=True, args=(), quiet=False):
             calls.append((verb, *args))
             return True
 
@@ -45,7 +45,7 @@ class QuitSparingTest(unittest.TestCase):
         self.assertNotIn("xodus-cli", [n for n, _ in sent])          # never asked to close
         self.assertIn(("Game.exe", signal.SIGTERM), sent)
         self.assertEqual(lch.current["detail"], "Saving to the cloud")
-        self.assertEqual(calls[-2:], [("kill", "--signal=SIGKILL"), ("stop",)])   # only after it finished
+        self.assertEqual(calls[-3:], [("kill", "--signal=SIGKILL"), ("thaw",), ("stop",)])   # only after it finished
 
 
 if __name__ == "__main__":

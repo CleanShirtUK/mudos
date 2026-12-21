@@ -125,6 +125,7 @@ void Gamescope::setGame(const QString &id) {
     m_gameAppId = id.isEmpty() ? 0 : appIdFor(id);
     m_gameWindows.clear();
     if (id.isEmpty()) m_gameInFront = false;
+    else adoptMappedWindows();
     updateBaseLayer();
     updateShown();
     emit gameChanged();
@@ -255,6 +256,38 @@ bool Gamescope::isSteamClient(xcb_window_t window) {
     }
     free(reply);
     return steam;
+}
+
+// A native game can map its window before the shell hears that it started
+// (RELIVE, UAT 2026-12-21: mapped at +0.6 s, the shell busy for 4 s). Its
+// MapNotify came while no game was set, so it was never tagged, never
+// "shown", and the launch cover stayed over the game. On setGame, take the
+// windows already up that are nobody's yet: not ours, not the Steam client's,
+// not tagged (a window tagged for another app is not this game's).
+void Gamescope::adoptMappedWindows() {
+    if (!m_conn || !m_gameAppId) return;
+    auto *tree = xcb_query_tree_reply(m_conn, xcb_query_tree(m_conn, m_root), nullptr);
+    if (!tree) return;
+    const xcb_window_t *children = xcb_query_tree_children(tree);
+    const int count = xcb_query_tree_children_length(tree);
+    const bool steamClientRuns = m_gameAppId == kSteamClientAppId;
+    for (int i = 0; i < count; ++i) {
+        const xcb_window_t win = children[i];
+        if (m_ours.contains(win) || windowCardinal(win, m_steamGame) != 0) continue;
+        auto *attrs = xcb_get_window_attributes_reply(m_conn, xcb_get_window_attributes(m_conn, win), nullptr);
+        const bool viewable = attrs && attrs->map_state == XCB_MAP_STATE_VIEWABLE;
+        const bool overrideRedirect = attrs && attrs->override_redirect;
+        free(attrs);
+        if (!viewable || (!steamClientRuns && isSteamClient(win))) continue;
+        tag(win, m_gameAppId);
+        if (!overrideRedirect) {
+            m_gameWindows.removeAll(win);
+            m_gameWindows.append(win);
+        }
+        qCInfo(lcGs) << "adopted window" << Qt::hex << win << "already mapped for" << m_game;
+    }
+    free(tree);
+    xcb_flush(m_conn);
 }
 
 void Gamescope::tag(xcb_window_t window, quint32 appId) {
