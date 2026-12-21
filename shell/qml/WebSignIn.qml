@@ -70,6 +70,11 @@ FocusScope {
     // Prevent websites (notably Microsoft's login.live.com Xbox flow) from
     // reading the controller directly through Chromium's Web Gamepad API while
     // Mudos drives navigation and the on-screen keyboard.
+    // No passkeys: Microsoft's sign-in offers "Face, fingerprint, PIN or security
+    // key" whenever the page sees WebAuthn, and nothing here can answer it (no
+    // platform authenticator, no prompt). Without the API it falls back to the
+    // password, a code or the Authenticator app (Xbox UAT 2026-12-21).
+    readonly property string noPasskeyScript: "(()=>{const no=()=>Promise.reject(new DOMException('Passkeys are not available here','NotAllowedError'));try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:false});}catch(_){}const c=navigator.credentials;if(c){const g=c.get&&c.get.bind(c),m=c.create&&c.create.bind(c);try{c.get=function(o){return o&&o.publicKey?no():g(o);};}catch(_){}try{c.create=function(o){return o&&o.publicKey?no():m(o);};}catch(_){}}})();"
     readonly property string noGamepadScript:
         "(()=>{"
         + "const e=()=>[];"
@@ -219,6 +224,12 @@ FocusScope {
         userScripts.collection: [{
             name: "mudos-no-gamepad",
             sourceCode: root.noGamepadScript,
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld,
+            runsOnSubFrames: true
+        }, {
+            name: "mudos-no-passkey",
+            sourceCode: root.noPasskeyScript,
             injectionPoint: WebEngineScript.DocumentCreation,
             worldId: WebEngineScript.MainWorld,
             runsOnSubFrames: true

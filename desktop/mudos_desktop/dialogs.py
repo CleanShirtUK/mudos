@@ -21,6 +21,19 @@ from .daemon import DaemonClient
 from .guides import KEY_GUIDES, make_link_button, open_url
 
 
+# No passkeys: Microsoft's sign-in asks for "Face, fingerprint, PIN or security
+# key" whenever the page sees WebAuthn, and WebKitGTK cannot answer it here.
+# Without the API the page falls back to a password, a code or the
+# Authenticator app (Xbox UAT 2026-12-21). Same script as the console's.
+NO_PASSKEY_JS = "(()=>{const no=()=>Promise.reject(new DOMException('Passkeys are not available here','NotAllowedError'));try{Object.defineProperty(window,'PublicKeyCredential',{value:undefined,configurable:false});}catch(_){}const c=navigator.credentials;if(c){const g=c.get&&c.get.bind(c),m=c.create&&c.create.bind(c);try{c.get=function(o){return o&&o.publicKey?no():g(o);};}catch(_){}try{c.create=function(o){return o&&o.publicKey?no():m(o);};}catch(_){}}})();"
+
+
+def _no_passkeys(ucm) -> None:
+    ucm.add_script(WebKit.UserScript.new(
+        NO_PASSKEY_JS, WebKit.UserContentInjectedFrames.ALL_FRAMES,
+        WebKit.UserScriptInjectionTime.START, None, None))
+
+
 def open_provider_signin_dialog(
     parent_win: Gtk.Window,
     daemon: DaemonClient,
@@ -245,7 +258,9 @@ def _present_provider_dialog(
         banner.add_css_class("dim-label")
         box.append(banner)
 
-        wv = WebKit.WebView(vexpand=True, hexpand=True)
+        sso_ucm = WebKit.UserContentManager()
+        _no_passkeys(sso_ucm)
+        wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=sso_ucm)
         done_flag = {"done": False}
 
         def complete_captured(captured_text: str) -> None:
@@ -594,6 +609,7 @@ def _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done
     box.append(banner)
 
     ucm = WebKit.UserContentManager()
+    _no_passkeys(ucm)
     ucm.add_script(WebKit.UserScript.new(
         "window.external={notify:function(m){window.webkit.messageHandlers.mudosHost.postMessage(String(m))}};",
         WebKit.UserContentInjectedFrames.TOP_FRAME,
