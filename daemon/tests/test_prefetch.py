@@ -69,7 +69,7 @@ class PrefetchTest(unittest.TestCase):
     def test_nobody_signed_in(self):
         tmp = Path(tempfile.mkdtemp())
         pf = make(tmp, {"steam": Provider(signed_in=False, library=tmp), "gog": Provider(signed_in=False)})
-        self.assertEqual(self.run_queue(pf, proton=None, redists=["directx9"]), [])
+        self.assertEqual(self.run_queue(pf, proton=None, redists=["d3dx9"]), [])
 
     def test_missing_redists_reads_the_cache(self):
         cache = Path(tempfile.mkdtemp())
@@ -77,6 +77,23 @@ class PrefetchTest(unittest.TestCase):
         (cache / "directx9" / "directx_Jun2010_redist.exe").write_bytes(b"x")
         (cache / "vcrun2022").mkdir()        # empty: not fetched
         self.assertEqual(prefetch.missing_redists(cache), ["vcrun2022", "d3dcompiler_47"])
+
+    def test_directx_is_fetched_with_d3dx9_into_the_directx9_folder(self):
+        # winetricks' directx9 verb is deprecated: with -q it fetches nothing.
+        cache = Path(tempfile.mkdtemp())
+        self.assertIn("d3dx9", prefetch.missing_redists(cache))
+        self.assertNotIn("directx9", prefetch.missing_redists(cache))
+        (cache / "directx9").mkdir()
+        (cache / "directx9" / "directx_Jun2010_redist.exe").write_bytes(b"x")
+        self.assertNotIn("d3dx9", prefetch.missing_redists(cache))
+
+    def test_wait_online_gives_up_when_nothing_resolves(self):
+        async def run():
+            loop = asyncio.get_running_loop()
+            with mock.patch.object(loop, "getaddrinfo", side_effect=OSError("no network")), \
+                    mock.patch("mudosd.prefetch.asyncio.sleep", new=mock.AsyncMock()):
+                return await prefetch.wait_online(timeout=0)
+        self.assertFalse(asyncio.run(run()))
 
 
 if __name__ == "__main__":

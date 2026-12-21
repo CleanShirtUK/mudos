@@ -41,8 +41,14 @@ STEAM_RUNTIMES = (
     ("1391110", "Steam Linux Runtime 2.0"),
     ("1628350", "Steam Linux Runtime 3.0"),
 )
-# winetricks verb -> the cache folder it leaves behind.
-REDISTS = ("directx9", "vcrun2022", "d3dcompiler_47")
+# winetricks verb -> the cache folder it leaves behind. d3dx9 fetches DirectX
+# (June 2010) into "directx9"; the directx9 verb itself is deprecated in
+# current winetricks and, with -q, exits 0 having fetched nothing (UAT
+# 2026-12-21: "Not fetched: directx9" on every start).
+REDISTS = {"d3dx9": "directx9", "vcrun2022": "vcrun2022", "d3dcompiler_47": "d3dcompiler_47"}
+REDIST_NAMES = {"d3dx9": "DirectX 9", "vcrun2022": "Visual C++ 2015-2022", "d3dcompiler_47": "d3dcompiler_47"}
+DOWNLOAD_HOST = "download.microsoft.com"
+ONLINE_WAIT = 180.0   # seconds a start-up prefetch waits for the network
 WINDOWS_STORES = ("epic", "gog", "steam", "xodus", "battlenet", "ubisoft", "ea")
 
 
@@ -53,7 +59,23 @@ def winetricks_cache() -> Path:
 
 def missing_redists(cache: Path | None = None) -> list[str]:
     cache = cache or winetricks_cache()
-    return [v for v in REDISTS if not (cache / v).is_dir() or not any((cache / v).iterdir())]
+    return [verb for verb, folder in REDISTS.items()
+            if not (cache / folder).is_dir() or not any((cache / folder).iterdir())]
+
+
+async def wait_online(host: str = DOWNLOAD_HOST, timeout: float = ONLINE_WAIT) -> bool:
+    """Whether the host resolves within timeout. At start-up the daemon runs
+    before Wi-Fi is up, and the downloads failed at once (UAT 2026-12-21)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        try:
+            await loop.getaddrinfo(host, 443)
+            return True
+        except OSError:
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(5)
 
 
 class Prefetch:
@@ -116,6 +138,9 @@ class Prefetch:
         verbs = missing_redists()
         if not verbs:
             return
+        job.update(stage="Waiting for the network", progress=-1, force=True)
+        if not await wait_online():
+            raise RuntimeError("No internet connection yet; games fetch these when they need them.")
         prefix = windows.prefix_for(self.ctx.paths.games, "umu", "redistributables")
         env = {**os.environ, "WINEPREFIX": str(prefix), "GAMEID": "umu-default",
                "PROTONPATH": windows.proton_path(self.ctx.paths.home), "WINEDEBUG": "-all"}
@@ -135,6 +160,7 @@ class Prefetch:
                 if code != 0 and verb in missing_redists():
                     log.warning("prefetch: winetricks %s exited %s", verb, code)
             if left := missing_redists():
-                raise RuntimeError(f"Not fetched: {', '.join(left)}; games fetch them when they need them.")
+                names = ", ".join(REDIST_NAMES.get(v, v) for v in left)
+                raise RuntimeError(f"Not fetched: {names}; games fetch them when they need them.")
         finally:
             await asyncio.to_thread(shutil.rmtree, prefix, True)
