@@ -673,3 +673,34 @@ WebEngine loopback request whose response arrives after the completion page.
 All 540 daemon tests, Python checks and the shell build passed locally. Repeat
 Steam SSO and Xbox SSO on console, and check whether the launcher receives
 approval and signs in; see [round 2](uat-round-2-new-scope.md#managed-game-launchers).
+
+## Launcher sign-ins across machines, and Ubisoft Connect re-sign-in (2026-12-21)
+
+Phase 0 of USB account seeding, BC-250 to a desktop with the same Proton:
+
+- **Battle.net** moves with `HKCU\Software\Blizzard Entertainment\Battle.net\UnifiedAuth`
+  and `Battle.net.config` alone, even with a different MachineGuid. Seeded.
+- **Xbox (Xodus)** needs all four keyring items (`user-accounts-v2`,
+  `nexus-subscription-v2`, `device-tokens`, `dev_license`); user tokens alone fail
+  with `ticket-interaction-required 8004883E`. Both machines stay signed in.
+- **Ubisoft Connect** moves with `ConnectSecureStorage.dat` (+ `settings.yaml`,
+  `user.vdat`) and the prefix's MachineGuid, but its remember-me token is single
+  use: the first machine to start Connect consumes it, and the other then shows
+  the login. A seeded Connect runtime works only if the desktop never starts
+  Connect after collecting it. The Mudos Desktop flow collects right after
+  sign-in, so this holds; re-collecting later does not.
+
+Open:
+
+- `library.clientSignIn` for Ubisoft with a stale `ConnectSecureStorage.dat`
+  exits in about 2 s, and the shell says sign-in "did not start … reinstalling
+  may help". There is no way to sign in again short of deleting the file. The
+  BC-250 UAT console's Connect runtime is in this state (its token was used by
+  the Phase 0 test) and needs a fresh sign-in.
+- On the BC-250 (dev.6) the on-screen keyboard over Ubisoft Connect's login
+  form (Guide + X) did not type into the focused email field, nor send Tab;
+  Battle.net's form takes the same keys. Connect's window may not hold Wine's
+  keyboard focus while the pointer has not clicked it.
+- Mudos Desktop's USB creator has no Fluxer sign-in row in its staging home,
+  so it does not seed Fluxer yet (the console applies a Fluxer session if a
+  bundle carries one).
