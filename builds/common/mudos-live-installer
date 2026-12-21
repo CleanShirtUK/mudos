@@ -277,6 +277,25 @@ def ensure_pacman_ready() -> None:
             pass
 
 
+def retarget_boot_entries(esp: Path, root_uuid: str) -> int:
+    """Point every Limine entry on the ESP at the new root. The recovery image
+    restores the ESP as it was, entries for the root just reformatted
+    included, and limine-update (with a new machine-id) only adds entries
+    beside them: the old ones stayed the default and the console stopped at
+    "Timed out waiting for device /dev/disk/by-uuid/<old>" (Steam Deck UAT,
+    2026-12-21). Returns how many entries were changed."""
+    changed = 0
+    for conf in (esp / "limine.conf", esp / "limine/limine.conf", esp / "EFI/limine/limine.conf"):
+        if not conf.is_file():
+            continue
+        text = conf.read_text(encoding="utf-8")
+        new, count = re.subn(r"root=UUID=[a-fA-F0-9-]+", "root=UUID=" + root_uuid, text)
+        if new != text:
+            conf.write_text(new, encoding="utf-8")
+            changed += sum(1 for old in re.findall(r"root=UUID=([a-fA-F0-9-]+)", text) if old.lower() != root_uuid.lower())
+    return changed
+
+
 def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     boot, _version, bundle = source
     recovery.check_reinstall_target(disk, boot)
@@ -289,6 +308,8 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     run(["tar", "--extract", "--zstd", "--numeric-owner", "--xattrs", "--xattrs-include=*", "--acls",
          "-f", str(bundle / recovery.RUN_ARCHIVE), "-C", str(MOUNT_ROOT)])
     recovery.stage_efi(MOUNT_ROOT / "boot", bundle)
+    # Before anything else can fail: the restored entries name the old root.
+    retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
     # fstab deliberately excludes the recovery volume. The device is
     # mounted only by its own live system or a recovery update.
     emit("Finalizing boot entries…", 0.94)
@@ -308,6 +329,7 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
         run(["arch-chroot", str(MOUNT_ROOT), "/opt/mudos/builds/bc250/pkgs/configure-signed-repo.sh",
              "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
+    retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
     run(["sync"])
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
 

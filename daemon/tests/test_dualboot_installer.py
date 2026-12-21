@@ -14,6 +14,7 @@ import io
 import json
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -559,3 +560,30 @@ class RecoveryLookups(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetargetBootEntriesTest(unittest.TestCase):
+    """Factory reset on the Steam Deck (2026-12-21): the restored limine.conf
+    still named the reformatted root, so the console never booted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_script("mudos_live_installer_retarget", REPO / "builds/common/mudos-live-installer")
+
+    def test_every_entry_points_at_the_new_root(self):
+        old, new = "23cdeddb-d201-4bbb-9c56-16b78617dfaa", "11111111-2222-3333-4444-555555555555"
+        with tempfile.TemporaryDirectory() as tmp:
+            esp = Path(tmp)
+            (esp / "limine.conf").write_text(
+                "timeout: 0\n/+CachyOS\n//linux-cachyos\n    cmdline: quiet rw rootflags=subvol=/@ root=UUID=" + old + "\n"
+                "//linux-cachyos-lts\n    cmdline: quiet rw root=UUID=" + old + "\n"
+                "/+CachyOS (new machine-id)\n//linux-cachyos\n    cmdline: quiet rw root=UUID=" + new + "\n")
+            self.assertEqual(self.mod.retarget_boot_entries(esp, new), 2)
+            text = (esp / "limine.conf").read_text()
+            self.assertNotIn(old, text)
+            self.assertEqual(text.count("root=UUID=" + new), 3)
+            self.assertEqual(self.mod.retarget_boot_entries(esp, new), 0)   # idempotent
+
+    def test_no_limine_conf_is_fine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.mod.retarget_boot_entries(Path(tmp), "x"), 0)
