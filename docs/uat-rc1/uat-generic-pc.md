@@ -5,6 +5,9 @@ CachyOS installation** on the same drive, then check that both systems boot
 and that CachyOS is untouched. See [README.md](README.md) for prerequisites,
 logs, the bug template and sign-off.
 
+**Build under test:** `v2026.12.21-dev.10` (`27c63da`). Use a fresh
+`mudos-pc-*.iso` from `27c63da` or newer.
+
 > **Data safety.** This script deliberately runs the installer on a drive that
 > holds a real operating system. Take a backup of anything on the PC you can't
 > lose before PC-04, even though the installer is designed never to wipe the
@@ -48,9 +51,10 @@ other one too if you can make a second layout:
 
 **Pass:** All outputs saved; you know the drive, its partitions and the
 CachyOS ESP's PARTUUID.
-**Fail:** —
+**Fail:** Baseline commands fail or outputs are missing, so changes to
+CachyOS cannot be verified.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-02 — USB stick from Mudos Desktop
 **Preconditions:** [uat-desktop.md](uat-desktop.md) DSK-20 to DSK-25 passed, or
@@ -58,13 +62,20 @@ a stick made the same way.
 1. In Mudos Desktop's USB Stick Creator choose **Standard PC Build**, **Use
    latest GitHub Release ISO**, channel **Dev (Pre-release)**.
 2. Fill Wi-Fi SSID/passphrase, Default Theme **Liquid (Default)**, SteamGridDB
-   and IGDB keys; create the stick.
+   and IGDB keys. Under **Accounts to Pre-Seed**, enable **Pre-seed my
+   accounts** and sign in to Epic, GOG, EA, Ubisoft, Battle.net, Xbox / Game
+   Pass, Discord and Fluxer as in DSK-25.
+3. Enable **Also sign in to launcher runtimes** and complete the separate
+   Ubisoft Connect and Battle.net runtime sign-ins, if available. Disable
+   **One-time stick** to test retention of the encrypted bundle. Create the
+   stick; keep the displayed six-digit Console PIN privately for PC-20.
 
 **Pass:** **USB Stick Ready**; the stick has the Mudos installer and a
-`MUDOS-SEED` partition.
-**Fail:** Write or verification error.
+`MUDOS-SEED` partition with `mudos-seed.json` and `mudos-accounts.enc`,
+`accountsOneTime: false`, and no plaintext store/social tokens in the JSON.
+**Fail:** Write or verification error; stale ISO, missing bundle, PIN or flag.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-03 — Boot the live installer
 **Preconditions:** Stick plugged in; firmware boot menu key known (often F8,
@@ -80,13 +91,14 @@ methods work; the seed is detected on Welcome.
 **Fail:** Black screen, wrong resolution, input not working, booted in legacy
 mode.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## B. Install alongside CachyOS
 
 ### PC-04 — Network step
+**Preconditions:** PC-03 passed; network credentials available.
 1. **Begin Installation**. With Ethernet: shows **✓ Connected**. Without:
    the seeded Wi-Fi connects by itself within ~60 s.
 2. Unplug Ethernet (if used), choose another Wi-Fi network, type its password
@@ -96,9 +108,10 @@ mode.
 work; **Continue** appears.
 **Fail:** Can't connect with a correct password; OSK unusable.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-05 — Drive list and Installation Mode
+**Preconditions:** PC-04 completed; CachyOS drive identified from PC-01.
 1. On **Choose Installation Drive**, check the USB stick is **not** listed and
    the CachyOS drive is.
 2. Select the CachyOS drive.
@@ -117,7 +130,7 @@ work; **Continue** appears.
 **Fail:** Alongside missing or disabled on a GPT drive with space; wrong
 partition named; ESP offered for shrinking.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-06 — Refusals are explained (optional, needs a spare drive)
 **Preconditions:** A second disposable drive with, for example, a LUKS or XFS
@@ -129,9 +142,10 @@ why (encrypted LUKS / XFS cannot be shrunk / needs a GPT drive / not enough
 room keeping 20 GiB free). **Erase** is still offered.
 **Fail:** Alongside offered on an encrypted, LVM, XFS or MBR drive.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-07 — Size choice (Variant S only)
+**Preconditions:** Variant S, with enough free space in the CachyOS Btrfs root.
 1. Choose **Install alongside existing OS**.
 2. On **How Much Space for Mudos?** check the presets (64, 128, 256, 512 GiB,
    capped, plus the maximum) and their lines (*shrinks to about … GiB ·
@@ -143,9 +157,10 @@ maximum leaves CachyOS ≥ 20 GiB free above its used space; **B** returns to
 Installation Mode.
 **Fail:** A preset larger than the CachyOS free space minus 20 GiB.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-08 — Confirmation summary
+**Preconditions:** Alongside mode selected; confirm the target and size from PC-01/PC-07.
 1. Read the confirmation screen **before** pressing anything.
 
 **Pass:**
@@ -165,9 +180,10 @@ Installation Mode.
 **Fail:** Any existing partition listed under *Created*; the ESP listed under
 *Shrunk*; missing summary.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-09 — Install
+**Preconditions:** Backup done; PC-08 confirmation reviewed; seeded PC stick inserted.
 1. Press **Install Mudos Alongside**.
 2. Watch the stages: *Making room for Mudos…* (Variant S; may take minutes) or
    *Partitioning & formatting drive…*, then packages, *Installing Mudos
@@ -175,17 +191,27 @@ Installation Mode.
    installer…* under 64 GiB), *Adding Mudos to the firmware boot menu…*,
    *Installation complete!*
 3. Before restarting, open a text console if available (Ctrl+Alt+F2) and
-   copy `/tmp/mudos-install.log` to the stick's seed partition or another USB.
+   copy `/tmp/mudos-install.log` to another USB. Check *Copied
+   MUDOS-SEED/mudos-seed.json* and *Copied MUDOS-SEED/mudos-accounts.enc*.
+4. Check the seed partition after install. With **One-time stick** off
+   both files remain. If testing a second install with the toggle on,
+   require *Removed the accounts from the USB stick (one-time).* in the
+   log and confirm only the account bundle was removed. Use a freshly
+   staged seed for each target installation.
 
 **Pass:** Reaches **Mudos OS Is Installed!**; the log has **no** `wipefs -af
 /dev/<drive>` and no `sgdisk --zap-all`; the only `wipefs -a` lines name the new
 MUDOS partitions; Variant S shows `btrfs filesystem resize` before `sfdisk … -N`.
+Both seed files are copied and the USB account bundle is retained or removed
+according to its setting.
 **Fail:** Any error; any command against the whole drive's partition table
-other than `sgdisk -n 0:…` and `sfdisk -N <CachyOS root>`.
+other than `sgdisk -n 0:…` and `sfdisk -N <CachyOS root>`; missing seed copy
+or incorrect one-time removal.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-10 — Firmware boot entries
+**Preconditions:** PC-09 completed successfully.
 1. Choose **Restart Now** and remove the stick.
 2. Enter firmware setup (or the boot menu) and look at the boot options.
 
@@ -194,22 +220,27 @@ other than `sgdisk -n 0:…` and `sfdisk -N <CachyOS root>`.
 starts Mudos by default.
 **Fail:** CachyOS entry missing or renamed; Mudos entry missing.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## C. Both systems boot
 
 ### PC-11 — First Mudos boot
+**Preconditions:** PC-10 boot entries verified; the seeded Console PIN is available.
 1. Let the PC start Mudos.
+2. Advance from Welcome to **From your USB stick**; check seeded account
+   names/count and the six-digit keypad. Leave the PIN entry for PC-20.
 
 **Pass:** Plymouth Mudos splash, then onboarding within ~2 minutes; the seed
-applied Wi-Fi and theme (Liquid) without asking.
-**Fail:** Boot loops, emergency shell, missing seed settings.
+applied Wi-Fi, time zone and theme (Liquid) without asking; the encrypted
+account seed is detected and awaits its PIN.
+**Fail:** Boot loops, emergency shell, missing seed settings or PIN prompt.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-12 — CachyOS still boots and is intact
+**Preconditions:** PC-01 baseline files and checksums available on another drive.
 1. Restart, open the firmware boot menu, choose CachyOS's entry.
 2. Log in and re-run the PC-01 commands; compare:
    ```sh
@@ -229,9 +260,11 @@ unchanged; CachyOS's bootloader menu unchanged.
 **Fail:** CachyOS fails to boot, any data difference, ESP modified by Mudos
 (files under `EFI/limine` or kernels changed by the install).
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-13 — Partition table after install
+**Preconditions:** CachyOS booted after the alongside install and PC-01 baseline
+available.
 1. From CachyOS: `lsblk -o NAME,SIZE,FSTYPE,PARTLABEL,PARTUUID` and
    `sudo sgdisk -v /dev/<drive>`.
 
@@ -241,9 +274,11 @@ CachyOS root is smaller, same start); new `MUDOS-ESP` (vfat, 2 GiB),
 `sgdisk -v` reports no problems.
 **Fail:** Overlaps, renumbered or missing original partitions.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-14 — Switching back and forth
+**Preconditions:** PC-12/PC-13 passed. Finish PC-20 before this case so System is
+accessible; then return here.
 1. Boot Mudos → CachyOS → Mudos three times using the firmware boot menu.
 2. In CachyOS, run a kernel update (`sudo pacman -Syu`) if one is available,
    then boot Mudos again.
@@ -253,23 +288,47 @@ CachyOS root is smaller, same start); new `MUDOS-ESP` (vfat, 2 GiB),
 **Pass:** Every boot succeeds; each system's updates touch only its own ESP.
 **Fail:** One system's update breaks the other's boot.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## D. Console setup and hardware
 
 ### PC-20 — Onboarding
-1. Complete onboarding: language/region, time zone, Wi-Fi (already set),
-   theme, accounts (skip some), controller check.
+**Preconditions:** PC-11 seed detected; the Console PIN and Steam Guard phone available.
+1. From **From your USB stick**, use the gamepad keypad to enter one wrong
+   six-digit PIN; check the error beside the keypad, then input the correct
+   PIN. Verify digits are masked and the hint bar remains clear.
+2. Continue to Steam's single **Two Steam Guard approvals** step. Read the
+   upfront explanation that DRM games require two independent approvals.
+   Choose **Scan the two codes**, approve **Code 1 of 2** (Aurelia/library)
+   on the phone, then watch **Code 2 of 2** (Valve's background runtime)
+   appear. Verify **Skip DRM runtime for now** is visible and legible; use
+   Skip once, then press B from the next step to return to Steam. Choose
+   **Scan code 2 of 2**; check the numbering and approve the second code.
+3. Continue through regional formats and Accounts. Verify Epic, GOG, EA,
+   Ubisoft, Battle.net, Xbox / Game Pass, Discord and Fluxer are already
+   signed in, and the seeded artwork keys and any RomM, RetroAchievements
+   or Home Saves settings are active. Verify any unseeded Ubisoft Connect
+   or Battle.net runtime is deferred to first play or Accounts.
+4. Finish remaining steps, skipping optional frame generation once. Check
+   Home after the library build, and check Steam's runtime status as its
+   hidden client warms up (launch the DRM game in PC-23).
 
-**Pass:** Each step accepts gamepad input; skipping works; Home shows at the
-end with seeded artwork keys active (game art loads).
-**Fail:** Stuck step; seed values ignored.
+**Pass:** Wrong PIN refused with clean layout; correct PIN restores all
+seeded accounts and secret settings without manual typing or daemon restart,
+including Discord and Fluxer immediately. The PIN is consumed once. Code 1
+transitions directly to numbered Code 2; Skip works and Code 2 approval
+advances setup immediately, with no visible Valve login window. Steam
+bootstraps silently; no heavy Wine runtime blocks onboarding. Each step
+accepts gamepad input; Home shows with seeded artwork keys active.
+**Fail:** Stuck step; seed values ignored; overlapping PIN error; extra Steam
+step, visible runtime login window or setup waits for runtime downloads.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-21 — GPU, Vulkan and Gamescope sanity
+**Preconditions:** Onboarding completed; native Vulkan and Proton games available.
 1. **System › About this console**: check GPU and driver.
 2. Launch a native Vulkan game and a Proton game; turn on **Performance
    overlay** from the Guide (Detailed).
@@ -280,9 +339,10 @@ display's native resolution and refresh; overlay shows GPU load and FPS; no
 tearing or black frames on game switch.
 **Fail:** Software rendering (llvmpipe), wrong resolution, crashes.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-22 — Multi-controller
+**Preconditions:** Two controllers and a local co-op game available.
 1. Connect an Xbox-style pad (USB) and a second pad (Bluetooth, pair it via
    **System › Controllers** / Quick settings › Bluetooth).
 2. **System › Controllers**: check both listed with player numbers; press A on
@@ -295,21 +355,48 @@ tearing or black frames on game switch.
 opens the Guide from either pad.
 **Fail:** Second pad ignored, slots swap, Guide dead.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-23 — Stores and launchers
-1. Sign in to Steam, Epic, GOG, Xbox (Game Pass), EA, Ubisoft and Battle.net
-   from **Accounts**.
-2. Install and launch one game from each store you have; quit each from the
-   Guide (**Quit game**).
+**Preconditions:** PC-20 passed; owned games, test accounts and a stale Connect
+login available. Record per-store results.
+1. Use the Steam approvals and seeded Epic, GOG, Xbox (Game Pass), EA,
+   Ubisoft and Battle.net accounts from PC-20. Install and launch one game
+   from each store you have; for Steam include an owned DRM game once
+   Valve's hidden runtime is ready. Quit each from the Guide (**Quit game**)
+   and quickly launch the next (include a fast-opening port/Flatpak if
+   available).
+2. In Xbox Accounts repeat an embedded sign-in with a passkey-enabled
+   Microsoft account; verify password, code or Authenticator fallback.
+3. If seeded runtime signed in, verify the first Battle.net / Ubisoft
+   launch uses the seed. Exercise fresh Battle.net runtime sign-in from
+   **System › Accounts** or first play with an unseeded/signed-out runtime.
+   With the automatic OSK open, type using pad buttons, sticks and touchpad
+   (where present); confirm no inputs click or operate the launcher
+   underneath. Press B to close the OSK; Guide + X reopens it.
+4. With a consumed/stale Ubisoft `ConnectSecureStorage.dat` (e.g. a
+   remember-me token used on another machine), select the runtime **Sign in
+   to … again** row in Accounts. Wait through splash and updater for the
+   login form. Type email with the OSK, press **Tab**, then type password.
+   Complete the login and launch a Ubisoft game.
 
 **Pass:** Each sign-in completes; installs show in **Downloads**; each game
-starts within a reasonable time and quits back to Home cleanly.
-**Fail:** Sign-in loops, install stalls, game never shows or can't quit.
+starts within a reasonable time and quits back to Home cleanly. DRM play
+works with the background Steam login; previous game units are gone, only
+one game runs and fast-opening windows lift the launch cover. Xbox provides
+a usable fallback. Seeded runtime sign-ins work when valid; Battle.net's
+OSK captures all pad input (including hidraw), B closes only the OSK.
+Connect's stale sign-in recovers, with the email field clicked automatically
+and OSK Tab clicking the password field so it accepts typing.
+**Fail:** Sign-in loops, forced passkey, install stalls, launch cover sticks,
+prior game stays running, DRM prompts for another sign-in, unintended
+Battle.net clicks, Connect exits after two seconds with *reinstalling it
+may help*, or either login field fails to accept text.
 
-`[ ] Pass / [ ] Fail / N/A per store / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-24 — Available search
+**Preconditions:** Library built; at least one uninstalled game available.
 1. Go to **Available**, press **Y** (`Y: Search` in the hint bar).
 2. Type part of a title with the on-screen keyboard; open a result.
 
@@ -317,9 +404,10 @@ starts within a reasonable time and quits back to Home cleanly.
 and the result opens its install page.
 **Fail:** Y does nothing on some Available states; results missing stores.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-25 — Mods and community clients (smoke)
+**Preconditions:** A mod-capable game; Titanfall 2 if testing Northstar.
 1. Open a mod-capable game's **Manage mods** and install one mod from the Mod
    store; enable, then disable it; launch the game.
 2. If you own *Titanfall 2*: its page offers **Northstar**; install and launch it.
@@ -327,9 +415,10 @@ and the result opens its install page.
 **Pass:** Mod state matches the game; Northstar launches.
 **Fail:** Mod applied when disabled; Northstar errors.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-26 — Companion computer pairing
+**Preconditions:** Console and laptop on the same network.
 1. On the console open **Companion** / **Files from phone or computer**; note
    the 6-character **Pairing code**.
 2. On a laptop on the same network, open the shown address, enter the code,
@@ -340,13 +429,15 @@ and the result opens its install page.
 reset the code.
 **Fail:** Code rejected, file never arrives.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## E. Updates and recovery
 
 ### PC-40 — Decoupled updates
+**Preconditions:** Network available; no game running. Reuse PC-14's update results
+if already tested.
 1. **System › Updates**: set **Release channel** to Dev; **Check for updates**.
 2. Use **Update Mudos** (console shell, services, store tools) and **Update
    system** (operating system, drivers) separately; restart when asked.
@@ -355,9 +446,10 @@ reset the code.
 CachyOS still boots after **Update system** (PC-14).
 **Fail:** Either update fails or touches the other system.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-41 — Snapshots
+**Preconditions:** An earlier bootable system snapshot exists.
 1. After **Update system**, restart and choose an earlier snapshot from the
    boot menu (**Reset › Show the boot menu on the next start** or Limine's
    **Snapshots**).
@@ -367,29 +459,35 @@ CachyOS still boots after **Update system** (PC-14).
 **Pass:** Snapshot boots; returning works.
 **Fail:** Snapshot unbootable.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-42 — Recovery / factory restore (only with MUDOS-RECOVERY)
-**Preconditions:** Mudos space ≥ 64 GiB (recovery partition exists).
+**Preconditions:** Mudos space ≥ 64 GiB (recovery partition exists) and
+`/usr/lib/mudos/recovery-boot-safe` present on the new ISO install. An
+older install lacking this marker uses the in-place reset path in PC-43.
 1. **System › Reset › Factory restore**, confirm, let it restart into the
    on-disk installer; **cancel** there once and restart; confirm Mudos starts
    with data intact.
-2. Repeat and complete the restore.
+2. Repeat and complete the restore; verify Limine's default entry points at
+   the new root UUID and Mudos boots twice without emergency mode.
 3. Boot CachyOS afterwards.
 
 **Pass:** Cancel leaves everything; the restore reinstalls only `MUDOS-ROOT`
 (Mudos data erased, recovery kept) and Mudos starts at onboarding; **CachyOS
 boots and passes the PC-12 checks again.**
-**Fail:** Restore touches any CachyOS partition or the CachyOS ESP.
+**Fail:** Restore touches any CachyOS partition or the CachyOS ESP; stale root
+UUID or boot failure.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-43 — Factory reset without recovery (slice under 64 GiB)
-**Preconditions:** Installed with 48–63 GiB for Mudos.
+**Preconditions:** Installed with 48–63 GiB for Mudos, or an older install
+without the recovery boot-safe marker. Verify the RC is installed before
+confirming an in-place erase; older installs can display an installer prompt.
 1. **System › Reset › Factory restore**.
 
 **Pass:** Mudos erases its own data and restarts to onboarding without trying
 to boot an on-disk installer; CachyOS untouched.
 **Fail:** Error about a missing installer partition.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`

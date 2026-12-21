@@ -8,7 +8,7 @@ ones passed (for example, store cases assume onboarding is done).
 | Script | Platform | Install path under test |
 |---|---|---|
 | [uat-desktop.md](uat-desktop.md) | Mudos Desktop on a Linux PC (CachyOS) | Update the existing Desktop install, launcher, USB Stick Creator |
-| [uat-bc250.md](uat-bc250.md) | ASRock BC-250 | Factory restore from **System › Reset**, then **Update Mudos** to the RC |
+| [uat-bc250.md](uat-bc250.md) | ASRock BC-250 | **Update Mudos** to the RC before factory restore from **System › Reset**; verify the build again after restore |
 | [uat-steam-deck.md](uat-steam-deck.md) | Steam Deck (LCD or OLED) | USB stick from Mudos Desktop, full-disk (erase) install |
 | [uat-generic-pc.md](uat-generic-pc.md) | Generic desktop PC (AMD / Intel / NVIDIA) | USB stick from Mudos Desktop, **Install alongside existing OS** next to CachyOS |
 
@@ -16,15 +16,19 @@ ones passed (for example, store cases assume onboarding is done).
 
 | Item | Value |
 |---|---|
-| Release | `v2026.12.20-dev.22` (Dev channel pre-release) — record the exact tag you used |
-| Images | `mudos-pc-v2026.12.20.iso`, `mudos-handheld-v2026.12.20.iso`, `mudos-bc250-v2026.12.20.iso` |
-| Desktop | `mudos-desktop-v2026.12.20-dev.22` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
-| Commit | Shown in **System › Updates › Mudos** on a console and in the release notes |
+| Release | `v2026.12.21-dev.10` (Dev channel pre-release) — record the exact tag you used |
+| Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `27c63da` or newer |
+| Desktop | `mudos-desktop-v2026.12.21-dev.10` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
+| Commit | `27c63da` — verify in **System › Updates › Mudos** on a console and in the release notes |
 
-Before starting, confirm all three images and the Desktop bundle in the
-release come from the same commit (the release notes list it). A console that
-reports a different commit in **System › Updates** is not running the build
-under test.
+Before starting, confirm the Desktop bundle and images used for bare-metal
+USB tests come from the same commit. Fresh ISOs from `27c63da` or newer are
+required to exercise both encrypted account seed copying and the fixed on-disk
+Limine recovery reinstall. Updating an existing console leaves its captured
+recovery installer at the version of its original ISO. Update older
+installations to the RC before attempting factory restore so the in-place
+erase guard is active. Record the actual release tag, commit and ISO for each
+run, including any newer build used.
 
 ## Test matrix
 
@@ -33,14 +37,14 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | Area | Desktop | BC-250 | Steam Deck | Generic PC |
 |---|---|---|---|---|
 | Install / restore path | ● update | ● factory restore | ● USB, erase disk | ● USB, alongside CachyOS |
-| USB Stick Creator & `MUDOS-SEED` | ● | — | ○ (consumes seed) | ○ (consumes seed) |
+| USB Stick Creator & PIN-encrypted `MUDOS-SEED` | ● | — | ● (copies and unlocks seed) | ● (copies and unlocks seed) |
 | Live installer (Wi-Fi, OSK, drives) | — | — | ● | ● |
 | Dual-boot partitioning & UEFI | — | — | — | ● |
 | Onboarding | ● | ● | ● | ● |
 | Hardware tuning | — | ● 8-core / 40-CU / fans | ● TDP / refresh / brightness | ○ GPU / Vulkan sanity |
 | Controllers & multi-controller | ○ | ● | ● built-in + external | ● |
-| Steam, Epic, GOG | ● | ● | ● | ● |
-| Game Pass, EA, Ubisoft, Battle.net | ○ | ● | ○ | ● |
+| Steam (two QR approvals on console), Epic, GOG | ● | ● | ● | ● |
+| Game Pass, EA, Ubisoft, Battle.net | ○ | ● | ● | ● |
 | Emulation & native ports | ● | ● | ● | ○ |
 | Kyty (PS5) | — | ● | — | — |
 | Community clients (ReSkate, Northstar) | — | ● | — | ○ |
@@ -51,7 +55,7 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | Updates (Mudos vs System) & snapshots | ● Desktop update | ● | ● | ● |
 | Recovery & factory restore | — | ● | ● on-disk recovery | ○ |
 | Home Saves (Google Drive, SSH) | ○ | ● | ○ | ○ |
-| Fluxer social / DMs | — | ● | ○ | ○ |
+| Discord / Fluxer account seeding; Fluxer DMs | ● seed | ● DMs | ○ seed unlock | ○ seed unlock |
 | Streaming (Sunshine / Moonlight) | — | ● | ○ | ○ |
 | Housekeeping timers | — | ● | ○ | ○ |
 
@@ -64,7 +68,9 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 - Accounts: Steam (with at least one owned native Linux game and one Proton
   game, plus *skate.* and *Titanfall 2* for community-client cases), Epic, GOG,
   Xbox / Game Pass Ultimate or PC Game Pass, EA app, Ubisoft Connect,
-  Battle.net, Google (Drive), Fluxer, RetroAchievements (optional).
+  Battle.net, Google (Drive), Discord, Fluxer, RetroAchievements (optional).
+  Have Steam Guard on the phone ready for two independent QR approvals and
+  an owned Steam game that requires Valve's DRM runtime.
 - Keys: SteamGridDB API key, IGDB/Twitch client ID + secret, RomM server URL
   and API token (if testing RomM).
 - An SSH server you control (for Home Saves over SSH) — any Linux box with
@@ -96,7 +102,7 @@ Copy this for every failure, and put its ID in the result line's Notes.
 
 ```
 ID:              (e.g. PC-07 / BUG-PC-3)
-Build:           v2026.12.20-dev.22 · commit <sha> · image <pc|handheld|bc250>
+Build:           v2026.12.21-dev.10 · commit 27c63da · image <desktop|pc|handheld|bc250>
 Platform:        BC-250 | Steam Deck LCD/OLED | PC (CPU / GPU / board) | Desktop (distro)
 Test case:       <ID and title>
 Severity:        Blocker | Major | Minor | Cosmetic
@@ -117,8 +123,11 @@ workaround; **Minor** — fails with a workaround or cosmetic data issue;
 
 RC1 is accepted when, for every platform script:
 
-1. All cases are executed and have a result (Pass, Fail with a bug, or
-   **N/A** with a reason such as "no Battle.net account").
+1. All cases are executed and have a result (Pass, Fail or Blocked with a bug,
+   or **N/A** with a reason such as "no Battle.net account"). For cases
+   covering several stores or optional variants, record results per store or
+   variant in Notes and explain any N/A. Keep PINs, passwords, tokens and
+   secret keys out of notes, screenshots and attached logs.
 2. **Zero Blocker** bugs open. In particular: no data loss on the BC-250,
    Steam Deck or the PC's CachyOS install; every platform installs/restores and
    reaches Home; CachyOS still boots and its files are intact after the

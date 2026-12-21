@@ -6,6 +6,9 @@ sticks made here are used by [uat-steam-deck.md](uat-steam-deck.md) and
 [uat-generic-pc.md](uat-generic-pc.md). See [README.md](README.md) for
 prerequisites, logs, the bug template and sign-off.
 
+**Build under test:** `v2026.12.21-dev.10` (`27c63da`). Use fresh ISOs from
+`27c63da` or newer for the USB tests.
+
 **Machine:** CachyOS (or another Arch-based desktop) with GNOME/KDE, a GPU
 that runs Proton games, Steam installed, internet, a 16 GB+ USB stick you can
 erase, and administrator (polkit) rights.
@@ -15,13 +18,14 @@ erase, and administrator (polkit) rights.
 ## A. Update and onboarding
 
 ### DSK-01 — Find how Desktop is installed
+**Preconditions:** Mudos Desktop is installed on this PC.
 1. In a terminal: `which -a mudos-desktop`.
 
 **Pass:** One result: `~/.local/bin/mudos-desktop` (user install) or
 `/usr/bin/mudos-desktop` (system-wide). Record which.
 **Fail:** Two different installs (remove one and note it).
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-02 — Update the existing install
 **Preconditions:** Previous Desktop version installed and used (has
@@ -37,27 +41,46 @@ system-wide equivalent) and, if the SDK is present, *Discord: helper
 installed*; the app starts; previous settings, keys and library are kept.
 **Fail:** Installer error, app doesn't start, settings lost.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-03 — Onboarding (fresh profile)
+**Preconditions:** DSK-02 passed; back up the profile, have test accounts and a RomM
+server available. Close Desktop before moving the profile.
 1. Start with a clean profile: `mv ~/.config/mudos ~/.config/mudos.bak` (restore
    it afterwards) and launch `mudos-desktop --onboarding`.
 2. Walk every step: tool checks (**Re-check**, **Install Bundled Tools**),
-   stores (Steam API key + **Save**, store **Sign In** buttons), artwork keys
+   stores (Steam API key + **Save**, Epic, GOG and **Xbox / Game Pass** sign-in), artwork keys
    (**Verify & Save Keys**), RomM / RetroAchievements; use **Back**, **Skip for
    Now** and **Skip Setup** once each.
+3. Sign in to Epic and GOG via an SSO provider that opens a pop-up. Repeat
+   using **Open in External Browser** and complete the paste step.
+4. In the embedded Xbox sign-in, use password, code or Authenticator approval
+   with a Microsoft account that has a passkey configured.
+5. Connect RomM using its server address and **Pairing Code or API Token**.
+   Pair once with **Address at home** empty, then again with the optional
+   local address filled in. Verify the library loads through that address at
+   home.
+6. Sign in to Discord (with the Discord helper installed). Check the device
+   code while waiting, approve in the browser and watch the row update.
 
 **Pass:** Each step saves what it shows; missing tools are reported with an
-**Install Now** / **Copy Command** fix; skipping leaves the app usable.
-**Fail:** A step crashes or loses entered values.
+**Install Now** / **Copy Command** fix; skipping leaves the app usable. SSO
+pop-ups and external browser completion work. Xbox offers password, code or
+Authenticator instead of forcing a passkey prompt. RomM pairs with or without
+the optional local URL. Discord displays its device code, then shows
+**Connected** / **Connected ✓** without restarting onboarding.
+**Fail:** A step crashes or loses entered values; SSO reload loop; forced
+passkey; RomM pairing code treated as the local URL; stale Discord sign-in row.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## B. Library and launching
 
 ### DSK-10 — Unified library
+**Preconditions:** Desktop updated; onboarding completed or skipped; restore the
+original profile if needed.
 1. Sign in or link: Steam, Epic, GOG, EA, Ubisoft, Battle.net; enable Flatpak
    games, emulation (ROM folder) and Ports.
 2. Open **Home** / Library and filter by each source.
@@ -67,9 +90,10 @@ source badges; empty sources show **No Games Found Yet** guidance rather than
 errors.
 **Fail:** Duplicates, missing sources, crash on filter.
 
-`[ ] Pass / [ ] Fail / N/A per source / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-11 — Launch games
+**Preconditions:** Test games are installed or ready to install in each available source.
 1. Launch: a native Steam game, a Proton Steam game, an Epic game, a GOG game,
    an emulated ROM, a native port, a Flatpak game.
 2. Quit each from inside the game.
@@ -78,19 +102,28 @@ errors.
 notices when it quits.
 **Fail:** A launch fails or leaves Desktop thinking the game still runs.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-12 — Native Steam Workshop link
+**Preconditions:** Two installed Steam games, one with and one without the Steam
+store's Workshop category.
 1. Open an installed Steam game that has a Workshop.
-2. Its page shows **Steam Workshop**; press it.
+2. Its page shows **Steam Workshop**; press it with the Steam client stopped
+   so the cold-start path is tested. Repeat with Steam already running.
+3. Open an installed Steam game whose store page has no Workshop category.
+   Check that **Steam Workshop** is absent and that **Mods** remains
+   available.
 
 **Pass:** Opens the game's Workshop in the Steam client (not a browser
-login page).
-**Fail:** Button missing or opens the wrong page.
+login page), including after Steam starts from cold. Only Workshop games
+offer the Workshop link; Mods remains available.
+**Fail:** Button missing on a Workshop game, shown on a game without Workshop,
+or opens the wrong page.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-13 — Available store and downloads
+**Preconditions:** Desktop running with internet access.
 1. Browse the store view (*Loading Store & PC Ports…*); search; install a
    free game or port.
 2. Watch **Downloads & Installs**.
@@ -99,7 +132,7 @@ login page).
 the library when done.
 **Fail:** *Store unavailable* with network up.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
@@ -108,17 +141,30 @@ the library when done.
 Open with **USB Stick Creator** from the app, or `mudos-desktop --usb-creator`.
 
 ### DSK-20 — Builds and channels
+**Preconditions:** Updated USB Stick Creator is open; internet access and, for the
+local-build check, a source checkout.
 1. Check the three builds: **Standard PC Build**, **Handheld Build (Steam
    Deck)**, **ASRock BC-250 Build**, each with its description.
 2. **Release Channel**: switch **Main (Stable)** ↔ **Dev (Pre-release)**.
+3. For any published RC ISO, verify its size is less than 2 GiB and record
+   its release tag/commit.
+4. Select **Build Local ISO** if running from a source checkout. Cancel or
+   refuse administrator authorization when prompted; confirm the creator
+   returns to an actionable state with an explanation.
 
 **Pass:** Each build/channel looks up the right ISO (*Looking up latest … ISO
 (Dev)*), or explains *No published … ISO release found* for a missing one.
-**Fail:** Wrong ISO name or channel.
+Published ISO assets are below the GitHub release size limit. Refused
+authorization or a failed local build shows a clear error and permits
+retry.
+**Fail:** Wrong ISO name or channel; ISO exceeds the release size limit;
+failed local build stays stuck.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-21 — Steam Deck ISO download, cancel and restart
+**Preconditions:** Disposable USB stick selected; handheld release ISO available and
+not already cached.
 1. Choose **Handheld Build (Steam Deck)**, **Use latest GitHub Release ISO**,
    Dev; start **Create Bootable USB** with a stick selected; cancel during
    *Downloading Mudos OS ISO…* with the cancel button.
@@ -132,9 +178,10 @@ restarted from 0 — restart is acceptable for RC1) and verifies the SHA-256.
 **Fail:** Hangs on cancel; a partial file is used; checksum error on a good
 connection.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-22 — Generic PC ISO download and cache
+**Preconditions:** Standard PC release ISO available; enough disk space for the download.
 1. **Standard PC Build**; download to completion.
 2. Repeat the selection: it shows *Using cached …* and verifies instead of
    downloading again.
@@ -142,9 +189,10 @@ connection.
 **Pass:** Download, verification and cache reuse work.
 **Fail:** Re-downloads every time; verification skipped.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-23 — Drive selection and safety
+**Preconditions:** A removable stick and optional external USB SSD are available.
 1. **Refresh Drives** with no stick, then with the stick, then with an
    external USB SSD.
 2. Check the internal drives are never listed.
@@ -154,9 +202,11 @@ plug one in and refresh* when none); the confirmation names the device
 (*Erase /dev/sdX and flash …?*).
 **Fail:** An internal or system drive offered.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-24 — Cancel mid-write and mid-verify
+**Preconditions:** Disposable stick and verified fresh ISO available; administrator
+access.
 1. Start a write (**Erase & Flash USB**); approve the administrator prompt
    (*Waiting for administrator authorization*).
 2. Cancel during *Writing USB…*; check the stick; start again.
@@ -167,9 +217,11 @@ creation. A USB write may leave an incomplete image.*); the stick is not
 reported as ready; the next attempt writes and verifies from scratch.
 **Fail:** Cancel ignored; a half-written stick reported as ready.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-25 — Full write, verification and MUDOS-SEED
+**Preconditions:** Fresh handheld and PC ISOs; two disposable sticks and test
+accounts from README.md. Record results per store and per stick.
 1. Fill the seed: **Wi-Fi Network Name (SSID, optional)** and **Wi-Fi
    Passphrase**, **Default Theme** (**Liquid (Default)**), **Default
    Performance Overlay** (**Compact**/**Detailed**), **Enable Frame Generation
@@ -178,52 +230,93 @@ reported as ready; the next attempt writes and verifies from scratch.
    **RetroAchievements Username** / **Web API Key**, **Home Save Backup Host
    (SFTP)** / **Username** / **Remote Folder**. Use **Import from Mudos
    Desktop** to pre-fill keys once.
-2. **Create Bootable USB**; wait for *Adding the console to Home Saves…* (when
+2. In **Accounts to Pre-Seed (Optional)** enable **Pre-seed my accounts**.
+   Sign in to Epic Games, GOG, EA, Ubisoft, Battle.net, Xbox / Game Pass,
+   Discord and Fluxer (approve the social device handoffs in the browser).
+   Confirm each row shows the intended account. Check the six-digit
+   **Console PIN**, including leading zeros if present, and use **Make a new
+   PIN** once. Keep the final PIN privately until first boot.
+3. Check **Also sign in to launcher runtimes** enables the separate
+   Ubisoft Connect and Battle.net runtime rows. For one stick test these
+   optional sign-ins (each installs its Windows client in staging); leave
+   them off on the other stick to exercise deferred runtime sign-in.
+4. Check that account sign-ins run in the separate staging home
+   (`~/.cache/mudos/usb-staging` by default). Confirm the Desktop's own
+   store/social sessions remain usable. Xbox uses the shared Secret Service
+   keyring by design.
+5. Choose **One-time stick** (on by default) for the Deck stick, off for the
+   PC stick. **Create Bootable USB**; wait for *Adding the console to Home Saves…* (when
    Home Saves is set up on this PC) and verification.
-3. Re-plug the stick; mount the `MUDOS-SEED` partition and open
-   `mudos-seed.json`.
+6. Confirm the completion dialog displays the chosen Console PIN. Re-plug
+   the stick, mount `MUDOS-SEED` and check both `mudos-seed.json` and
+   `mudos-accounts.enc`. Inspect the JSON locally for Wi-Fi, time zone,
+   appearance/defaults and the correct `accountsOneTime` boolean. Check
+   that storage of store/social tokens and secret settings is confined to the
+   encrypted bundle.
+7. After a successful write, check the staging home has been removed. Enable
+   pre-seeding again for the second stick and verify the staging store/social
+   sign-ins start fresh (except shared Xbox keyring state). Sign in separately,
+   select the other one-time setting, record its PIN privately and repeat
+   the write and verification.
 
 **Pass:** *Bootable Mudos (…) USB stick created.* / **USB Stick Ready**; the
-seed file holds the values entered, with no Steam/Epic/
-GOG sign-in tokens (*OAuth sign-ins stay on the target device*); a Home Saves
-key for the new console is listed when Home Saves is on.
-**Fail:** Verification fails; seed missing fields or contains live tokens.
+PIN is six digits, and both seed files exist on each stick. The JSON has the
+expected non-account settings and wipe flag, with no plaintext store/social
+tokens or metadata, RomM, RetroAchievements or Home Saves secrets. Each write
+cleans up its staging sign-ins, and the original Desktop accounts still work.
+A Home Saves key for the new console is listed when Home Saves is on. SD-05,
+SD-06, PC-09 and PC-20 verify copy, wipe choice and PIN unlock end to end.
+**Fail:** Verification fails; missing encrypted bundle; plaintext credentials;
+incorrect PIN display or wipe flag; stale staging accounts carried to the
+next stick; original store sessions lost.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-26 — Export seed only and local ISO
+**Preconditions:** Portable keys filled in; a spare disposable stick, or re-create
+the DSK-25 stick before DSK-27.
 1. **Export Seed File Only** → **Save mudos-seed.json…**; inspect it.
-2. **Choose Local .iso…** with a downloaded ISO; write a stick from it.
+2. **Choose Local .iso…** with a fresh ISO built from `27c63da` or newer;
+   disable account pre-seeding and write a stick from it.
 
-**Pass:** Exported file matches DSK-25's fields; local ISO path shown (*Local
-ISO: …*) and written/verified.
+**Pass:** Exported JSON contains the configured portable keys and preferences,
+without live store/social account tokens. Local ISO path shown (*Local
+ISO: …*) and written/verified. With pre-seeding disabled the stick contains
+the configuration JSON only.
 **Fail:** Export empty; local ISO ignored.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-27 — Sticks boot (cross-check)
+**Preconditions:** Both DSK-25 sticks are ready and still contain their encrypted
+account bundles.
 1. Use the Deck stick in [uat-steam-deck.md](uat-steam-deck.md) SD-02 and the PC
    stick in [uat-generic-pc.md](uat-generic-pc.md) PC-03.
 
 **Pass:** Both boot and their seeds are detected by the installer.
+**Fail:** Either stick fails to boot or its configuration seed is not detected.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ---
 
 ## D. Desktop updates and settings (smoke)
 
 ### DSK-30 — Settings persistence
+**Preconditions:** Desktop updated and running.
 1. Change a setting (theme/defaults), quit, restart Desktop, then reboot.
 
 **Pass:** Settings kept.
+**Fail:** Settings lost on app restart or reboot.
 
-`[ ] Pass / [ ] Fail / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### DSK-31 — Guide overlay and mods (smoke)
+**Preconditions:** A game with Guide support and a mod-capable game are available.
 1. Launch a game from Desktop and open the Guide overlay (if enabled).
 2. On a mod-capable game, open **Mods**, install and enable one mod.
 
 **Pass:** Overlay shows over the game; mod applied on next launch.
+**Fail:** Guide fails over a supported game or mod is not applied.
 
-`[ ] Pass / [ ] Fail / N/A / Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
