@@ -26,6 +26,7 @@ from gi.repository import Adw, GLib, Gtk
 from ..daemon import DaemonClient
 from ..dialogs import open_provider_signin_dialog
 from ..guides import open_url
+from .seed_rows import SOCIAL, handoff_toast, social_row
 
 STORES = (
     ("epic", "Epic Games"),
@@ -119,7 +120,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         super().__init__(
             title="3. Accounts to Pre-Seed (Optional)",
             description="Sign in to your stores here and the new console starts signed in: on its first "
-                        "start it asks only for the PIN below (and Steam's QR code). The sign-ins are "
+                        "start it asks only for the PIN below (and Steam's two QR codes). The sign-ins are "
                         "encrypted on the USB stick and leave this PC once the stick is written.",
         )
         self.parent_win = parent_win
@@ -152,6 +153,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         for pid, name in STORES:
             self._add_row(pid, name, lambda p=pid: self._sign_in(p))
         self._add_row("discord", "Discord", self._sign_in_discord)
+        self._add_row("fluxer", "Fluxer", self._sign_in_fluxer)
         self.runtimes = Adw.SwitchRow(
             title="Also sign in to launcher runtimes",
             subtitle="Ubisoft Connect and Battle.net start signed in too. Installs each Windows client "
@@ -249,15 +251,15 @@ class AccountsGroup(Adw.PreferencesGroup):
         if err or not isinstance(r, dict):
             return
         nets = {n.get("id"): n for n in r.get("networks") or [] if isinstance(n, dict)}
-        d = nets.get("discord")
-        row, btn = self._rows["discord"]
-        row.set_visible(bool(d))
-        if d and d.get("state") == "ready":
-            row.set_subtitle("Signed in ✓")
-            btn.set_sensitive(False)
-        elif d:
-            row.set_subtitle("Connecting…" if d.get("state") == "checking" else "Not signed in")
-            btn.set_sensitive(True)
+        self._social = nets
+        for nid, _name in SOCIAL:
+            state = social_row(nets.get(nid))
+            row, btn = self._rows[nid]
+            row.set_visible(state["visible"])
+            if state["visible"]:
+                row.set_subtitle(GLib.markup_escape_text(state["subtitle"]))
+                btn.set_label(state["label"])
+                btn.set_sensitive(state["sensitive"])
 
     # ---- sign-ins -----------------------------------------------------------
     def _sign_in(self, pid: str) -> None:
@@ -293,15 +295,37 @@ class AccountsGroup(Adw.PreferencesGroup):
                 return
             if isinstance(r, dict) and r.get("url"):
                 open_url(str(r["url"]), self.parent_win)
-                code = str(r.get("code") or "")
-                self.on_toast("Approve Mudos in your browser" + (f" — code {code}" if code else ""))
+                self.on_toast(handoff_toast(r, "Discord"))
             self.refresh()
 
         client.call("social.signIn", {"network": "discord"}, started)
 
+    def _sign_in_fluxer(self) -> None:
+        """Fluxer's device handoff, on the staging daemon: a browser page
+        approves the code, the staging daemon's poll saves the session, and
+        the stick carries it (seed_accounts collects providers/fluxer)."""
+        client = self.staging.client
+        if client is None:
+            return
+        if (self._social.get("fluxer") or {}).get("signedIn"):
+            client.call("social.signOut", {"network": "fluxer"}, lambda *_: self.refresh())
+            return
+
+        def started(r, err) -> None:
+            if err:
+                self.on_toast(str(err))
+                return
+            if isinstance(r, dict) and r.get("url"):
+                open_url(str(r["url"]), self.parent_win)
+                self.on_toast(handoff_toast(r, "Fluxer"))
+            self.refresh()
+
+        client.call("social.signIn", {"network": "fluxer"}, started)
+
     # ---- writing the stick ----------------------------------------------------
     def signed_in(self) -> list[str]:
         names = [name for pid, name in STORES if (self._providers.get(pid) or {}).get("account")]
+        names += [name for nid, name in SOCIAL if social_row(self._social.get(nid))["signed_in"]]
         return names
 
     def build_bundle(self, settings: dict[str, Any] | None, *, pin: str, runtimes: bool) -> bytes | None:
