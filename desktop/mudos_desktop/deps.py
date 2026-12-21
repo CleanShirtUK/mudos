@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -39,6 +40,7 @@ class SystemPackage:
     check_bins: tuple[str, ...] = ()
     check_files: tuple[str, ...] = ()
     check_flatpak: str = ""
+    check_modules: tuple[str, ...] = ()   # Python modules this package provides
 
 
 @dataclass(frozen=True)
@@ -183,6 +185,15 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         apt="",
         check_bins=("xodus-cli",),
     ),
+    "cryptography": SystemPackage(
+        id="cryptography",
+        name="Python cryptography",
+        description="Encrypts the accounts the USB creator puts on a stick (AES-256-GCM with your PIN)",
+        pacman="python-cryptography",
+        dnf="python3-cryptography",
+        apt="python3-cryptography",
+        check_modules=("cryptography",),
+    ),
     "webkit": SystemPackage(
         id="webkit",
         name="WebKitGTK 6",
@@ -257,6 +268,13 @@ FEATURES: tuple[FeatureSpec, ...] = (
         packages=("rclone",),
     ),
     FeatureSpec(
+        id="usb_accounts",
+        title="Pre-Seed Accounts on USB Sticks",
+        subtitle="Sign a new console in to your stores from here: the USB creator encrypts the sign-ins with a PIN",
+        default_enabled=True,
+        packages=("cryptography", "webkit"),
+    ),
+    FeatureSpec(
         id="iso_builder",
         title="Local OS ISO Builder",
         subtitle="Build bootable Mudos OS (PC, BC-250, Handheld) ISOs locally on Arch/CachyOS",
@@ -317,6 +335,9 @@ def is_package_installed(pkg_id: str) -> bool:
             return True
     for raw in spec.check_files:
         if Path(raw).expanduser().exists():
+            return True
+    for mod in spec.check_modules:
+        if importlib.util.find_spec(mod) is not None:
             return True
     if spec.check_flatpak and shutil.which("flatpak"):
         r = subprocess.run(

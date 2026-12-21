@@ -1,0 +1,300 @@
+"""The PIN-encrypted accounts bundle (mudos-accounts.enc): Mudos Desktop
+collects the sign-ins from its staging home, the console unlocks them with
+the PIN once, writes each where its provider reads it and deletes the bundle."""
+
+import asyncio
+import base64
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from mudosd import seed  # noqa: E402
+from mudosd import seed_accounts as sa
+
+FAST_N = 2 ** 10   # scrypt cost for tests only
+
+
+class Db:
+    def __init__(self):
+        self.values = {}
+
+    def setting(self, k, d=None):
+        return self.values.get(k, d)
+
+    def set_setting(self, k, v):
+        self.values[k] = v
+
+
+def make_ctx(home: Path):
+    config = home / ".config/mudos"
+    paths = SimpleNamespace(home=home, config=config, games=home / "Games",
+                            provider_config=lambda p: config / "providers" / p)
+    refreshed = []
+    library = SimpleNamespace(providers={"epic": 1, "gog": 1, "xodus": 1}, refresh=refreshed.append)
+    ctx = SimpleNamespace(paths=paths, db=Db(), library=library, refreshed=refreshed)
+    ctx.seed = seed.SeedService(ctx)
+    return ctx
+
+
+USER_REG = """WINE REGISTRY Version 2
+;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000
+
+#arch=win64
+
+[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Identity] 1797765292
+#time=1dd
+"Mode"=dword:00000001
+
+[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1797765292
+#time=1dd8bfea8914c7e
+"WebToken"="secret-web-token"
+"Account"="12345"
+
+[Software\\\\Wine] 1797765292
+"Version"="win10"
+"""
+
+SYSTEM_REG = """WINE REGISTRY Version 2
+
+[Software\\\\Microsoft\\\\Cryptography] 1797275375
+#time=1dd8bfea8914c7e
+"MachineGuid"="e253629b-5bfb-4c1c-a1f2-d5695d89aca8"
+
+[Software\\\\Microsoft\\\\Windows NT] 1
+"""
+
+
+def signed_in_home(home: Path) -> None:
+    """A staging home signed in to a few stores and both launcher runtimes."""
+    cfg = home / ".config/mudos"
+    (cfg / "providers/epic").mkdir(parents=True)
+    (cfg / "providers/epic/user.json").write_text('{"refresh_token": "epic"}')
+    (cfg / "providers/gog").mkdir(parents=True)
+    (cfg / "providers/gog/auth.json").write_text('{"gog": 1}')
+    (cfg / "providers/ubisoft").mkdir(parents=True)
+    (cfg / "providers/ubisoft/auth.json").write_text('{"ubi": 1}')
+    (home / ".local/share/optima").mkdir(parents=True)
+    (home / ".local/share/optima/auth.toml").write_text('ticket = "x"\n')
+    (cfg / "providers/xodus").mkdir(parents=True)
+    (cfg / "providers/xodus/auth.json").write_text('{"x": 1}')
+    (home / ".config/mudos/discord").mkdir(parents=True)
+    (home / ".config/mudos/discord/token.json").write_text('{"d": 1}')
+    ubi = home / ".local/share/optima/connect-prefix"
+    lg = ubi / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher"
+    lg.mkdir(parents=True)
+    (lg / "ConnectSecureStorage.dat").write_bytes(b"\x01\x02storage")
+    (lg / "settings.yaml").write_text("a: 1\n")
+    (ubi / "system.reg").write_text(SYSTEM_REG)
+    bn = home / "Games/prefixes/battlenet-client"
+    (bn / "drive_c/users/steamuser/AppData/Roaming/Battle.net").mkdir(parents=True)
+    (bn / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config").write_text("{}")
+    (bn / "user.reg").write_text(USER_REG)
+
+
+class CryptoTest(unittest.TestCase):
+    def test_round_trip_and_wrong_pin(self):
+        payload = {"version": 1, "accounts": {"epic": {"files": {"config:x": "eA=="}}}}
+        data = sa.encrypt_bundle(payload, "012345", n=FAST_N)
+        self.assertNotIn(b"eA==", data)
+        self.assertEqual(sa.bundle_header(data)["accounts"], ["epic"])
+        self.assertEqual(sa.decrypt_bundle(data, "012345"), payload)
+        with self.assertRaises(sa.BadPin):
+            sa.decrypt_bundle(data, "012346")
+
+    def test_header_is_authenticated(self):
+        data = sa.encrypt_bundle({"accounts": {"epic": {}}}, "111111", n=FAST_N)
+        doc = json.loads(data)
+        doc["header"]["accounts"] = ["epic", "gog"]
+        with self.assertRaises(sa.BadPin):
+            sa.decrypt_bundle(json.dumps(doc).encode(), "111111")
+
+    def test_pin_must_be_six_digits(self):
+        self.assertTrue(sa.valid_pin(sa.new_pin()))
+        for bad in ("12345", "1234567", "12a456", ""):
+            self.assertFalse(sa.valid_pin(bad))
+        with self.assertRaises(ValueError):
+            sa.encrypt_bundle({}, "123")
+
+    def test_default_cost_is_scrypt_2_17(self):
+        data = sa.encrypt_bundle({"accounts": {}}, "123456")
+        self.assertEqual(sa.bundle_header(data)["kdf"]["n"], 2 ** 17)
+
+
+class RegistryTest(unittest.TestCase):
+    def test_section_read_and_replace(self):
+        body = sa.reg_section(USER_REG, sa.UNIFIED_AUTH_KEY)
+        self.assertIn('"WebToken"="secret-web-token"', body)
+        fresh = USER_REG.replace('"WebToken"="secret-web-token"\n"Account"="12345"\n', "")
+        out = sa.set_reg_section(fresh, sa.UNIFIED_AUTH_KEY, ['"WebToken"="new"'])
+        self.assertEqual(sa.reg_section(out, sa.UNIFIED_AUTH_KEY), ['"WebToken"="new"'])
+        self.assertEqual(sa.reg_section(out, r"Software\Wine"), ['"Version"="win10"'])
+        self.assertEqual(out.count("UnifiedAuth]"), 1)
+
+    def test_section_added_when_missing(self):
+        out = sa.set_reg_section("WINE REGISTRY Version 2\n", sa.UNIFIED_AUTH_KEY, ['"A"="1"'])
+        self.assertIn("[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth]", out)
+        self.assertEqual(sa.reg_section(out, sa.UNIFIED_AUTH_KEY), ['"A"="1"'])
+
+    def test_machine_guid(self):
+        self.assertEqual(sa.machine_guid(SYSTEM_REG), "e253629b-5bfb-4c1c-a1f2-d5695d89aca8")
+        out = sa.set_machine_guid(SYSTEM_REG, "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(sa.machine_guid(out), "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(sa.machine_guid(sa.set_machine_guid("", "11111111-2222-3333-4444-555555555555")),
+                         "11111111-2222-3333-4444-555555555555")
+        with self.assertRaises(ValueError):
+            sa.set_machine_guid(SYSTEM_REG, "nope")
+
+
+class CollectTest(unittest.TestCase):
+    def test_collects_signed_in_accounts_and_runtimes(self):
+        home = Path(tempfile.mkdtemp())
+        signed_in_home(home)
+        with mock.patch.object(sa, "keyring_lookup", side_effect=lambda n: f"secret-{n}"):
+            got = sa.collect_accounts(sa.Roots.for_home(home))["accounts"]
+        self.assertEqual(set(got), {"epic", "gog", "ubisoft", "xodus", "discord", sa.UBISOFT_RUNTIME,
+                                    sa.BATTLENET_RUNTIME})
+        self.assertIn("share:optima/auth.toml", got["ubisoft"]["files"])
+        self.assertEqual(set(got["xodus"]["keyring"]), set(sa.XODUS_KEYRING_ITEMS))
+        self.assertEqual(got[sa.UBISOFT_RUNTIME]["machineGuid"], "e253629b-5bfb-4c1c-a1f2-d5695d89aca8")
+        self.assertEqual(got[sa.BATTLENET_RUNTIME]["unifiedAuth"], ['"WebToken"="secret-web-token"', '"Account"="12345"'])
+
+    def test_xbox_only_as_the_full_keyring_set(self):
+        home = Path(tempfile.mkdtemp())
+        signed_in_home(home)
+        partial = {"user-accounts-v2": "u", "nexus-subscription-v2": "n"}
+        with mock.patch.object(sa, "keyring_lookup", side_effect=partial.get):
+            got = sa.collect_accounts(sa.Roots.for_home(home), runtimes=False)["accounts"]
+        self.assertNotIn("xodus", got)
+
+    def test_include_limits_accounts(self):
+        home = Path(tempfile.mkdtemp())
+        signed_in_home(home)
+        got = sa.collect_accounts(sa.Roots.for_home(home), include={"gog"}, keyring=False)["accounts"]
+        self.assertEqual(set(got), {"gog"})
+
+
+class UnlockTest(unittest.TestCase):
+    def setUp(self):
+        self.src = Path(tempfile.mkdtemp())
+        signed_in_home(self.src)
+        with mock.patch.object(sa, "keyring_lookup", side_effect=lambda n: f"secret-{n}"):
+            payload = sa.collect_accounts(sa.Roots.for_home(self.src))
+        payload["settings"] = {"metadata": {"igdbClientId": "id", "igdbClientSecret": "sec", "sgdbKey": "k"}}
+        self.home = Path(tempfile.mkdtemp())
+        self.ctx = make_ctx(self.home)
+        self.bundle = self.home / ".config/mudos/seed/accounts.enc"
+        sa.write_private(self.bundle, sa.encrypt_bundle(payload, "424242", n=FAST_N))
+        patcher = mock.patch.object(seed, "ETC_ACCOUNTS", self.home / "etc-accounts.enc")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.stored = {}
+        ks = mock.patch.object(sa, "keyring_store", side_effect=lambda n, v: self.stored.__setitem__(n, v) or True)
+        ks.start()
+        self.addCleanup(ks.stop)
+
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def test_status_lists_accounts_before_unlock(self):
+        st = self.ctx.seed.rpc_status()
+        self.assertTrue(st["pendingAccounts"])
+        ids = [a["id"] for a in st["accounts"]]
+        self.assertIn("epic", ids)
+        self.assertIn("settings", ids)
+
+    def test_unlock_writes_files_private_and_deletes_bundle(self):
+        r = self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertTrue(r["ok"], r)
+        epic = self.home / ".config/mudos/providers/epic/user.json"
+        self.assertEqual(epic.read_text(), '{"refresh_token": "epic"}')
+        self.assertEqual(epic.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.home / ".local/share/optima/auth.toml").read_text(), 'ticket = "x"\n')
+        self.assertEqual((self.home / ".config/mudos/discord/token.json").read_text(), '{"d": 1}')
+        self.assertEqual(set(self.stored), set(sa.XODUS_KEYRING_ITEMS))
+        self.assertIn("settings:metadata", r["applied"])
+        self.assertEqual(json.loads((self.home / ".config/mudos/metadata.json").read_text())["igdbClientId"], "id")
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse(self.ctx.seed.rpc_status()["pendingAccounts"])
+        self.assertIn("epic", self.ctx.refreshed)
+        # No prefixes yet: both runtimes wait for them.
+        self.assertEqual(sorted(r["runtimesPending"]), sorted(sa.RUNTIMES))
+
+    def test_wrong_pin_is_rate_limited(self):
+        for i in range(seed.UNLOCK_FREE_TRIES - 1):
+            r = self.run_(self.ctx.seed.rpc_unlock_accounts("000000"))
+            self.assertEqual((r["reason"], r["retryIn"]), ("pin", 0))
+        r = self.run_(self.ctx.seed.rpc_unlock_accounts("000000"))
+        self.assertEqual(r["retryIn"], seed.UNLOCK_BASE_DELAY)
+        # Even the right PIN waits now.
+        r = self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertEqual(r["reason"], "wait")
+        self.assertTrue(self.bundle.exists())
+        self.assertGreater(self.ctx.seed.rpc_status()["retryIn"], 0)
+
+    def test_files_outside_the_whitelist_are_never_written(self):
+        payload = {"accounts": {"epic": {"files": {
+            "home:.bashrc": base64.b64encode(b"evil").decode(),
+            "config:providers/epic/user.json": base64.b64encode(b"{}").decode()}},
+            "evil": {"files": {"home:.profile": base64.b64encode(b"x").decode()}}}}
+        sa.write_private(self.bundle, sa.encrypt_bundle(payload, "424242", n=FAST_N))
+        r = self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        self.assertEqual(r["applied"], ["epic"])
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertFalse((self.home / ".profile").exists())
+
+    def test_discard(self):
+        self.ctx.seed.rpc_discard_accounts()
+        self.assertFalse(self.bundle.exists())
+
+    def test_runtimes_applied_once_prefixes_exist(self):
+        self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        # Connect installed (its own MachineGuid) and Battle.net's prefix made.
+        ubi = self.home / ".local/share/optima/connect-prefix"
+        exe = ubi / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        (ubi / "system.reg").write_text(SYSTEM_REG.replace("e253629b-5bfb-4c1c-a1f2-d5695d89aca8",
+                                                           "99999999-9999-9999-9999-999999999999"))
+        bn = self.home / "Games/prefixes/battlenet-client"
+        bn.mkdir(parents=True)
+        (bn / "user.reg").write_text("WINE REGISTRY Version 2\n")
+        with mock.patch.object(sa, "wineserver_running", return_value=False):
+            done = self.ctx.seed.apply_pending_runtimes()
+        self.assertEqual(sorted(done), sorted(sa.RUNTIMES))
+        self.assertEqual(sa.machine_guid((ubi / "system.reg").read_text()), "e253629b-5bfb-4c1c-a1f2-d5695d89aca8")
+        lg = ubi / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher"
+        self.assertEqual((lg / "ConnectSecureStorage.dat").read_bytes(), b"\x01\x02storage")
+        self.assertIn('"WebToken"="secret-web-token"', sa.reg_section((bn / "user.reg").read_text(), sa.UNIFIED_AUTH_KEY))
+        self.assertTrue((bn / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config").is_file())
+        self.assertEqual(self.ctx.seed.rpc_status()["runtimesPending"], [])
+
+    def test_runtime_waits_for_wineserver(self):
+        self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
+        bn = self.home / "Games/prefixes/battlenet-client"
+        bn.mkdir(parents=True)
+        (bn / "user.reg").write_text("WINE REGISTRY Version 2\n")
+        with mock.patch.object(sa, "wineserver_running", return_value=True):
+            self.assertEqual(self.ctx.seed.apply_pending_runtimes(), [])
+        self.assertIn(sa.BATTLENET_RUNTIME, self.ctx.seed.rpc_status()["runtimesPending"])
+
+
+class SplitSeedTest(unittest.TestCase):
+    def test_secrets_leave_the_plain_seed(self):
+        payload = seed.build_seed_payload(wifi_ssid="home", wifi_psk="pw", romm_url="http://r", romm_token="t",
+                                          igdb_client_id="i", timezone="Europe/London")
+        plain, secret = seed.split_seed(payload)
+        self.assertEqual(plain["wifi"]["ssid"], "home")
+        self.assertEqual(plain["timezone"], "Europe/London")
+        for k in seed.SECRET_SECTIONS:
+            self.assertNotIn(k, plain)
+        self.assertEqual(secret["romm"]["token"], "t")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,7 +6,9 @@ Installs CachyOS + Mudos onto the selected internal drive with:
   - Limine bootloader + Btrfs Snapper rollback snapshots + Plymouth mudos splash
   - Profile-specific kernel & hardware setup (pc | bc250 | handheld)
   - Automatic detection & copy of MUDOS-SEED/mudos-seed.json (mode 0600) so first
-    boot applies Wi-Fi, theme, metadata keys, RomM, RetroAchievements, and Home Saves.
+    boot applies Wi-Fi, theme, metadata keys, RomM, RetroAchievements, and Home Saves,
+    and of MUDOS-SEED/mudos-accounts.enc (PIN-encrypted store sign-ins, 0600) to
+    /etc/mudos/accounts.enc, unlocked once on the console's first start.
 
 Two installation modes:
   erase      the whole drive becomes Mudos (default)
@@ -238,13 +240,37 @@ def copy_seed_if_present() -> bool:
         if r.returncode != 0:
             return False
         src = mnt / "mudos-seed.json"
-        if not src.is_file():
+        accounts = mnt / "mudos-accounts.enc"
+        if not src.is_file() and not accounts.is_file():
             return False
-        dst = MOUNT_ROOT / "etc/mudos/seed.json"
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        os.chmod(dst, 0o600)
-        print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
+        (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
+        one_time = False
+        if src.is_file():
+            dst = MOUNT_ROOT / "etc/mudos/seed.json"
+            shutil.copy2(src, dst)
+            os.chmod(dst, 0o600)
+            try:
+                one_time = json.loads(src.read_text(encoding="utf-8")).get("accountsOneTime") is True
+            except (OSError, ValueError, AttributeError):
+                one_time = False
+            print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
+        if accounts.is_file():
+            # Store and social sign-ins, encrypted with the PIN Mudos Desktop
+            # showed; the console asks for it once, on first start.
+            dst = MOUNT_ROOT / "etc/mudos/accounts.enc"
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                out.write(accounts.read_bytes())
+            os.chmod(dst, 0o600)
+            print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
+            if one_time:
+                # Asked for in Mudos Desktop: the stick keeps no sign-ins once used.
+                if subprocess.run(["mount", "-o", "remount,rw", str(mnt)], capture_output=True).returncode == 0:
+                    try:
+                        accounts.unlink()
+                        print("==> Removed the accounts from the USB stick (one-time).", flush=True)
+                    except OSError:
+                        pass
         return True
     finally:
         subprocess.run(["umount", str(mnt)], check=False)

@@ -24,6 +24,8 @@ from pathlib import Path
 
 LOCAL_SEED = Path("/etc/mudos/seed.json")
 APPLIED_STAMP = Path("/var/lib/mudos/seed-applied")
+ETC_ACCOUNTS = Path("/etc/mudos/accounts.enc")
+ACCOUNTS_STAMP = Path("/var/lib/mudos/seed-accounts-handed-over")
 RUNTIME_DIR = Path("/run/mudos-seed-apply")
 SOCKET_WAIT = 180.0
 REPLY_TIMEOUT = 120.0
@@ -191,8 +193,70 @@ def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> bool:
     return False
 
 
+def write_user_file(directory_fd: int, filename: str, data: bytes, user: pwd.struct_passwd) -> None:
+    tmp = f".{filename}.{secrets.token_hex(8)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            os.fchown(stream.fileno(), user.pw_uid, user.pw_gid)
+        os.replace(tmp, filename, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+    finally:
+        try:
+            os.unlink(tmp, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
+
+
+def hand_over_accounts(user: pwd.struct_passwd) -> None:
+    """Give the PIN-encrypted accounts (mudos-accounts.enc) to the console
+    user's config, where the daemon asks for the PIN and deletes them once
+    unlocked. The daemon cannot delete root's /etc/mudos copy itself."""
+    if ACCOUNTS_STAMP.exists():
+        ETC_ACCOUNTS.unlink(missing_ok=True)
+        return
+    mnt = None
+    src = ETC_ACCOUNTS if ETC_ACCOUNTS.is_file() else None
+    try:
+        if src is None:
+            dev = Path("/dev/disk/by-label/MUDOS-SEED")
+            if not dev.exists():
+                return
+            mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
+            if subprocess.run(["mount", "-o", "ro", str(dev), str(mnt)], capture_output=True, check=False).returncode:
+                mnt.rmdir()
+                mnt = None
+                return
+            if not (mnt / "mudos-accounts.enc").is_file():
+                return
+            src = mnt / "mudos-accounts.enc"
+        data = src.read_bytes()
+        home_fd = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with owned_directory(home_fd, ".config", user) as config_fd, \
+                    owned_directory(config_fd, "mudos", user) as mudos_fd, \
+                    owned_directory(mudos_fd, "seed", user) as seed_fd:
+                write_user_file(seed_fd, "accounts.enc", data, user)
+        finally:
+            os.close(home_fd)
+        # Once only: a stick left plugged in is not handed over again after
+        # the console has unlocked (and deleted) its copy.
+        ACCOUNTS_STAMP.parent.mkdir(parents=True, exist_ok=True)
+        ACCOUNTS_STAMP.write_text("handed over\n", encoding="utf-8")
+        ETC_ACCOUNTS.unlink(missing_ok=True)
+        log.info("Seeded accounts are waiting for their PIN.")
+    finally:
+        if mnt:
+            subprocess.run(["umount", str(mnt)], check=False)
+            mnt.rmdir()
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(levelname)s: %(message)s")
+    try:
+        hand_over_accounts(target_user())
+    except (OSError, KeyError, subprocess.SubprocessError) as err:
+        log.error("Seeded accounts not handed over (%s); another attempt will be made.", type(err).__name__)
     if APPLIED_STAMP.exists():
         # Recover a crash between recording success and removing the seed.
         LOCAL_SEED.unlink(missing_ok=True)

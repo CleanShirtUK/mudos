@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .. import seed_accounts
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import (
     UBISOFT,
@@ -964,6 +965,8 @@ class UbisoftProvider(Provider):
             if rc != 0 or not self.client_installed():
                 detail = (stderr or stdout).strip()[:240]
                 raise ProviderError(f"Could not install Ubisoft Connect: {detail or f'exit {rc}'}")
+        # Signed in on the USB stick (mudos-accounts.enc): Connect starts signed in.
+        await seed_accounts.apply_seeded_runtime(self.ctx, seed_accounts.UBISOFT_RUNTIME, self.connect_prefix)
         return LaunchSpec(
             argv=[self._optima(), "connect", "signin"],
             env=env,

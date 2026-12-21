@@ -35,6 +35,10 @@ class SeedApplyTests(unittest.TestCase):
         self.enterContext(patch.object(seed, "RUNTIME_DIR", self.runtime))
         self.enterContext(patch.object(seed, "LOCAL_SEED", self.local))
         self.enterContext(patch.object(seed, "APPLIED_STAMP", self.stamp))
+        self.etc_accounts = self.root / "etc-accounts.enc"
+        self.accounts_stamp = self.root / "state" / "accounts-handed-over"
+        self.enterContext(patch.object(seed, "ETC_ACCOUNTS", self.etc_accounts))
+        self.enterContext(patch.object(seed, "ACCOUNTS_STAMP", self.accounts_stamp))
         self.enterContext(patch.object(seed.os, "fchown", side_effect=self.record_owner))
 
     def record_owner(self, fd, uid, gid):
@@ -103,6 +107,24 @@ class SeedApplyTests(unittest.TestCase):
              self.assertRaises(OSError), seed.private_seed_copy(self.data, self.user):
             self.fail("incomplete file was passed to the daemon")
         self.assertEqual(list(self.runtime.iterdir()), [])
+
+    def test_accounts_handed_to_console_user_once(self):
+        self.etc_accounts.write_bytes(b'{"header": {}}')
+        self.etc_accounts.chmod(0o600)
+        seed.hand_over_accounts(self.user)
+        dst = self.home / ".config/mudos/seed/accounts.enc"
+        self.assertEqual(dst.read_bytes(), b'{"header": {}}')
+        self.assertEqual(stat.S_IMODE(dst.stat().st_mode), 0o600)
+        self.assertTrue(any(p.parent == dst.parent and uid == self.user.pw_uid and gid == self.user.pw_gid
+                            for p, uid, gid in self.ownership))
+        self.assertFalse(self.etc_accounts.exists())
+        self.assertTrue(self.accounts_stamp.exists())
+        # Unlocked (deleted by the daemon): a copy turning up again is not handed over.
+        dst.unlink()
+        self.etc_accounts.write_bytes(b"again")
+        seed.hand_over_accounts(self.user)
+        self.assertFalse(dst.exists())
+        self.assertFalse(self.etc_accounts.exists())
 
     def test_main_retains_protected_seed_on_failure_then_removes_on_success(self):
         self.local.write_text(json.dumps(self.data))

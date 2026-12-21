@@ -7,6 +7,8 @@ import Mudos
 // companion for keys and logins); (3) frame generation, optional, skipped
 // with one press; on a BC-250, guided tuning, the same; (last) ready, with
 // the buttons worth knowing. Saves brought on a USB stick are set up silently.
+// Accounts signed in on Mudos Desktop's USB creator (mudos-accounts.enc) wait
+// for their 6-digit PIN in a step of their own, right after the welcome.
 FocusScope {
     id: page
     property var shell
@@ -29,11 +31,59 @@ FocusScope {
             }
         })
     }
-    readonly property var ids: ["welcome"].concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
+    // Seeded accounts: asked for once, at the start, like the time zone.
+    property bool askPin: false
+    property bool seedChecked: false
+    property var seedStatus: ({})
+    property var unlocked: null
+    property int pinWait: 0
+    function refreshSeed() {
+        Backend.call("seed.status", {}, (r, e) => {
+            if (e || !r) return
+            page.seedStatus = r
+            if (r.retryIn > 0) page.pinWait = r.retryIn
+            if (!page.seedChecked) {
+                page.seedChecked = true
+                const current = page.at
+                page.askPin = !!r.pendingAccounts
+                const index = page.ids.indexOf(current)
+                if (index >= 0) page.step = index
+            }
+        })
+    }
+    function unlock(pin) {
+        pinEntry.busy = true
+        Backend.call("seed.unlockAccounts", { pin: pin }, (r, e) => {
+            pinEntry.busy = Qt.binding(() => page.pinWait > 0)
+            pinEntry.clear()
+            if (e || !r) {
+                pinEntry.message = e || qsTr("The accounts could not be unlocked.")
+                pinEntry.messageBad = true
+            } else if (r.ok) {
+                page.unlocked = r
+                const n = (r.applied || []).filter(a => a.indexOf(":") < 0 && !a.endsWith("-runtime")).length
+                page.shell.toast(n === 1 ? qsTr("Signed in to 1 account") : qsTr("Signed in to %1 accounts").arg(Format.number(n)), "good")
+                page.step++
+            } else {
+                pinEntry.message = r.reason === "pin"
+                    ? qsTr("That PIN does not match the one Mudos Desktop showed.")
+                    : (r.message || qsTr("The accounts could not be unlocked."))
+                pinEntry.messageBad = true
+                if (r.retryIn > 0) page.pinWait = r.retryIn
+            }
+        })
+    }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: page.pinWait > 0
+        onTriggered: page.pinWait = Math.max(0, page.pinWait - 1)
+    }
+    readonly property var ids: ["welcome"].concat(askPin ? ["pin"] : []).concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
                                .concat(Ui.hardwareProfile === "bc250" ? ["bc250"] : []).concat(["ready"])
     readonly property string at: ids[step] || "ready"
     property var frameGen: ({})
-    Component.onCompleted: { refreshFrameGen(); refreshTime() }
+    Component.onCompleted: { refreshFrameGen(); refreshTime(); refreshSeed() }
     function zoneLabel(id) {
         const z = (page.tz.zones || []).find(x => x.id === id)
         return z ? (z.region === "Other" ? z.city : z.city + ", " + z.region) : ""
@@ -63,12 +113,18 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
-        else if (Buttons.is(event, Buttons.start) && (at === "framegen" || at === "bc250")) { step++; event.accepted = true }   // skip
+        else if (Buttons.is(event, Buttons.start) && (at === "framegen" || at === "bc250" || at === "pin")) { step++; event.accepted = true }   // skip
+        else if (event.key === Buttons.y && at === "pin") {
+            confirm.ask(qsTr("Sign in on the console instead?"),
+                        qsTr("Without the PIN, the accounts on the USB stick can't be used. They are deleted from this console and you sign in to each store yourself."),
+                        qsTr("Delete them"), () => Backend.call("seed.discardAccounts", {}, () => { page.step++ }))
+            event.accepted = true
+        }
         else if (event.key === Buttons.y && at === "accounts") {
             page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }); event.accepted = true
         }
     }
-    onStepChanged: Qt.callLater(() => (at === "accounts" ? accounts : buttons).forceActiveFocus())
+    onStepChanged: Qt.callLater(() => (at === "accounts" ? accounts : at === "pin" ? pinEntry : buttons).forceActiveFocus())
     // Back from guided tuning (done, or put off there): on to the next step.
     property bool bc250Opened: false
     onActiveFocusChanged: {
@@ -79,7 +135,10 @@ FocusScope {
 
     // The theme's page frame round it, as for every settings page (SubPage).
     readonly property string title: qsTr("Setup")
-    readonly property var hints: at === "accounts"
+    readonly property var hints: at === "pin"
+        ? [{ button: "a", text: qsTr("Type") }, { button: "x", text: qsTr("Delete") },
+           { button: "y", text: qsTr("No PIN") }, { button: "start", text: qsTr("Later") }, { button: "b", text: qsTr("Back") }]
+        : at === "accounts"
         ? [{ button: "a", text: qsTr("Select") }, { button: "y", text: qsTr("Use your phone") },
            { button: "start", text: qsTr("Continue") }, { button: "b", text: qsTr("Back") }]
         : at === "framegen" || at === "bc250"
@@ -97,6 +156,9 @@ FocusScope {
     }
 
     readonly property var panels: ({
+        pin: { title: qsTr("From your USB stick"),
+          facts: (page.seedStatus.accounts || []).map(a => ({ label: a.name, value: qsTr("Waiting for the PIN") })),
+          note: qsTr("Mudos Desktop showed this PIN when it made the USB stick.") },
         welcome: { title: qsTr("Library and Store"),
           about: qsTr("Sign in to the stores you use, then install your owned games from Available. Browse Store for new games.") },
         framegen: { title: qsTr("Frame generation (optional)"),
@@ -155,7 +217,7 @@ FocusScope {
                 font.weight: Font.DemiBold
             }
             Text {
-                text: ({ welcome: qsTr("Welcome"), time: qsTr("Time zone"), region: qsTr("Language and region"),
+                text: ({ welcome: qsTr("Welcome"), pin: qsTr("Unlock your accounts"), time: qsTr("Time zone"), region: qsTr("Language and region"),
                          accounts: qsTr("Your accounts"), framegen: qsTr("Frame generation"),
                          bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
                 color: Theme.text
@@ -174,9 +236,12 @@ FocusScope {
                 font.pixelSize: Theme.textBody
                 text: ({
                     welcome: Boot.online ? qsTr("Set up your console with your controller.") : qsTr("Connect to Wi-Fi to access your online accounts, or continue with offline setup."),
+                    pin: qsTr("Enter the 6-digit PIN Mudos Desktop showed when it made this USB stick. The console then signs in to your accounts by itself."),
                     time: qsTr("Choose the time zone for the clock on Home, in saves and in games."),
                     region: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
-                    accounts: qsTr("Sign in to each store you use. Most sign-ins show a code to scan with your phone. Press Y to use your phone for keys and other logins."),
+                    accounts: page.unlocked
+                        ? qsTr("Your accounts from Mudos Desktop are signed in. Steam's sign-in is the one left: scan its QR code with the Steam app.")
+                        : qsTr("Sign in to each store you use. Most sign-ins show a code to scan with your phone. Press Y to use your phone for keys and other logins."),
                     framegen: qsTr("Lossless Scaling makes motion smoother by drawing extra frames. If you own it on Steam, set it up here or later in Tools › Frame generation."),
                     bc250: qsTr("Guided tuning tests higher speeds and more graphics cores on your BC-250. You can run it here or later in System › BC-250 Hardware."),
                     ready: qsTr("Your library fills in as each store answers, and game artwork follows automatically.")
@@ -193,6 +258,7 @@ FocusScope {
             clip: true
             shell: page.shell
             dialogParent: page
+            deferRuntimes: true
             focus: page.at === "accounts"
             Keys.onPressed: (event) => {
                 // Start leaves the list for the next step.
@@ -200,12 +266,23 @@ FocusScope {
             }
         }
 
+        PinEntry {
+            id: pinEntry
+            anchors { left: column.left; top: column.bottom; topMargin: 48 }
+            visible: page.at === "pin"
+            focus: page.at === "pin"
+            busy: page.pinWait > 0
+            busyText: page.pinWait > 0 ? qsTr("Too many tries. Try again in %1 seconds.").arg(Format.number(page.pinWait))
+                                       : qsTr("Unlocking…")
+            onSubmitted: (pin) => page.unlock(pin)
+        }
+
         MenuList {
             id: buttons
             anchors { left: column.left; top: column.bottom; topMargin: 48 }
             width: 520
-            visible: page.at !== "accounts"
-            focus: page.at !== "accounts"
+            visible: page.at !== "accounts" && page.at !== "pin"
+            focus: page.at !== "accounts" && page.at !== "pin"
             items: page.at === "welcome"
                 ? (!Boot.online
                     ? [{ text: qsTr("Connect to Wi-Fi"), detail: qsTr("Offline"), action: () => page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }) },
@@ -248,4 +325,5 @@ FocusScope {
             detail: page.at === "accounts" ? (accounts.currentPanel || {}) : page.panels[page.at]
         }
     }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: pinEntry }
 }

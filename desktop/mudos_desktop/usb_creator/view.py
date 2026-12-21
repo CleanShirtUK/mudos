@@ -16,6 +16,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..daemon import DaemonClient
 from ..guides import make_link_button
+from .accounts import AccountsGroup
 from .cancel import WRITER_CANCELLED, Cancelled, FlashCancellation
 from .disks import UsbDrive, list_usb_drives
 from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
@@ -145,8 +146,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         # ---- 2. Portable Setup Keys & Seed Config -------------------------
         seed_grp = Adw.PreferencesGroup(
             title="2. Pre-Seed Keys &amp; Setup Info (Optional)",
-            description="Only portable, non-live-token keys and preferences are written to the USB's "
-                        "MUDOS-SEED partition (Steam/Epic/GOG OAuth sign-ins stay on the target device).",
+            description="Keys and preferences written to the USB's MUDOS-SEED partition. With accounts "
+                        "pre-seeded (section 3), the keys travel encrypted with them; Wi-Fi, time zone "
+                        "and look stay readable so the installer runs unattended.",
         )
         if self.daemon is not None:
             import_row = Adw.ActionRow(
@@ -213,9 +215,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         seed_grp.add(export_row)
         page.add(seed_grp)
 
-        # ---- 3. Target USB Stick & Flash ----------------------------------
+        # ---- 3. Accounts (PIN-encrypted mudos-accounts.enc) ---------------
+        self.accounts = AccountsGroup(self.parent_win, self.on_toast)
+        page.add(self.accounts)
+
+        # ---- 4. Target USB Stick & Flash ----------------------------------
         usb_grp = Adw.PreferencesGroup(
-            title="3. Select USB Stick &amp; Write",
+            title="4. Select USB Stick &amp; Write",
             description="Only removable USB drives are shown. System/internal disks are automatically excluded.",
         )
         # Keep Refresh button in group header_suffix so it NEVER disables when no drive is attached (#8)
@@ -559,6 +565,16 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return False
         GLib.idle_add(apply)
 
+    def _show_pin(self, pin: str) -> bool:
+        dlg = Adw.AlertDialog(
+            heading=f"Console PIN: {pin[:3]} {pin[3:]}",
+            body="On its first start the console asks for this PIN once, then signs in to the accounts "
+                 "you chose. Keep it until then: without it, sign in on the console instead.")
+        dlg.add_response("ok", "Done")
+        dlg.set_default_response("ok")
+        dlg.present(self.parent_win)
+        return False
+
     def _start_flash(self, drive: UsbDrive) -> None:
         if self._flashing:
             return
@@ -567,6 +583,11 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self.on_toast("mudos-usb-writer helper not found.")
             return
         seed_payload = self.build_seed()
+        # Accounts: the choices are read here, on the main loop.
+        accounts_on = self.accounts.active
+        accounts_pin = self.accounts.pin
+        accounts_one_time = self.accounts.one_time.get_active()
+        accounts_runtimes = self.accounts.runtimes.get_active()
         build_id = self.selected_build
         channel = self.selected_channel
         local_iso = self.local_iso
@@ -579,6 +600,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         def worker() -> None:
             seed_file = None
+            accounts_file = None
+            seed_out = seed_payload
             success = stopped = False
             message = "USB creation failed."
             try:
@@ -611,11 +634,26 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     if key := self._console_key():
                         seed_payload["homesaves"]["consoleKey"] = key
                 cancel.check()
+                if accounts_on:
+                    # Sign-ins and secret keys: encrypted with the PIN. The plain
+                    # seed keeps what the installer and first boot need unattended.
+                    self._set_progress(0.47, "Encrypting your accounts…", "")
+                    from mudosd.seed import split_seed
+                    plain, secret = split_seed(seed_payload)
+                    bundle = self.accounts.build_bundle(secret, pin=accounts_pin, runtimes=accounts_runtimes)
+                    if bundle:
+                        seed_out = {**plain, "accountsOneTime": accounts_one_time}
+                        fd, tmp_name = tempfile.mkstemp(prefix="mudos-accounts-", suffix=".enc")
+                        accounts_file = Path(tmp_name)
+                        os.fchmod(fd, 0o600)
+                        with os.fdopen(fd, "wb") as fh:
+                            fh.write(bundle)
+                cancel.check()
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(seed_payload, fh, indent=2)
+                    json.dump(seed_out, fh, indent=2)
 
                 # Step 3: Invoke privileged polkit writer
                 self._set_progress(0.48, "Waiting for administrator authorization…", f"Target: {drive.path}")
@@ -623,7 +661,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
                     "--cancel-on-stdin",
-                ]
+                ] + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()
                 last_err = ""
                 done_detail = ""
@@ -669,17 +707,22 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     raise RuntimeError(last_err or f"USB writer exited with status {rc}")
                 success = True
                 message = done_detail or f"Bootable Mudos ({build_id}) USB stick created."
+                if accounts_file and "could not be added" not in message:
+                    # The stick holds the sign-ins now: this PC keeps none.
+                    self.accounts.written()
+                    GLib.idle_add(self._show_pin, accounts_pin)
             except Cancelled as err:
                 stopped = True
                 message = str(err) or "Cancelled before writing to the USB."
             except Exception as err:  # noqa: BLE001
                 message = str(err)
             finally:
-                if seed_file:
-                    try:
-                        seed_file.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                for tmp in (seed_file, accounts_file):
+                    if tmp:
+                        try:
+                            tmp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                 self._finish_flash(success, message, cancelled=stopped)
 
         threading.Thread(target=worker, name="mudos-usb-flash", daemon=True).start()

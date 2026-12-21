@@ -199,6 +199,7 @@ async def main_async(args: argparse.Namespace) -> None:
             ctx.prefetch.schedule()     # what games share, anything still missing (F17)
     ctx.library.refresh()
     if mode == "console":
+        ctx.seed.apply_pending_runtimes()   # seeded launcher sign-ins whose prefix exists
         ctx.social.start()
         ctx.updates.start()
         steam = ctx.library.providers.get("steam")

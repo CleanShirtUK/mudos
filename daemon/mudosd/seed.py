@@ -13,18 +13,28 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .context import Context
 
+from . import seed_accounts  # noqa: E402
 from .system import current_zone  # noqa: E402
 
 log = logging.getLogger("mudosd.seed")
 
 SEED_VERSION = 1
 VALID_BUILDS = ("pc", "bc250", "handheld")
+# The installer copies MUDOS-SEED/mudos-accounts.enc here; the first-boot
+# applier (root) hands it to the console user's config, where the daemon can
+# delete it once unlocked.
+ETC_ACCOUNTS = Path("/etc/mudos/accounts.enc")
+# Wrong PINs: three free tries, then 30 s doubling up to an hour.
+UNLOCK_FREE_TRIES = 3
+UNLOCK_BASE_DELAY = 30
+UNLOCK_MAX_DELAY = 3600
 
 
 def build_seed_payload(
@@ -168,6 +178,9 @@ class SeedService:
         if not seed_path.is_file():
             raise FileNotFoundError(f"Seed file not found: {path}")
         seed = _read_json(seed_path)
+        return await self._apply_seed(seed)
+
+    async def _apply_seed(self, seed: dict[str, Any]) -> dict[str, Any]:
         cfg = self.ctx.paths.config
         applied: list[str] = []
 
@@ -283,3 +296,155 @@ class SeedService:
                 log.warning("seed: time zone skipped: %s", err)
 
         return {"ok": True, "applied": applied, "build": seed.get("build", "pc")}
+
+    # ---- the PIN-encrypted accounts bundle (mudos-accounts.enc) ----------------
+    def _bundle_paths(self) -> list[Path]:
+        return [self.ctx.paths.config / "seed" / "accounts.enc", ETC_ACCOUNTS]
+
+    def _bundle(self) -> tuple[Path | None, dict[str, Any]]:
+        for path in self._bundle_paths():
+            try:
+                return path, seed_accounts.bundle_header(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+        return None, {}
+
+    def _unlock_state_path(self) -> Path:
+        return self.ctx.paths.config / "seed" / "unlock.json"
+
+    def _unlock_state(self) -> dict[str, Any]:
+        return _read_json(self._unlock_state_path())
+
+    @staticmethod
+    def _retry_in(state: dict[str, Any]) -> int:
+        return max(0, int(float(state.get("until") or 0) - time.time() + 0.999))
+
+    def rpc_status(self) -> dict[str, Any]:
+        """Whether a seed left accounts waiting for their PIN, and which."""
+        path, header = self._bundle()
+        state = self._unlock_state()
+        ids = [str(a) for a in header.get("accounts") or []]
+        return {
+            "pendingAccounts": path is not None,
+            "accounts": [{"id": a, "name": seed_accounts.NAMES.get(a, a)} for a in ids],
+            "failures": int(state.get("failures") or 0),
+            "retryIn": self._retry_in(state),
+            "runtimesPending": seed_accounts.pending_runtimes(self.ctx.paths.config),
+        }
+
+    async def rpc_unlock_accounts(self, pin: str) -> dict[str, Any]:
+        """Open the seeded accounts with their 6-digit PIN and sign this console in."""
+        path, _header = self._bundle()
+        if path is None:
+            return {"ok": False, "reason": "none", "message": "There are no accounts waiting to be unlocked."}
+        state = self._unlock_state()
+        if (wait := self._retry_in(state)) > 0:
+            return {"ok": False, "reason": "wait", "retryIn": wait,
+                    "message": f"Too many tries. Try again in {wait} seconds."}
+        pin = str(pin or "").strip()
+        try:
+            payload = await asyncio.to_thread(seed_accounts.decrypt_bundle, path.read_bytes(), pin)
+        except seed_accounts.BadPin:
+            failures = int(state.get("failures") or 0) + 1
+            delay = 0 if failures < UNLOCK_FREE_TRIES else min(
+                UNLOCK_MAX_DELAY, UNLOCK_BASE_DELAY * 2 ** (failures - UNLOCK_FREE_TRIES))
+            self._write_secret_json(self._unlock_state_path(), {"failures": failures, "until": time.time() + delay})
+            log.warning("seed: wrong accounts PIN (%d)", failures)
+            return {"ok": False, "reason": "pin", "failures": failures, "retryIn": delay,
+                    "message": "That PIN does not match the one Mudos Desktop showed."}
+        except (OSError, ValueError, KeyError) as err:
+            log.error("seed: accounts bundle unreadable (%s)", type(err).__name__)
+            return {"ok": False, "reason": "bad", "message": "The accounts on the USB stick could not be read."}
+        result = await self._apply_accounts(payload)
+        # Applied: the bundle and its attempt count go at once.
+        self._forget_bundle()
+        return {"ok": True, **result}
+
+    def rpc_discard_accounts(self) -> dict[str, Any]:
+        """Forget the seeded accounts (the PIN is lost): sign in to each store instead."""
+        self._forget_bundle()
+        return {"ok": True}
+
+    def _forget_bundle(self) -> None:
+        for p in self._bundle_paths():
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._unlock_state_path().unlink(missing_ok=True)
+
+    async def _apply_accounts(self, payload: dict[str, Any]) -> dict[str, Any]:
+        roots = seed_accounts.Roots.from_paths(self.ctx.paths)
+        applied: list[str] = []
+        failed: dict[str, str] = {}
+        accounts = payload.get("accounts") if isinstance(payload.get("accounts"), dict) else {}
+        for aid, entry in accounts.items():
+            if not isinstance(entry, dict):
+                continue
+            try:
+                if aid in seed_accounts.RUNTIMES:
+                    seed_accounts.stash_runtime(self.ctx.paths.config, aid, entry)
+                    applied.append(aid)
+                    continue
+                if aid not in seed_accounts.ACCOUNT_FILES:
+                    continue
+                if aid == "xodus":
+                    stored = await asyncio.to_thread(seed_accounts.apply_keyring, entry)
+                    if stored < len(seed_accounts.XODUS_KEYRING_ITEMS):
+                        raise OSError("the keyring did not take the Xbox sign-in")
+                if seed_accounts.apply_account_files(roots, aid, entry):
+                    applied.append(aid)
+            except Exception as err:  # noqa: BLE001 - one account never stops the others
+                log.warning("seed: %s account not applied (%s)", aid, type(err).__name__)
+                failed[aid] = type(err).__name__
+        if isinstance(payload.get("settings"), dict) and payload["settings"]:
+            try:
+                res = await self._apply_seed(payload["settings"])
+                applied += [f"settings:{a}" for a in res.get("applied", [])]
+            except Exception as err:  # noqa: BLE001
+                log.warning("seed: seeded settings not applied (%s)", type(err).__name__)
+                failed["settings"] = type(err).__name__
+        self.apply_pending_runtimes()
+        library = getattr(self.ctx, "library", None)
+        if library is not None and hasattr(library, "refresh"):
+            for aid in applied:
+                if aid in seed_accounts.ACCOUNT_FILES and aid in getattr(library, "providers", {}):
+                    try:
+                        library.refresh(aid)
+                    except Exception:  # noqa: BLE001
+                        pass
+        social = getattr(self.ctx, "social", None)
+        if social is not None and hasattr(social, "refresh") and any(a in ("discord", "fluxer") for a in applied):
+            asyncio.get_running_loop().create_task(social.refresh())
+        log.info("seed: accounts applied: %s", ", ".join(applied) or "none")
+        return {"applied": applied, "failed": failed,
+                "runtimesPending": seed_accounts.pending_runtimes(self.ctx.paths.config)}
+
+    def apply_pending_runtimes(self, only: str | None = None) -> list[str]:
+        """Put seeded launcher sign-ins into their prefixes once those exist
+        (on unlock, at start, after Connect's setup, before Battle.net starts)."""
+        roots = seed_accounts.Roots.from_paths(self.ctx.paths)
+        done = []
+        for rid in seed_accounts.pending_runtimes(self.ctx.paths.config):
+            if only and rid != only:
+                continue
+            try:
+                if seed_accounts.apply_pending_runtime(roots, rid):
+                    done.append(rid)
+                    log.info("seed: %s signed in from the seed", rid)
+            except (OSError, ValueError, KeyError) as err:
+                log.warning("seed: %s not applied yet (%s)", rid, type(err).__name__)
+        return done
+
+
+# Keys and servers that are secrets: with an accounts PIN they travel in the
+# encrypted bundle, and mudos-seed.json keeps only what the installer and the
+# first boot need before anyone is at the console (Wi-Fi, time zone, look).
+SECRET_SECTIONS = ("metadata", "romm", "retroachievements", "homesaves")
+
+
+def split_seed(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(plain mudos-seed.json, secret settings for mudos-accounts.enc)."""
+    plain = {k: v for k, v in payload.items() if k not in SECRET_SECTIONS}
+    secret = {k: payload[k] for k in SECRET_SECTIONS if k in payload}
+    return plain, secret

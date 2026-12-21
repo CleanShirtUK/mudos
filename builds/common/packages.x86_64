@@ -49,6 +49,7 @@ cage
 gtk4
 libadwaita
 python-gobject
+python-cryptography
 sdl3
 inter-font
 adwaita-icon-theme

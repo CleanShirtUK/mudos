@@ -1,0 +1,318 @@
+"""Accounts to pre-seed: sign a new console in to the player's stores from here.
+
+Each sign-in happens in a staging home of its own (a second `mudosd` with
+`MUDOS_HOME` pointed at ~/.cache/mudos/usb-staging), never in this desktop's
+own accounts: a store that rotates its refresh token on use would otherwise
+sign one of the two out. When the stick is written, the staging daemon is
+stopped, its sign-ins are collected and encrypted with a 6-digit PIN into
+`mudos-accounts.enc`, and the staging home is deleted, so the console holds
+the only copy. On first start the console asks for the PIN once.
+
+Xbox is the exception: xodus-cli keeps its sign-in in the Secret Service
+keyring, which a second home does not separate. Phase 0 (2026-12-21) found
+the full keyring set works on two machines at once, so it is shared.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+from gi.repository import Adw, GLib, Gtk
+
+from ..daemon import DaemonClient
+from ..dialogs import open_provider_signin_dialog
+from ..guides import open_url
+
+STORES = (
+    ("epic", "Epic Games"),
+    ("gog", "GOG"),
+    ("ea", "EA"),
+    ("ubisoft", "Ubisoft"),
+    ("battlenet", "Battle.net"),
+    ("xodus", "Xbox / Game Pass"),
+)
+# A launcher's own runtime, signed in on this PC in the staging home (its
+# Windows client is installed there: about 1 GB each).
+RUNTIMES = (("ubisoft", "Ubisoft Connect runtime"), ("battlenet", "Battle.net runtime"))
+
+
+def _seed_accounts():
+    for p in (Path(__file__).resolve().parents[3] / "daemon", Path.home() / ".local/lib/mudos/daemon",
+              Path("/usr/lib/mudos/daemon")):
+        if (p / "mudosd" / "seed_accounts.py").is_file():
+            if str(p) not in sys.path:
+                sys.path.insert(0, str(p))
+            break
+    from mudosd import seed_accounts
+    return seed_accounts
+
+
+def staging_home() -> Path:
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return base / "mudos" / "usb-staging"
+
+
+def _share_wine_downloads(home: Path) -> None:
+    """Proton and the Steam runtime umu-run needs are large: the staging home
+    uses this PC's copies instead of downloading them again."""
+    real = Path.home() / ".local/share"
+    for rel in ("Steam/compatibilitytools.d", "umu"):
+        src, dst = real / rel, home / ".local/share" / rel
+        if src.is_dir() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                dst.symlink_to(src, target_is_directory=True)
+            except OSError:
+                pass
+
+
+class StagingAccounts:
+    """The staging home and its daemon."""
+
+    def __init__(self) -> None:
+        self.home = staging_home()
+        self.client: DaemonClient | None = None
+
+    def start(self) -> DaemonClient:
+        if self.client is not None:
+            return self.client
+        self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.home, 0o700)
+        _share_wine_downloads(self.home)
+        h = str(self.home)
+        self.client = DaemonClient(self.home / "mudosd.sock", env={
+            "MUDOS_HOME": h, "HOME": h,
+            "XDG_CONFIG_HOME": f"{h}/.config", "XDG_DATA_HOME": f"{h}/.local/share",
+            "XDG_CACHE_HOME": f"{h}/.cache", "XDG_STATE_HOME": f"{h}/.local/state",
+        })
+        self.client.start()
+        return self.client
+
+    def stop(self) -> None:
+        if self.client is not None:
+            self.client.stop()
+            self.client = None
+
+    def collect(self, settings: dict[str, Any] | None, *, runtimes: bool) -> dict[str, Any]:
+        """Stop the staging daemon (no refresh may race the copy) and collect its sign-ins."""
+        self.stop()
+        sa = _seed_accounts()
+        payload = sa.collect_accounts(sa.Roots.for_home(self.home), runtimes=runtimes)
+        if settings:
+            payload["settings"] = settings
+        return payload
+
+    def wipe(self) -> None:
+        """After the stick is written: the console holds the only copy of these sign-ins."""
+        self.stop()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+
+class AccountsGroup(Adw.PreferencesGroup):
+    """USB creator section: which accounts the console starts signed in to, and the PIN."""
+
+    def __init__(self, parent_win: Gtk.Window, on_toast: Callable[[str], None]) -> None:
+        super().__init__(
+            title="3. Accounts to Pre-Seed (Optional)",
+            description="Sign in to your stores here and the new console starts signed in: on its first "
+                        "start it asks only for the PIN below (and Steam's QR code). The sign-ins are "
+                        "encrypted on the USB stick and leave this PC once the stick is written.",
+        )
+        self.parent_win = parent_win
+        self.on_toast = on_toast
+        self.staging = StagingAccounts()
+        self.pin = _seed_accounts().new_pin()
+        self._rows: dict[str, tuple[Adw.ActionRow, Gtk.Button]] = {}
+        self._providers: dict[str, dict] = {}
+        self._social: dict[str, Any] = {}
+
+        self.enable = Adw.SwitchRow(title="Pre-seed my accounts",
+                                    subtitle="Signs in from a separate staging area, not this PC's own accounts")
+        self.enable.connect("notify::active", lambda *_: self._on_enabled())
+        self.add(self.enable)
+
+        self.pin_row = Adw.ActionRow(title="Console PIN", subtitle=self._pin_text())
+        self.pin_row.add_css_class("property")
+        new_pin = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
+                             tooltip_text="Make a new PIN")
+        new_pin.connect("clicked", lambda *_: self._new_pin())
+        self.pin_row.add_suffix(new_pin)
+        self.add(self.pin_row)
+
+        self.one_time = Adw.SwitchRow(
+            title="One-time stick",
+            subtitle="The installer erases the accounts from the stick after it copies them",
+            active=True)
+        self.add(self.one_time)
+
+        for pid, name in STORES:
+            self._add_row(pid, name, lambda p=pid: self._sign_in(p))
+        self._add_row("discord", "Discord", self._sign_in_discord)
+        self.runtimes = Adw.SwitchRow(
+            title="Also sign in to launcher runtimes",
+            subtitle="Ubisoft Connect and Battle.net start signed in too. Installs each Windows client "
+                     "on this PC first (about 1 GB each).")
+        self.add(self.runtimes)
+        for pid, name in RUNTIMES:
+            self._add_row(f"{pid}-runtime", name, lambda p=pid: self._sign_in_runtime(p))
+        self.runtimes.connect("notify::active", lambda *_: self._sync_sensitive())
+        self._sync_sensitive()
+
+    # ---- state ------------------------------------------------------------
+    def _pin_text(self) -> str:
+        return f"<b><tt>{self.pin[:3]} {self.pin[3:]}</tt></b>  ·  type it on the console with the controller"
+
+    def _new_pin(self) -> None:
+        self.pin = _seed_accounts().new_pin()
+        self.pin_row.set_subtitle(self._pin_text())
+
+    @property
+    def active(self) -> bool:
+        return self.enable.get_active()
+
+    def _add_row(self, key: str, title: str, action: Callable[[], None]) -> None:
+        row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle="Not signed in")
+        btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
+        btn.connect("clicked", lambda *_: action())
+        row.add_suffix(btn)
+        self._rows[key] = (row, btn)
+        self.add(row)
+
+    def _sync_sensitive(self) -> None:
+        on = self.active
+        for w in (self.pin_row, self.one_time, self.runtimes):
+            w.set_sensitive(on)
+        for key, (row, _btn) in self._rows.items():
+            row.set_sensitive(on and (not key.endswith("-runtime") or self.runtimes.get_active()))
+
+    def _on_enabled(self) -> None:
+        self._sync_sensitive()
+        if self.active:
+            client = self.staging.start()
+            client.on_connected(lambda ok: ok and self.refresh())
+            client.on_notification(self._on_notification)
+            if client.connected:
+                self.refresh()
+
+    def _on_notification(self, method: str, _params) -> None:
+        if method in ("provider.changed", "library.changed", "social.changed", "signin.failed"):
+            GLib.idle_add(lambda: self.refresh() and False)
+
+    def refresh(self) -> None:
+        client = self.staging.client
+        if client is None:
+            return
+        client.call("library.providers", {}, self._on_providers)
+        client.call("social.overview", {}, self._on_social)
+
+    def _on_providers(self, r, err) -> None:
+        if err or not isinstance(r, list):
+            return
+        self._providers = {p.get("id"): p for p in r if isinstance(p, dict)}
+        for pid, _name in STORES:
+            p = self._providers.get(pid) or {}
+            row, btn = self._rows[pid]
+            account = p.get("account") or {}
+            if not p:
+                row.set_subtitle("Not available on this PC")
+                btn.set_sensitive(False)
+            elif not p.get("available", True):
+                row.set_subtitle(GLib.markup_escape_text(str(p.get("reason") or "Not available on this PC")))
+                btn.set_sensitive(False)
+            elif account:
+                row.set_subtitle(GLib.markup_escape_text(f"Signed in as {account.get('name') or 'you'} ✓"))
+                btn.set_label("Sign Out")
+                btn.set_sensitive(True)
+            else:
+                row.set_subtitle("Not signed in")
+                btn.set_label("Sign In")
+                btn.set_sensitive(True)
+        for pid, _name in RUNTIMES:
+            p = self._providers.get(pid) or {}
+            row, btn = self._rows[f"{pid}-runtime"]
+            client = p.get("client") or {}
+            if not p.get("account"):
+                row.set_subtitle("Sign in to the store above first")
+                btn.set_sensitive(False)
+            elif client.get("signedIn"):
+                row.set_subtitle("Signed in ✓")
+                btn.set_sensitive(False)
+            else:
+                row.set_subtitle("Not signed in")
+                btn.set_sensitive(True)
+
+    def _on_social(self, r, err) -> None:
+        if err or not isinstance(r, dict):
+            return
+        nets = {n.get("id"): n for n in r.get("networks") or [] if isinstance(n, dict)}
+        d = nets.get("discord")
+        row, btn = self._rows["discord"]
+        row.set_visible(bool(d))
+        if d and d.get("state") == "ready":
+            row.set_subtitle("Signed in ✓")
+            btn.set_sensitive(False)
+        elif d:
+            row.set_subtitle("Connecting…" if d.get("state") == "checking" else "Not signed in")
+            btn.set_sensitive(True)
+
+    # ---- sign-ins -----------------------------------------------------------
+    def _sign_in(self, pid: str) -> None:
+        client = self.staging.client
+        if client is None:
+            return
+        if (self._providers.get(pid) or {}).get("account"):
+            client.call("library.signOut", {"provider": pid}, lambda *_: self.refresh())
+            return
+        open_provider_signin_dialog(self.parent_win, client, pid, self.on_toast, self.refresh)
+
+    def _sign_in_runtime(self, pid: str) -> None:
+        client = self.staging.client
+        if client is None:
+            return
+        self.on_toast("Opening the launcher's sign-in window on this PC… It closes by itself once you are signed in.")
+
+        def done(_r, err) -> None:
+            if err:
+                self.on_toast(str(err))
+            self.refresh()
+
+        client.call("library.clientSignIn", {"provider": pid}, done)
+
+    def _sign_in_discord(self) -> None:
+        client = self.staging.client
+        if client is None:
+            return
+
+        def started(r, err) -> None:
+            if err:
+                self.on_toast(str(err))
+                return
+            if isinstance(r, dict) and r.get("url"):
+                open_url(str(r["url"]), self.parent_win)
+                code = str(r.get("code") or "")
+                self.on_toast("Approve Mudos in your browser" + (f" — code {code}" if code else ""))
+            self.refresh()
+
+        client.call("social.signIn", {"network": "discord"}, started)
+
+    # ---- writing the stick ----------------------------------------------------
+    def signed_in(self) -> list[str]:
+        names = [name for pid, name in STORES if (self._providers.get(pid) or {}).get("account")]
+        return names
+
+    def build_bundle(self, settings: dict[str, Any] | None, *, pin: str, runtimes: bool) -> bytes | None:
+        """mudos-accounts.enc for the stick (None: nothing to carry). Called off
+        the main loop, with the choices read on it."""
+        payload = self.staging.collect(settings, runtimes=runtimes)
+        if not payload.get("accounts") and not payload.get("settings"):
+            return None
+        return _seed_accounts().encrypt_bundle(payload, pin)
+
+    def written(self) -> None:
+        """The stick holds the sign-ins: this PC keeps none of them."""
+        self.staging.wipe()
+        GLib.idle_add(lambda: (self.enable.set_active(False), False)[1])

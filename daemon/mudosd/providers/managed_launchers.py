@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
-from .. import procutil
+from .. import procutil, seed_accounts
 from .base import LaunchSpec, Provider, ProviderError
 from .windows import prefix_path, prepare_prefix, proton_path, umu_env, umu_run
 
@@ -364,6 +364,10 @@ class ManagedLauncher(Provider):
         }
         if getattr(self.ctx, "mode", "console") == "console":
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
+        if self.id == BATTLE_NET:
+            # Signed in on the USB stick (mudos-accounts.enc): before the
+            # client (or its installer) first starts, so it starts signed in.
+            await seed_accounts.apply_seeded_runtime(self.ctx, seed_accounts.BATTLENET_RUNTIME, self.prefix)
         exe = self.exe
         args: list[str] = []
         if not exe.is_file():
