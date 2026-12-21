@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import seed_accounts
+from .. import procutil, seed_accounts
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import (
     UBISOFT,
@@ -54,6 +54,14 @@ GAMEPASS_API_BASE = (
 )
 # Official Ubisoft Game Pass PC probe titles (Far Cry 5, AC Origins, R6 Siege).
 GAMEPASS_OWNERSHIP_PROBE_IDS = (1803, 3539, 635)
+CONNECT_STORAGE = "ConnectSecureStorage.dat"   # Connect's saved login (remember me)
+STALE_SUFFIX = ".mudos-stale"
+# Connect's login form (its main window, 1280x720 on the console): the email
+# field's centre as fractions of the window, measured on the BC-250.
+CONNECT_EMAIL_FIELD = (0.5, 0.306)
+CONNECT_MAIN_MIN_WIDTH = 900    # its splash (534x314) and updater (324x164) are smaller
+CONNECT_FORM_WAIT = 300         # seconds to wait for the form (first start updates Connect)
+CONNECT_FORM_SETTLE = 4.0
 
 # Ubisoft's ownership API (optima-cli list-games) names some products by
 # their internal Demux codenames ("Far Cry 03", "Assassin's Creed 15",
@@ -505,6 +513,30 @@ def _http_check_gamepass_ownership(ticket: str) -> tuple[int, bool | None]:
     return status, owned
 
 
+async def _connect_login_window(env: dict[str, str]) -> tuple[str, int, int] | None:
+    """Connect's main window (where its login form is), once it shows: the
+    largest visible "Ubisoft Connect" window, not its splash or updater."""
+    try:
+        found = await procutil.run(["xdotool", "search", "--onlyvisible", "--name", "^Ubisoft Connect$"],
+                                   env=env, timeout=5)
+    except procutil.CommandError:
+        return None          # xdotool fails when nothing matches
+    best = None
+    for wid in found.split():
+        try:
+            shell = await procutil.run(["xdotool", "getwindowgeometry", "--shell", wid], env=env, timeout=5)
+        except procutil.CommandError:
+            continue
+        size = dict(line.split("=", 1) for line in shell.split() if "=" in line)
+        try:
+            width, height = int(size["WIDTH"]), int(size["HEIGHT"])
+        except (KeyError, ValueError):
+            continue
+        if width >= CONNECT_MAIN_MIN_WIDTH and (best is None or width > best[1]):
+            best = (wid, width, height)
+    return best
+
+
 def _friendly_optima_error(output: str, code: int) -> str:
     low = (output or "").lower()
     if _is_rate_limit_error(low):
@@ -918,28 +950,56 @@ class UbisoftProvider(Provider):
             / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
         ).is_file()
 
+    def _connect_storage(self) -> list[Path]:
+        """Connect's saved logins (ConnectSecureStorage.dat), any Wine user."""
+        users_dir = self.connect_prefix / "drive_c/users"
+        if not users_dir.is_dir():
+            return []
+        found = []
+        for dat in users_dir.glob("*/AppData/Local/Ubisoft Game Launcher/" + CONNECT_STORAGE):
+            try:
+                if dat.is_file() and dat.stat().st_size > 0:
+                    found.append(dat)
+            except OSError:
+                continue
+        return found
+
     def client_signed_in(self) -> bool:
         if not self.client_installed():
             return False
-        primary = (
-            self.connect_prefix
-            / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat"
-        )
-        try:
-            if primary.is_file() and primary.stat().st_size > 0:
-                return True
-        except OSError:
-            pass
-        users_dir = self.connect_prefix / "drive_c/users"
-        if not users_dir.is_dir():
-            return False
-        for dat in users_dir.glob("*/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat"):
+        return bool(self._connect_storage())
+
+    def _set_aside_connect_login(self) -> list[Path]:
+        """The player is signing Connect in again: a saved login it can no
+        longer use (its remember-me token is single use, so a copy another
+        machine started first is dead) makes `optima-cli connect signin`
+        think it is signed in and exit at once. Moved aside, not deleted:
+        restore_connect_login() puts it back if no new login is saved."""
+        moved = []
+        for dat in self._connect_storage():
+            old = dat.with_name(CONNECT_STORAGE + STALE_SUFFIX)
             try:
-                if dat.is_file() and dat.stat().st_size > 0:
-                    return True
-            except OSError:
-                continue
-        return False
+                dat.replace(old)
+                moved.append(old)
+            except OSError as err:
+                log.warning("could not set Connect's saved login aside: %s", err)
+        if moved:
+            log.info("Ubisoft Connect: saved login set aside for a fresh sign-in")
+        return moved
+
+    def _restore_connect_login(self, moved: list[Path]) -> None:
+        """After the sign-in window closes: a new login stays (the old one is
+        removed); none, and the old one comes back."""
+        signed_in = bool(self._connect_storage())
+        for old in moved:
+            try:
+                if signed_in:
+                    old.unlink(missing_ok=True)
+                elif old.exists():
+                    old.replace(old.with_name(CONNECT_STORAGE))
+                    log.info("Ubisoft Connect: no new login saved; the previous one is back")
+            except OSError as err:
+                log.warning("Connect's earlier login: %s", err)
 
     def client_ready(self) -> bool:
         return self.client_installed() and self.client_signed_in()
@@ -951,6 +1011,8 @@ class UbisoftProvider(Provider):
             "name": "Ubisoft Connect runtime",
             "why": "Ubisoft games need Ubisoft Connect signed in once so Mudos can verify ownership and launch them directly.",
             "signedIn": self.client_ready(),
+            # Its saved login can go stale (single-use token): offer signing in again.
+            "canSignInAgain": self.client_ready(),
         }
 
     async def client_sign_in(self, on_stage=None) -> LaunchSpec:
@@ -966,12 +1028,54 @@ class UbisoftProvider(Provider):
                 detail = (stderr or stdout).strip()[:240]
                 raise ProviderError(f"Could not install Ubisoft Connect: {detail or f'exit {rc}'}")
         # Signed in on the USB stick (mudos-accounts.enc): Connect starts signed in.
-        await seed_accounts.apply_seeded_runtime(self.ctx, seed_accounts.UBISOFT_RUNTIME, self.connect_prefix)
+        applied = await seed_accounts.apply_seeded_runtime(self.ctx, seed_accounts.UBISOFT_RUNTIME, self.connect_prefix)
+        # Asked to sign in while a login is saved: that login is the problem
+        # (consumed or revoked), or `connect signin` would do nothing at all.
+        moved = [] if applied else await asyncio.to_thread(self._set_aside_connect_login)
+
+        async def restore() -> None:
+            await asyncio.to_thread(self._restore_connect_login, moved)
+
         return LaunchSpec(
             argv=[self._optima(), "connect", "signin"],
             env=env,
             pointer=True,
+            after_exit=restore if moved else None,
+            # A login form to fill: ready it for the on-screen keyboard.
+            background_task=None if applied or self._connect_storage() else self._focus_login_form,
         )
+
+    async def _focus_login_form(self, handle: Any) -> None:
+        """Connect's login form looks ready (its email field shows a focus
+        ring) but takes no keys until it has been clicked: Wine gives its
+        CEF view the keyboard on a click, not on X focus or WM_TAKE_FOCUS
+        (BC-250, dev.7). XTest keys from the on-screen keyboard then went
+        nowhere. Once the form is up, click its email field (as a player
+        would), then have the shell open the keyboard."""
+        if not shutil.which("xdotool"):
+            return
+        env = {**os.environ, **handle.session_env}
+        loop = asyncio.get_running_loop()
+        end = loop.time() + CONNECT_FORM_WAIT
+        while handle.is_running() and loop.time() < end:
+            await asyncio.sleep(2)
+            window = await _connect_login_window(env)
+            if not window:
+                continue
+            await asyncio.sleep(CONNECT_FORM_SETTLE)   # the page draws after the window maps
+            if not handle.is_running() or self._connect_storage():
+                return
+            wid, width, height = window
+            x, y = int(width * CONNECT_EMAIL_FIELD[0]), int(height * CONNECT_EMAIL_FIELD[1])
+            try:
+                await procutil.run(["xdotool", "mousemove", "--window", wid, str(x), str(y), "click", "1"],
+                                   env=env, timeout=10)
+            except procutil.CommandError as err:
+                log.info("Ubisoft Connect: could not click its login form: %s", err)
+                return
+            log.info("Ubisoft Connect: login form focused for the on-screen keyboard")
+            self.ctx.rpc.notify("launcher.keyboard", {"gameId": handle.game_id})
+            return
 
     def _wine_bin(self) -> str:
         pp = proton_path(self.ctx.paths.home)

@@ -796,6 +796,24 @@ class Library:
     async def rpc_cancel_sign_in(self, provider: str) -> None:
         await self.provider(provider).sign_in_cancel()
 
+    async def rpc_client_sign_in_qr(self, provider: str) -> dict[str, Any]:
+        """A provider's own client (Valve's Steam client) signed in by a code
+        in the console's interface: a SignIn (qr) whose approval arrives as
+        ``signin.client``; the client then starts out of sight by itself."""
+        p = self.provider(provider)
+        start = getattr(p, "client_qr_start", None)
+        if start is None:
+            raise RpcError(f"{p.name} has no code sign-in for its client.", code=404)
+        try:
+            return (await start()).as_dict()
+        except ProviderError as err:
+            raise RpcError(str(err)) from err
+
+    async def rpc_cancel_client_sign_in(self, provider: str) -> None:
+        cancel = getattr(self.provider(provider), "client_qr_cancel", None)
+        if cancel is not None:
+            await cancel()
+
     async def rpc_sign_out(self, provider: str) -> None:
         p = self.provider(provider)
         await p.sign_out()
@@ -855,6 +873,16 @@ class Library:
                 await provider.client_close()
                 await self.ctx.launcher.quit()
                 break
+        else:
+            # Its window closed by itself. Signed in (a login it already had,
+            # or one from the USB stick) is done; otherwise say so plainly
+            # (the launcher says nothing for a client sign-in that exits 0).
+            await asyncio.sleep(1)   # after_exit (a restored login) has run
+            client = await provider.client()
+            if client and not client.get("signedIn"):
+                self.ctx.rpc.notify("notice", {
+                    "title": f"{client.get('name') or provider.name} is not signed in",
+                    "text": "Its window closed before a sign-in was saved. Try again in System › Accounts."})
         await self.push_provider(provider)
         self._notify_partner_changes()
 

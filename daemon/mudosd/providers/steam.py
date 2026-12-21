@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import procutil
+from .. import procutil, steam_qr
 from . import windows
 from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
@@ -56,6 +56,9 @@ class SteamProvider(Provider):
     name = "Steam"
     kind = "store"
     needs_account = True
+    # Class defaults too: tests build providers without __init__.
+    _client_qr_task: asyncio.Task | None = None
+    _bootstrap_task: asyncio.Task | None = None
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
@@ -64,6 +67,8 @@ class SteamProvider(Provider):
         self._login: asyncio.subprocess.Process | None = None
         self._login_task: asyncio.Task | None = None
         self._configured = False
+        self._client_qr_task: asyncio.Task | None = None
+        self._bootstrap_task: asyncio.Task | None = None
 
     # ---- plumbing ----------------------------------------------------------
     @property
@@ -665,7 +670,124 @@ class SteamProvider(Provider):
         return {"name": "Steam client",
                 "why": "Some Steam games only start with Valve's own Steam client running. "
                        "The console keeps one out of sight for them; it needs its own sign-in, once.",
-                "signedIn": await asyncio.to_thread(self._client_signed_in)}
+                "signedIn": await asyncio.to_thread(self._client_signed_in),
+                # Its sign-in can be a code in the console's own interface
+                # (client_qr_start) rather than the client's window.
+                "qr": True,
+                "settingUp": bool(self._bootstrap_task and not self._bootstrap_task.done())}
+
+    # ---- Valve's client, signed in by a code in the console's interface ---------
+    # The console asks Steam for the client's token itself (steam_qr), so the
+    # code shows at once, with nothing to wait for: not the client's ~200 MB
+    # first update, nor its web helper's window. Approved, the token is written
+    # where the client keeps its login and the client starts out of sight, in
+    # the background, and signs in by itself.
+    async def client_qr_start(self) -> SignIn:
+        if not shutil.which("steam"):
+            raise ProviderError("Valve's Steam client is not installed on this console.")
+        if self.rejected():
+            raise ProviderError("Steam turned the console's sign-in away. Sign in to Steam again first.")
+        await self.client_qr_cancel()
+        try:
+            session = await asyncio.to_thread(steam_qr.begin)
+        except steam_qr.SteamAuthError as err:
+            raise ProviderError(f"Steam did not offer a sign-in code: {err}") from err
+        self._client_qr_task = asyncio.get_running_loop().create_task(self._poll_client_qr(session))
+        return SignIn(method="qr", url=session.url,
+                      message="Scan this second code with the Steam app too: it signs in Valve's "
+                              "Steam client, which DRM games check.")
+
+    async def client_qr_cancel(self) -> None:
+        task, self._client_qr_task = self._client_qr_task, None
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception) as err:  # noqa: BLE001 - it is going anyway
+                log.debug("Steam client sign-in cancelled: %s", type(err).__name__)
+
+    async def _poll_client_qr(self, session: steam_qr.QrSession) -> None:
+        """Until the phone approves (codes rotate; an expired session is
+        replaced by a new one), or CLIENT_QR_TIMEOUT passes."""
+        notify = self.ctx.rpc.notify
+        loop = asyncio.get_running_loop()
+        end = loop.time() + CLIENT_QR_TIMEOUT
+        failures = 0
+        try:
+            while loop.time() < end:
+                await asyncio.sleep(session.interval)
+                url = session.url
+                try:
+                    approved = await asyncio.to_thread(steam_qr.poll, session)
+                    failures = 0
+                except steam_qr.SteamAuthError as err:
+                    if err.eresult == 0 and failures < 5:   # the network, for a moment
+                        failures += 1
+                        continue
+                    if err.eresult in (0, 2, 5, 15, 84):    # Fail, InvalidPassword, AccessDenied, RateLimit
+                        log.warning("Steam client sign-in refused: %s", err)
+                        notify("signin.failed", {"provider": self.id, "part": "client",
+                                                 "message": f"Steam refused the second sign-in: {err}"})
+                        return
+                    # Expired (or Steam forgot the session): a fresh code.
+                    log.info("Steam client sign-in code expired (%s); a new one", err.eresult)
+                    session = await asyncio.to_thread(steam_qr.begin)
+                    notify("signin.update", {"provider": self.id, "part": "client", "url": session.url})
+                    continue
+                if approved is None:
+                    if session.url != url:
+                        notify("signin.update", {"provider": self.id, "part": "client", "url": session.url})
+                    continue
+                await self._client_approved(approved)
+                return
+            notify("signin.failed", {"provider": self.id, "part": "client",
+                                     "message": "The code expired. Try again."})
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - reported to the player
+            log.warning("Steam client sign-in failed: %s", _redact(str(err)))
+            notify("signin.failed", {"provider": self.id, "part": "client",
+                                     "message": "Steam's second sign-in could not finish. Try again."})
+
+    async def _client_approved(self, approved: steam_qr.Approved) -> None:
+        # The client rewrites its login files on the way out: never while it runs.
+        if await asyncio.to_thread(_steam_running):
+            await self.client_close()
+            if await asyncio.to_thread(_steam_running):
+                await self._stop_wedged_client()
+        registry = self.ctx.paths.home / ".steam/registry.vdf"
+        await asyncio.to_thread(steam_qr.write_client_login, self.client_root, approved, registry)
+        log.info("Steam client sign-in approved for %s; starting it in the background",
+                 approved.account_name)
+        self.ctx.rpc.notify("signin.client", {"provider": self.id, "account": approved.account_name})
+        await self.ctx.library.push_provider(self)
+        self._bootstrap_task = asyncio.get_running_loop().create_task(self._bootstrap_client())
+
+    async def _bootstrap_client(self) -> None:
+        """Start the client out of sight and let it finish: a first start
+        downloads its runtime (minutes), then signs in with the token."""
+        try:
+            await self.warm_client(watch=False)
+            loop = asyncio.get_running_loop()
+            end = loop.time() + CLIENT_BOOTSTRAP_WAIT
+            while loop.time() < end:
+                await asyncio.sleep(5)
+                if await asyncio.to_thread(self._client_logged_on):
+                    log.info("Valve's Steam client signed in by itself")
+                    break
+                if not await asyncio.to_thread(_steam_running):
+                    # Its first update restarts it once; give that a moment.
+                    await asyncio.sleep(10)
+                    if not await asyncio.to_thread(_steam_running):
+                        log.warning("Valve's Steam client stopped before signing in")
+                        break
+            else:
+                log.warning("Valve's Steam client did not sign in within %d s", CLIENT_BOOTSTRAP_WAIT)
+        except Exception as err:  # noqa: BLE001 - a game starts it later anyway
+            log.warning("Steam client background start: %s", err)
+        finally:
+            self._bootstrap_task = None
+            await self.ctx.library.push_provider(self)
 
     async def client_sign_in(self) -> LaunchSpec:
         await self._ensure_ready()
@@ -817,7 +939,8 @@ class SteamProvider(Provider):
         unsure = False
         if await asyncio.to_thread(self._client_signed_in):
             argv.append("--steam")
-            if await asyncio.to_thread(_client_state) == "wedged":
+            # Not while its first start downloads its runtime (no web helper for minutes).
+            if await asyncio.to_thread(_client_state) == "wedged" and not self._bootstrap_task:
                 self.ctx.launcher.set_stage("Restarting Steam client…", "It stopped responding")
                 await self._stop_wedged_client()
             if not await asyncio.to_thread(_steam_running):
@@ -859,7 +982,7 @@ class SteamProvider(Provider):
         await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
                             "steam", "-silent"], timeout=30)
 
-    async def warm_client(self) -> None:
+    async def warm_client(self, watch: bool = True) -> None:
         """Start Valve's client, out of sight, when the console starts, so it
         has signed in before the first game that needs it."""
         try:
@@ -881,7 +1004,8 @@ class SteamProvider(Provider):
                 log.info("Steam: friends not primed before the client starts: %s", err)
             await self._start_client()
             log.info("started Valve's Steam client in the background")
-            asyncio.get_running_loop().create_task(self._watch_client_sign_in(90))
+            if watch:
+                asyncio.get_running_loop().create_task(self._watch_client_sign_in(90))
         except Exception as err:  # noqa: BLE001 - a game will start it later anyway
             log.warning("could not start the Steam client early: %s", err)
 
@@ -1014,6 +1138,8 @@ def _no_linux_build(err: Exception) -> bool:
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
 CLIENT_SIGN_IN_WAIT = 90   # seconds a launch waits for the client to sign in
 CLIENT_POLL = 1.0
+CLIENT_QR_TIMEOUT = 600        # seconds a client sign-in code is kept fresh for
+CLIENT_BOOTSTRAP_WAIT = 1200   # seconds a first client start may take (its runtime download)
 
 # A connection-log state: "[Logged On, 4, 7]", "[Logging On, 4, 7]", ...
 _CONN_STATE = re.compile(r"\[([A-Za-z][A-Za-z ]*?), \d+, \d+\]")

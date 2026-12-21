@@ -130,6 +130,10 @@ Window {
                                 home.openOverlayKeyboard()
                             }
                         })
+                    } else if (home.runningId === "system:ubisoft-client") {
+                        // The daemon clicks Connect's email field once its form is up
+                        // (it takes keys only after a click) and sends launcher.keyboard.
+                        home.toast(qsTr("The keyboard opens when the sign-in form is ready. Guide + X opens it any time."), "info")
                     } else {
                         home.toast(qsTr("Guide + X opens the keyboard when the sign-in form is ready."), "info")
                     }
@@ -1065,6 +1069,11 @@ Window {
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)
                 home.runningAchievements = Object.assign({}, home.runningAchievements || {}, params)
             if (method === "notice") home.notice(params.title || "", params.text || "")
+            // A launcher's sign-in form is ready for typing (Ubisoft Connect).
+            if (method === "launcher.keyboard" && params && params.gameId === home.runningId
+                && home.clientSignInRunning && !home.guideOpen && !home.overlayPowerOpen
+                && !home.overlayGameLink && !home.overlayKeyboardOpen)
+                home.openOverlayKeyboard()
             if (method === "saves.conflict" && params.starting) home.chooseSaves(params)
             else if (method === "saves.conflict")
                 home.notice(params.title + ": saves changed in two places",

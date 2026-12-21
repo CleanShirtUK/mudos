@@ -7,6 +7,10 @@ import Mudos
 //    and the on-screen keyboard; the redirect carrying the authorisation code is
 //    captured automatically, so nothing is ever copied by hand.
 //  * qr: a code to scan with the provider's phone app.
+// Steam takes two codes in a row (twoStep): Code 1 signs in the console's
+// library and downloads (Aurelia), Code 2 Valve's own client, which DRM games
+// check; that one is the console's own request to Steam, so it shows at once
+// and the client finishes setting up in the background. clientOnly: Code 2 alone.
 SubPage {
     id: page
     property var provider: ({})
@@ -16,8 +20,14 @@ SubPage {
     property bool finishing: false
     // A backend-hosted sign-in (Xbox) between pages: its answer is being checked.
     property bool hostBusy: false
-    title: "Sign in to " + (provider.name || "")
-    hints: request && request.method === "form" ? [{ button: "a", text: "Select" }, { button: "b", text: "Cancel" }]
+    property bool twoStep: provider.id === "steam"
+    property bool clientOnly: false
+    // "account" (Code 1), then "client" (Code 2).
+    property string part: clientOnly ? "client" : "account"
+    readonly property bool onClient: part === "client"
+    title: qsTr("Sign in to %1").arg(provider.name || "")
+    hints: onClient ? [{ button: "x", text: qsTr("Skip DRM runtime for now") }, { button: "b", text: qsTr("Cancel") }]
+           : request && request.method === "form" ? [{ button: "a", text: "Select" }, { button: "b", text: "Cancel" }]
            : !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
            : web.item && web.item.pointer
            ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
@@ -25,10 +35,48 @@ SubPage {
               { button: "b", text: "Cancel" }]
 
     Component.onCompleted: {
+        if (clientOnly) { startClient(); return }
         Backend.call("library.signIn", { provider: provider.id }, function (result, err) {
             if (err) page.error = err
             else page.request = result
         })
+    }
+
+    // Code 2 of 2: Valve's client, by a code the console asks Steam for itself.
+    function startClient() {
+        page.part = "client"
+        page.request = null
+        page.error = ""
+        Backend.call("library.clientSignInQr", { provider: provider.id }, function (result, err) {
+            if (err) page.error = err
+            else page.request = result
+        })
+    }
+    // Done: back to whoever opened the page.
+    function done(message) {
+        if (page.finished) return
+        page.finished = true
+        page.shell.toast(message, "good")
+        const next = page.onSignedIn
+        page.shell.pop(page)
+        if (next) next()
+    }
+    // Code 1 approved: on to Code 2, unless the client is signed in already
+    // (or this console has no Valve client).
+    function accountDone(p) {
+        if (page.twoStep && p.client && !p.client.signedIn && p.client.qr) {
+            page.shell.toast(qsTr("Code 1 of 2 approved"), "good")
+            page.startClient()
+            return
+        }
+        done(qsTr("Signed in to %1").arg(p.name))
+    }
+    function skipClient() {
+        Backend.call("library.cancelClientSignIn", { provider: provider.id })
+        done(qsTr("Signed in to %1. Set up the DRM runtime later in System › Accounts.").arg(provider.name))
+    }
+    Keys.onPressed: (event) => {
+        if (page.onClient && Buttons.is(event, Buttons.x)) { page.skipClient(); event.accepted = true }
     }
 
     // The web view loads what the request names: a hosted sign-in opens with
@@ -56,14 +104,18 @@ SubPage {
 
     // Leaving before finishing abandons the attempt (stops a pending QR login).
     property bool finished: false
-    StackView.onRemoved: if (!finished) Backend.call("library.cancelSignIn", { provider: provider.id })
+    StackView.onRemoved: if (!finished) Backend.call(onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id })
 
     // The provider reports success itself for QR sign-in.
     Connections {
         target: Backend
         function onNotification(method, params) {
             if (!params || params.provider !== page.provider.id) return
-            if (method === "signin.update" && page.request) {    // QR codes rotate; a hosted sign-in moves on
+            // Code 2's events carry part "client"; Code 1's none.
+            if ((params.part === "client") !== page.onClient && method !== "signin.client") return
+            if (method === "signin.client") {
+                if (page.onClient) page.done(qsTr("Steam is ready. Valve's Steam client finishes setting up in the background."))
+            } else if (method === "signin.update" && page.request) {    // QR codes rotate; a hosted sign-in moves on
                 const next = { url: params.url }
                 if (params.session !== undefined) next.session = String(params.session)
                 if (params.headers) next.headers = params.headers
@@ -80,15 +132,9 @@ SubPage {
             }
         }
         function onProvidersChanged() {
-            if (page.finished || !page.request || page.request.method !== "qr") return
+            if (page.finished || page.onClient || !page.request || page.request.method !== "qr") return
             const p = Backend.providers.find(x => x.id === page.provider.id)
-            if (p && p.account) {
-                page.finished = true
-                page.shell.toast("Signed in to " + p.name, "good")
-                const next = page.onSignedIn
-                page.shell.pop(page)
-                if (next) next()
-            }
+            if (p && p.account) page.accountDone(p)
         }
     }
 
@@ -112,10 +158,35 @@ SubPage {
     Column {
         visible: !page.error && !!page.request && page.request.method === "qr"
         anchors.centerIn: parent
-        spacing: 36
+        spacing: page.twoStep || page.clientOnly ? 24 : 36
+        // Two codes: which one this is, and why there are two.
+        Text {
+            visible: page.twoStep || page.clientOnly
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: page.clientOnly ? qsTr("Code for Valve's Steam client")
+                  : qsTr("Code %1 of %2").arg(Format.number(page.onClient ? 2 : 1)).arg(Format.number(2))
+            color: Theme.text
+            font.family: Theme.font
+            font.pixelSize: Theme.textTitle
+            font.weight: Font.Bold
+        }
+        Text {
+            visible: page.twoStep && !page.clientOnly
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 1000
+            text: page.onClient
+                  ? qsTr("Code 2 of 2 signs in Valve's background Steam runtime, which games with DRM check. Scan it with the Steam app too; setup then finishes in the background.")
+                  : qsTr("To play Steam games that use DRM, Mudos needs two independent Steam Guard approvals: one for your library and downloads, and one for Valve's background runtime. You'll scan two codes in a row, and setup will finish in the background.")
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+        }
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 440; height: 440
+            // Smaller beside the two-code explanation, so it all fits.
+            width: page.twoStep || page.clientOnly ? 380 : 440; height: width
             radius: Theme.radius
             color: "white"
             Image {

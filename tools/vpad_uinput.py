@@ -22,7 +22,7 @@ BTN = {"a": 0x130, "b": 0x131, "x": 0x133, "y": 0x134, "lb": 0x136, "rb": 0x137,
        "select": 0x13a, "start": 0x13b, "guide": 0x13c, "l3": 0x13d, "r3": 0x13e}
 ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0, 1, 2, 3, 4, 5, 0x10, 0x11
 DPAD = {"up": (ABS_HAT0Y, -1), "down": (ABS_HAT0Y, 1), "left": (ABS_HAT0X, -1), "right": (ABS_HAT0X, 1)}
-FIFO = "/run/vpad.fifo"
+FIFO = os.environ.get("VPAD_FIFO", "/run/vpad.fifo")   # e.g. /run/user/1000/vpad.fifo as mudos
 
 fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
 fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)

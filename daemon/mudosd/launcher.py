@@ -651,6 +651,11 @@ class Launcher:
                 return
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
+            elif not code and game_id.startswith("system:") and game_id.endswith("-client"):
+                # A client's sign-in window that ended cleanly: already signed
+                # in, or closed; the library says which (_watch_client). Never
+                # "reinstalling it may help" (a stale Ubisoft Connect login).
+                pass
             elif not current.get("userQuit") and (
                 ended - current["started"] < FAILED_START_SECONDS
                 or (code and current.get("portIdentity"))

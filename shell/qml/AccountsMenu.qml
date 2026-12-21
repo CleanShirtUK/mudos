@@ -36,7 +36,7 @@ FocusScope {
                 if (p.client && p.account) {
                     facts.push({
                         label: p.id === "steam" ? qsTr("For games that need it") : qsTr("Runtime"),
-                        value: p.client.signedIn ? qsTr("Ready") : deferred ? qsTr("Set up on first play") : qsTr("Needs signing in"),
+                        value: p.client.signedIn ? (p.client.settingUp ? qsTr("Setting up in the background") : qsTr("Ready")) : deferred ? qsTr("Set up on first play") : qsTr("Needs signing in"),
                         tone: p.client.signedIn ? "good" : deferred ? "" : "warn",
                     })
                 }
@@ -95,7 +95,10 @@ FocusScope {
                                      : p.supportsNativeInstall
                                      ? qsTr("After this one-time sign-in, Mudos downloads and updates games headlessly.")
                                      : qsTr("After this one-time sign-in, Mudos opens installs straight to the game and closes it when done.") },
-                        action: () => confirm.ask(qsTr("Sign in to the %1?").arg(p.client.name),
+                        // Steam: a code in the console's own interface (Code 2 of 2).
+                        action: isSteam && p.client.qr
+                            ? () => root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p, clientOnly: true })
+                            : () => confirm.ask(qsTr("Sign in to the %1?").arg(p.client.name),
                             p.client.why + " " + (isSteam
                                 ? qsTr("Its sign-in window opens next: the stick moves the pointer and A clicks. Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.")
                                 : qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. It closes automatically once you are signed in.")),
@@ -103,7 +106,32 @@ FocusScope {
                                 if (err) root.shell.toast(err, "bad")
                             }), false),
                     })
+                    // Fallback: Steam's own sign-in window (System › Accounts only).
+                    if (isSteam && p.client.qr && !root.deferRuntimes) rows.push({
+                        text: qsTr("Use Steam's own sign-in window"),
+                        subtitle: qsTr("If the code above does not work"),
+                        detail: qsTr("Open"),
+                        panel: { about: p.client.why,
+                                 note: qsTr("Its window opens like a game: the stick moves the pointer and A clicks. It closes by itself once you are signed in.") },
+                        action: () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
+                            if (err) root.shell.toast(err, "bad")
+                        }),
+                    })
                 }
+                // A runtime whose saved login went stale (Ubisoft Connect's
+                // remember-me token is single use): sign it in again.
+                if (p.client && p.account && p.client.signedIn && p.client.canSignInAgain && !root.deferRuntimes) rows.push({
+                    text: qsTr("Sign in to the %1 again").arg(p.client.name),
+                    subtitle: qsTr("If it asks you to sign in when a game starts"),
+                    detail: qsTr("Sign in"),
+                    panel: { about: p.client.why,
+                             note: qsTr("Its saved sign-in is set aside and comes back if you close the window without signing in.") },
+                    action: () => confirm.ask(qsTr("Sign in to the %1 again?").arg(p.client.name),
+                        qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. Guide + X opens the keyboard. It closes automatically once you are signed in."),
+                        qsTr("Continue"), () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
+                            if (err) root.shell.toast(err, "bad")
+                        }), false),
+                })
             }
             if (root.showLaunchers) {
                 for (const p of Backend.providers.filter(x => x.managedLauncher)) {

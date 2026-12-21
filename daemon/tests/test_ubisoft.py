@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -735,6 +735,126 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(handle2.revealed), 1)
             self.assertEqual(handle2.restored, 1)
 
+
+class UbisoftStaleConnectLoginTests(unittest.IsolatedAsyncioTestCase):
+    """A saved Connect login that no longer works (single-use token) is set
+    aside when the player signs the runtime in again, and comes back if no
+    new login is saved."""
+
+    def setUp(self):
+        import tempfile
+        self.td = tempfile.mkdtemp()
+        root = Path(self.td)
+        paths = Paths(home=root / "home", runtime=root / "run")
+        paths.ensure()
+        self.ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        self.provider = UbisoftProvider(self.ctx)
+        exe = self.provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        self.storage = (self.provider.connect_prefix
+                        / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat")
+        self.storage.parent.mkdir(parents=True)
+        self.storage.write_bytes(b"old-token" * 10)
+        self.provider._optima = lambda: "/usr/bin/optima-cli"
+        self.provider.available = AsyncMock(return_value=(True, ""))
+
+    async def _sign_in(self, seeded=False):
+        from mudosd import seed_accounts
+        with patch.object(seed_accounts, "apply_seeded_runtime", AsyncMock(return_value=seeded)):
+            return await self.provider.client_sign_in()
+
+    async def test_signing_in_again_sets_the_saved_login_aside(self):
+        self.assertTrue(self.provider.client_signed_in())
+        spec = await self._sign_in()
+        self.assertEqual(spec.argv[1:], ["connect", "signin"])
+        # `connect signin` now opens Connect's login instead of doing nothing.
+        self.assertFalse(self.storage.exists())
+        self.assertFalse(self.provider.client_signed_in())
+        self.assertIsNotNone(spec.after_exit)
+        # A new login saved: the old one is gone for good.
+        self.storage.write_bytes(b"new-token" * 10)
+        await spec.after_exit()
+        self.assertEqual(self.storage.read_bytes(), b"new-token" * 10)
+        self.assertEqual(list(self.storage.parent.glob("*.mudos-stale")), [])
+
+    async def test_closing_without_signing_in_restores_the_old_login(self):
+        spec = await self._sign_in()
+        await spec.after_exit()
+        self.assertEqual(self.storage.read_bytes(), b"old-token" * 10)
+
+    async def test_a_seeded_login_is_left_alone(self):
+        spec = await self._sign_in(seeded=True)
+        self.assertTrue(self.storage.exists())
+        self.assertIsNone(spec.after_exit)
+
+    async def test_client_offers_signing_in_again(self):
+        self.provider.account = AsyncMock(return_value={"name": "player"})
+        client = await self.provider.client()
+        self.assertTrue(client["signedIn"])
+        self.assertTrue(client["canSignInAgain"])
+
+class UbisoftLoginFormFocusTests(unittest.IsolatedAsyncioTestCase):
+    """Connect's login form takes keys only after a click: once its main
+    window shows, the email field is clicked and the shell opens the keyboard."""
+
+    async def test_clicks_the_email_field_of_the_main_window_then_asks_for_the_keyboard(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers import ubisoft
+        provider = UbisoftProvider.__new__(UbisoftProvider)
+        notes = []
+        provider.ctx = SimpleNamespace(rpc=SimpleNamespace(notify=lambda m, p: notes.append((m, p))))
+        provider._connect_storage = list
+        handle = SimpleNamespace(is_running=lambda: True, session_env={"DISPLAY": ":0"},
+                                 game_id="system:ubisoft-client")
+        calls = []
+
+        async def run(argv, env=None, timeout=None):
+            calls.append(argv)
+            if argv[1] == "search":
+                return "11\n12\n"
+            if argv[1] == "getwindowgeometry":
+                return "WINDOW=11\nWIDTH=534\nHEIGHT=314\n" if argv[-1] == "11" else "WINDOW=12\nWIDTH=1280\nHEIGHT=720\n"
+            return ""
+        with patch.object(ubisoft.shutil, "which", return_value="/usr/bin/xdotool"), \
+             patch.object(ubisoft.procutil, "run", side_effect=run), \
+             patch.object(ubisoft.asyncio, "sleep", AsyncMock()):
+            await provider._focus_login_form(handle)
+        click = [c for c in calls if c[1] == "mousemove"]
+        self.assertEqual(click, [["xdotool", "mousemove", "--window", "12", "640", "220", "click", "1"]])
+        self.assertEqual(notes, [("launcher.keyboard", {"gameId": "system:ubisoft-client"})])
+
+    async def test_signed_in_meanwhile_clicks_nothing(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers import ubisoft
+        provider = UbisoftProvider.__new__(UbisoftProvider)
+        provider.ctx = SimpleNamespace(rpc=SimpleNamespace(notify=lambda m, p: self.fail("notified")))
+        provider._connect_storage = lambda: [Path("x")]
+        handle = SimpleNamespace(is_running=lambda: True, session_env={}, game_id="g")
+        with patch.object(ubisoft.shutil, "which", return_value="/usr/bin/xdotool"), \
+             patch.object(ubisoft, "_connect_login_window", AsyncMock(return_value=("12", 1280, 720))), \
+             patch.object(ubisoft.procutil, "run", AsyncMock(side_effect=AssertionError("clicked"))), \
+             patch.object(ubisoft.asyncio, "sleep", AsyncMock()):
+            await provider._focus_login_form(handle)
+
+    async def test_only_a_fresh_sign_in_gets_the_helper(self):
+        import tempfile as _tf
+        root = Path(_tf.mkdtemp())
+        paths = Paths(home=root / "home", runtime=root / "run")
+        paths.ensure()
+        provider = UbisoftProvider(Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket)))
+        exe = provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        provider._optima = lambda: "/usr/bin/optima-cli"
+        provider.available = AsyncMock(return_value=(True, ""))
+        from mudosd import seed_accounts
+        with patch.object(seed_accounts, "apply_seeded_runtime", AsyncMock(return_value=False)):
+            self.assertIsNotNone((await provider.client_sign_in()).background_task)
+        with patch.object(seed_accounts, "apply_seeded_runtime", AsyncMock(return_value=True)):
+            self.assertIsNone((await provider.client_sign_in()).background_task)
 
 if __name__ == "__main__":
     unittest.main()
