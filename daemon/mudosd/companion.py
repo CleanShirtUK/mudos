@@ -305,6 +305,13 @@ class Companion:
 
     # ---- HTTP ------------------------------------------------------------------------
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        peer = writer.get_extra_info("peername")
+        if not lan_peer(peer[0] if isinstance(peer, (tuple, list)) and peer else ""):
+            # P1-1: home network only, even with the firewall off (café
+            # Wi-Fi gives private addresses too, but never a public one).
+            log.warning("companion: refused a connection from %s", peer)
+            writer.close()
+            return
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
             if len(head) > MAX_HEADER:
@@ -653,6 +660,24 @@ class Companion:
 
 
 # ---- helpers -------------------------------------------------------------------
+def lan_peer(address: str) -> bool:
+    """A home-network peer: RFC1918, IPv6 unique-local, link-local or loopback
+    (IPv4-mapped IPv6 judged by its IPv4 address). Anything else, and anything
+    that does not parse, is refused."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(str(address or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or ip.is_link_local:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    return ip in ipaddress.ip_network("fc00::/7")
+
+
 def safe_filename(name: str) -> str:
     """A plain file name: no directories, no hidden files, no odd characters."""
     name = name.replace("\\", "/").rsplit("/", 1)[-1].strip()

@@ -629,7 +629,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 cancel.check()
                 # Step 2: Write temporary restricted seed file, with a Home
                 # Saves key made for this console (B12) when Home Saves is on here.
-                if seed_payload.get("homesaves", {}).get("host"):
+                # Only with an accounts PIN: the key then travels encrypted.
+                # A plain stick would carry an SSH key already trusted by the
+                # server (v1 review P1-2), so none is made for it.
+                if accounts_on and seed_payload.get("homesaves", {}).get("host"):
                     self._set_progress(0.46, "Adding the console to Home Saves…", "")
                     if key := self._console_key():
                         seed_payload["homesaves"]["consoleKey"] = key
@@ -649,6 +652,11 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         with os.fdopen(fd, "wb") as fh:
                             fh.write(bundle)
                 cancel.check()
+                if accounts_file is None:
+                    # Nothing encrypted: keys, tokens, passwords and SSH keys
+                    # stay on this PC; the console asks for them (P1-2).
+                    from mudosd.seed import strip_secrets
+                    seed_out = strip_secrets(seed_payload)
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)

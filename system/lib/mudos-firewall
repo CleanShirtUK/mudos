@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Mudos: the console's firewall (v1 review P1-1). ufw, default deny incoming;
+# the console's own services are reachable from the home network only:
+# RFC1918 IPv4, IPv6 unique-local (fd00::/8) and link-local addresses.
+#
+#   mudos-firewall apply        rules + enable (install.sh, every update)
+#   mudos-firewall ssh-on|off   System › Remote access (mudos-helper)
+#
+# Works in a chroot (image builds): rules are written to ufw's files and the
+# service is enabled; the kernel tables load at the next boot.
+set -euo pipefail
+
+LAN_NETS=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fd00::/8 fe80::/10)
+COMPANION_PORT=8090
+STREAM_TCP=47984,47989,48010
+STREAM_UDP=47998:48000,48002,48010
+UFW_CONF="${MUDOS_UFW_CONF:-/etc/ufw/ufw.conf}"
+
+command -v ufw >/dev/null || { echo "mudos-firewall: ufw is not installed" >&2; exit 0; }
+
+in_chroot() {
+    # / is not the root of PID 1's mount namespace.
+    [[ "$(stat -c %d:%i / 2>/dev/null)" != "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]]
+}
+
+allow_lan() {   # proto ports comment
+    local net
+    for net in "${LAN_NETS[@]}"; do
+        # An IPv6 source is refused when ufw's IPV6=no: skip it, keep going.
+        ufw allow proto "$1" from "$net" to any port "$2" comment "$3" >/dev/null 2>&1 || true
+    done
+}
+
+deny_lan() {    # proto ports
+    local net
+    for net in "${LAN_NETS[@]}"; do
+        ufw delete allow proto "$1" from "$net" to any port "$2" >/dev/null 2>&1 || true
+    done
+}
+
+sshd_wanted() {
+    systemctl is-enabled --quiet sshd.service 2>/dev/null
+}
+
+enable_ufw() {
+    [[ -f "$UFW_CONF" ]] && sed -i 's/^ENABLED=.*/ENABLED=yes/' "$UFW_CONF" 2>/dev/null || true
+    systemctl enable ufw.service >/dev/null 2>&1 || true
+    if ! in_chroot; then
+        ufw --force enable >/dev/null
+        ufw reload >/dev/null 2>&1 || true
+    fi
+}
+
+case "${1:-apply}" in
+apply)
+    ufw default deny incoming >/dev/null
+    ufw default allow outgoing >/dev/null
+    allow_lan tcp "$COMPANION_PORT" "mudos companion"
+    allow_lan tcp "$STREAM_TCP" "mudos streaming"
+    allow_lan udp "$STREAM_UDP" "mudos streaming"
+    # Avahi: the console's .local name and Moonlight's discovery.
+    allow_lan udp 5353 "mudos mdns"
+    # Remote access keeps working across the switch-on (an update must
+    # never lock its own SSH session out).
+    if sshd_wanted; then
+        allow_lan tcp 22 "mudos remote access"
+    fi
+    enable_ufw
+    ;;
+ssh-on)
+    allow_lan tcp 22 "mudos remote access"
+    ;;
+ssh-off)
+    deny_lan tcp 22
+    ;;
+*)
+    echo "usage: mudos-firewall apply|ssh-on|ssh-off" >&2
+    exit 2
+    ;;
+esac

@@ -267,7 +267,9 @@ def copy_seed_if_present() -> bool:
                 # Asked for in Mudos Desktop: the stick keeps no sign-ins once used.
                 if subprocess.run(["mount", "-o", "remount,rw", str(mnt)], capture_output=True).returncode == 0:
                     try:
-                        accounts.unlink()
+                        # FAT keeps an unlinked file's clusters: overwrite
+                        # them first so the bundle can't be undeleted (P1-2).
+                        _shred(accounts)
                         print("==> Removed the accounts from the USB stick (one-time).", flush=True)
                     except OSError:
                         pass
@@ -278,6 +280,29 @@ def copy_seed_if_present() -> bool:
             mnt.rmdir()
         except OSError:
             pass
+
+
+def _shred(path: Path) -> None:
+    """Overwrite a file with zeros, flush it to the medium, then unlink it."""
+    size = path.stat().st_size
+    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+    try:
+        block = b"\0" * 65536
+        left = size
+        while left > 0:
+            left -= os.write(fd, block[:min(left, len(block))])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    path.unlink()
+    try:
+        dfd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
 
 
 def ensure_pacman_ready() -> None:

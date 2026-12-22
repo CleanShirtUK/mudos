@@ -313,3 +313,37 @@ class SplitSeedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlainSeedHasNoSecrets(unittest.TestCase):
+    """P1-2: without an accounts PIN the stick carries no key, token,
+    password or SSH private key; where the servers are still travels."""
+
+    def test_strip_secrets(self):
+        from mudosd.seed import build_seed_payload, strip_secrets
+        full = build_seed_payload(
+            igdb_client_id="cid", igdb_client_secret="csecret", sgdb_key="sgdb",
+            romm_url="https://romm.lan/", romm_token="rtok", romm_username="ann", romm_password="rpw",
+            ra_username="ann", ra_api_key="rakey", ra_token="ratok",
+            homesaves_host="nas.lan", homesaves_port=2222, homesaves_user="ann",
+            homesaves_path="/saves", homesaves_password="hspw",
+            homesaves_key={"key": "-----BEGIN OPENSSH PRIVATE KEY-----x", "publicKey": "ssh-ed25519 AAA"},
+            wifi_ssid="Home", wifi_psk="wifipass", timezone="Europe/London")
+        plain = strip_secrets(full)
+        text = json.dumps(plain)
+        for secret in ("csecret", "sgdb", "rtok", "rpw", "rakey", "ratok", "hspw",
+                       "PRIVATE KEY", "consoleKey", '"cid"'):
+            self.assertNotIn(secret, text)
+        self.assertNotIn("metadata", plain)
+        self.assertEqual(plain["romm"], {"url": "https://romm.lan", "username": "ann"})
+        self.assertEqual(plain["retroachievements"], {"username": "ann"})
+        self.assertEqual(plain["homesaves"], {"host": "nas.lan", "port": 2222, "user": "ann", "path": "/saves"})
+        self.assertEqual(plain["wifi"]["psk"], "wifipass")      # the installer needs it unattended
+        self.assertEqual(plain["timezone"], "Europe/London")
+        self.assertIn("password", full["romm"])                 # the input is not changed
+
+    def test_view_strips_when_nothing_is_encrypted(self):
+        src = (Path(__file__).resolve().parents[2]
+               / "desktop/mudos_desktop/usb_creator/view.py").read_text()
+        self.assertIn("seed_out = strip_secrets(seed_payload)", src)
+        self.assertIn('if accounts_on and seed_payload.get("homesaves", {}).get("host")', src)

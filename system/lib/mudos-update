@@ -377,6 +377,11 @@ def update_mudos(status: Status, rel: dict) -> None:
         tops = [p for p in (work / "x").iterdir() if p.is_dir()]
         if len(tops) != 1 or not (tops[0] / "install.sh").is_file():
             raise RuntimeError("the release's source has no install.sh")
+        # GitHub names the archive's folder <repo>-<full commit>: anything
+        # else is not the commit the tag resolved to (P1-3, until releases
+        # are signed with a pinned key).
+        if not re.fullmatch(r"[0-9a-f]{40}", rel["commit"]) or not tops[0].name.endswith("-" + rel["commit"]):
+            raise RuntimeError("the downloaded source is not the release's commit")
         new = tops[0]
         for keep in KEEP:
             if (SRC / keep).exists():

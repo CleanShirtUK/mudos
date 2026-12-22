@@ -515,22 +515,14 @@ AuthenticationMethods publickey
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 EOF
-    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
-        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
-            ufw allow proto tcp from "$net" to any port 22 comment "mudos remote access" >/dev/null
-        done
-    fi
+    /usr/lib/mudos/mudos-firewall ssh-on || true
     rm -f /etc/ssh/sshd_config.d/20-mudos-remote.conf
     systemctl enable sshd.service >/dev/null 2>&1
     systemctl restart sshd.service
     ;;
 remote-off)
     systemctl disable --now sshd.service >/dev/null 2>&1 || true
-    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
-        for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
-            ufw delete allow proto tcp from "$net" to any port 22 >/dev/null 2>&1 || true
-        done
-    fi
+    /usr/lib/mudos/mudos-firewall ssh-off || true
     ;;
 *)
     echo "unknown action: $action" >&2

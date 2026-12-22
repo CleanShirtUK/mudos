@@ -172,7 +172,7 @@ class Swap(unittest.TestCase):
         (self.src / "install.sh").write_text("old")
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for name, data in (("mudos-b/install.sh", b"new"), ("mudos-b/shell/qml/Main.qml", b"x")):
+            for name, data in ((f"mudos-{B}/install.sh", b"new"), (f"mudos-{B}/shell/qml/Main.qml", b"x")):
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
@@ -203,6 +203,13 @@ class Swap(unittest.TestCase):
         self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
         self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
         self.assertEqual(json.loads((self.src / ".mudos-release").read_text())["commit"], B)
+
+    def test_archive_of_another_commit_is_refused(self):
+        """P1-3: the source must be the commit the tag resolved to."""
+        self.rel = {"tag": "v2", "commit": A}
+        with self.assertRaises(RuntimeError):
+            self.update()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
 
     def test_failed_install_restores(self):
         with self.assertRaises(RuntimeError):

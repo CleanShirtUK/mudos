@@ -446,6 +446,31 @@ class SeedService:
 SECRET_SECTIONS = ("metadata", "romm", "retroachievements", "homesaves")
 
 
+# What may travel in a plain (unencrypted) mudos-seed.json of each secret
+# section: where the server is and who signs in, never a key, token,
+# password or SSH private key (v1 review P1-2). The console asks for the rest.
+PLAIN_SAFE_FIELDS = {
+    "metadata": (),
+    "romm": ("url", "username"),
+    "retroachievements": ("username",),
+    "homesaves": ("host", "port", "user", "path"),
+}
+
+
+def strip_secrets(payload: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a seed with every secret removed, for a stick with no
+    accounts PIN: a lost or lent installer stick then carries no
+    credential (Wi-Fi stays: the installer needs it unattended)."""
+    out = {k: v for k, v in payload.items() if k not in SECRET_SECTIONS}
+    for section, keep in PLAIN_SAFE_FIELDS.items():
+        src = payload.get(section)
+        if isinstance(src, dict):
+            kept = {k: src[k] for k in keep if k in src}
+            if any(v not in ("", None) for v in kept.values()):
+                out[section] = kept
+    return out
+
+
 def split_seed(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """(plain mudos-seed.json, secret settings for mudos-accounts.enc)."""
     plain = {k: v for k, v in payload.items() if k not in SECRET_SECTIONS}

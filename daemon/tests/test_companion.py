@@ -9,7 +9,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mudosd.companion import Companion, safe_filename, safe_folder  # noqa: E402
+from unittest import mock
+
+from mudosd import companion as companion_mod
+from mudosd.companion import Companion, lan_peer, safe_filename, safe_folder  # noqa: E402
 from mudosd.db import Database  # noqa: E402
 from mudosd.paths import Paths  # noqa: E402
 
@@ -35,6 +38,18 @@ class Names(unittest.TestCase):
         self.assertEqual(safe_filename("Zelda (USA) [!].z64"), "Zelda (USA) [!].z64")
         self.assertEqual(safe_folder("psx"), "psx")
         self.assertEqual(safe_folder("../x"), "")
+
+
+class LanOnly(unittest.TestCase):
+    """P1-1: the companion answers the home network only."""
+
+    def test_lan_peers(self):
+        for ok in ("192.168.0.20", "10.1.2.3", "172.16.5.4", "172.31.255.1", "127.0.0.1",
+                   "169.254.1.1", "fe80::1%wlan0", "fd12:3456::1", "::1", "::ffff:192.168.1.5"):
+            self.assertTrue(lan_peer(ok), ok)
+        for bad in ("8.8.8.8", "172.32.0.1", "100.64.1.1", "2001:db8::1", "2a00:1450::1",
+                    "::ffff:8.8.8.8", "", "garbage", "0.0.0.0"):
+            self.assertFalse(lan_peer(bad), bad)
 
 
 class Server(unittest.IsolatedAsyncioTestCase):
@@ -179,6 +194,19 @@ class Server(unittest.IsolatedAsyncioTestCase):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         self.assertEqual(status, 403)
+
+
+    async def test_public_peer_is_refused_before_any_route(self):
+        with mock.patch.object(companion_mod, "lan_peer", return_value=False):
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+            writer.write(b"GET /pair?code=x HTTP/1.1\r\nHost: x\r\n\r\n")
+            await writer.drain()
+            try:
+                data = await asyncio.wait_for(reader.read(), 2)
+            except ConnectionResetError:
+                data = b""
+            writer.close()
+        self.assertEqual(data, b"")
 
 
 if __name__ == "__main__":

@@ -162,7 +162,10 @@ class Keys(unittest.IsolatedAsyncioTestCase):
                      "KbdInteractiveAuthentication no"):
             self.assertIn(line, policy.splitlines())
         self.assertIn("/etc/ssh/sshd_config.d/00-mudos-remote.conf", helper)
-        self.assertIn("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", helper)
+        # SSH is opened to the home network only, through mudos-firewall (P1-1).
+        self.assertIn("mudos-firewall ssh-on", helper)
+        firewall = (Path(__file__).resolve().parents[2] / "system/lib/mudos-firewall").read_text()
+        self.assertIn("10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", firewall)
 
 
     async def test_set_enabled_uses_helper(self):

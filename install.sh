@@ -244,6 +244,7 @@ install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$PREFIX/lib/mudos/mudos-gam
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$PREFIX/lib/mudos/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-virtual-display" "$PREFIX/lib/mudos/mudos-virtual-display"
 install -Dm755 "$SRC/system/lib/mudos-helper" "$PREFIX/lib/mudos/mudos-helper"
+install -Dm755 "$SRC/system/lib/mudos-firewall" "$PREFIX/lib/mudos/mudos-firewall"
 # Refresh the managed SSH policy for consoles that already have Remote access on.
 if systemctl is-active --quiet sshd.service; then
     "$PREFIX/lib/mudos/mudos-helper" remote-on
@@ -390,12 +391,11 @@ COMPANION_PORT=8090
 # page stays on localhost; only the console uses it.
 STREAM_TCP=47984,47989,48010
 STREAM_UDP=47998:48000,48002,48010
-if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
-    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
-        ufw allow proto tcp from "$net" to any port "$COMPANION_PORT" comment "mudos companion" >/dev/null
-        ufw allow proto tcp from "$net" to any port "$STREAM_TCP" comment "mudos streaming" >/dev/null
-        ufw allow proto udp from "$net" to any port "$STREAM_UDP" comment "mudos streaming" >/dev/null
-    done
+if command -v ufw >/dev/null; then
+    # P1-1: switched on here (it used to be installed and left off, so
+    # "home network only" held nowhere). Rules and the allow list:
+    # system/lib/mudos-firewall.
+    "$PREFIX/lib/mudos/mudos-firewall" apply || log "firewall: could not apply the rules"
 elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
     firewall-cmd --permanent --zone=home --add-port="$COMPANION_PORT/tcp" >/dev/null
     for port in 47984 47989 48010; do firewall-cmd --permanent --zone=home --add-port="$port/tcp" >/dev/null; done
