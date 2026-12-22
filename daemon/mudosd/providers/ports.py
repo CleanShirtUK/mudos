@@ -1308,6 +1308,12 @@ class PortsProvider(Provider):
             # RomM's download cut off part way: what arrived stays to resume.
             keep_parts = type(err).__name__ == "_Interrupted"
             raise
+        except asyncio.CancelledError:
+            # Paused, moved aside for another download, or the daemon
+            # stopping (the job resumes on start): the .part carries on
+            # later (P2-20). Only the player's cancel leaves nothing behind.
+            keep_parts = bool(getattr(job, "_stop", "")) or not getattr(job, "cancelled_by_player", False)
+            raise
         finally:
             if keep_parts:
                 _clear_keeping_parts(temp)

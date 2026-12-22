@@ -150,6 +150,20 @@ class RegistryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sa.set_machine_guid(SYSTEM_REG, "nope")
 
+    def test_registry_is_replaced_whole(self):
+        """P2-19: a failed write leaves the old registry and its mode."""
+        with tempfile.TemporaryDirectory() as td:
+            reg = Path(td) / "user.reg"
+            reg.write_text(USER_REG)
+            reg.chmod(0o644)
+            with mock.patch.object(sa.os, "fsync", side_effect=OSError("crash")), self.assertRaises(OSError):
+                sa.replace_registry(reg, "half")
+            self.assertEqual(reg.read_text(), USER_REG)
+            self.assertEqual([p.name for p in Path(td).iterdir()], ["user.reg"])
+            sa.replace_registry(reg, "WINE REGISTRY Version 2\n")
+            self.assertEqual(reg.read_text(), "WINE REGISTRY Version 2\n")
+            self.assertEqual(reg.stat().st_mode & 0o777, 0o644)
+
 
 class CollectTest(unittest.TestCase):
     def test_collects_signed_in_accounts_and_runtimes(self):

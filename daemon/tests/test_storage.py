@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -253,6 +254,52 @@ class StorageTests(unittest.TestCase):
             self.assertTrue((store_root / "other" / "keep.bin").is_file())
             self.assertTrue((ctx.paths.home / "precious.sav").is_file())
             self.assertTrue((sd / "fake" / "sdgame.bin").is_file())
+
+    def test_disc_game_moves_with_its_tracks(self):
+        """P2-10: a .cue moves with its .bin files; one from another folder refuses."""
+        from types import SimpleNamespace
+
+        from mudosd.storage import _copy_with_progress, _disc_members
+        with tempfile.TemporaryDirectory() as td:
+            src_dir = Path(td) / "roms/psx"
+            (src_dir / "tracks").mkdir(parents=True)
+            cue = src_dir / "Game.cue"
+            cue.write_text('FILE "Game (Track 1).bin" BINARY\nFILE "tracks/Game (Track 2).bin" BINARY\n')
+            (src_dir / "Game (Track 1).bin").write_bytes(b"one")
+            (src_dir / "tracks/Game (Track 2).bin").write_bytes(b"two")
+            dst = Path(td) / "sd/roms/psx/Game.cue"
+            extras = _disc_members(cue, dst)
+            self.assertEqual(sorted(d.name for _, d in extras), ["Game (Track 1).bin", "Game (Track 2).bin"])
+            job = SimpleNamespace(update=lambda **kw: None)
+            with patch("mudosd.storage.os.sync") as sync:
+                _copy_with_progress(cue, dst, job, extras)
+            sync.assert_called_once()
+            self.assertEqual((dst.parent / "tracks/Game (Track 2).bin").read_bytes(), b"two")
+            self.assertEqual((dst.parent / "Game (Track 1).bin").read_bytes(), b"one")
+            outside = src_dir / "Outside.cue"
+            outside.write_text('FILE "../../other.bin" BINARY\n')
+            (Path(td) / "other.bin").write_bytes(b"x")
+            with self.assertRaises(RpcError):
+                _disc_members(outside, dst.parent / "Outside.cue")
+
+    def test_move_copy_keeps_directory_links_and_syncs(self):
+        """P2-11: a directory symlink is copied as a link, and the target is
+        flushed before the source is deleted."""
+        from types import SimpleNamespace
+
+        from mudosd.storage import _copy_with_progress
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "game"
+            (src / "data").mkdir(parents=True)
+            (src / "data/a.pak").write_bytes(b"a")
+            (src / "linked").symlink_to("data")
+            dst = Path(td) / "sd/game"
+            with patch("mudosd.storage.os.sync") as sync:
+                _copy_with_progress(src, dst, SimpleNamespace(update=lambda **kw: None))
+            sync.assert_called_once()
+            self.assertTrue((dst / "linked").is_symlink())
+            self.assertEqual(os.readlink(dst / "linked"), "data")
+            self.assertEqual((dst / "data/a.pak").read_bytes(), b"a")
 
     def test_move_path_checks(self):
         from mudosd.storage import _check_move_dest, _check_move_source

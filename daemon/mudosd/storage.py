@@ -789,7 +789,12 @@ class StorageManager:
                 return
             dest_base = (Path(target["gamesRoot"]) / "roms") if provider_id == "emulation" else dest_provider_root
             _check_move_dest(dst, src, dest_base, self._protected_roots())
-            await asyncio.to_thread(_copy_with_progress, src, dst, job)
+            # A disc game's .cue/.gdi/.m3u moves with the files it names
+            # (P2-10): moving it alone broke the game on both drives.
+            extras = _disc_members(src, dst) if provider_id == "emulation" and src.is_file() else []
+            for esrc, edst in extras:
+                _check_move_dest(edst, esrc, dest_base, self._protected_roots())
+            await asyncio.to_thread(_copy_with_progress, src, dst, job, extras)
             # Update provider metadata where needed (e.g. legendary installed.json)
             if provider_id == "epic":
                 _update_legendary_path(self.ctx.paths.provider_config("epic") / "installed.json",
@@ -799,6 +804,8 @@ class StorageManager:
                 await asyncio.to_thread(shutil.rmtree, src, True)
             elif src.is_file():
                 src.unlink(missing_ok=True)
+            for esrc, _ in extras:
+                esrc.unlink(missing_ok=True)
             self.ctx.db.update_game(game_id, install_path=str(dst), storage_id=target_storage_id)
             self.ctx.library.touch(game_id)
             self.ctx.library.refresh(provider_id)
@@ -868,40 +875,84 @@ def _is_writable_root(mount_point: Path) -> bool:
     return os.access(mount_point, os.W_OK)
 
 
-def _copy_with_progress(src: Path, dst: Path, job: Job) -> None:
-    total = _dir_size(src)
+def _disc_members(src: Path, dst: Path) -> list[tuple[Path, Path]]:
+    """The files a .cue/.gdi/.m3u names, each with its place beside dst.
+    A file outside the playlist's own folder can't keep its relative path:
+    the move is refused rather than leaving the game broken."""
+    from .providers.emulation import _referenced
+    out: list[tuple[Path, Path]] = []
+    seen = {_resolved(src)}
+    base = _resolved(src.parent)
+    for ref in _referenced(src):
+        if not ref.exists() or not ref.is_file():
+            continue
+        r = _resolved(ref)
+        if r in seen:
+            continue
+        seen.add(r)
+        try:
+            rel = r.relative_to(base)
+        except ValueError:
+            raise RpcError(f"{src.name} uses {ref.name} from another folder; it can't be moved.",
+                           code=412) from None
+        out.append((r, dst.parent / rel))
+    return out
+
+
+def _copy_with_progress(src: Path, dst: Path, job: Job,
+                        extras: list[tuple[Path, Path]] | tuple = ()) -> None:
+    """Copy a game (a folder, or a file with the files it names) and flush
+    it to the target drive before the source can be deleted (P2-11)."""
+    total = _dir_size(src) + sum(_dir_size(e) for e, _ in extras)
     copied = 0
-    if dst.exists():
-        shutil.rmtree(dst) if dst.is_dir() else dst.unlink()
-    if src.is_file():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        job.update(progress=1.0, downloaded=total, total=total, force=True)
-        return
-    dst.mkdir(parents=True, exist_ok=True)
     buf = 1024 * 1024
-    for root, dirs, files in os.walk(src):
-        rel = Path(root).relative_to(src)
-        target_dir = dst / rel
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for d in dirs:
-            (target_dir / d).mkdir(exist_ok=True)
-        for fname in files:
-            sfile = Path(root) / fname
-            dfile = target_dir / fname
-            if sfile.is_symlink():
-                os.symlink(os.readlink(sfile), dfile)
-                continue
-            with open(sfile, "rb") as fin, open(dfile, "wb") as fout:
-                while chunk := fin.read(buf):
-                    fout.write(chunk)
-                    copied += len(chunk)
-                    if total > 0:
-                        job.update(progress=min(0.97, copied / total), downloaded=copied, total=total)
-            try:
-                shutil.copystat(sfile, dfile)
-            except OSError:
-                pass
+
+    def copy_file(sfile: Path, dfile: Path) -> None:
+        nonlocal copied
+        with open(sfile, "rb") as fin, open(dfile, "wb") as fout:
+            while chunk := fin.read(buf):
+                fout.write(chunk)
+                copied += len(chunk)
+                if total > 0:
+                    job.update(progress=min(0.97, copied / total), downloaded=copied, total=total)
+        try:
+            shutil.copystat(sfile, dfile)
+        except OSError:
+            pass
+
+    if dst.exists() or dst.is_symlink():
+        shutil.rmtree(dst) if dst.is_dir() and not dst.is_symlink() else dst.unlink()
+    if src.is_file():
+        for sfile, dfile in [(src, dst), *extras]:
+            dfile.parent.mkdir(parents=True, exist_ok=True)
+            if dfile.exists() or dfile.is_symlink():
+                dfile.unlink()
+            copy_file(sfile, dfile)
+    else:
+        dst.mkdir(parents=True, exist_ok=True)
+        for root, dirs, files in os.walk(src):
+            rel = Path(root).relative_to(src)
+            target_dir = dst / rel
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for d in list(dirs):
+                sdir = Path(root) / d
+                if sdir.is_symlink():
+                    # Kept as the link it is (os.walk doesn't follow it).
+                    os.symlink(os.readlink(sdir), target_dir / d)
+                    dirs.remove(d)
+                else:
+                    (target_dir / d).mkdir(exist_ok=True)
+            for fname in files:
+                sfile = Path(root) / fname
+                dfile = target_dir / fname
+                if sfile.is_symlink():
+                    os.symlink(os.readlink(sfile), dfile)
+                    continue
+                copy_file(sfile, dfile)
+    # On the drive before the source goes: a power cut or a pulled card
+    # after the delete must not lose both copies.
+    os.sync()
+    job.update(progress=0.97, downloaded=total, total=total, force=True)
 
 
 def _update_legendary_path(installed_json: Path, app_name: str, new_path: str) -> None:

@@ -282,3 +282,43 @@ class BucketsTest(unittest.TestCase):
         with mock.patch.object(Store, "country", new_callable=mock.PropertyMock, return_value="GB"):
             ids = [s["id"] for s in asyncio.run(st.rpc_home())["sections"]]
         self.assertEqual(ids, ["ports-needed"])
+
+
+class PausedRommFetchKeepsItsPart(unittest.TestCase):
+    """P2-20: pausing (or the daemon stopping) mid-download keeps RomM's
+    .part to resume; the player's cancel clears it."""
+
+    def _run(self, job):
+        import asyncio
+        import tempfile
+        from types import SimpleNamespace
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            p = PortsProvider.__new__(PortsProvider)
+            p.ctx = SimpleNamespace(db=SimpleNamespace(game=lambda gid: None))
+
+            async def fetch_rom(rom, temp, job, unpack=True):
+                temp.mkdir(parents=True, exist_ok=True)
+                (temp / "game.iso.part").write_bytes(b"half")
+                (temp / "scratch").write_bytes(b"x")
+                raise asyncio.CancelledError()
+
+            romm = SimpleNamespace(rom_index=list, fetch_rom=fetch_rom)
+            with mock.patch.object(p, "supplied", return_value=None), \
+                    mock.patch.object(p, "held_for", return_value=None), \
+                    mock.patch.object(p, "_romm", return_value=romm), \
+                    mock.patch.object(p, "romm_match", return_value={"name": "G", "file": "g"}), \
+                    self.assertRaises(asyncio.CancelledError):
+                asyncio.run(p._provide({"name": "Port"}, {"id": "iso", "kind": "file"}, folder, job))
+            fetch = folder / ".mudos-fetch"
+            return sorted(x.name for x in fetch.iterdir()) if fetch.is_dir() else []
+
+    def test_pause_keeps_the_part(self):
+        from types import SimpleNamespace
+        self.assertEqual(self._run(SimpleNamespace(_stop="pause", update=lambda **k: None)), ["game.iso.part"])
+
+    def test_cancel_clears_it(self):
+        from types import SimpleNamespace
+        job = SimpleNamespace(_stop="", cancelled_by_player=True, update=lambda **k: None)
+        self.assertEqual(self._run(job), [])

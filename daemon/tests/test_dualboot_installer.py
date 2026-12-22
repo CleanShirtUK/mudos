@@ -464,6 +464,35 @@ class Applying(unittest.TestCase):
         self.assertEqual(labels, ["0:MUDOS-ESP", "0:MUDOS-ROOT", "0:MUDOS-RECOVERY"])
         self.assertEqual(set(res.call_args[0][1]), {"MUDOS-ESP", "MUDOS-ROOT", "MUDOS-RECOVERY"})
 
+    def test_bitlocker_anywhere_on_the_drive_is_noted(self):
+        """P2-17: a BitLocker volume that is kept (not shrunk) still gets the
+        recovery-key warning on the free-space path."""
+        sh = cachyos(free_gib=100)
+        sh.parts.append(FakePart(3, 400 * GiB, 20 * GiB, "BitLocker", "Data"))
+        sh.size = 520 * GiB
+        notes = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh).summary()["notes"]
+        self.assertTrue(any("BitLocker recovery key" in n for n in notes))
+        notes = dualboot.plan_alongside(dualboot.inspect(DISK, cachyos(free_gib=100)), cachyos(free_gib=100)).summary()["notes"]
+        self.assertFalse(any("BitLocker" in n for n in notes))
+
+    def test_erase_refuses_another_disk_with_the_same_name(self):
+        """P2-14: a hotplug between choosing and --yes must not wipe another disk."""
+        sh = FakeDisk(500, [])
+        plan = dualboot.plan_erase(dualboot.inspect(DISK, sh))
+        sh.size = 1000 * GiB                      # another disk now has the name
+        with self.assertRaisesRegex(dualboot.PlanError, "not the drive you chose"):
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.calls, [])
+        sh.size = 500 * GiB
+        plan.serial = "S123"                      # FakeDisk reports no serial
+        with self.assertRaisesRegex(dualboot.PlanError, "not the drive you chose"):
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.calls, [])
+        plan.serial = ""
+        with patch.object(dualboot, "resolve", return_value={"x": "y"}):
+            dualboot.apply(plan, sh)
+        self.assertEqual(sh.calls[0], ["wipefs", "-af", DISK])
+
 
 class BootEntry(unittest.TestCase):
     def test_mudos_entry_goes_first_and_others_stay(self):
@@ -510,6 +539,17 @@ class InstallerCli(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
             self.mod.main(["--target", "/dev/vda", "--shrink", "/dev/vda2", "--size-gib", "64"])
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_confirmed_drive_is_checked_by_size_and_serial(self):
+        """P2-14: the UI's --expect-size/--expect-serial must match the drive now there."""
+        disk = {"path": "/dev/vda", "size": 500 * GiB, "serial": "S1", "size_gb": 500.0, "model": "D", "tran": "virt"}
+        for extra in (["--expect-size", str(250 * GiB)], ["--expect-serial", "OTHER"]):
+            with patch.object(self.mod, "list_install_disks", return_value=[disk]), \
+                    patch.object(self.mod, "make_plan") as plan, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.mod.main(["--target", "/dev/vda", "--yes", *extra]), 1)
+            plan.assert_not_called()
+            self.assertIn("not the drive you chose", err.getvalue())
 
     def test_alongside_install_never_wipes_the_drive(self):
         sh = cachyos(free_gib=100)
@@ -611,6 +651,20 @@ class RetargetBootEntriesTest(unittest.TestCase):
             self.assertNotIn(old, text)
             self.assertEqual(text.count("root=UUID=" + new), 3)
             self.assertEqual(self.mod.retarget_boot_entries(esp, new), 0)   # idempotent
+
+    def test_a_failed_write_leaves_the_old_file_whole(self):
+        """P2-16: limine.conf is replaced by rename, never truncated in place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            esp = Path(tmp)
+            conf = esp / "limine.conf"
+            conf.write_text("cmdline: root=UUID=aaaa\n")
+            with patch.object(self.mod.os, "fsync", side_effect=OSError("power cut")), \
+                    self.assertRaises(OSError):
+                self.mod.retarget_boot_entries(esp, "bbbb")
+            self.assertEqual(conf.read_text(), "cmdline: root=UUID=aaaa\n")
+            self.assertEqual(sorted(p.name for p in esp.iterdir()), ["limine.conf"])
+            self.assertEqual(self.mod.retarget_boot_entries(esp, "bbbb"), 1)
+            self.assertEqual(conf.read_text(), "cmdline: root=UUID=bbbb\n")
 
     def test_no_limine_conf_is_fine(self):
         with tempfile.TemporaryDirectory() as tmp:

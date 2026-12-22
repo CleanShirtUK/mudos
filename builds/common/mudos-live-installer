@@ -102,7 +102,7 @@ def iso_profile() -> str:
 def list_install_disks() -> list[dict]:
     """List non-removable / internal target disks (plus virtual disks in VMs), excluding live boot media."""
     r = subprocess.run(
-        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG"],
+        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG,SERIAL"],
         capture_output=True, text=True, check=True,
     )
     data = json.loads(r.stdout)
@@ -137,6 +137,8 @@ def list_install_disks() -> list[dict]:
         disks.append({
             "path": path,
             "size_gb": round(size / (1024**3), 1),
+            "size": size,
+            "serial": str(dev.get("serial") or "").strip(),
             "model": (dev.get("model") or "Disk").strip(),
             "tran": tran or "virt",
         })
@@ -352,6 +354,31 @@ def ensure_pacman_ready() -> None:
             pass
 
 
+def replace_file(path: Path, data: bytes) -> None:
+    """Replace a file so a power cut leaves the old one or the new one, never
+    a truncated one (P2-16: limine.conf on the FAT ESP): a temporary file
+    beside it, flushed, renamed over it, and the folder flushed."""
+    tmp = path.with_name(f".{path.name}.mudos-new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
+        dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
 def retarget_boot_entries(esp: Path, root_uuid: str) -> int:
     """Point every Limine entry on the ESP at the new root. The recovery image
     restores the ESP as it was, entries for the root just reformatted
@@ -366,7 +393,7 @@ def retarget_boot_entries(esp: Path, root_uuid: str) -> int:
         text = conf.read_text(encoding="utf-8")
         new, count = re.subn(r"root=UUID=[a-fA-F0-9-]+", "root=UUID=" + root_uuid, text)
         if new != text:
-            conf.write_text(new, encoding="utf-8")
+            replace_file(conf, new.encode("utf-8"))
             changed += sum(1 for old in re.findall(r"root=UUID=([a-fA-F0-9-]+)", text) if old.lower() != root_uuid.lower())
     return changed
 
@@ -674,6 +701,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="alongside: shrink this Btrfs/ext4/NTFS partition to make room")
     parser.add_argument("--size-gib", type=int, metavar="N",
                         help=f"alongside: space for Mudos in GiB (at least {dualboot.ALONGSIDE_MIN_GIB})")
+    parser.add_argument("--expect-size", type=int, default=0,
+                        help="refuse unless the target has this many bytes (the drive confirmed in the UI)")
+    parser.add_argument("--expect-serial", default=None,
+                        help="refuse unless the target has this serial number ('' = none)")
     parser.add_argument("--inspect", action="store_true",
                         help="Print what the target drive allows (JSON) without making changes")
     parser.add_argument("--plan", action="store_true",
@@ -713,9 +744,16 @@ def main(argv: list[str] | None = None) -> int:
     # --target is also used by the GUI. Recheck what is connected before
     # letting an earlier selection or an unattended invocation format it.
     selected = Path(target).resolve()
-    target = next((d["path"] for d in disks if Path(d["path"]).resolve() == selected), None)
-    if target is None:
+    chosen = next((d for d in disks if Path(d["path"]).resolve() == selected), None)
+    if chosen is None:
         print("Selected drive is not an eligible Mudos installation target.", file=sys.stderr)
+        return 1
+    target = chosen["path"]
+    # The drive confirmed in the UI, not another that took its name (P2-14).
+    if (args.expect_size and chosen.get("size") != args.expect_size) or \
+            (args.expect_serial is not None and chosen.get("serial", "") != args.expect_serial):
+        print(f"{target} is not the drive you chose (was a drive plugged in or out?). "
+              "Choose the drive again.", file=sys.stderr)
         return 1
     sh = InstallerShell()
     try:
@@ -729,6 +767,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.plan:
         print(json.dumps(plan.summary() if plan else {"mode": "reinstall"}))
         return 0
+    if plan is not None and plan.mode == "erase":
+        plan.serial = chosen.get("serial", "")
     if not args.yes:
         if plan and plan.mode == "alongside":
             print(describe_plan(plan))

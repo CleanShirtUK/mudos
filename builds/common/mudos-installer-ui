@@ -1288,6 +1288,8 @@ class InstallerWindow(Adw.ApplicationWindow):
                 sys.executable,
                 str(INSTALLER_BIN),
                 "--target", disk["path"],
+                *(["--expect-size", str(disk["size"])] if disk.get("size") else []),
+                *(["--expect-serial", disk["serial"]] if "serial" in disk else []),
                 *self.install_args,
                 "--profile", self.profile,
                 "--yes",

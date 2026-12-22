@@ -519,7 +519,19 @@ class CloudSaves:
         if not present:
             return
         root = self.ctx.paths.games / "saves" / "snapshots" / re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
-        dest = root / time.strftime("%Y%m%d-%H%M%S")
+        root.mkdir(parents=True, exist_ok=True)
+        # A folder of its own, even within the same second: a second
+        # snapshot never overwrites the first (P2-9).
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for n in range(100):
+            dest = root / (stamp if n == 0 else f"{stamp}-{n:02d}")
+            try:
+                dest.mkdir()
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise OSError("no free snapshot folder")
         for i, folder in enumerate(present):
             target = dest / f"{i}-{folder.name}"
             if folder.is_dir():
@@ -682,8 +694,15 @@ class CloudSaves:
         state = self._state(game["id"])
         target = getattr(home, "target", "")
         pending = state.get("homePending", False) and state.get("homeTarget", "") == target
+        # A download whose restore never finished: the local backup is the
+        # server's copy, the game still has the old saves. Pushing those
+        # would overwrite newer ones; the restore is finished first (P2-12).
+        owed = state.get("homeRestoreOwed", False) and state.get("homeRestoreTarget", "") == target
         if force:
             action = "pull" if direction == "down" else "push"
+        elif owed:
+            action = "pull"
+            log.info("home saves of %s: finishing a restore that did not complete", game["id"])
         else:
             here = live.get("change") in ("New", "Different")
             there = bool(check(await home.api("cloud", "upload", "--preview", name)).get("cloud")) and not pending
@@ -698,14 +717,16 @@ class CloudSaves:
             log.info("home saves of %s: changed here %s, there %s, upload owed %s: %s",
                      game["id"], here, there, pending, action or "nothing to do")
         if action == "pull":
-            await asyncio.to_thread(self.snapshot, game["id"], files)
+            if not owed:
+                await asyncio.to_thread(self.snapshot, game["id"], files)
+            self._set_state(game["id"], homeRestoreOwed=True, homeRestoreTarget=target)
             check(await home.api("cloud", "download", "--force", name))
             out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
             files = [Path(f) for f in ((out.get("games") or {}).get(name) or {}).get("files") or {}] or files
-            self._set_state(game["id"], homePending=False)
+            self._set_state(game["id"], homePending=False, homeRestoreOwed=False)
         elif action == "push":
             check(await home.api("backup", "--force", *prefix, name))
-            self._set_state(game["id"], homePending=True, homeTarget=target)
+            self._set_state(game["id"], homePending=True, homeTarget=target, homeRestoreOwed=False)
             check(await home.api("cloud", "upload", "--force", name))
             self._set_state(game["id"], homePending=False)
         return len(files)
@@ -808,6 +829,7 @@ class CloudSaves:
         plan = self._romm_call("POST", "/api/sync/negotiate", {"device_id": device, "saves": mine, "rom_ids": [rom_id],
                                                                "restore_unlisted": direction == "down"})
         done = failed = 0
+        snapped = False
         conflicts = [op for op in plan["operations"] if op["action"] == "conflict"]
         if conflicts and not force:
             self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
@@ -826,7 +848,11 @@ class CloudSaves:
                         continue        # another emulator's save (a zip of a folder): not RetroArch's
                     target = local.get(slot) or (stem.parent / (stem.name + slot[len("autosave"):]) if vmu
                                                  else stem.with_suffix(ext))
-                    self.snapshot(game["id"], [p for p in local.values()])
+                    if not snapped:
+                        # Once, before the first download: a snapshot per slot
+                        # would rotate the earlier history out (P2-9).
+                        self.snapshot(game["id"], [p for p in local.values()])
+                        snapped = True
                     content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     tmp = target.with_suffix(target.suffix + ".part")

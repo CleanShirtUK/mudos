@@ -30,6 +30,7 @@ beyond the channel file root owns: what to install is worked out again here.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
@@ -361,11 +362,30 @@ def verify_graphics_runtime(status: Status, before: dict[str, str], after: dict[
     )
 
 
+def _relocate(src: Path, dst: Path) -> bool:
+    """Move a kept folder into the new source by rename (same file system:
+    nothing half-copied); across file systems it is copied and the original
+    stays. True when it was moved and must be put back on a failure."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.rename(src, dst)
+        return True
+    except OSError as err:
+        if err.errno != errno.EXDEV:
+            raise
+    shutil.copytree(src, dst, symlinks=True)
+    return False
+
+
 def update_mudos(status: Status, rel: dict) -> None:
     status.set(stage=f"Downloading Mudos {rel['tag']}", progress=-1)
-    cache = Path("/var/cache/mudos")
-    cache.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="update-", dir=cache))
+    # Staged beside /opt/mudos, on its file system: the swap is renames, and
+    # a disk-full or a crash never leaves a kept folder half-moved (P2-13).
+    SRC.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f".{SRC.name}-update-", dir=SRC.parent))
+    prev = SRC.with_name(SRC.name + ".prev")
+    moved: list[tuple[Path, Path]] = []
+    swapped = False
     try:
         archive = work / "src.tar.gz"
         req = urllib.request.Request(f"https://github.com/{REPO}/archive/{rel['commit']}.tar.gz",
@@ -384,16 +404,25 @@ def update_mudos(status: Status, rel: dict) -> None:
             raise RuntimeError("the downloaded source is not the release's commit")
         new = tops[0]
         for keep in KEEP:
-            if (SRC / keep).exists():
-                (new / keep).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(SRC / keep), str(new / keep))
+            if (SRC / keep).exists() and _relocate(SRC / keep, new / keep):
+                moved.append((SRC / keep, new / keep))
         (new / RELEASE_FILE).write_text(json.dumps({"tag": rel["tag"], "commit": rel["commit"],
                                                     "channel": channel(), "installed": time.time()}))
-        prev = SRC.with_name(SRC.name + ".prev")
         shutil.rmtree(prev, ignore_errors=True)
         if SRC.exists():
             SRC.rename(prev)
-        shutil.move(str(new), str(SRC))
+        new.rename(SRC)
+        swapped = True
+    except BaseException:
+        # Whatever failed, the console's source is put back as it was.
+        if not swapped:
+            if not SRC.exists() and prev.is_dir():
+                prev.rename(SRC)
+            for orig, staged in reversed(moved):
+                if staged.exists() and not orig.exists():
+                    orig.parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(staged, orig)
+        raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
     status.set(stage=f"Installing Mudos {rel['tag']}")

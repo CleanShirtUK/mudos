@@ -17,6 +17,7 @@ from mudosd.db import Database
 from mudosd.jobs import JobQueue
 from mudosd.library import PARTNER_STATES, Library
 from mudosd.paths import Paths
+from mudosd.providers.base import ProviderError
 from mudosd.providers.ubisoft import (
     _GP_TICKET_CACHE,
     UBISOFT_QUIET_WINDOWS,
@@ -377,6 +378,29 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(inst_dir.exists())
                     self.assertEqual(provider._load_installed(), {})
                     _ = install_root
+
+    async def test_uninstall_removes_only_a_library_game_folder(self) -> None:
+        """P2-18: a bad recorded path or a registry InstallDir is refused."""
+        with tempfile.TemporaryDirectory() as td:
+            root, ctx, provider = self._make_env(td)
+            keep = root / "home/Documents"
+            keep.mkdir(parents=True)
+            (keep / "letter.txt").write_text("x")
+            outside = root / "elsewhere/Game"
+            outside.mkdir(parents=True)
+            for bad in (keep, outside, ctx.paths.install_root("ubisoft"), ctx.paths.games):
+                with self.subTest(path=bad), self.assertRaises(ProviderError):
+                    await provider.uninstall({"key": "1", "install_path": str(bad)})
+            self.assertTrue((keep / "letter.txt").exists())
+            self.assertTrue(outside.exists())
+            game = ctx.paths.install_root("ubisoft") / "Far Cry"
+            game.mkdir(parents=True)
+            await provider.uninstall({"key": "1", "install_path": str(game)})
+            self.assertFalse(game.exists())
+            connect = provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/AC"
+            connect.mkdir(parents=True)
+            await provider.uninstall({"key": "2", "install_path": str(connect)})
+            self.assertFalse(connect.exists())
 
     async def test_client_runtime_sign_in_and_safe_close(self) -> None:
         with tempfile.TemporaryDirectory() as td:

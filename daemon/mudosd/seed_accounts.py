@@ -397,6 +397,24 @@ def write_private(path: Path, data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def replace_registry(path: Path, text: str) -> None:
+    """Rewrite a Wine registry file (system.reg, user.reg) through a file
+    beside it and a rename, keeping its mode: a crash mid-write leaves the
+    old registry whole, never a truncated one (P2-19)."""
+    mode = path.stat().st_mode & 0o7777
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def apply_account_files(roots: Roots, aid: str, entry: dict[str, Any]) -> list[str]:
     """Write one account's files where its provider reads them; the paths written."""
     files = entry.get("files") or {}
@@ -469,7 +487,7 @@ def apply_ubisoft_runtime(prefix: Path, entry: dict[str, Any]) -> bool:
         if (b64 := (entry.get("files") or {}).get(name)) is not None:
             write_private(folder / name, _unb64(b64))
     text = reg.read_text(encoding="utf-8", errors="surrogateescape")
-    reg.write_text(set_machine_guid(text, str(entry["machineGuid"])), encoding="utf-8", errors="surrogateescape")
+    replace_registry(reg, set_machine_guid(text, str(entry["machineGuid"])))
     return True
 
 
@@ -483,7 +501,7 @@ def apply_battlenet_runtime(prefix: Path, entry: dict[str, Any]) -> bool:
     if not body:
         return True   # nothing to put in: done
     text = reg.read_text(encoding="utf-8", errors="surrogateescape")
-    reg.write_text(set_reg_section(text, UNIFIED_AUTH_KEY, body), encoding="utf-8", errors="surrogateescape")
+    replace_registry(reg, set_reg_section(text, UNIFIED_AUTH_KEY, body))
     if (b64 := (entry.get("files") or {}).get("Battle.net.config")) is not None:
         write_private(_user_dir(root) / "AppData/Roaming/Battle.net/Battle.net.config", _unb64(b64))
     return True

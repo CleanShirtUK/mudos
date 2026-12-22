@@ -433,6 +433,9 @@ class Plan:
     # PARTUUIDs of the partitions apply() made in this run: what a failed
     # install takes back out (P1-10), never anything else.
     created: list[str] = field(default_factory=list)
+    # Erase: the confirmed disk's serial number, checked with its size
+    # (slice_size) just before wipefs (P2-14). None: not known.
+    serial: str | None = None
 
     def summary(self) -> dict:
         resize = []
@@ -450,6 +453,11 @@ class Plan:
                              "System › Reset › Factory restore erases Mudos's data instead.")
             if self.shrink and self.shrink.partition.fstype == "ntfs":
                 notes.append("Windows will check its disk once on its next start.")
+            # Any BitLocker volume on the drive, not only one being shrunk
+            # (P2-17): a new boot entry can make Windows ask for its key.
+            if any(p.fstype.lower() == "bitlocker" for p in self.keep):
+                notes.append("Windows uses BitLocker on this drive: at its next start it may ask for its "
+                             "BitLocker recovery key. Have the key ready (aka.ms/myrecoverykey) before installing.")
         return {
             "disk": self.disk, "mode": self.mode, "strategy": self.strategy,
             "slice_gib": gib(self.slice_size), "recovery": self.recovery,
@@ -690,8 +698,20 @@ def remove_created(plan: Plan, sh: Shell) -> list[str]:
     return removed
 
 
+def disk_identity(disk: str, sh: Shell) -> tuple[int, str]:
+    """(size in bytes, serial number) of a whole disk, as lsblk sees it now."""
+    devs = json.loads(sh.out(["lsblk", "-J", "-b", "-d", "-o", "PATH,SIZE,SERIAL", disk])).get("blockdevices") or []
+    dev = devs[0] if devs else {}
+    return int(dev.get("size") or 0), str(dev.get("serial") or "").strip()
+
+
 def _apply_erase(plan: Plan, sh: Shell) -> dict[str, str]:
     disk = plan.disk
+    # The disk chosen, not whatever now has its name after a hotplug (P2-14).
+    size, serial = disk_identity(disk, sh)
+    if (plan.slice_size and size != plan.slice_size) or (plan.serial is not None and serial != plan.serial):
+        raise PlanError(f"{disk} is not the drive you chose (was a drive plugged in or out?). "
+                        "Nothing was changed: choose the drive again.")
     sh.run(["wipefs", "-af", disk])
     sh.run(["sgdisk", "--zap-all", disk])
     ids = {label: str(uuidlib.uuid4()) for label in MUDOS_LABELS}

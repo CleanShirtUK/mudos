@@ -218,6 +218,27 @@ class Swap(unittest.TestCase):
         self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
         self.assertTrue((self.src / "shell/build/mudos-shell").is_file())
 
+    def test_failure_while_staging_keeps_the_kept_folders(self):
+        """P2-13: an error after the kept folders were moved puts them back,
+        and the staging is beside /opt/mudos, not in /var/cache."""
+        with mock.patch.object(tool, "channel", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.update()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+        self.assertEqual(sorted(p.name for p in self.d.iterdir()), ["opt-mudos"])
+
+    def test_staging_is_on_the_sources_file_system(self):
+        seen = []
+        real = tool.tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            seen.append(Path(kw["dir"]))
+            return real(**kw)
+        with mock.patch.object(tool.tempfile, "mkdtemp", side_effect=mkdtemp):
+            self.update()
+        self.assertEqual(seen, [self.src.parent])
+
 
 class Builds(unittest.TestCase):
     def test_epic_build(self):

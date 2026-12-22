@@ -1475,15 +1475,37 @@ class UbisoftProvider(Provider):
 
         job.update(stage="Installed", progress=1.0, force=True)
 
+    def _uninstall_allowed(self, target: Path) -> bool:
+        """target is one game's folder: directly in Mudos's Ubisoft folder
+        (any drive's .../ubisoft/<game>), or in Connect's own games folder."""
+        parents: list[Path] = []
+        for root in (self.ctx.paths.install_root(self.id), Path(self.ctx.paths.games) / self.id,
+                     self.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games"):
+            try:
+                parents.append(root.resolve())
+            except OSError:
+                pass
+        if any(target.parent == parent for parent in parents):
+            return True
+        return target.parent.name == self.id and len(target.parts) >= 4
+
     async def uninstall(self, game: dict[str, Any]) -> None:
         pid_str = str(game.get("key") or "")
         recorded = self._load_installed()
         raw_path = str(game.get("install_path") or recorded.get(pid_str, {}).get("path") or "").strip()
         if raw_path:
-            target = Path(raw_path).resolve()
+            candidate = Path(raw_path)
+            if candidate.is_symlink():
+                raise ProviderError(f"Refusing to remove symlinked install path: {candidate}")
+            target = candidate.resolve()
             home = self.ctx.paths.home.resolve()
             if target == Path("/") or target == home:
                 raise ProviderError(f"Refusing to remove unsafe install path: {target}")
+            # A strict child of a Ubisoft library folder only, as for EA
+            # (P2-18): a bad record or a registry InstallDir (z: is /) must
+            # never remove anything else.
+            if not self._uninstall_allowed(target):
+                raise ProviderError(f"Refusing to remove install path outside the Ubisoft library: {target}")
             if target.exists():
                 await asyncio.to_thread(shutil.rmtree, target)
         if pid_str in recorded:
