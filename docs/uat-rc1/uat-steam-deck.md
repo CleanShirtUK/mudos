@@ -4,8 +4,8 @@ Install Mudos on a Steam Deck from a USB stick made by Mudos Desktop, erasing
 the internal drive, then test the handheld experience end to end. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). Use a fresh
-`mudos-handheld-*.iso` from `99a08b6` or newer.
+**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). Use a fresh
+`mudos-handheld-*.iso` from `8918058` or newer.
 
 **Hardware:** Steam Deck LCD or OLED (note which), charger, USB-C hub or
 adapter with the USB stick (and Ethernet if available), one external

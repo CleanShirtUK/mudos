@@ -4,8 +4,8 @@ Update an existing BC-250 to the release candidate, bring it back to factory
 state from **System › Reset**, verify the build again, and test every console feature on it. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). For a bare-metal
-reinstall use a fresh `mudos-bc250-*.iso` from `99a08b6` or newer.
+**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). For a bare-metal
+reinstall use a fresh `mudos-bc250-*.iso` from `8918058` or newer.
 
 **Hardware:** ASRock BC-250 with Mudos already installed from a BC-250 image
 (so the on-disk `MUDOS-RECOVERY` partition exists), HDMI display, Ethernet or
@@ -413,10 +413,17 @@ removal cleans up.
    once (*Needs your password once*); check the **Server's key** fingerprint;
    switch (*Switched to … and copied saves from …*).
 3. Delete the local save, reinstall the game: the save is pulled back.
+4. Back out, then reopen **Home Saves**, then **Updates**, **Storage**,
+   **Network** and **Remote access** (P8). Each shows waiting dots with only
+   the Back hint until it loads, then its real state. None flashes *Not set
+   up*, the SSH instructions or other placeholder values first. Once loaded,
+   the list has focus and A works.
 
 **Pass:** Backups appear on both services; switching copies saves; restore on
-reinstall works.
-**Fail:** Backup missing, password asked repeatedly, restore fails.
+reinstall works; settings pages show dots, never placeholder values, while
+loading.
+**Fail:** Backup missing, password asked repeatedly, restore fails; a page
+briefly shows *Not set up* or defaults, or no item has focus after loading.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -503,16 +510,20 @@ UUID, older install erases in place safely.
 ### BC-44 — Firewall and service recovery (SSH)
 **Preconditions:** **System › Remote access** on; SSH from a computer on the
 home network. Run before BC-43.
-1. `sudo ufw status verbose`.
+1. `sudo ufw status verbose`. Also `cat /usr/lib/mudos/release-signers`:
+   it ends with the release key, fingerprint
+   `SHA256:bGUVcXUIaRX7Dm+NqYb9H0/9XlBPfD9W0pm1cf2KpmA`
+   (`grep -o 'ssh-ed25519 .*' /usr/lib/mudos/release-signers | ssh-keygen -lf -`
+   shows it).
 2. With a game closed, run `systemctl --user kill -s KILL mudosd` five times,
    a few seconds apart, and watch the console.
 
-**Pass:** ufw is active, denies incoming by default, and allows the
+**Pass:** the release key is installed; ufw is active, denies incoming by default, and allows the
 companion (8090), Sunshine, mDNS and SSH only from private (home network)
 addresses. After each kill the console reconnects by itself within about
 30 seconds; it never stays on a spinner, and if the service stays down for a
 minute the recovery menu offers **Restart the console**.
-**Fail:** ufw inactive or open to any address; the console stays
+**Fail:** no release key; ufw inactive or open to any address; the console stays
 disconnected after the kills.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`

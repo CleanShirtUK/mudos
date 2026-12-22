@@ -5,8 +5,8 @@ CachyOS installation** on the same drive, then check that both systems boot
 and that CachyOS is untouched. See [README.md](README.md) for prerequisites,
 logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). Use a fresh
-`mudos-pc-*.iso` from `99a08b6` or newer.
+**Build under test:** `v2026.12.22-dev.8` (`8918058` or newer). Use a fresh
+`mudos-pc-*.iso` from `8918058` or newer.
 
 > **Data safety.** This script deliberately runs the installer on a drive that
 > holds a real operating system. Take a backup of anything on the PC you can't
