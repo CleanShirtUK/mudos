@@ -355,7 +355,7 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                     queued = ctx.library.rpc_install("xodus:9NUBI001")
                     job_id = queued["id"]
                     job = None
-                    for _ in range(100):
+                    for _ in range(400):   # up to 20 s: 5 s ran out under the full suite's load
                         job = next((j for j in ctx.jobs.jobs if j.id == job_id), None)
                         if job and job.state in ("done", "failed"):
                             break
