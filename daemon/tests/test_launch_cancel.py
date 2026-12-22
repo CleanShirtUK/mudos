@@ -1,0 +1,186 @@
+"""P0-2: a Quit while a game is still "starting" (saves syncing, prefix or
+sign-in running) cancels the start cleanly instead of leaving the launcher
+wedged in "stopping", and the next Play works."""
+
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from mudosd import launcher as launcher_mod
+from mudosd.context import Context
+from mudosd.db import Database
+from mudosd.jobs import JobQueue
+from mudosd.launcher import LaunchCancelled, Launcher
+from mudosd.library import Library
+from mudosd.paths import Paths
+from mudosd.providers.base import LaunchSpec, Provider
+from mudosd.rpc import RpcServer
+
+
+class SlowProvider(Provider):
+    id = "fake"
+    name = "Fake"
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.gate: asyncio.Event | None = None
+        self.entered: asyncio.Event | None = None
+
+    async def catalogue(self) -> list[dict]:
+        return [{"key": "g", "title": "Game", "platform": "linux", "installed": True,
+                 "install_path": "/tmp/g", "install_size": 1}]
+
+    async def launch(self, game: dict) -> LaunchSpec:
+        if self.entered:
+            self.entered.set()
+        if self.gate:
+            await self.gate.wait()      # a long prefix prep or sign-in
+        return LaunchSpec(argv=["true"])
+
+
+class FakeSaves:
+    async def before(self, game_id):
+        return None
+
+    def in_conflict(self, game_id):
+        return False
+
+
+class FakeProc:
+    returncode = None
+    pid = 4242
+
+
+class LaunchCancelTests(unittest.TestCase):
+    def _ctx(self, tmp: Path):
+        paths = Paths(home=tmp / "home", runtime=tmp / "run")
+        paths.ensure()
+        ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        ctx.rpc.notify = lambda *a, **k: None
+        ctx.jobs = JobQueue(ctx)
+        ctx.saves = FakeSaves()
+        ctx.framegen = SimpleNamespace(env_for=lambda g: {})
+        ctx.launcher = Launcher(ctx)
+        ctx.launcher.session_env = {"DISPLAY": ":0"}
+        prov = SlowProvider(ctx)
+        ctx.library = Library(ctx, [prov])
+        ctx.db.sync_provider("fake", [{"key": "g", "title": "Game", "platform": "linux",
+                                       "installed": True, "install_path": "/tmp/g",
+                                       "install_size": 1}], mounted_storage_ids={"internal"})
+        return ctx, prov
+
+    def _stub_process_side(self, lch: Launcher):
+        async def noop(*a, **k):
+            return None
+        lch._end_leftovers = noop
+        lch._wait = noop
+        lch._discover_units = noop
+        lch._pass_setup_dialogs = noop
+        lch._watch_launch_progress = noop
+        lch._write_game_file = lambda *a, **k: None
+
+    def test_quit_while_starting_then_launch_again(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                ctx, prov = self._ctx(Path(td))
+                lch = ctx.launcher
+                self._stub_process_side(lch)
+                prov.gate = asyncio.Event()
+                prov.entered = asyncio.Event()
+                spawned = []
+
+                async def fake_exec(*argv, **kw):
+                    spawned.append(argv)
+                    return FakeProc()
+
+                with mock.patch.object(launcher_mod.asyncio, "create_subprocess_exec", fake_exec):
+                    first = asyncio.create_task(ctx.library.rpc_launch("fake:g"))
+                    await asyncio.wait_for(prov.entered.wait(), 2)
+                    self.assertEqual(lch.current["state"], "starting")
+
+                    await ctx.library.rpc_quit()
+                    self.assertIsNone(lch.current)
+                    result = await asyncio.wait_for(first, 2)
+                    self.assertEqual(result["state"], "cancelled")
+                    self.assertIsNone(lch.current)
+                    self.assertEqual(spawned, [])
+                    self.assertEqual(ctx.library._launching, "")
+
+                    # The next Play starts normally.
+                    prov.gate = None
+                    state = await asyncio.wait_for(ctx.library.rpc_launch("fake:g"), 2)
+                    self.assertEqual(state["state"], "running")
+                    self.assertEqual(len(spawned), 1)
+                    self.assertEqual(lch.current["gameId"], "fake:g")
+        asyncio.run(scenario())
+
+    def test_quit_while_starting_stops_launch_before_systemd_run(self):
+        """A quit that lands between begin_starting and launch() (the
+        preparation not being cancellable) still stops the start."""
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                ctx, _ = self._ctx(Path(td))
+                lch = ctx.launcher
+                self._stub_process_side(lch)
+                spawned = []
+
+                async def fake_exec(*argv, **kw):
+                    spawned.append(argv)
+                    return FakeProc()
+
+                game = ctx.library.game("fake:g")
+                with mock.patch.object(launcher_mod.asyncio, "create_subprocess_exec", fake_exec):
+                    lch.begin_starting(game)
+                    await lch.quit()
+                    self.assertIsNone(lch.current)
+                    with self.assertRaises(LaunchCancelled):
+                        await lch.launch(game, LaunchSpec(argv=["true"]))
+                    self.assertEqual(spawned, [])
+                    self.assertIsNone(lch.current)
+                    # The flag is spent: a fresh start works.
+                    lch.begin_starting(game)
+                    state = await lch.launch(game, LaunchSpec(argv=["true"]))
+                    self.assertEqual(state["state"], "running")
+        asyncio.run(scenario())
+
+    def test_quit_during_end_leftovers_wins(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                ctx, _ = self._ctx(Path(td))
+                lch = ctx.launcher
+                self._stub_process_side(lch)
+                spawned = []
+
+                async def fake_exec(*argv, **kw):
+                    spawned.append(argv)
+                    return FakeProc()
+
+                async def leftovers(*a, **k):
+                    await lch.quit()            # the player quits right here
+                lch._end_leftovers = leftovers
+                game = ctx.library.game("fake:g")
+                with mock.patch.object(launcher_mod.asyncio, "create_subprocess_exec", fake_exec):
+                    lch.begin_starting(game)
+                    with self.assertRaises(LaunchCancelled):
+                        await lch.launch(game, LaunchSpec(argv=["true"]))
+                self.assertEqual(spawned, [])
+                self.assertIsNone(lch.current)
+        asyncio.run(scenario())
+
+    def test_abort_starting_clears_a_prelaunch_record_in_any_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._ctx(Path(td))
+            lch = ctx.launcher
+            lch.begin_starting(ctx.library.game("fake:g"))
+            lch.current["state"] = "stopping"     # the old wedge
+            lch.abort_starting("fake:g")
+            self.assertIsNone(lch.current)
+
+
+if __name__ == "__main__":
+    unittest.main()

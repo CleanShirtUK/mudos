@@ -314,7 +314,7 @@ FocusScope {
                                           () => Backend.call("library.uninstall", { gameId: p.gameId }))
             }))) : []
             const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
-            const otherDrives = (g.installed && page.hasOwnInstall && !g.driveDisconnected && !g.managedInstall)
+            const otherDrives = (g.installed && page.hasOwnInstall && !!g.installPath && !g.driveDisconnected && !g.managedInstall)
                 ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
             const moveRows = otherDrives.length ? [{
                 label: "Move to another drive",

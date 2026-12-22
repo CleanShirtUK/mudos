@@ -10,6 +10,7 @@ from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
+from .launcher import LaunchCancelled
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
@@ -219,6 +220,7 @@ QUIET_TRIES = 2                      # unreachable this many times (~1 min) befo
 class Library:
     def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
+        self._launch_task: asyncio.Task | None = None
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
         self._refreshing: dict[str, asyncio.Task] = {}
@@ -860,6 +862,8 @@ class Library:
             if hasattr(launcher, "set_stage"):
                 launcher.set_stage(f"Opening {p.name}…", "Sign in once; Mudos will close it automatically.")
             state = await launcher.launch(pseudo, spec)
+        except LaunchCancelled:
+            return {"cancelled": True}
         except ProviderError as err:
             if hasattr(launcher, "abort_starting"):
                 launcher.abort_starting(pseudo["id"])
@@ -939,6 +943,8 @@ class Library:
                 open_detail = "Follow the instructions in the launcher window."
             launcher.set_stage(open_stage, open_detail)
             return await launcher.launch(game, spec)
+        except LaunchCancelled:
+            return {"cancelled": True}
         except ProviderError as err:
             launcher.abort_starting(game["id"])
             raise RpcError(str(err)) from err
@@ -962,10 +968,21 @@ class Library:
                 raise RpcError(f"Install this game through {CLIENTS[client_id][0]} first.", code=412)
             game_id = state["partnerGameId"]
         self._launching = game_id
+        task = self._launch_task = asyncio.ensure_future(self._launch(game_id))
         try:
-            return await self._launch(game_id)
+            return await task
+        except LaunchCancelled:
+            return {"gameId": game_id, "state": "cancelled"}
+        except asyncio.CancelledError:
+            # A Quit cancelled the preparation (P0-2); a cancel of this RPC
+            # itself still propagates.
+            current = asyncio.current_task()
+            if task.cancelled() and not (current and current.cancelling()):
+                return {"gameId": game_id, "state": "cancelled"}
+            raise
         finally:
             self._launching = ""
+            self._launch_task = None
 
     async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
@@ -1041,6 +1058,12 @@ class Library:
         if self._launcher_setup and not self._launcher_setup.done():
             self._launcher_setup.cancel()
             return
+        starting = (self.ctx.launcher.current or {}).get("state") == "starting"
+        task = self._launch_task
+        if starting and task and not task.done():
+            # Still getting ready: stop the preparation (saves, prefix,
+            # sign-in) so the next Play is not held up behind it (P0-2).
+            task.cancel()
         await self.ctx.launcher.quit()
 
     async def rpc_restart(self, game_id: str) -> dict:
@@ -1194,6 +1217,8 @@ class Library:
                     f"Click Start Install in {partner.name}. Mudos returns automatically when done.",
                 )
             state = await launcher.launch(pseudo, spec)
+        except LaunchCancelled:
+            return {"cancelled": True}
         except ProviderError as err:
             if hasattr(launcher, "abort_starting"):
                 launcher.abort_starting(pseudo["id"])

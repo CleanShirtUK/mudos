@@ -181,6 +181,67 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(g["storage_id"], sd_id)
             self.assertEqual(g["install_path"], str(sd.resolve() / "fake" / "celeste"))
 
+    def test_move_game_refuses_unsafe_install_paths(self):
+        """P0-1: an empty, relative, root, home or store-root install path
+        must be refused before any copy or rmtree, and nothing is deleted."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            ctx, _ = self._make_ctx(tmp)
+            sd = tmp / "sd"
+            sd.mkdir()
+            # Something of every kind that a bad move used to destroy.
+            store_root = ctx.paths.install_root("fake")
+            (store_root / "other").mkdir(parents=True)
+            (store_root / "other" / "keep.bin").write_bytes(b"x")
+            (ctx.paths.home / "precious.sav").write_bytes(b"save")
+            (sd / "fake").mkdir()
+            (sd / "fake" / "sdgame.bin").write_bytes(b"sd")
+            bad_paths = ["", "   ", "/", "~", "Games/fake/celeste", ".",
+                         str(ctx.paths.home), str(ctx.paths.games), str(store_root),
+                         str(store_root) + "/", str(store_root / "other" / ".."),
+                         str(tmp), str(tmp / "elsewhere" / "celeste")]
+            with patch("mudosd.storage._lsblk", return_value=[]):
+                ctx.storage.rpc_add_folder(str(sd), "SD")
+                sd_id = f"folder:{sd.resolve()}"
+                for bad in bad_paths:
+                    with self.subTest(install_path=bad):
+                        entry = {"key": "celeste", "title": "Celeste", "platform": "linux",
+                                 "installed": True, "install_path": bad, "install_size": 1}
+                        ctx.db.sync_provider("fake", [entry], mounted_storage_ids={"internal"})
+                        ctx.db.update_game("fake:celeste", install_path=bad)
+                        with self.assertRaises(RpcError) as err:
+                            ctx.storage.rpc_move_game("fake:celeste", sd_id)
+                        self.assertNotIn("not installed", str(err.exception))
+                        self.assertNotIn("already on", str(err.exception))
+                        self.assertEqual(ctx.jobs.active(), [])
+            self.assertTrue((store_root / "other" / "keep.bin").is_file())
+            self.assertTrue((ctx.paths.home / "precious.sav").is_file())
+            self.assertTrue((sd / "fake" / "sdgame.bin").is_file())
+
+    def test_move_path_checks(self):
+        from mudosd.storage import _check_move_dest, _check_move_source
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve() / "Games" / "fake"
+            (root / "game").mkdir(parents=True)
+            roots = [(root, 1)]
+            prot = [Path(td), root.parent, root]
+            self.assertEqual(_check_move_source(str(root / "game"), roots, prot), root / "game")
+            for bad in ("", "~", "/", str(root), str(root.parent), str(Path(td)), "rel/game"):
+                with self.subTest(src=bad), self.assertRaises(RpcError):
+                    _check_move_source(bad, roots, prot)
+            # ROMs sit two levels deep: roms/<system>/<file>; the system folder is not a game.
+            roms = Path(td).resolve() / "Games" / "roms"
+            (roms / "snes").mkdir(parents=True)
+            with self.assertRaises(RpcError):
+                _check_move_source(str(roms / "snes"), [(roms, 2)], prot)
+            self.assertEqual(_check_move_source(str(roms / "snes" / "a.sfc"), [(roms, 2)], prot),
+                             roms / "snes" / "a.sfc")
+            dest = Path(td).resolve() / "sd" / "fake"
+            _check_move_dest(dest / "game", root / "game", dest, prot)
+            for bad in (dest, dest.parent, root / "game", root / "game" / "sub", root):
+                with self.subTest(dst=bad), self.assertRaises(RpcError):
+                    _check_move_dest(bad, root / "game", dest, prot)
+
     def test_watcher_mounts_hotplugged_drive_with_real_database(self):
         async def exercise():
             with tempfile.TemporaryDirectory() as td:

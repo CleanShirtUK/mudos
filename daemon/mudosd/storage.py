@@ -649,6 +649,36 @@ class StorageManager:
         self._snapshot_and_notify(force=True)
         return self.rpc_list()
 
+    def _move_roots(self, provider_id: str) -> list[tuple[Path, int]]:
+        """Where a provider's installed games may live, with the depth below
+        that root a single game's files sit at (ROMs and RomM downloads are
+        `<root>/<system>/<game>`; everything else is `<root>/<game>`)."""
+        if provider_id == "emulation":
+            roots = [self.ctx.paths.roms, *self.roms_roots()]
+            depth = 2
+        else:
+            roots = list(self.provider_roots(provider_id))
+            depth = 2 if provider_id == "romm" else 1
+        return [(r, depth) for r in roots]
+
+    def _protected_roots(self) -> list[Path]:
+        """Directories a move must never treat as one game's files."""
+        prot: list[Path] = [Path("/"), self.ctx.paths.home, self.ctx.paths.games, self.ctx.paths.roms]
+        try:
+            prot.append(Path.home())
+        except RuntimeError:
+            pass
+        provider_ids = list(getattr(self.ctx.library, "providers", {}) or {})
+        for d in self.drives():
+            for key in ("mountPoint", "gamesRoot"):
+                if d.get(key):
+                    prot.append(Path(d[key]))
+            if d.get("gamesRoot"):
+                base = Path(d["gamesRoot"])
+                prot.append(base / "roms")
+                prot.extend(base / pid for pid in provider_ids)
+        return prot
+
     def rpc_move_game(self, game_id: str, target_storage_id: str) -> dict[str, Any]:
         game = self.ctx.library.game(game_id)
         if (game.get("extra") or {}).get("managedInstall"):
@@ -666,6 +696,14 @@ class StorageManager:
         need = int(game.get("install_size") or 0)
         if need and target["free"] and need > target["free"] - 128 * 1024 * 1024:
             raise RpcError(f"Not enough free space on {target['name']}.", code=412)
+        # P0-1: an install path that is empty (a fresh install before the
+        # store's refresh fills it in), relative, or a store/drive root would
+        # make the move copy the daemon's working directory (~mudos) and then
+        # delete it. Refuse before any job runs; work() re-checks the target.
+        is_steam_move = game["provider"] == "steam" and self.ctx.mode == "console"
+        if not is_steam_move:
+            _check_move_source(game.get("install_path"), self._move_roots(game["provider"]),
+                               self._protected_roots(), game["title"])
 
         async def work(job: Job) -> None:
             provider_id = game["provider"]
@@ -681,7 +719,8 @@ class StorageManager:
                     self.ctx.library.refresh("steam")
                     return
 
-            src = Path(game.get("install_path") or "")
+            src = _check_move_source(game.get("install_path"), self._move_roots(provider_id),
+                                     self._protected_roots(), game["title"])
             if not src.exists():
                 raise RpcError(f"Could not find installed files for {game['title']}.")
             if provider_id == "romm":
@@ -696,6 +735,8 @@ class StorageManager:
 
             if dst.resolve() == src.resolve():
                 return
+            dest_base = (Path(target["gamesRoot"]) / "roms") if provider_id == "emulation" else dest_provider_root
+            _check_move_dest(dst, src, dest_base, self._protected_roots())
             await asyncio.to_thread(_copy_with_progress, src, dst, job)
             # Update provider metadata where needed (e.g. legendary installed.json)
             if provider_id == "epic":
@@ -711,6 +752,61 @@ class StorageManager:
             self.ctx.library.refresh(provider_id)
 
         return self.ctx.jobs.submit(game_id, f"Move {game['title']}", "move", work).public()
+
+
+def _resolved(p: Path) -> Path:
+    try:
+        return p.resolve()
+    except (OSError, RuntimeError):
+        return Path(os.path.abspath(p))
+
+
+def _check_move_source(raw: Any, roots: list[tuple[Path, int]], protected: list[Path],
+                       title: str = "this game") -> Path:
+    """The resolved install folder of one game, or RpcError. It must be an
+    absolute path at least `depth` levels inside one of `roots`, and must
+    not be (or contain) any protected directory: the home, a drive, a
+    store's root."""
+    s = str(raw or "").strip()
+    if not s:
+        raise RpcError(f"{title} has no install folder on record yet. Wait for the "
+                       "store to finish refreshing, then try again.", code=412)
+    p = Path(s)
+    if not p.is_absolute():
+        raise RpcError(f"{title}'s install folder is not a full path; it can't be moved.", code=412)
+    src = _resolved(p)
+    if not src.name:
+        raise RpcError(f"{title}'s install folder can't be moved.", code=412)
+    for prot in protected:
+        pr = _resolved(prot)
+        if src == pr or src in pr.parents:
+            raise RpcError(f"{title}'s install folder is a library or home folder; "
+                           "it can't be moved.", code=412)
+    for root, depth in roots:
+        r = _resolved(root)
+        try:
+            rel = src.relative_to(r)
+        except ValueError:
+            continue
+        if len(rel.parts) >= depth:
+            return src
+    raise RpcError(f"{title}'s files are outside the console's game folders; "
+                   "it can't be moved.", code=412)
+
+
+def _check_move_dest(dst: Path, src: Path, dest_base: Path, protected: list[Path]) -> None:
+    """Refuse a destination that is a library root, overlaps the source, or
+    lies outside the target drive's folder for this store."""
+    d = _resolved(dst)
+    s = _resolved(src)
+    base = _resolved(dest_base)
+    if d == s or d in s.parents or s in d.parents:
+        raise RpcError("The move's target overlaps the game's current folder.", code=412)
+    if d == base or base not in d.parents:
+        raise RpcError("The move's target is not a game folder on that drive.", code=412)
+    for prot in protected:
+        if d == _resolved(prot):
+            raise RpcError("The move's target is a library folder.", code=412)
 
 
 def _is_writable_root(mount_point: Path) -> bool:

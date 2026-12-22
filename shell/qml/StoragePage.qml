@@ -166,7 +166,7 @@ SubPage {
     function openGameActions(g) {
         const others = page.readyDrives.filter(d => d.id !== (g.storageId || "internal"))
         const rows = []
-        if (others.length > 0 && !g.driveDisconnected && !g.managedInstall) {
+        if (others.length > 0 && !!g.installPath && !g.driveDisconnected && !g.managedInstall) {
             rows.push({
                 label: "Move to another drive",
                 value: others.length === 1 ? others[0].name : others.length + " drives",

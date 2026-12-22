@@ -156,6 +156,14 @@ class _LaunchHandle:
             await self._launcher.quit()
 
 
+class LaunchCancelled(RpcError):
+    """The player quit a game while it was still getting ready (P0-2)."""
+
+    def __init__(self, game_id: str) -> None:
+        super().__init__("The start was cancelled.", code=499)
+        self.game_id = game_id
+
+
 class Launcher:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -169,6 +177,9 @@ class Launcher:
         self._auth_watch_game_id: str = ""
         self._launch_helper_task: asyncio.Task | None = None
         self._browser_handler: Path | None = None
+        # The game whose start a Quit cancelled while it was still getting
+        # ready; its launch() then stops before systemd-run (P0-2).
+        self._cancelled_start: str = ""
 
     def set_session_env(self, env: dict[str, str]) -> None:
         new = {k: v for k, v in env.items() if k in SESSION_ENV_KEYS and v}
@@ -207,9 +218,11 @@ class Launcher:
         shows verbose progress (saves, prefixes, shaders) before exec."""
         if self.current and self.current.get("gameId") != game["id"]:
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
+        self._cancelled_start = ""
         self.current = {
             "gameId": game["id"], "unit": unit_name(game["id"]), "started": time.time(),
             "state": "starting", "frozen": False, "title": game.get("title", ""),
+            "prelaunch": True,
             "pointer": pointer, "stage": stage, "detail": detail,
             "gamepadProfile": SETUP_POINTER if pointer else None,
             "quiet": [p for p, _, _ in SETUP_WINDOWS] + QUIET_WINDOWS,
@@ -226,13 +239,23 @@ class Launcher:
         self._push()
 
     def abort_starting(self, game_id: str) -> None:
-        if self.current and self.current.get("gameId") == game_id and self.current.get("state") == "starting":
+        cur = self.current
+        # A record that never reached systemd-run ("prelaunch") is cleared
+        # whatever its state, so no path can leave it wedged (P0-2).
+        if cur and cur.get("gameId") == game_id and (cur.get("state") == "starting" or cur.get("prelaunch")):
             self._stop_auth_watch()
             self._stop_launch_helper()
             self.current = None
             self._push()
 
+    def _check_cancelled(self, game_id: str) -> None:
+        if getattr(self, "_cancelled_start", "") == game_id and game_id:
+            self._cancelled_start = ""
+            log.info("%s: start cancelled by a quit while it was getting ready", game_id)
+            raise LaunchCancelled(game_id)
+
     async def launch(self, game: dict, spec: LaunchSpec) -> dict:
+        self._check_cancelled(game["id"])
         if self.current and not (self.current.get("gameId") == game["id"] and self.current.get("state") == "starting"):
             raise RpcError(f"{self.current['gameId']} is already running", code=409)
         desktop = getattr(self.ctx, "mode", "console") == "desktop"
@@ -268,6 +291,8 @@ class Launcher:
         # a quit could not stop, a Flatpak instance it started) ends now. A
         # scope by this game's name would also make systemd-run fail.
         await self._end_leftovers(unit + ".scope")
+        # A quit during that await must win over the start that follows.
+        self._check_cancelled(game["id"])
         env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
         argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
                 "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
@@ -791,6 +816,17 @@ class Launcher:
         # and left a frozen Soulstorm running under the next game).
         current = self.current
         if not current:
+            return
+        if current.get("state") == "starting" or current.get("prelaunch"):
+            # Nothing has been started yet (saves, prefix or sign-in still
+            # running): drop the record now, and have launch() stop before it
+            # starts anything (P0-2: "Closing…" and every later Play wedged).
+            current["cancelled"] = True
+            self._cancelled_start = current.get("gameId") or ""
+            self._stop_auth_watch()
+            self._stop_launch_helper()
+            self.current = None
+            self._push()
             return
         current["userQuit"] = True
         current["state"] = "stopping"
