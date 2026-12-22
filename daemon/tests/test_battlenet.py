@@ -314,6 +314,23 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(notices, [])
         self.assertTrue(self.bnet.client_ready())
 
+    async def test_runtime_is_marked_needed_and_a_seeded_sign_in_shown(self):
+        """B32: Install asks for the runtime first, saying the stick's sign-in is used."""
+        from mudosd import seed_accounts
+        with patch.object(self.bnet, "account", AsyncMock(return_value={"name": "x"})):
+            client = await self.bnet.client()
+            self.assertTrue(client["neededToInstall"])
+            self.assertFalse(client["seeded"])
+            stash = seed_accounts.runtime_stash(self.ctx.paths.config)
+            stash.mkdir(parents=True, exist_ok=True)
+            (stash / f"{seed_accounts.BATTLENET_RUNTIME}.json").write_text("{}")
+            client = await self.bnet.client()
+            self.assertTrue(client["seeded"])
+            self.assertFalse(client["signedIn"])
+            with self.assertRaisesRegex(bn.ProviderError, "USB stick"):
+                await self.bnet.install({"id": "battlenet:wlby", "title": "Crash Bandicoot 4", "key": "wlby"},
+                                        Mock())
+
     def _make_runtime_ready(self, *, with_token: bool = True):
         self.bnet.exe.parent.mkdir(parents=True, exist_ok=True)
         self.bnet.exe.touch()

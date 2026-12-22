@@ -912,5 +912,64 @@ class UbisoftLoginFormFocusTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(seed_accounts, "apply_seeded_runtime", AsyncMock(return_value=True)):
             self.assertIsNone((await provider.client_sign_in()).background_task)
 
+
+class UbisoftDownloadRetryTests(unittest.IsolatedAsyncioTestCase):
+    """P18: a download that met a passing network fault tries again."""
+    _make_env = UbisoftProviderTests._make_env
+    _install_fake_optima = UbisoftProviderTests._install_fake_optima
+
+    async def _install(self, first_failure: bytes) -> tuple[list[str], Exception | None]:
+        from mudosd import netretry
+        from mudosd.jobs import Job
+        with tempfile.TemporaryDirectory() as td:
+            _, _ctx, provider = self._make_env(td)
+            self._install_fake_optima(provider)
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(Path(td) / "xdg")}):
+                provider._write_optima_auth({"ticket": "ok", "session_id": "s", "profile_id": "p", "user_id": "u",
+                                             "name_on_platform": "UbiPlayer", "expiration": "",
+                                             "remember_me_ticket": "rm"})
+                provider._save_auth({"signedIn": True, "username": "UbiPlayer", "userId": "u",
+                                     "xboxLinked": True, "xboxGamertag": "XB", "checkedAt": time.time()})
+                tries: list[str] = []
+                stages: list[str] = []
+
+                async def fake_exec(*args, **kwargs):
+                    if "install" in args:
+                        tries.append("install")
+                        if len(tries) == 1:
+                            return _FakeProc(stdout_lines=[first_failure], returncode=1)
+                        dest = Path(args[args.index("--path") + 1])
+                        dest.mkdir(parents=True, exist_ok=True)
+                        return _FakeProc(stdout_lines=[b"Installed Far Cry 5\n"], returncode=0)
+                    return _FakeProc(returncode=0)
+                job = Job(kind="install", game_id="ubisoft:1803", title="Far Cry 5")
+                real_update = job.update
+                job.update = lambda **kw: (stages.append(str(kw.get("stage") or "")), real_update(**kw))[1]
+                err = None
+                with (
+                    patch.object(netretry, "PAUSES", (0.0, 0.0)),
+                    patch("mudosd.providers.ubisoft.umu_run", return_value="/usr/bin/umu-run"),
+                    patch("mudosd.providers.ubisoft.asyncio.create_subprocess_exec", side_effect=fake_exec),
+                    patch.object(provider, "_resolve_product", AsyncMock(return_value=(1803, "Far Cry 5"))),
+                ):
+                    try:
+                        await provider.install({"id": "ubisoft:1803", "title": "Far Cry 5"}, job,
+                                               install_root=Path(td) / "games")
+                    except Exception as e:  # noqa: BLE001
+                        err = e
+                self.retry_stages = [st for st in stages if st.startswith("Connection problem")]
+                return tries, err
+
+    async def test_a_demux_timeout_is_tried_again(self):
+        tries, err = await self._install(b"Error: timed out waiting for a Demux response\n")
+        self.assertIsNone(err)
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(len(self.retry_stages), 1)
+
+    async def test_an_error_that_is_not_the_network_is_not(self):
+        tries, err = await self._install(b"Error: not enough free space\n")
+        self.assertIsNotNone(err)
+        self.assertEqual(len(tries), 1)
+
 if __name__ == "__main__":
     unittest.main()

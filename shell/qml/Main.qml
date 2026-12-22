@@ -351,12 +351,31 @@ Window {
             if (error) notice(qsTr("%1 cannot be installed").arg(g.title || ""), error)
         })
     }
-    function promptNativePartnerClient(providerObj, title) {
+    // B32: a game whose download needs its store's runtime (Battle.net)
+    // continues by itself once that runtime is signed in (within 15 minutes).
+    property var afterClientSignIn: null
+    Connections {
+        target: Backend
+        function onProvidersChanged() {
+            const w = home.afterClientSignIn
+            if (!w) return
+            if (Date.now() - w.at > 15 * 60 * 1000) { home.afterClientSignIn = null; return }
+            const p = Backend.providers.find(x => x.id === w.provider)
+            if (p && p.client && p.client.signedIn) {
+                home.afterClientSignIn = null
+                install(w.gameId)
+            }
+        }
+    }
+    function promptNativePartnerClient(providerObj, title, gameId) {
         installChoice.title = title || ""
         installChoice.returnFocus = home.activeFocusItem
+        const seeded = !!(providerObj.client && providerObj.client.seeded)
         installChoice.choose({
             label: qsTr("Finish %1 setup").arg(providerObj.name),
-            note: (providerObj.client && providerObj.client.why)
+            note: seeded
+                  ? qsTr("%1's runtime is set up once on this console. Your sign-in from the USB stick is used: it opens, signs in and closes by itself, then the download starts.").arg(providerObj.name)
+                  : (providerObj.client && providerObj.client.why)
                   || qsTr("Sign in to %1's runtime once so Mudos can download and launch games automatically.").arg(providerObj.name),
             current: "client",
             choices: [{
@@ -365,9 +384,15 @@ Window {
                 text: qsTr("Sign in to %1 runtime").arg(providerObj.name),
                 subtitle: qsTr("Opens once; closes automatically when signed in"),
             }],
-            pick: () => Backend.call("library.clientSignIn", { provider: providerObj.id }, (r, err) => {
-                if (err) notice(qsTr("%1 setup failed").arg(providerObj.name), err)
-            })
+            pick: () => {
+                home.afterClientSignIn = gameId ? { provider: providerObj.id, gameId: gameId, at: Date.now() } : null
+                Backend.call("library.clientSignIn", { provider: providerObj.id }, (r, err) => {
+                    if (err) {
+                        home.afterClientSignIn = null
+                        notice(qsTr("%1 setup failed").arg(providerObj.name), err)
+                    }
+                })
+            }
         })
     }
     function installPartner(gameId, skipLinkCheck) {
@@ -416,7 +441,7 @@ Window {
                 return
             }
             if (!clientReady) {
-                promptNativePartnerClient(p, g.title)
+                promptNativePartnerClient(p, g.title, gameId)
                 return
             }
             installGame(gameId)
@@ -465,6 +490,11 @@ Window {
     }
     function install(gameId) {
         if (Backend.games.get(gameId).partnerLauncher) { installPartner(gameId); return }
+        const own = Backend.providers.find(x => x.id === Backend.games.get(gameId).provider)
+        if (own && own.client && own.client.neededToInstall && !own.client.signedIn) {
+            promptNativePartnerClient(own, Backend.games.get(gameId).title, gameId)
+            return
+        }
         Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
             if (!error && ports) ports = ports.filter(p => !p.noBuild)
             if (error || !ports || !ports.length) { installOriginal(gameId); return }

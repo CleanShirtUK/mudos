@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import procutil, seed_accounts
+from .. import netretry, procutil, seed_accounts
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import (
     UBISOFT,
@@ -1389,76 +1389,86 @@ class UbisoftProvider(Provider):
             dest = root / _safe_dir_name(resolved_title or title, pid)
         dest.mkdir(parents=True, exist_ok=True)
 
-        job.update(stage="Preparing download…", progress=-1, force=True)
-        # The install's start signs in (and may refresh the single-use
-        # ticket): it holds the optima lock until the download is under way,
-        # 90 s at most, not for the hours a download takes (P1-14).
-        lock = self._auth_lock()
-        await lock.acquire()
-        held = True
+        async def attempt() -> tuple[int, str]:
+            job.update(stage="Preparing download…", progress=-1, force=True)
+            # The install's start signs in (and may refresh the single-use
+            # ticket): it holds the optima lock until the download is under way,
+            # 90 s at most, not for the hours a download takes (P1-14).
+            lock = self._auth_lock()
+            await lock.acquire()
+            held = True
 
-        def let_go() -> None:
-            nonlocal held
-            if held:
-                held = False
-                lock.release()
-        release_timer = asyncio.get_running_loop().call_later(90.0, let_go)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                self._optima(),
-                "install",
-                pid_str,
-                "--path",
-                str(dest),
-                env=self._optima_env(),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-        except BaseException:
-            release_timer.cancel()
-            let_go()
-            raise
-        lines: list[str] = []
-        last_bytes = 0
-        last_time = time.monotonic()
-        try:
-            assert proc.stdout is not None
-            while raw_line := await proc.stdout.readline():
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line:
-                    continue
-                lines.append(line)
-                if len(lines) > 80:
-                    del lines[:40]
-                parsed = parse_optima_install_line(line)
-                if not parsed:
-                    continue
-                if "downloaded" in parsed:
-                    let_go()
-                    now = time.monotonic()
-                    dt = now - last_time
-                    rate = 0.0
-                    if dt > 0.25 and parsed["downloaded"] >= last_bytes:
-                        rate = (parsed["downloaded"] - last_bytes) / dt
-                        last_bytes = parsed["downloaded"]
-                        last_time = now
-                        parsed["rate"] = rate
-                job.update(**parsed)
-            rc = await proc.wait()
-        except asyncio.CancelledError:
-            proc.terminate()
+            def let_go() -> None:
+                nonlocal held
+                if held:
+                    held = False
+                    lock.release()
+            release_timer = asyncio.get_running_loop().call_later(90.0, let_go)
             try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-            raise
-        finally:
-            release_timer.cancel()
-            let_go()
+                proc = await asyncio.create_subprocess_exec(
+                    self._optima(),
+                    "install",
+                    pid_str,
+                    "--path",
+                    str(dest),
+                    env=self._optima_env(),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+            except BaseException:
+                release_timer.cancel()
+                let_go()
+                raise
+            lines: list[str] = []
+            last_bytes = 0
+            last_time = time.monotonic()
+            try:
+                assert proc.stdout is not None
+                while raw_line := await proc.stdout.readline():
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    lines.append(line)
+                    if len(lines) > 80:
+                        del lines[:40]
+                    parsed = parse_optima_install_line(line)
+                    if not parsed:
+                        continue
+                    if "downloaded" in parsed:
+                        let_go()
+                        now = time.monotonic()
+                        dt = now - last_time
+                        rate = 0.0
+                        if dt > 0.25 and parsed["downloaded"] >= last_bytes:
+                            rate = (parsed["downloaded"] - last_bytes) / dt
+                            last_bytes = parsed["downloaded"]
+                            last_time = now
+                            parsed["rate"] = rate
+                    job.update(**parsed)
+                rc = await proc.wait()
+            except asyncio.CancelledError:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+                raise
+            finally:
+                release_timer.cancel()
+                let_go()
+            return rc, "\n".join(lines)
+
+        for n in range(len(netretry.PAUSES) + 1):
+            rc, output = await attempt()
+            if rc == 0 or n == len(netretry.PAUSES) or not netretry.transient(output):
+                break
+            pause = netretry.PAUSES[n]
+            log.info("ubisoft %s: network fault, trying again in %ss: %s", pid_str, int(pause), output[-200:])
+            job.update(stage=netretry.retry_stage(n + 1, pause), progress=-1, force=True)
+            await asyncio.sleep(pause)
 
         if rc != 0:
-            output = "\n".join(lines)
             if _is_rate_limit_error(output):
                 self._rate_limit_until = time.monotonic() + _RATE_LIMIT_COOLDOWN
             raise ProviderError(_friendly_optima_error(output, rc))

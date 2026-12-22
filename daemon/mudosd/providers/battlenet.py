@@ -834,7 +834,19 @@ class BattleNetProvider(ManagedLauncher):
             "name": "Battle.net runtime",
             "why": "Battle.net games need Blizzard's runtime signed in once so Mudos can install and launch them.",
             "signedIn": self.client_ready(),
+            # B32: downloads refuse without it, so Install asks for it first.
+            "neededToInstall": True,
+            # Signed in on the USB stick: put in as the runtime first opens.
+            "seeded": self._runtime_seeded(),
         }
+
+    def _runtime_seeded(self) -> bool:
+        from .. import seed_accounts
+        config = getattr(getattr(self.ctx, "paths", None), "config", None)
+        try:
+            return config is not None and seed_accounts.BATTLENET_RUNTIME in seed_accounts.pending_runtimes(Path(config))
+        except OSError:
+            return False
 
     def _clear_stale_saved_accounts(self) -> None:
         """Clear stale SavedAccountNames when no UnifiedAuth token is active."""
@@ -1032,6 +1044,9 @@ class BattleNetProvider(ManagedLauncher):
         _, _, uid, _ = resolved
         if not self.client_ready():
             raise ProviderError(
+                "Battle.net's runtime is not set up on this console yet. Open the Battle.net runtime "
+                "in System › Accounts once (a sign-in from your USB stick is used as it opens), then install again."
+                if self._runtime_seeded() else
                 "Finish the one-time Battle.net runtime sign-in in System › Accounts first."
             )
         launcher = getattr(self.ctx, "launcher", None)

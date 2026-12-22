@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import procutil
+from .. import netretry, procutil
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT, partner_title
@@ -729,10 +729,22 @@ class XodusProvider(Provider):
                 pct = min(1.0, float(m.group(1)) / 100.0)
                 job.update(stage="Downloading & decrypting", progress=pct)
 
-        await procutil.stream(
-            [self.exe, "streaming", source_id, str(target), "--parallel", "4", "--market", market],
-            on_line,
-        )
+        for n in range(len(netretry.PAUSES) + 1):
+            try:
+                await procutil.stream(
+                    [self.exe, "streaming", source_id, str(target), "--parallel", "4", "--market", market],
+                    on_line,
+                )
+                break
+            except procutil.CommandError as err:
+                # P18: a timed-out Xbox request (xbox-user-timeout) on a
+                # lossy connection usually succeeds a little later.
+                if n == len(netretry.PAUSES) or not netretry.transient(err.output or str(err)):
+                    raise
+                pause = netretry.PAUSES[n]
+                log.info("xodus %s: network fault, trying again in %ss: %s", pid, int(pause), str(err)[-200:])
+                job.update(stage=netretry.retry_stage(n + 1, pause), progress=-1, force=True)
+                await asyncio.sleep(pause)
         # xodus-cli streaming returns exit code 0 even when license/space checks abort early;
         # only a completed download renames .xodus-streaming-tmp.msixvc -> .xodus-streaming.msixvc.
         if not (target / ".xodus-streaming.msixvc").is_file():
