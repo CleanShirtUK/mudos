@@ -20,7 +20,13 @@ from ..guides import make_link_button
 from .accounts import AccountsGroup
 from .cancel import WRITER_CANCELLED, Cancelled, FlashCancellation
 from .disks import UsbDrive, list_usb_drives, same_drive
-from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
+from .releases import (
+    BUILDS,
+    CHANNELS,
+    download_iso,
+    fetch_latest_iso_asset,
+    sweep_partial_downloads,
+)
 
 THEMES = [
     ("Liquid (Default)", "liquid"),
@@ -53,6 +59,21 @@ def _find_usb_writer() -> Path | None:
     return install_paths.usb_writer()
 
 
+def write_private(path: Path, text: str) -> None:
+    """The seed holds Wi-Fi and server passwords: created 0600, never
+    readable by others for a moment as write_text then chmod left it
+    under umask 022 (P2-36). An existing file is narrowed first."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            fd = -1
+            out.write(text)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 class UsbCreatorView(Gtk.ScrolledWindow):
     def __init__(
         self,
@@ -74,6 +95,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self._ra_token: str = ""
         self._hs_port: int = 22
         self._auto_imported = False
+        # Downloads a crash or kill left half done (P2-43), in a thread: the
+        # cache can be on a slow disk.
+        threading.Thread(target=sweep_partial_downloads, name="mudos-iso-sweep", daemon=True).start()
 
         page = Adw.PreferencesPage()
         self.set_child(page)
@@ -364,7 +388,32 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.iso_row.set_subtitle(self._auto_iso_subtitle())
 
     def refresh_drives(self) -> None:
-        self.drives = list_usb_drives()
+        """lsblk (up to 10 s) in a thread: run on GTK's, it froze the window
+        at start, on every hotplug and on showing the tab (P2-35)."""
+        self._drive_scan = getattr(self, "_drive_scan", 0) + 1
+        scan = self._drive_scan
+        if not self.drives:
+            self.drive_combo.set_model(Gtk.StringList.new(["Looking for USB drives…"]))
+            self.drive_combo.set_sensitive(False)
+            self.flash_btn.set_sensitive(False)
+
+        def worker() -> None:
+            try:
+                drives = list_usb_drives()
+            except Exception:  # noqa: BLE001 - an empty list, as for no drive
+                drives = []
+            GLib.idle_add(self._show_drives, scan, drives)
+
+        threading.Thread(target=worker, name="mudos-usb-drives", daemon=True).start()
+
+    def _show_drives(self, scan: int, drives: list[UsbDrive]) -> bool:
+        if scan != self._drive_scan:
+            return False    # a newer scan is on its way
+        self.drives = drives
+        self._fill_drive_combo()
+        return False
+
+    def _fill_drive_combo(self) -> None:
         if self.drives:
             self.drive_combo.set_model(Gtk.StringList.new([d.label for d in self.drives]))
             self.drive_combo.set_sensitive(True)
@@ -436,12 +485,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             framegen_enabled=self.s_fg.get_active(),
         )
 
-    def _console_key(self) -> dict | None:
+    def _console_key(self, host: str) -> dict | None:
         """A Home Saves key for the console being seeded (B12), made and put on
         the server by this machine's own Home Saves; None when that is not set
         up or the server can't be reached (the console then asks once). Called
-        off the main loop: it waits for the answer."""
-        if not self.daemon or not self.e_hs_host.get_text().strip():
+        off the main loop: it waits for the answer. host: the seed's Home
+        Saves server, read on the main loop (GTK is not for threads: P2-36)."""
+        if not self.daemon or not (host or "").strip():
             return None
         got: dict[str, Any] = {}
         done = threading.Event()
@@ -468,13 +518,18 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 return
             dst = Path(gf.get_path())
             payload = self.build_seed()
+            host = str((payload.get("homesaves") or {}).get("host") or "")
 
             def write() -> None:
-                if key := self._console_key():
-                    payload["homesaves"]["consoleKey"] = key
-                dst.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-                os.chmod(dst, 0o600)
-                GLib.idle_add(lambda: self.on_toast(f"Saved seed config to {dst.name}") and False)
+                try:
+                    if key := self._console_key(host):
+                        payload["homesaves"]["consoleKey"] = key
+                    write_private(dst, json.dumps(payload, indent=2))
+                except Exception as err:  # noqa: BLE001 - told, not lost in the thread
+                    message = f"Could not save {dst.name}: {err}"
+                else:
+                    message = f"Saved seed config to {dst.name}"
+                GLib.idle_add(lambda: self.on_toast(message) and False)
 
             threading.Thread(target=write, daemon=True).start()
 
@@ -562,6 +617,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self._flash_cancel = None
             self.cancel_btn.set_visible(False)
             self.flash_btn.set_sensitive(bool(self.drives))
+            # Sign-ins not taken by the stick: the staging daemon comes back.
+            self.accounts.resume()
             title = "USB Stick Ready" if ok else "USB Creation Cancelled" if cancelled else "USB Creation Failed"
             self.progress_row.set_title(title)
             self.progress_row.set_subtitle(GLib.markup_escape_text(message))
@@ -653,7 +710,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 # server (v1 review P1-2), so none is made for it.
                 if accounts_on and seed_payload.get("homesaves", {}).get("host"):
                     self._set_progress(0.46, "Adding the console to Home Saves…", "")
-                    if key := self._console_key():
+                    if key := self._console_key(seed_payload["homesaves"]["host"]):
                         seed_payload["homesaves"]["consoleKey"] = key
                 cancel.check()
                 if accounts_on:
@@ -727,10 +784,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         cancel.close()
                 if rc == WRITER_CANCELLED or (rc == 126 and cancel.event.is_set()):
                     raise Cancelled(cancelled_detail)
-                if rc in (126, 127) and pkexec and os.geteuid() != 0:
-                    # pkexec: the prompt was dismissed or the password refused. Three
-                    # wrong passwords lock the account for a while (pam_faillock), and
-                    # the prompt then rejects even the right one (UAT DSK-20).
+                if rc == 126 and pkexec and os.geteuid() != 0:
+                    # pkexec 126: the password prompt was dismissed. Not a lockout (P2-39).
+                    raise Cancelled("Cancelled at the password prompt. The USB stick was not touched.")
+                if rc == 127 and pkexec and os.geteuid() != 0:
+                    # pkexec 127: the password refused. Three wrong passwords lock
+                    # the account for a while (pam_faillock), and the prompt then
+                    # rejects even the right one (UAT DSK-20).
                     raise RuntimeError(
                         "Administrator authorization failed, so the USB stick was not touched. "
                         "After several wrong passwords your account is locked for about "

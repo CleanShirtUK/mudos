@@ -56,10 +56,23 @@ if sdk=$(bash shell/discord/find-sdk) && [[ -n $sdk ]]; then
 fi
 tar -czf "$OUT/$DESK.tar.gz" -C "$stage" "$DESK"
 (cd "$OUT" && sha256sum "$DESK.tar.gz" > "$DESK.tar.gz.sha256")
-git tag "$TAG" "$COMMIT"
+# Safe to run again after a failed upload (P2-42): a tag already on $COMMIT
+# is kept (one elsewhere stops it), and a release that exists gets the files.
+if tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+    [[ $tagged == "$(git rev-parse "$COMMIT^{commit}")" ]] \
+        || { echo "tag $TAG already points at $tagged, not $COMMIT" >&2; exit 1; }
+else
+    git tag "$TAG" "$COMMIT"
+fi
 git push origin "refs/tags/$TAG"
-notes=${NOTES:+--notes-file "$NOTES"}
-gh release create "$TAG" --target "$COMMIT" --title "Mudos $TAG" \
-    $([[ $STABLE == 1 ]] && echo --latest || echo --prerelease) \
-    ${notes:---notes "Mudos $TAG ($COMMIT): OS images for pc, handheld and bc250, and Mudos Desktop."} \
-    "${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256"
+assets=("${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256")
+if gh release view "$TAG" >/dev/null 2>&1; then
+    echo "release $TAG exists: uploading its files again"
+    gh release upload "$TAG" --clobber "${assets[@]}"
+else
+    notes=${NOTES:+--notes-file "$NOTES"}
+    gh release create "$TAG" --target "$COMMIT" --title "Mudos $TAG" \
+        $([[ $STABLE == 1 ]] && echo --latest || echo --prerelease) \
+        ${notes:---notes "Mudos $TAG ($COMMIT): OS images for pc, handheld and bc250, and Mudos Desktop."} \
+        "${assets[@]}"
+fi

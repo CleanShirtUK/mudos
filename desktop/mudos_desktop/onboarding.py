@@ -29,6 +29,7 @@ from .deps import (
     SYSTEM_PACKAGES,
     detect_package_manager,
     feature_missing_names,
+    forget_installed,
     install_bundled_tool,
     is_bundled_installed,
     is_package_installed,
@@ -504,7 +505,10 @@ class OnboardingWindow(Adw.ApplicationWindow):
                         last_line = s
                         self._set_install_progress(True, -1.0, "Installing system packages…", s[:120])
                 rc = proc.wait()
-                if rc != 0:
+                if rc == 126 and argv and Path(argv[0]).name == "pkexec":
+                    # The password prompt was dismissed: nothing failed (P2-39).
+                    err_msg = "cancelled"
+                elif rc != 0:
                     err_msg = last_line or f"Package installer exited with status {rc}"
             except Exception as err:  # noqa: BLE001
                 err_msg = str(err)
@@ -512,7 +516,10 @@ class OnboardingWindow(Adw.ApplicationWindow):
             def done() -> bool:
                 self._installing_pkgs = False
                 self._set_install_progress(False)
-                if err_msg:
+                forget_installed()
+                if err_msg == "cancelled":
+                    self.toast("Package install cancelled.")
+                elif err_msg:
                     self.toast(f"Package install did not complete: {err_msg}")
                 else:
                     self.toast("System packages installed!")

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -212,9 +213,45 @@ def download_iso(
             raise ValueError("Downloaded ISO checksum did not match GitHub Release SHA-256.")
         check()
         tmp.replace(dst)
+        prune_iso_cache(dst)
         return dst
     finally:
         tmp.unlink(missing_ok=True)
+
+
+# Each ISO is about 2 GB, and every one downloaded used to stay (P2-43).
+PART_STALE_SECONDS = 600
+
+
+def _build_of(name: str) -> str:
+    """Which build a cached ISO is of ("" if none): its name is
+    <tag>--<asset> or <asset>, the asset starting with the build's prefix."""
+    asset = name.split("--", 1)[-1]
+    return next((b.asset_prefix for b in BUILDS if asset.startswith(b.asset_prefix)), "")
+
+
+def prune_iso_cache(keep: Path) -> None:
+    """Keep only the ISO just verified of its build: older downloads of the
+    same build go. Other builds' ISOs and local files stay."""
+    build = _build_of(keep.name)
+    if not build:
+        return
+    for other in keep.parent.glob("*.iso"):
+        if other != keep and other.is_file() and _build_of(other.name) == build:
+            other.unlink(missing_ok=True)
+
+
+def sweep_partial_downloads(folder: Path | None = None) -> None:
+    """At start: a download stopped by a crash or a kill left its .part.
+    Only ones untouched for a while: never a download running now."""
+    folder = folder or iso_cache_dir()
+    now = time.time()
+    for part in folder.glob("*.part"):
+        try:
+            if part.is_file() and now - part.stat().st_mtime > PART_STALE_SECONDS:
+                part.unlink()
+        except OSError:
+            pass
 
 
 def _download_cancellable(curl: str, url: str, dst: Path, total: int,

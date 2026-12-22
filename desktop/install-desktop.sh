@@ -5,18 +5,69 @@
 #   sudo ./desktop/install-desktop.sh          # system-wide (/usr)
 #   ./desktop/install-desktop.sh --user        # user-local (~/.local)
 #   ./desktop/install-desktop.sh --user --no-tools  # skip downloading store tools
+#   ./desktop/install-desktop.sh [--user] --uninstall  # remove it again
 set -euo pipefail
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 USER_MODE=0
 TOOLS=1
+UNINSTALL=0
 for arg in "$@"; do
     case "$arg" in
         --user) USER_MODE=1 ;;
         --no-tools) TOOLS=0 ;;
+        --uninstall) UNINSTALL=1 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
+
+APP_ID=uk.cleanshirt.MudosDesktop
+# Desktop entries named after the app id (GNOME and KDE match the window to
+# its entry by it), with an absolute Exec: ~/.local/bin is not on every
+# session's PATH (P2-41). Older installs' entries are removed.
+install_entries() { # prefix
+    local prefix=$1 apps="$1/share/applications" name
+    mkdir -p "$apps"
+    for name in "$APP_ID.desktop" "$APP_ID.UsbCreator.desktop"; do
+        sed "s|^Exec=mudos-desktop|Exec=$prefix/bin/mudos-desktop|" "$SRC/desktop/data/$name" > "$apps/$name.tmp"
+        chmod 644 "$apps/$name.tmp"
+        mv -f "$apps/$name.tmp" "$apps/$name"
+    done
+    rm -f "$apps/mudos-desktop.desktop" "$apps/mudos-usb-creator.desktop"
+    command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" 2>/dev/null || true
+}
+
+uninstall() { # prefix
+    local prefix=$1 lib="$1/lib/mudos" apps="$1/share/applications"
+    rm -f "$prefix/bin/mudos-desktop" "$prefix/bin/mudos-discord"
+    rm -f "$apps/$APP_ID.desktop" "$apps/$APP_ID.UsbCreator.desktop" \
+          "$apps/mudos-desktop.desktop" "$apps/mudos-usb-creator.desktop"
+    rm -rf "$lib/daemon" "$lib/desktop" "$prefix/share/mudos/recipes"
+    rm -f "$lib/mudos-usb-writer" "$lib/mudos-game-wrapper" "$lib/mudos-with-comet" \
+          "$lib/bin/maxima-bootstrap" "$lib/libdiscord_partner_sdk.so"
+    [[ $prefix == /usr ]] && rm -f "$prefix/share/polkit-1/actions/org.mudos.usbwriter.policy"
+    echo "==> Removed Mudos Desktop from $prefix"
+    echo "    Kept: the store tools in $lib/bin, and your settings and sign-ins"
+    echo "    (~/.config/mudos, ~/.local/share/mudos). Delete those yourself to remove them too."
+}
+
+# Mudos Desktop is GTK 4 and libadwaita through PyGObject: without them it
+# installed fine and then never opened (P2-41).
+preflight() {
+    if ! python3 - <<'PY' 2>/dev/null
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: F401
+PY
+    then
+        echo "error: Mudos Desktop needs Python 3 with PyGObject, GTK 4 and libadwaita." >&2
+        echo "  Arch:   sudo pacman -S python-gobject gtk4 libadwaita" >&2
+        echo "  Fedora: sudo dnf install python3-gobject gtk4 libadwaita" >&2
+        echo "  Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1" >&2
+        exit 1
+    fi
+}
 
 fetch_tool() { # dest_dir name url sha256
     local dir=$1 name=$2 url=$3 sum=$4 dest="$1/$2"
@@ -123,6 +174,18 @@ install_discord() {
     rm -rf "$build"
 }
 
+if [[ $UNINSTALL -eq 1 ]]; then
+    if [[ $USER_MODE -eq 1 ]]; then
+        uninstall "$HOME/.local"
+    else
+        [[ $EUID -eq 0 ]] || { echo "Run with sudo to remove the system-wide install, or pass --user." >&2; exit 1; }
+        uninstall /usr
+    fi
+    exit 0
+fi
+
+preflight
+
 if [[ $USER_MODE -eq 1 ]]; then
     PREFIX="$HOME/.local"
     LIB="$PREFIX/lib/mudos"
@@ -136,8 +199,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
     install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
     install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
-    install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
-    install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
+    install_entries "$PREFIX"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
     install_discord "$PREFIX"
     echo "==> Installed Mudos Desktop for user $USER under $PREFIX"
@@ -159,8 +221,7 @@ install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
-install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
-install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
+install_entries "$PREFIX"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
 [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
 install_discord "$PREFIX"

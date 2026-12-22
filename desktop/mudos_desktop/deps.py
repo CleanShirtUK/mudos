@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -44,6 +45,9 @@ class SystemPackage:
     check_files: tuple[str, ...] = ()
     check_flatpak: str = ""
     check_modules: tuple[str, ...] = ()   # Python modules this package provides
+    # On Arch, a package only the AUR has: never in the pacman -S line (one
+    # unknown name aborts the whole transaction: P2-40), but a manual note.
+    aur: str = ""
 
 
 @dataclass(frozen=True)
@@ -209,7 +213,8 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         id="xodus",
         name="Xodus CLI (xodus-gaming/xodus)",
         description="Xbox PC / Game Pass GDK/MSIXVC downloader & runtime (build from source via cargo or AUR xodus-git)",
-        pacman="xodus-git",
+        pacman="",
+        aur="xodus-git",
         dnf="",
         apt="",
         check_bins=("xodus-cli",),
@@ -425,16 +430,34 @@ def is_package_installed(pkg_id: str) -> bool:
     for mod in spec.check_modules:
         if importlib.util.find_spec(mod) is not None:
             return True
-    if spec.check_flatpak and shutil.which("flatpak"):
-        r = subprocess.run(
-            ["flatpak", "info", spec.check_flatpak],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        if r.returncode == 0:
-            return True
-    return False
+    return bool(spec.check_flatpak) and flatpak_installed(spec.check_flatpak)
+
+
+# flatpak info answers, kept for a moment: one refresh of the install step
+# asked about the same app for every feature, each a 0.2-0.4 s process on
+# GTK's thread (P2-35). forget_installed() after installing anything.
+_FLATPAK_SEEN: dict[str, tuple[float, bool]] = {}
+FLATPAK_CACHE_SECONDS = 30.0
+
+
+def flatpak_installed(app_id: str) -> bool:
+    hit = _FLATPAK_SEEN.get(app_id)
+    if hit and time.monotonic() - hit[0] < FLATPAK_CACHE_SECONDS:
+        return hit[1]
+    found = False
+    if shutil.which("flatpak"):
+        try:
+            found = subprocess.run(["flatpak", "info", app_id], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, check=False, timeout=10).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            found = False
+    _FLATPAK_SEEN[app_id] = (time.monotonic(), found)
+    return found
+
+
+def forget_installed() -> None:
+    """After an install: the next check asks flatpak again."""
+    _FLATPAK_SEEN.clear()
 
 
 def requirements_for_features(selected_ids: set[str]) -> tuple[list[str], list[str]]:
@@ -505,6 +528,10 @@ def package_install_command(package_ids: list[str], *, for_pkexec: bool = False)
                 manual_notes.append("lsfg-vk (install latest release from github.com/PancakeTAS/lsfg-vk)")
             elif pid == "archiso":
                 manual_notes.append("archiso (Arch/CachyOS only)")
+            elif spec.aur and pm == "pacman":
+                manual_notes.append(f"{spec.aur} (from the AUR, e.g. paru -S {spec.aur})")
+            elif spec.aur:
+                manual_notes.append(f"{spec.name} (build it from source with cargo)")
 
     if not names:
         note = "; ".join(manual_notes) if manual_notes else "no native packages required"

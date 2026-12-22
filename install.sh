@@ -17,11 +17,12 @@ BUILD=1
 DEPS_OK=1
 TOOLS=1
 PROFILE=""
+FORWARD=()   # what install-desktop.sh takes too (P2-41)
 while [[ $# -gt 0 ]]; do
     case $1 in
         --no-build) BUILD=0; shift ;;
         --no-deps) DEPS_OK=0; shift ;;
-        --no-tools) TOOLS=0; shift ;;
+        --no-tools) TOOLS=0; FORWARD+=(--no-tools); shift ;;
         --profile) PROFILE=${2:?}; shift 2 ;;
         --profile=*) PROFILE=${1#--profile=}; shift ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -29,6 +30,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Auto-detect hardware profile when not explicitly passed
+PROFILE_GIVEN=0
+[[ -n "$PROFILE" ]] && PROFILE_GIVEN=1
 if [[ -z "$PROFILE" ]]; then
     board=$(cat /sys/class/dmi/id/board_name 2>/dev/null || true)
     prod=$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)
@@ -41,9 +44,26 @@ if [[ -z "$PROFILE" ]]; then
     fi
 fi
 
+# A PC with a graphical login: a console install replaces it (mudos-session on
+# tty1, limine.conf, inputplumber off), so it is never the silent default
+# (P2-43). Asked at a terminal; otherwise the profile must be named.
+if [[ $PROFILE_GIVEN -eq 0 ]] && systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
+    dm=$(basename "$(readlink -f /etc/systemd/system/display-manager.service 2>/dev/null)" .service)
+    echo "This PC starts a desktop login (${dm:-a display manager})." >&2
+    echo "Installing the Mudos console ($PROFILE) makes it boot into Mudos instead." >&2
+    echo "For the desktop app only: sudo ./install.sh --profile desktop (or ./desktop/install-desktop.sh --user)." >&2
+    if [[ -t 0 ]]; then
+        read -r -p "Make this PC a Mudos console ($PROFILE)? [y/N] " answer
+        [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || { echo "Nothing installed." >&2; exit 1; }
+    else
+        echo "Pass --profile $PROFILE to install the console anyway." >&2
+        exit 1
+    fi
+fi
+
 case "$PROFILE" in
     desktop)
-        exec bash "$SRC/desktop/install-desktop.sh"
+        exec bash "$SRC/desktop/install-desktop.sh" "${FORWARD[@]}"
         ;;
     pc|bc250|handheld) ;;
     *) echo "unknown profile: $PROFILE (expected pc, bc250, handheld, or desktop)" >&2; exit 2 ;;

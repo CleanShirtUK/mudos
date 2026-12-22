@@ -122,5 +122,35 @@ class Verification(unittest.TestCase):
         self.assertNotEqual(other, out)
 
 
+class CacheUpkeep(unittest.TestCase):
+    """P2-43: one ISO per build stays in the cache, and stale .part files go."""
+
+    def test_older_isos_of_the_same_build_go(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            keep = d / "v2026.12.22-dev.2--mudos-pc-2026.12.22.iso"
+            old = d / "v2026.12.22-dev.1--mudos-pc-2026.12.22.iso"
+            other = d / "v2026.12.20--mudos-bc250-2026.12.20.iso"
+            stray = d / "my-own.iso"
+            for f in (keep, old, other, stray):
+                f.write_bytes(b"x")
+            releases.prune_iso_cache(keep)
+            self.assertEqual(sorted(f.name for f in d.iterdir()), sorted([keep.name, other.name, stray.name]))
+
+    def test_only_stale_parts_are_swept(self):
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            stale, fresh = d / "a.iso.1.part", d / "b.iso.2.part"
+            stale.write_bytes(b"x")
+            fresh.write_bytes(b"x")
+            old = time.time() - releases.PART_STALE_SECONDS - 60
+            os.utime(stale, (old, old))
+            releases.sweep_partial_downloads(d)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

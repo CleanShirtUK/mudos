@@ -7,4 +7,5 @@ Icon=drive-removable-media
 Terminal=false
 Categories=System;Utility;
 StartupNotify=true
+StartupWMClass=uk.cleanshirt.MudosDesktop
 Keywords=usb;flash;iso;mudos;bc250;handheld;

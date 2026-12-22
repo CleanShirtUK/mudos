@@ -7,4 +7,5 @@ Icon=applications-games
 Terminal=false
 Categories=Game;Utility;
 StartupNotify=true
+StartupWMClass=uk.cleanshirt.MudosDesktop
 Keywords=games;steam;epic;gog;romm;lsfg;mudos;

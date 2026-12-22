@@ -346,6 +346,14 @@ class AccountsGroup(Adw.PreferencesGroup):
             return None
         return _seed_accounts().encrypt_bundle(payload, pin)
 
+    def resume(self) -> None:
+        """After a flash that did not take the sign-ins (failed, cancelled, or
+        no bundle): collect() stopped the staging daemon, and with the switch
+        still on every Sign In button did nothing (P2-37). Start it again;
+        what was signed in is still in its home."""
+        if self.active and self.staging.client is None:
+            self._on_enabled()
+
     def written(self) -> None:
         """The stick holds the sign-ins: this PC keeps none of them."""
         self.staging.wipe()
