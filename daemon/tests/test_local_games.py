@@ -426,7 +426,7 @@ class LocalProvider(ProviderTestCase):
         asyncio.run(self.jobs.run())
         key = out["gameId"].split(":")[1]
         self.assertEqual(self.p.read_manifest(key)["exe"], "Cool.exe")
-        self.assertFalse(up.exists())
+        self.assertFalse(self.p.upload_dir(session).exists(), "the upload's folder goes once it is a game")
         with self.assertRaises(ProviderError):
             self.p.upload_dir("../../etc")
 

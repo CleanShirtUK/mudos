@@ -141,7 +141,7 @@ def parse(text: str) -> Recipe:
             raise RecipeError("Each installer step is one directive.")
         (op, body), = raw.items()
         if op in BLOCKED:
-            raise RecipeError(f"This script has a {op}: step, which {BLOCKED[op]}. Mudos does not run it.")
+            raise RecipeError(f"This script has an {op}: step, which {BLOCKED[op]}. Mudos does not run it.")
         steps.append(_step(op, body, files))
 
     game = script.get("game") if isinstance(script.get("game"), dict) else {}

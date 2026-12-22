@@ -289,7 +289,8 @@ class LocalGameProvider(Provider):
             raise ProviderError("There is not enough free space on the console for this game.")
 
     def start_import(self, src: Path, title: str = "", source: str = "folder", move: bool = False,
-                     recipe: lutris_recipe.Recipe | None = None, given: dict[str, Path] | None = None) -> dict:
+                     recipe: lutris_recipe.Recipe | None = None, given: dict[str, Path] | None = None,
+                     cleanup: Path | None = None) -> dict:
         """Copy, unpack or (for a Windows installer) stage src as a new game,
         in the jobs queue. {"gameId", "job"}."""
         if not src.exists():
@@ -311,6 +312,8 @@ class LocalGameProvider(Provider):
             finally:
                 self._keys_taken.discard(key)
                 await asyncio.to_thread(shutil.rmtree, tmp, True)
+                if cleanup is not None:          # the Companion upload it came from
+                    await asyncio.to_thread(shutil.rmtree, cleanup, True)
             await self.ctx.library.refresh_now(self.id)
             self.ctx.rpc.notify("local.changed", {"gameId": game_id})
 
@@ -384,7 +387,7 @@ class LocalGameProvider(Provider):
         src = entries[0] if len(entries) == 1 else folder
         if not title and src is folder:
             title = local_import.title_from_name(entries[0].name)
-        return self.start_import(src, title, source="upload", move=True)
+        return self.start_import(src, title, source="upload", move=True, cleanup=folder)
 
     def upload_dir(self, session: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{8,32}", session or ""):
@@ -644,7 +647,8 @@ class LocalGameProvider(Provider):
         anchor = self.staging / (session or "lutris")
         anchor.mkdir(parents=True, exist_ok=True)
         try:
-            return self.start_import(anchor, title or recipe.name, source="lutris", recipe=recipe, given=given)
+            return self.start_import(anchor, title or recipe.name, source="lutris", recipe=recipe, given=given,
+                                     cleanup=anchor)
         except ProviderError as err:
             raise RpcError(str(err), code=400) from err
 
