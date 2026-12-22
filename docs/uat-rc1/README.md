@@ -16,13 +16,13 @@ ones passed (for example, store cases assume onboarding is done).
 
 | Item | Value |
 |---|---|
-| Release | `v2026.12.21-dev.10` (Dev channel pre-release) — record the exact tag you used |
-| Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `27c63da` or newer |
-| Desktop | `mudos-desktop-v2026.12.21-dev.10` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
-| Commit | `27c63da` — verify in **System › Updates › Mudos** on a console and in the release notes |
+| Release | `v2026.12.22-dev.7` (Dev channel pre-release) — record the exact tag you used |
+| Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `99a08b6` or newer |
+| Desktop | `mudos-desktop-v2026.12.22-dev.7` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
+| Commit | `99a08b6` — verify in **System › Updates › Mudos** on a console and in the release notes |
 
 Before starting, confirm the Desktop bundle and images used for bare-metal
-USB tests come from the same commit. Fresh ISOs from `27c63da` or newer are
+USB tests come from the same commit. Fresh ISOs from `99a08b6` or newer are
 required to exercise both encrypted account seed copying and the fixed on-disk
 Limine recovery reinstall. Updating an existing console leaves its captured
 recovery installer at the version of its original ISO. Update older
@@ -44,7 +44,10 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | Hardware tuning | — | ● 8-core / 40-CU / fans | ● TDP / refresh / brightness | ○ GPU / Vulkan sanity |
 | Controllers & multi-controller | ○ | ● | ● built-in + external | ● |
 | Steam (two QR approvals on console), Epic, GOG | ● | ● | ● | ● |
-| Game Pass, EA, Ubisoft, Battle.net | ○ | ● | ● | ● |
+| Game Pass, EA, Ubisoft, Battle.net | ● sign-in windows (DSK-04) | ● | ● | ● |
+| Your games (games you bring: upload, USB, installer, Lutris) | — | ● | — | — |
+| Safety guards (early quit, moves, uninstall saves, other systems' disks) | — | ● | — | ● storage |
+| Firewall and service crash recovery | — | ● | — | — |
 | Emulation & native ports | ● | ● | ● | ○ |
 | Kyty (PS5) | — | ● | — | — |
 | Community clients (ReSkate, Northstar) | — | ● | — | ○ |
@@ -102,7 +105,7 @@ Copy this for every failure, and put its ID in the result line's Notes.
 
 ```
 ID:              (e.g. PC-07 / BUG-PC-3)
-Build:           v2026.12.21-dev.10 · commit 27c63da · image <desktop|pc|handheld|bc250>
+Build:           v2026.12.22-dev.7 · commit 99a08b6 · image <desktop|pc|handheld|bc250>
 Platform:        BC-250 | Steam Deck LCD/OLED | PC (CPU / GPU / board) | Desktop (distro)
 Test case:       <ID and title>
 Severity:        Blocker | Major | Minor | Cosmetic

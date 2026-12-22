@@ -5,8 +5,8 @@ CachyOS installation** on the same drive, then check that both systems boot
 and that CachyOS is untouched. See [README.md](README.md) for prerequisites,
 logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.21-dev.10` (`27c63da`). Use a fresh
-`mudos-pc-*.iso` from `27c63da` or newer.
+**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). Use a fresh
+`mudos-pc-*.iso` from `99a08b6` or newer.
 
 > **Data safety.** This script deliberately runs the installer on a drive that
 > holds a real operating system. Take a backup of anything on the PC you can't
@@ -428,6 +428,21 @@ and the result opens its install page.
 …**), the device shows under **Paired devices**; five wrong codes lock and
 reset the code.
 **Fail:** Code rejected, file never arrives.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### PC-27 — Storage leaves other systems' disks alone
+**Preconditions:** Mudos installed alongside CachyOS (PC-09); optionally a
+second drive holding Windows (NTFS or BitLocker).
+1. **System › Storage**: open the drive that holds CachyOS and its EFI
+   partition; then the Windows drive if present.
+2. Open a drive that Mudos may format (a spare, empty drive) and read the
+   format confirmation; cancel.
+
+**Pass:** Drives with another system show *This drive holds …. Mudos won't
+format it, so nothing on it can be erased from here.* and offer no Format.
+The spare drive's confirmation lists the partitions on it.
+**Fail:** Format offered on the CachyOS, EFI or Windows drive.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

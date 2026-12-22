@@ -6,8 +6,8 @@ sticks made here are used by [uat-steam-deck.md](uat-steam-deck.md) and
 [uat-generic-pc.md](uat-generic-pc.md). See [README.md](README.md) for
 prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.21-dev.10` (`27c63da`). Use fresh ISOs from
-`27c63da` or newer for the USB tests.
+**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). Use fresh ISOs from
+`99a08b6` or newer for the USB tests.
 
 **Machine:** CachyOS (or another Arch-based desktop) with GNOME/KDE, a GPU
 that runs Proton games, Steam installed, internet, a 16 GB+ USB stick you can
@@ -35,11 +35,16 @@ settings). Close Mudos Desktop.
    - user install: `./desktop/install-desktop.sh --user`
    - system-wide: `sudo ./desktop/install-desktop.sh`
 2. Start Mudos Desktop from the app menu.
+3. Search the app menu for *Mudos*. If an older system-wide install exists
+   beside a user install, the installer prints the `sudo … --uninstall`
+   command to remove it.
 
 **Pass:** Installer ends with *Installed Mudos Desktop for user …* (or
 system-wide equivalent) and, if the SDK is present, *Discord: helper
 installed*; the app starts; previous settings, keys and library are kept.
-**Fail:** Installer error, app doesn't start, settings lost.
+The app menu shows one Mudos Desktop and one USB Stick Creator entry.
+**Fail:** Installer error, app doesn't start, settings lost, duplicate app
+menu entries.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -49,7 +54,8 @@ server available. Close Desktop before moving the profile.
 1. Start with a clean profile: `mv ~/.config/mudos ~/.config/mudos.bak` (restore
    it afterwards) and launch `mudos-desktop --onboarding`.
 2. Walk every step: tool checks (**Re-check**, **Install Bundled Tools**),
-   stores (Steam API key + **Save**, Epic, GOG and **Xbox / Game Pass** sign-in), artwork keys
+   stores (Steam API key + **Save**, Epic, GOG, **Xbox / Game Pass**, **EA app**,
+   **Ubisoft Connect** and **Battle.net** sign-in; DSK-04 covers their edge cases), artwork keys
    (**Verify & Save Keys**), RomM / RetroAchievements; use **Back**, **Skip for
    Now** and **Skip Setup** once each.
 3. Sign in to Epic and GOG via an SSO provider that opens a pop-up. Repeat
@@ -57,7 +63,8 @@ server available. Close Desktop before moving the profile.
 4. In the embedded Xbox sign-in, use password, code or Authenticator approval
    with a Microsoft account that has a passkey configured.
 5. Connect RomM using its server address and **Pairing Code or API Token**.
-   Pair once with **Address at home** empty, then again with the optional
+   The button that opens RomM goes to `<server>/client-api-tokens` (RomM's
+   Client API Tokens page), not `/settings/control-panel`. Pair once with **Address at home** empty, then again with the optional
    local address filled in. Verify the library loads through that address at
    home.
 6. Sign in to Discord (with the Discord helper installed). Check the device
@@ -70,7 +77,38 @@ Authenticator instead of forcing a passkey prompt. RomM pairs with or without
 the optional local URL. Discord displays its device code, then shows
 **Connected** / **Connected ✓** without restarting onboarding.
 **Fail:** A step crashes or loses entered values; SSO reload loop; forced
-passkey; RomM pairing code treated as the local URL; stale Discord sign-in row.
+passkey; RomM opens the wrong page; RomM pairing code treated as the local
+URL; stale Discord sign-in row.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### DSK-04 — EA, Ubisoft and Battle.net sign-in windows
+**Preconditions:** DSK-03 done; EA, Ubisoft and Battle.net test accounts, one
+linked to Steam and one to Xbox (README test accounts). Optional: run the app
+as `MUDOS_DESKTOP_DEBUG=1 mudos-desktop 2>&1 | tee ~/mudos-desktop.log` and
+attach the log to any failure (it records addresses without their queries).
+1. **EA app**: sign in with EA email; sign out; sign in again through
+   **Steam**, then through **Microsoft** (SSO pop-up).
+2. **EA app**: start a sign-in and close the window before finishing. Start
+   it again at once and complete it.
+3. **Ubisoft Connect**: open the sign-in window and wait 10 seconds before
+   doing anything, then sign in with email. Sign out and sign in through
+   **Xbox**, including Microsoft's emailed code (the last digit submits it).
+4. **Battle.net** runtime: sign in through **Steam**. If Battle.net asks to
+   log in or create an account after Steam approves (a first-time Steam link),
+   complete it; then sign out and repeat once the accounts are linked.
+5. In **Settings › Accounts** check each row shows the signed-in account.
+
+**Pass:** Every sign-in finishes and its window closes by itself. Closing an
+EA window midway leaves nothing behind: the next EA sign-in works (no *Error:
+Connection lost*, no *Another EA sign-in is still open*). The Ubisoft window
+shows no error while idle. Microsoft's code page moves on after the last
+digit. Battle.net via Steam finishes once the accounts are linked. If a sign-in
+page ever stops, the window says *The … sign-in page stopped unexpectedly*
+instead of freezing.
+**Fail:** *Error: Connection lost* (EA); *did not return a session ticket*
+before signing in (Ubisoft); Microsoft code page freezes; Battle.net returns
+to its login screen with linked accounts; a row stays *not signed in*.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -152,8 +190,12 @@ local-build check, a source checkout.
    refuse administrator authorization when prompted; confirm the creator
    returns to an actionable state with an explanation.
 
+5. Disconnect the network and look up an ISO again; reconnect.
+
 **Pass:** Each build/channel looks up the right ISO (*Looking up latest … ISO
 (Dev)*), or explains *No published … ISO release found* for a missing one.
+Offline (or GitHub rate-limited) is reported as such, not as *No published …
+ISO release found*.
 Published ISO assets are below the GitHub release size limit. Refused
 authorization or a failed local build shows a clear error and permits
 retry.
@@ -196,10 +238,13 @@ connection.
 1. **Refresh Drives** with no stick, then with the stick, then with an
    external USB SSD.
 2. Check the internal drives are never listed.
+3. If you have a USB drive over 128 GB, or one with a mounted volume, start a
+   write to it and read the confirmation, then cancel.
 
 **Pass:** Only removable USB drives appear (*No removable USB drives detected —
 plug one in and refresh* when none); the confirmation names the device
-(*Erase /dev/sdX and flash …?*).
+(*Erase /dev/sdX and flash …?*), lists its mounted volumes, and asks a second
+time for a drive over 128 GB.
 **Fail:** An internal or system drive offered.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
@@ -233,6 +278,9 @@ accounts from README.md. Record results per store and per stick.
 2. In **Accounts to Pre-Seed (Optional)** enable **Pre-seed my accounts**.
    Sign in to Epic Games, GOG, EA, Ubisoft, Battle.net, Xbox / Game Pass,
    Discord and Fluxer (approve the social device handoffs in the browser).
+   Rows start *not signed in* even for accounts signed in to this PC's
+   Settings; the section explains that provider security means the console
+   needs its own sign-ins.
    Confirm each row shows the intended account. Check the six-digit
    **Console PIN**, including leading zeros if present, and use **Make a new
    PIN** once. Keep the final PIN privately until first boot.
@@ -258,6 +306,9 @@ accounts from README.md. Record results per store and per stick.
    sign-ins start fresh (except shared Xbox keyring state). Sign in separately,
    select the other one-time setting, record its PIN privately and repeat
    the write and verification.
+8. Enable pre-seeding, start an EA (or Battle.net runtime) sign-in and close
+   Mudos Desktop before finishing it. Then run `pgrep -af usb-staging` and
+   `pgrep -af maxima-cli`. Start Desktop and pre-seed again.
 
 **Pass:** *Bootable Mudos (…) USB stick created.* / **USB Stick Ready**; the
 PIN is six digits, and both seed files exist on each stick. The JSON has the
@@ -268,7 +319,8 @@ A Home Saves key for the new console is listed when Home Saves is on. SD-05,
 SD-06, PC-09 and PC-20 verify copy, wipe choice and PIN unlock end to end.
 **Fail:** Verification fails; missing encrypted bundle; plaintext credentials;
 incorrect PIN display or wipe flag; stale staging accounts carried to the
-next stick; original store sessions lost.
+next stick; original store sessions lost; a staging service, `maxima-cli`
+or Discord helper still running after Desktop closed (step 8).
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -276,14 +328,16 @@ next stick; original store sessions lost.
 **Preconditions:** Portable keys filled in; a spare disposable stick, or re-create
 the DSK-25 stick before DSK-27.
 1. **Export Seed File Only** → **Save mudos-seed.json…**; inspect it.
-2. **Choose Local .iso…** with a fresh ISO built from `27c63da` or newer;
+2. **Choose Local .iso…** with a fresh ISO built from `99a08b6` or newer;
    disable account pre-seeding and write a stick from it.
 
-**Pass:** Exported JSON contains the configured portable keys and preferences,
-without live store/social account tokens. Local ISO path shown (*Local
+**Pass:** Exported JSON holds Wi-Fi, time zone, appearance and defaults, and
+where RomM, RetroAchievements and Home Saves are and who signs in, but no
+keys, tokens, passwords or SSH private key (a stick without the PIN bundle
+carries no secrets). Local ISO path shown (*Local
 ISO: …*) and written/verified. With pre-seeding disabled the stick contains
 the configuration JSON only.
-**Fail:** Export empty; local ISO ignored.
+**Fail:** Export empty; any key, token or password in the JSON; local ISO ignored.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

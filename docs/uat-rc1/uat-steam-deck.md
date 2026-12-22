@@ -4,8 +4,8 @@ Install Mudos on a Steam Deck from a USB stick made by Mudos Desktop, erasing
 the internal drive, then test the handheld experience end to end. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.21-dev.10` (`27c63da`). Use a fresh
-`mudos-handheld-*.iso` from `27c63da` or newer.
+**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). Use a fresh
+`mudos-handheld-*.iso` from `99a08b6` or newer.
 
 **Hardware:** Steam Deck LCD or OLED (note which), charger, USB-C hub or
 adapter with the USB stick (and Ethernet if available), one external
@@ -122,6 +122,7 @@ capture or marker missing on a fresh full-disk install.
    Pass, Discord and Fluxer) are already signed in, and check the artwork
    keys, RomM, RetroAchievements and Home Saves. After reaching Home,
    confirm the bundle has been consumed and the PIN is required only once.
+5. Put the stick back in and restart the console.
 
 **Pass:** Mudos boots to onboarding in landscape; Wi-Fi already connected;
 theme and time zone auto-applied. The keypad and error fit at 1280×800
@@ -131,7 +132,9 @@ manual typing or restart; social statuses refresh immediately. Steam still
 uses its own two QR approvals (SD-07).
 **Fail:** Seed values missing, incorrect orientation or touch alignment,
 clipped PIN UI, wrong PIN accepted, correct PIN rejected, account or secret
-settings missing after unlock, or Fluxer requires a restart.
+settings missing after unlock, or Fluxer requires a restart; the seed is
+read again (or the PIN asked for) when the stick is inserted on a later
+boot.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

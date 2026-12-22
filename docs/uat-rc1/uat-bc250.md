@@ -4,8 +4,8 @@ Update an existing BC-250 to the release candidate, bring it back to factory
 state from **System › Reset**, verify the build again, and test every console feature on it. See
 [README.md](README.md) for prerequisites, logs, the bug template and sign-off.
 
-**Build under test:** `v2026.12.21-dev.10` (`27c63da`). For a bare-metal
-reinstall use a fresh `mudos-bc250-*.iso` from `27c63da` or newer.
+**Build under test:** `v2026.12.22-dev.7` (`99a08b6`). For a bare-metal
+reinstall use a fresh `mudos-bc250-*.iso` from `99a08b6` or newer.
 
 **Hardware:** ASRock BC-250 with Mudos already installed from a BC-250 image
 (so the on-disk `MUDOS-RECOVERY` partition exists), HDMI display, Ethernet or
@@ -185,10 +185,12 @@ controller input, and quits from the Guide.
 3. Downloads run silently in **Downloads** (no pop-up windows); launch it
    directly from its page; play to a save point; **Quit game** from the Guide.
 4. Relaunch: the cloud save is there (uploaded on quit, B9).
+5. Disconnect the network, restart Mudos (power menu › Restart) and open
+   the Library; reconnect.
 
 **Pass:** Sign-in, badge, silent download, direct launch, save persisted
 after quit + relaunch. Embedded sign-in offers an available non-passkey
-method.
+method. Offline, the Game Pass games are still listed.
 **Fail:** Forced passkey prompt, store window appears, launch goes through
 a launcher UI, save lost.
 
@@ -273,11 +275,15 @@ launch cover.
 5. **System › Controllers**: **Controller assignment** — swap players, then
    check **Button matching** (*Match the names* / *Match the positions*) on a
    Nintendo-layout game.
+6. In a game using keyboard and mouse mode on a pad, hold a direction or
+   button and unplug that pad (or turn it off).
 
 **Pass:** Each player has their own pad in every emulator and PC game; after
 the Guide or a modal closes the game keeps focus (no frozen input); unused
-player slots don't grab input.
-**Fail:** Pads duplicated or missing; focus lost after closing a modal.
+player slots don't grab input. An unplugged pad leaves no key or button
+held down.
+**Fail:** Pads duplicated or missing; focus lost after closing a modal; a
+key stays held after unplugging.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -289,6 +295,54 @@ player slots don't grab input.
 **Pass:** Ports install and run; ROMs appear with artwork; save states/saves
 persist after quitting.
 **Fail:** Port fails, ROMs not scanned.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### BC-27 — Your games (games you bring)
+**Preconditions:** Companion paired from a computer (BC-32); a Linux game
+folder, a Windows game as a `.zip` (with an `unins000.exe` beside the game's
+exe if possible), a Windows installer `.exe`, a USB drive with a game folder,
+and a Lutris script for a game you own (plus one containing an `execute:` step).
+1. In the Companion page on the computer, under **Upload**, add the Linux
+   folder (**Choose a folder**), then the `.zip` (**Choose a file**).
+2. Add the installer `.exe`; in **Your games** press **Run installer** and
+   finish it on the console.
+3. Plug the USB drive into the console; use **From a USB drive on the
+   console** to add its game.
+4. Under **Lutris install script (optional)** paste the script and press
+   **Install with this script**; then try the script with `execute:`.
+5. Launch each game from the console's Library (source **Your games**); use
+   **Edit** once to change the program that starts a game; quit from the Guide.
+6. **Remove** one game.
+
+**Pass:** Each game appears in the Library under **Your games**; Linux games
+run natively and Windows games through Proton; the zip's game exe is picked,
+not the uninstaller. The installer runs on screen and its program is found
+afterwards. The `execute:` script is refused with a message. Remove deletes
+only that game's folder.
+**Fail:** Upload stalls or fails; wrong program picked; a Windows game won't
+start; the `execute:` script is accepted; Remove leaves files or touches
+other games.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### BC-28 — Safety guards: quitting early, moving, uninstalling
+**Preconditions:** Home Saves on (BC-34) or a Proton game with local saves;
+a second drive or partition for game storage if available.
+1. Launch a Proton game and, while it is still starting (before its window
+   appears), open the Guide and **Quit game**. Launch it again.
+2. Move an installed game to the other drive from its page; then try the same
+   on a game whose install has not finished yet.
+3. Play a Proton game, quit while offline (so its saves aren't uploaded),
+   then uninstall it.
+
+**Pass:** The early quit returns to Home and the next launch starts normally
+(no lasting *Closing…* cover, no *A game is already starting.*). The finished
+game moves and still launches; the unfinished one offers no Move until its
+install path is known. Uninstall keeps the save data (the prefix stays, or a
+copy appears under `Games/saves/snapshots`).
+**Fail:** Console stuck until restart; a move deletes files outside the
+game's folder; saves lost on uninstall.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -315,9 +369,13 @@ every game in < 1 s, overlays readable, **Back to game** returns focus.
 2. Open a game that has several versions (e.g. emulated + native port); use
    **See All** on its native versions list.
 
+3. Type a search with the on-screen keyboard and press **Done**.
+
 **Pass:** Search covers everything uninstalled; **See All** lists every
-version and each opens its page.
-**Fail:** Missing results; See All empty.
+version and each opens its page. **Done** closes the keyboard and nothing
+else (no tile opens, no stray *A*).
+**Fail:** Missing results; See All empty; the keyboard types into itself or
+presses a tile.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
@@ -439,5 +497,22 @@ versions (`-rk2`).
 **Pass:** As BC-01; fresh recovery reinstall boots with the new Limine root
 UUID, older install erases in place safely.
 **Fail:** As BC-01; console fails to reach onboarding or retains local data.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### BC-44 — Firewall and service recovery (SSH)
+**Preconditions:** **System › Remote access** on; SSH from a computer on the
+home network. Run before BC-43.
+1. `sudo ufw status verbose`.
+2. With a game closed, run `systemctl --user kill -s KILL mudosd` five times,
+   a few seconds apart, and watch the console.
+
+**Pass:** ufw is active, denies incoming by default, and allows the
+companion (8090), Sunshine, mDNS and SSH only from private (home network)
+addresses. After each kill the console reconnects by itself within about
+30 seconds; it never stays on a spinner, and if the service stays down for a
+minute the recovery menu offers **Restart the console**.
+**Fail:** ufw inactive or open to any address; the console stays
+disconnected after the kills.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
