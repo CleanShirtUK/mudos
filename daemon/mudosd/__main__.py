@@ -30,6 +30,7 @@ from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
 from .providers.kyty_ps5 import KytyPs5Provider
+from .providers.local import LocalGameProvider
 from .providers.managed_launchers import (
     BATTLE_NET,
     CLIENTS,
@@ -62,7 +63,7 @@ def build_providers(ctx: Context) -> list:
     provs = [steam, EpicProvider(ctx), GogProvider(ctx), XodusProvider(ctx),
              BattleNetProvider(ctx), UbisoftProvider(ctx), EaProvider(ctx),
              *(ManagedLauncher(ctx, client) for client in CLIENTS if client not in (BATTLE_NET, UBISOFT, EA)),
-             FlatpakProvider(ctx),
+             FlatpakProvider(ctx), LocalGameProvider(ctx),
              PortsProvider(ctx), RommProvider(ctx), EmulationProvider(ctx)]
     if ctx.profile == "bc250":
         provs.append(KytyPs5Provider(ctx))
@@ -155,6 +156,7 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("gamepad", ctx.gamepad)
     ctx.rpc.register_object("store", Store(ctx))
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
+    ctx.rpc.register_object("local", ctx.library.providers["local"])
     ctx.rpc.register_object("seed", ctx.seed)
     ctx.rpc.register_object("storage", ctx.storage)
     ctx.rpc.register_object("runners", ctx.runners)

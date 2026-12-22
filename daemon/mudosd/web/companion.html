@@ -33,7 +33,7 @@
 <body>
 <header>
  <h1>Your console</h1>
- <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="keys">Keys</button><button data-tab="remote">Remote access</button></nav>
+ <nav><button data-tab="send" class="on">Send files</button><button data-tab="files">Files</button><button data-tab="addgame">Add game</button><button data-tab="keys">Keys</button><button data-tab="remote">Remote access</button></nav>
 </header>
 
 <section id="send">
@@ -64,6 +64,39 @@
  </div>
  <ul id="queueHere"></ul>
  <ul id="listing"></ul>
+</section>
+
+<section id="addgame" class="hidden">
+ <p>Add a game you already have: a folder, an archive (.zip, .tar.gz, .7z), an AppImage, a Linux program,
+ a Windows game or its installer. It shows up in the console's Library, and Windows games run through Proton.</p>
+ <h2>Upload</h2>
+ <label for="agTitle">Name (optional)</label><input id="agTitle" placeholder="Worked out from the file name" spellcheck="false">
+ <div class="row"><button id="agFiles">Choose a file</button><button id="agFolder">Choose a folder</button></div>
+ <input type="file" id="agPickFiles" hidden><input type="file" id="agPickFolder" webkitdirectory multiple hidden>
+ <div class="drop" id="agDrop">Or drop a file here</div>
+ <p id="agProgress" role="status"></p><div class="bar hidden" id="agBar"><i style="width:0"></i></div>
+ <h2>From a USB drive on the console</h2>
+ <div class="crumbs" id="agCrumbs"></div>
+ <ul id="agBrowse"></ul>
+ <h2>Lutris install script (optional)</h2>
+ <p>Paste a Lutris script to install a Windows game the way the community does. Upload the installer it asks
+ for first (above), then add it here. Scripts that run commands (<code>execute</code>) are refused.</p>
+ <textarea id="agScript" rows="5" spellcheck="false" placeholder="name: ...&#10;script:&#10;  files: ..."></textarea>
+ <div class="row"><button id="agLutris">Install with this script</button></div>
+ <p id="agLutrisMsg" role="status"></p>
+ <h2>Your games</h2>
+ <ul id="agGames"></ul>
+ <div id="agEdit" class="hidden">
+  <h2 id="agEditTitle">Edit</h2>
+  <label for="agEName">Name</label><input id="agEName" spellcheck="false">
+  <label for="agEExe">Program that starts the game</label><select id="agEExe"></select>
+  <label for="agEArgs">Arguments</label><input id="agEArgs" spellcheck="false" placeholder="-windowed -skipintro">
+  <label for="agEWd">Working folder (inside the game's folder)</label><input id="agEWd" spellcheck="false" placeholder="Next to the program">
+  <label for="agEDll">DLL overrides (Windows)</label><input id="agEDll" spellcheck="false" placeholder="d3d9=n,b;dinput8=n">
+  <label for="agEEnv">Environment (one NAME=value per line)</label><textarea id="agEEnv" rows="3" spellcheck="false"></textarea>
+  <div class="row"><button id="agESave">Save</button><button id="agECancel">Cancel</button></div>
+  <p id="agEMsg" role="status"></p>
+ </div>
 </section>
 
 <section id="keys" class="hidden">
@@ -107,6 +140,142 @@
 
 <script>
 const $ = id => document.getElementById(id);
+// ---- add game ------------------------------------------------------------------
+let agSession = '', agPoll = null;
+async function agNewSession() { agSession = (await call('POST', '/api/local/session')).session; return agSession; }
+function agPut(file, rel, onProgress) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/local/upload/' + encodeURIComponent(file.name) + '?session=' + agSession + '&rel=' + encodeURIComponent(rel));
+    x.upload.onprogress = e => onProgress(e.loaded);
+    x.onload = () => x.status === 201 ? ok() : fail(new Error(x.responseText || x.statusText));
+    x.onerror = () => fail(new Error('The upload failed'));
+    x.send(file);
+  });
+}
+async function agUpload(files, folder) {
+  files = Array.from(files).filter(f => !f.name.startsWith('.'));
+  if (!files.length) return;
+  const total = files.reduce((n, f) => n + f.size, 0); let done = 0;
+  $('agBar').classList.remove('hidden');
+  try {
+    await agNewSession();
+    for (const f of files) {
+      const rel = folder ? (f.webkitRelativePath || f.name) : f.name;
+      await agPut(f, rel, loaded => {
+        const pct = total ? 100 * (done + loaded) / total : 100;
+        $('agBar').firstChild.style.width = pct + '%';
+        $('agProgress').textContent = `Uploading ${Math.floor(pct)}% · ${size(done + loaded)} of ${size(total)}`;
+      });
+      done += f.size;
+    }
+    $('agProgress').textContent = 'Uploaded. Adding it to the console…';
+    if ($('agScript').value.trim()) { $('agProgress').textContent = 'Uploaded. Now press "Install with this script".'; return; }
+    const r = await call('POST', '/api/local/import', { session: agSession, title: $('agTitle').value.trim() });
+    agSession = '';
+    $('agProgress').textContent = 'Adding it to your Library…';
+    agWatch(r.gameId);
+  } catch (e) { $('agProgress').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function agWatch(gameId) {
+  clearInterval(agPoll);
+  agPoll = setInterval(async () => {
+    const d = await call('GET', '/api/local/games');
+    const job = d.jobs.find(j => j.gameId === gameId);
+    const game = d.games.find(g => g.id === gameId);
+    if (job && (job.state === 'failed' || job.state === 'cancelled')) { clearInterval(agPoll); $('agProgress').innerHTML = `<span class="err">${esc(job.error || 'It could not be added.')}</span>`; return; }
+    if (job && job.state !== 'done') { $('agProgress').textContent = job.stage || 'Working…'; return; }
+    if (game) {
+      clearInterval(agPoll); $('agBar').classList.add('hidden');
+      $('agProgress').innerHTML = game.pendingInstaller
+        ? `<span class="ok">Added ${esc(game.title)}.</span> Its installer runs on the console when you press Play: use the controller as a mouse.`
+        : `<span class="ok">Added ${esc(game.title)} to your Library.</span>` + (game.exe ? '' : ' Choose the program that starts it below.');
+      loadGames(); if (!game.pendingInstaller) agEdit(game);
+    }
+  }, 1500);
+}
+$('agFiles').onclick = () => $('agPickFiles').click();
+$('agFolder').onclick = () => $('agPickFolder').click();
+$('agPickFiles').onchange = e => agUpload(e.target.files, false);
+$('agPickFolder').onchange = e => agUpload(e.target.files, true);
+$('agDrop').ondragover = e => { e.preventDefault(); $('agDrop').classList.add('over'); };
+$('agDrop').ondragleave = () => $('agDrop').classList.remove('over');
+$('agDrop').ondrop = e => { e.preventDefault(); $('agDrop').classList.remove('over'); agUpload(e.dataTransfer.files, false); };
+$('agDrop').onclick = () => $('agPickFiles').click();
+async function agBrowse(source, path) {
+  const list = $('agBrowse'), crumbs = $('agCrumbs'); list.innerHTML = '';
+  try {
+    if (!source) {
+      crumbs.textContent = 'Choose a drive';
+      const d = await call('GET', '/api/local/sources');
+      for (const s of d.sources) list.insertAdjacentHTML('beforeend', `<li><a class="dir name" href="#" data-s="${esc(s.id)}">💾 ${esc(s.name)}</a></li>`);
+      list.querySelectorAll('a[data-s]').forEach(a => a.onclick = e => { e.preventDefault(); agBrowse(a.dataset.s, ''); });
+      return;
+    }
+    const d = await call('GET', `/api/local/browse?source=${encodeURIComponent(source)}&path=${encodeURIComponent(path)}`);
+    const parts = path ? path.split('/') : [];
+    crumbs.innerHTML = '<a href="#" data-p="-1">Drives</a> › <a href="#" data-p="0">' + esc(source) + '</a>' + parts.map((p, i) => ` › <a href="#" data-p="${i + 1}">${esc(p)}</a>`).join('');
+    crumbs.querySelectorAll('a').forEach(a => a.onclick = e => { e.preventDefault(); const n = +a.dataset.p; n < 0 ? agBrowse('', '') : agBrowse(source, parts.slice(0, n).join('/')); });
+    if (!d.entries.length) list.innerHTML = '<li>Nothing here.</li>';
+    for (const f of d.entries) {
+      const rel = (path ? path + '/' : '') + f.name;
+      const li = document.createElement('li');
+      li.innerHTML = (f.dir ? `<a class="dir name" href="#">📁 ${esc(f.name)}</a>` : `<span class="name">${esc(f.name)}</span><span class="size">${size(f.size)}</span>`) +
+        `<span class="acts"><button>Add this game</button></span>`;
+      if (f.dir) li.querySelector('a').onclick = e => { e.preventDefault(); agBrowse(source, rel); };
+      li.querySelector('button').onclick = async () => {
+        try { const r = await call('POST', '/api/local/import-path', { source, path: rel, title: $('agTitle').value.trim() }); $('agProgress').textContent = 'Copying it to the console…'; agWatch(r.gameId); }
+        catch (e) { $('agProgress').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+      };
+      list.appendChild(li);
+    }
+  } catch (e) { list.innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+}
+$('agLutris').onclick = async () => {
+  $('agLutrisMsg').textContent = 'Checking the script…';
+  try {
+    const r = await call('POST', '/api/local/lutris', { script: $('agScript').value, title: $('agTitle').value.trim(), session: agSession });
+    agSession = ''; $('agLutrisMsg').textContent = 'Following the script on the console…'; agWatch(r.gameId);
+  } catch (e) { $('agLutrisMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+let agEditing = null;
+async function loadGames() {
+  const d = await call('GET', '/api/local/games');
+  const list = $('agGames'); list.innerHTML = d.games.length ? '' : '<li>None yet.</li>';
+  for (const g of d.games) {
+    const li = document.createElement('li');
+    const state = g.pendingInstaller ? 'installer ready' : g.exe ? (g.platform === 'windows' ? 'Windows' : 'Linux') : 'choose its program';
+    li.innerHTML = `<span class="name">${esc(g.title)} <span class="badge${g.exe ? ' ok' : ''}">${esc(state)}</span></span>` +
+      `<span class="acts"><button data-a="play">${g.pendingInstaller ? 'Run installer' : 'Play'}</button><button data-a="edit">Edit</button><button data-a="remove" class="danger">Remove</button></span>`;
+    li.querySelector('[data-a=play]').onclick = async () => { try { await call('POST', '/api/local/play', { id: g.id }); } catch (e) { alert(e.message); } };
+    li.querySelector('[data-a=edit]').onclick = () => agEdit(g);
+    li.querySelector('[data-a=remove]').onclick = async () => { if (confirm(`Remove ${g.title} and its files from the console?`)) { try { await call('POST', '/api/local/remove', { id: g.id }); setTimeout(loadGames, 1500); } catch (e) { alert(e.message); } } };
+    list.appendChild(li);
+  }
+}
+async function agEdit(g) {
+  agEditing = g; $('agEdit').classList.remove('hidden'); $('agEMsg').textContent = '';
+  $('agEditTitle').textContent = 'Edit ' + g.title; $('agEName').value = g.title; $('agEArgs').value = g.args;
+  $('agEWd').value = g.workingDir; $('agEDll').value = g.dllOverrides;
+  $('agEEnv').value = Object.entries(g.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+  const sel = $('agEExe'); sel.innerHTML = '';
+  let cands = [];
+  try { cands = (await call('GET', '/api/local/candidates?id=' + encodeURIComponent(g.id))).candidates; } catch (e) {}
+  if (g.exe && !cands.some(c => c.path === g.exe)) cands.unshift({ path: g.exe, kind: '' });
+  for (const c of cands) sel.insertAdjacentHTML('beforeend', `<option value="${esc(c.path)}"${c.path === g.exe ? ' selected' : ''}>${esc(c.path)}${c.kind ? ' · ' + esc(c.kind) : ''}</option>`);
+  if (!cands.length) sel.insertAdjacentHTML('beforeend', '<option value="">No programs found</option>');
+}
+$('agECancel').onclick = () => { $('agEdit').classList.add('hidden'); agEditing = null; };
+$('agESave').onclick = async () => {
+  if (!agEditing) return;
+  const env = {};
+  for (const line of $('agEEnv').value.split('\n')) { const i = line.indexOf('='); if (i > 0) env[line.slice(0, i).trim()] = line.slice(i + 1); }
+  const body = { id: agEditing.id, title: $('agEName').value.trim(), args: $('agEArgs').value, workingDir: $('agEWd').value.trim(),
+                 dllOverrides: $('agEDll').value.trim(), env };
+  if ($('agEExe').value) body.exe = $('agEExe').value;
+  try { agEditing = await call('POST', '/api/local/edit', body); $('agEMsg').innerHTML = '<span class="ok">Saved.</span>'; loadGames(); }
+  catch (e) { $('agEMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const size = n => n > 1e9 ? (n/1e9).toFixed(1)+' GB' : n > 1e6 ? (n/1e6).toFixed(1)+' MB' : Math.max(1, Math.ceil(n/1e3))+' KB';
 async function call(method, url, body) {
@@ -119,7 +288,8 @@ async function call(method, url, body) {
 for (const b of document.querySelectorAll('nav button')) b.onclick = () => showTab(b.dataset.tab);
 function showTab(tab) {
   for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.tab === tab);
-  for (const s of ['send', 'files', 'keys', 'remote']) $(s).classList.toggle('hidden', s !== tab);
+  for (const s of ['send', 'files', 'addgame', 'keys', 'remote']) $(s).classList.toggle('hidden', s !== tab);
+  if (tab === 'addgame') { loadGames(); agBrowse('', ''); }
   if (tab === 'files') browse(state.area, state.path);
   if (tab === 'keys') loadKeys();
   if (tab === 'remote') loadRemote();
@@ -305,7 +475,7 @@ $('addSshKey').onclick = async () => {
 setInterval(() => { if (!$('remote').classList.contains('hidden') && !requestingKey) loadRemote(); }, 2000);
 
 refreshInbox(); setInterval(refreshInbox, 5000);
-showTab(['send', 'files', 'keys', 'remote'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
+showTab(['send', 'files', 'addgame', 'keys', 'remote'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'send');
 </script>
 </body>
 </html>

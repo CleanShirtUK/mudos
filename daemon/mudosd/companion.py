@@ -31,6 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .providers.base import ProviderError
 from .rpc import RpcError
 
 WEB = Path(__file__).with_name("web")
@@ -416,6 +417,8 @@ class Companion:
                 await _respond(writer, 403, "text/plain; charset=utf-8", b"Device is no longer paired.")
                 return
             await _json(writer, {**await self._remote_status(device), **result})
+        elif path.startswith("/api/local/"):
+            await self._local(method, path[len("/api/local/"):], query, headers, reader, writer)
         elif method == "GET" and path == "/api/retro":
             await _json(writer, self.ctx.achievements.rpc_retro_status())
         elif method == "POST" and path == "/api/retro":
@@ -542,6 +545,101 @@ class Companion:
         self.ctx.rpc.notify("companion.received", {"name": target.name, "size": length})
         self._schedule_refresh()
         await _respond(writer, 201, "application/json", json.dumps({"name": target.name}).encode())
+
+    # ---- Add game (games the player brings: providers/local.py) -------------------
+    async def _local(self, method, action, query, headers, reader, writer) -> None:
+        local = self.ctx.library.providers.get("local")
+        if local is None:
+            await _respond(writer, 404, "text/plain", b"Not available on this console")
+            return
+        arg = lambda name: (query.get(name) or [""])[0]
+        try:
+            if method == "POST" and action == "session":
+                await _json(writer, {"session": secrets.token_hex(8)})
+            elif method == "PUT" and action.startswith("upload/"):
+                await self._local_upload(local, action[len("upload/"):], query, headers, reader, writer)
+            elif method == "POST" and action == "import":
+                body = await _read_json(reader, headers)
+                await _json(writer, await local.import_staged(str(body.get("session") or ""),
+                                                              str(body.get("title") or "")))
+            elif method == "GET" and action == "games":
+                await _json(writer, {"games": local.rpc_list(), "jobs": [
+                    j.public() for j in self.ctx.jobs.jobs if str(j.game_id).startswith("local:")]})
+            elif method == "GET" and action == "candidates":
+                await _json(writer, {"candidates": await local.rpc_candidates(arg("id"))})
+            elif method == "POST" and action == "edit":
+                body = await _read_json(reader, headers)
+                changes = {k: body[k] for k in ("title", "exe", "args", "workingDir", "env", "dllOverrides",
+                                                "protonOpts") if k in body}
+                await _json(writer, await local.rpc_update(str(body.get("id") or ""), changes))
+            elif method == "POST" and action == "play":
+                body = await _read_json(reader, headers)
+                await _json(writer, await self.ctx.library.rpc_launch(str(body.get("id") or "")))
+            elif method == "POST" and action == "remove":
+                body = await _read_json(reader, headers)
+                game_id = str(body.get("id") or "")
+                local._key(game_id)                      # only games the player added
+                await _json(writer, self.ctx.library.rpc_uninstall(game_id))
+            elif method == "GET" and action == "sources":
+                await _json(writer, {"sources": local.rpc_sources()})
+            elif method == "GET" and action == "browse":
+                await _json(writer, local.rpc_browse(arg("source"), arg("path")))
+            elif method == "POST" and action == "import-path":
+                body = await _read_json(reader, headers)
+                await _json(writer, local.rpc_import_path(str(body.get("source") or ""), str(body.get("path") or ""),
+                                                          str(body.get("title") or "")))
+            elif method == "POST" and action == "lutris":
+                body = await _read_json_large(reader, headers, 256 << 10)
+                await _json(writer, await local.rpc_lutris(str(body.get("script") or ""), str(body.get("title") or ""),
+                                                           str(body.get("session") or "")))
+            else:
+                await _respond(writer, 404, "text/plain", b"Not found")
+        except (RpcError, ProviderError) as err:
+            await _respond(writer, getattr(err, "code", 400) if 400 <= getattr(err, "code", 400) < 500 else 400,
+                           "text/plain; charset=utf-8", str(err).encode())
+
+    async def _local_upload(self, local, raw_name, query, headers, reader, writer) -> None:
+        """One file of an Add game upload, streamed into its session's folder
+        (a folder upload sends each file with its path inside the folder)."""
+        from . import local_import
+        name = safe_filename(urllib.parse.unquote(raw_name))
+        if not name:
+            raise ValueError("bad file name")
+        session_dir = local.upload_dir((query.get("session") or [""])[0])
+        rel = (query.get("rel") or [""])[0] or name
+        try:
+            target = local_import._member_path(session_dir, rel)
+        except local_import.ImportError_ as err:
+            raise ValueError(str(err)) from err
+        if target == session_dir or any(p.startswith(".") for p in Path(rel.replace("\\", "/")).parts):
+            raise ValueError("bad file name")
+        try:
+            length = int(headers.get("content-length", ""))
+        except ValueError:
+            await _respond(writer, 411, "text/plain", b"Content-Length required")
+            return
+        local.root.mkdir(parents=True, exist_ok=True)
+        if length > shutil.disk_usage(local.root).free - (2 << 30):
+            await _respond(writer, 507, "text/plain", b"Not enough space on the console")
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.{secrets.token_hex(3)}.partial")
+        if headers.get("expect", "").lower() == "100-continue":
+            writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            await writer.drain()
+        received = 0
+        try:
+            with open(partial, "wb") as out:  # noqa: ASYNC230
+                while received < length:
+                    chunk = await asyncio.wait_for(reader.read(min(1 << 20, length - received)), 60)
+                    if not chunk:
+                        raise ConnectionError("upload interrupted")
+                    out.write(chunk)
+                    received += len(chunk)
+            partial.rename(target)
+        finally:
+            partial.unlink(missing_ok=True)
+        await _respond(writer, 201, "application/json", json.dumps({"name": rel}).encode())
 
     # ---- the player's files ------------------------------------------------------
     def _areas(self) -> dict[str, tuple[str, Path]]:
@@ -745,6 +843,22 @@ def _page() -> bytes:
 
 async def _json(writer, value) -> None:
     await _respond(writer, 200, "application/json", json.dumps(value).encode())
+
+
+async def _read_json_large(reader, headers, limit: int) -> dict:
+    try:
+        length = int(headers.get("content-length", "0"))
+    except ValueError:
+        length = 0
+    if not 0 < length <= limit:
+        raise ValueError("bad request body")
+    try:
+        value = json.loads(await asyncio.wait_for(reader.readexactly(length), 30))
+    except ValueError as err:
+        raise ValueError("bad request body") from err
+    if not isinstance(value, dict):
+        raise ValueError("bad request body")  # noqa: TRY004 - HTTP handler maps ValueError to 400.
+    return value
 
 
 async def _read_json(reader, headers) -> dict:

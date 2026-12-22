@@ -174,7 +174,7 @@ class TuningDatabase:
             toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
             notes.append("Proton-XO · NTSYNC · GameMode")
-        elif provider in ("steam", "epic", "gog") and (game.get("platform") or "").lower() != "linux":
+        elif provider in ("steam", "epic", "gog", "local") and (game.get("platform") or "").lower() != "linux":
             toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
             if profile == "bc250":

@@ -26,7 +26,8 @@ QtObject {
         return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", xodus: "Xbox / Game Pass",
                   flatpak: "Flatpak", ports: "PC Ports", emulation: "This console", romm: "RomM",
                   kyty_ps5: "PS5 (Native)", battlenet: qsTr("Battle.net"), ea: qsTr("EA app"),
-                  ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer" })[id] || id
+                  ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
+                  local: qsTr("Your games") })[id] || id
     }
     // Ways to browse grouped (Menu › Group by), and what each row is called.
     readonly property var groupings: [

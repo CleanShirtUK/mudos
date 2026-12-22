@@ -143,7 +143,7 @@ SubPage {
                     text: {
                         const j = modelData
                         const source = ({ steam: "Steam", epic: "Epic Games", gog: "GOG", romm: "RomM",
-                                          flatpak: "Flathub", ports: "Port" })[(j.gameId || "").split(":")[0]] || ""
+                                          flatpak: "Flathub", ports: "Port", local: qsTr("Your games") })[(j.gameId || "").split(":")[0]] || ""
                         const size = j.state === "running" && j.downloaded > 0 && j.total > 0
                             ? Format.bytes(j.downloaded) + " of " + Format.bytes(j.total)
                             : j.total > 0 ? Format.bytes(j.total) : ""

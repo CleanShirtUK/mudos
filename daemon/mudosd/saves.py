@@ -185,6 +185,9 @@ class CloudSaves:
     def service(self, game: dict) -> str:
         """Where the game's saves go: its store's cloud, RomM, or (a store
         game with no cloud saves there) the player's home server."""
+        if game["provider"] == "local":
+            # A game the player added: no store cloud, Home Saves if set up.
+            return "home" if self.home.on else ""
         store = self._store(game)
         if store in ("epic", "gog"):
             state = self._state(game["id"])
@@ -375,10 +378,10 @@ class CloudSaves:
         a reinstall then brings them back from the server or the store's
         cloud. Otherwise both stay, as before Home Saves. Returns what was
         done, for the log."""
-        if game["provider"] not in ("epic", "gog") or (
-                game["provider"] == "gog" and game["extra"].get("platform", "windows") != "windows"):
+        if game["provider"] not in ("epic", "gog", "local") or (
+                game["provider"] in ("gog", "local") and game["extra"].get("platform", "windows") != "windows"):
             return ""
-        key = str(game["extra"]["gogId"]) if game["provider"] == "gog" else game["extra"]["appName"]
+        key = self._prefix_key(game)
         prefix = windows.prefix_path(self.ctx.paths.games, game["provider"], key)
         if not prefix.exists():
             return ""
@@ -640,10 +643,19 @@ class CloudSaves:
         self._set_state(game["id"], homeName=name)
         return name
 
+    @staticmethod
+    def _prefix_key(game: dict) -> str:
+        """The key a game's Wine prefix is named by (prefixes/<provider>-<key>)."""
+        if game["provider"] == "gog":
+            return str(game["extra"]["gogId"])
+        if game["provider"] == "local":
+            return str(game["key"])
+        return game["extra"]["appName"]
+
     def _home_prefix(self, game: dict) -> list[str]:
-        if game["provider"] == "gog" and game["extra"].get("platform", "windows") != "windows":
+        if game["provider"] in ("gog", "local") and game["extra"].get("platform", "windows") != "windows":
             return []           # a Linux game: its saves are in the home folder
-        key = str(game["extra"]["gogId"]) if game["provider"] == "gog" else game["extra"]["appName"]
+        key = self._prefix_key(game)
         return ["--wine-prefix", str(_drive_c(windows.prefix_for(self.ctx.paths.games, game["provider"], key)).parent)]
 
     async def _home(self, game: dict, direction: str, force: bool) -> int | None:
