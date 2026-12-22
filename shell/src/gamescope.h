@@ -81,6 +81,9 @@ public slots:
     void fakeKey(quint32 keysym, bool down);
     void fakeTapKey(quint32 keysym);
     void fakeText(const QString &text);
+    // The X focus is the shell itself (Home), not a game or client window:
+    // typed keys would come back to the shell as gamepad keys (v1 review P1-5).
+    bool shellFocused();
 
 signals:
     void gameChanged();

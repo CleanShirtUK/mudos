@@ -413,8 +413,20 @@ void Gamescope::fakeKey(quint32 keysym, bool down) {
     xcb_flush(m_conn);
 }
 
+bool Gamescope::shellFocused() {
+    if (!m_conn) return true;
+    const quint32 app = rootCardinal(m_focusedApp);
+    return app == 0 || app == kHomeAppId;
+}
+
 void Gamescope::fakeTapKey(quint32 keysym) {
     if (!m_conn) return;
+    // Never type into the shell itself: Return comes back as A (the Home
+    // keyboard's Done pressed itself forever) and a late one lands on a tile.
+    if (shellFocused()) {
+        qCInfo(lcGs) << "typed key dropped: the shell has the X focus";
+        return;
+    }
     if (!m_keysyms) m_keysyms = xcb_key_symbols_alloc(m_conn);
     xcb_keycode_t *codes = xcb_key_symbols_get_keycode(m_keysyms, keysym);
     if (!codes) return;

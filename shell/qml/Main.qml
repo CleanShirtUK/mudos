@@ -87,6 +87,38 @@ Window {
     property bool overlayPowerOpen: false
     property bool overlayKeyboardOpen: false
     property bool homeKeyboardOpen: false
+    // The Home keyboard types into the shell's own text field that had the
+    // focus, not through XTest: at Home the X focus is the shell, so XTest
+    // keys came back as gamepad keys and Done pressed itself (v1 review P1-5).
+    property var homeKbTarget: null
+    onHomeKeyboardOpenChanged: {
+        const t = homeKbTarget
+        if (!homeKeyboardOpen && t && typeof t.forceActiveFocus === "function")
+            Qt.callLater(() => { if (!home.homeKeyboardOpen) t.forceActiveFocus() })
+    }
+    function homeKbEditable(t) {
+        return !!t && typeof t.insert === "function" && t.cursorPosition !== undefined && !t.readOnly
+    }
+    function homeKbType(text) {
+        const t = home.homeKbTarget
+        if (!Gamescope.shellFocused()) { Gamescope.fakeText(text); return }
+        if (!homeKbEditable(t)) return
+        if (t.selectedText) t.remove(t.selectionStart, t.selectionEnd)
+        t.insert(t.cursorPosition, text)
+    }
+    function homeKbBackspace() {
+        const t = home.homeKbTarget
+        if (!Gamescope.shellFocused()) { Gamescope.fakeTapKey(0xff08); return }
+        if (!homeKbEditable(t)) return
+        if (t.selectedText) t.remove(t.selectionStart, t.selectionEnd)
+        else if (t.cursorPosition > 0) t.remove(t.cursorPosition - 1, t.cursorPosition)
+    }
+    function homeKbEnter() {
+        const t = home.homeKbTarget
+        if (!Gamescope.shellFocused()) { Gamescope.fakeTapKey(0xff0d); return }
+        home.homeKeyboardOpen = false
+        if (homeKbEditable(t) && typeof t.accepted === "function") t.accepted()
+    }
     property var overlayGameLink: null
     // Latch once the game window has actually appeared during this launch, so
     // window teardown on exit never flashes "Starting…" again.
@@ -1038,6 +1070,7 @@ Window {
             } else if (stack.currentItem && typeof stack.currentItem.toggleKeyboard === "function") {
                 stack.currentItem.toggleKeyboard()
             } else {
+                if (!home.homeKeyboardOpen) home.homeKbTarget = home.activeFocusItem
                 home.homeKeyboardOpen = !home.homeKeyboardOpen
                 if (home.homeKeyboardOpen)
                     Qt.callLater(() => { if (homeKeyboardLoader.item) homeKeyboardLoader.item.forceActiveFocus() })
@@ -1217,6 +1250,17 @@ Window {
         Bc250TestScreen { anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
 
+        // Still unreachable after a minute (a crash loop, a broken update):
+        // the recovery menu, whose "Restart the console" restarts the
+        // services afresh (v1 review P1-4).
+        Timer {
+            interval: 60000
+            running: !Backend.connected && !bootSplash.showRecovery
+            onTriggered: {
+                console.warn("boot: console services unreachable for 60 s; showing recovery")
+                bootSplash.showRecovery = true
+            }
+        }
         Rectangle {   // daemon not reachable: say so instead of showing an empty library
             anchors.fill: parent
             visible: !Backend.connected
@@ -1313,10 +1357,10 @@ Window {
                     transformOrigin: dockTop ? Item.Top : Item.Bottom
                     y: dockTop ? 16 : Math.max(16, parent.height - height - 16)
                     focus: true
-                    onTyped: (text) => Gamescope.fakeText(text)
-                    onBackspace: Gamescope.fakeTapKey(0xff08)
-                    onEnter: Gamescope.fakeTapKey(0xff0d)
-                    onTab: Gamescope.fakeTapKey(0xff09)
+                    onTyped: (text) => home.homeKbType(text)
+                    onBackspace: home.homeKbBackspace()
+                    onEnter: home.homeKbEnter()
+                    onTab: { if (!Gamescope.shellFocused()) Gamescope.fakeTapKey(0xff09) }
                     onClosed: home.homeKeyboardOpen = false
                 }
                 Rectangle {

@@ -56,8 +56,25 @@ FocusScope {
         if (done || showRecovery) return
         done = true
         console.info("boot: ready after", Math.round(elapsed), "ms")
-        Boot.finished()
+        // A start only counts as good (boot-pending cleared, a kernel trial
+        // kept) once the console's services answered (v1 review P1-4).
+        if (Backend.connected) Boot.finished()
+        else {
+            splash.bootUnconfirmed = true
+            console.warn("boot: splash done without console services; start not confirmed yet")
+        }
         finished()
+    }
+    property bool bootUnconfirmed: false
+    Connections {
+        target: Backend
+        function onConnectedChanged() {
+            if (Backend.connected && splash.bootUnconfirmed) {
+                splash.bootUnconfirmed = false
+                console.info("boot: console services answered; start confirmed")
+                Boot.finished()
+            }
+        }
     }
     opacity: done ? 0 : 1
     Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.InOutQuad } }

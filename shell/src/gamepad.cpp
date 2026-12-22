@@ -169,7 +169,7 @@ public slots:
             pollBattery();
             SDL_Delay(SDL_GetTicks() - lastInput < 3000 ? 4 : 16);
         }
-        releaseGrabs();
+        releaseGrabs(false);
         for (auto *pad : pads) SDL_CloseGamepad(pad);
         SDL_Quit();
     }
@@ -255,7 +255,7 @@ private:
         }
     }
 
-    void releaseGrabs() {
+    void releaseGrabs(bool reopen = true) {
         for (auto [id, g] : grabbed.asKeyValueRange()) {
             for (auto [b, isDown] : g.down.asKeyValueRange())
                 if (isDown) emit button(b, false, style(id));
@@ -263,6 +263,25 @@ private:
             ::close(g.fd);   // ends the grab: the game has the pad again
         }
         if (!grabbed.isEmpty()) qCInfo(lcPad) << "pads released to the game";
+        // A button that went down before the grab had its release read on
+        // the raw node, so SDL still thinks it is held and would drop its
+        // next press (Guide after the quick pointer: v1 review P1-6).
+        // Opening the pad again makes SDL read the buttons' real state.
+        if (reopen) {
+            for (auto id : grabbed.keys()) {
+                SDL_Gamepad *pad = pads.value(id);
+                if (!pad) continue;
+                SDL_CloseGamepad(pad);
+                if (SDL_Gamepad *again = SDL_OpenGamepad(id)) {
+                    pads[id] = again;
+                } else {
+                    pads.remove(id);
+                    axisDown.remove(id);
+                    qCWarning(lcPad) << "could not reopen pad" << id << "after the grab:" << SDL_GetError();
+                    publish();
+                }
+            }
+        }
         grabbed.clear();
         grabTried.clear();
     }

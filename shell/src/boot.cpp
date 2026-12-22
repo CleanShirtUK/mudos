@@ -217,7 +217,9 @@ void Boot::restartConsole() {
         QProcess::startDetached("systemctl", {"reset-failed", "mudos-session.service"});
         QProcess::startDetached("systemctl", {"start", "--no-block", "mudos-session.service"});
     } else {
-        QProcess::startDetached("systemctl", {"--user", "restart", "mudosd.service"});
+        // reset-failed first: a crash-looped service refuses a plain restart.
+        QProcess::startDetached("sh", {"-c", "systemctl --user reset-failed mudosd.service; "
+                                             "systemctl --user restart mudosd.service"});
         QCoreApplication::exit(0);   // the session starts again around a new shell
     }
 }
