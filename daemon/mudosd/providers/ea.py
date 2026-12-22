@@ -662,6 +662,48 @@ def _friendly_maxima_error(output: str, rc: int) -> str:
     return f"EA install failed: {tail[:240]}"
 
 
+
+# What an edition adds to a title ("Deluxe Edition", "Game of the Year"):
+# Xbox's "Need for Speed™ Payback - Deluxe Edition" is EA Play's "Need for Speed™ Payback".
+_EDITION_WORDS = re.compile(
+    r"(?:deluxe|standard|ultimate|gold|silver|complete|definitive|premium|digital|special|collectors?"
+    r"|champions?|legendary|anniversary|enhanced|gameoftheyear|goty|edition|bundle|pack"
+    r"|version|pc|windows|xboxseriesxs|xboxone|and|for)+")
+
+
+def _closest_title(want: str, items: list[Any], names: Any) -> Any:
+    """The one item one of whose normalised titles starts with the wanted
+    one, or starts it and differs only by an edition's words ("Need for
+    Speed Carbon" is not "Need for Speed"). Several: the one that differs
+    only by an edition's words; else the one closest in length (UAT 2026-12-22: "Need for Speed"
+    and "Need for Speed Payback" both start "Need for Speed Payback Deluxe
+    Edition", so it found neither)."""
+    found: list[tuple[int, bool, Any]] = []
+    for item in items:
+        best: tuple[int, bool] | None = None
+        for cand in names(item):
+            if not (cand.startswith(want) or want.startswith(cand)):
+                continue
+            rest = want[len(cand):] if len(want) >= len(cand) else cand[len(want):]
+            edition = bool(_EDITION_WORDS.fullmatch(rest or "edition"))
+            if len(want) > len(cand) and not edition:
+                continue   # "Need for Speed Carbon" is not "Need for Speed"
+            score = (abs(len(want) - len(cand)), not edition)
+            if best is None or score < best:
+                best = score
+        if best is not None:
+            found.append((best[0], best[1], item))
+    if len(found) == 1:
+        return found[0][2]
+    editions = [f for f in found if not f[1]]
+    if len(editions) == 1:
+        return editions[0][2]
+    pool = editions or found
+    pool.sort(key=lambda f: f[0])
+    if len(pool) >= 2 and pool[0][0] < pool[1][0]:
+        return pool[0][2]
+    return None
+
 class EaProvider(Provider):
     id = EA
     name = "EA app"
@@ -1349,13 +1391,7 @@ class EaProvider(Provider):
         exact = [g for g in items if want in _names(g)]
         if len(exact) == 1:
             return exact[0]
-        prefix = [
-            g for g in items
-            if any(cand.startswith(want) or want.startswith(cand) for cand in _names(g))
-        ]
-        if len(prefix) == 1:
-            return prefix[0]
-        return None
+        return _closest_title(want, items, _names)
 
     # ---- EA Play Vault auto-claim -----------------------------------------
     async def _load_ea_play_vault(self) -> list[dict[str, str]]:
@@ -1394,14 +1430,7 @@ class EaProvider(Provider):
         exact = [g for g in items if partner_title(g.get("title") or "") == want]
         if len(exact) == 1:
             return exact[0]
-        prefix = [
-            g for g in items
-            if (cand := partner_title(g.get("title") or ""))
-            and (cand.startswith(want) or want.startswith(cand))
-        ]
-        if len(prefix) == 1:
-            return prefix[0]
-        return None
+        return _closest_title(want, items, lambda g: {partner_title(g.get("title") or "")} - {""})
 
     async def _claim_ea_play_game(self, title: str) -> dict[str, Any] | None:
         now_mono = time.monotonic()

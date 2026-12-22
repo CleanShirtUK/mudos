@@ -875,3 +875,32 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EditionMatchTest(unittest.TestCase):
+    """UAT 2026-12-22: Xbox's edition titles find EA Play's game, and a sequel is not the original."""
+
+    VAULT = tuple({"slug": s, "title": t} for s, t in (
+        ("need-for-speed", "Need for Speed"), ("need-for-speed-payback", "Need for Speed™ Payback"),
+        ("need-for-speed-heat", "Need for Speed™ Heat"), ("need-for-speed-rivals", "Need for Speed™ Rivals")))
+
+    def match(self, title):
+        from mudosd.providers.ea import EaProvider
+        p = EaProvider.__new__(EaProvider)
+        found = p._match_vault_entry(title, list(self.VAULT))
+        return found and found["slug"]
+
+    def test_an_edition_finds_its_game(self):
+        self.assertEqual(self.match("Need for Speed™ Payback - Deluxe Edition"), "need-for-speed-payback")
+        self.assertEqual(self.match("Need for Speed™ Heat Deluxe Edition"), "need-for-speed-heat")
+        self.assertEqual(self.match("Need for Speed™ Payback"), "need-for-speed-payback")
+
+    def test_another_game_of_the_series_is_not_the_first(self):
+        self.assertIsNone(self.match("Need for Speed™ Hot Pursuit Remastered"))
+        self.assertIsNone(self.match("Need for Speed Carbon"))
+
+    def test_owned_games_match_the_same_way(self):
+        from mudosd.providers.ea import EaProvider
+        p = EaProvider.__new__(EaProvider)
+        owned = [{"slug": "nfs", "name": "Need for Speed"}, {"slug": "nfs-payback", "name": "Need for Speed Payback"}]
+        self.assertEqual(p._match_owned_game("Need for Speed™ Payback - Deluxe Edition", owned)["slug"], "nfs-payback")
