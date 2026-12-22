@@ -164,6 +164,8 @@ class MudosDesktopApp(Adw.Application):
     def do_shutdown(self) -> None:
         if self.daemon is not None:
             self.daemon.stop()
+        from .usb_creator.accounts import wipe_all
+        wipe_all()
         Adw.Application.do_shutdown(self)
 
 

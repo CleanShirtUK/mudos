@@ -92,6 +92,28 @@ class Session:
                 "mode": self.ctx.mode, "profile": self.ctx.profile}
 
 
+def _watch_parent(stop: asyncio.Event) -> asyncio.Task | None:
+    """MUDOS_PARENT_PID: stop when that process is gone. The USB creator's
+    staging daemon holds sign-ins and must not outlive the app, even one
+    that crashed or was killed (v1 review P1-18)."""
+    import os
+    try:
+        parent = int(os.environ.get("MUDOS_PARENT_PID") or 0)
+    except ValueError:
+        parent = 0
+    if parent <= 1:
+        return None
+
+    async def watch() -> None:
+        while not stop.is_set():
+            if os.getppid() != parent:
+                log.info("parent %s is gone: stopping", parent)
+                stop.set()
+                return
+            await asyncio.sleep(1.0)
+    return asyncio.get_running_loop().create_task(watch())
+
+
 async def main_async(args: argparse.Namespace) -> None:
     paths = Paths.from_env()
     paths.ensure()
@@ -233,7 +255,10 @@ async def main_async(args: argparse.Namespace) -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    watchdog = _watch_parent(stop)
     await stop.wait()
+    if watchdog:
+        watchdog.cancel()
     log.info("stopping")
     await ctx.storage.close()
     ctx.compat.close()

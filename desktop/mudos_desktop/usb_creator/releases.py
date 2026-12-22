@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,17 @@ from typing import Callable
 from ..config import iso_cache_dir
 from .cancel import Cancelled
 
-GITHUB_RELEASES_API = "https://api.github.com/repos/CleanShirtUK/mudos/releases?per_page=25"
+GITHUB_RELEASES_API = "https://api.github.com/repos/CleanShirtUK/mudos/releases"
+# Pages of 100 releases looked through for the newest matching ISO: dev
+# pre-releases pile up, and the stable release fell off one page of 25
+# within weeks of v1 (v1 review P1-19).
+RELEASE_PAGES = 5
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ReleaseLookupError(RuntimeError):
+    """GitHub could not be asked (offline, rate-limited, an error): not the
+    same as "no such release has been published"."""
 
 CHANNELS: list[tuple[str, str]] = [
     ("Main (Stable)", "main"),
@@ -81,21 +92,40 @@ def fetch_latest_iso_asset(build_id: str, channel: str = "main") -> dict | None:
     spec = next((b for b in BUILDS if b.id == build_id), None)
     if not spec:
         return None
+    for page in range(1, RELEASE_PAGES + 1):
+        releases = _releases_page(page)
+        found = _pick_iso(releases, spec, channel)
+        if found:
+            return found
+        if len(releases) < 100:
+            break
+    return None
+
+
+def _releases_page(page: int) -> list:
     req = urllib.request.Request(
-        GITHUB_RELEASES_API,
+        f"{GITHUB_RELEASES_API}?per_page=100&page={page}",
         headers={"User-Agent": "mudos", "Accept": "application/vnd.github+json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             releases = json.loads(resp.read().decode("utf-8", errors="replace"))
-    except (urllib.error.URLError, OSError, ValueError):
-        return None
-
+    except urllib.error.HTTPError as err:
+        if err.code in (403, 429):
+            raise ReleaseLookupError("GitHub is limiting requests from this network right now. "
+                                     "Try again in an hour, or select a local .iso.") from err
+        raise ReleaseLookupError(f"GitHub Releases answered with an error ({err.code}). Try again later.") from err
+    except (urllib.error.URLError, OSError) as err:
+        raise ReleaseLookupError("Could not reach GitHub to look for Mudos releases. "
+                                 "Check the internet connection, or select a local .iso.") from err
+    except ValueError as err:
+        raise ReleaseLookupError("GitHub's release list could not be read. Try again later.") from err
     if isinstance(releases, dict):
         releases = [releases]
-    if not isinstance(releases, list):
-        return None
+    return releases if isinstance(releases, list) else []
 
+
+def _pick_iso(releases: list, spec: BuildSpec, channel: str) -> dict | None:
     for rel in releases:
         if not isinstance(rel, dict) or not _matches_channel(rel, channel):
             continue
@@ -127,19 +157,28 @@ def download_iso(
             raise Cancelled()
 
     check()
-    dst = iso_cache_dir() / asset["name"]
-    expected_sha = ""
-    if asset.get("sha256Url"):
-        try:
-            req = urllib.request.Request(asset["sha256Url"], headers={"User-Agent": "mudos"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                expected_sha = resp.read().decode("utf-8", errors="replace").strip().split()[0].lower()
-        except (urllib.error.URLError, OSError, IndexError):
-            expected_sha = ""
+    # The full tag in the cache name: every dev build of a day shares an ISO
+    # name, and a stale same-size one used to be flashed (P1-15).
+    tag = re.sub(r"[^A-Za-z0-9._-]", "_", str(asset.get("tag") or ""))
+    dst = iso_cache_dir() / (f"{tag}--{asset['name']}" if tag else asset["name"])
+    # A release ISO is verified, always: a missing or unreadable checksum is
+    # an error, not a reason to skip the check (P1-15).
+    if not asset.get("sha256Url"):
+        raise ValueError(f"The release publishes no SHA-256 checksum for {asset['name']}, so it can't be "
+                         "verified. Select a local .iso instead.")
+    try:
+        req = urllib.request.Request(asset["sha256Url"], headers={"User-Agent": "mudos"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            expected_sha = resp.read(4096).decode("utf-8", errors="replace").strip().split()[0].lower()
+    except (urllib.error.URLError, OSError, IndexError) as err:
+        raise ValueError("Could not download the ISO's SHA-256 checksum from GitHub. Try again.") from err
+    if not SHA256_RE.fullmatch(expected_sha):
+        raise ValueError("The release's SHA-256 checksum file is not valid.")
 
     check()
     if dst.is_file() and dst.stat().st_size == asset.get("size", -1):
-        if not expected_sha or _sha256(dst, check) == expected_sha:
+        on_progress(1.0, f"Checking cached {dst.name}…")
+        if _sha256(dst, check) == expected_sha:
             check()
             on_progress(1.0, f"Using cached {dst.name}")
             return dst
@@ -168,10 +207,9 @@ def download_iso(
         check()
         if total and tmp.stat().st_size != total:
             raise ValueError("The downloaded ISO is incomplete.")
-        if expected_sha:
-            on_progress(1.0, f"Verifying {dst.name}…")
-            if _sha256(tmp, check) != expected_sha:
-                raise ValueError("Downloaded ISO checksum did not match GitHub Release SHA-256.")
+        on_progress(1.0, f"Verifying {dst.name}…")
+        if _sha256(tmp, check) != expected_sha:
+            raise ValueError("Downloaded ISO checksum did not match GitHub Release SHA-256.")
         check()
         tmp.replace(dst)
         return dst

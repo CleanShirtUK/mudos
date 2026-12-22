@@ -35,6 +35,13 @@ class UsbCancellationTests(unittest.TestCase):
 
         class StalledDownload(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path.endswith(".sha256"):
+                    body = ("0" * 64 + "  mudos-pc-test.iso\n").encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 self.send_response(200)
                 self.send_header("Content-Length", str(2 << 20))
                 self.end_headers()
@@ -51,7 +58,8 @@ class UsbCancellationTests(unittest.TestCase):
             thread.start()
             dst = self.root / "mudos-pc-test.iso"
             dst.write_bytes(b"previous ISO")
-            asset = {"name": dst.name, "size": 2 << 20, "url": f"http://127.0.0.1:{server.server_port}/image"}
+            asset = {"name": dst.name, "size": 2 << 20, "url": f"http://127.0.0.1:{server.server_port}/image",
+                     "sha256Url": f"http://127.0.0.1:{server.server_port}/image.sha256"}
             try:
                 with (patch.object(releases, "iso_cache_dir", return_value=self.root),
                       concurrent.futures.ThreadPoolExecutor() as executor):

@@ -18,7 +18,7 @@ from ..daemon import DaemonClient
 from ..guides import make_link_button
 from .accounts import AccountsGroup
 from .cancel import WRITER_CANCELLED, Cancelled, FlashCancellation
-from .disks import UsbDrive, list_usb_drives
+from .disks import UsbDrive, list_usb_drives, same_drive
 from .releases import BUILDS, CHANNELS, download_iso, fetch_latest_iso_asset
 
 THEMES = [
@@ -247,6 +247,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.cancel_btn.connect("clicked", lambda *_: self._cancel_flash())
         self.progress_row.add_suffix(self.cancel_btn)
         self.parent_win.connect("close-request", self._close_during_flash)
+        # Runs only once no flash holds the window open (the handler above
+        # stops the close while one does): the staging daemon and its
+        # sign-ins go with the window (P1-18).
+        self.parent_win.connect("close-request", lambda *_: (self.accounts.staging.wipe(), False)[1])
         usb_grp.add(self.progress_row)
 
         self.progress_bar = Gtk.ProgressBar(show_text=True, visible=False, margin_top=6, margin_bottom=6)
@@ -494,13 +498,38 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return
         drive = self.drives[idx]
         spec = next(b for b in BUILDS if b.id == self.selected_build)
-        dlg = Adw.AlertDialog(
-            heading=f"Erase {drive.path} and flash {spec.name}?",
-            body=f"ALL DATA on {drive.label} will be permanently erased and replaced with a bootable "
-                 f"Mudos ({spec.name}) installer + your MUDOS-SEED configuration.",
-        )
+        body = (f"ALL DATA on {drive.label} will be permanently erased and replaced with a bootable "
+                f"Mudos ({spec.name}) installer + your MUDOS-SEED configuration.")
+        if drive.mounted:
+            # What is on it, by name (P1-17): a backup disk shows its volumes.
+            shown = ", ".join(drive.mounted[:4]) + ("…" if len(drive.mounted) > 4 else "")
+            body += f"\n\nIn use on this PC now: {shown}. These will be erased too."
+        dlg = Adw.AlertDialog(heading=f"Erase {drive.path} and flash {spec.name}?", body=body)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("flash", "Erase & Flash USB")
+        dlg.set_response_appearance("flash", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.set_default_response("cancel")
+
+        def chosen(_d, resp: str) -> None:
+            if resp != "flash":
+                return
+            if drive.large:
+                self._confirm_large(drive)
+            else:
+                self._start_flash(drive)
+        dlg.connect("response", chosen)
+        dlg.present(self.parent_win)
+
+    def _confirm_large(self, drive: UsbDrive) -> None:
+        """A second question for a drive over 128 GB (P1-17): installer
+        sticks are small, and a big USB disk is usually someone's backups."""
+        dlg = Adw.AlertDialog(
+            heading=f"{drive.size_gb} is large for a USB stick",
+            body=f"{drive.label} is bigger than 128 GB. Drives this size are usually backup or external "
+                 "disks, not installer sticks. Erase it anyway?",
+        )
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("flash", "Erase This Drive")
         dlg.set_response_appearance("flash", Adw.ResponseAppearance.DESTRUCTIVE)
         dlg.set_default_response("cancel")
         dlg.connect("response", lambda _d, resp: self._start_flash(drive) if resp == "flash" else None)
@@ -663,12 +692,17 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(seed_out, fh, indent=2)
 
-                # Step 3: Invoke privileged polkit writer
+                # Step 3: Invoke privileged polkit writer, for the drive that
+                # was confirmed: minutes of download can pass, and another
+                # disk can take its /dev name (P1-17). The writer checks again.
+                if same_drive(drive) is None:
+                    raise RuntimeError(f"{drive.label} is no longer connected, or {drive.path} is now a "
+                                       "different drive. Nothing was written: choose the drive again.")
                 self._set_progress(0.48, "Waiting for administrator authorization…", f"Target: {drive.path}")
                 pkexec = shutil.which("pkexec")
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
-                    "--cancel-on-stdin",
+                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial", drive.serial,
                 ] + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()
                 last_err = ""

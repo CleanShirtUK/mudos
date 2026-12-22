@@ -41,11 +41,16 @@ def _daemon_pythonpath() -> str:
 class DaemonClient:
     """Thread-safe async JSON-RPC client dispatching callbacks on the GTK main thread."""
 
-    def __init__(self, sock_path: Path | None = None, *, env: dict[str, str] | None = None) -> None:
+    def __init__(self, sock_path: Path | None = None, *, env: dict[str, str] | None = None,
+                 die_with_parent: bool = False) -> None:
         self.sock_path = sock_path or default_socket_path()
         # Extra environment for a daemon this client starts (the USB creator's
         # staging daemon has a home of its own).
         self.env = dict(env or {})
+        # The daemon this client starts stops itself when this app goes
+        # away without stopping it (a crash, kill -9: MUDOS_PARENT_PID): the
+        # staging daemon holds sign-ins (v1 review P1-18).
+        self.die_with_parent = die_with_parent
         self._proc: subprocess.Popen | None = None
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
@@ -107,6 +112,8 @@ class DaemonClient:
         env.update(self.env)
         cmd = [sys.executable, "-m", "mudosd", "--mode", "desktop", "--socket", str(self.sock_path)]
         log.info("starting desktop daemon: %s", " ".join(cmd))
+        if self.die_with_parent:
+            env["MUDOS_PARENT_PID"] = str(os.getpid())
         self._proc = subprocess.Popen(cmd, env=env)
 
     def _set_connected(self, value: bool) -> None:

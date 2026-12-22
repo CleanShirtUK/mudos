@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -75,16 +76,31 @@ def _share_wine_downloads(home: Path) -> None:
                 pass
 
 
+_LIVE: weakref.WeakSet[StagingAccounts] = weakref.WeakSet()
+
+
+def wipe_all() -> None:
+    """App shutdown: no staging daemon or staged sign-in outlives the app
+    (v1 review P1-18: "this PC keeps none")."""
+    for staging in list(_LIVE):
+        staging.wipe()
+    shutil.rmtree(staging_home(), ignore_errors=True)
+
+
 class StagingAccounts:
     """The staging home and its daemon."""
 
     def __init__(self) -> None:
         self.home = staging_home()
         self.client: DaemonClient | None = None
+        _LIVE.add(self)
 
     def start(self) -> DaemonClient:
         if self.client is not None:
             return self.client
+        if not any(s.client is not None for s in _LIVE if s is not self):
+            # Left by an app that crashed: never sign in on top of old tokens.
+            shutil.rmtree(self.home, ignore_errors=True)
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.home, 0o700)
         _share_wine_downloads(self.home)
@@ -93,7 +109,7 @@ class StagingAccounts:
             "MUDOS_HOME": h, "HOME": h,
             "XDG_CONFIG_HOME": f"{h}/.config", "XDG_DATA_HOME": f"{h}/.local/share",
             "XDG_CACHE_HOME": f"{h}/.cache", "XDG_STATE_HOME": f"{h}/.local/state",
-        })
+        }, die_with_parent=True)
         self.client.start()
         return self.client
 
@@ -197,6 +213,10 @@ class AccountsGroup(Adw.PreferencesGroup):
 
     def _on_enabled(self) -> None:
         self._sync_sensitive()
+        if not self.active:
+            # Switched off: the staged sign-ins are not kept (P1-18).
+            self.staging.wipe()
+            return
         if self.active:
             client = self.staging.start()
             if not getattr(client, "_mudos_accounts_watched", False):

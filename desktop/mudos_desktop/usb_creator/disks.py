@@ -15,6 +15,12 @@ class UsbDrive:
     size_bytes: int
     transport: str
     mounted: list[str]
+    serial: str = ""
+
+    @property
+    def large(self) -> bool:
+        """Bigger than any installer stick needs: likely a backup drive (P1-17)."""
+        return self.size_bytes > 128 * 1000 ** 3
 
     @property
     def size_gb(self) -> str:
@@ -42,7 +48,7 @@ def list_usb_drives() -> list[UsbDrive]:
     """Return removable USB whole-disk block devices safe to flash."""
     try:
         res = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,TRAN,RM,HOTPLUG,SIZE,VENDOR,MODEL,MOUNTPOINT,MOUNTPOINTS"],
+            ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,TRAN,RM,HOTPLUG,SIZE,VENDOR,MODEL,SERIAL,MOUNTPOINT,MOUNTPOINTS"],
             capture_output=True, text=True, timeout=10, check=True,
         )
         data = json.loads(res.stdout)
@@ -73,5 +79,18 @@ def list_usb_drives() -> list[UsbDrive]:
             size_bytes=size,
             transport=tran or "usb",
             mounted=mounts,
+            serial=str(dev.get("serial") or "").strip(),
         ))
     return drives
+
+
+def same_drive(drive: UsbDrive) -> UsbDrive | None:
+    """The drive at `drive.path` now, if it is still the one that was chosen
+    (same size and serial): a stick swapped for a USB backup disk while the
+    ISO downloaded can be given the same /dev/sdX name (P1-17)."""
+    for now in list_usb_drives():
+        if now.path == drive.path:
+            if now.size_bytes == drive.size_bytes and now.serial == drive.serial:
+                return now
+            return None
+    return None
