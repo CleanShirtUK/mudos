@@ -60,7 +60,9 @@ def swap_gib() -> int:
 def _log_line(line: str) -> None:
     try:
         with LOG_FILE.open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+            # Timed, and kept on the installed system (/var/log/mudos-install.log),
+            # so an install's slow steps can be found after the reboot.
+            fh.write(time.strftime("%H:%M:%S ") + line + "\n")
     except OSError:
         pass
 
@@ -632,7 +634,11 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         if target_src.exists():
             shutil.rmtree(target_src)
         shutil.copytree(BUNDLED_SRC, target_src)
-        run(["arch-chroot", str(MOUNT_ROOT), "bash", "/opt/mudos/install.sh", "--profile", profile])
+        # Nothing else runs during an install: RetroArch's build may use every
+        # core (on a console update it keeps to two, beside a game).
+        jobs = str(os.cpu_count() or 2)
+        run(["arch-chroot", str(MOUNT_ROOT), "env", f"MUDOS_RETROARCH_JOBS={jobs}",
+             "bash", "/opt/mudos/install.sh", "--profile", profile])
 
     # Get the clean installation onto the recovery volume before importing
     # any of the player's Wi-Fi, account, seed or developer SSH credentials.
@@ -695,6 +701,14 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
             raise ValueError("Limine was not installed on the Mudos EFI partition.")
         dualboot.register_boot_entry(disk, esp, sh)
+    _log_line("install finished")
+    try:
+        saved = MOUNT_ROOT / "var/log/mudos-install.log"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(LOG_FILE, saved)
+        saved.chmod(0o600)
+    except OSError:
+        pass
     run(["sync"])
     emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
 
