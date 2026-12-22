@@ -5,3 +5,7 @@ third_party/discord-social-sdk/
 
 # MkDocs generated output
 /site/
+dist/
+.mudos-handoff.md
+/.mudos-orchestrator-state.json
+/docs/release-v1/logs/
