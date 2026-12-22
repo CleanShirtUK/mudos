@@ -323,6 +323,45 @@ if [[ $PREPARE_ONLY -eq 1 ]]; then
     exit 0
 fi
 
+# The shell, its Discord helper and RetroArch's console build, compiled here
+# rather than on every console it installs (about 7 minutes on a Steam Deck).
+# install.sh uses them only if the console has the very package versions they
+# were built against (builds/common/prebuilt.sh) and compiles them otherwise.
+# Built as the user who ran sudo, once per commit (the three images share it).
+prebuild() {
+    local user=${SUDO_USER:-}
+    [[ -n $user && $user != root ]] || { echo "warning: run with sudo from your user to bundle prebuilt binaries" >&2; return 1; }
+    local home cache work out jobs
+    home=$(getent passwd "$user" | cut -d: -f6)
+    jobs=$(nproc)
+    key=${commit:-none}; [[ ${dirty:-true} == false ]] || key=dirty
+    cache=$home/.cache/mudos/prebuilt/$key
+    out=$STAGED/airootfs/opt/mudos-src/prebuilt
+    if [[ $key == dirty || ! -s $cache/deps ]] || ! bash "$SRC/builds/common/prebuilt.sh" check "$cache/deps" 2>/dev/null; then
+        log "compiling the shell and RetroArch for the image ($jobs jobs)"
+        work=$(sudo -u "$user" mktemp -d)
+        sudo -u "$user" mkdir -p "$home/.cache/mudos/retroarch-source"
+        sudo -u "$user" cmake -S "$SRC/shell" -B "$work/shell" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            ${DISCORD_SDK:+-DDISCORD_SDK_DIR="$DISCORD_SDK"} >/dev/null || return 1
+        sudo -u "$user" ninja -C "$work/shell" >/dev/null || return 1
+        sudo -u "$user" env MUDOS_RETROARCH_JOBS="$jobs" bash "$SRC/builds/common/retroarch/build.sh" \
+            "$work/retroarch-mudos" "$home/.cache/mudos/retroarch-source" >/dev/null || return 1
+        rm -rf "$cache"; sudo -u "$user" mkdir -p "$cache"
+        bins=("$work/shell/mudos-shell" "$work/retroarch-mudos")
+        [[ -x $work/shell/discord/mudos-discord ]] && bins+=("$work/shell/discord/mudos-discord")
+        cp -a "${bins[@]}" "$work/retroarch-mudos.build" "$cache/"
+        bash "$SRC/builds/common/prebuilt.sh" record "${bins[@]}" > "$cache/deps" || { rm -rf "$cache" "$work"; return 1; }
+        rm -rf "$work"
+    else
+        log "prebuilt shell and RetroArch: reusing $cache"
+    fi
+    mkdir -p "$out"
+    cp -a "$cache/." "$out/"
+    cp "$STAGED/airootfs/opt/mudos-src/.mudos-release" "$out/source" 2>/dev/null || true
+    chown -R root:root "$out"
+}
+prebuild || echo "warning: no prebuilt binaries in this image: consoles will compile the shell and RetroArch" >&2
+
 [[ $EUID -eq 0 ]] || { echo "error: run with sudo to invoke mkarchiso (or use --prepare-only)" >&2; exit 1; }
 command -v mkarchiso >/dev/null 2>&1 || {
     echo "error: mkarchiso not found — install with: sudo pacman -S archiso" >&2

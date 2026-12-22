@@ -115,7 +115,23 @@ elif ((${#missing[@]})); then
 fi
 
 # --- shell ------------------------------------------------------------------
-if [[ $BUILD == 1 ]]; then
+# An image carries the shell and RetroArch compiled for it (build-iso.sh):
+# used when this is the source they were built from and the console has the
+# package versions they were built against; compiled here otherwise.
+PREBUILT=0
+if [[ $BUILD == 1 && -d $SRC/prebuilt && -f $SRC/.mudos-release ]] &&
+   cmp -s "$SRC/prebuilt/source" "$SRC/.mudos-release" &&
+   bash "$SRC/builds/common/prebuilt.sh" check "$SRC/prebuilt/deps"; then
+    PREBUILT=1
+    log "using the shell and RetroArch compiled for this image"
+    install -Dm755 "$SRC/prebuilt/mudos-shell" "$SRC/shell/build/mudos-shell"
+    if [[ -x $SRC/prebuilt/mudos-discord ]]; then
+        install -Dm755 "$SRC/prebuilt/mudos-discord" "$SRC/shell/build/discord/mudos-discord"
+    fi
+    install -Dm755 "$SRC/prebuilt/retroarch-mudos" "$PREFIX/lib/mudos/bin/retroarch-mudos"
+    install -Dm644 "$SRC/prebuilt/retroarch-mudos.build" "$PREFIX/lib/mudos/bin/retroarch-mudos.build"
+fi
+if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then
     log "building the shell"
     build_user=${SUDO_USER:-root}
     sdk=$(bash "$SRC/shell/discord/find-sdk")

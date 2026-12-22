@@ -34,8 +34,10 @@ fi
 # Keep the frontend's own symbols private. In particular, a Vulkan core must
 # be able to use its own shaders' compiler libraries when it is loaded.
 printf '{ local: *; };\n' > "$work/exports.map"
+# No JACK: a console's audio is PipeWire's, and an image's prebuilt copy
+# (build-iso.sh) must link nothing a console does not install.
 LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--version-script=$work/exports.map" \
-    ./configure --prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt
+    ./configure --prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt --disable-jack
 nice -n 10 make -j"${MUDOS_RETROARCH_JOBS:-2}"
 install -Dm755 retroarch "$destination.new"
 mv -f "$destination.new" "$destination"
