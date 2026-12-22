@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Publish a Mudos release on GitHub from what is built in dist/:
-#   builds/release.sh v2026.12.14-dev.1 [--stable] [--notes FILE]
+#   builds/release.sh v2026.12.14-dev.1 [--stable] [--notes FILE] [--source-only]
+# --source-only (dev tags only): no OS images, for updating consoles already
+# installed between image builds: the signed source and Mudos Desktop for HEAD
+# (committed and pushed). Mudos Desktop's USB creator skips releases without
+# an image, so it keeps offering the last one that has them.
 # Uploads the three OS images built from this commit (dist/mudos-{pc,handheld,bc250}-<version>.iso,
 # where <version> is the tag without its -dev.N part) and a Mudos Desktop bundle, all from the
 # commit the images record. Refuses dev-SSH images, dirty builds and mixed commits.
@@ -13,11 +17,13 @@
 # signature is checked against system/release-signers as committed in the images' commit.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TAG=${1:?usage: $0 <tag> [--stable] [--notes FILE]}; shift
-STABLE=0; NOTES=""
+TAG=${1:?usage: $0 <tag> [--stable] [--notes FILE] [--source-only]}; shift
+STABLE=0; NOTES=""; SOURCE_ONLY=0
 while [[ $# -gt 0 ]]; do
-    case $1 in --stable) STABLE=1; shift ;; --notes) NOTES=${2:?}; shift 2 ;; *) echo "unknown option $1" >&2; exit 2 ;; esac
+    case $1 in --stable) STABLE=1; shift ;; --notes) NOTES=${2:?}; shift 2 ;;
+        --source-only) SOURCE_ONLY=1; shift ;; *) echo "unknown option $1" >&2; exit 2 ;; esac
 done
+[[ $SOURCE_ONLY == 1 && $STABLE == 1 ]] && { echo "--source-only is for dev releases" >&2; exit 2; }
 [[ $TAG =~ ^v[0-9] ]] || { echo "tags start with v<date>" >&2; exit 2; }
 [[ $TAG == *-dev* && $STABLE == 1 ]] && { echo "a -dev tag cannot be a stable release" >&2; exit 2; }
 [[ $TAG != *-dev* && $STABLE == 0 ]] && { echo "a tag without -dev is a full release: pass --stable" >&2; exit 2; }
@@ -32,7 +38,12 @@ trap 'rm -rf "$OUT"' EXIT
 # /opt/mudos-src/.mudos-release), not whatever HEAD is now; all three must agree.
 COMMIT=""
 isos=()
+if [[ $SOURCE_ONLY == 1 ]]; then
+    git diff --quiet HEAD -- || { echo "--source-only: commit your changes first" >&2; exit 1; }
+    COMMIT=$(git rev-parse HEAD)
+fi
 for p in pc handheld bc250; do
+    [[ $SOURCE_ONLY == 1 ]] && break
     iso=$DIST/mudos-$p-$VERSION.iso
     [[ -f $iso ]] || { echo "missing $iso: sudo ./builds/build-iso.sh $p" >&2; exit 1; }
     size=$(stat -c%s "$iso")
@@ -109,6 +120,8 @@ else
     notes=${NOTES:+--notes-file "$NOTES"}
     gh release create "$TAG" --target "$COMMIT" --title "Mudos $TAG" \
         $([[ $STABLE == 1 ]] && echo --latest || echo --prerelease) \
-        ${notes:---notes "Mudos $TAG ($COMMIT): OS images for pc, handheld and bc250, and Mudos Desktop."} \
+        ${notes:---notes "$([[ $SOURCE_ONLY == 1 ]] \
+            && echo "Mudos $TAG ($COMMIT): an update for installed consoles and Mudos Desktop, no OS images (install from the last release with images)." \
+            || echo "Mudos $TAG ($COMMIT): OS images for pc, handheld and bc250, and Mudos Desktop.")"} \
         "${assets[@]}"
 fi
