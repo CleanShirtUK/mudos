@@ -4,6 +4,44 @@ Found in UAT, newest first: the details. Each heading (or bullet) says when
 it was fixed; an entry with no fix noted is still open. The prioritised list
 to work from, with what is still to do, is [backlog.md](backlog.md).
 
+## Mudos Desktop sign-ins: EA, Microsoft SSO, Discord and the Battle.net runtime (2026-12-22) — fixed in c0d33fa
+
+Four Desktop blockers from v1 testing; each root cause was reproduced
+against WebKitGTK 2.54 (or read in the daemon) before the fix.
+
+- **EA: "non-HTTPS redirect" error.** EA's OAuth ends with a redirect to
+  `qrc:///html/login_successful.html?code=…` (the EA app's own page).
+  WebKit fails that load ("Redirection to URL with a scheme that is not
+  HTTP(S)") and paints an error page; `dialogs.py` only watched
+  `load-changed`. The view now stops non-web navigations in
+  `decide-policy`, finishes on the capture URL there or in `load-failed`,
+  and otherwise reads `remid`/`sid` for `ea.com` from its own ephemeral
+  cookie jar (`{"cookies": …}`, as `WebSignIn.qml` sends).
+- **EA with Microsoft: locks up.** A pop-up built with only
+  `related_view` gets fresh `WebKitSettings` and user content manager
+  (WebKit's `new_with_related_view` passes them; PyGObject's constructor
+  did not), so it had no `NO_PASSKEY_JS` and no window-opening settings:
+  it never loaded, and it was a modal window over the dialog. Pop-ups now
+  share both, are not modal, and close with the sign-in or the dialog.
+- **Discord: the dialog never closes.** `ctx.social.start()` runs only in
+  console mode, so on Desktop `Social.changed()` set an event no loop
+  waited on and `social.changed` was never sent. Without the loop, a
+  change now runs one refresh. The Desktop dialog (Discord and Fluxer)
+  shows the code, follows `social.changed` and polls `social.overview`
+  every 3 s, and drops both when closed.
+- **Battle.net runtime: no callback on Desktop.** The Battle.net client's
+  browser page posts the token to `https://localbattle.net:<port>`, which
+  presents a per-prefix self-signed certificate. The console trusts it in
+  NSS for its own web view; on Desktop the prefix used the host's browser,
+  which refuses it, so `UnifiedAuth` never received a token (store
+  sign-in, a normal web page, was unaffected). Battle.net's prefix now
+  routes its browser to Mudos on Desktop as well; the desktop daemon
+  watches the link spool (without registering itself as the user's
+  browser) and sends the listener's certificate with `game.openUrl`; the
+  app opens the page in a window that trusts only that certificate for
+  `localbattle.net`, and closes it on `game.authConfirmed`. The user's NSS
+  database is not touched on Desktop.
+
 ## Privileged console actions, SSH keys and first-boot reliability (2026-12-18)
 
 Local regression tests passed for the following six fixes. Console UAT is
