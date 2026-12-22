@@ -30,7 +30,13 @@ from .providers.epic import EpicProvider
 from .providers.flatpak import FlatpakProvider
 from .providers.gog import GogProvider
 from .providers.kyty_ps5 import KytyPs5Provider
-from .providers.managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT, ManagedLauncher
+from .providers.managed_launchers import (
+    BATTLE_NET,
+    CLIENTS,
+    EA,
+    UBISOFT,
+    ManagedLauncher,
+)
 from .providers.ports import PortsProvider
 from .providers.romm import RommProvider
 from .providers.steam import SteamProvider
@@ -181,6 +187,10 @@ async def main_async(args: argparse.Namespace) -> None:
     await ctx.launcher.stop_orphans()
     if mode == "console":
         await ctx.launcher.start_web_links()
+    else:
+        # Battle.net's runtime sign-in page (its prefix's browser is Mudos's)
+        # opens in Mudos Desktop's own window; the user's browser stays theirs.
+        await ctx.launcher.start_web_links(register_default=False)
     await ctx.rpc.start()
     if companion:
         await companion.start()
@@ -231,8 +241,8 @@ async def main_async(args: argparse.Namespace) -> None:
         await companion.close()
     if streaming:
         await streaming.close()
+    await ctx.launcher.stop_web_links()
     if mode == "console":
-        await ctx.launcher.stop_web_links()
         await ctx.updates.close()
     await ctx.rpc.close()
 

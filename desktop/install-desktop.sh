@@ -48,6 +48,15 @@ install_store_tools() { # lib_dir
     fetch_tool "$bin" comet \
         https://github.com/imLinguin/comet/releases/download/v0.4.1/comet-x86_64-unknown-linux-gnu \
         868dd0b510f2c1c63a524b8e0466dd92bb2aecdb697217a690bf9effd04d3a5a
+    # Optima: ownership-backed Ubisoft Connect CLI (Demux catalogue & CDN
+    # downloads); Maxima: headless EA app CLI (OAuth, CDN downloads, LSX
+    # launch). Same pins as install.sh: the USB creator signs in to both too.
+    fetch_tool "$bin" optima-cli \
+        https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64 \
+        76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952
+    fetch_tool "$bin" maxima-cli \
+        https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64 \
+        46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf
 
     local ludusavi="$bin/ludusavi"
     if ! { [[ -x "$ludusavi" ]] && "$ludusavi" --version 2>/dev/null | grep -q "0.31.0"; }; then
@@ -126,6 +135,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
     install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
     install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
+    install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
     install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
     install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
@@ -148,6 +158,7 @@ install -Dm755 "$SRC/desktop/bin/mudos-desktop" "$PREFIX/bin/mudos-desktop"
 install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
+install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
 install -Dm644 "$SRC/desktop/data/mudos-desktop.desktop" "$PREFIX/share/applications/mudos-desktop.desktop"
 install -Dm644 "$SRC/desktop/data/mudos-usb-creator.desktop" "$PREFIX/share/applications/mudos-usb-creator.desktop"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"

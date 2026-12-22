@@ -13,6 +13,7 @@ from gi.repository import Adw, Gio, Gtk
 
 from .config import load_prefs, save_prefs
 from .daemon import DaemonClient
+from .dialogs import watch_game_links
 from .launcher.cards import install_css
 from .launcher.window import LauncherWindow
 from .onboarding import OnboardingWindow
@@ -68,8 +69,16 @@ class MudosDesktopApp(Adw.Application):
     def _ensure_daemon(self) -> DaemonClient:
         if self.daemon is None:
             self.daemon = DaemonClient()
+            # Battle.net's runtime sign-in (its Wine browser is Mudos's on
+            # Desktop) opens in Mudos's own window; other links in the browser.
+            watch_game_links(self.daemon, lambda: self.get_active_window() or self.main_win, self._toast)
             self.daemon.start()
         return self.daemon
+
+    def _toast(self, text: str) -> None:
+        win = self.get_active_window() or self.main_win
+        if win is not None and hasattr(win, "toast"):
+            win.toast(text)
 
     def do_activate(self) -> None:
         if self.main_win and self.main_win.get_visible():

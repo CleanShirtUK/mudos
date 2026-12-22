@@ -342,6 +342,16 @@ class ManagedLauncher(Provider):
             return False
         return self.client_installed()
 
+    def routes_links(self) -> bool:
+        """Whether this prefix's browser is Mudos's link handler (the URL
+        reaches the app as game.openUrl). Always on the console. On Mudos
+        Desktop only Battle.net's: its runtime sign-in posts the token to
+        https://localbattle.net:<port>, whose self-signed certificate the
+        host's browser refuses, so the Wine client never got its callback.
+        Mudos Desktop opens that page in its own window, which trusts that
+        one certificate (the console trusts it in NSS)."""
+        return getattr(self.ctx, "mode", "console") == "console" or self.id == BATTLE_NET
+
     async def available(self) -> tuple[bool, str]:
         if not umu_run():
             return False, "Windows game support (umu-run) is required."
@@ -362,7 +372,7 @@ class ManagedLauncher(Provider):
             # (B in the keyboard otherwise sends Escape and cancels Battle.net OAuth).
             "PROTON_USE_XALIA": "0",
         }
-        if getattr(self.ctx, "mode", "console") == "console":
+        if self.routes_links():
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
         if self.id == BATTLE_NET:
             # Signed in on the USB stick (mudos-accounts.enc): before the
@@ -438,7 +448,7 @@ class ManagedLauncher(Provider):
         else:
             raise ProviderError("Refresh the library to repair this game's launch entry.")
         env = await umu_env(self.id, key, self.prefix)
-        if getattr(self.ctx, "mode", "console") == "console":
+        if self.routes_links():
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
         return LaunchSpec([umu_run(), str(self.exe), arg], env=env, cwd=str(self.exe.parent))
 

@@ -504,9 +504,53 @@ class BattleNetProvider(ManagedLauncher):
         certificate, subresource fetch/XHR callbacks fail with ``ERR_CERT_AUTHORITY_INVALID``.
         """
         certutil = shutil.which("certutil")
-        openssl = shutil.which("openssl")
-        if not certutil or not openssl:
+        if not certutil:
             return False
+        der_cert = self.find_local_callback_cert()
+        if not der_cert:
+            return False
+        digest = hashlib.sha256(der_cert).hexdigest()
+        if digest == self._trusted_cert_sha256:
+            return True
+        nssdb = self.ctx.paths.home / ".pki/nssdb"
+        nssdb.mkdir(parents=True, exist_ok=True)
+        db_spec = f"sql:{nssdb}"
+        if not (nssdb / "cert9.db").is_file():
+            subprocess.run([certutil, "-N", "--empty-password", "-d", db_spec],
+                           capture_output=True, timeout=5, check=False)
+        nickname = "Mudos Battle.net Local Cert"
+        subprocess.run([certutil, "-D", "-d", db_spec, "-n", nickname],
+                       capture_output=True, timeout=5, check=False)
+        with tempfile.NamedTemporaryFile(suffix=".der", delete=False) as tmp:
+            tmp.write(der_cert)
+            tmp_path = tmp.name
+        try:
+            res = subprocess.run(
+                [certutil, "-A", "-d", db_spec, "-n", nickname, "-t", "P,,", "-i", tmp_path],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            if res.returncode == 0:
+                self._trusted_cert_sha256 = digest
+                log.info("trusted Battle.net localbattle.net loopback peer certificate in NSS")
+                return True
+            log.warning("could not trust Battle.net local cert in NSS: %s",
+                        res.stderr.decode("utf-8", errors="replace").strip())
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return False
+
+    def find_local_callback_cert(self) -> bytes:
+        """The DER certificate Battle.net's loopback ``localbattle.net`` callback
+        listener presents (b"" while none is listening). Only Blizzard's own
+        local cert counts: its subject and a single ``DNS:localbattle.net`` SAN."""
+        openssl = shutil.which("openssl")
+        if not openssl:
+            return b""
         ports = _loopback_listening_ports(os.getuid())
         der_cert = b""
         for port in ports:
@@ -549,42 +593,13 @@ class BattleNetProvider(ManagedLauncher):
             ):
                 der_cert = candidate
                 break
-        if not der_cert:
-            return False
-        digest = hashlib.sha256(der_cert).hexdigest()
-        if digest == self._trusted_cert_sha256:
-            return True
-        nssdb = self.ctx.paths.home / ".pki/nssdb"
-        nssdb.mkdir(parents=True, exist_ok=True)
-        db_spec = f"sql:{nssdb}"
-        if not (nssdb / "cert9.db").is_file():
-            subprocess.run([certutil, "-N", "--empty-password", "-d", db_spec],
-                           capture_output=True, timeout=5, check=False)
-        nickname = "Mudos Battle.net Local Cert"
-        subprocess.run([certutil, "-D", "-d", db_spec, "-n", nickname],
-                       capture_output=True, timeout=5, check=False)
-        with tempfile.NamedTemporaryFile(suffix=".der", delete=False) as tmp:
-            tmp.write(der_cert)
-            tmp_path = tmp.name
-        try:
-            res = subprocess.run(
-                [certutil, "-A", "-d", db_spec, "-n", nickname, "-t", "P,,", "-i", tmp_path],
-                capture_output=True,
-                timeout=5,
-                check=False,
-            )
-            if res.returncode == 0:
-                self._trusted_cert_sha256 = digest
-                log.info("trusted Battle.net localbattle.net loopback peer certificate in NSS")
-                return True
-            log.warning("could not trust Battle.net local cert in NSS: %s",
-                        res.stderr.decode("utf-8", errors="replace").strip())
-        finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-        return False
+        return der_cert
+
+    def local_callback_cert_pem(self) -> str:
+        """Mudos Desktop's sign-in window trusts this one certificate for
+        ``localbattle.net`` (WebKit's own trust, not the user's NSS database)."""
+        der = self.find_local_callback_cert()
+        return ssl.DER_cert_to_PEM_cert(der) if der else ""
 
     @property
     def exe(self) -> Path:
@@ -1184,7 +1199,7 @@ class BattleNetProvider(ManagedLauncher):
         known_logs = {p.name for p in self.auth_log_files()}
         env = await umu_env(self.id, key, self.prefix)
         env["PROTON_USE_XALIA"] = "0"
-        if getattr(self.ctx, "mode", "console") == "console":
+        if self.routes_links():
             await prepare_prefix(self.ctx.paths.home, self.prefix, env)
         exe = self.exe
 

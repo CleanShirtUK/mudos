@@ -239,13 +239,30 @@ class ManagedLauncherTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_desktop_launch_uses_the_hosts_browser(self):
         self.ctx.mode = "desktop"
+        provider = self.provider("ubisoft")
+        with patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"), patch.object(
+            managed, "umu_env", new=AsyncMock(return_value={})
+        ):
+            await provider.open_client()
+            await provider.launch({"key": "4932"})
+        self.prepare_prefix.assert_not_awaited()
+
+    async def test_desktop_battle_net_routes_its_browser_through_mudos(self):
+        """Battle.net's runtime sign-in posts its token to a self-signed
+        https://localbattle.net callback the host's browser refuses: on Desktop
+        its prefix's browser is Mudos's link handler too (game.openUrl)."""
+        self.ctx.mode = "desktop"
         provider = self.provider("battlenet")
+        self.assertTrue(provider.routes_links())
         with patch.object(managed, "umu_run", return_value="/usr/bin/umu-run"), patch.object(
             managed, "umu_env", new=AsyncMock(return_value={})
         ):
             await provider.open_client()
             await provider.launch({"key": "fenris"})
-        self.prepare_prefix.assert_not_awaited()
+        self.assertEqual(self.prepare_prefix.await_count, 2)
+        self.assertFalse(self.provider("ea").routes_links())
+        self.ctx.mode = "console"
+        self.assertTrue(self.provider("ubisoft").routes_links())
 
     async def test_accounts_launcher_profile_survives_freeze_and_thaw(self):
         self.ctx.rpc = Mock()

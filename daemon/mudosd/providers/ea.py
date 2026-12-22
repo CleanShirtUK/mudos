@@ -38,7 +38,7 @@ log = logging.getLogger("mudosd.ea")
 
 EA_PERSONAS_URL_TEMPLATE = "https://gateway.ea.com/proxy/identity/pids/{pid}/personas?status=ACTIVE"
 CAPTURE_PATTERN = (
-    r"(?:qrc:///html/login_successful\.html"
+    r"(?:qrc:/+html/login_successful\.html"
     r"|https?://(?:127\.0\.0\.1|localhost)(?::\d+)?/auth).*[?&]code="
 )
 XBOX_LINK_INSTRUCTIONS = (

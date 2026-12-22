@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
@@ -35,8 +36,23 @@ from .deps import (
     package_install_command,
     requirements_for_features,
 )
-from .dialogs import open_homesaves_dialog, open_provider_signin_dialog
+from .dialogs import (
+    open_homesaves_dialog,
+    open_provider_signin_dialog,
+    open_social_signin_dialog,
+)
 from .guides import KEY_GUIDES, make_link_button, open_url
+from .signin_logic import (
+    DESKTOP_STORES,
+    RUNTIME_STORES,
+    SOCIAL_NETWORKS,
+    runtime_row_state,
+    social_row_state,
+    store_row_state,
+)
+
+# Stores with a feature switch on step 1 (their rows follow it); Xbox's row is always shown.
+STORE_FEATURES = ("epic", "gog", "ea", "ubisoft", "battlenet")
 
 PERF_NAMES = ["Off", "FPS", "Compact", "Detailed", "Full"]
 MASK_SENTINEL = "••••••••••••••••"
@@ -83,6 +99,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._fg_info: dict[str, Any] = {}
         self._po_info: dict[str, Any] = {}
         self._hs_info: dict[str, Any] = {}
+        self._social: dict[str, Any] = {}
 
         self.toast_overlay = Adw.ToastOverlay()
         toolbar = Adw.ToolbarView()
@@ -164,7 +181,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         steps: list[tuple[str, str]] = [("select", "Choose Stores & Services")]
         if self._selected:
             steps.append(("install", "Install Required Services"))
-        if self._selected & {"steam", "epic", "gog"}:
+        if self._selected & {"steam", "xodus", *STORE_FEATURES}:
             steps.append(("stores", "PC Game Stores"))
         steps.append(("metadata", "Artwork & Game Info (optional)"))
         if "emulation" in self._selected:
@@ -215,7 +232,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             row.connect("notify::active", self._on_feature_toggled, feat.id)
             self._feat_switches[feat.id] = row
             self._feat_base_sub[feat.id] = feat.subtitle
-            if feat.id in ("steam", "epic", "gog", "emulation"):
+            if feat.id in ("steam", *STORE_FEATURES, "emulation"):
                 stores_grp.add(row)
             else:
                 extras_grp.add(row)
@@ -250,11 +267,12 @@ class OnboardingWindow(Adw.ApplicationWindow):
         if hasattr(self, "steam_grp"):
             self.steam_grp.set_visible("steam" in self._selected)
         if hasattr(self, "other_stores_grp"):
-            epic_on = "epic" in self._selected
-            gog_on = "gog" in self._selected
-            self.other_stores_grp.set_visible(epic_on or gog_on)
-            self._prov_rows["epic"].set_visible(epic_on)
-            self._prov_rows["gog"].set_visible(gog_on)
+            on = {pid for pid in STORE_FEATURES if pid in self._selected}
+            self.other_stores_grp.set_visible(bool(on) or "xodus" in self._selected)
+            for pid in STORE_FEATURES:
+                self._prov_rows[pid].set_visible(pid in on)
+            for pid, _name in RUNTIME_STORES:
+                self._runtime_rows[pid].set_visible(pid in on)
         if hasattr(self, "fg_grp"):
             self.fg_grp.set_visible("lsfg" in self._selected)
         if hasattr(self, "po_grp"):
@@ -549,19 +567,15 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.steam_grp.add(self.steam_key_row)
         page.add(self.steam_grp)
 
-        # Epic & GOG
+        # Epic, GOG, Xbox, EA, Ubisoft & Battle.net
         self.other_stores_grp = Adw.PreferencesGroup(
             title="Other PC Game Stores (Optional)",
-            description="Sign in once to browse, install, and launch your Epic Games and GOG libraries.",
+            description="Sign in once to browse, install, and launch your libraries from these stores.",
         )
         self._prov_rows: dict[str, Adw.ActionRow] = {}
         self._prov_btns: dict[str, Gtk.Button] = {}
-        for pid, title, desc in (
-            ("epic", "Epic Games", "Uses Legendary + umu-launcher — no Epic launcher needed"),
-            ("gog", "GOG", "DRM-free installs via gogdl + Comet achievements"),
-            ("xodus", "Xbox / Game Pass", "Sign in with your Microsoft account for your Xbox PC and Game Pass library"),
-        ):
-            row = Adw.ActionRow(title=title, subtitle=desc)
+        for pid, title, desc in DESKTOP_STORES:
+            row = Adw.ActionRow(title=_esc(title), subtitle=_esc(desc))
             btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
             btn.connect(
                 "clicked",
@@ -573,18 +587,35 @@ class OnboardingWindow(Adw.ApplicationWindow):
             self._prov_rows[pid] = row
             self._prov_btns[pid] = btn
             self.other_stores_grp.add(row)
+        # Ubisoft Connect's and Battle.net's own Windows clients sign in once too.
+        self._runtime_rows: dict[str, Adw.ActionRow] = {}
+        self._runtime_btns: dict[str, Gtk.Button] = {}
+        for pid, title in RUNTIME_STORES:
+            row = Adw.ActionRow(title=_esc(title), subtitle="Sign in to the store first")
+            btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER, sensitive=False)
+            btn.connect("clicked", lambda *_, p=pid: self._client_sign_in(p))
+            row.add_suffix(btn)
+            self._runtime_rows[pid] = row
+            self._runtime_btns[pid] = btn
+            self.other_stores_grp.add(row)
         page.add(self.other_stores_grp)
 
-        # Social (Discord) (#33)
+        # Social: Discord & Fluxer (#33)
         self.social_grp = social_grp = Adw.PreferencesGroup(
             title="Friends &amp; Social (Optional)",
-            description="Connect Discord to see friends online and show rich presence while playing.",
+            description="Connect Discord or Fluxer to see friends online and show what you are playing.",
+            visible=False,
         )
-        self.discord_row = Adw.ActionRow(title="Discord", subtitle="Checking…")
-        self.discord_btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
-        self.discord_btn.connect("clicked", lambda *_: self._connect_discord())
-        self.discord_row.add_suffix(self.discord_btn)
-        social_grp.add(self.discord_row)
+        self._social_rows: dict[str, Adw.ActionRow] = {}
+        self._social_btns: dict[str, Gtk.Button] = {}
+        for nid, title, desc in SOCIAL_NETWORKS:
+            row = Adw.ActionRow(title=_esc(title), subtitle=_esc(desc), visible=False)
+            btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
+            btn.connect("clicked", lambda *_, n=nid: self._connect_social(n))
+            row.add_suffix(btn)
+            self._social_rows[nid] = row
+            self._social_btns[nid] = btn
+            social_grp.add(row)
         page.add(social_grp)
 
         return self._wrap_page(page)
@@ -814,10 +845,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.stack.set_visible_child_name(key)
         if key == "install":
             self._refresh_install_step()
-        elif key == "stores":
-            self._apply_feature_visibility()
-            self.refresh_all()
-        elif key == "extras":
+        elif key == "stores" or key == "extras":
             self._apply_feature_visibility()
             self.refresh_all()
         elif key == "finish":
@@ -896,59 +924,57 @@ class OnboardingWindow(Adw.ApplicationWindow):
             row.set_text("")
         self._guard = False
 
-    def _connect_discord(self) -> None:
-        def started(r, err):
-            if err:
-                self.toast(err)
-                return
-            code = str(r.get("code") or "") if isinstance(r, dict) else ""
-            if isinstance(r, dict) and r.get("url"):
-                open_url(str(r["url"]), self)
-                self.toast("Approve Mudos in your browser" + (f" — code {code}" if code else ""))
-            else:
-                self.toast("Discord sign-in started")
-            self._discord_code = code or "…"
-            self.daemon.call("social.overview", {}, self._on_social_status)
+    def _connect_social(self, network: str) -> None:
+        """Discord's device flow / Fluxer's handoff: a dialog shows the code and
+        closes by itself once the daemon reports the network signed in."""
+        if network == "fluxer" and social_row_state(self._social, "fluxer")["signed_in"]:
+            self.daemon.call("social.signOut", {"network": "fluxer"},
+                             lambda *_: self.daemon.call("social.overview", {}, self._on_social_status))
+            return
+        open_social_signin_dialog(
+            self, self.daemon, network, self.toast,
+            on_done=lambda: self.daemon.call("social.overview", {}, self._on_social_status))
 
-        self.daemon.call("social.signIn", {"network": "discord"}, started)
+    def _client_sign_in(self, provider: str) -> None:
+        """Ubisoft Connect's / Battle.net's Windows client signs in once. Its
+        sign-in page opens in Mudos's own window (watch_game_links)."""
+        self.toast("Opening the launcher's sign-in window… It closes by itself once you are signed in.")
+        self._runtime_btns[provider].set_sensitive(False)
+
+        def done(_r, err) -> None:
+            if err:
+                self.toast(_esc(str(err)))
+            self.daemon.call("library.providers", {}, self._on_providers)
+
+        self.daemon.call("library.clientSignIn", {"provider": provider}, done)
 
     def _on_daemon_notification(self, method: str, params) -> bool:
         if method == "social.changed" and isinstance(params, dict):
             self._on_social_status(params, None)
-        elif method == "signin.failed" and isinstance(params, dict) and params.get("provider") == "discord":
-            self._discord_code = ""
-            self.toast(_esc(f"Discord: {params.get('message') or 'Sign-in failed'}"))
+        elif method == "signin.failed" and isinstance(params, dict) and params.get("provider") in ("discord", "fluxer"):
             self.daemon.call("social.overview", {}, self._on_social_status)
+        elif method == "provider.changed" and isinstance(params, dict) and params.get("id"):
+            self._on_providers([params], None)
+        elif method == "game.authConfirmed" or (method == "game.state" and params is None):
+            self.daemon.call("library.providers", {}, self._on_providers)   # a runtime signed in / closed
         return False  # GLib.idle_add: run once
 
     def _on_social_status(self, r, err) -> None:
-        if err or not isinstance(r, dict) or not hasattr(self, "discord_row"):
+        if err or not isinstance(r, dict) or not hasattr(self, "_social_rows"):
             return
-        nets = r.get("networks") or []
-        d = next((n for n in nets if n.get("id") == "discord"), None)
-        # No entry: this build has no Discord helper, so Discord is not offered.
-        self.social_grp.set_visible(bool(d))
-        if not d:
-            return
-        st = str(d.get("state") or "")
-        pending = getattr(self, "_discord_code", "")
-        if st == "ready":
-            self._discord_code = ""
-            self.discord_row.set_subtitle("Connected ✓")
-            self.discord_btn.set_label("Connected")
-            self.discord_btn.set_sensitive(False)
-        elif pending or st == "checking":
-            # Approved in the browser (or still waiting): the daemon finishes in the
-            # background and sends social.changed when Discord is connected.
-            self.discord_row.set_subtitle(
-                _esc(f"Waiting for approval in your browser · code {pending}") if pending and pending != "…"
-                else "Connecting…")
-            self.discord_btn.set_label("Sign In Again")
-            self.discord_btn.set_sensitive(True)
-        else:
-            self.discord_row.set_subtitle("Sign in to show friends &amp; activity")
-            self.discord_btn.set_label("Sign In")
-            self.discord_btn.set_sensitive(True)
+        self._social = r
+        any_shown = False
+        for nid, _title, _desc in SOCIAL_NETWORKS:
+            st = social_row_state(r, nid)
+            row, btn = self._social_rows[nid], self._social_btns[nid]
+            # No entry: this build has no helper for it (Discord), so it is not offered.
+            row.set_visible(st["visible"])
+            any_shown = any_shown or st["visible"]
+            if st["visible"]:
+                row.set_subtitle(_esc(st["subtitle"]))
+                btn.set_label(st["label"])
+                btn.set_sensitive(st["sensitive"])
+        self.social_grp.set_visible(any_shown)
 
     def _clear_steam_key(self) -> None:
         self._dirty_keys.discard("steam_key")
@@ -1056,18 +1082,29 @@ class OnboardingWindow(Adw.ApplicationWindow):
             if pid in self._prov_rows:
                 row = self._prov_rows[pid]
                 btn = self._prov_btns[pid]
-                acc = p.get("account")
-                if not p.get("available"):
-                    row.set_subtitle(_esc(str(p.get("reason") or "Unavailable")))
-                    btn.set_sensitive(False)
-                elif acc:
-                    row.set_subtitle(_esc(f"Connected as {acc.get('name', 'Signed in')}"))
-                    btn.set_label("Reconnect")
-                    btn.set_sensitive(True)
+                if pid == "romm":
+                    acc = p.get("account")
+                    if not p.get("available"):
+                        row.set_subtitle(_esc(str(p.get("reason") or "Unavailable")))
+                        btn.set_sensitive(False)
+                    elif acc:
+                        row.set_subtitle(_esc(f"Connected as {acc.get('name', 'Signed in')}"))
+                        btn.set_label("Reconnect")
+                        btn.set_sensitive(True)
+                    else:
+                        row.set_subtitle("Ready to connect")
+                        btn.set_label("Connect")
+                        btn.set_sensitive(True)
                 else:
-                    row.set_subtitle("Ready to connect")
-                    btn.set_label("Connect" if pid == "romm" else "Sign In")
-                    btn.set_sensitive(True)
+                    st = store_row_state(p)
+                    row.set_subtitle(_esc(st["subtitle"]))
+                    btn.set_label(st["label"])
+                    btn.set_sensitive(st["sensitive"])
+            if pid in getattr(self, "_runtime_rows", {}):
+                st = runtime_row_state(p)
+                self._runtime_rows[pid].set_subtitle(_esc(st["subtitle"]))
+                self._runtime_btns[pid].set_label(st["label"])
+                self._runtime_btns[pid].set_sensitive(st["sensitive"])
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 
@@ -1190,7 +1227,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             self._set_summary("steam", False, "Not detected — install Steam anytime to enable")
 
         connected = []
-        for pid, name in (("epic", "Epic Games"), ("gog", "GOG")):
+        for pid, name, _desc in DESKTOP_STORES:
             acc = (self._providers.get(pid) or {}).get("account")
             if acc:
                 connected.append(f"{name} ({acc.get('name', 'connected')})")

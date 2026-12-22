@@ -11,9 +11,9 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,9 @@ class BundledTool:
     archive_kind: str = "" # "", "targz", "zip"
     archive_member: str = ""
     executable: bool = True
+    # Shipped in this checkout instead of downloaded (relative to the
+    # repository root, or to the installed lib dir): url/sha256 stay empty.
+    local_source: str = ""
 
 
 @dataclass(frozen=True)
@@ -88,6 +91,32 @@ BUNDLED_TOOLS: dict[str, BundledTool] = {
         archive_kind="zip",
         archive_member="GalaxyCommunication.exe",
         executable=False,
+    ),
+    # Pinned exactly as install.sh pins them for the console (P1-20).
+    "optima_cli": BundledTool(
+        id="optima_cli",
+        name="optima-cli",
+        description="Ubisoft Connect CLI: sign-in, ownership-backed library and CDN downloads",
+        url="https://github.com/Starkka15/Optima/releases/download/v0.4.0/optima-cli-linux-x86_64",
+        sha256="76b9ccbd15d47a7e4337723c86e9c04fa5e389d9ae51b94d9ac843e9c08aa952",
+        dest_rel="bin/optima-cli",
+    ),
+    "maxima_cli": BundledTool(
+        id="maxima_cli",
+        name="maxima-cli",
+        description="EA app CLI: sign-in, EA Play library, CDN downloads and game launch",
+        url="https://github.com/Starkka15/Maxima/releases/download/v0.14.4/maxima-cli-linux-x86_64",
+        sha256="46a467cd0ad4d01eb401ec7c6e6ef159865f396c9e631b1388233ed8090e2aaf",
+        dest_rel="bin/maxima-cli",
+    ),
+    "maxima_bootstrap": BundledTool(
+        id="maxima_bootstrap",
+        name="maxima-bootstrap",
+        description="Mudos's launch shim maxima-cli runs EA games through (umu-run)",
+        url="",
+        sha256="",
+        dest_rel="bin/maxima-bootstrap",
+        local_source="system/lib/mudos-maxima-bootstrap",
     ),
     "ludusavi": BundledTool(
         id="ludusavi",
@@ -194,6 +223,33 @@ SYSTEM_PACKAGES: dict[str, SystemPackage] = {
         apt="python3-cryptography",
         check_modules=("cryptography",),
     ),
+    "xvfb": SystemPackage(
+        id="xvfb",
+        name="Xvfb",
+        description="Invisible display Battle.net installs its games on, in the background",
+        pacman="xorg-server-xvfb",
+        dnf="xorg-x11-server-Xvfb",
+        apt="xvfb",
+        check_bins=("Xvfb",),
+    ),
+    "xdotool": SystemPackage(
+        id="xdotool",
+        name="xdotool",
+        description="Confirms Battle.net's install dialog on that invisible display",
+        pacman="xdotool",
+        dnf="xdotool",
+        apt="xdotool",
+        check_bins=("xdotool",),
+    ),
+    "curl": SystemPackage(
+        id="curl",
+        name="curl",
+        description="Downloads the Ubisoft Connect and Battle.net Windows clients",
+        pacman="curl",
+        dnf="curl",
+        apt="curl",
+        check_bins=("curl",),
+    ),
     "webkit": SystemPackage(
         id="webkit",
         name="WebKitGTK 6",
@@ -239,6 +295,29 @@ FEATURES: tuple[FeatureSpec, ...] = (
         packages=("xodus", "umu-launcher", "webkit"),
     ),
     FeatureSpec(
+        id="ea",
+        title="EA app",
+        subtitle="Your EA and EA Play library via maxima-cli and GE-Proton (no EA app needed)",
+        default_enabled=False,
+        bundled=("maxima_cli", "maxima_bootstrap"),
+        packages=("umu-launcher", "webkit"),
+    ),
+    FeatureSpec(
+        id="ubisoft",
+        title="Ubisoft Connect",
+        subtitle="Your Ubisoft library via optima-cli; the Ubisoft Connect runtime signs in once",
+        default_enabled=False,
+        bundled=("optima_cli",),
+        packages=("umu-launcher", "curl"),
+    ),
+    FeatureSpec(
+        id="battlenet",
+        title="Battle.net",
+        subtitle="Your Battle.net games through the Battle.net runtime, installed in the background",
+        default_enabled=False,
+        packages=("umu-launcher", "curl", "xvfb", "xdotool", "webkit"),
+    ),
+    FeatureSpec(
         id="emulation",
         title="Emulation &amp; RomM",
         subtitle="Play local ROMs or connect a self-hosted RomM server with RetroAchievements",
@@ -272,6 +351,8 @@ FEATURES: tuple[FeatureSpec, ...] = (
         title="Pre-Seed Accounts on USB Sticks",
         subtitle="Sign a new console in to your stores from here: the USB creator encrypts the sign-ins with a PIN",
         default_enabled=True,
+        # EA and Ubisoft sign in through their CLIs in the staging daemon too.
+        bundled=("maxima_cli", "maxima_bootstrap", "optima_cli"),
         packages=("cryptography", "webkit"),
     ),
     FeatureSpec(
@@ -303,17 +384,22 @@ def _libexec_search_dirs() -> list[Path]:
     return dirs
 
 
+def _local_source(spec: BundledTool) -> Path | None:
+    """A tool this repository checkout ships, e.g. maxima-bootstrap
+    (install-desktop.sh installs it with the app, downloads or not)."""
+    if not spec.local_source:
+        return None
+    cand = Path(__file__).resolve().parents[2] / spec.local_source
+    return cand if cand.is_file() else None
+
+
 def is_bundled_installed(tool_id: str) -> bool:
     spec = BUNDLED_TOOLS[tool_id]
     for root in _libexec_search_dirs():
         dest = root / spec.dest_rel
-        if dest.is_file():
-            if not spec.executable or os.access(dest, os.X_OK):
-                return True
-    if spec.executable and spec.dest_rel.startswith("bin/"):
-        if shutil.which(Path(spec.dest_rel).name):
+        if dest.is_file() and (not spec.executable or os.access(dest, os.X_OK)):
             return True
-    return False
+    return bool(spec.executable and spec.dest_rel.startswith("bin/") and shutil.which(Path(spec.dest_rel).name))
 
 
 def find_tool(name: str) -> str:
@@ -344,6 +430,7 @@ def is_package_installed(pkg_id: str) -> bool:
             ["flatpak", "info", spec.check_flatpak],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            check=False,
         )
         if r.returncode == 0:
             return True
@@ -462,6 +549,18 @@ def install_bundled_tool(
     spec = BUNDLED_TOOLS[tool_id]
     dest = user_libexec_dir() / spec.dest_rel
     dest.parent.mkdir(parents=True, exist_ok=True)
+
+    if spec.local_source:
+        src = _local_source(spec)
+        if src is None:
+            raise RuntimeError(f"{spec.name} is not in this Mudos copy; run desktop/install-desktop.sh again")
+        tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
+        shutil.copyfile(src, tmp_dest)
+        os.chmod(tmp_dest, 0o755 if spec.executable else 0o644)
+        tmp_dest.replace(dest)
+        if on_progress:
+            on_progress(1.0, f"Installed {spec.name}")
+        return dest
 
     if on_progress:
         on_progress(0.05, f"Downloading {spec.name}…")

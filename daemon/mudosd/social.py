@@ -412,6 +412,12 @@ class Social:
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        # Mudos Desktop has no background poll (start() is console-only): a
+        # sign-in that finishes in the background (Discord's device flow, the
+        # Fluxer handoff) is checked once instead, so social.changed still
+        # reaches the app and its sign-in dialog can close.
+        self._once: asyncio.Task | None = None
+        self._once_again = False
         self._state_path = ctx.paths.data / "social.json"
         try:
             self._state = json.loads(self._state_path.read_text())
@@ -579,6 +585,8 @@ class Social:
                 "unread": sum(f["unread"] for f in friends), "ready": self._known}
 
     async def rpc_overview(self) -> dict:
+        if self._task is None and not self._known:
+            self._refresh_soon()    # Desktop: the first look, so states leave "checking"
         return self.overview()
 
     async def rpc_watch(self, on: bool = True) -> None:
@@ -712,3 +720,27 @@ class Social:
     def changed(self) -> None:
         """Something signed in or out: check again now."""
         self._wake.set()
+        if self._task is None:
+            self._refresh_soon()
+
+    def _refresh_soon(self) -> None:
+        """One refresh (and its social.changed) without the poll loop; a
+        change while one runs asks for another after it."""
+        if self._once and not self._once.done():
+            self._once_again = True
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._once = loop.create_task(self._refresh_once())
+
+    async def _refresh_once(self) -> None:
+        while True:
+            self._once_again = False
+            try:
+                await self.refresh()
+            except Exception:
+                log.exception("social: refresh failed")
+            if not self._once_again:
+                return

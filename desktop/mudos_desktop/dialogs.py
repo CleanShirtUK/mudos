@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import gi
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 try:
     gi.require_version("WebKit", "6.0")
@@ -19,7 +20,16 @@ except (ImportError, ValueError):
 
 from .daemon import DaemonClient
 from .guides import KEY_GUIDES, make_link_button, open_url
-
+from .signin_logic import (
+    battlenet_cert_host_ok,
+    cookie_capture,
+    cookie_payload,
+    handoff_failure,
+    link_target,
+    navigation_verdict,
+    network_signed_in,
+    uri_scheme,
+)
 
 # No passkeys: Microsoft's sign-in asks for "Face, fingerprint, PIN or security
 # key" whenever the page sees WebAuthn, and WebKitGTK cannot answer it here.
@@ -152,7 +162,7 @@ def _present_provider_dialog(
             if not raw_u:
                 on_toast("Enter your RomM server address first")
                 return
-            if not re.match(r"^https?://", raw_u, re.I):
+            if not re.match(r"^https?://", raw_u, re.IGNORECASE):
                 raw_u = "http://" + raw_u
             normalized["url"] = raw_u
             open_romm_btn.set_tooltip_text(f"{raw_u}/settings/control-panel")
@@ -239,28 +249,22 @@ def _present_provider_dialog(
     elif info.get("host"):
         _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done)
     elif HAS_WEBKIT and info.get("url") and info.get("capture"):
-        # Embedded WebKitGTK OAuth dialog (#3): automatically captures the redirect
-        # and closes itself as soon as Epic/GOG sign-in completes!
+        # Embedded WebKitGTK OAuth dialog (#3): captures the redirect (or EA's
+        # session cookies) and closes itself as soon as sign-in completes.
         url = str(info.get("url") or "")
-        capture_re = re.compile(str(info.get("capture") or ""))
         dlg.set_content_width(680)
         dlg.set_content_height(720)
-        box.set_margin_top(0)
-        box.set_margin_bottom(0)
-        box.set_margin_start(0)
-        box.set_margin_end(0)
+        for setter in (box.set_margin_top, box.set_margin_bottom, box.set_margin_start, box.set_margin_end):
+            setter(0)
         box.set_spacing(0)
 
         banner = Gtk.Label(
             label=f"Sign in to {title} below — this window will close automatically once complete.",
-            margin_top=8, margin_bottom=8, margin_start=12, margin_end=12, xalign=0,
+            margin_top=8, margin_bottom=8, margin_start=12, margin_end=12, xalign=0, wrap=True,
         )
         banner.add_css_class("dim-label")
         box.append(banner)
 
-        sso_ucm = WebKit.UserContentManager()
-        _no_passkeys(sso_ucm)
-        wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=sso_ucm)
         done_flag = {"done": False}
 
         def complete_captured(captured_text: str) -> None:
@@ -286,48 +290,20 @@ def _present_provider_dialog(
                 finished,
             )
 
-        def on_load_changed(view, event) -> None:
-            uri = view.get_uri() or ""
-            if not uri or not capture_re.search(uri):
-                return
-            if re.search(r"[?&]code=", uri):
-                complete_captured(uri + "\n")
-                return
-            if event == WebKit.LoadEvent.FINISHED:
-                def _js_cb(v, res):
-                    body = ""
-                    try:
-                        val = v.evaluate_javascript_finish(res)
-                        body = val.to_string() if val else ""
-                    except Exception:  # noqa: BLE001
-                        body = ""
-                    complete_captured(uri + "\n" + body)
-
-                view.evaluate_javascript("document.body ? document.body.innerText : ''", -1, None, None, None, _js_cb)
-
-        wv.connect("load-changed", on_load_changed)
-
-        # SSO buttons (Google, Apple, Xbox, PlayStation…) open pop-ups. Without a
-        # "create" handler WebKit refuses window.open() and Epic/GOG just reload
-        # the page (UAT DSK-03). Pop-ups share the view's session and opener, so
-        # the provider's postMessage back to the login page still works.
-        wv.get_settings().set_javascript_can_open_windows_automatically(True)
-
-        def on_create(view, _action):
-            popup = WebKit.WebView(related_view=view, vexpand=True, hexpand=True)
-            win = Gtk.Window(title=f"Sign in to {title}", default_width=520, default_height=680,
-                             transient_for=parent_win, modal=True, child=popup)
-            popup.connect("ready-to-show", lambda *_: win.present())
-            popup.connect("close", lambda *_: win.destroy())
-            popup.connect("load-changed", on_load_changed)  # a redirect may land in the pop-up
-            dlg.connect("closed", lambda *_: win.destroy())
-            return popup
-
-        wv.connect("create", on_create)
-        wv.load_uri(url)
+        web = SignInWeb(
+            parent_win, title,
+            capture=str(info.get("capture") or ""),
+            cookie_domain=str(info.get("captureCookieDomain") or ""),
+            cookie_names=[str(n) for n in info.get("captureCookieNames") or []],
+            on_captured=complete_captured,
+            on_status=banner.set_text,
+            is_done=lambda: done_flag["done"],
+        )
+        dlg.connect("closed", lambda *_: web.close())
+        web.view.load_uri(url)
 
         stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        stack.add_named(wv, "web")
+        stack.add_named(web.view, "web")
         manual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
                          margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
         _manual_oauth(manual, dlg, parent_win, daemon, provider_id, title, info, on_toast, on_done)
@@ -344,6 +320,7 @@ def _present_provider_dialog(
             stack.set_visible_child_name("manual")
             banner.set_text(f"Sign in to {title} in your browser, then paste the result below.")
             fallback_bar.set_visible(False)
+            web.close_popups()
             open_url(url, parent_win)
 
         ext_btn.connect("clicked", use_external)
@@ -355,6 +332,217 @@ def _present_provider_dialog(
     tv.set_content(box)
     dlg.set_child(tv)
     dlg.present(parent_win)
+
+
+class SignInWeb:
+    """A store's sign-in page and the pop-ups it opens (Microsoft, Google,
+    Apple… SSO), on one ephemeral network session.
+
+    - Every view gets the same settings and user scripts (``NO_PASSKEY_JS``):
+      a pop-up made with only ``related_view`` gets fresh ones, so Microsoft's
+      SSO pop-up saw WebAuthn and waited for a passkey forever (EA lock-up).
+    - A navigation to the capture URL finishes the sign-in, and one to a
+      non-web scheme (EA's ``qrc:///html/login_successful.html``) is stopped
+      before WebKit fails it with an error page; with cookie capture
+      (EA: ``remid``/``sid`` on ``ea.com``, as the console's WebSignIn.qml)
+      the session cookies finish it instead.
+    - Pop-ups are plain windows over the app (not modal, so nothing can lock
+      the dialog behind them), closed when the page closes them, when the
+      sign-in finishes and when the dialog closes.
+    """
+
+    COOKIE_TRIES = 6          # × 0.5 s for EA to set its cookies after the redirect
+
+    def __init__(self, parent_win, title: str, *, capture: str, cookie_domain: str = "",
+                 cookie_names: list[str] | None = None, on_captured: Callable[[str], None],
+                 on_status: Callable[[str], None], is_done: Callable[[], bool]) -> None:
+        self.parent_win = parent_win
+        self.title = title
+        self.capture = re.compile(capture) if capture else None
+        self.cookie_domain = cookie_domain
+        self.cookie_names = list(cookie_names or [])
+        self.on_captured = on_captured
+        self.on_status = on_status
+        self.is_done = is_done
+        self.popups: list[Gtk.Window] = []
+        self._cookie_source = 0
+        self._closed = False
+        self.session = WebKit.NetworkSession.new_ephemeral()
+        ucm = WebKit.UserContentManager()
+        _no_passkeys(ucm)
+        self.view = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm,
+                                   network_session=self.session)
+        # SSO buttons (Google, Apple, Xbox, PlayStation…) open pop-ups. Without a
+        # "create" handler WebKit refuses window.open() and Epic/GOG just reload
+        # the page (UAT DSK-03).
+        self.view.get_settings().set_javascript_can_open_windows_automatically(True)
+        self._watch(self.view)
+
+    # ---- every view: the page and its pop-ups -------------------------------
+    def _watch(self, view) -> None:
+        view.connect("decide-policy", self._on_decide)
+        view.connect("load-changed", self._on_load_changed)
+        view.connect("load-failed", self._on_load_failed)
+        view.connect("create", self._on_create)
+
+    def _finish(self, captured: str) -> None:
+        if self._closed or self.is_done():
+            return
+        self._stop_cookie_wait()
+        self.close_popups()
+        self.on_captured(captured)
+
+    def _on_decide(self, _view, decision, dtype) -> bool:
+        if dtype not in (WebKit.PolicyDecisionType.NAVIGATION_ACTION, WebKit.PolicyDecisionType.NEW_WINDOW_ACTION):
+            return False
+        try:
+            uri = decision.get_navigation_action().get_request().get_uri() or ""
+        except (AttributeError, TypeError):
+            return False
+        verdict = navigation_verdict(uri, self.capture)
+        if verdict == "allow":
+            return False
+        decision.ignore()
+        if verdict == "capture":
+            self._finish(uri + "\n")
+        else:
+            self._handoff_blocked(uri)
+        return True
+
+    def _handoff_blocked(self, uri: str) -> None:
+        """A redirect to an app's own scheme: with cookie capture the sign-in
+        is in the cookies by now; otherwise say so instead of an error page."""
+        if self.cookie_domain and self.cookie_names:
+            self.on_status(f"Completing {self.title} sign-in…")
+            self._read_cookies(self.COOKIE_TRIES)
+        else:
+            scheme = uri_scheme(uri) or "app"
+            self.on_status(f"{self.title} tried to open a {scheme}: link this window cannot follow. "
+                           "Use the external browser below instead.")
+
+    def _on_load_changed(self, view, event) -> None:
+        uri = view.get_uri() or ""
+        if not uri or self.capture is None or not self.capture.search(uri):
+            return
+        if re.search(r"[?&]code=", uri):
+            self._finish(uri + "\n")
+            return
+        if event == WebKit.LoadEvent.FINISHED:
+            def _js_cb(v, res):
+                body = ""
+                try:
+                    val = v.evaluate_javascript_finish(res)
+                    body = val.to_string() if val else ""
+                except Exception:  # noqa: BLE001
+                    body = ""
+                self._finish(uri + "\n" + body)
+
+            view.evaluate_javascript("document.body ? document.body.innerText : ''", -1, None, None, None, _js_cb)
+
+    def _on_load_failed(self, _view, _event, failing_uri, error) -> bool:
+        uri = failing_uri or ""
+        verdict = navigation_verdict(uri, self.capture)
+        if verdict == "capture":
+            self._finish(uri + "\n")      # the landing page may not load; its URL is enough
+            return True
+        message = str(getattr(error, "message", "") or "")
+        if verdict == "block" or (self.cookie_domain and handoff_failure(message)):
+            # WebKit refused a redirect to a non-HTTP(S) scheme (EA's qrc://).
+            self._handoff_blocked(uri)
+            return True
+        return False
+
+    # ---- EA: the session cookies --------------------------------------------
+    def _read_cookies(self, tries: int) -> None:
+        self._stop_cookie_wait()
+        mgr = self.session.get_cookie_manager()
+
+        def done(found: dict[str, str]) -> None:
+            if self._closed or self.is_done():
+                return
+            payload = cookie_payload(found, self.cookie_names)
+            if payload:
+                self._finish(payload)
+            elif tries > 1:
+                def again() -> bool:
+                    self._cookie_source = 0
+                    self._read_cookies(tries - 1)
+                    return False
+                self._cookie_source = GLib.timeout_add(500, again)
+            else:
+                self.on_status(f"{self.title} sign-in did not finish. Close this window and try again.")
+
+        def triples(cookies) -> list[tuple[str, str, str]]:
+            return [(c.get_domain() or "", c.get_name() or "", c.get_value() or "") for c in cookies or []]
+
+        if hasattr(mgr, "get_all_cookies"):
+            def got_all(m, res):
+                try:
+                    cookies = m.get_all_cookies_finish(res)
+                except GLib.Error:
+                    cookies = []
+                done(cookie_capture(triples(cookies), self.cookie_domain, self.cookie_names))
+
+            mgr.get_all_cookies(None, got_all)
+            return
+
+        uris = [f"https://{h}{self.cookie_domain}/" for h in ("", "accounts.", "signin.", "www.")]
+        found: dict[str, str] = {}
+
+        def got(m, res, rest):
+            try:
+                found.update(cookie_capture(triples(m.get_cookies_finish(res)), self.cookie_domain, self.cookie_names))
+            except GLib.Error:
+                pass
+            if rest:
+                m.get_cookies(rest[0], None, got, rest[1:])
+            else:
+                done(found)
+
+        mgr.get_cookies(uris[0], None, got, uris[1:])
+
+    def _stop_cookie_wait(self) -> None:
+        if self._cookie_source:
+            GLib.source_remove(self._cookie_source)
+            self._cookie_source = 0
+
+    # ---- pop-ups ------------------------------------------------------------
+    def _on_create(self, view, _action):
+        if self._closed:
+            return None
+        # Same settings and user scripts as the page (WebKit gives a view made
+        # with only related_view fresh ones: no NO_PASSKEY_JS); related_view
+        # shares the network session and the opener, so the provider's
+        # postMessage back to the login page still works.
+        popup = WebKit.WebView(related_view=view, settings=view.get_settings(),
+                               user_content_manager=view.get_user_content_manager(),
+                               vexpand=True, hexpand=True)
+        win = Gtk.Window(title=f"Sign in to {self.title}", default_width=520, default_height=680,
+                         transient_for=self.parent_win, modal=False, destroy_with_parent=True, child=popup)
+        self.popups.append(win)
+        self._watch(popup)
+        popup.connect("ready-to-show", lambda *_: self._closed or win.present())
+        popup.connect("close", lambda *_: self._drop_popup(win))
+        win.connect("close-request", lambda *_: (self._drop_popup(win), True)[1])
+        return popup
+
+    def _drop_popup(self, win: Gtk.Window) -> None:
+        if win in self.popups:
+            self.popups.remove(win)
+            win.destroy()
+
+    def close_popups(self) -> None:
+        for win in list(self.popups):
+            self._drop_popup(win)
+
+    def close(self) -> None:
+        """The dialog closed: nothing of this sign-in stays open."""
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_cookie_wait()
+        self.close_popups()
+        self.view.stop_loading()
 
 
 def _manual_oauth(
@@ -709,3 +897,279 @@ def _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done
 
     dlg.connect("closed", on_closed)
     open_page(str(info.get("url") or ""), state["session"], info.get("headers") or {})
+
+
+# ---- Discord & Fluxer: a sign-in approved in the browser --------------------
+SOCIAL_NAMES = {"discord": "Discord", "fluxer": "Fluxer"}
+SOCIAL_POLL_SECONDS = 3
+
+
+def open_social_signin_dialog(
+    parent_win: Gtk.Window,
+    daemon: DaemonClient,
+    network: str,
+    on_toast: Callable[[str], None],
+    on_done: Callable[[], None] | None = None,
+) -> None:
+    """Start a device sign-in (Discord's device flow, Fluxer's handoff) and
+    show its code until the daemon says the network is signed in, then close.
+
+    The daemon finishes these in the background; the dialog follows
+    ``social.changed`` and also asks ``social.overview`` every few seconds
+    (a notification can be missed), and stops both when it closes."""
+    name = SOCIAL_NAMES.get(network, network.title())
+
+    def started(r, err) -> None:
+        if err:
+            on_toast(str(err))
+            return
+        _present_social_dialog(parent_win, daemon, network, name, r if isinstance(r, dict) else {},
+                               on_toast, on_done)
+
+    daemon.call("social.signIn", {"network": network}, started)
+
+
+def _present_social_dialog(parent_win, daemon, network, name, start, on_toast, on_done) -> None:
+    url = str(start.get("url") or "")
+    code = str(start.get("code") or "")
+    dlg = Adw.Dialog(title=f"Sign in to {name}", content_width=460, content_height=340)
+    tv = Adw.ToolbarView()
+    tv.add_top_bar(Adw.HeaderBar())
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                  margin_top=16, margin_bottom=20, margin_start=20, margin_end=20)
+    intro = Gtk.Label(label=f"Approve Mudos in your browser to sign in to {name}. "
+                            "This window closes by itself once you are signed in.", wrap=True, xalign=0)
+    intro.add_css_class("dim-label")
+    box.append(intro)
+    if code:
+        code_lbl = Gtk.Label(label=code, selectable=True)
+        code_lbl.add_css_class("title-1")
+        code_lbl.add_css_class("monospace")
+        box.append(code_lbl)
+    status = Gtk.Label(label="Waiting for your approval…", wrap=True, xalign=0)
+    box.append(status)
+    spinner = Gtk.Spinner(spinning=True, halign=Gtk.Align.CENTER)
+    box.append(spinner)
+    if url:
+        open_btn = Gtk.Button(label=f"Open {name} in Browser")
+        open_btn.add_css_class("pill")
+        open_btn.connect("clicked", lambda *_: open_url(url, parent_win))
+        box.append(open_btn)
+    tv.set_content(box)
+    dlg.set_child(tv)
+
+    state = {"done": False, "source": 0}
+
+    def finish() -> None:
+        if state["done"]:
+            return
+        state["done"] = True
+        on_toast(f"Signed in to {name}")
+        dlg.close()         # on_closed refreshes the rows (on_done)
+
+    def check(overview) -> None:
+        if not state["done"] and network_signed_in(overview, network):
+            finish()
+
+    def on_notify(method: str, params) -> bool:
+        if method == "social.changed":
+            check(params)
+        elif (method == "signin.failed" and isinstance(params, dict)
+              and params.get("provider") == network and not state["done"]):
+            status.set_text(str(params.get("message") or "Sign-in failed. Close this window and try again."))
+            spinner.set_spinning(False)
+        return False        # run once (GLib.idle_add)
+
+    def poll() -> bool:
+        if state["done"]:
+            state["source"] = 0
+            return False
+        daemon.call("social.overview", {}, lambda r, e: None if e else check(r))
+        return True
+
+    def on_closed(*_a) -> None:
+        daemon.off_notification(on_notify)
+        if state["source"]:
+            GLib.source_remove(state["source"])
+            state["source"] = 0
+        if not state["done"] and network == "fluxer":
+            daemon.call("social.cancelSignIn", {"network": network}, lambda *_: None)
+        if on_done:
+            on_done()
+
+    daemon.on_notification(on_notify)
+    state["source"] = GLib.timeout_add_seconds(SOCIAL_POLL_SECONDS, poll)
+    dlg.connect("closed", on_closed)
+    dlg.present(parent_win)
+    if url:
+        open_url(url, parent_win)
+
+
+# ---- a launcher's browser request (game.openUrl) ----------------------------
+BATTLENET_GONE_SECONDS = 10
+
+
+def watch_game_links(daemon: DaemonClient, get_parent: Callable[[], Gtk.Window | None],
+                     on_toast: Callable[[str], None]) -> None:
+    """Open what a launcher asks its browser for (once per daemon): Battle.net's
+    runtime sign-in in Mudos's own window, anything else in the user's browser.
+
+    On Mudos Desktop the Battle.net prefix's browser is Mudos's link handler:
+    the user's browser refuses the runtime's https://localbattle.net callback
+    (a self-signed certificate), so the Wine client never got its token."""
+    if getattr(daemon, "_mudos_links_watched", False):
+        return
+    daemon._mudos_links_watched = True  # type: ignore[attr-defined]
+    open_windows: dict[str, Adw.Dialog] = {}
+
+    def on_notify(method: str, params) -> bool:
+        if method == "game.openUrl":
+            target = link_target(params)
+            parent = get_parent()
+            if target == "browser":
+                open_url(str(params["url"]), parent)
+            elif target == "battlenet" and parent is not None:
+                gid = str(params.get("gameId") or "")
+                if old := open_windows.pop(gid, None):
+                    old.close()
+                open_windows[gid] = open_battlenet_link_dialog(
+                    parent, daemon, params, on_toast, on_closed=lambda g=gid: open_windows.pop(g, None))
+            elif target == "battlenet":
+                open_url(str(params["url"]), None)
+        return False
+
+    daemon.on_notification(on_notify)
+
+
+def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, params: dict,
+                               on_toast: Callable[[str], None],
+                               on_closed: Callable[[], None] | None = None):
+    """Battle.net's runtime sign-in page, trusting only the runtime's own
+    loopback certificate (``localCert`` for ``localbattle.net``), and closed
+    when the client has its token (``game.authConfirmed``) or has closed."""
+    game_id = str(params.get("gameId") or "")
+    url = str(params.get("url") or "")
+    dlg = Adw.Dialog(title="Sign in to Battle.net", content_width=560, content_height=760)
+    tv = Adw.ToolbarView()
+    tv.add_top_bar(Adw.HeaderBar())
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    banner = Gtk.Label(label="Sign in to Battle.net below — Mudos hands the sign-in to the Battle.net "
+                             "app and closes this window by itself.",
+                       margin_top=8, margin_bottom=8, margin_start=12, margin_end=12, xalign=0, wrap=True)
+    banner.add_css_class("dim-label")
+    box.append(banner)
+
+    if not HAS_WEBKIT:
+        msg = Gtk.Label(label="Battle.net's sign-in needs WebKitGTK (the webkitgtk-6.0 package) to hand the "
+                              "sign-in back to the Battle.net app. Install it, then sign in again.",
+                        wrap=True, xalign=0, margin_start=12, margin_end=12)
+        box.append(msg)
+        tv.set_content(box)
+        dlg.set_child(tv)
+        dlg.present(parent_win)
+        return dlg
+
+    session = WebKit.NetworkSession.new_ephemeral()
+    pem = str(params.get("localCert") or "")
+    host = str(params.get("localCertHost") or "localbattle.net")
+    trusted = {"cert": None}
+    if pem:
+        try:
+            from gi.repository import Gio
+            trusted["cert"] = Gio.TlsCertificate.new_from_pem(pem, -1)
+            session.allow_tls_certificate_for_host(trusted["cert"], host)
+        except (GLib.Error, TypeError, ValueError):
+            trusted["cert"] = None
+    ucm = WebKit.UserContentManager()
+    _no_passkeys(ucm)
+    wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm, network_session=session)
+    wv.get_settings().set_javascript_can_open_windows_automatically(True)
+    box.append(wv)
+    popups: list[Gtk.Window] = []
+    state = {"done": False}
+
+    def on_tls(view, failing_uri, certificate, _errors) -> bool:
+        # Only the runtime's loopback listener, and only its own certificate.
+        if not battlenet_cert_host_ok(failing_uri or "", host):
+            return False
+        cert = trusted["cert"]
+        if cert is not None and not cert.is_same(certificate):
+            return False
+        if cert is None:
+            subject = certificate.get_subject_name() if hasattr(certificate, "get_subject_name") else ""
+            if "Blizzard Battle.net Local Cert" not in str(subject or ""):
+                return False
+        session.allow_tls_certificate_for_host(certificate, host)
+        view.load_uri(failing_uri)
+        return True
+
+    def on_create(view, _action):
+        popup = WebKit.WebView(related_view=view, settings=view.get_settings(),
+                               user_content_manager=view.get_user_content_manager(), vexpand=True, hexpand=True)
+        win = Gtk.Window(title="Sign in to Battle.net", default_width=520, default_height=680,
+                         transient_for=parent_win, modal=False, destroy_with_parent=True, child=popup)
+        popups.append(win)
+
+        def drop(*_a) -> bool:
+            if win in popups:
+                popups.remove(win)
+                win.destroy()
+            return True
+
+        popup.connect("ready-to-show", lambda *_: win.present())
+        popup.connect("close", drop)
+        popup.connect("load-failed-with-tls-errors", on_tls)
+        popup.connect("create", on_create)
+        win.connect("close-request", drop)
+        return popup
+
+    wv.connect("load-failed-with-tls-errors", on_tls)
+    wv.connect("create", on_create)
+
+    def finish(text: str) -> None:
+        if state["done"]:
+            return
+        state["done"] = True
+        on_toast(text)
+        dlg.close()
+
+    gone = {"source": 0}
+
+    def stop_gone_timer() -> None:
+        if gone["source"]:
+            GLib.source_remove(gone["source"])
+            gone["source"] = 0
+
+    def client_gone() -> bool:
+        gone["source"] = 0
+        finish("Battle.net closed before it was signed in")
+        return False
+
+    def on_notify(method: str, p) -> bool:
+        if method == "game.authConfirmed" and isinstance(p, dict) and p.get("gameId") == game_id:
+            finish("Battle.net runtime signed in")
+        elif method == "game.state":
+            if isinstance(p, dict) and p.get("gameId") == game_id:
+                stop_gone_timer()        # still (or again) running: Battle.net restarts itself
+            elif not gone["source"]:
+                # The client is gone: nothing left to hand the sign-in to.
+                gone["source"] = GLib.timeout_add_seconds(BATTLENET_GONE_SECONDS, client_gone)
+        return False
+
+    def closed(*_a) -> None:
+        daemon.off_notification(on_notify)
+        stop_gone_timer()
+        for win in popups:
+            win.destroy()
+        popups.clear()
+        wv.stop_loading()
+        if on_closed:
+            on_closed()
+
+    daemon.on_notification(on_notify)
+    dlg.connect("closed", closed)
+    tv.set_content(box)
+    dlg.set_child(tv)
+    dlg.present(parent_win)
+    wv.load_uri(url)
+    return dlg

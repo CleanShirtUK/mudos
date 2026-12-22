@@ -18,15 +18,19 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from gi.repository import Adw, GLib, Gtk
 
 from ..daemon import DaemonClient
-from ..dialogs import open_provider_signin_dialog
-from ..guides import open_url
-from .seed_rows import SOCIAL, handoff_toast, social_row
+from ..dialogs import (
+    open_provider_signin_dialog,
+    open_social_signin_dialog,
+    watch_game_links,
+)
+from .seed_rows import SOCIAL, social_row
 
 STORES = (
     ("epic", "Epic Games"),
@@ -195,14 +199,23 @@ class AccountsGroup(Adw.PreferencesGroup):
         self._sync_sensitive()
         if self.active:
             client = self.staging.start()
-            client.on_connected(lambda ok: ok and self.refresh())
-            client.on_notification(self._on_notification)
+            if not getattr(client, "_mudos_accounts_watched", False):
+                # Once per staging daemon: toggling the switch keeps the same one.
+                client._mudos_accounts_watched = True  # type: ignore[attr-defined]
+                client.on_connected(lambda ok: ok and self.refresh())
+                client.on_notification(self._on_notification)
+                # The Battle.net runtime's sign-in page comes back as game.openUrl.
+                watch_game_links(client, lambda: self.parent_win, self.on_toast)
             if client.connected:
                 self.refresh()
 
-    def _on_notification(self, method: str, _params) -> None:
-        if method in ("provider.changed", "library.changed", "social.changed", "signin.failed"):
-            GLib.idle_add(lambda: self.refresh() and False)
+    def _on_notification(self, method: str, _params) -> bool:
+        if method in ("provider.changed", "library.changed", "social.changed", "signin.failed",
+                      "game.authConfirmed"):
+            self.refresh()
+        elif method == "game.state" and _params is None:
+            self.refresh()      # a runtime sign-in closed
+        return False        # called through GLib.idle_add: once
 
     def refresh(self) -> None:
         client = self.staging.client
@@ -285,20 +298,12 @@ class AccountsGroup(Adw.PreferencesGroup):
         client.call("library.clientSignIn", {"provider": pid}, done)
 
     def _sign_in_discord(self) -> None:
+        """Discord's device flow on the staging daemon, in a dialog that shows
+        the code and closes once Discord is connected (social.changed)."""
         client = self.staging.client
         if client is None:
             return
-
-        def started(r, err) -> None:
-            if err:
-                self.on_toast(str(err))
-                return
-            if isinstance(r, dict) and r.get("url"):
-                open_url(str(r["url"]), self.parent_win)
-                self.on_toast(handoff_toast(r, "Discord"))
-            self.refresh()
-
-        client.call("social.signIn", {"network": "discord"}, started)
+        open_social_signin_dialog(self.parent_win, client, "discord", self.on_toast, self.refresh)
 
     def _sign_in_fluxer(self) -> None:
         """Fluxer's device handoff, on the staging daemon: a browser page
@@ -310,17 +315,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         if (self._social.get("fluxer") or {}).get("signedIn"):
             client.call("social.signOut", {"network": "fluxer"}, lambda *_: self.refresh())
             return
-
-        def started(r, err) -> None:
-            if err:
-                self.on_toast(str(err))
-                return
-            if isinstance(r, dict) and r.get("url"):
-                open_url(str(r["url"]), self.parent_win)
-                self.on_toast(handoff_toast(r, "Fluxer"))
-            self.refresh()
-
-        client.call("social.signIn", {"network": "fluxer"}, started)
+        open_social_signin_dialog(self.parent_win, client, "fluxer", self.on_toast, self.refresh)
 
     # ---- writing the stick ----------------------------------------------------
     def signed_in(self) -> list[str]:

@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from ..daemon import DaemonClient
 from ..dialogs import (
     open_homesaves_dialog,
     open_provider_signin_dialog,
     open_retroachievements_dialog,
+    open_social_signin_dialog,
 )
 from ..guides import KEY_GUIDES, make_link_button
+from ..signin_logic import (
+    DESKTOP_STORES,
+    RUNTIME_STORES,
+    SOCIAL_NETWORKS,
+    runtime_row_state,
+    social_row_state,
+    store_row_state,
+)
 from .guide_overlay import suppress_steam_guide_hijack
 
 PERF_NAMES = ["Off", "FPS", "Compact", "Detailed", "Full"]
@@ -102,11 +112,13 @@ class SettingsView(Gtk.ScrolledWindow):
         # ---- 2. Other Store & ROM Accounts --------------------------------
         self.accounts_grp = Adw.PreferencesGroup(
             title="Game Sources &amp; Accounts",
-            description="Connect Epic Games, GOG, Xbox / Game Pass, RomM, and RetroAchievements.",
+            description="Connect Epic Games, GOG, Xbox / Game Pass, EA, Ubisoft Connect, Battle.net, "
+                        "RomM, and RetroAchievements.",
         )
         self._account_rows: dict[str, Adw.ActionRow] = {}
-        for pid, title in (("epic", "Epic Games"), ("gog", "GOG"), ("xodus", "Xbox / Game Pass (Xodus)"), ("romm", "RomM Server")):
-            row = Adw.ActionRow(title=title, subtitle="Checking…")
+        self._account_btns: dict[str, Gtk.Button] = {}
+        for pid, title, _desc in (*DESKTOP_STORES, ("romm", "RomM Server", "")):
+            row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle="Checking…")
             if pid == "romm":
                 row.add_suffix(make_link_button("romm", self.parent_win, label="Docs"))
             btn = Gtk.Button(label="Configure", valign=Gtk.Align.CENTER)
@@ -118,6 +130,17 @@ class SettingsView(Gtk.ScrolledWindow):
             )
             row.add_suffix(btn)
             self._account_rows[pid] = row
+            self._account_btns[pid] = btn
+            self.accounts_grp.add(row)
+        # Ubisoft Connect's and Battle.net's Windows clients sign in once too
+        # (Battle.net's page opens in Mudos's own window: watch_game_links).
+        self._runtime_rows: dict[str, tuple[Adw.ActionRow, Gtk.Button]] = {}
+        for pid, title in RUNTIME_STORES:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle="Checking…")
+            btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER, sensitive=False)
+            btn.connect("clicked", lambda *_, p=pid: self._client_sign_in(p))
+            row.add_suffix(btn)
+            self._runtime_rows[pid] = row, btn
             self.accounts_grp.add(row)
 
         self.ra_row = Adw.ActionRow(title="RetroAchievements", subtitle="Checking…")
@@ -132,6 +155,25 @@ class SettingsView(Gtk.ScrolledWindow):
         self.ra_row.add_suffix(ra_btn)
         self.accounts_grp.add(self.ra_row)
         self.page.add(self.accounts_grp)
+
+        # ---- 2b. Friends & Social (Discord, Fluxer) -----------------------
+        self.social_grp = Adw.PreferencesGroup(
+            title="Friends &amp; Social",
+            description="Connect Discord or Fluxer to see friends online and show what you are playing.",
+            visible=False,
+        )
+        self._social: dict[str, Any] = {}
+        self._social_rows: dict[str, tuple[Adw.ActionRow, Gtk.Button]] = {}
+        for nid, title, desc in SOCIAL_NETWORKS:
+            row = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(desc),
+                                visible=False)
+            btn = Gtk.Button(label="Sign In", valign=Gtk.Align.CENTER)
+            btn.connect("clicked", lambda *_, n=nid: self._connect_social(n))
+            row.add_suffix(btn)
+            self._social_rows[nid] = row, btn
+            self.social_grp.add(row)
+        self.page.add(self.social_grp)
+        self.daemon.on_notification(self._on_notification)
 
         self.launchers_grp = Adw.PreferencesGroup(
             title="Game Launchers",
@@ -287,6 +329,50 @@ class SettingsView(Gtk.ScrolledWindow):
         self.daemon.call("saves.homeStatus", {}, self._on_hs_status)
         self.daemon.call("storage.list", {}, self._on_storage_list)
         self.daemon.call("runners.list", {}, self._on_runners_list)
+        self.daemon.call("social.overview", {}, self._on_social)
+
+    def _on_notification(self, method: str, params) -> bool:
+        if method == "social.changed":
+            self._on_social(params, None)
+        elif method in ("game.authConfirmed",) or (method == "game.state" and params is None):
+            self.daemon.call("library.providers", {}, self._on_providers)
+        return False        # called through GLib.idle_add: once
+
+    def _on_social(self, r, err) -> None:
+        if err or not isinstance(r, dict):
+            return
+        self._social = r
+        shown = False
+        for nid, (row, btn) in self._social_rows.items():
+            st = social_row_state(r, nid)
+            row.set_visible(st["visible"])
+            shown = shown or st["visible"]
+            if st["visible"]:
+                row.set_subtitle(GLib.markup_escape_text(st["subtitle"]))
+                btn.set_label(st["label"])
+                btn.set_sensitive(st["sensitive"])
+        self.social_grp.set_visible(shown)
+
+    def _connect_social(self, network: str) -> None:
+        def refresh() -> None:
+            self.daemon.call("social.overview", {}, self._on_social)
+
+        if network == "fluxer" and social_row_state(self._social, "fluxer")["signed_in"]:
+            self.daemon.call("social.signOut", {"network": "fluxer"}, lambda *_: refresh())
+            return
+        open_social_signin_dialog(self.parent_win, self.daemon, network, self.on_toast, on_done=refresh)
+
+    def _client_sign_in(self, provider: str) -> None:
+        _row, btn = self._runtime_rows[provider]
+        btn.set_sensitive(False)
+        self.on_toast("Opening the launcher's sign-in window… It closes by itself once you are signed in.")
+
+        def done(_r, err) -> None:
+            if err:
+                self.on_toast(str(err))
+            self.daemon.call("library.providers", {}, self._on_providers)
+
+        self.daemon.call("library.clientSignIn", {"provider": provider}, done)
 
     def _mark_dirty(self, field: str) -> None:
         if not self._guard:
@@ -358,13 +444,15 @@ class SettingsView(Gtk.ScrolledWindow):
             if isinstance(p.get("managedLauncher"), dict):
                 self.set_launcher_status(p)
             if pid in self._account_rows:
-                acc = p.get("account")
-                if not p.get("available"):
-                    self._account_rows[pid].set_subtitle(str(p.get("reason") or "Unavailable"))
-                elif acc:
-                    self._account_rows[pid].set_subtitle(f"Signed in as {acc.get('name', 'Connected')}")
-                else:
-                    self._account_rows[pid].set_subtitle("Not signed in")
+                st = store_row_state(p)
+                self._account_rows[pid].set_subtitle(GLib.markup_escape_text(st["subtitle"]))
+                self._account_btns[pid].set_sensitive(st["sensitive"])
+            if pid in self._runtime_rows:
+                st = runtime_row_state(p)
+                row, btn = self._runtime_rows[pid]
+                row.set_subtitle(GLib.markup_escape_text(st["subtitle"]))
+                btn.set_label(st["label"])
+                btn.set_sensitive(st["sensitive"])
 
     def set_launcher_status(self, provider: dict) -> None:
         state = provider.get("managedLauncher")
@@ -558,7 +646,7 @@ class SettingsView(Gtk.ScrolledWindow):
         def _done(d, res):
             try:
                 folder = d.select_folder_finish(res)
-            except Exception:
+            except GLib.Error:      # dismissed
                 return
             if not folder:
                 return

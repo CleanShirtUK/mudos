@@ -451,8 +451,12 @@ class Launcher:
                 proc.kill()
             await proc.wait()
 
-    async def start_web_links(self) -> None:
-        """Install the browser command and watch requests for the console session."""
+    async def start_web_links(self, *, register_default: bool = True) -> None:
+        """Install the browser command and watch requests for the console session.
+
+        Mudos Desktop (``register_default=False``) never takes over the
+        user's own browser: only the prefixes that route their links here
+        (Battle.net's, see ``ManagedLauncher.routes_links``) reach the app."""
         spool = web_links.url_spool(self.ctx.paths.home)
         try:
             for old in [*spool.glob("*.url"), *spool.glob(".pending.*")]:
@@ -461,9 +465,10 @@ class Launcher:
                 except OSError:
                     log.warning("could not remove a stale browser request")
             handler = web_links.url_handler(self.ctx.paths.home)
-            command = self.ctx.paths.libexec / "mudos-open-url"
-            self._browser_handler = command if command.is_file() else handler
-            await web_links.register_default(self.ctx.paths.home, self._browser_handler)
+            if register_default:
+                command = self.ctx.paths.libexec / "mudos-open-url"
+                self._browser_handler = command if command.is_file() else handler
+                await web_links.register_default(self.ctx.paths.home, self._browser_handler)
         except OSError as err:
             log.warning("could not configure the console browser: %s", err)
         self._link_task = asyncio.create_task(self._watch_links())
@@ -495,10 +500,7 @@ class Launcher:
             log.exception("%s: launch background helper failed", handle.game_id)
 
     def _start_auth_watch(self, game_id: str) -> None:
-        if (
-            game_id not in ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
-            and not game_id.startswith("battlenet:")
-        ):
+        if not _is_battlenet_session(game_id):
             return
         if (self._auth_watch_task and not self._auth_watch_task.done()
                 and self._auth_watch_game_id == game_id):
@@ -577,17 +579,21 @@ class Launcher:
                 except Exception:  # noqa: BLE001 - show the plain page without logging credentials
                     log.warning("%s: browser session unavailable", provider.id)
             if self.current is current:
+                extra: dict[str, str] = {}
                 if current:
-                    if (
-                        game_id in ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
-                        or game_id.startswith("battlenet:")
-                    ):
+                    if _is_battlenet_session(game_id):
                         bnet = self.ctx.library.providers.get("battlenet")
-                        if bnet and hasattr(bnet, "sync_local_callback_cert"):
+                        if getattr(self.ctx, "mode", "console") == "desktop":
+                            # Mudos Desktop trusts the callback's certificate in
+                            # its own sign-in window: the user's NSS is not ours.
+                            if bnet and hasattr(bnet, "local_callback_cert_pem"):
+                                extra = await _battlenet_callback_cert(bnet)
+                        elif bnet and hasattr(bnet, "sync_local_callback_cert"):
                             await asyncio.to_thread(bnet.sync_local_callback_cert)
                     self._start_auth_watch(game_id)
                 self.ctx.rpc.notify("game.openUrl", {"gameId": game_id, "url": shown,
-                                                     "title": current.get("title", "") if current else ""})
+                                                     "title": current.get("title", "") if current else "",
+                                                     **extra})
 
     def _write_game_file(self, unit: str | None, env: dict[str, str], rewrite: dict | None = None) -> None:
         path = self.ctx.paths.game_file
@@ -1145,6 +1151,30 @@ def _folder_bytes(folder: Path) -> int:
         return sum(f.stat().st_size for f in folder.iterdir() if f.is_file())
     except OSError:
         return 0
+
+
+BATTLENET_SESSIONS = ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
+
+
+def _is_battlenet_session(game_id: str) -> bool:
+    return game_id in BATTLENET_SESSIONS or game_id.startswith("battlenet:")
+
+
+async def _battlenet_callback_cert(bnet, attempts: int = 8, wait: float = 0.5) -> dict[str, str]:
+    """The loopback certificate for Mudos Desktop's Battle.net sign-in window.
+    The client opens its browser as it starts listening: give it a moment."""
+    for attempt in range(attempts):
+        try:
+            pem = await asyncio.to_thread(bnet.local_callback_cert_pem)
+        except Exception:  # noqa: BLE001 - the page still opens; the callback may fail
+            log.warning("battlenet: could not read the local callback certificate")
+            return {}
+        if pem:
+            return {"localCert": pem, "localCertHost": "localbattle.net"}
+        if attempt + 1 < attempts:
+            await asyncio.sleep(wait)
+    log.info("battlenet: no local callback certificate yet")
+    return {}
 
 
 def _client_sign_in_stage(game_id: str, title: str) -> tuple[str, str] | None:
