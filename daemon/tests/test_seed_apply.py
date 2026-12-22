@@ -176,6 +176,18 @@ class SeedApplyTests(unittest.TestCase):
         request = json.loads(second.sendall.call_args.args[0])
         self.assertEqual(request["params"]["path"], str(self.local))
 
+    def test_notifications_before_the_reply_are_skipped(self):
+        # B31: the daemon pushes notifications to every client; the first
+        # line was taken as the answer and the seed copy deleted too early.
+        conn = MagicMock()
+        conn.__enter__.return_value = conn
+        conn.makefile.return_value = io.StringIO(
+            '{"jsonrpc":"2.0","method":"provider.changed","params":{"id":"epic"}}\n'
+            '{"jsonrpc":"2.0","method":"game.state","params":null}\n'
+            '{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n')
+        with patch.object(seed.socket, "socket", return_value=conn):
+            self.assertTrue(seed.call_mudosd_apply(self.local, self.user))
+
     def test_daemon_timeout_reports_failure(self):
         with patch.object(seed, "SOCKET_WAIT", 0), self.assertLogs(seed.log, "ERROR") as messages:
             self.assertFalse(seed.call_mudosd_apply(self.local, self.user))

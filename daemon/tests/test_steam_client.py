@@ -82,6 +82,7 @@ class ClientStateTest(unittest.TestCase):
 
     def _state(self, steam_pids: str, helper: bool, age: float | None):
         from unittest import mock
+
         from mudosd.providers import steam
 
         def run(argv, **kw):
@@ -109,6 +110,7 @@ class ClientStateTest(unittest.TestCase):
 
     def test_process_age_of_this_process(self):
         import os
+
         from mudosd.providers.steam import _process_age
         age = _process_age(str(os.getpid()))
         self.assertIsNotNone(age)
@@ -174,6 +176,7 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
     def _provider(self, *, running: bool, usable: list[bool], start_client=None):
         from types import SimpleNamespace
         from unittest import mock
+
         from mudosd.providers import steam
         p = steam.SteamProvider.__new__(steam.SteamProvider)
         p.exe = "aurelia"
@@ -240,6 +243,7 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_giving_up_keeps_one_retry_that_waits_again(self):
         from unittest import mock
+
         from mudosd.providers import steam
         p, stages, state, patches = self._provider(running=True, usable=[False])
         patches.append(mock.patch.object(steam, "CLIENT_SIGN_IN_WAIT", 0))
@@ -249,6 +253,7 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_wait_stops_when_the_client_quits(self):
         from unittest import mock
+
         from mudosd.providers import steam
         p, stages, state, patches = self._provider(running=True, usable=[False])
         state["running"] = False
@@ -267,6 +272,7 @@ class StartAgainTest(unittest.IsolatedAsyncioTestCase):
     async def test_prepare_retry_runs_before_the_second_start(self):
         from types import SimpleNamespace
         from unittest import mock
+
         from mudosd.launcher import Launcher
         from mudosd.providers.base import LaunchSpec
         order = []
@@ -284,6 +290,7 @@ class StartAgainTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failing_prepare_still_starts_it(self):
         from unittest import mock
+
         from mudosd.launcher import Launcher
         from mudosd.providers.base import LaunchSpec
 
@@ -319,3 +326,55 @@ class StartAgainTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClientUnitTest(unittest.IsolatedAsyncioTestCase):
+    """B30: a client unit left loaded made systemd-run refuse the next start."""
+
+    def _provider(self):
+        from types import SimpleNamespace
+
+        from mudosd.providers import steam
+        p = steam.SteamProvider.__new__(steam.SteamProvider)
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=Path(tempfile.mkdtemp())))
+        return p
+
+    async def test_fetch_branch_clears_the_old_unit_before_starting_one(self):
+        from unittest import mock
+
+        from mudosd import procutil
+        from mudosd.providers import steam
+        p = self._provider()
+        p._ensure_ready = mock.AsyncMock()
+        p._client_signed_in = lambda: True
+        p.client_close = mock.AsyncMock()
+        calls = []
+
+        async def run(argv, timeout=None):
+            calls.append(argv[:3])
+            if argv[:3] == ["systemctl", "--user", "reset-failed"]:
+                raise procutil.CommandError(argv, 1, "not failed")   # tolerated
+            return ""
+        with mock.patch.object(steam.procutil, "run", side_effect=run), \
+                mock.patch.object(steam, "_steam_running", return_value=True), \
+                mock.patch.object(steam, "_want_branch"), mock.patch.object(steam, "_quiet_client"):
+            await p.fetch_branch("993090", "lsfg-vk", "Lossless Scaling")
+        p.client_close.assert_awaited_once()
+        self.assertEqual(calls, [["systemctl", "--user", "stop"], ["systemctl", "--user", "reset-failed"],
+                                 ["systemd-run", "--user", "--collect"]])
+
+    async def test_a_running_client_is_not_stopped_by_an_ordinary_start(self):
+        from unittest import mock
+
+        from mudosd.providers import steam
+        p = self._provider()
+        calls = []
+
+        async def run(argv, timeout=None):
+            calls.append(argv[0])
+            return ""
+        with mock.patch.object(steam.procutil, "run", side_effect=run), \
+                mock.patch.object(steam, "_steam_running", return_value=True), \
+                mock.patch.object(steam, "_quiet_client"):
+            await p._start_client()
+        self.assertEqual(calls, ["systemd-run"])

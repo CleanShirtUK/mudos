@@ -984,12 +984,29 @@ class SteamProvider(Provider):
                 return False
             await asyncio.sleep(CLIENT_POLL)
 
-    async def _start_client(self) -> None:
+    async def _start_client(self, *, replace: bool = False) -> None:
         """Valve's client, out of sight, in its own unit. Its per-user settings
         appear only after the first sign-in; they are made quiet each time."""
+        await self._clear_client_unit(force=replace)
         await asyncio.to_thread(_quiet_client, self.client_root)
         await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
                             "steam", "-silent"], timeout=30)
+
+    async def _clear_client_unit(self, *, force: bool = False) -> None:
+        """A client unit left loaded (its helpers outlived `steam -shutdown`,
+        or the client took longer than its wait to exit) makes systemd-run
+        refuse the next one: "Unit mudos-steam-client.service was already
+        loaded" (B30, Steam Deck UAT 2026-12-22: frame generation set up
+        right after the Steam step). A running client is only stopped when
+        the caller is replacing it (force)."""
+        if not force and await asyncio.to_thread(_steam_running):
+            return
+        for argv in (["systemctl", "--user", "stop", CLIENT_UNIT],
+                     ["systemctl", "--user", "reset-failed", CLIENT_UNIT]):
+            try:
+                await procutil.run(argv, timeout=30)
+            except procutil.CommandError:
+                pass    # not loaded: nothing to clear
 
     async def warm_client(self, watch: bool = True) -> None:
         """Start Valve's client, out of sight, when the console starts, so it
@@ -1032,9 +1049,8 @@ class SteamProvider(Provider):
         if await asyncio.to_thread(_steam_running):
             await self.client_close()
         await asyncio.to_thread(_want_branch, self.client_root, app, branch, folder)
-        await asyncio.to_thread(_quiet_client, self.client_root)
-        await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
-                            "steam", "-silent"], timeout=30)
+        # The client was asked to exit above: whatever is left of its unit goes.
+        await self._start_client(replace=True)
         log.info("Steam client: fetching app %s, branch %s", app, branch)
         return self.client_root / "steamapps/common" / folder
 

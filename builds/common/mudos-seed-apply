@@ -283,6 +283,23 @@ def private_seed_copy(data: dict, user: pwd.struct_passwd):
         path.unlink(missing_ok=True)
 
 
+def _reply_to(stream, request_id: int, limit: int = 1000) -> dict | None:
+    """The daemon's answer to request_id. It also pushes notifications to
+    every client (provider.changed, game.state…): taking the first line as
+    the answer read one of those, the copy was deleted before the daemon
+    opened it, and the seed failed every 30 s (B31, Steam Deck UAT 2026-12-22)."""
+    for _ in range(limit):
+        line = stream.readline()
+        if not line:
+            return None
+        msg = json.loads(line)
+        if not isinstance(msg, dict) or "method" in msg:
+            continue                    # a notification
+        if msg.get("id", request_id) == request_id:
+            return msg
+    return None
+
+
 def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> bool:
     sock_path = Path(f"/run/user/{user.pw_uid}/mudos.sock")
     deadline = time.monotonic() + SOCKET_WAIT
@@ -299,7 +316,7 @@ def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> bool:
                 req = {"jsonrpc": "2.0", "id": 1, "method": "seed.applyFile", "params": {"path": str(seed_copy)}}
                 sock.sendall((json.dumps(req) + "\n").encode())
                 with sock.makefile("r", encoding="utf-8") as rf:
-                    reply = json.loads(rf.readline())
+                    reply = _reply_to(rf, 1)
                 result = reply.get("result") if isinstance(reply, dict) else None
                 if isinstance(result, dict) and result.get("ok") is True:
                     return True
