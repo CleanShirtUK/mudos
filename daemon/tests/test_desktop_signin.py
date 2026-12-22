@@ -26,6 +26,7 @@ from mudosd.launcher import Launcher
 from mudosd.paths import Paths
 from mudosd.providers import battlenet as bn
 from mudosd.providers import ea
+from mudosd.providers import ubisoft as ubi
 from mudosd.web_links import url_spool
 
 EA_CAPTURE = re.compile(ea.CAPTURE_PATTERN)
@@ -65,6 +66,43 @@ class EaHandoffTests(unittest.TestCase):
         info = ea.SignIn(method="webview", url="https://accounts.ea.com/", capture=ea.CAPTURE_PATTERN,
                          capture_cookie_domain="ea.com", capture_cookie_names=["remid", "sid"]).as_dict()
         self.assertEqual((info["captureCookieDomain"], info["captureCookieNames"]), ("ea.com", ["remid", "sid"]))
+
+
+# ---- Ubisoft: the provider's capture script, not the login page ---------------
+class CaptureScriptTests(unittest.TestCase):
+    def _run(self, store: dict, path: str) -> list[str]:
+        """The wrapped Ubisoft script in JavaScriptCore (WebKit's engine)."""
+        try:
+            import gi
+            gi.require_version("JavaScriptCore", "6.0")
+            from gi.repository import JavaScriptCore as JSC
+        except (ImportError, ValueError):
+            self.skipTest("JavaScriptCore 6.0 not installed")
+        import json
+        ctx = JSC.Context()
+        ctx.evaluate(
+            "var posted=[];var logged=[];var console={log:function(m){logged.push(m)}};"
+            "var setInterval=function(){return 1};var clearInterval=function(){};"
+            "var window={console:console,webkit:{messageHandlers:{" + sl.CAPTURE_HANDLER + ":{"
+            "postMessage:function(m){posted.push(m)}}}}};"
+            "var localStorage={getItem:function(k){return " + json.dumps(store) + "[k]||null}};"
+            "var location={href:'https://connect.ubisoft.com" + path + "',pathname:'" + path.split("?")[0] + "',"
+            "replace:function(){}};", -1)
+        ctx.evaluate(sl.capture_script_source(ubi.SIGNIN_CAPTURE_SCRIPT), -1)
+        self.assertIsNone(ctx.get_exception())
+        return json.loads(ctx.evaluate("JSON.stringify(posted)", -1).to_string())
+
+    def test_login_page_itself_is_no_result(self):
+        # The capture pattern matches /login: the desktop must not finish with the form.
+        self.assertTrue(re.search(ubi.CAPTURE_PATTERN, ubi.LOGIN_URL))
+        self.assertEqual(self._run({}, "/login?appId=x"), [])
+
+    def test_logged_in_page_posts_the_ticket(self):
+        import json
+        posted = self._run({"PRODloginData": json.dumps({"ticket": "T2", "sessionId": "S2"})}, "/logged-in.html?x")
+        self.assertEqual(len(posted), 1)
+        parsed = ubi.parse_ubisoft_capture(ubi.LOGGED_IN_URL + "\n" + posted[0])
+        self.assertEqual((parsed["ticket"], parsed["sessionId"]), ("T2", "S2"))
 
 
 # ---- Discord & Fluxer: the dialog closes once the daemon says so ---------------

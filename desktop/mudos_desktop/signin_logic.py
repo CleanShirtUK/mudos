@@ -25,6 +25,12 @@ def uri_scheme(uri: str) -> str:
     return match.group(1).lower() if match else ""
 
 
+def safe_url(uri: str) -> str:
+    """``uri`` for a log: scheme, host and path only (queries and fragments
+    of sign-in URLs carry codes, tickets and OpenID signatures)."""
+    return re.split(r"[?#]", uri or "", maxsplit=1)[0]
+
+
 def navigation_verdict(uri: str, capture: re.Pattern[str] | None) -> str:
     """``capture``: the URL itself finishes the sign-in (it carries ``code=``);
     ``block``: a non-web hand-off the view must not follow; ``allow``."""
@@ -85,6 +91,30 @@ def network_offered(overview: Any, network: str) -> bool:
     if not isinstance(overview, dict):
         return False
     return any(isinstance(n, dict) and n.get("id") == network for n in overview.get("networks") or [])
+
+
+# ---- a provider's capture script (Ubisoft) ----------------------------------
+# A provider may send ``captureScript``: JavaScript run on every capture-URL
+# page that reports the sign-in itself by ``console.log(CAPTURE_TAG + json)``
+# (Ubisoft reads its own ``PRODloginData`` once a new ticket appears). The
+# console's WebSignIn.qml reads the console; WebKitGTK cannot, so the desktop
+# runs it with a ``console`` whose tagged lines go to a script message handler.
+CAPTURE_TAG = "\u0001mudos-capture\u0001"
+CAPTURE_HANDLER = "mudosCapture"
+
+
+def capture_script_source(script: str) -> str:
+    """``script`` with its tagged ``console.log`` lines posted to the
+    ``CAPTURE_HANDLER`` message handler instead (other lines still logged)."""
+    tag = json.dumps(CAPTURE_TAG)
+    return (
+        "(function(console){" + script + "\n})((function(real){return {"
+        "log:function(m){try{if(typeof m==='string'&&m.indexOf(" + tag + ")===0){"
+        "window.webkit.messageHandlers." + CAPTURE_HANDLER + ".postMessage(m.slice(" + tag + ".length));return;}}"
+        "catch(_){}try{real.log.apply(real,arguments);}catch(_){}},"
+        "warn:function(){try{real.warn.apply(real,arguments);}catch(_){}},"
+        "error:function(){try{real.error.apply(real,arguments);}catch(_){}}};})(window.console));"
+    )
 
 
 # ---- a launcher's browser request (game.openUrl) ----------------------------

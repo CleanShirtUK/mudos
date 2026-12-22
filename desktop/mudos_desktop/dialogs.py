@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
@@ -21,15 +22,20 @@ except (ImportError, ValueError):
 from .daemon import DaemonClient
 from .guides import KEY_GUIDES, make_link_button, open_url
 from .signin_logic import (
+    CAPTURE_HANDLER,
     battlenet_cert_host_ok,
+    capture_script_source,
     cookie_capture,
     cookie_payload,
     handoff_failure,
     link_target,
     navigation_verdict,
     network_signed_in,
+    safe_url,
     uri_scheme,
 )
+
+log = logging.getLogger(__name__)
 
 # No passkeys: Microsoft's sign-in asks for "Face, fingerprint, PIN or security
 # key" whenever the page sees WebAuthn, and WebKitGTK cannot answer it here.
@@ -42,6 +48,19 @@ def _no_passkeys(ucm) -> None:
     ucm.add_script(WebKit.UserScript.new(
         NO_PASSKEY_JS, WebKit.UserContentInjectedFrames.ALL_FRAMES,
         WebKit.UserScriptInjectionTime.START, None, None))
+
+
+# RomM's "Client API Tokens" page, where a pairing code is made (not
+# /settings/control-panel).
+ROMM_TOKENS_PATH = "/client-api-tokens"
+
+
+def _no_media(view) -> None:
+    """No <audio>/<video> in sign-in pages (their pop-ups share these settings).
+    Without GStreamer's autoaudiosink (gst-plugins-good) WebKitGTK aborts the
+    page's process as soon as a page creates a media element: Microsoft's SSO
+    after the code step for Ubisoft's Xbox sign-in, which then looked frozen."""
+    view.get_settings().set_enable_media(False)
 
 
 def open_provider_signin_dialog(
@@ -90,7 +109,7 @@ def _present_provider_dialog(
     method = info.get("method")
     if method == "form" and provider_id == "romm":
         # Clean 2-step RomM flow (#5): ask for Server Address first, then link straight
-        # to <server>/settings/control-panel so the user can generate/copy a pairing code.
+        # to RomM's Client API Tokens page so the user can generate/copy a pairing code.
         stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         fields_by_id = {f["id"]: f for f in (info.get("fields") or [])}
         init_url = str((fields_by_id.get("url") or {}).get("value") or "")
@@ -165,11 +184,11 @@ def _present_provider_dialog(
             if not re.match(r"^https?://", raw_u, re.IGNORECASE):
                 raw_u = "http://" + raw_u
             normalized["url"] = raw_u
-            open_romm_btn.set_tooltip_text(f"{raw_u}/settings/control-panel")
+            open_romm_btn.set_tooltip_text(raw_u + ROMM_TOKENS_PATH)
             stack.set_visible_child_name("step2")
 
         next_btn.connect("clicked", go_step2)
-        open_romm_btn.connect("clicked", lambda *_: open_url(f"{normalized['url']}/settings/control-panel", parent_win))
+        open_romm_btn.connect("clicked", lambda *_: open_url(normalized["url"] + ROMM_TOKENS_PATH, parent_win))
 
         def submit_romm(*_) -> None:
             code = code_entry.get_text().strip()
@@ -293,13 +312,22 @@ def _present_provider_dialog(
         web = SignInWeb(
             parent_win, title,
             capture=str(info.get("capture") or ""),
+            capture_script=str(info.get("captureScript") or ""),
             cookie_domain=str(info.get("captureCookieDomain") or ""),
             cookie_names=[str(n) for n in info.get("captureCookieNames") or []],
             on_captured=complete_captured,
             on_status=banner.set_text,
             is_done=lambda: done_flag["done"],
         )
-        dlg.connect("closed", lambda *_: web.close())
+        def on_closed(*_a) -> None:
+            web.close()
+            # Closed before it finished: stop the backend's sign-in too. EA's
+            # maxima-cli otherwise waits forever holding its login port, and
+            # every later EA sign-in fails ("Connection lost").
+            if not done_flag["done"]:
+                daemon.call("library.cancelSignIn", {"provider": provider_id}, lambda *_: None)
+
+        dlg.connect("closed", on_closed)
         web.view.load_uri(url)
 
         stack = Gtk.Stack(vexpand=True, hexpand=True, transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
@@ -353,12 +381,13 @@ class SignInWeb:
 
     COOKIE_TRIES = 6          # × 0.5 s for EA to set its cookies after the redirect
 
-    def __init__(self, parent_win, title: str, *, capture: str, cookie_domain: str = "",
+    def __init__(self, parent_win, title: str, *, capture: str, capture_script: str = "", cookie_domain: str = "",
                  cookie_names: list[str] | None = None, on_captured: Callable[[str], None],
                  on_status: Callable[[str], None], is_done: Callable[[], bool]) -> None:
         self.parent_win = parent_win
         self.title = title
         self.capture = re.compile(capture) if capture else None
+        self.capture_script = capture_script_source(capture_script) if capture_script else ""
         self.cookie_domain = cookie_domain
         self.cookie_names = list(cookie_names or [])
         self.on_captured = on_captured
@@ -370,12 +399,16 @@ class SignInWeb:
         self.session = WebKit.NetworkSession.new_ephemeral()
         ucm = WebKit.UserContentManager()
         _no_passkeys(ucm)
+        if self.capture_script:
+            ucm.register_script_message_handler(CAPTURE_HANDLER, None)
+            ucm.connect(f"script-message-received::{CAPTURE_HANDLER}", self._on_capture_message)
         self.view = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm,
                                    network_session=self.session)
         # SSO buttons (Google, Apple, Xbox, PlayStation…) open pop-ups. Without a
         # "create" handler WebKit refuses window.open() and Epic/GOG just reload
         # the page (UAT DSK-03).
         self.view.get_settings().set_javascript_can_open_windows_automatically(True)
+        _no_media(self.view)
         self._watch(self.view)
 
     # ---- every view: the page and its pop-ups -------------------------------
@@ -384,6 +417,20 @@ class SignInWeb:
         view.connect("load-changed", self._on_load_changed)
         view.connect("load-failed", self._on_load_failed)
         view.connect("create", self._on_create)
+        view.connect("web-process-terminated", self._on_process_gone)
+
+    def _on_process_gone(self, view, reason) -> None:
+        """WebKit's page process died (it crashes on some sign-in redirects,
+        e.g. Microsoft's code page for Ubisoft's Xbox SSO): say so instead of
+        leaving a page that looks frozen."""
+        if self._closed or self.is_done():
+            return
+        log.warning("%s sign-in: web process ended (%s) at %s", self.title, reason, view.get_uri() or "")
+        for win in list(self.popups):
+            if win.get_child() is view:
+                self._drop_popup(win)
+        self.on_status(f"The {self.title} sign-in page stopped unexpectedly. "
+                       "Close this window and try again, or use the external browser below.")
 
     def _finish(self, captured: str) -> None:
         if self._closed or self.is_done():
@@ -427,6 +474,12 @@ class SignInWeb:
         if re.search(r"[?&]code=", uri):
             self._finish(uri + "\n")
             return
+        if self.capture_script:
+            # The script reports the sign-in when it has one (_on_capture_message);
+            # the page itself (Ubisoft's login form) is no result.
+            if event == WebKit.LoadEvent.FINISHED:
+                view.evaluate_javascript(self.capture_script, -1, None, None, None, None)
+            return
         if event == WebKit.LoadEvent.FINISHED:
             def _js_cb(v, res):
                 body = ""
@@ -446,11 +499,23 @@ class SignInWeb:
             self._finish(uri + "\n")      # the landing page may not load; its URL is enough
             return True
         message = str(getattr(error, "message", "") or "")
+        log.info("%s sign-in: load failed at %s: %s", self.title, uri.split("?")[0], message)
         if verdict == "block" or (self.cookie_domain and handoff_failure(message)):
             # WebKit refused a redirect to a non-HTTP(S) scheme (EA's qrc://).
             self._handoff_blocked(uri)
             return True
         return False
+
+    def _on_capture_message(self, _ucm, value) -> None:
+        """The provider's capture script found the sign-in (Ubisoft's ticket)."""
+        payload = value.to_string() if value is not None else ""
+        uri = next((u for u in (v.get_uri() or "" for v in self._views())
+                    if self.capture is not None and self.capture.search(u)), "")
+        if payload and uri:
+            self._finish(uri + "\n" + payload)
+
+    def _views(self) -> list:
+        return [self.view] + [w.get_child() for w in self.popups]
 
     # ---- EA: the session cookies --------------------------------------------
     def _read_cookies(self, tries: int) -> None:
@@ -806,6 +871,7 @@ def _hosted_signin(dlg, box, daemon, provider_id, title, info, on_toast, on_done
     wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm,
                         network_session=WebKit.NetworkSession.new_ephemeral())
     wv.get_settings().set_user_agent(str(info["host"].get("userAgent") or ""))
+    _no_media(wv)
     box.append(wv)
     state = {"session": int(info.get("session") or 0), "done": False}
 
@@ -1026,6 +1092,9 @@ def watch_game_links(daemon: DaemonClient, get_parent: Callable[[], Gtk.Window |
         if method == "game.openUrl":
             target = link_target(params)
             parent = get_parent()
+            if isinstance(params, dict):
+                log.info("game.openUrl from %s: %s -> %s", params.get("gameId"),
+                         safe_url(str(params.get("url") or "")), target or "dropped")
             if target == "browser":
                 open_url(str(params["url"]), parent)
             elif target == "battlenet" and parent is not None:
@@ -1084,6 +1153,7 @@ def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, par
     _no_passkeys(ucm)
     wv = WebKit.WebView(vexpand=True, hexpand=True, user_content_manager=ucm, network_session=session)
     wv.get_settings().set_javascript_can_open_windows_automatically(True)
+    _no_media(wv)
     box.append(wv)
     popups: list[Gtk.Window] = []
     state = {"done": False}
@@ -1120,11 +1190,32 @@ def open_battlenet_link_dialog(parent_win: Gtk.Window, daemon: DaemonClient, par
         popup.connect("close", drop)
         popup.connect("load-failed-with-tls-errors", on_tls)
         popup.connect("create", on_create)
+        watch(popup)
         win.connect("close-request", drop)
         return popup
 
+    def on_decide(_view, decision, dtype) -> bool:
+        if dtype in (WebKit.PolicyDecisionType.NAVIGATION_ACTION, WebKit.PolicyDecisionType.NEW_WINDOW_ACTION):
+            try:
+                uri = decision.get_navigation_action().get_request().get_uri() or ""
+            except (AttributeError, TypeError):
+                return False
+            log.info("Battle.net window: %s %s", "pop-up" if dtype == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION
+                     else "navigate", safe_url(uri))
+        return False
+
+    def on_failed(_view, _event, failing_uri, error) -> bool:
+        log.info("Battle.net window: load failed at %s: %s", safe_url(failing_uri or ""),
+                 getattr(error, "message", ""))
+        return False
+
+    def watch(view) -> None:
+        view.connect("decide-policy", on_decide)
+        view.connect("load-failed", on_failed)
+
     wv.connect("load-failed-with-tls-errors", on_tls)
     wv.connect("create", on_create)
+    watch(wv)
 
     def finish(text: str) -> None:
         if state["done"]:

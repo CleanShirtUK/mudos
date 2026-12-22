@@ -134,9 +134,11 @@ class AccountsGroup(Adw.PreferencesGroup):
     def __init__(self, parent_win: Gtk.Window, on_toast: Callable[[str], None]) -> None:
         super().__init__(
             title="3. Accounts to Pre-Seed (Optional)",
-            description="Sign in to your stores here and the new console starts signed in: on its first "
-                        "start it asks only for the PIN below (and Steam's two QR codes). The sign-ins are "
-                        "encrypted on the USB stick and leave this PC once the stick is written.",
+            description="Due to provider security requirements, Mudos cannot reuse your PC's sign-ins for "
+                        "your console build. This step is optional, but it will make your console's setup "
+                        "process easier: sign in to your stores below and, on its first start, the console asks "
+                        "only for the PIN (and Steam's two QR codes). These sign-ins are encrypted on the USB "
+                        "stick and leave this PC once the stick is written.",
         )
         self.parent_win = parent_win
         self.on_toast = on_toast
@@ -147,7 +149,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         self._social: dict[str, Any] = {}
 
         self.enable = Adw.SwitchRow(title="Pre-seed my accounts",
-                                    subtitle="Signs in from a separate staging area, not this PC's own accounts")
+                                    subtitle="Sign in again below: your PC's own sign-ins can't be copied")
         self.enable.connect("notify::active", lambda *_: self._on_enabled())
         self.add(self.enable)
 

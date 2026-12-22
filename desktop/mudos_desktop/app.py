@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import os
 import sys
 
 import gi
@@ -170,6 +172,12 @@ class MudosDesktopApp(Adw.Application):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # MUDOS_DESKTOP_DEBUG=1: the app's own INFO logs (sign-in windows, links)
+    # on stderr, for UAT. URLs are logged without their query (it holds tokens).
+    logging.basicConfig(
+        level=logging.INFO if os.environ.get("MUDOS_DESKTOP_DEBUG") else logging.WARNING,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     parser = argparse.ArgumentParser(prog="mudos-desktop")
     group = parser.add_mutually_exclusive_group()
     group.add_argument(

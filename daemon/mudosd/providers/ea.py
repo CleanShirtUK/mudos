@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import stat
 import tempfile
 import time
@@ -74,6 +75,15 @@ _XBOX_UNLINKED_RECHECK_TTL = 60.0
 _LINK_PROBE_MIN_INTERVAL = 15.0
 _RATE_LIMIT_COOLDOWN = 180.0
 _OAUTH_URL_TIMEOUT = 15.0
+# maxima-cli's login listens here for EA's redirect. While another
+# ``account-info`` holds it (a sign-in left open in another Mudos service, such
+# as the USB creator's), a new one prints its login URL, fails to bind and
+# exits, and the sign-in can never complete.
+_MAXIMA_LOGIN_PORT = 31033
+_LOGIN_PORT_BUSY = (
+    "Another EA sign-in is still open (EA's sign-in port 127.0.0.1:31033 is in use). "
+    "Close any other Mudos EA sign-in window, or restart Mudos, then try again."
+)
 _TOKEN_REFRESH_MIN_INTERVAL = 60.0
 _CLAIM_POLL_DELAYS = (0.0, 1.5, 2.5, 4.0)
 _JAVELIN_MESSAGE = "This game uses EA Javelin Anticheat, which prevents play on Linux."
@@ -615,6 +625,26 @@ def _exchange_ea_cookies_for_redirect(oauth_url: str, cookies: dict[str, Any]) -
     return ""
 
 
+def _login_port_free(port: int = _MAXIMA_LOGIN_PORT) -> bool:
+    """Nothing else is listening on maxima-cli's login port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def _signin_helper_failure(output: str, rc: int | None) -> str:
+    """Why maxima-cli's login stopped before Mudos could hand it the sign-in."""
+    clean = _strip_ansi(output).strip()
+    if "address in use" in clean.lower() or "os error 98" in clean.lower():
+        return _LOGIN_PORT_BUSY
+    lines = [line.strip() for line in clean.splitlines() if line.strip()]
+    tail = lines[-1] if lines else f"exit {rc}"
+    return f"EA sign-in stopped before it could finish: {tail[:240]}"
+
+
 def _friendly_maxima_error(output: str, rc: int) -> str:
     clean = _strip_ansi(output).strip()
     low = clean.lower()
@@ -879,6 +909,8 @@ class EaProvider(Provider):
         ok, reason = await self.available()
         if not ok:
             raise ProviderError(reason)
+        if not await asyncio.to_thread(_login_port_free):
+            raise ProviderError(_LOGIN_PORT_BUSY)
 
         # Remove any existing auth.toml so `account-info` runs begin_oauth_login_flow().
         self._maxima_auth_path().unlink(missing_ok=True)
@@ -978,10 +1010,18 @@ class EaProvider(Provider):
 
         try:
             assert proc.stdin is not None
-            proc.stdin.write((line + "\n").encode("utf-8"))
-            await proc.stdin.drain()
-            proc.stdin.close()
+            handed_over = False
+            if proc.returncode is None:
+                try:
+                    proc.stdin.write((line + "\n").encode("utf-8"))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
+                    handed_over = True
+                except (ConnectionResetError, BrokenPipeError):
+                    pass    # it exited while the user signed in: its output says why
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+            if not handed_over:
+                raise ProviderError(_signin_helper_failure(stdout.decode("utf-8", errors="replace"), proc.returncode))
         except TimeoutError:
             proc.kill()
             await proc.wait()

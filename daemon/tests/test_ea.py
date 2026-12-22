@@ -94,6 +94,12 @@ def _write_auth_toml(provider: EaProvider, *, user_id: str = "1001", access: str
 
 
 class EaProviderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        # The real maxima-cli login port may be in use on the test machine.
+        port = patch("mudosd.providers.ea._login_port_free", return_value=True)
+        port.start()
+        self.addCleanup(port.stop)
+
     def _make_env(self, td: str) -> tuple[Path, Context, EaProvider]:
         root = Path(td)
         paths = Paths(home=root / "home", runtime=root / "run")
@@ -255,6 +261,48 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(provider.auth_file.exists())
             self.assertFalse(provider.catalogue_file.exists())
             self.assertIsNone(await provider.account())
+
+    async def test_sign_in_refused_while_login_port_is_held(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            with (
+                patch("mudosd.providers.ea._login_port_free", return_value=False),
+                self.assertRaises(ProviderError) as ctx,
+            ):
+                await provider.sign_in_start()
+            self.assertIn("31033", str(ctx.exception))
+            self.assertIsNone(provider._pending_signin)
+
+    async def test_sign_in_helper_exited_early_says_why(self) -> None:
+        # maxima-cli opens the login URL, then fails to bind its port and exits:
+        # completing must explain that, not raise asyncio's "Connection lost".
+        with tempfile.TemporaryDirectory() as td:
+            _, _, provider = self._make_env(td)
+            script = (
+                f"#!{sys.executable}\n"
+                "import os, subprocess, sys\n"
+                "subprocess.run([os.environ['BROWSER'], 'https://accounts.ea.com/connect/auth?x=1'], check=True)\n"
+                "print('ERROR - [maxima-cli/src/main.rs:482] - Address in use (os error 98)', flush=True)\n"
+                "sys.exit(1)\n"
+            )
+            self._install_fake_maxima(provider, script)
+            await provider.sign_in_start()
+            proc, tmpdir, _ = provider._pending_signin
+            await proc.wait()
+            with self.assertRaises(ProviderError) as ctx:
+                await provider.sign_in_complete("qrc:///html/login_successful.html?code=OKCODE\n")
+            self.assertIn("Another EA sign-in is still open", str(ctx.exception))
+            self.assertFalse(tmpdir.exists())
+
+            script = script.replace("Address in use (os error 98)", "token endpoint unreachable")
+            self._install_fake_maxima(provider, script)
+            await provider.sign_in_start()
+            proc, _, _ = provider._pending_signin
+            await proc.wait()
+            with self.assertRaises(ProviderError) as ctx:
+                await provider.sign_in_complete("qrc:///html/login_successful.html?code=OKCODE\n")
+            self.assertIn("token endpoint unreachable", str(ctx.exception))
 
     async def test_oauth_cookie_exchange_and_remid_fallback(self) -> None:
         # _exchange_ea_cookies_for_redirect captures Location from 302 without following qrc://
