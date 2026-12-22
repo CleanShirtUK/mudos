@@ -14,6 +14,17 @@ Glass {
     readonly property bool compact: !!detail.compact
     // What the content needs: lists beside it size the panel from this.
     implicitHeight: body.height + (compact ? 56 : 96) + (noteText.visible ? noteText.height + 56 : 0)
+    // The height it must fit in (0: none). Fact rows get shorter to fit, so
+    // a long list never runs into the hint bar (Ready to play, onboarding).
+    property real maxHeight: 0
+    readonly property int factHeight: {
+        const roomy = compact ? 44 : 64
+        if (maxHeight <= 0 || facts.length === 0) return roomy
+        const parts = [titleText, imageBox, aboutText, qrRow].filter(item => item.visible)
+        const others = (compact ? 56 : 96) + (noteText.visible ? noteText.height + 56 : 0)
+            + parts.reduce((sum, item) => sum + item.height, 0) + parts.length * body.spacing
+        return Math.max(compact ? 32 : 40, Math.min(roomy, Math.floor((maxHeight - others) / facts.length)))
+    }
 
     Column {
         id: body
@@ -21,6 +32,7 @@ Glass {
         spacing: panel.compact ? 16 : 28
 
         Text {
+            id: titleText
             width: parent.width
             text: panel.detail.title || ""
             textFormat: panel.compact ? Text.PlainText : Text.AutoText
@@ -34,6 +46,7 @@ Glass {
             elide: Text.ElideRight
         }
         Loader {
+            id: imageBox
             width: parent.width
             height: Math.min(panel.compact ? 190 : 220, width * 9 / 16)
             active: !!panel.detail.image
@@ -52,6 +65,7 @@ Glass {
             }
         }
         Text {
+            id: aboutText
             width: parent.width
             visible: text !== ""
             text: panel.detail.about || ""
@@ -73,7 +87,7 @@ Glass {
                     required property var modelData
                     required property int index
                     width: parent.width
-                    height: panel.compact ? 44 : 64
+                    height: panel.factHeight
                     Rectangle {   // hairline between facts
                         visible: index > 0
                         width: parent.width
@@ -111,6 +125,7 @@ Glass {
             }
         }
         Row {
+            id: qrRow
             visible: !!panel.detail.qr
             spacing: 32
             Rectangle {   // quiet zone: scanners need white around the code

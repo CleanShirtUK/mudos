@@ -19,24 +19,31 @@ FocusScope {
     z: 150
 
     function open(request) {
-        if (!visible) returnFocus = root.Window.activeFocusItem
+        if (!visible) {
+            Gamepad.closeKeyboards()   // the PIN needs the controller (P2-29)
+            returnFocus = root.Window.activeFocusItem
+        }
         root.request = request || null
         digits = [0, 0, 0, 0]
         cursor = 0
         error = ""
         busy = false
         visible = true
-        forceActiveFocus()
+        if (isTop()) forceActiveFocus()
         Backend.call("streaming.status", {}, (r, e) => {
             if (e) return
             root.status = r
             if (!root.request && (r.pending || []).length) root.request = r.pending[0]
         })
     }
+    function takeFocus() { forceActiveFocus() }
+    function isTop() { return !shell || !shell.isTopModal || shell.isTopModal(root) }
+    Component.onCompleted: if (shell && shell.registerModal) shell.registerModal(root)
     function close(cancel) {
         if (cancel && request) Backend.call("streaming.cancelPairing", { pairingId: request.id })
         visible = false
         request = null
+        if (shell && shell.focusTopModal && shell.focusTopModal(root)) return
         if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
         else shell.focusContent()
     }
@@ -55,7 +62,7 @@ FocusScope {
             close(false)
         })
     }
-    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) forceActiveFocus() })
+    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) forceActiveFocus() })
 
     Connections {
         target: Backend

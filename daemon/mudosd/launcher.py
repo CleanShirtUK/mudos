@@ -808,7 +808,20 @@ class Launcher:
                 await spec.prepare_retry()
             except Exception as err:  # noqa: BLE001 - start it anyway
                 log.info("%s: getting ready to start again: %s", game["id"], err)
-        await self.launch(game, replace(spec, retry_quick_exit=False, prepare_retry=None))
+        try:
+            await self.launch(game, replace(spec, retry_quick_exit=False, prepare_retry=None))
+        except LaunchCancelled:
+            self._push()   # quit while it got ready: Home, not "Closing…"
+        except Exception as err:  # noqa: BLE001 - _wait's task: tell the player, never go quiet
+            # Nobody awaits this start: a failure left the shell on "Closing…"
+            # with no game (P2-28).
+            log.warning("%s: second start failed: %s", game["id"], err)
+            self.abort_starting(game["id"])
+            self._push()
+            title = game.get("title") or "The game"
+            self.ctx.rpc.notify("game.failed", {
+                "gameId": game["id"], "title": game.get("title", ""), "stage": "launch",
+                "error": f"{title} could not start again: {err}"})
 
     async def quit(self) -> None:
         # The game may end (and _wait clear self.current) at any await below:

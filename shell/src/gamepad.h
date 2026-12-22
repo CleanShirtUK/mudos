@@ -70,6 +70,10 @@ public:
     Q_INVOKABLE void registerKeyboard(QQuickItem *item);
     Q_INVOKABLE void unregisterKeyboard(QQuickItem *item);
     Q_INVOKABLE void syncKeyboard();
+    // Close every visible on-screen keyboard of the target window, as B
+    // would (each emits closed()): Quick Settings, the power menu and
+    // dialogs take the controller (P2-29).
+    Q_INVOKABLE void closeKeyboards();
     QString style() const { return m_style; }
     QVariantList controllers() const { return m_controllers; }
     bool ready() const { return m_ready; }

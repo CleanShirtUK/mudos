@@ -108,6 +108,11 @@ stop() {
 trap stop TERM INT HUP
 
 quick_failures=0
+# Crashes after a longer run count too: 5 within 10 minutes and the next start
+# shows recovery (P2-27); a shell crashing 35 s after Home looped for ever.
+# The shell leaves clean-exit when it quits on purpose (a restart, an update).
+recent_crashes=""
+rm -f "$state/clean-exit"
 while :; do
     started=$(date +%s)
     if [ "$use_cage" -eq 1 ]; then
@@ -123,9 +128,30 @@ while :; do
     if [ "$stopping" -eq 1 ]; then
         exit 0
     fi
-    elapsed=$(( $(date +%s) - started ))
+    now=$(date +%s)
+    elapsed=$(( now - started ))
+    clean=0
+    if [ -e "$state/clean-exit" ]; then
+        clean=1
+        rm -f "$state/clean-exit"
+    fi
     if [ "$elapsed" -ge 30 ]; then
         quick_failures=0
+        if [ "$clean" -eq 0 ]; then
+            kept=""
+            for t in $recent_crashes; do
+                [ $(( now - t )) -lt 600 ] && kept="$kept $t"
+            done
+            recent_crashes="$kept $now"
+            count=$(echo $recent_crashes | wc -w)
+            echo "mudos-session: compositor exited after ${elapsed}s (status ${rc}, ${count} in 10 minutes)" >&2
+            if [ "$count" -ge 5 ]; then
+                echo "mudos-session: the shell keeps crashing; handing over to recovery" >&2
+                : > "$state/recovery-next"
+                [ "$rc" -ne 0 ] || rc=1
+                exit "$rc"
+            fi
+        fi
         sleep 1 || true
         [ "$stopping" -eq 1 ] && exit 0
         continue

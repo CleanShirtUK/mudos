@@ -687,6 +687,9 @@ Window {
     property var quickReturn: []
     function openHomeQuick() {
         if (quickOpen) return
+        // A keyboard left open would keep every button (P2-29).
+        homeKeyboardOpen = false
+        Gamepad.closeKeyboards()
         const chain = []
         for (let it = home.activeFocusItem; it; it = it.parent) chain.push(it)
         quickReturn = chain
@@ -753,6 +756,13 @@ Window {
     function closeOverlayPowerMenu() {
         if (!overlayPowerOpen) return
         overlayPowerOpen = false
+        if (quitting || isStopping) {
+            // Still closing: the shell keeps the controller behind the cover
+            // (B18); resuming would drive the closing game blind (P2-24).
+            Gamepad.target = overlay
+            Gamepad.passthrough = false
+            return
+        }
         resumeGame()
     }
 
@@ -779,6 +789,8 @@ Window {
         overlayPowerOpen = false
         overlayKeyboardOpen = false
         overlayGameLink = null
+        // The Home keyboard never comes back by itself after a game (P2-29).
+        homeKeyboardOpen = false
         Gamescope.game = runningId
         if (runningId) {
             Gamepad.target = null
@@ -1053,6 +1065,9 @@ Window {
                          "shown", Gamescope.gameShown, "guideOpen", home.guideOpen,
                          "overlay", Gamescope.available, "powerMenu", powerMenu.visible, "overlayPower", home.overlayPowerOpen)
             if (home.overlayPowerOpen) home.closeOverlayPowerMenu()
+            // The game is closing behind its cover: Guide must not hand the
+            // controller back to it (resumeGame passes input through: P2-24).
+            else if (home.runningId !== "" && (home.quitting || home.isStopping)) return
             else if (powerMenu.visible) powerMenu.close()
             else if (home.overlayGameLink) home.closeGameLink()
             else if (home.overlayKeyboardOpen) home.closeOverlayKeyboard()
@@ -1061,6 +1076,7 @@ Window {
             else home.openGuide()
         }
         function onGuideKeyboardRequested() {
+            if (home.runningId !== "" && (home.quitting || home.isStopping)) return
             if (home.overlayGameLink) {
                 if (overlayLinkLoader.item && typeof overlayLinkLoader.item.toggleKeyboard === "function")
                     overlayLinkLoader.item.toggleKeyboard()
@@ -1077,6 +1093,9 @@ Window {
             }
         }
         function onGuideHeld() {
+            // Over an in-game web page (a sign-in): the power menu would open
+            // beneath it, and closing it would drop the page (P2-23).
+            if (home.overlayGameLink) return
             if (home.runningId !== "") {
                 if (!home.overlayPowerOpen) home.openOverlayPowerMenu()
             } else if (!home.guideOpen) {
@@ -1285,6 +1304,31 @@ Window {
         else powerMenu.open()
     }
     function openPairing(request) { pairing.open(request) }
+
+    // Modals (power menu, pairing, notices) each keep the controller while
+    // shown, taking focus back when something behind them grabs it. Only
+    // the topmost visible one of a window may do that: two reclaiming at
+    // once spun the UI and presses landed at random (P2-22). Topmost is the
+    // highest z, then the later declared, as they are drawn.
+    property var modals: []
+    function registerModal(m) { modals = modals.concat([m]) }
+    function topModal(win) {
+        let top = null, topIndex = -1
+        for (let i = 0; i < modals.length; i++) {
+            const m = modals[i]
+            if (!m || !m.visible || m.Window.window !== win) continue
+            if (!top || m.z > top.z || (m.z === top.z && i > topIndex)) { top = m; topIndex = i }
+        }
+        return top
+    }
+    function isTopModal(m) { return topModal(m.Window.window) === m }
+    // On a modal's close: the one beneath it, if any, takes the controller.
+    function focusTopModal(closing) {
+        const top = topModal(closing.Window.window)
+        if (!top || top === closing) return false
+        top.takeFocus()
+        return true
+    }
     function focusContent() {
         if (stack.currentItem) stack.currentItem.forceActiveFocus()
         else stack.forceActiveFocus()

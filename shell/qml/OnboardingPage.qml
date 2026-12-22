@@ -362,7 +362,9 @@ FocusScope {
 
         DetailPanel {
             anchors { left: column.right; leftMargin: 48; right: parent.right; top: column.top }
-            height: implicitHeight
+            // Never past the area: the Ready to play list ran into the hint bar.
+            maxHeight: parent.height
+            height: Math.min(implicitHeight, parent.height)
             detail: page.at === "accounts" ? (accounts.currentPanel || {}) : page.panels[page.at]
         }
     }

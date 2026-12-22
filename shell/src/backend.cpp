@@ -69,10 +69,14 @@ void Backend::onConnected() {
     const auto sys = QProcessEnvironment::systemEnvironment();
     if (!readOnly)
         for (const auto &key : sys.keys()) env.insert(key, sys.value(key));
+    // fresh: this process's first hello. After a shell crash with the Guide
+    // open, the daemon thaws the game left frozen (P2-26).
+    static bool s_greeted = false;
     callNative("session.hello", {{"env", env}, {"version", QCoreApplication::applicationVersion()},
-                                 {"readonly", readOnly}},
+                                 {"readonly", readOnly}, {"fresh", !s_greeted}},
                [this](const QJsonValue &result, const QString &err) {
                    if (!err.isEmpty()) return;
+                   s_greeted = true;
                    m_ready = true;
                    m_running = previewValue("IDLE").isEmpty() ? result.toObject().value("running").toVariant() : QVariant();
                    m_jobs.clear();

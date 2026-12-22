@@ -7,6 +7,7 @@
 
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QGuiApplication>
 #include <QNetworkDiskCache>
 #include <QNetworkAccessManager>
@@ -87,5 +88,14 @@ int main(int argc, char *argv[]) {
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(3); }, Qt::QueuedConnection);   // 3: the QML did not load
     engine.loadFromModule("Mudos", recovery ? "RecoveryMain" : "Main");
-    return app.exec();
+    const int rc = app.exec();
+    // Quit on purpose (SIGTERM, a restart): mudos-session does not count this
+    // exit as a crash (P2-27).
+    if (rc == 0 && !recovery && !qEnvironmentVariableIsSet("MUDOS_READONLY")) {
+        const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/mudos";
+        QDir().mkpath(state);
+        QFile marker(state + "/clean-exit");
+        if (marker.open(QIODevice::WriteOnly)) marker.close();
+    }
+    return rc;
 }

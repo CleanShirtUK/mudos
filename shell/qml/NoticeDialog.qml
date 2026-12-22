@@ -21,12 +21,16 @@ FocusScope {
             queue = queue.filter(n => n.title !== title).concat([{ title: title, body: body }])
             return
         }
+        Gamepad.closeKeyboards()       // the notice needs the controller (P2-29)
         returnFocus = dialog.Window.activeFocusItem
         dialog.title = title
         dialog.body = body
         visible = true
-        menu.forceActiveFocus()
+        if (isTop()) menu.forceActiveFocus()
     }
+    function takeFocus() { menu.forceActiveFocus() }
+    function isTop() { return !shell || !shell.isTopModal || shell.isTopModal(dialog) }
+    Component.onCompleted: if (shell && shell.registerModal) shell.registerModal(dialog)
     // News that is no longer true (an install that failed, then succeeded on
     // the retry: B15) goes, whether showing or waiting its turn.
     function withdraw(title) {
@@ -42,10 +46,11 @@ FocusScope {
             return
         }
         visible = false
+        if (shell && shell.focusTopModal && shell.focusTopModal(dialog)) return
         if (returnFocus && returnFocus.visible) returnFocus.forceActiveFocus()
         else shell.focusContent()
     }
-    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible) menu.forceActiveFocus() })
+    onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) menu.forceActiveFocus() })
     // Modal: B closes it, and no other key reaches what is behind it.
     Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) close(); event.accepted = true }
 

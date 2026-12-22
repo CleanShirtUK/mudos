@@ -77,15 +77,25 @@ class Session:
     def rpc_info(self) -> dict:
         return {"mode": self.ctx.mode, "profile": self.ctx.profile}
 
-    def rpc_hello(self, env: dict[str, str] | None = None, version: str = "", readonly: bool = False) -> dict:
+    async def rpc_hello(self, env: dict[str, str] | None = None, version: str = "", readonly: bool = False,
+                        fresh: bool = False) -> dict:
         """Called by the shell on connect: hands over the compositor environment.
         A read-only shell (a preview beside the console's own) only looks: its
-        display is not where games go, and streaming is left alone."""
+        display is not where games go, and streaming is left alone.
+
+        fresh: the shell's first hello since it started. A shell (or
+        gamescope) that crashed with the Guide open left the game frozen, and
+        the new shell sat on its cover: the game is thawed (P2-26). Still
+        there, it carries on; gone with gamescope, it exits and is noticed."""
         if readonly:
             return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active(),
                     "mode": self.ctx.mode, "profile": self.ctx.profile}
         if env:
             self.ctx.launcher.set_session_env(env)
+        current = self.ctx.launcher.current
+        if fresh and current and current.get("frozen"):
+            log.info("shell restarted with %s frozen: thawing it", current.get("gameId"))
+            await self.ctx.launcher.set_frozen(False)
         # The screen is up now (the shell runs inside it): what Sunshine captures (console mode only).
         if self.ctx.mode == "console" and hasattr(self.ctx, "streaming"):
             asyncio.get_running_loop().create_task(self.ctx.streaming.start(restart=True))

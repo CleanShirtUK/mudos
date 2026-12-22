@@ -255,11 +255,27 @@ private:
         }
     }
 
+    // Let go of whatever a grabbed pad holds: its buttons and the keys its
+    // sticks press. A pad unplugged mid-grab left WASD or the mouse button
+    // held, and the on-screen keyboard repeating a key (P2-25).
+    void releaseHeld(SDL_JoystickID id, Grabbed &g) {
+        for (auto [b, isDown] : g.down.asKeyValueRange())
+            if (isDown) emit button(b, false, style(id));
+        g.down.clear();
+        for (int a : g.axes) axis(id, a, 0);
+    }
+
+    // The keys a pad's sticks hold through SDL, released before it goes.
+    void releaseAxes(SDL_JoystickID id) {
+        const auto held = axisDown.value(id);
+        for (auto [vbutton, isDown] : held.asKeyValueRange())
+            if (isDown) emit button(vbutton, false, style(id));
+        axisDown.remove(id);
+    }
+
     void releaseGrabs(bool reopen = true) {
         for (auto [id, g] : grabbed.asKeyValueRange()) {
-            for (auto [b, isDown] : g.down.asKeyValueRange())
-                if (isDown) emit button(b, false, style(id));
-            for (int a : g.axes) axis(id, a, 0);
+            releaseHeld(id, g);
             ::close(g.fd);   // ends the grab: the game has the pad again
         }
         if (!grabbed.isEmpty()) qCInfo(lcPad) << "pads released to the game";
@@ -318,7 +334,11 @@ private:
                 }
             }
         }
-        for (auto id : gone) ::close(grabbed.take(id).fd);
+        for (auto id : gone) {
+            Grabbed g = grabbed.take(id);
+            releaseHeld(id, g);
+            ::close(g.fd);
+        }
         return any;
     }
 
@@ -385,9 +405,14 @@ private:
             }
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
+            if (grabbed.contains(e.gdevice.which)) {
+                Grabbed g = grabbed.take(e.gdevice.which);
+                releaseHeld(e.gdevice.which, g);
+                ::close(g.fd);
+            }
+            releaseAxes(e.gdevice.which);
             if (auto *pad = pads.take(e.gdevice.which)) {
                 SDL_CloseGamepad(pad);
-                axisDown.remove(e.gdevice.which);
                 publish();
             }
             break;
@@ -866,6 +891,17 @@ void Gamepad::registerKeyboard(QQuickItem *item) {
 void Gamepad::unregisterKeyboard(QQuickItem *item) {
     m_keyboards.removeIf([item](const QPointer<QQuickItem> &p) { return p.isNull() || p == item; });
     updatePointerTimer();
+}
+
+void Gamepad::closeKeyboards() {
+    QQuickWindow *window = m_target;
+    if (!window) return;                  // a game has the controller
+    const auto keyboards = m_keyboards;   // closing one may unregister it
+    for (const QPointer<QQuickItem> &kb : keyboards) {
+        if (kb && kb->isVisible() && kb->window() == window)
+            QMetaObject::invokeMethod(kb.data(), "closed");
+    }
+    syncKeyboard();
 }
 
 void Gamepad::syncKeyboard() {

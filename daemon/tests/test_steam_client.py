@@ -294,6 +294,28 @@ class StartAgainTest(unittest.IsolatedAsyncioTestCase):
         await launcher._start_again({"id": "steam:1"}, LaunchSpec(argv=["x"], retry_quick_exit=True, prepare_retry=broken))
         launcher.launch.assert_awaited_once()
 
+    async def test_a_failed_second_start_is_told(self):
+        """P2-28: nobody awaits the second start; its failure reaches the shell."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from mudosd.launcher import Launcher
+        from mudosd.providers.base import LaunchSpec
+        launcher = Launcher.__new__(Launcher)
+        launcher.current = {"gameId": "steam:1", "state": "starting"}
+        launcher.ctx = SimpleNamespace(rpc=mock.Mock())
+        launcher._push = mock.Mock()
+        launcher._stop_auth_watch = mock.Mock()
+        launcher._stop_launch_helper = mock.Mock()
+        launcher.launch = mock.AsyncMock(side_effect=RuntimeError("display gone"))
+        await launcher._start_again({"id": "steam:1", "title": "Aurelia"}, LaunchSpec(argv=["x"]))
+        self.assertIsNone(launcher.current)
+        launcher._push.assert_called()
+        method, params = launcher.ctx.rpc.notify.call_args.args
+        self.assertEqual(method, "game.failed")
+        self.assertEqual(params["gameId"], "steam:1")
+        self.assertIn("display gone", params["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

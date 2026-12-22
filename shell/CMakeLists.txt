@@ -28,8 +28,8 @@ qt_add_executable(mudos-shell
 
 target_include_directories(mudos-shell PRIVATE src)
 
-file(GLOB_RECURSE QML_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml qml/*.js)
-file(GLOB_RECURSE ASSET_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/* themes/* icons/*)
+file(GLOB_RECURSE QML_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} qml/*.qml qml/*.js)
+file(GLOB_RECURSE ASSET_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/* themes/* icons/*)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Buttons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/Format.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -54,7 +54,7 @@ endif()
 
 # Effects the themes draw with (wave light, refraction), compiled for every
 # graphics API: qrc:/shaders/<name>.qsb
-file(GLOB SHADER_FILES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} shaders/*.frag shaders/*.vert)
+file(GLOB SHADER_FILES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} shaders/*.frag shaders/*.vert)
 qt_add_shaders(mudos-shell "mudos_shaders"
     PREFIX "/"
     FILES ${SHADER_FILES}
