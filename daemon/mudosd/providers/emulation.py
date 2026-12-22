@@ -27,6 +27,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -444,7 +445,21 @@ class EmulationProvider(Provider):
             raise ProviderError(f"{game['title']} is no longer in the library")
         if system.kyty:
             return await self._kyty().launch_file(rom, game["id"])
+        await self.prefetch_pads(system)
         return self.launch_rom(system, rom, game["title"], game["id"])
+
+    async def prefetch_pads(self, system: System) -> None:
+        """Probe the pads this system's config needs in a thread, before
+        launch_rom: the SDL probe is a process with a 5-10 s timeout, and run
+        there it froze the daemon (P2-31). launch_rom then reads the result."""
+        flatpak, native = system.flatpak or "", bool(system.emulator.get("native"))
+        pads = (system.id in ("wiiu", "3ds", "switch2") or flatpak == "dev.eden_emu.eden"
+                or (system.id in NINTENDO_LABELS and not flatpak and not native and self._by_name()))
+        names = flatpak == "net.rpcs3.RPCS3"
+        if pads:
+            _remember_pads("pads", await asyncio.to_thread(_probe_gamepads_now))
+        if names:
+            _remember_pads("names", await asyncio.to_thread(_pad_names_now))
 
     def _kyty(self):
         """The KytyPS5-Native provider, when this console has it."""
@@ -1058,7 +1073,29 @@ def _azahar_controls_ini(pad: dict, names: bool) -> dict[str, str]:
 
 # ---- RPCS3 (PS3) controller provisioning ----------------------------------
 
+# What prefetch_pads found, for the launch that follows it: (when, value).
+_PAD_CACHE: dict[str, tuple[float, list]] = {}
+PAD_CACHE_SECONDS = 5.0
+
+
+def _remember_pads(kind: str, value: list) -> None:
+    _PAD_CACHE[kind] = (time.monotonic(), value)
+
+
+def _recent_pads(kind: str) -> list | None:
+    hit = _PAD_CACHE.get(kind)
+    if hit and time.monotonic() - hit[0] < PAD_CACHE_SECONDS:
+        return list(hit[1])
+    return None
+
+
 def _pad_names() -> list[str]:
+    """Connected pads' SDL names, from prefetch_pads when it just ran."""
+    recent = _recent_pads("names")
+    return recent if recent is not None else _pad_names_now()
+
+
+def _pad_names_now() -> list[str]:
     """Connected pads' SDL names, in SDL's order (sdl_pads.py --names, in a
     process of its own so SDL never loads into mudosd); empty if none."""
     helper = Path(__file__).resolve().parent.parent / "sdl_pads.py"
@@ -1231,6 +1268,12 @@ def _probe_sysfs_gamepads() -> list[dict]:
 
 
 def _probe_gamepads() -> list[dict]:
+    """The connected pads, from prefetch_pads when it just ran."""
+    recent = _recent_pads("pads")
+    return recent if recent is not None else _probe_gamepads_now()
+
+
+def _probe_gamepads_now() -> list[dict]:
     try:
         env = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
         res = subprocess.run([sys.executable, "-c", _SDL3_PROBE_SCRIPT],

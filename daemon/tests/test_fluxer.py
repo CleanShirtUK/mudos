@@ -87,6 +87,43 @@ class FluxerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.net.signed_in())
         self.assertEqual(self.ctx.rpc.notify.call_args.args[0], "signin.failed")
 
+    async def test_transient_poll_errors_retry_until_completed(self):
+        """P2-34: a dropped poll, a 429 or a 5xx does not fail the sign-in."""
+        busy = [fluxer._Busy("Could not reach Fluxer."), fluxer._Busy("rate limited", code=429),
+                fluxer._Busy("Fluxer returned HTTP 502.")]
+        with (patch.object(fluxer, "POLL_SECONDS", 0),
+              patch.object(fluxer, "_request", side_effect=[handoff(), *busy, {"status": "pending"}, completed()])):
+            await self.net.sign_in()
+            await self.net._handoff_task
+        self.assertTrue(self.net.signed_in())
+        self.ctx.rpc.notify.assert_not_called()
+
+    async def test_transient_errors_until_expiry_report_the_last_one(self):
+        def request(method, path, token="", body=None):
+            if path.endswith("initiate"):
+                return {**handoff(), "expires_at": None}
+            raise fluxer._Busy("Could not reach Fluxer. Check the connection and try again.")
+        with (patch.object(fluxer, "POLL_SECONDS", 0), patch.object(fluxer, "HANDOFF_SECONDS", 0.05),
+              patch.object(fluxer, "_request", side_effect=request)):
+            await self.net.sign_in()
+            await self.net._handoff_task
+        self.assertFalse(self.net.connecting())
+        method, params = self.ctx.rpc.notify.call_args.args
+        self.assertEqual(method, "signin.failed")
+        self.assertIn("Could not reach Fluxer", params["message"])
+
+    def test_request_marks_what_is_worth_retrying(self):
+        import urllib.error
+        for code, transient in ((429, True), (503, True), (404, False)):
+            err = urllib.error.HTTPError(fluxer.API, code, "x", {}, None)
+            with patch("urllib.request.OpenerDirector.open", side_effect=err), \
+                 self.assertRaises(fluxer.RpcError) as caught:
+                fluxer._request("GET", "/x")
+            self.assertEqual(isinstance(caught.exception, fluxer._Busy), transient, code)
+        with patch("urllib.request.OpenerDirector.open", side_effect=TimeoutError()), \
+             self.assertRaises(fluxer._Busy):
+            fluxer._request("GET", "/x")
+
     async def test_cancel_during_poll_revokes_late_session(self):
         polling, release = threading.Event(), threading.Event()
         def request(method, path, token="", body=None):

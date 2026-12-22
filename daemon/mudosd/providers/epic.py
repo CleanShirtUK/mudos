@@ -191,7 +191,7 @@ class EpicProvider(Provider):
         if (path := game.get("install_path")) and Path(path).is_dir():
             folder = Path(path).resolve()
             if folder.parent.name == self.id and folder.name not in ("", self.id):
-                shutil.rmtree(folder, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, folder, True)   # off the loop (P2-33)
 
     # ---- updates -------------------------------------------------------------
     async def updates(self) -> list[str]:

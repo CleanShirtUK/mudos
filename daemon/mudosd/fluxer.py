@@ -39,6 +39,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _Busy(RpcError):
+    """A failure worth trying again: rate limited, a server error, or the
+    network. The sign-in poll backs off and carries on (P2-34)."""
+
+
 def _request(method: str, path: str, token: str = "", body: dict | None = None):
     headers = {"User-Agent": "Mudos", "Accept": "application/json"}
     if token:
@@ -58,9 +63,13 @@ def _request(method: str, path: str, token: str = "", body: dict | None = None):
         if err.code == 401:
             raise RpcError("Your Fluxer session has expired.", code=401) from None
         if err.code == 429:
-            raise RpcError("Fluxer is rate limiting requests. Try again shortly.", code=429) from None
+            raise _Busy("Fluxer is rate limiting requests. Try again shortly.", code=429) from None
+        if err.code >= 500:
+            raise _Busy(f"Fluxer returned HTTP {err.code}.") from None
         raise RpcError(f"Fluxer returned HTTP {err.code}.") from None
-    except (OSError, ValueError) as err:
+    except OSError as err:
+        raise _Busy("Could not reach Fluxer. Check the connection and try again.") from err
+    except ValueError as err:
         raise RpcError("Could not reach Fluxer. Check the connection and try again.") from err
 
 
@@ -158,12 +167,24 @@ class FluxerNetwork(Network):
 
     async def _poll_handoff(self, pending: dict) -> None:
         path = "/auth/handoff/" + urllib.parse.quote(pending["code"], safe="")
+        delay, busy = POLL_SECONDS, None
         try:
             while self._pending is pending and time.time() < pending["expiresAt"]:
-                await asyncio.sleep(POLL_SECONDS)
+                await asyncio.sleep(min(delay, max(0.0, pending["expiresAt"] - time.time())))
                 if self._pending is not pending:
                     return
-                result = await asyncio.to_thread(_request, "POST", path + "/status", "", {"poll_secret": pending["secret"]})
+                try:
+                    result = await asyncio.to_thread(_request, "POST", path + "/status", "",
+                                                     {"poll_secret": pending["secret"]})
+                except _Busy as err:
+                    # One dropped poll or a 429 is not a failed sign-in: wait
+                    # longer each time, until the code expires (P2-34).
+                    busy, delay = err, min(30, max(POLL_SECONDS, delay * 2))
+                    log.info("Fluxer sign-in poll: %s; trying again in %s s", err, delay)
+                    continue
+                busy, delay = None, POLL_SECONDS
+                if not isinstance(result, dict):
+                    continue
                 status = result.get("status")
                 if status == "completed":
                     token = result.get("token")
@@ -186,7 +207,7 @@ class FluxerNetwork(Network):
                 if status in {"expired", "denied"}:
                     raise RpcError("Fluxer sign-in was declined or expired. Try again.")
             if self._pending is pending:
-                raise RpcError("The Fluxer sign-in code expired. Try again.")
+                raise busy or RpcError("The Fluxer sign-in code expired. Try again.")
         except (RpcError, OSError, ValueError, TypeError, AttributeError) as err:
             if self._pending is pending:
                 self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": str(err) if isinstance(err, RpcError) else "Fluxer sign-in could not finish."})

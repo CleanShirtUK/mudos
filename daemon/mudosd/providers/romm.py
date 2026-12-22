@@ -378,15 +378,17 @@ class RommProvider(Provider):
                 await self._emulation._kyty().to_lz4(dest, job)
         except asyncio.CancelledError:
             # Stopped by the console shutting down: the .part stays to resume.
+            # Deletes run in a thread: a big folder on exFAT or USB stalled
+            # the loop (P2-33). The thread finishes even if this is cancelled.
             if getattr(job, "cancelled_by_player", False):
-                shutil.rmtree(folder, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, folder, True)
             raise
         except _Interrupted:
             # What arrived stays for the next try; the rest of the folder goes.
-            _clear_except(folder, keep)
+            await asyncio.to_thread(_clear_except, folder, keep)
             raise
         except BaseException:
-            shutil.rmtree(folder, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, folder, True)
             raise
         (folder / COMPLETE).touch()
         # Populate install_path immediately so saves & launch work before async catalogue refresh finishes.
@@ -678,6 +680,7 @@ class RommProvider(Provider):
             raise ProviderError(f"{game['title']}: nothing playable was downloaded")
         if system.kyty:      # a PS5 game: KytyPS5-Native starts the .zar as it is
             return await self._emulation._kyty().launch_file(rom, game["id"])
+        await self._emulation.prefetch_pads(system)
         return self._emulation.launch_rom(system, rom, game["title"], game["id"])
 
 

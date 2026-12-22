@@ -1064,7 +1064,7 @@ class PortsProvider(Provider):
             raise ProviderError(f"{entry['name']} {release.get('version', '')} is not verified yet. Try again later.")
         folder = self._folder(entry)
         staging = folder.with_name(folder.name + ".new")
-        shutil.rmtree(staging, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, staging, True)   # off the loop (P2-33)
         staging.mkdir(parents=True)
         try:
             job.update(stage="Downloading the native version", progress=0.0, total=asset.get("size") or 0, force=True)
@@ -1088,7 +1088,7 @@ class PortsProvider(Provider):
                 staging.rename(folder)
             return release, settings, folder / exe.relative_to(staging)
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, staging, True)
 
     def _manifest(self, release: dict, settings: dict, slug: str = "") -> dict | None:
         """The port's recomplauncher.json, at the release's own tag (its repo
@@ -1315,10 +1315,11 @@ class PortsProvider(Provider):
             keep_parts = bool(getattr(job, "_stop", "")) or not getattr(job, "cancelled_by_player", False)
             raise
         finally:
+            # In a thread: a big unpacked port on exFAT or USB stalled the loop (P2-33).
             if keep_parts:
-                _clear_keeping_parts(temp)
+                await asyncio.to_thread(_clear_keeping_parts, temp)
             else:
-                shutil.rmtree(temp, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, temp, True)
         return {"path": str(target), "flag": setup.get("flag") or "", "env": setup.get("env") or "",
                 "positional": bool(setup.get("positional")) and not setup.get("flag"),
                 "input": setup.get("portInput") or "",

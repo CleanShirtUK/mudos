@@ -742,8 +742,9 @@ class XodusProvider(Provider):
                 else "Xodus could not obtain a license or download this title. Check your Xbox sign-in and Game Pass region."
             )
         # Detect primary game executable inside extracted GDK package
-        exe_rel = _find_gdk_exe(target)
-        size_bytes = _dir_bytes(target)
+        # Both walk the whole game (50-150 GB, maybe on a card): off the loop (P2-32).
+        exe_rel = await asyncio.to_thread(_find_gdk_exe, target)
+        size_bytes = await asyncio.to_thread(_dir_bytes, target)
         marker = target / ".mudos-xodus.json"
         marker.write_text(json.dumps({
             "productId": pid,
@@ -905,7 +906,7 @@ class XodusProvider(Provider):
         pid = str((game.get("extra") or {}).get("productId") or game["key"])
         market = str((game.get("extra") or {}).get("market") or self._auth().get("market") or "US")
         explicit_exe = str((game.get("extra") or {}).get("xodusExe") or "")
-        detected_exe = _find_gdk_exe(install_path) or str((game.get("extra") or {}).get("exe") or "")
+        detected_exe = await asyncio.to_thread(_find_gdk_exe, install_path) or str((game.get("extra") or {}).get("exe") or "")
         prefix = windows.prefix_for(self.ctx.paths.games, self.id, pid)
         env = await windows.umu_env("xbox", pid, prefix)
         env["PROTONPATH"] = proton_path
