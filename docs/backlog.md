@@ -99,7 +99,10 @@ with better cooling.
 
 ## Polish and performance
 
-None open (P8 fixed in 61e0b0c).
+| # | Item | Area | Details |
+|---|---|---|---|
+| P10 | **Desktop pre-seed: runtime sign-in shows no progress, and blocks the other runtime without saying why.** Found in Desktop UAT on 2026-12-22, not blocking UAT. The first Ubisoft Connect sign-in installs Connect silently first: a new Wine prefix, winetricks corefonts/d3dcompiler_43, then Connect itself (about 2.5 minutes here, with up to 15 allowed). The daemon reports its stage ("Installing Ubisoft Connect… One-time silent setup", via `launcher.set_stage`), but `onboarding.py` `_client_sign_in` shows only a toast and greys the button, so nothing visible happens. While it runs, `rpc_client_sign_in` treats a launcher as already open, so Battle.net's Sign In fails with "Close the current game or launcher first." (likely the earlier "thinks Ubisoft Connect and Battle.net are open" report). To do: show the `game.state` stage in the runtime row's subtitle, grey out the other runtime's button with "Waiting for <name>…", and name the busy launcher in the refusal ("Finish the Ubisoft Connect sign-in first"). | Desktop | `desktop/mudos_desktop/onboarding.py`, `daemon/mudosd/library.py` `rpc_client_sign_in` |
+| P11 | **Battle.net runtime sign-in is confirmed about 30 s late.** Found in Desktop UAT on 2026-12-22, not blocking UAT. The Login window closed at 16:06:07, `user.reg` was written at 16:06:37, and Mudos closed Battle.net at 16:06:41. `client_signed_in` reads the UnifiedAuth token from the prefix's `user.reg`, and wineserver saves the registry to disk only on its periodic timer (about 30 s), so the token appears there late. Mudos's own 3 s poll and 3 s grace period add little. To do: detect sign-in from something Battle.net writes straight away (the Login window closing, or `SavedAccountNames` in Battle.net.config), then read the live registry (`wine reg query` through the running wineserver, not a `wineserver -k`) instead of waiting for `user.reg`. Applies to the console too. | Daemon | `providers/battlenet.py` `client_signed_in`, `library.py` `_watch_client` |
 
 ## From the overnight board and the earlier backlogs
 
