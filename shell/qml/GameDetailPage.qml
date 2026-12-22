@@ -350,10 +350,14 @@ FocusScope {
                 action: () => shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: shell }) }
             : { label: "Frame generation",
               value: !page.frameGen ? "" : page.frameGen.mode === "default"
-                     ? "Console setting (" + (page.frameGen.enabled ? "on" : "off") + ")"
+                     ? (page.frameGen.emulated ? qsTr("Off for emulated games")
+                        : "Console setting (" + (page.frameGen.enabled ? "on" : "off") + ")")
                      : page.frameGen.mode === "on" ? "On" : "Off",
               current: page.frameGen ? page.frameGen.mode : "default",
-              choices: [{ value: "default", text: "Use the console setting", detail: "Tools › Frame generation" },
+              // An emulator runs one frame per frame shown: generated frames slow it down.
+              choices: [{ value: "default", text: "Use the console setting",
+                          detail: page.frameGen && page.frameGen.emulated
+                                  ? qsTr("Off: an emulated game would run slower") : "Tools › Frame generation" },
                         { value: "on", text: "On" }, { value: "off", text: "Off" }],
               pick: (v) => Backend.call("framegen.setGame", { gameId: g.id, mode: v }, (r, err) => {
                   if (err) shell.toast(err, "bad")

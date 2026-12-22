@@ -37,6 +37,11 @@ MULTIPLIERS = [2, 3, 4]
 DEFAULTS = {"enabled": False, "multiplier": 2, "flowScale": 0.8, "performance": True}
 
 
+# Games an emulator runs (RomM's and the emulation library's), unless their
+# platform is a PC's: frame generation is never on for them by default.
+EMULATED_PROVIDERS = frozenset({"romm", "emulation"})
+PC_PLATFORMS = frozenset({"windows", "linux", "pc", "win"})
+
 class FrameGen:
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
@@ -88,9 +93,27 @@ class FrameGen:
         """"default" (follow the console setting), "on" or "off"."""
         return (self.ctx.db.setting("framegen_games", {}) or {}).get(game_id, "default")
 
+    def emulated(self, game_id: str) -> bool:
+        """An emulator's game: it runs one emulated frame per frame it shows,
+        so generated frames slow the game itself down (and starve its sound)
+        instead of making it smoother. Steam Deck UAT 2026-12-22: RetroArch
+        at half speed with crackling audio under 2x. A PC game in RomM is not."""
+        provider, _, _ = game_id.partition(":")
+        if provider not in EMULATED_PROVIDERS:
+            return False
+        try:
+            game = self.ctx.db.game(game_id) or {}
+        except Exception:  # noqa: BLE001 - no database: by its provider alone
+            game = {}
+        return str(game.get("platform") or "").lower() not in PC_PLATFORMS
+
     def enabled_for(self, game_id: str) -> bool:
         choice = self.game_setting(game_id)
-        return self.settings()["enabled"] if choice == "default" else choice == "on"
+        if choice == "default":
+            # The console's setting is for PC games; an emulated game has
+            # frame generation only when it is turned on for that game.
+            return bool(self.settings()["enabled"]) and not self.emulated(game_id)
+        return choice == "on"
 
     def ready(self) -> str:
         """Why frame generation cannot run, or "" when it can."""
@@ -224,6 +247,7 @@ class FrameGen:
 
     def rpc_game(self, game_id: str) -> dict:
         return {"gameId": game_id, "mode": self.game_setting(game_id), "enabled": self.enabled_for(game_id),
+                "emulated": self.emulated(game_id),   # the console setting leaves it off
                 "reason": self.ready()}   # why it cannot run at all, or ""
 
     async def rpc_install_lossless(self) -> dict:

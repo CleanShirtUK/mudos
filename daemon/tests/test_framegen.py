@@ -52,6 +52,19 @@ class FrameGenTest(unittest.TestCase):
         self.assertTrue(fg.env_for({"id": "steam:1"}))
         self.assertEqual(fg.env_for({"id": "steam:2"}), {})
 
+    def test_console_wide_leaves_emulated_games_off(self):
+        """UAT 2026-12-22: RetroArch ran at half speed, its sound crackling, under 2x."""
+        fg = make(Path(tempfile.mkdtemp()))
+        fg.ctx.db.game = lambda gid: {"romm:2220": {"platform": "gb"}, "romm:9": {"platform": "windows"}}.get(gid)
+        fg.rpc_set(enabled=True)
+        self.assertEqual(fg.env_for({"id": "romm:2220"}), {})
+        self.assertEqual(fg.env_for({"id": "emulation:snes-1"}), {})
+        self.assertTrue(fg.env_for({"id": "romm:9"}))       # a PC game in RomM
+        self.assertTrue(fg.env_for({"id": "steam:1"}))
+        self.assertTrue(fg.rpc_game("romm:2220")["emulated"])
+        fg.rpc_set_game("romm:2220", "on")                   # asked for: on
+        self.assertTrue(fg.env_for({"id": "romm:2220"}))
+
     def test_config_names_dll_and_profile(self):
         tmp = Path(tempfile.mkdtemp())
         fg = make(tmp)
