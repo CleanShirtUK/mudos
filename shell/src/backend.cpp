@@ -139,6 +139,7 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
     static const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
     static const QStringList looks{"framegen.status", "framegen.game", "perfoverlay.status", "perfoverlay.game",
                                    "streaming.status", "system.storage", "system.info", "system.onboarding", "library.setupStatus",
+                                   "seed.status", "system.timezone",
                                    "system.audioStatus", "system.wifiStatus", "system.bluetoothStatus",
                                    "gamepad.profiles", "gamepad.game", "gamepad.layouts",
                                    "metadata.status", "metadata.artOptions",

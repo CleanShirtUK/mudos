@@ -268,6 +268,52 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def test_login_seen_from_its_config_written_since_the_sign_in_began(self):
+        import os as _os
+        import time as _time
+        self._make_runtime_ready(with_token=False)
+        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+        since = _time.time()
+        _os.utime(cfg, (since - 60, since - 60))
+        self.assertFalse(self.bnet.client_login_seen(since))      # a name from before this sign-in
+        cfg.write_text('{"Client": {"SavedAccountNames": ""}}')
+        self.assertFalse(self.bnet.client_login_seen(since))      # written, but no login yet
+        cfg.write_text('{"Client": {"SavedAccountNames": "player@example.com"}}')
+        self.assertTrue(self.bnet.client_login_seen(since))
+
+    async def test_sign_in_closes_once_its_login_is_seen_not_after_the_registry_save(self):
+        # P11: the token reaches user.reg ~30 s late (wineserver's save timer);
+        # closing Battle.net makes wineserver save it.
+        self._make_runtime_ready(with_token=False)
+        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+        reg = self.bnet.wine_root / "user.reg"
+        game_id = "system:battlenet-client"
+        launcher = self.ctx.launcher
+        launcher.current = {"gameId": game_id}
+        polls = {"n": 0}
+
+        async def no_sleep(_s):
+            polls["n"] += 1
+            if polls["n"] == 2:     # Battle.net saves its account name after its login
+                cfg.write_text('{"Client": {"SavedAccountNames": "player@example.com"}}')
+
+        async def quit_():
+            # SIGTERM: wineserver flushes the registry as it exits.
+            reg.write_text('[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1\n'
+                           '"token"=hex:01\n')
+            launcher.current = None
+        launcher.quit = AsyncMock(side_effect=quit_)
+        with patch.object(self.bnet, "account", AsyncMock(return_value={"name": "x"})), \
+                patch.object(self.bnet, "client_close", AsyncMock()) as close, \
+                patch("mudosd.library.asyncio.sleep", no_sleep):
+            await self.library._watch_client(self.bnet, game_id)
+        close.assert_awaited_once()
+        launcher.quit.assert_awaited_once()
+        self.assertLessEqual(polls["n"], 4)
+        notices = [c for c in self.ctx.rpc.notify.call_args_list if c.args and c.args[0] == "notice"]
+        self.assertEqual(notices, [])
+        self.assertTrue(self.bnet.client_ready())
+
     def _make_runtime_ready(self, *, with_token: bool = True):
         self.bnet.exe.parent.mkdir(parents=True, exist_ok=True)
         self.bnet.exe.touch()

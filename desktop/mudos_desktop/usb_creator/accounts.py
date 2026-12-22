@@ -31,6 +31,7 @@ from ..dialogs import (
     open_social_signin_dialog,
     watch_game_links,
 )
+from ..signin_logic import runtime_row_state
 from .seed_rows import SOCIAL, social_row
 
 STORES = (
@@ -72,6 +73,21 @@ def _share_wine_downloads(home: Path) -> None:
 
 
 _LIVE: weakref.WeakSet[StagingAccounts] = weakref.WeakSet()
+# Whether this app has started a staging daemon on the staging home yet: a
+# home found before that was left by an app that crashed; after it, the home
+# is this app's own, and starting again (after a write that did not take the
+# sign-ins) must keep them (B28, UAT 2026-12-22: it wiped them).
+_home_claimed = False
+
+# UAT only: keep the staged sign-ins across writes and app restarts, so a
+# tester who hits a USB bug can write again without signing in to every store
+# (a copy of the staging home can be put back while the app is closed). They
+# stay on this PC unencrypted: never set it outside testing.
+KEEP_ENV = "MUDOS_UAT_KEEP_STAGED_SIGNINS"
+
+
+def keep_staged() -> bool:
+    return os.environ.get(KEEP_ENV) == "1"
 
 
 def wipe_all() -> None:
@@ -79,7 +95,8 @@ def wipe_all() -> None:
     (v1 review P1-18: "this PC keeps none")."""
     for staging in list(_LIVE):
         staging.wipe()
-    shutil.rmtree(staging_home(), ignore_errors=True)
+    if not keep_staged():
+        shutil.rmtree(staging_home(), ignore_errors=True)
 
 
 class StagingAccounts:
@@ -91,11 +108,13 @@ class StagingAccounts:
         _LIVE.add(self)
 
     def start(self) -> DaemonClient:
+        global _home_claimed
         if self.client is not None:
             return self.client
-        if not any(s.client is not None for s in _LIVE if s is not self):
+        if not _home_claimed and not keep_staged():
             # Left by an app that crashed: never sign in on top of old tokens.
             shutil.rmtree(self.home, ignore_errors=True)
+        _home_claimed = True
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.home, 0o700)
         _share_wine_downloads(self.home)
@@ -125,7 +144,8 @@ class StagingAccounts:
     def wipe(self) -> None:
         """After the stick is written: the console holds the only copy of these sign-ins."""
         self.stop()
-        shutil.rmtree(self.home, ignore_errors=True)
+        if not keep_staged():
+            shutil.rmtree(self.home, ignore_errors=True)
 
 
 class AccountsGroup(Adw.PreferencesGroup):
@@ -146,6 +166,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         self.pin = _seed_accounts().new_pin()
         self._rows: dict[str, tuple[Adw.ActionRow, Gtk.Button]] = {}
         self._providers: dict[str, dict] = {}
+        self._busy: dict | None = None      # the staging daemon's launcher state (P10)
         self._social: dict[str, Any] = {}
 
         self.enable = Adw.SwitchRow(title="Pre-seed my accounts",
@@ -230,8 +251,12 @@ class AccountsGroup(Adw.PreferencesGroup):
         if method in ("provider.changed", "library.changed", "social.changed", "signin.failed",
                       "game.authConfirmed"):
             self.refresh()
-        elif method == "game.state" and _params is None:
-            self.refresh()      # a runtime sign-in closed
+        elif method == "game.state":
+            # A runtime signing in: its stage (P10); None once it has closed.
+            self._busy = _params if isinstance(_params, dict) else None
+            self._show_runtimes()
+            if _params is None:
+                self.refresh()
         return False        # called through GLib.idle_add: once
 
     def refresh(self) -> None:
@@ -263,19 +288,16 @@ class AccountsGroup(Adw.PreferencesGroup):
                 row.set_subtitle("Not signed in")
                 btn.set_label("Sign In")
                 btn.set_sensitive(True)
+        self._show_runtimes()
+
+    def _show_runtimes(self) -> None:
         for pid, _name in RUNTIMES:
-            p = self._providers.get(pid) or {}
+            p = {"id": pid, **(self._providers.get(pid) or {})}
             row, btn = self._rows[f"{pid}-runtime"]
-            client = p.get("client") or {}
-            if not p.get("account"):
-                row.set_subtitle("Sign in to the store above first")
-                btn.set_sensitive(False)
-            elif client.get("signedIn"):
-                row.set_subtitle("Signed in ✓")
-                btn.set_sensitive(False)
-            else:
-                row.set_subtitle("Not signed in")
-                btn.set_sensitive(True)
+            st = runtime_row_state(p, self._busy)
+            row.set_subtitle(GLib.markup_escape_text(st["subtitle"]))
+            btn.set_label(st["label"])
+            btn.set_sensitive(st["sensitive"])
 
     def _on_social(self, r, err) -> None:
         if err or not isinstance(r, dict):

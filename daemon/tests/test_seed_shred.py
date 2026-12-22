@@ -93,6 +93,36 @@ class StickCopy(unittest.TestCase):
             self.assertEqual(seed.stat().st_mode & 0o777, 0o600)
             self.assertFalse((target / "etc/mudos/accounts.enc").exists())
 
+    def test_seed_read_at_the_start_survives_a_stick_that_drops_out(self):
+        # P13: the stick was read when the install began; at the copy (92 %)
+        # it is gone (a loose USB-C port). The seed and sign-ins still arrive.
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        mod = _load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stick, target = root / "stick", root / "target"
+            stick.mkdir()
+            target.mkdir()
+            (stick / "mudos-seed.json").write_text('{"build": "handheld"}')
+            (stick / "mudos-accounts.enc").write_bytes(b"MUDOSACC1 sealed")
+            present = {"stick": True}
+            real_exists = Path.exists
+            run = lambda cmd, **kw: SimpleNamespace(returncode=0)
+            with patch.object(mod, "MOUNT_ROOT", target), \
+                 patch.object(mod.tempfile, "mkdtemp", return_value=str(stick)), \
+                 patch.object(mod.subprocess, "run", side_effect=run), \
+                 patch.object(mod.Path, "rmdir", lambda self: None), \
+                 patch.object(mod.Path, "exists", lambda self: present["stick"] if str(self).endswith("MUDOS-SEED")
+                              else real_exists(self)):
+                mod.stage_seed()
+                present["stick"] = False
+                self.assertTrue(mod.copy_seed_if_present())
+            self.assertEqual((target / "etc/mudos/seed.json").read_text(), '{"build": "handheld"}')
+            accounts = target / "etc/mudos/accounts.enc"
+            self.assertEqual(accounts.read_bytes(), b"MUDOSACC1 sealed")
+            self.assertEqual(accounts.stat().st_mode & 0o777, 0o600)
+
     def test_oversized_file_is_refused(self):
         mod = _load()
         with tempfile.TemporaryDirectory() as td:

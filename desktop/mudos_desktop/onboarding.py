@@ -963,8 +963,22 @@ class OnboardingWindow(Adw.ApplicationWindow):
         elif method == "provider.changed" and isinstance(params, dict) and params.get("id"):
             self._on_providers([params], None)
         elif method == "game.authConfirmed" or (method == "game.state" and params is None):
+            self._runtime_busy = None
+            self._show_runtime_rows()
             self.daemon.call("library.providers", {}, self._on_providers)   # a runtime signed in / closed
+        elif method == "game.state" and isinstance(params, dict):
+            # A runtime signing in: its stage on its row (P10).
+            self._runtime_busy = params
+            self._show_runtime_rows()
         return False  # GLib.idle_add: run once
+
+    def _show_runtime_rows(self) -> None:
+        busy = getattr(self, "_runtime_busy", None)
+        for pid, row in getattr(self, "_runtime_rows", {}).items():
+            st = runtime_row_state({"id": pid, **(self._providers.get(pid) or {})}, busy)
+            row.set_subtitle(_esc(st["subtitle"]))
+            self._runtime_btns[pid].set_label(st["label"])
+            self._runtime_btns[pid].set_sensitive(st["sensitive"])
 
     def _on_social_status(self, r, err) -> None:
         if err or not isinstance(r, dict) or not hasattr(self, "_social_rows"):
@@ -1108,10 +1122,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
                     btn.set_label(st["label"])
                     btn.set_sensitive(st["sensitive"])
             if pid in getattr(self, "_runtime_rows", {}):
-                st = runtime_row_state(p)
-                self._runtime_rows[pid].set_subtitle(_esc(st["subtitle"]))
-                self._runtime_btns[pid].set_label(st["label"])
-                self._runtime_btns[pid].set_sensitive(st["sensitive"])
+                self._show_runtime_rows()
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 

@@ -39,6 +39,22 @@ PROFILE_FILE = Path("/etc/mudos-iso-profile")
 ON_DISK_RECOVERY = any(option.startswith("mudos.recovery=")
                        for option in Path("/proc/cmdline").read_text().split())
 INSTALLER_BIN = Path("/usr/local/bin/mudos-live-installer")
+
+
+def needs_charger() -> bool:
+    """The backend's own check (mudos_recovery_media), shared so the two agree (P14)."""
+    for folder in ("/usr/lib/mudos", str(Path(__file__).resolve().parent)):
+        path = Path(folder) / "mudos_recovery_media.py"
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("mudos_recovery_media", path)
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                try:
+                    spec.loader.exec_module(mod)
+                    return bool(mod.needs_charger())
+                except Exception:  # noqa: BLE001 - never block an install on a failed check
+                    return False
+    return False
 GAMEPAD_MOD_PATH = Path(__file__).resolve().with_name("mudos-installer-gamepad.py")
 
 PROFILE_META = {
@@ -270,13 +286,24 @@ def scan_wifi() -> list[dict[str, Any]]:
     return sorted(seen.values(), key=lambda x: (not x["active"], -x["signal"], x["ssid"].lower()))
 
 
-def list_target_disks() -> list[dict[str, Any]]:
-    # The GUI and destructive backend use the same eligibility checks.
+def list_target_disks() -> tuple[list[dict[str, Any]], str]:
+    """(drives, why the check failed). The GUI and destructive backend use the
+    same eligibility checks. A failed check is not "no drives" (P13: a stick
+    that dropped out read as "no eligible drive")."""
     try:
-        result = subprocess.check_output([str(INSTALLER_BIN), "--list-disks"], text=True, timeout=10)
-        return json.loads(result)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return []
+        r = subprocess.run([str(INSTALLER_BIN), "--list-disks"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as err:
+        return [], f"The drive check could not run ({type(err).__name__})."
+    if r.returncode != 0:
+        why = (r.stderr.strip().splitlines() or [""])[-1]
+        if "No such file" in r.stderr or "disconnected" in r.stderr:
+            return [], "The Mudos USB stick was disconnected. Plug it back in firmly, then restart."
+        return [], f"The drive check failed: {why[:200]}" if why else "The drive check failed."
+    try:
+        disks = json.loads(r.stdout)
+    except ValueError:
+        return [], "The drive check gave an answer the installer could not read."
+    return (disks if isinstance(disks, list) else []), ""
 
 
 class OnScreenKeyboardBox(Gtk.Box):
@@ -728,9 +755,39 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.btn_confirm_go.add_css_class("mudos-btn-danger")
         self.btn_confirm_go.connect("clicked", lambda *_: self._start_installation())
 
+        # P14: on battery the install waits for the charger (checked live).
+        self._confirm_go_allowed = True
+        self._on_battery = False
+        self.confirm_power = Gtk.Label(label="Plug in your charger to install. Mudos can't install on battery.",
+                                       wrap=True, justify=Gtk.Justification.CENTER, visible=False)
+        self.confirm_power.add_css_class("warning")
+        panel.append(self.confirm_power)
         panel.append(self.btn_confirm_cancel)
         panel.append(self.btn_confirm_go)
+        GLib.timeout_add_seconds(2, self._check_power)
         return panel
+
+    def _set_confirm_go(self, allowed: bool) -> None:
+        self._confirm_go_allowed = allowed
+        self.btn_confirm_go.set_sensitive(allowed and not getattr(self, "_on_battery", False))
+
+    def _check_power(self) -> bool:
+        screen = self.stack.get_visible_child_name() if hasattr(self, "stack") else ""
+        if screen not in ("confirm", "installing"):
+            return GLib.SOURCE_CONTINUE
+        threading.Thread(target=lambda: GLib.idle_add(self._show_power, screen, needs_charger()),
+                         daemon=True).start()
+        return GLib.SOURCE_CONTINUE
+
+    def _show_power(self, screen: str, on_battery: bool) -> bool:
+        if screen == "confirm":
+            self.confirm_power.set_visible(on_battery)
+            self._on_battery = on_battery
+            self._set_confirm_go(self._confirm_go_allowed)
+        elif screen == "installing" and on_battery and self.installing:
+            # Started on the charger: a pulled charger warns, it doesn't stop the install.
+            self.inst_detail.set_text("Running on battery: plug the charger back in until the install finishes.")
+        return False
 
     # ---- Screen 4: Live Installing Progress -------------------------------
     def _build_installing(self) -> Gtk.Widget:
@@ -772,7 +829,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         sub = Gtk.Label(
             label=("Restart to set up Mudos again. The on-disk installer stays available."
                    if ON_DISK_RECOVERY else "You can now unplug the USB stick and restart into your new Mudos system.\n"
-                  "Any pre-seeded Wi-Fi, artwork keys, and settings will apply automatically on first boot."),
+                  "Pre-seeded Wi-Fi, settings and sign-ins were copied to this device and apply on first boot\n"
+                  "(sign-ins ask for the PIN Mudos Desktop showed). The stick is not needed for that."),
             wrap=True, justify=Gtk.Justification.CENTER,
         )
         sub.add_css_class("mudos-hero-sub")
@@ -878,6 +936,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self._refresh_disks()
         elif name == "confirm":
             self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
+            self._check_power()
         elif name == "done":
             self._set_focusables([self.btn_reboot, self.btn_done_off], 0)
 
@@ -1065,9 +1124,13 @@ class InstallerWindow(Adw.ApplicationWindow):
     # ---- Disks & Install Execution ----------------------------------------
     def _refresh_disks(self) -> None:
         self._clear_box(self.disk_list_box)
-        disks = list_target_disks()
+        disks, error = list_target_disks()
         focus: list[Gtk.Widget] = []
-        if not disks:
+        if error:
+            lbl = Gtk.Label(label=error, xalign=0, wrap=True)
+            lbl.add_css_class("mudos-hero-sub")
+            self.disk_list_box.append(lbl)
+        elif not disks:
             lbl = Gtk.Label(label="No eligible drive detected. A new installation needs at least 48 GiB.", xalign=0)
             lbl.add_css_class("mudos-hero-sub")
             self.disk_list_box.append(lbl)
@@ -1088,7 +1151,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.install_args = []
         if ON_DISK_RECOVERY:
             self._confirm_back = "disks"
-            self.btn_confirm_go.set_sensitive(True)
+            self._set_confirm_go(True)
             self.confirm_title.set_text("Erase this installation and reinstall Mudos?")
             self.confirm_body.set_text(
                 "The console's local games, accounts, saves and settings will be erased. "
@@ -1184,7 +1247,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         )
         self.btn_confirm_go.set_label("Erase Drive & Install Mudos OS")
         self.btn_confirm_go.add_css_class("mudos-btn-danger")
-        self.btn_confirm_go.set_sensitive(True)
+        self._set_confirm_go(True)
         self._show_screen("confirm")
 
     def _choose_alongside(self, disk: dict[str, Any]) -> None:
@@ -1226,7 +1289,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.confirm_body.set_text("Preparing the plan…")
         self.btn_confirm_go.set_label("Install Mudos Alongside")
         self.btn_confirm_go.remove_css_class("mudos-btn-danger")
-        self.btn_confirm_go.set_sensitive(False)
+        self._set_confirm_go(False)
         self._show_screen("confirm")
 
         def worker() -> None:
@@ -1251,7 +1314,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             lines.append("")
             lines.extend("ⓘ " + note for note in plan["notes"])
         self.confirm_body.set_text("\n".join(lines))
-        self.btn_confirm_go.set_sensitive(True)
+        self._set_confirm_go(True)
         self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
         return False
 

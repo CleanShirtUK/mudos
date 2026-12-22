@@ -112,6 +112,9 @@ def list_install_disks() -> list[dict]:
     mp = subprocess.run(["findmnt", "-n", "-o", "SOURCE", "/run/archiso/bootmnt"], capture_output=True, text=True)
     if mp.returncode == 0:
         boot_src = mp.stdout.strip()
+    elif not on_disk and (iso := recovery.live_iso_device()) is not None:
+        # copytoram: the stick is not mounted; found by its ISO's UUID (P13).
+        boot_src = str(iso)
 
     disks = []
     for dev in data.get("blockdevices") or []:
@@ -261,15 +264,59 @@ def _write_private(dst: Path, data: bytes) -> None:
         out.write(data)
 
 
+_STAGED_SEED: tuple[bytes | None, bytes | None] | None = None
+
+
+def stage_seed() -> None:
+    """Read MUDOS-SEED's files into memory at the start of the install."""
+    global _STAGED_SEED
+    dev = Path("/dev/disk/by-label/MUDOS-SEED")
+    if not dev.exists():
+        return
+    mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
+    try:
+        if subprocess.run(["mount", "-o", SEED_MOUNT_OPTIONS, str(dev), str(mnt)],
+                          capture_output=True, check=False).returncode != 0:
+            return
+        try:
+            seed = _read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)
+            accounts = _read_seed_file(mnt / "mudos-accounts.enc", MAX_ACCOUNTS_BYTES)
+            if seed is not None or accounts is not None:
+                _STAGED_SEED = (seed, accounts)
+        finally:
+            subprocess.run(["umount", str(mnt)], check=False)
+    finally:
+        try:
+            mnt.rmdir()
+        except OSError:
+            pass
+
+
+def _write_staged_seed() -> bool:
+    """The stick went away during the install: write what was read at its start."""
+    seed_data, accounts_data = _STAGED_SEED or (None, None)
+    if seed_data is None and accounts_data is None:
+        return False
+    (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
+    if seed_data is not None:
+        _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
+        print("==> Copied mudos-seed.json, read before the USB stick was disconnected.", flush=True)
+    if accounts_data is not None:
+        _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
+        print("==> Copied mudos-accounts.enc, read before the USB stick was disconnected. "
+              "It could not be removed from the stick.", flush=True)
+    return True
+
+
 def copy_seed_if_present() -> bool:
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
     if not dev.exists():
-        return False
+        return _write_staged_seed()
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
     try:
         r = subprocess.run(["mount", "-o", SEED_MOUNT_OPTIONS, str(dev), str(mnt)], capture_output=True)
         if r.returncode != 0:
-            return False
+            return _write_staged_seed()
         accounts = mnt / "mudos-accounts.enc"
         seed_data = _read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)
         accounts_data = _read_seed_file(accounts, MAX_ACCOUNTS_BYTES)
@@ -488,7 +535,11 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         plan = dualboot.plan_erase(dualboot.inspect(disk, InstallerShell()))
     alongside = plan.mode == "alongside"
     emit("Preparing package mirrors & keys…", 0.04, "Initializing Arch & CachyOS keyring")
-    recovery.live_payload()
+    with recovery.live_payload():
+        pass
+    # Read now, while the stick is surely in: a loose connection later in the
+    # install must not drop the seed and sign-ins without a word (P13).
+    stage_seed()
     ensure_pacman_ready()
 
     if profile == "bc250":
@@ -694,6 +745,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hostname", default="")
     parser.add_argument("--list-disks", action="store_true", help="List eligible drives without making changes")
     parser.add_argument("--yes", action="store_true", help="Skip interactive confirmation (unattended install)")
+    parser.add_argument("--allow-battery", action="store_true",
+                        help="Install on battery power (otherwise a device with a battery needs its charger)")
     parser.add_argument("--json-progress", action="store_true", help="Emit JSON progress events for mudos-installer-ui")
     parser.add_argument("--mode", choices=("erase", "alongside"), default="erase",
                         help="erase: the whole drive; alongside: next to the existing system (never wipes the drive)")
@@ -769,6 +822,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if plan is not None and plan.mode == "erase":
         plan.serial = chosen.get("serial", "")
+    if recovery.needs_charger() and not args.allow_battery:
+        print(recovery.CHARGER_NEEDED, file=sys.stderr)
+        return 1
     if not args.yes:
         if plan and plan.mode == "alongside":
             print(describe_plan(plan))

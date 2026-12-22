@@ -54,14 +54,23 @@ class SeedPartition(unittest.TestCase):
         self.seed = Path(tempfile.mkdtemp()) / "seed.json"
         self.seed.write_text("{}")
 
-    def _run(self, fake, tools=("sfdisk", "mkfs.vfat", "blkid", "blockdev", "udevadm"), exists=True):
+    def _run(self, fake, tools=("sfdisk", "mkfs.vfat", "wipefs", "blockdev", "udevadm"), exists=True,
+             extent=None):
         fn = self.w["write_seed_partition"]
         which = lambda name: f"/usr/bin/{name}" if name in tools else None
+
+        def kernel_extent(node):
+            if extent is not None:
+                return extent
+            for p in fake.after if fake.appended else fake.before:
+                if p["node"] == node:
+                    return (p["start"], p["size"])
+            return None
         with patch.object(self.w["subprocess"], "run", fake.run), \
                 patch.object(self.w["shutil"], "which", which), \
                 patch.object(self.w["time"], "sleep", lambda *_: None), \
                 patch.object(self.w["Path"], "exists", lambda *_: exists), \
-                patch.dict(fn.__globals__, {"emit": Mock()}):
+                patch.dict(fn.__globals__, {"emit": Mock(), "kernel_extent": kernel_extent}):
             return fn("/dev/sdx", self.seed, None, iso_bytes=8000 * 512)
 
     def test_partprobe_missing_falls_back_and_never_formats_the_esp(self):
@@ -74,11 +83,22 @@ class SeedPartition(unittest.TestCase):
         self.assertFalse(any(c[0] == "partprobe" for c in fake.calls))
         self.assertTrue(any(c[:2] == ["blockdev", "--rereadpt"] for c in fake.calls))
 
-    def test_a_partition_with_a_file_system_is_not_formatted(self):
+    def test_a_stale_seed_file_system_is_wiped_then_formatted(self):
+        # B27: a rewritten stick keeps the last write's MUDOS-SEED bytes past
+        # the ISO; the new partition lands on them. They are wiped, not refused.
         fake = FakeSystem(ISO, ISO + [{"node": "/dev/sdx3", "start": 9000, "size": 131072}], signature="vfat")
+        with patch.object(self.w["os"], "sync"), patch.object(self.w["Path"], "rmdir"):
+            self.assertTrue(self._run(fake))
+        wipe = fake.calls.index(["wipefs", "--all", "--quiet", "/dev/sdx3"])
+        mkfs = fake.calls.index(["mkfs.vfat", "-F", "32", "-n", "MUDOS-SEED", "/dev/sdx3"])
+        self.assertLess(wipe, mkfs)
+
+    def test_a_node_the_kernel_places_elsewhere_is_not_touched(self):
+        # The kernel's sdx3 is an older partition (table not re-read): refused.
+        fake = FakeSystem(ISO, ISO + [{"node": "/dev/sdx3", "start": 9000, "size": 131072}])
         with self.assertRaises(RuntimeError):
-            self._run(fake)
-        self.assertFalse(any(c[0] == "mkfs.vfat" for c in fake.calls))
+            self._run(fake, extent=(9500, 131072))
+        self.assertFalse(any(c[0] in ("wipefs", "mkfs.vfat") for c in fake.calls))
 
     def test_overlapping_partition_is_refused(self):
         fake = FakeSystem(ISO, ISO + [{"node": "/dev/sdx3", "start": 10, "size": 20}])
@@ -262,7 +282,8 @@ class StagingWipe(unittest.TestCase):
         except (ImportError, ValueError) as err:     # no GTK/Adwaita here
             self.skipTest(str(err))
         cache = Path(tempfile.mkdtemp())
-        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}), \
+                patch.object(accounts, "_home_claimed", False):
             staging = accounts.StagingAccounts()
             staging.home.mkdir(parents=True)
             (staging.home / "token").write_text("secret")
@@ -283,3 +304,45 @@ class StagingWipe(unittest.TestCase):
             self.assertTrue(DaemonClient(Path("/x"), die_with_parent=True).die_with_parent)
             self.assertFalse((staging.home / "old-token").exists())
             staging.client = None
+
+    def _accounts(self):
+        try:
+            from mudos_desktop.usb_creator import accounts
+        except (ImportError, ValueError) as err:     # no GTK/Adwaita here
+            self.skipTest(str(err))
+        return accounts
+
+    def test_starting_again_after_a_write_keeps_the_sign_ins(self):
+        # B28: collect() stops the daemon for the write; a write that did not
+        # take the sign-ins starts it again (resume), which wiped them.
+        accounts = self._accounts()
+        cache = Path(tempfile.mkdtemp())
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}), \
+                patch.object(accounts, "_home_claimed", False), \
+                patch.object(accounts, "DaemonClient"):
+            staging = accounts.StagingAccounts()
+            staging.start()
+            (staging.home / "token").write_text("signed in")
+            staging.stop()                      # collect() before the write
+            staging.start()                     # resume() after it
+            self.assertTrue((staging.home / "token").exists())
+            staging.client = None
+
+    def test_uat_keep_setting_keeps_the_staging_home(self):
+        accounts = self._accounts()
+        cache = Path(tempfile.mkdtemp())
+        env = {"XDG_CACHE_HOME": str(cache), accounts.KEEP_ENV: "1"}
+        with patch.dict(os.environ, env), patch.object(accounts, "_home_claimed", False), \
+                patch.object(accounts, "DaemonClient"):
+            staging = accounts.StagingAccounts()
+            staging.home.mkdir(parents=True)
+            (staging.home / "token").write_text("restored")
+            staging.start()                     # not treated as a crash's leftover
+            staging.wipe()                      # after a write
+            accounts.wipe_all()                 # on close
+            self.assertTrue((staging.home / "token").exists())
+            staging.client = None
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            os.environ.pop(accounts.KEEP_ENV, None)
+            accounts.wipe_all()
+            self.assertFalse(staging.home.exists())

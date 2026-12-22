@@ -313,11 +313,13 @@ def partition_table(device: str) -> tuple[int, list[dict]]:
     return int(table.get("sectorsize") or 512), list(table.get("partitions") or [])
 
 
-def _has_signature(node: str) -> bool:
-    if not shutil.which("blkid"):
-        return False
-    res = subprocess.run(["blkid", "-p", "-o", "value", "-s", "TYPE", node], capture_output=True, text=True)
-    return res.returncode == 0 and bool(res.stdout.strip())
+def kernel_extent(node: str) -> tuple[int, int] | None:
+    """(start, size) in 512-byte units of a partition as the kernel has it."""
+    base = Path("/sys/class/block") / Path(node).name
+    try:
+        return (int((base / "start").read_text().strip()), int((base / "size").read_text().strip()))
+    except (OSError, ValueError):
+        return None
 
 
 def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Path | bytes | None = None,
@@ -326,8 +328,8 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     mudos-accounts.enc, when given). False when this stick could not take it.
 
     Only a partition that is provably the one just appended is formatted:
-    exactly one more partition than before, starting after the ISO, with no
-    file system on it (v1 review P1-16: when the kernel had not registered
+    exactly one more partition than before, starting after the ISO, that the
+    kernel shows at the same start and size (v1 review P1-16: when the kernel had not registered
     the new partition, the last one listed was the ISO's own ESP, and
     formatting it left a "verified" stick that did not boot on UEFI).
 
@@ -340,8 +342,8 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     if isinstance(accounts_path, Path):
         accounts_path = accounts_path.read_bytes() if accounts_path.is_file() else None
     emit("Creating MUDOS-SEED configuration partition…", 0.85, "Adding seed partition after ISO")
-    if not shutil.which("sfdisk") or not shutil.which("mkfs.vfat"):
-        emit("Skipping MUDOS-SEED partition (sfdisk/mkfs.vfat missing)", 0.95)
+    if not all(shutil.which(tool) for tool in ("sfdisk", "mkfs.vfat", "wipefs")):
+        emit("Skipping MUDOS-SEED partition (sfdisk/mkfs.vfat/wipefs missing)", 0.95)
         return False
     reread_partitions(device)
     _sector, before = partition_table(device)
@@ -370,8 +372,16 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
         time.sleep(0.25)
     else:
         raise RuntimeError(f"the kernel did not register the new partition {node or '(none)'}")
-    if _has_signature(node):
-        raise RuntimeError(f"{node} already holds a file system; it is not the new partition")
+    # The kernel's node must be the partition just added, not an older one
+    # under the same name (a table it had not re-read): same start and size.
+    units = sector // 512
+    want = (int(new.get("start") or 0) * units, int(new.get("size") or 0) * units)
+    if kernel_extent(node) != want:
+        raise RuntimeError(f"the kernel's {node} is not the partition just added")
+    # A rewritten stick keeps the old seed partition's bytes past the ISO, and
+    # a new ISO of about the same size puts MUDOS-SEED in the same place: the
+    # old file system (and its seed) would show through (UAT 2026-12-22, B27).
+    subprocess.run(["wipefs", "--all", "--quiet", node], check=True, capture_output=True)
     subprocess.run(["mkfs.vfat", "-F", "32", "-n", "MUDOS-SEED", node], check=True, capture_output=True)
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-mnt-"))
     try:

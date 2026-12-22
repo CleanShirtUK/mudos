@@ -149,11 +149,14 @@ timeout 0
 default 01-mudos.conf
 EOF
 
+# copytoram=y: the live system runs from RAM (about 1.5 GB), so a stick that
+# drops out (a loose USB-C port, P13) no longer takes the installer with it.
+# The on-disk installer's own entry keeps copytoram=n (mudos_recovery_media).
 cat > "$STAGED/efiboot/loader/entries/01-mudos.conf" <<EOF
 title   Install Mudos OS (${PROFILE} ${VERSION})
 linux   /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
 initrd  /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=n cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+options archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=y cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 cat > "$STAGED/syslinux/syslinux.cfg" <<EOF
@@ -165,7 +168,7 @@ LABEL mudos
     MENU LABEL Install Mudos OS (${PROFILE} ${VERSION})
     LINUX /%INSTALL_DIR%/boot/x86_64/${KERNEL_NAME}
     INITRD /%INSTALL_DIR%/boot/x86_64/${INITRD_NAME}
-    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=n cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
+    APPEND archisobasedir=%INSTALL_DIR% archisosearchuuid=%ARCHISO_UUID% copytoram=y cow_spacesize=4G quiet loglevel=3 udev.log_level=3 vt.global_cursor_default=0 ${EXTRA_CMDLINE}
 EOF
 
 # Required live-ISO initramfs hooks (omit `kms` here so initramfs stays ~35 MiB instead of 235 MiB,

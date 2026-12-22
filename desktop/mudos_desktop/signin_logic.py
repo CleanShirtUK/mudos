@@ -189,10 +189,25 @@ def store_row_state(provider: dict | None) -> dict[str, Any]:
     return {"subtitle": "Not signed in", "label": "Sign In", "sensitive": True, "signed_in": False}
 
 
-def runtime_row_state(provider: dict | None) -> dict[str, Any]:
-    """A launcher runtime's row: its client signs in once the store has."""
+def runtime_row_state(provider: dict | None, busy: dict | None = None) -> dict[str, Any]:
+    """A launcher runtime's row: its client signs in once the store has.
+
+    ``busy`` is the daemon's launcher state (its last ``game.state``): while a
+    runtime signs in (its first one installs the Windows client silently,
+    minutes), its row shows the stage, and every other runtime waits, since
+    the daemon opens one launcher at a time (P10, UAT 2026-12-22)."""
     p = provider or {}
     client = p.get("client") or {}
+    if isinstance(busy, dict) and busy.get("gameId"):
+        if busy.get("gameId") == f"system:{p.get('id')}-client":
+            stage = str(busy.get("stage") or "Signing in…")
+            detail = str(busy.get("detail") or "")
+            return {"subtitle": f"{stage} · {detail}" if detail else stage, "label": "Signing In…",
+                    "sensitive": False, "signed_in": False}
+        if not (isinstance(client, dict) and client.get("signedIn")):
+            title = str(busy.get("title") or "the other launcher")
+            return {"subtitle": f"Waiting for {title} to finish…", "label": "Sign In",
+                    "sensitive": False, "signed_in": False}
     if not p.get("account"):
         return {"subtitle": "Sign in to the store first", "label": "Sign In", "sensitive": False,
                 "signed_in": False}

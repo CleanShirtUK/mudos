@@ -33,8 +33,14 @@ FocusScope {
             }
         })
     }
-    // Seeded accounts: asked for once, at the start, like the time zone.
+    // Seeded accounts: their PIN step comes right after the welcome. The
+    // first-boot service hands the stick's accounts to the console only after
+    // the network is up, which can be after onboarding has asked (B26, UAT
+    // 2026-12-22: no PIN step on a Steam Deck): until onboarding ends it keeps
+    // asking, and accounts that arrive late get their PIN step at once, where
+    // the player is, then onboarding goes on from there.
     property bool askPin: false
+    property string pinAfter: "welcome"
     property bool seedChecked: false
     property var seedStatus: ({})
     property var unlocked: null
@@ -50,8 +56,21 @@ FocusScope {
                 page.askPin = !!r.pendingAccounts
                 const index = page.ids.indexOf(current)
                 if (index >= 0) page.step = index
+            } else if (!page.askPin && r.pendingAccounts) {
+                // Arrived late: the PIN step goes in here, and is shown now.
+                const at = page.step
+                page.pinAfter = at > 0 ? page.ids[at - 1] : "welcome"
+                page.askPin = true
+                page.step = Math.max(0, page.ids.indexOf("pin"))
+                Qt.callLater(() => pinEntry.forceActiveFocus())   // the same step number: no onStepChanged
             }
         })
+    }
+    Timer {
+        interval: 3000
+        repeat: true
+        running: !page.askPin && page.at !== "ready" && Backend.connected
+        onTriggered: page.refreshSeed()
     }
     function unlock(pin) {
         pinEntry.busy = true
@@ -98,9 +117,14 @@ FocusScope {
         running: page.pinWait > 0
         onTriggered: page.pinWait = Math.max(0, page.pinWait - 1)
     }
-    readonly property var ids: ["welcome"].concat(askPin ? ["pin"] : []).concat(askSteam ? ["steam"] : [])
-                               .concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
-                               .concat(Ui.hardwareProfile === "bc250" ? ["bc250"] : []).concat(["ready"])
+    readonly property var ids: {
+        const base = ["welcome"].concat(askSteam ? ["steam"] : [])
+                                .concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
+                                .concat(Ui.hardwareProfile === "bc250" ? ["bc250"] : []).concat(["ready"])
+        if (!askPin) return base
+        const after = Math.max(0, base.indexOf(pinAfter))
+        return base.slice(0, after + 1).concat(["pin"]).concat(base.slice(after + 1))
+    }
     readonly property string at: ids[step] || "ready"
     property var frameGen: ({})
     Component.onCompleted: { refreshFrameGen(); refreshTime(); refreshSeed(); checkSteam() }

@@ -22,6 +22,19 @@ if TYPE_CHECKING:
 log = logging.getLogger("mudosd.library")
 CANCEL_SIGN_IN_TIMEOUT = 8.0   # seconds one provider may take to drop its sign-in as the daemon stops
 
+
+def busy_message(current: dict | None) -> str:
+    """Why a launcher's sign-in can't open now, naming what is open (P10:
+    "Close the current game or launcher first" while Ubisoft Connect was
+    silently installing read as if a launcher had been left open)."""
+    title = str((current or {}).get("title") or "")
+    if not title:
+        return "Close the current game or launcher first."
+    if str((current or {}).get("gameId") or "").startswith("system:"):
+        return f"Wait for the {title} to finish first."
+    return f"Close {title} first."
+
+
 # A launcher's own sign-in window (Battle.net, Ubisoft Connect) must never see
 # the controller: the shell grabs its evdev node for the on-screen keyboard,
 # but Wine also reads pads through hidraw (winebus, SDL's HIDAPI driver), and
@@ -853,7 +866,7 @@ class Library:
         p = self.provider(provider)
         launcher = self.ctx.launcher
         if self._launching or launcher.current:
-            raise RpcError("Close the current game or launcher first.", code=409)
+            raise RpcError(busy_message(launcher.current), code=409)
         pseudo = {"id": f"system:{p.id}-client", "title": f"{p.name} sign-in"}
         if hasattr(launcher, "begin_starting"):
             launcher.begin_starting(pseudo, f"Preparing {p.name}…", pointer=True)
@@ -887,14 +900,29 @@ class Library:
         return state
 
     async def _watch_client(self, provider: Provider, game_id: str) -> None:
+        started = time.time()
         while (self.ctx.launcher.current or {}).get("gameId") == game_id:
             await asyncio.sleep(3)
             client = await provider.client()
-            if client and client.get("signedIn"):
-                log.info("%s client signed in", provider.id)
+            signed_in = bool(client and client.get("signedIn"))
+            # P11: Battle.net's token reaches user.reg only on wineserver's
+            # 30 s save; its own files show the login within seconds. Closing
+            # it then makes wineserver save (it flushes the registry on
+            # SIGTERM), and the token is checked once it has.
+            seen = (not signed_in and hasattr(provider, "client_login_seen")
+                    and await asyncio.to_thread(provider.client_login_seen, started))
+            if signed_in or seen:
+                log.info("%s client %s", provider.id, "signed in" if signed_in else "login seen")
                 await asyncio.sleep(3)   # let it write its login before it stops
                 await provider.client_close()
                 await self.ctx.launcher.quit()
+                if seen:
+                    client = await provider.client()
+                    if client and not client.get("signedIn"):
+                        log.warning("%s login seen, but no sign-in was saved", provider.id)
+                        self.ctx.rpc.notify("notice", {
+                            "title": f"{client.get('name') or provider.name} is not signed in",
+                            "text": "It closed before its sign-in was saved. Try again in System › Accounts."})
                 break
         else:
             # Its window closed by itself. Signed in (a login it already had,

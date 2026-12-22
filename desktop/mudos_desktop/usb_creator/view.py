@@ -92,6 +92,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self._flashing = False
         self._flash_cancel: FlashCancellation | None = None
         self._close_after_flash = False
+        self._pin_dialog: Adw.Dialog | None = None
         self._ra_token: str = ""
         self._hs_port: int = 22
         self._auto_imported = False
@@ -605,13 +606,33 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self.progress_row.set_subtitle("Waiting for the current operation to stop.")
 
     def _close_during_flash(self, _window: Gtk.Window) -> bool:
+        if self._pin_dialog is not None and self._flash_cancel is None:
+            ask = Adw.AlertDialog(
+                heading="Close Before the Console Has the PIN?",
+                body="The PIN is not shown again. Without it, the console cannot unlock the sign-ins "
+                     "on the stick.")
+            ask.add_response("back", "Keep Showing the PIN")
+            ask.add_response("close", "Close Anyway")
+            ask.set_response_appearance("close", Adw.ResponseAppearance.DESTRUCTIVE)
+            ask.set_default_response("back")
+            ask.set_close_response("back")
+
+            def answered(_d, response: str) -> None:
+                if response == "close" and self._pin_dialog is not None:
+                    self._pin_dialog.force_close()
+                    self._pin_dialog = None
+                    self.parent_win.close()
+            ask.connect("response", answered)
+            ask.present(self.parent_win)
+            return True
         if self._flash_cancel is None:
             return False
         self._close_after_flash = True
         self._cancel_flash()
         return True
 
-    def _finish_flash(self, ok: bool, message: str, *, cancelled: bool = False) -> None:
+    def _finish_flash(self, ok: bool, message: str, *, cancelled: bool = False,
+                      accounts_missed: bool = False) -> None:
         def apply() -> bool:
             self._flashing = False
             self._flash_cancel = None
@@ -619,7 +640,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self.flash_btn.set_sensitive(bool(self.drives))
             # Sign-ins not taken by the stick: the staging daemon comes back.
             self.accounts.resume()
-            title = "USB Stick Ready" if ok else "USB Creation Cancelled" if cancelled else "USB Creation Failed"
+            title = ("USB Stick Ready, Without Your Sign-ins" if ok and accounts_missed
+                     else "USB Stick Ready" if ok else "USB Creation Cancelled" if cancelled
+                     else "USB Creation Failed")
             self.progress_row.set_title(title)
             self.progress_row.set_subtitle(GLib.markup_escape_text(message))
             if ok:
@@ -632,7 +655,16 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 self._close_after_flash = False
                 self.parent_win.close()
                 return False
-            if not (ok or cancelled):
+            if ok and accounts_missed:
+                dlg = Adw.AlertDialog(
+                    heading="Your Sign-ins Are Not on This Stick",
+                    body="The stick installs Mudos, but your sign-ins could not be added to it, so the "
+                         "console will not ask for a PIN. They are still signed in here: create the "
+                         "stick again to add them, or sign in on the console after installing.")
+                dlg.add_response("ok", "OK")
+                dlg.set_default_response("ok")
+                dlg.present(self.parent_win)
+            elif not (ok or cancelled):
                 dlg = Adw.AlertDialog(heading="USB Creation Failed", body=message)
                 dlg.add_response("ok", "OK")
                 dlg.set_default_response("ok")
@@ -642,13 +674,56 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         GLib.idle_add(apply)
 
     def _show_pin(self, pin: str) -> bool:
-        dlg = Adw.AlertDialog(
-            heading=f"Console PIN: {pin[:3]} {pin[3:]}",
-            body="On its first start the console asks for this PIN once, then signs in to the accounts "
-                 "you chose. Keep it until then: without it, sign in on the console instead.")
-        dlg.add_response("ok", "Done")
-        dlg.set_default_response("ok")
+        """The PIN stays on screen until the console has taken it (P12): the
+        PC keeps no copy of the sign-ins, so a PIN closed by mistake means
+        signing in again on the console. Escape and clicks outside do nothing;
+        only the buttons close it, and closing the app asks first."""
+        dlg = Adw.Dialog(title="Console PIN", can_close=False, content_width=520)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                      margin_top=30, margin_bottom=24, margin_start=30, margin_end=30)
+        heading = Gtk.Label(label="Enter this PIN on the console", wrap=True, justify=Gtk.Justification.CENTER)
+        heading.add_css_class("title-2")
+        code = Gtk.Label(selectable=True)
+        code.set_markup(f"<span size='400%' weight='bold' font_features='tnum'>{GLib.markup_escape_text(pin[:3])}"
+                        f" {GLib.markup_escape_text(pin[3:])}</span>")
+        body = Gtk.Label(
+            label="On its first start the console asks for this PIN once, then signs in to the accounts "
+                  "you chose. The installer copies them, so the stick can be removed once Mudos is "
+                  "installed. This PC keeps no copy of them: keep this open until the console has "
+                  "accepted the PIN.",
+            wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=48)
+        body.add_css_class("dim-label")
+        done = Gtk.Button(label="The Console Accepted the PIN")
+        done.add_css_class("suggested-action")
+        done.add_css_class("pill")
+        skip = Gtk.Button(label="I'll Sign In on the Console Instead")
+        skip.add_css_class("flat")
+        for w in (heading, code, body, done, skip):
+            box.append(w)
+        dlg.set_child(box)
+
+        def close(*_a) -> None:
+            self._pin_dialog = None
+            dlg.force_close()
+
+        def confirm_skip(*_a) -> None:
+            ask = Adw.AlertDialog(
+                heading="Close Without the PIN?",
+                body="The PIN is not shown again. Without it, the console cannot unlock the sign-ins "
+                     "on the stick, and you sign in to each store on the console instead.")
+            ask.add_response("back", "Keep Showing the PIN")
+            ask.add_response("close", "Close")
+            ask.set_response_appearance("close", Adw.ResponseAppearance.DESTRUCTIVE)
+            ask.set_default_response("back")
+            ask.set_close_response("back")
+            ask.connect("response", lambda _d, r: close() if r == "close" else None)
+            ask.present(self.parent_win)
+
+        done.connect("clicked", close)
+        skip.connect("clicked", confirm_skip)
+        self._pin_dialog = dlg
         dlg.present(self.parent_win)
+        done.grab_focus()
         return False
 
     def _start_flash(self, drive: UsbDrive) -> None:
@@ -678,7 +753,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             seed_file = None
             accounts_file = None
             seed_out = seed_payload
-            success = stopped = False
+            success = stopped = accounts_missed = False
             message = "USB creation failed."
             try:
                 cancel.check()
@@ -803,6 +878,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     # The stick holds the sign-ins now: this PC keeps none.
                     self.accounts.written()
                     GLib.idle_add(self._show_pin, accounts_pin)
+                elif accounts_file:
+                    # B27: easy to miss at the end of a "ready" message, so
+                    # the console was installed expecting a PIN it never asked.
+                    accounts_missed = True
             except Cancelled as err:
                 stopped = True
                 message = str(err) or "Cancelled before writing to the USB."
@@ -815,6 +894,6 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                             tmp.unlink(missing_ok=True)
                         except OSError:
                             pass
-                self._finish_flash(success, message, cancelled=stopped)
+                self._finish_flash(success, message, cancelled=stopped, accounts_missed=accounts_missed)
 
         threading.Thread(target=worker, name="mudos-usb-flash", daemon=True).start()

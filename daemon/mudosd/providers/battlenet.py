@@ -811,6 +811,22 @@ class BattleNetProvider(ManagedLauncher):
     def client_ready(self) -> bool:
         return self.client_installed() and self.client_signed_in()
 
+    def client_login_seen(self, since: float) -> bool:
+        """Battle.net has saved an account name since ``since`` (a sign-in
+        started without a token clears stale names first): it signed in,
+        seconds after its login window closed, while its token waits for
+        wineserver's 30 s registry save (P11, UAT 2026-12-22: 34 s)."""
+        for cfg in self._config_files():
+            try:
+                if cfg.stat().st_mtime < since:
+                    continue
+                data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if str(((data.get("Client") or {}).get("SavedAccountNames")) or "").strip():
+                return True
+        return False
+
     async def client(self) -> dict[str, Any] | None:
         if not await self.account():
             return None

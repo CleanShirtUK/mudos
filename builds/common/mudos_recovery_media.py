@@ -191,8 +191,60 @@ def mount_partition(device: str, writable: bool = False):
             subprocess.run(["umount", folder], check=True)
 
 
-def live_payload() -> tuple[str, Path, Path, Path, str]:
-    """Check fresh installer media before touching a destination disk."""
+POWER_SUPPLY = Path("/sys/class/power_supply")
+CHARGER_NEEDED = "Plug in your charger to install. Mudos can't install on battery."
+
+
+def needs_charger(root: Path = POWER_SUPPLY) -> bool:
+    """A device with a battery and no charger connected (P14: a handheld that
+    dies mid-install is left unbootable). Batteries in controllers and mice
+    (scope Device) don't count; a PC or BC-250 with no battery never needs one."""
+    battery = charger = False
+    try:
+        supplies = list(root.iterdir())
+    except OSError:
+        return False
+
+    def read(sup: Path, name: str) -> str:
+        try:
+            return (sup / name).read_text().strip()
+        except OSError:
+            return ""
+    for sup in supplies:
+        kind = read(sup, "type")
+        if kind == "Battery":
+            if read(sup, "scope") != "Device" and read(sup, "present") != "0":
+                battery = True
+        elif kind and read(sup, "online") == "1":
+            charger = True      # Mains, USB, USB_C, USB_PD…
+    return battery and not charger
+
+
+COPYTORAM = Path("/run/archiso/copytoram")
+STICK_GONE = "The Mudos USB stick was disconnected. Plug it back in firmly, then try again."
+
+
+def live_iso_device() -> Path | None:
+    """The installer stick's ISO file system, found by the UUID its boot entry
+    searched for (archisosearchuuid): with copytoram the stick is not mounted,
+    and it may come back under another name after a loose connection."""
+    opts = Path("/proc/cmdline").read_text().split()
+    uuid = next((o.split("=", 1)[1] for o in opts if o.startswith("archisosearchuuid=")), "")
+    if not re.fullmatch(r"[0-9A-Za-z-]{1,64}", uuid):
+        return None
+    link = Path("/dev/disk/by-uuid") / uuid
+    return link.resolve() if link.exists() else None
+
+
+@contextlib.contextmanager
+def live_payload():
+    """The installer's boot payload, for the on-disk installer: (version,
+    kernel, initrd, live file system, options).
+
+    The live ISOs boot with copytoram (P13: a loose USB-C port dropped the
+    stick and the live system with it), which copies only airootfs.sfs to RAM
+    and unmounts the stick: the kernel and initrd are read from the stick,
+    mounted again just for this."""
     version = Path("/etc/mudos-recovery-version").read_text().strip()
     if not VERSION_RE.fullmatch(version):
         raise ValueError("The installer has no valid recovery version.")
@@ -200,17 +252,43 @@ def live_payload() -> tuple[str, Path, Path, Path, str]:
     if len(source) != 4:
         raise ValueError("The installer has no recovery boot payload.")
     base, linux, initrd, options = source
-    linux_path = LIVE_MOUNT / base / "boot" / "x86_64" / linux
-    initrd_path = linux_path.with_name(initrd)
-    live_fs = LIVE_MOUNT / base / "x86_64" / "airootfs.sfs"
-    if not all(path.is_file() for path in (linux_path, initrd_path, live_fs)):
-        raise ValueError("Required recovery boot files were not found on the installer.")
-    return version, linux_path, initrd_path, live_fs, options
+    folder = None
+    root = LIVE_MOUNT
+    if not (LIVE_MOUNT / base).is_dir():
+        device = live_iso_device()
+        if device is None:
+            raise ValueError(STICK_GONE)
+        folder = tempfile.mkdtemp(prefix="mudos-live-")
+        if subprocess.run(["mount", "-o", "ro,nosuid,nodev,noexec", str(device), folder],
+                          capture_output=True, check=False).returncode != 0:
+            os.rmdir(folder)
+            raise ValueError(STICK_GONE)
+        root = Path(folder)
+    try:
+        linux_path = root / base / "boot" / "x86_64" / linux
+        initrd_path = linux_path.with_name(initrd)
+        live_fs = COPYTORAM / "airootfs.sfs"
+        if not live_fs.is_file():
+            live_fs = root / base / "x86_64" / "airootfs.sfs"
+        if not all(path.is_file() for path in (linux_path, initrd_path, live_fs)):
+            raise ValueError("Required recovery boot files were not found on the installer.")
+        yield version, linux_path, initrd_path, live_fs, options
+    finally:
+        if folder:
+            subprocess.run(["umount", folder], check=False)
+            with contextlib.suppress(OSError):
+                os.rmdir(folder)
 
 
 def capture(device: str, clean_root: Path, profile: str, root_uuid: str) -> None:
     """Create the initial complete offline image on a freshly formatted disk."""
-    version, linux_path, initrd_path, live_fs, options = live_payload()
+    with live_payload() as payload:
+        _capture(device, clean_root, profile, root_uuid, payload)
+
+
+def _capture(device: str, clean_root: Path, profile: str, root_uuid: str,
+             payload: tuple[str, Path, Path, Path, str]) -> None:
+    version, linux_path, initrd_path, live_fs, options = payload
     part_id, fs_uuid = attr(device, "PARTUUID"), attr(device, "UUID")
     if not ID_RE.fullmatch(part_id) or not ID_RE.fullmatch(fs_uuid) or not ID_RE.fullmatch(root_uuid):
         raise ValueError("Could not identify the recovery and system partitions.")

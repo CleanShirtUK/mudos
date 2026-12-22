@@ -316,6 +316,30 @@ class DesktopStoresTests(unittest.TestCase):
         done = sl.runtime_row_state({"account": {"name": "x"}, "client": {"signedIn": True}})
         self.assertEqual((done["sensitive"], done["signed_in"]), (False, True))
 
+    def test_runtime_rows_while_a_runtime_signs_in(self):
+        # P10: the first Ubisoft Connect sign-in installs Connect silently for
+        # minutes; its row shows the stage and the other runtime waits.
+        busy = {"gameId": "system:ubisoft-client", "title": "Ubisoft sign-in",
+                "stage": "Installing Ubisoft Connect…", "detail": "One-time silent setup"}
+        ubi = sl.runtime_row_state({"id": "ubisoft", "account": {"name": "x"}, "client": {}}, busy)
+        self.assertEqual(ubi["subtitle"], "Installing Ubisoft Connect… · One-time silent setup")
+        self.assertFalse(ubi["sensitive"])
+        bnet = sl.runtime_row_state({"id": "battlenet", "account": {"name": "x"}, "client": {}}, busy)
+        self.assertEqual(bnet["subtitle"], "Waiting for Ubisoft sign-in to finish…")
+        self.assertFalse(bnet["sensitive"])
+        done = sl.runtime_row_state({"id": "battlenet", "account": {"name": "x"},
+                                     "client": {"signedIn": True}}, busy)
+        self.assertTrue(done["signed_in"])
+        idle = sl.runtime_row_state({"id": "battlenet", "account": {"name": "x"}, "client": {}}, None)
+        self.assertTrue(idle["sensitive"])
+
+    def test_busy_message_names_what_is_open(self):
+        from mudosd.library import busy_message
+        self.assertEqual(busy_message({"gameId": "system:ubisoft-client", "title": "Ubisoft sign-in"}),
+                         "Wait for the Ubisoft sign-in to finish first.")
+        self.assertEqual(busy_message({"gameId": "steam:1", "title": "Celeste"}), "Close Celeste first.")
+        self.assertEqual(busy_message(None), "Close the current game or launcher first.")
+
     def pins(self, script: Path) -> dict[str, tuple[str, str]]:
         text = script.read_text()
         out = {}
