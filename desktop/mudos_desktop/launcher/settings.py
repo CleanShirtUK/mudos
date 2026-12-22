@@ -192,9 +192,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self.fg_status.add_suffix(make_link_button("lossless_scaling", self.parent_win, label="Steam Page"))
         fg_grp.add(self.fg_status)
 
-        self.fg_switch = Adw.SwitchRow(title="Enable by default for all games")
-        self.fg_switch.connect("notify::active", self._on_fg_change)
-        fg_grp.add(self.fg_switch)
+        # No "for all games" (B34): it is turned on per game, from the game's page.
 
         self.fg_mult = Adw.ComboRow(title="Multiplier", model=Gtk.StringList.new(["2×", "3×", "4×"]))
         self.fg_mult.connect("notify::selected", self._on_fg_change)
@@ -501,7 +499,6 @@ class SettingsView(Gtk.ScrolledWindow):
         self._guard = True
         s = r.get("settings") or {}
         self.fg_status.set_subtitle(r.get("reason") or "Ready (lsfg-vk layer + lsfg-vk.dll detected)")
-        self.fg_switch.set_active(bool(s.get("enabled")))
         mult = int(s.get("multiplier") or 2)
         self.fg_mult.set_selected({2: 0, 3: 1, 4: 2}.get(mult, 0))
         self.fg_perf.set_active(bool(s.get("performance", True)))
@@ -513,7 +510,7 @@ class SettingsView(Gtk.ScrolledWindow):
         mult = (2, 3, 4)[self.fg_mult.get_selected()]
         self.daemon.call(
             "framegen.set",
-            {"enabled": self.fg_switch.get_active(), "multiplier": mult, "performance": self.fg_perf.get_active()},
+            {"multiplier": mult, "performance": self.fg_perf.get_active()},
             lambda r, err: self.on_toast(err or f"Frame generation updated ({mult}×)"),
         )
 

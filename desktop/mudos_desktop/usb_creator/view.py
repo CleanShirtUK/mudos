@@ -208,7 +208,6 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             title="Default Performance Overlay",
             model=Gtk.StringList.new(["Off", "FPS", "Compact", "Detailed", "Full"]),
         )
-        self.s_fg = Adw.SwitchRow(title="Enable Frame Generation (LSFG-VK) by default")
 
         for w in (
             self.e_igdb_id, self.e_igdb_secret, self.e_sgdb,
@@ -216,7 +215,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             self.e_ra_user, self.e_ra_key,
             self.e_hs_host, self.e_hs_user, self.e_hs_path,
             self.e_wifi_ssid, self.e_wifi_psk,
-            self.c_theme, self.c_perf, self.s_fg,
+            self.c_theme, self.c_perf,
         ):
             seed_grp.add(w)
 
@@ -457,7 +456,6 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.e_hs_user.set_text(str(hs.get("user") or ""))
         self.e_hs_path.set_text(str(hs.get("path") or hs.get("folder") or ""))
         self.c_perf.set_selected(max(0, min(4, int(defs.get("perfOverlayLevel") or 0))))
-        self.s_fg.set_active(bool(defs.get("frameGenEnabled")))
         self._auto_imported = True
         if not silent:
             self.on_toast("Imported portable keys & defaults from Mudos Desktop")
@@ -483,7 +481,6 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             wifi_psk=self.e_wifi_psk.get_text(),
             theme=theme_id,
             perf_overlay_level=self.c_perf.get_selected(),
-            framegen_enabled=self.s_fg.get_active(),
         )
 
     def _console_key(self, host: str) -> dict | None:

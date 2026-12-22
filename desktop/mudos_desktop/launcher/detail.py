@@ -173,8 +173,8 @@ class GameDetailDialog(Adw.Dialog):
         # LSFG-VK per-game selector
         self.fg_row = Adw.ComboRow(
             title="Frame Generation (LSFG-VK)",
-            subtitle="Lossless Scaling Vulkan frame generation",
-            model=Gtk.StringList.new(["Use default", "On", "Off"]),
+            subtitle="For games below the screen's refresh rate; emulated games run slower with it",
+            model=Gtk.StringList.new(["Off", "On"]),
         )
         self._fg_guard = True
         self.fg_row.connect("notify::selected", self._on_fg_changed)
@@ -269,9 +269,8 @@ class GameDetailDialog(Adw.Dialog):
         if err or not r:
             return
         self._fg_guard = True
-        mode = r.get("mode", "default")
-        idx = {"default": 0, "on": 1, "off": 2}.get(mode, 0)
-        self.fg_row.set_selected(idx)
+        # Per game only (B34): "default", from the console-wide setting, is off.
+        self.fg_row.set_selected(1 if r.get("enabled") else 0)
         if r.get("reason"):
             self.fg_row.set_subtitle(r["reason"])
         self._fg_guard = False
@@ -279,7 +278,7 @@ class GameDetailDialog(Adw.Dialog):
     def _on_fg_changed(self, row, _pspec) -> None:
         if self._fg_guard:
             return
-        mode = ("default", "on", "off")[row.get_selected()]
+        mode = ("off", "on")[row.get_selected()]
         self.daemon.call("framegen.setGame", {"gameId": self.game_id, "mode": mode},
                          lambda r, err: self.on_toast(err or f"Frame generation: {mode}"))
 

@@ -45,30 +45,33 @@ class FrameGenTest(unittest.TestCase):
         self.assertEqual(fg.env_for({"id": "steam:1"})["LSFGVK_PROFILE"], "mudos")
         self.assertEqual(fg.env_for({"id": "steam:2"}), {})
 
-    def test_console_wide_with_opt_out(self):
+    def test_there_is_no_console_wide_on(self):
+        """B34: an older client's enabled changes nothing; only a game's own on counts."""
         fg = make(Path(tempfile.mkdtemp()))
-        fg.rpc_set(enabled=True, multiplier=3)
-        fg.rpc_set_game("steam:2", "off")
+        fg.ctx.db.set_setting("framegen", {"enabled": True, "multiplier": 3})   # from before
+        fg.rpc_set(enabled=True)
+        self.assertEqual(fg.env_for({"id": "steam:1"}), {})
+        self.assertNotIn("enabled", fg.status()["settings"])
+        fg.rpc_set_game("steam:1", "on")
         self.assertTrue(fg.env_for({"id": "steam:1"}))
-        self.assertEqual(fg.env_for({"id": "steam:2"}), {})
+        fg.rpc_set_game("steam:1", "off")
+        self.assertEqual(fg.env_for({"id": "steam:1"}), {})
 
-    def test_console_wide_leaves_emulated_games_off(self):
-        """UAT 2026-12-22: RetroArch ran at half speed, its sound crackling, under 2x."""
+    def test_an_emulated_game_is_said_to_be(self):
         fg = make(Path(tempfile.mkdtemp()))
         fg.ctx.db.game = lambda gid: {"romm:2220": {"platform": "gb"}, "romm:9": {"platform": "windows"}}.get(gid)
-        fg.rpc_set(enabled=True)
-        self.assertEqual(fg.env_for({"id": "romm:2220"}), {})
-        self.assertEqual(fg.env_for({"id": "emulation:snes-1"}), {})
-        self.assertTrue(fg.env_for({"id": "romm:9"}))       # a PC game in RomM
-        self.assertTrue(fg.env_for({"id": "steam:1"}))
         self.assertTrue(fg.rpc_game("romm:2220")["emulated"])
-        fg.rpc_set_game("romm:2220", "on")                   # asked for: on
+        self.assertTrue(fg.rpc_game("emulation:snes-1")["emulated"])
+        self.assertFalse(fg.rpc_game("romm:9")["emulated"])   # a PC game in RomM
+        self.assertFalse(fg.rpc_game("steam:1")["emulated"])
+        fg.rpc_set_game("romm:2220", "on")                     # still the player's choice
         self.assertTrue(fg.env_for({"id": "romm:2220"}))
 
     def test_config_names_dll_and_profile(self):
         tmp = Path(tempfile.mkdtemp())
         fg = make(tmp)
-        fg.rpc_set(enabled=True, multiplier=3, flow_scale=0.6, performance=False)
+        fg.rpc_set(multiplier=3, flow_scale=0.6, performance=False)
+        fg.rpc_set_game("steam:1", "on")
         fg.env_for({"id": "steam:1"})
         text = (tmp / ".config/lsfg-vk/conf.toml").read_text()
         self.assertIn("version = 2", text)

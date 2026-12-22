@@ -34,11 +34,14 @@ OWNED_TTL = 600.0             # how long Steam's answer on owning it is kept
 BRANCH_FOLDER = "Lossless Scaling lsfg-vk"
 PROFILE = "mudos"
 MULTIPLIERS = [2, 3, 4]
-DEFAULTS = {"enabled": False, "multiplier": 2, "flowScale": 0.8, "performance": True}
+# How frame generation runs, for each game it is turned on for. There is no
+# console-wide on (UAT 2026-12-22): a game already at the screen's refresh
+# rate only loses real frames, and an emulator slows down with it.
+DEFAULTS = {"multiplier": 2, "flowScale": 0.8, "performance": True}
 
 
 # Games an emulator runs (RomM's and the emulation library's), unless their
-# platform is a PC's: frame generation is never on for them by default.
+# platform is a PC's: their page warns that frame generation slows them.
 EMULATED_PROVIDERS = frozenset({"romm", "emulation"})
 PC_PLATFORMS = frozenset({"windows", "linux", "pc", "win"})
 
@@ -96,8 +99,9 @@ class FrameGen:
     def emulated(self, game_id: str) -> bool:
         """An emulator's game: it runs one emulated frame per frame it shows,
         so generated frames slow the game itself down (and starve its sound)
-        instead of making it smoother. Steam Deck UAT 2026-12-22: RetroArch
-        at half speed with crackling audio under 2x. A PC game in RomM is not."""
+        instead of making it smoother; its page says so. Steam Deck UAT
+        2026-12-22: RetroArch at half speed with crackling audio under 2x.
+        A PC game in RomM is not."""
         provider, _, _ = game_id.partition(":")
         if provider not in EMULATED_PROVIDERS:
             return False
@@ -108,12 +112,9 @@ class FrameGen:
         return str(game.get("platform") or "").lower() not in PC_PLATFORMS
 
     def enabled_for(self, game_id: str) -> bool:
-        choice = self.game_setting(game_id)
-        if choice == "default":
-            # The console's setting is for PC games; an emulated game has
-            # frame generation only when it is turned on for that game.
-            return bool(self.settings()["enabled"]) and not self.emulated(game_id)
-        return choice == "on"
+        """Only for a game it is turned on for. ("default", from when there
+        was a console-wide setting, is off.)"""
+        return self.game_setting(game_id) == "on"
 
     def ready(self) -> str:
         """Why frame generation cannot run, or "" when it can."""
@@ -200,9 +201,9 @@ class FrameGen:
 
     def rpc_set(self, enabled: bool | None = None, multiplier: int | None = None,
                 flow_scale: float | None = None, performance: bool | None = None) -> dict:
+        # enabled: the console-wide switch there no longer is; older clients
+        # still send it, and it changes nothing.
         s = self.settings()
-        if enabled is not None:
-            s["enabled"] = bool(enabled)
         if multiplier is not None:
             if int(multiplier) not in MULTIPLIERS:
                 raise RpcError(f"multiplier must be one of {MULTIPLIERS}")
@@ -216,7 +217,7 @@ class FrameGen:
         self.ctx.db.set_setting("framegen", s)
         # A game running with frame generation picks the change up live.
         if self.active is not None:
-            self.active = {**s, "enabled": True}
+            self.active = dict(s)
             self._write(self.active)
         return self.status()
 

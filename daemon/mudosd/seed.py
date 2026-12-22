@@ -61,7 +61,6 @@ def build_seed_payload(
     theme: str = "liquid",
     flavour: str = "",
     perf_overlay_level: int = 0,
-    framegen_enabled: bool = False,
     framegen_multiplier: int = 2,
     timezone: str = "",
 ) -> dict[str, Any]:
@@ -108,7 +107,7 @@ def build_seed_payload(
         },
         "defaults": {
             "perfOverlayLevel": max(0, min(4, int(perf_overlay_level or 0))),
-            "frameGenEnabled": bool(framegen_enabled),
+            # No frameGenEnabled: frame generation is turned on per game (B34).
             "frameGenMultiplier": int(framegen_multiplier) if int(framegen_multiplier or 2) in (2, 3, 4) else 2,
         },
     }
@@ -155,7 +154,6 @@ class SeedService:
             homesaves_user=str(hs.get("user") or ""),
             homesaves_path=str(hs.get("folder") or hs.get("path") or ""),
             perf_overlay_level=int(po.get("level") or 0),
-            framegen_enabled=bool(fg.get("enabled", False)),
             framegen_multiplier=int(fg.get("multiplier") or 2),
             timezone=current_zone(),
         )
@@ -276,12 +274,11 @@ class SeedService:
                 applied.append("perfoverlay")
             except Exception as err:  # noqa: BLE001
                 log.warning("seed: perfoverlay skipped: %s", err)
-        if "frameGenEnabled" in defaults and hasattr(self.ctx, "framegen"):
+        # An older stick's frameGenEnabled is not applied: frame generation
+        # is turned on per game (B34); its multiplier is kept.
+        if "frameGenMultiplier" in defaults and hasattr(self.ctx, "framegen"):
             try:
-                self.ctx.framegen.rpc_set(
-                    enabled=bool(defaults["frameGenEnabled"]),
-                    multiplier=int(defaults.get("frameGenMultiplier") or 2),
-                )
+                self.ctx.framegen.rpc_set(multiplier=int(defaults.get("frameGenMultiplier") or 2))
                 applied.append("framegen")
             except Exception as err:  # noqa: BLE001
                 log.warning("seed: framegen skipped: %s", err)

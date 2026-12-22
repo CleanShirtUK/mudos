@@ -119,7 +119,7 @@ class GuideOverlayWindow(Adw.Window):
         self.po_combo.connect("notify::selected", self._on_po_change)
         qs_grp.add(self.po_combo)
 
-        self.fg_switch = Adw.SwitchRow(title="Frame Generation (LSFG-VK)", subtitle="Applies on next launch")
+        self.fg_switch = Adw.SwitchRow(title="Frame Generation (LSFG-VK) for This Game", subtitle="Applies on next launch")
         self.fg_switch.connect("notify::active", self._on_fg_change)
         qs_grp.add(self.fg_switch)
 
@@ -151,7 +151,8 @@ class GuideOverlayWindow(Adw.Window):
 
     def _load_state(self) -> None:
         self.daemon.call("perfoverlay.status", {}, self._on_po_status)
-        self.daemon.call("framegen.status", {}, self._on_fg_status)
+        if game_id := str(self.running.get("gameId") or ""):
+            self.daemon.call("framegen.game", {"gameId": game_id}, self._on_fg_status)
 
     def _on_po_status(self, r, err) -> None:
         if err or not r:
@@ -164,8 +165,7 @@ class GuideOverlayWindow(Adw.Window):
         if err or not r:
             return
         self._guard = True
-        s = r.get("settings") or {}
-        self.fg_switch.set_active(bool(s.get("enabled")))
+        self.fg_switch.set_active(bool(r.get("enabled")))
         self._guard = False
 
     def _on_po_change(self, row, _pspec) -> None:
@@ -178,7 +178,9 @@ class GuideOverlayWindow(Adw.Window):
     def _on_fg_change(self, row, _pspec) -> None:
         if self._guard:
             return
-        self.daemon.call("framegen.set", {"enabled": row.get_active()})
+        # This game only (B34): there is no console-wide on.
+        if game_id := str(self.running.get("gameId") or ""):
+            self.daemon.call("framegen.setGame", {"gameId": game_id, "mode": "on" if row.get_active() else "off"})
 
     def _adjust_volume(self, delta: str) -> None:
         if shutil.which("wpctl"):

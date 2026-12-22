@@ -222,8 +222,7 @@ FocusScope {
           facts: [
               { label: qsTr("Status"), value: page.frameGen.available ? qsTr("Ready") : (page.frameGen.reason || qsTr("Needs Lossless Scaling")),
                 tone: page.frameGen.available ? "good" : "" },
-              { label: qsTr("Default"), value: page.frameGen.settings && page.frameGen.settings.enabled
-                                         ? qsTr("%1× on").arg(Format.number(page.frameGen.settings.multiplier || 2)) : qsTr("Per-game") },
+              { label: qsTr("Turned on"), value: qsTr("Per game, from its page") },
           ],
           note: qsTr("You can set this up later in Tools › Frame generation.") },
         time: { title: qsTr("Time zone settings"),
@@ -374,7 +373,7 @@ FocusScope {
                     }] : [])
                 : page.at === "framegen"
                 ? [{ text: qsTr("Skip for now"), detail: qsTr("Optional"), action: () => page.step++ },
-                   { text: page.frameGen.available ? qsTr("Turn on frame generation") : qsTr("Set up Lossless Scaling"),
+                   { text: page.frameGen.available ? qsTr("Frame generation settings") : qsTr("Set up Lossless Scaling"),
                      detail: page.frameGen.available ? qsTr("Ready") : qsTr("Install"),
                      action: () => page.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: page.shell }) }]
                 : page.at === "bc250"

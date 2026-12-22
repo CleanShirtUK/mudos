@@ -349,16 +349,14 @@ FocusScope {
             ? { label: "Frame generation", value: "Not set up",   // the Tools page says what is missing
                 action: () => shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: shell }) }
             : { label: "Frame generation",
-              value: !page.frameGen ? "" : page.frameGen.mode === "default"
-                     ? (page.frameGen.emulated ? qsTr("Off for emulated games")
-                        : "Console setting (" + (page.frameGen.enabled ? "on" : "off") + ")")
-                     : page.frameGen.mode === "on" ? "On" : "Off",
-              current: page.frameGen ? page.frameGen.mode : "default",
-              // An emulator runs one frame per frame shown: generated frames slow it down.
-              choices: [{ value: "default", text: "Use the console setting",
+              value: !page.frameGen ? "" : page.frameGen.enabled ? "On" : "Off",
+              current: page.frameGen && page.frameGen.enabled ? "on" : "off",
+              // Per game only (B34). An emulator runs one frame per frame
+              // shown: generated frames slow it down, so it says so.
+              choices: [{ value: "off", text: "Off" },
+                        { value: "on", text: "On",
                           detail: page.frameGen && page.frameGen.emulated
-                                  ? qsTr("Off: an emulated game would run slower") : "Tools › Frame generation" },
-                        { value: "on", text: "On" }, { value: "off", text: "Off" }],
+                                  ? qsTr("Emulated games run slower with it") : qsTr("For games below the screen's refresh rate") }],
               pick: (v) => Backend.call("framegen.setGame", { gameId: g.id, mode: v }, (r, err) => {
                   if (err) shell.toast(err, "bad")
                   else { page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good") }

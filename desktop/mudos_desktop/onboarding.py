@@ -222,7 +222,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         )
         extras_grp = Adw.PreferencesGroup(
             title="Optional Enhancements &amp; Save Backups",
-            description="Toggle frame generation, performance overlay, and SFTP home save backups.",
+            description="Frame generation settings (turned on per game), performance overlay, and SFTP home save backups.",
         )
 
         self._feat_switches: dict[str, Adw.SwitchRow] = {}
@@ -756,9 +756,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.fg_status_row.add_suffix(make_link_button("lossless_scaling", self, label="Steam Page"))
         self.fg_grp.add(self.fg_status_row)
 
-        self.fg_switch = Adw.SwitchRow(title="Enable frame generation by default for all games")
-        self.fg_switch.connect("notify::active", self._on_fg_change)
-        self.fg_grp.add(self.fg_switch)
+        # No "for all games" (B34): it is turned on per game, from the game's page.
 
         self.fg_mult = Adw.ComboRow(title="Default multiplier", model=Gtk.StringList.new(["2×", "3×", "4×"]))
         self.fg_mult.connect("notify::selected", self._on_fg_change)
@@ -1167,7 +1165,6 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._guard = True
         s = r.get("settings") or {}
         self.fg_status_row.set_subtitle(_esc(r.get("reason") or "Ready (lsfg-vk layer + lsfg-vk.dll detected)"))
-        self.fg_switch.set_active(bool(s.get("enabled")))
         mult = int(s.get("multiplier") or 2)
         self.fg_mult.set_selected({2: 0, 3: 1, 4: 2}.get(mult, 0))
         self.fg_perf.set_active(bool(s.get("performance", True)))
@@ -1181,7 +1178,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         mult = (2, 3, 4)[self.fg_mult.get_selected()]
         self.daemon.call(
             "framegen.set",
-            {"enabled": self.fg_switch.get_active(), "multiplier": mult, "performance": self.fg_perf.get_active()},
+            {"multiplier": mult, "performance": self.fg_perf.get_active()},
             lambda r, err: (self.toast(err or f"Frame generation updated ({mult}×)"), self._on_fg_status(r, err)),
         )
 
@@ -1279,7 +1276,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         )
 
         fg_s = self._fg_info.get("settings") or {}
-        fg_txt = f"LSFG-VK default {fg_s.get('multiplier', 2)}×" if fg_s.get("enabled") else "LSFG-VK per-game"
+        fg_txt = f"LSFG-VK per game ({fg_s.get('multiplier', 2)}×)"
         po_lvl = max(0, min(4, int(self._po_info.get("level") or 0)))
         self._set_summary("extras", True, f"{fg_txt} · MangoHud default: {PERF_NAMES[po_lvl]}")
 

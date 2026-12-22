@@ -218,7 +218,7 @@ class SeedPayloadTest(unittest.TestCase):
         self.assertEqual(exported["romm"]["url"], "http://romm.lan")
         self.assertEqual(exported["retroachievements"]["username"], "josh")
         self.assertEqual(exported["defaults"]["perfOverlayLevel"], 2)
-        self.assertTrue(exported["defaults"]["frameGenEnabled"])
+        self.assertNotIn("frameGenEnabled", exported["defaults"])   # per game only (B34)
         self.assertEqual(exported["defaults"]["frameGenMultiplier"], 3)
 
 

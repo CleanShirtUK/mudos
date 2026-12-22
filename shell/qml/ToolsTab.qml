@@ -27,15 +27,15 @@ FocusScope {
 
     readonly property var items: [
         { text: "Frame generation", icon: "sparkle", subtitle: "Lossless Scaling",
-          detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : fgSettings.enabled ? "On" : "Per game",
+          detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : "Per game",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
           panel: { title: "Frame generation",
-                   about: "Smoother motion: extra frames generated between the ones a game draws, "
-                        + "for any game, native or emulated.",
+                   about: "Smoother motion: extra frames generated between the ones a game draws. "
+                        + "Turned on for each game from its page, for games that cannot reach the screen's refresh rate.",
                    facts: frameGen.reason ? [{ label: "Status", value: "Needs setting up", tone: "warn" }]
                         : !frameGen.settings ? [] : [
                        { label: "Status", value: "Ready", tone: "good" },
-                       { label: "For every game", value: fgSettings.enabled ? "On" : "Off, unless a game turns it on" },
+                       { label: "Turned on", value: qsTr("Per game, from its page") },
                        { label: "Multiplier", value: fgSettings.multiplier + "×" },
                        { label: "Motion quality", value: Math.round(fgSettings.flowScale * 100) + "%" },
                    ],

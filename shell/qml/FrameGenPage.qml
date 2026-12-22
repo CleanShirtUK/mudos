@@ -2,8 +2,9 @@ import QtQuick
 import Mudos
 
 // Frame generation (lsfg-vk with Lossless Scaling): extra frames generated
-// between the ones a game renders. Console-wide defaults here; each game can
-// be set on or off from its page, and changed live from the Guide menu.
+// between the ones a game renders. How it runs is set here; it is turned on
+// for each game from its page (never for every game: a game already at the
+// screen's refresh rate only loses real frames, and an emulator slows down).
 SubPage {
     id: page
     title: "Frame generation"
@@ -99,11 +100,6 @@ SubPage {
                                     else page.fetching = true
                                 }) })
                 const ready = !st.reason
-                rows.push({ text: "For every game", detail: s.enabled ? "On" : "Off", enabled: ready,
-                            action: () => options.choose({ label: "For every game", current: s.enabled,
-                                choices: [{ value: false, text: "Off", detail: "Turn it on per game instead" },
-                                          { value: true, text: "On", detail: "Games can still opt out" }],
-                                pick: (v) => page.set({ enabled: v }) }) })
                 rows.push({ text: "Multiplier", detail: s.multiplier + "×", enabled: ready,
                             action: () => options.choose({ label: "Multiplier", current: s.multiplier,
                                 choices: (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: m + "×",
