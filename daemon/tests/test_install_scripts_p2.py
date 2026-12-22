@@ -47,6 +47,24 @@ class DesktopEntries(unittest.TestCase):
             self.assertTrue(tool.exists())     # the store tools stay, as it says
 
 
+    def test_user_install_hides_an_older_system_installs_entries(self):
+        # Only the function: a whole --user install copies the tree and fetches tools.
+        script = (ROOT / "desktop/install-desktop.sh").read_text()
+        func = re.search(r"(?ms)^mask_legacy_system_entries\(\).*?^}\n", script).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            system, apps = Path(tmp) / "share", Path(tmp) / "user-apps"
+            (system / "applications").mkdir(parents=True)
+            apps.mkdir()
+            (system / "applications/mudos-desktop.desktop").write_text("[Desktop Entry]\nName=Mudos\n")
+            r = subprocess.run(["bash", "-c", f'SRC=/src\n{func}\nmask_legacy_system_entries "$1"', "_", str(apps)],
+                               env={**os.environ, "XDG_DATA_DIRS": str(system)},
+                               capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Hidden=true\n", (apps / "mudos-desktop.desktop").read_text())
+            self.assertFalse((apps / "mudos-usb-creator.desktop").exists())   # none to hide
+            self.assertIn("--uninstall", r.stdout)
+
+
 class InstallProfileGuard(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

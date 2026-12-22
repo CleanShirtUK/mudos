@@ -37,6 +37,28 @@ install_entries() { # prefix
     command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" 2>/dev/null || true
 }
 
+# A --user install cannot delete an older system-wide install's entries, and
+# under their pre-P2-41 names they do not share its desktop-file ids, so the
+# launcher listed Mudos twice. Same-named user entries with Hidden=true mask
+# them (XDG: the first data dir holding an id wins). --uninstall removes these.
+mask_legacy_system_entries() { # user apps dir
+    local apps=$1 dir name found=0
+    IFS=: read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for name in mudos-desktop.desktop mudos-usb-creator.desktop; do
+        for dir in "${dirs[@]}"; do
+            [[ -n $dir && -f "$dir/applications/$name" ]] || continue
+            printf '[Desktop Entry]\nType=Application\nName=Mudos (older install)\nHidden=true\n' > "$apps/$name"
+            found=1
+            break
+        done
+    done
+    command -v update-desktop-database >/dev/null && update-desktop-database -q "$apps" 2>/dev/null || true
+    if [[ $found -eq 1 ]]; then
+        echo "==> Hid an older system-wide Mudos Desktop's launcher entries."
+        echo "    To remove that install: sudo $SRC/desktop/install-desktop.sh --uninstall"
+    fi
+}
+
 uninstall() { # prefix
     local prefix=$1 lib="$1/lib/mudos" apps="$1/share/applications"
     rm -f "$prefix/bin/mudos-desktop" "$prefix/bin/mudos-discord"
@@ -200,6 +222,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
     install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
     install_entries "$PREFIX"
+    mask_legacy_system_entries "$PREFIX/share/applications"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
     install_discord "$PREFIX"
     echo "==> Installed Mudos Desktop for user $USER under $PREFIX"
