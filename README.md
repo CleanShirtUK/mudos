@@ -13,6 +13,14 @@ Mudos is a controller-first Linux console OS and desktop companion. It combines 
 | ASRock BC-250 | `bc250` console image, guided board-specific tuning and recovery |
 | Existing Linux desktop | Mudos Desktop (GTK 4 / libadwaita launcher and USB Stick Creator) |
 
+## Create a Mudos OS installer USB
+
+**We recommend Mudos Desktop on Linux** for all three console builds. Its USB Stick Creator adds a `MUDOS-SEED` partition carrying Wi-Fi, time zone, theme, API keys and Home Saves setup. Sign in to Epic Games, GOG, EA, Battle.net, Ubisoft Connect, Xbox / Game Pass, Discord and Fluxer in the creator's staging area for the new console. The account bundle (`mudos-accounts.enc`) and secret service settings are encrypted with a six-digit PIN. The optional **One-time stick** setting removes the bundle from the USB after the installer copies it.
+
+On first boot, enter that single PIN to import the seeded accounts, then use the dedicated **Steam** step to scan two Steam Guard QR codes in succession (library and downloads, then Valve's background DRM runtime). The runtime sets itself up in the background. This saves entering store credentials with the controller. Manual ISO flashing with balenaEtcher, Rufus or `dd` on a supported host remains available, with Wi-Fi and accounts set up on the console.
+
+See [Installing Mudos](docs-site/getting-started/install.md) for the recommended USB creation and first-boot steps, and [Mudos Desktop](desktop/README.md) for the staging and encryption details.
+
 ## Architecture
 
 ```text

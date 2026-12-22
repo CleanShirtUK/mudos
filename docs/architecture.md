@@ -1,9 +1,10 @@
 # Mudos architecture
 
 Mudos turns a Linux box (reference hardware: ASRock BC250, CachyOS) into a games
-console. The console is operated with a game controller only. Our launcher is the
-only UI the player ever sees; there is no desktop, no provider launcher, and no
-step that needs a keyboard or mouse.
+console. The console is operated with a game controller. Our launcher owns the
+normal console experience, including guided account sign-ins and interactions
+with provider runtime windows where required. The companion Mudos Desktop can
+prepare a new console's credentials and settings from an existing Linux PC.
 
 ## Product rules
 
@@ -11,14 +12,17 @@ step that needs a keyboard or mouse.
    installing, updating and fixing problems, works with a gamepad. Text entry uses
    the built-in on-screen keyboard. A phone may be offered as a *convenience*
    (scan a QR code), never as a requirement, except where the provider itself
-   only offers that (Steam QR sign-in also has a password path).
+   only offers that (the console's Steam setup uses Steam Guard QR approvals).
 2. **Providers are equal.** Steam, Epic, GOG, emulated systems and ports are all
-   providers implementing the same interface. None gets its own UI; none is
-   launched through its own client. Steam Big Picture, the Steam client, the
-   Epic Games Launcher and GOG Galaxy are never used.
-3. **Credentials once.** A provider is signed in once. Tokens are stored by the
+   providers implementing the same interface. Mudos owns library and game
+   navigation. Where games require a vendor runtime, Mudos manages its setup
+   and launch, including Valve's background Steam client for DRM games and
+   publisher-specific Windows clients.
+3. **Credentials once per required account or runtime.** Tokens are stored by the
    provider backend and refreshed silently. Failure to refresh surfaces as a
-   single "Sign in again" action on that provider.
+   sign-in action for the provider or runtime. Steam requires independent
+   library and DRM approvals. Supported store and social sessions can be
+   prepared on the USB creator before console setup.
 4. **Games launch from our UI**, directly, with Proton/Wine (via umu) where needed.
 5. **The console must not lose the player.** The Guide button always works,
    a game can always be closed, and a broken component degrades instead of
@@ -45,9 +49,10 @@ systemd --user (mudos)
   It holds no business logic.
 * **mudosd** owns state and side effects. One process, one event loop, one
   SQLite database. It never draws UI.
-* **Games** run in a transient systemd scope, so "Quit game" kills the whole
-  process tree reliably, and the Guide can freeze/thaw the game via the
-  cgroup freezer.
+* **Games** run in a transient systemd scope, with additional units (including
+  Flatpaks started by wrappers) tracked throughout the game. The Guide can
+  freeze/thaw via the cgroup freezer; teardown thaws before stopping and
+  the next console launch cleans up any leftover game units.
 
 There is no root daemon. Privileged actions go through existing system services
 (NetworkManager, BlueZ, logind) using polkit rules scoped to the `mudos` user,
@@ -123,6 +128,47 @@ From the menu, the player can:
 Root's part is `mudos-helper`, which the console user may start only as
 `mudos-helper@<action>.service` (polkit). It knows a fixed set of actions.
 
+## Account preparation and onboarding
+
+Mudos Desktop on Linux is the recommended USB creator. Its `StagingAccounts`
+starts a separate `DaemonClient` and desktop-mode daemon with an isolated
+home and provider configuration for the stick. This avoids sharing rotating
+OAuth refresh tokens with normal Desktop accounts, and avoids consuming the
+single-use Ubisoft Connect remember-me token on the staging machine after
+export. The Xodus four-item Secret Service keyring is shared at the host
+level. The Desktop UI chooses which accounts to stage and generates the PIN;
+the shared daemon module `seed_accounts.py` defines the allowed credential
+files and implements the bundle format.
+
+The FAT32 `MUDOS-SEED` partition carries `mudos-seed.json` and optionally
+`mudos-accounts.enc`. With account seeding, store/social tokens and API keys,
+RomM, RetroAchievements and Home Saves credentials travel in the second file,
+encrypted using the six-digit PIN (scrypt and AES-256-GCM). Wi-Fi credentials,
+time zone and appearance remain readable for unattended setup. The live
+installer copies both files privately, and **One-time stick** requests
+removal of the encrypted bundle from the USB after copy. The first-boot
+applier moves that bundle into the console user's config with mode 0600.
+`SeedService` exposes `seed.status`, `seed.unlockAccounts` and
+`seed.discardAccounts`; it performs rate-limited decryption and imports
+credentials to provider-specific destinations, deleting the bundle after
+application. Social sessions are reloaded/refreshed on unlock. Optional
+Battle.net and Ubisoft runtime data is stashed until the relevant Wine
+prefix can safely be patched.
+
+The shell owns the step sequence and input. `OnboardingPage.qml` asks for the
+PIN immediately after Welcome if a bundle is present. A single **Steam** step
+follows when Steam is available, explaining both independent Steam Guard
+approvals, and `SignInPage.qml` displays the codes consecutively. Code 1 signs
+in Aurelia for library access and downloads. Code 2 is a SteamClient-platform
+QR session requested by `steam_qr.py` on the daemon, which writes Valve's
+Linux client login files and bootstraps the runtime in the background. The
+shell can move on after approval, or skip the runtime or Steam entirely.
+The remaining Accounts step lets the player connect any missing accounts;
+heavy Wine runtime sign-ins are deferred to first play or System › Accounts.
+See [Desktop USB Creator](../desktop/README.md#usb-stick-creator-and-mudos-seed),
+[daemon account handling](../daemon/README.md#account-seeding-and-sign-in) and
+[shell onboarding](../shell/README.md#onboarding-and-account-input).
+
 ## First setup: the library build
 
 Nothing costly runs during onboarding: the daemon starts with the library
@@ -178,7 +224,7 @@ Every provider implements one interface (`mudosd/providers/base.py`):
 
 | capability   | Steam      | Epic          | GOG            | Emulation          | Ports                 |
 |--------------|------------|---------------|----------------|--------------------|-----------------------|
-| sign in      | Aurelia QR or password | Legendary auth code | gogdl auth code | n/a       | n/a                   |
+| sign in      | Aurelia QR + Valve runtime QR (DRM) | Legendary auth code | gogdl auth code | n/a       | n/a                   |
 | library      | `aurelia list` | `legendary list` | GOG API        | ROM scan + hash ID | recipe catalogue      |
 | install      | `aurelia install` | `legendary install` | `gogdl download` | file import | recipe (GitHub/Flathub) |
 | launch       | `aurelia play` | legendary + umu | goggame playTask + umu | emulator recipe | recipe |

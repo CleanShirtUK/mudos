@@ -14,7 +14,11 @@ All three builds install the complete CachyOS-based Mudos OS gaming system.
 
 ## Mudos Desktop
 
-Mudos Desktop is the companion game launcher and USB Stick Creator for your existing Linux PC. It runs alongside your usual Linux apps, lets you manage games and can make a bootable USB with optional setup information for a separate Mudos console. See [Mudos Desktop installation](getting-started/install.md#installing-mudos-desktop-instead-of-mudos-os).
+Mudos Desktop is the companion game launcher and **recommended way to create your Mudos OS installer USB on Linux**. Its USB Stick Creator can prepare Wi-Fi, time zone, theme, API keys and Home Saves on the `MUDOS-SEED` partition, and pre-sign you in to Epic Games, GOG, EA, Battle.net, Ubisoft Connect, Xbox / Game Pass, Discord and Fluxer. Sign-ins are prepared in a staging area for the new console and carried in `mudos-accounts.enc`, encrypted with a six-digit PIN. With **One-time stick** enabled, the installer removes the encrypted bundle from the USB after copying it.
+
+On first boot, enter the PIN once to import the accounts and delete the console's encrypted copy. Steam has its own setup step with two Steam Guard QR approvals for library access and downloads, followed by Valve's background DRM runtime. You can skip Steam or its second approval and finish later. Manual flashing with balenaEtcher, Rufus or `dd` is also supported on the appropriate computer, with Wi-Fi and accounts set up on the console.
+
+See [Mudos Desktop installation](getting-started/install.md#installing-mudos-desktop-instead-of-mudos-os) and [make a bootable USB](getting-started/install.md#make-a-bootable-usb).
 
 ## Get playing on Mudos OS
 

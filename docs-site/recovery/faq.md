@@ -14,6 +14,22 @@ Open Quick settings and check volume and the sound output. Check your TV or moni
 
 Check **System › Network & Wi-Fi**. Go back to **Accounts**, check whether the store is signed in, and complete any **Finish … sign-in** action shown. For Game Pass, verify the subscription and publisher account link. Refresh Available using **X** and check **Tools › Downloads** for errors or retry actions. Check **System › Storage** for free space.
 
+## How does the USB seed protect my accounts?
+
+Mudos Desktop creates `MUDOS-SEED` as a FAT32 partition, which has no per-file Unix ownership or permission protection. When **Pre-seed my accounts** is on, the creator uses the generated six-digit **Console PIN**, scrypt and AES-256-GCM encryption to protect your store and social sign-in tokens and service secrets in `mudos-accounts.enc`. The account names listed before unlocking are service names from the readable bundle header.
+
+Keep the PIN separate from the stick. The console slows repeated attempts after three incorrect PINs. Six digits have only a million possible combinations, so someone with time and a copy of the file could try PINs offline. Leave **One-time stick** turned on to have the installer remove the encrypted file from the USB after copying it. The console deletes its own copy after importing the accounts. File removal is not a secure overwrite of the flash storage. If you lost the PIN, choose **No PIN** at **Unlock your accounts**, confirm **Delete them** and sign in on the console.
+
+The Wi-Fi password, time zone and appearance remain readable in `mudos-seed.json` for unattended setup. If you did not enable account pre-seeding, the service keys and Home Saves information are readable too. Keep the stick private and erase it when it is no longer needed.
+
+## Why does Steam ask for two QR codes?
+
+Mudos accesses the Steam library and downloads through Aurelia. Steam games with DRM also check Valve's own background Steam runtime, which needs an independent Steam Guard approval. In the **Steam** setup step, **Code 1 of 2** authorizes the library, then **Code 2 of 2** authorizes the DRM runtime. Valve's client sets itself up silently in the background after the second approval. You can choose **Skip DRM runtime for now** if you only need games without DRM, and complete **Finish Steam sign-in** in Accounts later. See [Steam sign-in](../games/stores.md#steam-sign-in).
+
+## What happens if I factory restore an older installation?
+
+After updating to a version with the factory reset guard, older installations erase local user data and reset in place, even if they have an older offline recovery image. This avoids a boot failure caused by stale Limine root references during reinstall. Fresh installations from updated ISOs with the boot-entry fix can reinstall from the on-disk recovery partition. Both paths return to first-boot setup. See [Factory restore](snapshots.md#factory-restore) before resetting.
+
 ## The game will not start, or starts to a black screen
 
 1. Read any compatibility note on the game page. **Unsupported** can mean anti-cheat will block it, even with the correct account. See [Game Pass and Unsupported badges](../games/stores.md#understand-the-badges) for details on EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.

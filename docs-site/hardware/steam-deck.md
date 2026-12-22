@@ -2,6 +2,12 @@
 
 Use the Handheld Build on a Steam Deck LCD or OLED. Its built-in controls, touchscreen, display orientation and power behaviour are set up for the handheld during installation.
 
+## Install Mudos on your Deck
+
+1. **Recommended:** use Mudos Desktop on Linux and select **Handheld Build (Steam Deck)** in USB Stick Creator. The `MUDOS-SEED` partition can carry Wi-Fi, time zone, theme, API keys and Home Saves, with Epic, GOG, EA, Battle.net, Ubisoft Connect, Xbox / Game Pass, Discord and Fluxer sign-ins in the six-digit PIN-encrypted `mudos-accounts.enc` file. Prepare accounts for this stick before flashing, and keep the PIN. With **One-time stick** enabled the installer removes the account bundle from the USB after copying it.
+2. Connect the USB through a USB-C adapter or dock, keep the Deck on charge and follow the [installation guide](../getting-started/install.md#boot-and-install). Manual ISO flashing using balenaEtcher, Rufus or `dd` on a suitable host also works, with Wi-Fi and accounts configured on the Deck.
+3. At first boot, choose **Get started**. If you pre-seeded accounts, enter the PIN at **Unlock your accounts**. The **Steam** step then offers **Scan the two codes** to approve library access and downloads followed by the background DRM runtime using Steam Guard. The runtime finishes setup silently. Continue through region, any remaining accounts and optional frame generation, then choose **Start playing**. See [Finish first-boot setup](../getting-started/install.md#finish-first-boot-setup).
+
 ## Adjust power and display
 
 1. At Home, press **Guide**, or during a game choose **Guide › Quick settings**.

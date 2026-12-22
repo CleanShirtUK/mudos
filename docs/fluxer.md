@@ -37,6 +37,29 @@ identity, email, guild and connection scopes, but the relationship endpoint
 requires a user session, and the bot account is separate from the player.
 Fluxer's explicitly supported code handoff avoids those application keys.
 
+## USB Creator pre-seeding
+
+`b5fb54d` adds Fluxer beside Discord under **3. Accounts to Pre-Seed (Optional)**
+in Mudos Desktop's USB Stick Creator. With **Pre-seed my accounts** enabled,
+`desktop/mudos_desktop/usb_creator/accounts.py` invokes `social.signIn` with
+`network: "fluxer"` on the isolated staging daemon. The browser opens the
+device handoff URL and the staging daemon polls approval, saving the new
+session at `~/.config/mudos/providers/fluxer/session.json` relative to the
+staging home. `usb_creator/seed_rows.py` maps `social.overview` to the Fluxer
+row (including **Sign Out** when signed in) and hides unavailable social
+networks. The staging session is collected via the Fluxer entry in
+`seed_accounts.ACCOUNT_FILES` and encrypted into `mudos-accounts.enc` with the
+six-digit console PIN.
+
+`bf55dfd` makes the imported session active immediately after seed unlock.
+`SeedService._apply_accounts()` writes the provider session and invokes
+`FluxerNetwork.reload_session()` before scheduling `social.refresh()`; the
+running daemon can authenticate and start the social connection without a
+restart. This is the same private user-session storage used by regular
+console sign-in. The unlocked encrypted bundle is deleted, and the default
+**One-time stick** option also requests its removal from the installer USB
+after copying. See [Desktop account staging](../desktop/README.md#accounts-to-pre-seed).
+
 ## Verification and console UAT
 
 The public instance discovery returned the hosted API and Gateway URLs.

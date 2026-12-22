@@ -1,5 +1,9 @@
 # Friends, achievements & streaming
 
+## Pre-seed social accounts on your installer USB
+
+In Mudos Desktop on Linux, open USB Stick Creator and enable **Pre-seed my accounts** under **3. Accounts to Pre-Seed (Optional)**. Use **Sign In** beside Discord and Fluxer when those services are available. Approve each device handoff in your desktop browser, then wait for its row to show that it is signed in. The creator adds these sessions to the PIN-encrypted account bundle for the new console. Enter the six-digit PIN at **Unlock your accounts** during first boot. Mudos activates the imported sessions and refreshes friends without needing a restart. See [Make a bootable USB](../getting-started/install.md#make-a-bootable-usb).
+
 ## Sign in to Fluxer
 
 1. Open **System › Accounts › Fluxer** and choose **Sign in**.

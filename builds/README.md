@@ -29,6 +29,19 @@ Build on an Arch/CachyOS host with `archiso` installed. The images are written t
 
 The fresh installer is whole-drive only. A dedicated dual-boot installation flow is under development.
 
+### USB seed handoff
+
+Mudos Desktop's USB Stick Creator can append the FAT32 partition `MUDOS-SEED` to the flashed ISO. With account pre-seeding enabled, it contains two files.
+
+| USB file | Contents | Installed path |
+| --- | --- | --- |
+| `mudos-seed.json` | Portable seed (version, build, Wi-Fi, time zone, appearance, defaults and `accountsOneTime`). With no encrypted bundle, also carries keys and servers. | `/etc/mudos/seed.json` |
+| `mudos-accounts.enc` | Six-digit PIN-encrypted store/social account files, optional launcher runtime credentials and secret settings (metadata, RomM, RetroAchievements, Home Saves). | `/etc/mudos/accounts.enc` |
+
+`common/mudos-live-installer` mounts the seed read-only and copies each present file into the target with mode `0600`. If `accountsOneTime` is true and the bundle has been copied, it attempts a read-write remount and unlinks `mudos-accounts.enc` from the stick. The readable JSON stays available for unattended setup.
+
+`common/mudos-seed-apply` runs on first boot. It hands the encrypted file to the `mudos` user as `~/.config/mudos/seed/accounts.enc` with mode `0600`, using owned-directory and no-follow checks. It writes `/var/lib/mudos/seed-accounts-handed-over` and removes the root-owned `/etc/mudos/accounts.enc`. The stamp prevents a still-inserted USB from reimporting accounts after unlock. The plaintext settings are applied through `seed.applyFile`, using a private temporary file for the daemon and applying Wi-Fi and appearance as part of first-boot preparation. On success the applier removes the installed plaintext seed and records `/var/lib/mudos/seed-applied`. The daemon handles the PIN and deletes the encrypted copy after unlock. See [daemon seed handling](../daemon/README.md#account-seeding-and-sign-in).
+
 ## Disk layout and F23 on-disk recovery
 
 The installer requires at least 48 GiB and creates a GPT drive layout:
@@ -51,6 +64,8 @@ The root partition's subvolumes use `noatime,compress=zstd:1,space_cache=v2`:
 | `@swap` | `/swap` | NOCOW uncompressed swapfile, excluded from root snapshots. |
 
 `common/mudos_recovery_media.py` builds the F23 offline recovery bundle before applying the USB seed. It records checksummed system/boot payloads and hardware profile, stages the recovery EFI boot file and keeps a limited number of recovery versions. On-disk reinstall validates the exact device and version and ensures the target partitions are unmounted. It recreates the installation's root filesystem and restores the archived clean system while preserving the recovery partition. The recovery menu hands the player to the installer for confirmation. See [F23 implementation notes](../docs/on-disk-recovery.md).
+
+`common/mudos-live-installer` now calls `retarget_boot_entries()` after extracting the clean system and staging its EFI files, then again after `limine-update`. It replaces `root=UUID=…` references in `limine.conf`, `limine/limine.conf` and `EFI/limine/limine.conf` on the ESP with the new root UUID. This also fixes restored default entries that could otherwise refer to the old filesystem after a new machine ID causes Limine to add entries. The installer writes `/usr/lib/mudos/recovery-boot-safe` alongside `/usr/lib/mudos/recovery-installed` on fresh installations with recovery and on reinstalls. `system/lib/mudos-reset` permits automatic factory-restore handoff only when both markers exist. Updated systems installed from older ISOs erase local data in place and restart into setup, including those with an older captured recovery installer. See [on-disk installer](../docs/on-disk-recovery.md).
 
 ## Boot, updates and snapshots
 
