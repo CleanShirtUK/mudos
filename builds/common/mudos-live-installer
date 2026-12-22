@@ -347,11 +347,36 @@ def retarget_boot_entries(esp: Path, root_uuid: str) -> int:
     return changed
 
 
+def arm_retry_boot() -> str:
+    """Make the next start come back here (BootNext = this installer's own
+    entry, BootCurrent) until the restore has finished: a power cut during
+    the minutes-long extract used to leave boot entries naming a root that
+    no longer exists, and no way back to the installer (v1 review P1-7).
+    Returns the entry armed, or "" when the firmware would not say."""
+    try:
+        out = subprocess.check_output(["efibootmgr"], text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    match = re.search(r"^BootCurrent:\s*([0-9A-Fa-f]{4})\s*$", out, re.M)
+    if not match:
+        return ""
+    if subprocess.run(["efibootmgr", "--bootnext", match[1]], capture_output=True, timeout=20).returncode != 0:
+        return ""
+    print(f"==> Until the restore finishes, the next start returns to the installer (Boot{match[1]}).", flush=True)
+    return match[1]
+
+
+def disarm_retry_boot(entry: str) -> None:
+    if entry:
+        subprocess.run(["efibootmgr", "--delete-bootnext"], capture_output=True, timeout=20, check=False)
+
+
 def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     boot, _version, bundle = source
     recovery.check_reinstall_target(disk, boot)
     emit("Verifying the on-disk installer…", 0.05)
     recovery.validate_bundle(bundle, profile)
+    retry_entry = arm_retry_boot()
     emit("Preparing the system partition…", 0.14, "Recovery files stay on disk")
     _efi, root_part, _recovery = partition_and_format(disk, reinstalling=True, boot=boot)
     root_uuid = recovery.attr(root_part, "UUID")
@@ -383,7 +408,25 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"])
     retarget_boot_entries(MOUNT_ROOT / "boot", root_uuid)
     run(["sync"])
+    disarm_retry_boot(retry_entry)
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
+
+
+def undo_alongside(plan: dualboot.Plan | None) -> None:
+    """A failed install alongside another system takes its new partitions
+    back out, so it can simply be tried again (P1-10)."""
+    if plan is None or plan.mode != "alongside" or not plan.created:
+        return
+    subprocess.run(["swapoff", "-a"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        removed = dualboot.remove_created(plan, InstallerShell())
+    except Exception as err:  # noqa: BLE001 - the install's own error is the one to show
+        print(f"==> Could not remove the new Mudos partitions: {err}", file=sys.stderr, flush=True)
+        return
+    if removed:
+        print(f"==> Removed the new Mudos partitions ({', '.join(removed)}); the drive is as before "
+              "(apart from any partition shrunk to make room). Try again.", flush=True)
 
 
 def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan | None = None) -> None:
@@ -674,7 +717,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     try:
-        install_system(target, profile, hostname, plan)
+        try:
+            install_system(target, profile, hostname, plan)
+        except BaseException:
+            undo_alongside(plan)
+            raise
     except (OSError, ValueError) as err:  # dualboot.PlanError is a ValueError
         print(f"Installation stopped: {err}", file=sys.stderr)
         _log_line(str(err))

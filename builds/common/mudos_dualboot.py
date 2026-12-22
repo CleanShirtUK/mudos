@@ -430,6 +430,9 @@ class Plan:
     shrink: ShrinkStep | None = None
     create: list[NewPartition] = field(default_factory=list)
     keep: list[Partition] = field(default_factory=list)
+    # PARTUUIDs of the partitions apply() made in this run: what a failed
+    # install takes back out (P1-10), never anything else.
+    created: list[str] = field(default_factory=list)
 
     def summary(self) -> dict:
         resize = []
@@ -646,6 +649,7 @@ def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = 
         guid = str(uuidlib.uuid4())
         first = new.start // plan.sector
         last = new.end // plan.sector - 1
+        plan.created.append(guid)
         sh.run(["sgdisk", "-n", f"0:{first}:{last}", "-t", f"0:{new.typecode}",
                 "-c", f"0:{new.label}", "-u", f"0:{guid}", plan.disk])
         created[new.label] = guid
@@ -660,6 +664,30 @@ def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = 
     if keep:
         raise PlanError("An existing partition is missing after partitioning.")
     return devices
+
+
+def remove_created(plan: Plan, sh: Shell) -> list[str]:
+    """After a failed "install alongside": delete the partitions this run
+    created (found by their PARTUUIDs), so a retry is not blocked by "this
+    drive already has Mudos partitions" and Erase (which wipes the other
+    system) is not the only way on (v1 review P1-10). Nothing else on the
+    drive is touched; a shrunk partition stays its new size (free space
+    beside it). Returns the paths removed."""
+    if plan.mode != "alongside" or not plan.created:
+        return []
+    wanted = {g.lower() for g in plan.created}
+    keep = {p.partuuid.lower() for p in plan.keep}
+    info = inspect(plan.disk, sh)
+    removed = []
+    for p in sorted(info.partitions, key=lambda p: -p.number):
+        uid = p.partuuid.lower()
+        if uid in wanted and uid not in keep and p.partlabel in MUDOS_LABELS and not p.mounted:
+            sh.run(["sgdisk", "-d", str(p.number), plan.disk])
+            removed.append(p.path)
+    if removed:
+        sh.settle(plan.disk)
+    plan.created.clear()
+    return removed
 
 
 def _apply_erase(plan: Plan, sh: Shell) -> dict[str, str]:

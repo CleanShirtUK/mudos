@@ -336,6 +336,11 @@ class CloudSaves:
         and the game starts with what is here."""
         game = self.ctx.db.game(game_id)
         if game and self.service(game) and self.service(game) != "steam":
+            if not quiet:
+                # Played from here on: an upload is owed until one is
+                # confirmed (P1-8: a power-off mid-game left "synced" from
+                # this download, and Uninstall then deleted the prefix).
+                self._set_state(game_id, uploadOwed=True)
             await self._run(game, "down", quiet=quiet)
 
     def in_conflict(self, game_id: str) -> bool:
@@ -378,10 +383,20 @@ class CloudSaves:
         if not prefix.exists():
             return ""
         state, service = self._state(game["id"]), self.service(game)
-        if service not in ("home", "epic", "gog") or state.get("state") != "synced" or state.get("homePending"):
-            log.info("%s: Wine prefix kept, its saves are not known to be safe elsewhere (%s, %s)",
-                     game["id"], service or "no cloud", state.get("state", "never synced"))
+        played = float(game.get("last_played") or 0)
+        uploaded = float(state.get("lastUpload") or 0)
+        # Safe only when the last upload came after the last play, and no
+        # play since has gone unuploaded (P1-8).
+        owed = bool(state.get("uploadOwed")) or (played > 0 and uploaded < played)
+        if (service not in ("home", "epic", "gog") or state.get("state") != "synced"
+                or state.get("homePending") or owed):
+            log.info("%s: Wine prefix kept, its saves are not known to be safe elsewhere (%s, %s%s)",
+                     game["id"], service or "no cloud", state.get("state", "never synced"),
+                     ", upload owed" if owed else "")
             return "kept"
+        # Belt and braces: the prefix's user folders (AppData, Documents,
+        # Saved Games) are copied aside first when they are a sensible size.
+        await asyncio.to_thread(self._snapshot_prefix_users, game["id"], prefix)
         await asyncio.to_thread(shutil.rmtree, prefix, True)
         if service == "home" and (name := state.get("homeName")) and (
             local := await asyncio.to_thread(self._home_backup, name)
@@ -390,6 +405,26 @@ class CloudSaves:
         log.info("%s: Wine prefix and local save copy removed; its saves are on %s",
                  game["id"], SERVICE_NAMES.get(service, service))
         return "removed"
+
+    def _snapshot_prefix_users(self, game_id: str, prefix: Path, limit: int = 512 << 20) -> None:
+        for users in (prefix / "drive_c/users", prefix / "pfx/drive_c/users"):
+            if not users.is_dir():
+                continue
+            size = 0
+            for f in users.rglob("*"):
+                try:
+                    if f.is_file() and not f.is_symlink():
+                        size += f.stat().st_size
+                except OSError:
+                    continue
+                if size > limit:
+                    log.info("%s: prefix user folders over %d MB, not copied aside", game_id, limit >> 20)
+                    return
+            try:
+                self.snapshot(game_id, [users])
+            except OSError as err:
+                log.warning("%s: could not copy the prefix's user folders aside: %s", game_id, err)
+            return
 
     def _home_backup(self, name: str) -> Path | None:
         """Ludusavi's local backup folder of a game: its mapping.yaml names it
@@ -468,8 +503,9 @@ class CloudSaves:
                         self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
                                                        "text": message + " The game's saves on this console are as they were."})
                     return
+                done = {"uploadOwed": False, "lastUpload": time.time()} if direction == "up" else {}
                 self._set_state(game["id"], state="synced", at=time.time(), message="",
-                                **({"files": files} if files is not None else {}))
+                                **({"files": files} if files is not None else {}), **done)
                 return
 
     # ---- safety -------------------------------------------------------------------------

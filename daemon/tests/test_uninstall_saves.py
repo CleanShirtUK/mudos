@@ -66,6 +66,58 @@ class AfterUninstallTest(unittest.TestCase):
             self.assertEqual(asyncio.run(cloud.after_uninstall(GAME)), "kept")
             self.assertTrue(prefix.exists())
 
+    def test_stale_synced_after_a_play_keeps(self):
+        """P1-8: "synced" from the pre-play download, then a power-off: the
+        upload is still owed, so the prefix stays."""
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            prefix, _, _ = self._layout(tmp)
+            for state, game in (
+                ({"state": "synced", "nocloud": True, "homeName": NAME, "uploadOwed": True}, GAME),
+                ({"state": "synced", "nocloud": True, "homeName": NAME, "lastUpload": 100.0},
+                 {**GAME, "last_played": 200.0}),
+                ({"state": "synced", "nocloud": True, "homeName": NAME}, {**GAME, "last_played": 200.0}),
+            ):
+                cloud = self._cloud(tmp, state)
+                self.assertEqual(asyncio.run(cloud.after_uninstall(game)), "kept", state)
+                self.assertTrue(prefix.exists())
+
+    def test_uploaded_after_last_play_removes_and_keeps_a_copy(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            prefix, _, _ = self._layout(tmp)
+            users = prefix / "drive_c/users/steamuser/AppData"
+            users.mkdir(parents=True)
+            (users / "slot1.sav").write_text("progress")
+            cloud = self._cloud(tmp, {"state": "synced", "nocloud": True, "homeName": NAME,
+                                      "uploadOwed": False, "lastUpload": 300.0})
+            self.assertEqual(asyncio.run(cloud.after_uninstall({**GAME, "last_played": 200.0})), "removed")
+            self.assertFalse(prefix.exists())
+            copies = list((tmp / "Games/saves/snapshots/epic_abc").rglob("slot1.sav"))
+            self.assertEqual([c.read_text() for c in copies], ["progress"])
+
+    def test_owed_flag_set_by_play_and_cleared_by_upload(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            store = {}
+            cloud = CloudSaves(SimpleNamespace(paths=SimpleNamespace(games=tmp / "Games", config=tmp / "config")))
+            cloud._state = lambda gid: dict(store)
+            cloud._set_state = lambda gid, **f: store.update(f) or dict(store)
+            cloud.ctx.db = SimpleNamespace(game=lambda gid: dict(GAME, title="Odd"))
+            cloud.service = lambda game: "epic"
+
+            async def fake_epic(game, direction, force):
+                return 1
+            cloud._epic = fake_epic
+            asyncio.run(cloud.before("epic:abc"))
+            self.assertTrue(store["uploadOwed"])
+            asyncio.run(cloud._run(GAME, "up"))
+            self.assertFalse(store["uploadOwed"])
+            self.assertGreater(store["lastUpload"], 0)
+            store["uploadOwed"] = True
+            asyncio.run(cloud.before("epic:abc", quiet=True))   # rpc_sync's: not a play
+            self.assertTrue(store["uploadOwed"])
+
     def test_not_a_prefix_game(self):
         with tempfile.TemporaryDirectory() as t:
             cloud = self._cloud(Path(t), {"state": "synced"})

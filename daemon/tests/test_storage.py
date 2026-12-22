@@ -138,6 +138,42 @@ class StorageTests(unittest.TestCase):
                 self.assertTrue(sd["needsFormat"])
                 self.assertFalse(sd["ready"])
 
+    def test_windows_disk_is_never_offered_for_format(self):
+        """P1-9: a second NVMe holding Windows is listed, not formattable."""
+        def disk(name, rm, children, tran="nvme"):
+            return {"name": name, "path": f"/dev/{name}", "size": 512_000_000_000, "type": "disk",
+                    "fstype": None, "mountpoint": None, "label": None, "uuid": None, "model": "SSD",
+                    "rm": rm, "tran": tran, "hotplug": rm, "pkname": None, "children": children}
+        win = [
+            {"name": "nvme1n1p1", "size": 100 << 20, "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+            {"name": "nvme1n1p2", "size": 16 << 20, "fstype": None, "parttype": "e3c9e316-0b5c-4db8-817d-f92df00215ae"},
+            {"name": "nvme1n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
+             "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"},
+        ]
+        usb_ntfs = [{"name": "sdb1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            fake = [disk("nvme1n1", False, win), disk("sdb", True, usb_ntfs, tran="usb")]
+            with patch("mudosd.storage._lsblk", return_value=fake), \
+                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                out = ctx.storage.rpc_list()
+                nv = next(d for d in out["drives"] if d["id"] == "disk:nvme1n1")
+                self.assertFalse(nv["needsFormat"])
+                self.assertEqual(nv["osDisk"], "Windows")
+                self.assertEqual([c["fstype"] for c in nv["contents"]], ["vfat", "", "ntfs"])
+                usb = next(d for d in out["drives"] if d["id"] == "disk:sdb")
+                self.assertTrue(usb["needsFormat"])          # removable: the player's to wipe
+                self.assertEqual(usb["osDisk"], "")
+                helper_calls = []
+
+                async def helper(action):
+                    helper_calls.append(action)
+                ctx.storage._run_helper = helper
+                with self.assertRaises(RpcError) as err:
+                    asyncio.run(ctx.storage.rpc_format("nvme1n1"))
+                self.assertIn("Windows", str(err.exception))
+                self.assertEqual(helper_calls, [])
+
     def test_move_game_between_drives(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

@@ -97,6 +97,24 @@ storage_check_disk() {
     done <<< "${mounts//\\x0a/$'\n'}"
 }
 
+# A fixed disk that holds another operating system (an EFI system, Microsoft
+# reserved or recovery partition, NTFS, BitLocker, APFS/HFS+) is never
+# formatted (v1 review P1-9). Removable drives (SD cards, USB) are the
+# player's to wipe after the console's confirmation.
+storage_check_format_disk() {
+    local disk=$1 removable parttypes fstypes
+    removable=$(lsblk -dnr -o RM,HOTPLUG "$disk" | tr -d ' \n')
+    [[ "$removable" == *1* ]] && return 0
+    parttypes=$(lsblk -nr -o PARTTYPE "$disk" | tr 'A-Z' 'a-z')
+    fstypes=$(lsblk -nr -o FSTYPE "$disk" | tr 'A-Z' 'a-z')
+    if grep -qxE 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b|e3c9e316-0b5c-4db8-817d-f92df00215ae|de94bba4-06d1-4d40-a16a-bfd50179d6ac|0xef|0x27' <<< "$parttypes"; then
+        storage_error "refusing disk with another operating system's partitions: $disk"
+    fi
+    if grep -qxE 'ntfs|bitlocker|apfs|hfsplus' <<< "$fstypes"; then
+        storage_error "refusing disk with another operating system's file system: $disk"
+    fi
+}
+
 storage_check_target() {
     [[ "$mnt" =~ ^/run/media/mudos/[A-Za-z0-9_-]+$ ]] ||
         storage_error "invalid storage mountpoint: $mnt"
@@ -394,6 +412,7 @@ storage_format:*|storage-format:*)
     exec 9>/run/lock/mudos-storage.lock
     flock 9
     storage_check_disk "$devpath"
+    storage_check_format_disk "$devpath"
     storage_base
     mnt="/run/media/mudos/$label"
     storage_check_target

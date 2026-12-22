@@ -157,6 +157,8 @@ class FakeDisk(dualboot.Shell):
                 assert end <= p.start or start >= p.start + p.size, f"overlap with {p.path}"
             self.parts.append(FakePart(num, start, end - start, partlabel=name, partuuid=guid,
                                        parttype=dualboot.ESP_GUID if typecode == "ef00" else "8300"))
+        elif cmd == "sgdisk" and argv[1] == "-d":
+            self.parts = [p for p in self.parts if str(p.number) != argv[2]]
         elif cmd == "sfdisk" and "-N" in argv:
             p = next(p for p in self.parts if str(p.number) == argv[argv.index("-N") + 1])
             p.size = int(input_text.strip().lstrip(",").strip()) * SECTOR
@@ -361,6 +363,32 @@ class Applying(unittest.TestCase):
         self.assertTrue(all(c[1] == "-n" and c[2].startswith("0:") and "-u" in c for c in news))
         self.assert_drive_never_wiped(sh)
         self.assertFalse(any(c[0] in ("sfdisk", "btrfs", "resize2fs", "ntfsresize") for c in sh.calls))
+
+    def test_failed_install_takes_its_partitions_back_out(self):
+        """P1-10: after a failure the retry is not blocked by "already has
+        Mudos partitions", and nothing that was there before is touched."""
+        sh = cachyos(free_gib=100)
+        before = [(p.partuuid, p.start, p.size) for p in sh.parts]
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        dualboot.apply(plan, sh)
+        self.assertEqual(len(plan.created), 3)
+        self.assertTrue(dualboot.alongside_blocker(dualboot.inspect(DISK, sh), sh))
+        removed = dualboot.remove_created(plan, sh)
+        self.assertEqual(sorted(removed), [f"{DISK}p3", f"{DISK}p4", f"{DISK}p5"])
+        self.assertEqual([(p.partuuid, p.start, p.size) for p in sh.parts], before)
+        self.assertEqual(dualboot.alongside_blocker(dualboot.inspect(DISK, sh), sh), "")
+        self.assertEqual(dualboot.remove_created(plan, sh), [])     # once only
+        self.assert_drive_never_wiped(sh)
+
+    def test_remove_created_ignores_erase_plans_and_old_partitions(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        plan.created = [sh.parts[1].partuuid]     # never one that was there before
+        self.assertEqual(dualboot.remove_created(plan, sh), [])
+        self.assertEqual(len(sh.parts), 2)
+        erase = dualboot.plan_erase(dualboot.inspect(DISK, sh))
+        erase.created = ["x"]
+        self.assertEqual(dualboot.remove_created(erase, sh), [])
 
     def test_partitions_resolve_whatever_their_numbers(self):
         sh = cachyos(free_gib=100)

@@ -35,6 +35,9 @@ class StorageHelperTests(unittest.TestCase):
         self.command("stat", '[[ $2 == %u ]] && echo 0 || echo 755')
         self.command("lsblk", '''
 case "$*" in
+    *RM,HOTPLUG*) echo "${RMHP:-0 0}";;
+    *PARTTYPE*) printf '%b' "${PARTTYPES:-}";;
+    *"-o FSTYPE"*) printf '%b' "${FSTYPES:-}";;
     *"-snro PATH"*) printf '%s/%s1\\n%s/%s\\n' "$DEV" "$ROOT_DISK" "$DEV" "$ROOT_DISK";;
     *PKNAME*) echo sdb;;
     *PARTLABEL*) echo "$LABEL";;
@@ -80,6 +83,18 @@ esac
         for action in ("storage-mount:sdb1", "storage-format:sdb"):
             self.refused(action, "system disk", ROOT_DISK="sdb")
             self.refused(action, "on-disk installer", LABEL="MUDOS-RECOVERY")
+
+    def test_fixed_disk_with_another_os_is_never_formatted(self):
+        """P1-9: Windows' ESP, MSR, recovery, NTFS or BitLocker on a fixed disk."""
+        for env in ({"PARTTYPES": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b\\n"},
+                    {"PARTTYPES": "E3C9E316-0B5C-4DB8-817D-F92DF00215AE\\n"},
+                    {"PARTTYPES": "de94bba4-06d1-4d40-a16a-bfd50179d6ac\\n"},
+                    {"FSTYPES": "vfat\\nntfs\\n"}, {"FSTYPES": "BitLocker\\n"}):
+            self.refused("storage-format:sdb", "another operating system", **env)
+        # A removable drive (SD card, USB stick) with NTFS is the player's to wipe.
+        result = self.call("storage-format:sdb:GAMES", FSTYPES="ntfs\\n", RMHP="1 1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("wipefs", self.log.read_text())
 
     def test_mounts_outside_game_storage(self):
         for action in ("storage-mount:sdb1", "storage-format:sdb"):

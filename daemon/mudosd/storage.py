@@ -33,6 +33,17 @@ DEV_RE = re.compile(r"^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$")
 PART_RE = re.compile(r"^(mmcblk[0-9]+p[0-9]+|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)$")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 MIN_DRIVE_BYTES = 256 * 1024 * 1024  # ignore tiny <256 MiB EFI/seed partitions
+# What marks a fixed disk as another operating system's (P1-9): its EFI
+# system partition, Microsoft's reserved and recovery partitions, NTFS,
+# BitLocker, Apple's file systems. Storage never offers to format such a disk.
+OS_PARTTYPES = {
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "EFI system",
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae": "Microsoft reserved",
+    "de94bba4-06d1-4d40-a16a-bfd50179d6ac": "Windows recovery",
+    "0xef": "EFI system",
+    "0x27": "Windows recovery",
+}
+OS_FSTYPES = {"ntfs": "Windows", "bitlocker": "Windows (BitLocker)", "apfs": "macOS", "hfsplus": "macOS"}
 WATCH_INTERVAL = 10
 WATCH_MAX_BACKOFF = 60
 
@@ -58,11 +69,39 @@ def _root_disk_name() -> str:
         return ""
 
 
+def _os_disk(disk: dict[str, Any]) -> str:
+    """Which other operating system a disk holds ("Windows", "macOS",
+    "another operating system"), or "" when it holds none."""
+    nodes = [disk, *(disk.get("children") or [])]
+    found = ""
+    for n in nodes:
+        fs = str(n.get("fstype") or "").lower()
+        if fs in OS_FSTYPES:
+            return OS_FSTYPES[fs]
+        if str(n.get("parttype") or "").lower() in OS_PARTTYPES:
+            found = found or "another operating system"
+    return found
+
+
+def _disk_contents(disk: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a format would erase, for its confirmation."""
+    out = []
+    for n in disk.get("children") or []:
+        out.append({
+            "name": str(n.get("name") or ""),
+            "fstype": str(n.get("fstype") or ""),
+            "label": str(n.get("label") or n.get("partlabel") or ""),
+            "size": int(n.get("size") or 0),
+            "kind": OS_PARTTYPES.get(str(n.get("parttype") or "").lower(), ""),
+        })
+    return out
+
+
 def _lsblk() -> list[dict[str, Any]]:
     try:
         out = subprocess.check_output(
             ["lsblk", "-J", "-b", "-o",
-             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
+             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,PARTTYPE,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
             text=True, timeout=5)
         data = json.loads(out)
         return data.get("blockdevices") or []
@@ -289,6 +328,10 @@ class StorageManager:
                 sid = f"disk:{dname}"
                 fstype = str(disk.get("fstype") or (children[0].get("fstype") if children else "") or "unformatted")
                 name = _friendly_disk_name(disk)
+                # A fixed disk with Windows (or its boot partitions) on it is
+                # listed, never offered for a format (P1-9: dual boot put the
+                # whole Windows install two presses away).
+                os_name = "" if removable else _os_disk(disk)
                 result.append({
                     "id": sid,
                     "name": name,
@@ -305,7 +348,9 @@ class StorageManager:
                     "removable": removable,
                     "mounted": False,
                     "ready": False,
-                    "needsFormat": True,
+                    "needsFormat": not os_name,
+                    "osDisk": os_name,
+                    "contents": _disk_contents(disk),
                     "needsMount": False,
                     "default": False,
                     "gameCount": 0,
@@ -588,6 +633,13 @@ class StorageManager:
         clean_label = re.sub(r"[^A-Za-z0-9_]", "_", (label or "MUDOS_GAMES"))[:16].strip("_") or "MUDOS_GAMES"
         if not LABEL_RE.fullmatch(clean_label):
             clean_label = "MUDOS_GAMES"
+        disk = next((d for d in _lsblk() if str(d.get("name") or "") == dev), None)
+        if disk is not None:
+            kind = _drive_kind(disk)
+            removable = kind in ("sdcard", "usb") or bool(disk.get("rm")) or bool(disk.get("hotplug"))
+            os_name = "" if removable else _os_disk(disk)
+            if os_name:
+                raise RpcError(f"/dev/{dev} holds {os_name}: Mudos won't format it.", code=412)
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
         await self._run_helper(f"storage_format:{dev}:{clean_label}")
         await asyncio.sleep(1.0)

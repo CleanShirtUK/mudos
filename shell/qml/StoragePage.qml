@@ -83,6 +83,19 @@ SubPage {
     aside: {
         const d = page.currentDrive
         if (!d) return ({ about: qsTr("Checking drives…"), facts: [] })
+        if (d.osDisk) {
+            // P1-9: another operating system's disk is shown, never formatted.
+            return ({
+                title: qsTr("Drive details"),
+                facts: [
+                    { label: qsTr("Type"), value: page.kindLabel(d.kind) },
+                    { label: qsTr("Device"), value: d.device || "" },
+                    { label: qsTr("Holds"), value: d.osDisk, tone: "warn" },
+                    { label: qsTr("Capacity"), value: Format.bytes(d.total || 0) },
+                ],
+                note: qsTr("This drive holds %1. Mudos won't format it, so nothing on it can be erased from here.").arg(d.osDisk)
+            })
+        }
         if (d.needsFormat) {
             return ({
                 title: qsTr("Drive details"),
@@ -203,6 +216,15 @@ SubPage {
         sheet.show()
     }
 
+    // What a format erases, listed in its confirmation (P1-9).
+    function contentsText(d) {
+        const parts = (d.contents || []).map(p => {
+            const what = [p.label, p.fstype || p.kind || qsTr("no file system")].filter(x => !!x).join(", ")
+            return qsTr("%1 (%2)").arg(what).arg(Format.bytes(p.size || 0))
+        })
+        return parts.length ? "\n\n" + qsTr("On it now: %1").arg(parts.join("; ")) : ""
+    }
+
     readonly property var menuItems: {
         const d = page.currentDrive
         if (!d) return []
@@ -217,7 +239,7 @@ SubPage {
                     confirm.ask(
                         "Format " + d.name + "?",
                         "This will erase all data on " + d.device + " (" + Format.bytes(d.total || 0)
-                        + ") and prepare it for Mudos games.",
+                        + ") and prepare it for Mudos games." + page.contentsText(d),
                         "Format Drive",
                         () => {
                             page.busy = true
