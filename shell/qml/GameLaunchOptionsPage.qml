@@ -20,12 +20,16 @@ SubPage {
     readonly property bool isPcGame: !["romm", "emulation", "kyty_ps5"].includes(provider)
     hints: keyboard.visible ? [] : [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
 
+    property bool tuningLoaded: false
+    loading: !loaded || !tuningLoaded   // P8: dots until both first answers arrive
+    onRetry: () => refresh()
     function refresh() {
         Backend.call("runners.game", { gameId: page.gameId }, (r, err) => {
-            if (!err && r) page.opts = r
+            if (page.answered(err || (r ? "" : qsTr("no answer")))) page.opts = r
         })
         Backend.call("tuning.forGame", { gameId: page.gameId }, (r, err) => {
-            if (!err && r) page.tuning = r
+            if (!err) { page.tuning = r || null; page.tuningLoaded = true }
+            else if (!page.tuningLoaded) page.loadError = String(err)
         })
     }
     Component.onCompleted: refresh()

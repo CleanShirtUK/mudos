@@ -39,8 +39,8 @@ Item {
     }
     StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 78 } }
     HintBar {
-        visible: frame.page && frame.page.hints && frame.page.hints.length > 0
+        visible: frame.page && frame.page.shownHints && frame.page.shownHints.length > 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
-        hints: frame.page ? frame.page.hints : []
+        hints: frame.page ? frame.page.shownHints : []
     }
 }

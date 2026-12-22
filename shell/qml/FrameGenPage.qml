@@ -25,7 +25,9 @@ SubPage {
     }
     hints: [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
 
-    function load() { Backend.call("framegen.status", {}, (r, err) => { if (!err) page.status = r }) }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => load()
+    function load() { Backend.call("framegen.status", {}, (r, err) => { if (page.answered(err)) page.status = r }) }
     function set(params) {
         Backend.call("framegen.set", params, (r, err) => {
             if (err) page.shell.toast(err, "bad")

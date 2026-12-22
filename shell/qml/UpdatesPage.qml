@@ -59,7 +59,9 @@ SubPage {
         : page.status.unavailable ? qsTr("Unavailable")
         : page.status.checked ? qsTr("Up to date") : qsTr("Not checked yet")
 
-    function refresh() { Backend.call("updates.status", {}, (r, e) => { if (!e) page.status = r }) }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
+    function refresh() { Backend.call("updates.status", {}, (r, e) => { if (page.answered(e)) page.status = r }) }
     Component.onCompleted: refresh()
     Connections {
         target: Backend

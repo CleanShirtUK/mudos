@@ -95,7 +95,8 @@ class DaemonClient:
         if self._proc and self._proc.poll() is None:
             self._proc.terminate()
             try:
-                self._proc.wait(timeout=3)
+                # It ends its helpers first (B25): seconds at worst, usually ms.
+                self._proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self._proc.kill()
             self._proc = None

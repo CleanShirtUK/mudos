@@ -9,8 +9,10 @@ SubPage {
     property var status: ({ installed: false, level: 0, liveLevel: 0, levels: [] })
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
     function refresh() {
-        Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) page.status = r })
+        Backend.call("perfoverlay.status", {}, (r, err) => { if (page.answered(err || (r ? "" : qsTr("no answer")))) page.status = r })
     }
     Component.onCompleted: refresh()
     Connections {

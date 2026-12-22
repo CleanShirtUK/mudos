@@ -26,9 +26,15 @@ SubPage {
 
     property var kyty: ({ installed: false, version: "", modprobeOk: false, gttGb: 14, gamesCount: 0, gamesDir: "", warnings: [] })
 
+    property bool kytyLoaded: false
+    loading: !loaded || !kytyLoaded   // P8: dots until both first answers arrive
+    onRetry: () => refresh()
     function refresh() {
-        Backend.call("bc250.status", {}, (r, e) => { if (!e && r) page.hw = r })
-        Backend.call("kyty.status", {}, (r, e) => { if (!e && r) page.kyty = r })
+        Backend.call("bc250.status", {}, (r, e) => { if (page.answered(e || (r ? "" : qsTr("no answer")))) page.hw = r })
+        Backend.call("kyty.status", {}, (r, e) => {
+            if (!e && r) { page.kyty = r; page.kytyLoaded = true }
+            else if (!page.kytyLoaded) page.loadError = String(e || qsTr("no answer"))
+        })
     }
     Component.onCompleted: refresh()
 

@@ -19,7 +19,7 @@ Item {
         title: frame.page ? frame.page.title : ""
         HintBar {
             anchors { right: parent.right; bottom: parent.bottom; margins: 32 }
-            hints: frame.page ? frame.page.hints : []
+            hints: frame.page ? frame.page.shownHints : []
         }
     }
 }

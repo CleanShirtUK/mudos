@@ -12,9 +12,11 @@ SubPage {
     property var status: ({})
     property int secondsLeft: 0
 
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => load(true)
     function load(fresh) {
         Backend.call(fresh ? "companion.startPairing" : "companion.status", {}, (r, e) => {
-            if (e) return
+            if (!page.answered(e)) return
             page.status = r
             page.secondsLeft = r.pairExpires || 0
         })

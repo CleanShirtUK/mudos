@@ -16,7 +16,9 @@ SubPage {
     property bool fromSetup: false
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
-    function refresh() { Backend.call("saves.homeStatus", {}, (r, err) => { if (!err) page.status = r }) }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
+    function refresh() { Backend.call("saves.homeStatus", {}, (r, err) => { if (page.answered(err)) page.status = r }) }
     Component.onCompleted: refresh()
     Connections {
         target: Backend

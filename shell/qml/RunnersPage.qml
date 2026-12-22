@@ -24,9 +24,11 @@ SubPage {
         return ({ "ge-proton": "GE-Proton", "proton-cachyos": "Proton-CachyOS", "proton-xo": "Proton-XO",
                   custom: "Added by you", system: "Built in", steam: "From Steam" })[id] || id || ""
     }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => { refresh(); loadAvailable(page.activeFamily) }
     function refresh() {
         Backend.call("runners.list", {}, (r, err) => {
-            if (err || !r) return
+            if (!page.answered(err || (r ? "" : qsTr("no answer")))) return
             page.installed = r.installed || []
             page.defaultProton = r.defaultProton || ""
         })

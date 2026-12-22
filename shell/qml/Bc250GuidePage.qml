@@ -27,7 +27,9 @@ SubPage {
 
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
-    function refresh() { Backend.call("bc250.status", {}, (r, e) => { if (!e && r) page.hw = r }) }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
+    function refresh() { Backend.call("bc250.status", {}, (r, e) => { if (page.answered(e || (r ? "" : qsTr("no answer")))) page.hw = r }) }
     Component.onCompleted: refresh()
 
     function start() {

@@ -19,9 +19,11 @@ SubPage {
 
     Component.onCompleted: refresh(true)
 
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh(true)
     function refresh(rescan) {
         Backend.call("network.status", {}, (r, err) => {
-            if (!err && r) page.net = r
+            if (page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
         })
         if (rescan) {
             busy = true

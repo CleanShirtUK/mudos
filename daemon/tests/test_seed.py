@@ -101,7 +101,9 @@ class CryptoTest(unittest.TestCase):
     def test_round_trip_and_wrong_pin(self):
         payload = {"version": 1, "accounts": {"epic": {"files": {"config:x": "eA=="}}}}
         data = sa.encrypt_bundle(payload, "012345", n=FAST_N)
-        self.assertNotIn(b"eA==", data)
+        # Quoted: the random ciphertext itself can end in eA== (1 run in ~4000).
+        self.assertNotIn(b'"eA=="', data)
+        self.assertNotIn(b"config:x", data)
         self.assertEqual(sa.bundle_header(data)["accounts"], ["epic"])
         self.assertEqual(sa.decrypt_bundle(data, "012345"), payload)
         with self.assertRaises(sa.BadPin):

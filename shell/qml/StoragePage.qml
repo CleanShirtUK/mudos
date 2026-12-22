@@ -23,9 +23,11 @@ SubPage {
         return h
     }
 
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
     function refresh() {
         Backend.call("storage.list", {}, (r, e) => {
-            if (e || !r) return
+            if (!page.answered(e || (r ? "" : qsTr("no answer")))) return
             page.drives = r.drives || []
             page.defaultId = r.defaultId || "internal"
             page.alwaysAsk = r.alwaysAsk !== undefined ? !!r.alwaysAsk : true

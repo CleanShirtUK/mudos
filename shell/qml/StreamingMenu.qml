@@ -13,7 +13,15 @@ FocusScope {
     readonly property real listHeight: menu.contentHeight
     implicitHeight: menu.implicitHeight
 
-    function refresh() { Backend.call("streaming.status", {}, (r, e) => { if (!e) root.status = r }) }
+    // P8: the page around this menu waits for the first answer (StreamingPage).
+    property bool loaded: false
+    property string loadError: ""
+    function refresh() {
+        Backend.call("streaming.status", {}, (r, e) => {
+            if (e) { if (!root.loaded) root.loadError = String(e); return }
+            root.status = r; root.loaded = true; root.loadError = ""
+        })
+    }
     Component.onCompleted: refresh()
     Connections {
         target: Backend

@@ -219,7 +219,7 @@ class DiscordBridge:
         await self._proc.stdin.drain()
         try:
             return await asyncio.wait_for(fut, timeout)
-        except asyncio.TimeoutError as err:
+        except TimeoutError as err:
             self._pending.pop(rid, None)
             raise RpcError("Discord did not answer in time") from err
 
@@ -284,6 +284,23 @@ class DiscordBridge:
             await self._call("reload")
         else:
             await self._ensure()
+
+    async def close(self) -> None:
+        """End the mudos-discord helper (the daemon is stopping)."""
+        proc, self._proc = self._proc, None
+        if not proc or proc.returncode is not None:
+            return
+        if proc.stdin:
+            proc.stdin.close()      # the helper exits when its input ends
+        try:
+            await asyncio.wait_for(proc.wait(), 1.5)
+        except TimeoutError:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), 2)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
 
     async def sign_out(self) -> None:
         """Forget the Discord sign-in here and ask Discord to revoke it."""

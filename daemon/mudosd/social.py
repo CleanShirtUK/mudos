@@ -133,6 +133,10 @@ class Network:
     def status(self) -> dict:
         return {"id": self.id, "name": self.name, "state": self.state, "message": self.message, "chat": self.chat}
 
+    async def close(self) -> None:
+        """The daemon is stopping: end any helper process of this network."""
+        return
+
 
 class SteamNetwork(Network):
     id, name, chat = "steam", "Steam", True
@@ -371,6 +375,9 @@ class DiscordNetwork(Network):
     def signed_in(self) -> bool:
         return self.bridge.signed_in()
 
+    async def close(self) -> None:
+        await self.bridge.close()
+
     def connecting(self) -> bool:
         return self.bridge.connecting()
 
@@ -437,6 +444,17 @@ class Social:
             if key in self._friends:
                 self._friends[key]["lastMessageAt"] = rec["at"]
                 self._friends[key]["lastMessagePreview"] = rec["preview"]
+
+    async def close(self) -> None:
+        """The daemon is stopping (B25): no helper (Steam's live chat, the
+        mudos-discord bridge) may outlive it. On the console systemd would end
+        them anyway; Mudos Desktop's daemons have no such guard."""
+        async def one(net: Network) -> None:
+            try:
+                await asyncio.wait_for(net.close(), 8)
+            except Exception as err:  # noqa: BLE001 - stopping goes on
+                log.warning("social: closing %s: %s", net.id, err)
+        await asyncio.gather(*(one(n) for n in list(self.networks.values())))
 
     def start(self) -> None:
         if not self._task:

@@ -164,6 +164,7 @@ FocusScope {
         : at === "framegen" || at === "bc250" || at === "steam"
         ? [{ button: "a", text: qsTr("Select") }, { button: "start", text: qsTr("Skip") }, { button: "b", text: qsTr("Back") }]
         : [{ button: "a", text: qsTr("Select") }].concat(step > 0 ? [{ button: "b", text: qsTr("Back") }] : [])
+    readonly property var shownHints: hints   // what the frame shows (as SubPage's)
     readonly property rect area: frame.item ? frame.item.area : Qt.rect(Theme.margin, 120, width - 2 * Theme.margin, height - 280)
     layer.enabled: Theme.pixelate > 1
     layer.smooth: false

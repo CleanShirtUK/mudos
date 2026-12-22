@@ -272,6 +272,10 @@ async def main_async(args: argparse.Namespace) -> None:
     if watchdog:
         watchdog.cancel()
     log.info("stopping")
+    if mode != "console":
+        # B25: nothing ends a desktop daemon's helpers for it (the console's
+        # mudosd.service does, KillMode=mixed, and its stops stay quick).
+        await asyncio.gather(ctx.library.cancel_sign_ins(), ctx.social.close())
     await ctx.storage.close()
     ctx.compat.close()
     if companion:

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .context import Context
 
 log = logging.getLogger("mudosd.library")
+CANCEL_SIGN_IN_TIMEOUT = 8.0   # seconds one provider may take to drop its sign-in as the daemon stops
 
 # A launcher's own sign-in window (Battle.net, Ubisoft Connect) must never see
 # the controller: the shell grabs its evdev node for the on-screen keyboard,
@@ -794,6 +795,16 @@ class Library:
             await self.provider(provider).sign_in_message(message)
         except ProviderError as err:
             raise RpcError(str(err)) from err
+
+    async def cancel_sign_ins(self) -> None:
+        """The daemon is stopping (B25): end every pending store sign-in, so
+        no helper (EA's maxima-cli holding its login port) outlives it."""
+        async def one(provider) -> None:
+            try:
+                await asyncio.wait_for(provider.sign_in_cancel(), CANCEL_SIGN_IN_TIMEOUT)
+            except Exception as err:  # noqa: BLE001 - stopping goes on
+                log.warning("cancelling %s sign-in: %s", provider.id, err)
+        await asyncio.gather(*(one(p) for p in self.providers.values()))
 
     async def rpc_cancel_sign_in(self, provider: str) -> None:
         await self.provider(provider).sign_in_cancel()

@@ -35,6 +35,6 @@ Item {
     XmbClock { anchors { right: parent.right; top: parent.top; rightMargin: Theme.margin; topMargin: 64 } }
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
-        hints: frame.page ? frame.page.hints : []
+        hints: frame.page ? frame.page.shownHints : []
     }
 }

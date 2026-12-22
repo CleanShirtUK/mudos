@@ -17,7 +17,7 @@ Item {
     // left out, long labels lose words from the end (never cut mid-word), and
     // when that is not enough the hints past A and B go.
     readonly property var fastext: {
-        let hints = (frame.page ? frame.page.hints : []).filter(h => h.text)
+        let hints = (frame.page ? frame.page.shownHints : []).filter(h => h.text)
         const room = 39, gap = 2
         const total = list => list.reduce((n, h) => n + h.text.length, 0) + gap * Math.max(0, list.length - 1)
         hints = hints.map(h => ({ button: h.button, text: h.text }))

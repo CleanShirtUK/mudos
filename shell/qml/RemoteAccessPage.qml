@@ -11,7 +11,9 @@ SubPage {
     property bool working: false
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
-    function refresh() { Backend.call("remote.status", {}, (r, e) => { if (!e) page.status = r }) }
+    loading: !loaded   // P8: dots until the daemon first answers
+    onRetry: () => refresh()
+    function refresh() { Backend.call("remote.status", {}, (r, e) => { if (page.answered(e)) page.status = r }) }
     Component.onCompleted: refresh()
     Connections {
         target: Backend
