@@ -741,7 +741,25 @@ class UbisoftProvider(Provider):
         return None
 
     # ---- Optima subprocess helper ------------------------------------------
+    def _auth_lock(self) -> asyncio.Lock:
+        """One optima-cli call that can refresh the sign-in at a time (v1
+        review P1-14): Ubisoft's remember-me ticket is single-use, so two
+        overlapping refreshes (an Xbox-link check during list-games or an
+        install's start) signed the console out."""
+        lock = getattr(self, "_optima_lock", None)
+        if lock is None:
+            lock = self._optima_lock = asyncio.Lock()
+        return lock
+
     async def _run_optima(self, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
+        # "connect setup" installs the client (up to 15 minutes) and signs
+        # nothing in: it does not hold the others up.
+        if args[:2] == ("connect", "setup"):
+            return await self._run_optima_unlocked(*args, timeout=timeout)
+        async with self._auth_lock():
+            return await self._run_optima_unlocked(*args, timeout=timeout)
+
+    async def _run_optima_unlocked(self, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
         optima = self._optima()
         if not optima:
             raise ProviderError("optima-cli is not installed.")
@@ -1372,16 +1390,34 @@ class UbisoftProvider(Provider):
         dest.mkdir(parents=True, exist_ok=True)
 
         job.update(stage="Preparing download…", progress=-1, force=True)
-        proc = await asyncio.create_subprocess_exec(
-            self._optima(),
-            "install",
-            pid_str,
-            "--path",
-            str(dest),
-            env=self._optima_env(),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
+        # The install's start signs in (and may refresh the single-use
+        # ticket): it holds the optima lock until the download is under way,
+        # 90 s at most, not for the hours a download takes (P1-14).
+        lock = self._auth_lock()
+        await lock.acquire()
+        held = True
+
+        def let_go() -> None:
+            nonlocal held
+            if held:
+                held = False
+                lock.release()
+        release_timer = asyncio.get_running_loop().call_later(90.0, let_go)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self._optima(),
+                "install",
+                pid_str,
+                "--path",
+                str(dest),
+                env=self._optima_env(),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+        except BaseException:
+            release_timer.cancel()
+            let_go()
+            raise
         lines: list[str] = []
         last_bytes = 0
         last_time = time.monotonic()
@@ -1398,6 +1434,7 @@ class UbisoftProvider(Provider):
                 if not parsed:
                     continue
                 if "downloaded" in parsed:
+                    let_go()
                     now = time.monotonic()
                     dt = now - last_time
                     rate = 0.0
@@ -1416,6 +1453,9 @@ class UbisoftProvider(Provider):
                 proc.kill()
                 await proc.wait()
             raise
+        finally:
+            release_timer.cancel()
+            let_go()
 
         if rc != 0:
             output = "\n".join(lines)

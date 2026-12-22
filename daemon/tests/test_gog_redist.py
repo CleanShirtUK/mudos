@@ -59,3 +59,42 @@ class InstallOnceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InterruptedDownloadTest(unittest.TestCase):
+    """P1-12: a paused or cancelled GOG download is not promised a resume,
+    and its partial folder is removed off the event loop."""
+
+    def test_not_resumable_and_wiped_in_a_thread(self):
+        import threading
+        home = Path(tempfile.mkdtemp())
+        target = home / "gog"
+        target.mkdir()
+        (target / "Done Game").mkdir()
+        (target / "Done Game" / "goggame-7.info").write_text("{}")
+        p = gog.GogProvider.__new__(gog.GogProvider)
+        p.ctx = SimpleNamespace(paths=SimpleNamespace(home=home, data=home / "data"))
+        p._cli = lambda *a: ["gogdl", *a]
+        main = threading.get_ident()
+        wiped_on = []
+        real_rmtree = gog.shutil.rmtree
+
+        def rmtree(path, *a, **k):
+            wiped_on.append(threading.get_ident())
+            return real_rmtree(path, *a, **k)
+
+        async def stream(argv, on_line):
+            (target / "New Game").mkdir()
+            (target / "New Game" / "part.bin").write_bytes(b"x" * 10)
+            raise asyncio.CancelledError()
+
+        job = SimpleNamespace(resumable=True, update=lambda **k: None)
+        game = {"extra": {"gogId": "7", "platform": "windows"}}
+        with mock.patch.object(gog.procutil, "stream", stream), mock.patch.object(gog.shutil, "rmtree", rmtree), \
+                self.assertRaises(asyncio.CancelledError):
+            asyncio.run(p.install(game, job, install_root=target))
+        self.assertFalse(job.resumable)
+        self.assertFalse((target / "New Game").exists())
+        self.assertTrue((target / "Done Game").exists())
+        self.assertTrue(wiped_on)
+        self.assertNotIn(main, wiped_on)

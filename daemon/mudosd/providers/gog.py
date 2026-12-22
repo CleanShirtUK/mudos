@@ -82,7 +82,26 @@ class GogProvider(Provider):
         return [self.exe, "--auth-config-path", str(self.auth_file), *args]
 
     async def _token(self) -> str:
-        """A valid access token (gogdl refreshes it when expired)."""
+        """A valid access token (gogdl refreshes it when expired).
+
+        Single-flight (v1 review P1-14): the library refresh, the shell's
+        providers call and Social's friends list all asked at a cold boot,
+        and each `gogdl auth` refreshed the same auth.json at once. One call
+        runs; the others wait for it, and its token is kept until shortly
+        before it expires (or until auth.json changes: a new sign-in)."""
+        try:
+            mtime = self.auth_file.stat().st_mtime_ns
+        except OSError:
+            mtime = 0
+        cached = getattr(self, "_token_cache", None)
+        if cached and cached[2] == mtime and time.monotonic() < cached[0]:
+            return cached[1]
+        task = getattr(self, "_token_task", None)
+        if task is None or task.done():
+            task = self._token_task = asyncio.ensure_future(self._fetch_token())
+        return await asyncio.shield(task)
+
+    async def _fetch_token(self) -> str:
         try:
             out = await procutil.run(self._cli("auth"), timeout=60)
             creds = json.loads(out)
@@ -91,7 +110,18 @@ class GogProvider(Provider):
             raise ProviderError("GOG sign-in has expired; sign in again.") from err
         if not isinstance(creds, dict) or creds.get("error") or not creds.get("access_token"):
             raise ProviderError("GOG sign-in has expired; sign in again.")
-        return str(creds["access_token"])
+        token = str(creds["access_token"])
+        try:
+            life = float(creds.get("expires_in") or 0)
+        except (TypeError, ValueError):
+            life = 0.0
+        try:
+            mtime = self.auth_file.stat().st_mtime_ns     # after gogdl wrote any refresh
+        except OSError:
+            mtime = 0
+        if life > 120:
+            self._token_cache = (time.monotonic() + min(life - 60, 1800), token, mtime)
+        return token
 
     def user_id(self) -> str:
         """The signed-in account's GOG user id, from gogdl's auth file."""
@@ -273,7 +303,13 @@ class GogProvider(Provider):
         platform = game["extra"].get("platform", "windows")
         target = install_root or self.root
         target.mkdir(parents=True, exist_ok=True)
-        self._clean_partial(target, gid)
+        # An interrupted GOG download starts again from nothing (the partial
+        # folder is wiped, see _clean_partial): the queue must not promise
+        # "keeps what arrived", nor pause it to let another download go first
+        # (v1 review P1-12).
+        if hasattr(job, "resumable"):
+            job.resumable = False
+        await asyncio.to_thread(self._clean_partial, target, gid)
         before = set(target.iterdir())
         job.update(stage="Preparing", progress=-1, force=True)
 
@@ -288,10 +324,13 @@ class GogProvider(Provider):
         except BaseException:
             # Clean up any newly created incomplete directory so the next retry
             # never hits gogdl's truncated-file resume infinite loop.
-            for p in list(target.iterdir()):
-                if p not in before and p.is_dir():
-                    if not (p / f"goggame-{gid}.info").exists() and not (p / "game" / f"goggame-{gid}.info").exists():
-                        shutil.rmtree(p, ignore_errors=True)
+            # Off the event loop: tens of thousands of files froze every RPC.
+            def wipe_new() -> None:
+                for p in list(target.iterdir()):
+                    if p not in before and p.is_dir():
+                        if not (p / f"goggame-{gid}.info").exists() and not (p / "game" / f"goggame-{gid}.info").exists():
+                            shutil.rmtree(p, ignore_errors=True)
+            await asyncio.shield(asyncio.to_thread(wipe_new))
             raise
         # Remember the platform we installed for, next to the game.
         path = self._installed().get(gid, {}).get("path")

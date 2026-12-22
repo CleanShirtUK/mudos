@@ -193,6 +193,38 @@ class ControlTest(unittest.TestCase):
                 h.q._runner.cancel()
         self.run_async(go())
 
+    def test_cancel_stops_the_download_thread(self):
+        """P1-11: Cancel halts the thread (it used to download the whole file
+        into an unlinked .part while the next install sat at 0%)."""
+        async def go():
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                written, done = [], threading.Event()
+
+                def download(job, token):
+                    try:
+                        for piece in range(500):
+                            time.sleep(0.01)
+                            job.check_stop(token)
+                            written.append(piece)
+                    finally:
+                        done.set()
+
+                async def work(job):
+                    await asyncio.to_thread(download, job, job.run_token())
+
+                a = h.q.submit("romm:1", "x", "install", work)
+                h.q.start()
+                await asyncio.sleep(0.1)
+                self.assertTrue(h.q.cancel(a.id))
+                self.assertTrue(await asyncio.to_thread(done.wait, 2))
+                first = len(written)
+                await asyncio.sleep(0.1)
+                self.assertEqual(len(written), first)
+                self.assertLess(first, 100)
+                h.q._runner.cancel()
+        self.run_async(go())
+
     def test_paused_installs_survive_a_restart(self):
         async def go():
             with tempfile.TemporaryDirectory() as tmp:

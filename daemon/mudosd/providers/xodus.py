@@ -585,7 +585,9 @@ class XodusProvider(Provider):
         owned_only = set(owned)
         quoted_market = urllib.parse.quote(market)
         sigl_ids: list[str] = []
+        sigl_tries = sigl_errors = 0
         for sigl_tpl in ((GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL) if gamepass else ()):
+            sigl_tries += 1
             try:
                 sigl = await asyncio.to_thread(_http_json, sigl_tpl.format(market=quoted_market), 12.0)
                 if isinstance(sigl, list):
@@ -597,7 +599,13 @@ class XodusProvider(Provider):
                     if sigl_ids:
                         break
             except Exception as err:  # noqa: BLE001
+                sigl_errors += 1
                 log.info("Game Pass PC catalog fetch failed (%s): %s", sigl_tpl, err)
+        if gamepass and not sigl_ids and sigl_tries and sigl_errors == sigl_tries:
+            # Offline (a boot before Wi-Fi is up): an error keeps the last
+            # catalogue and its play times, and the refresh is retried. An
+            # installed-only list used to delete every other row (P1-13).
+            raise ProviderError("Could not reach the Microsoft Store.")
         if not sigl_ids and gamepass:
             log.info("Game Pass PC catalog unavailable; showing installed/custom titles only")
         elif not gamepass:
@@ -627,6 +635,8 @@ class XodusProvider(Provider):
                     return None
 
         batch_results = await asyncio.gather(*(_fetch_batch(b) for b in batches)) if batches else []
+        if batches and all(r is None for r in batch_results):
+            raise ProviderError("Could not reach the Microsoft Store.")
 
         entries: list[dict] = []
         seen: set[str] = set()

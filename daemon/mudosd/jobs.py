@@ -176,6 +176,10 @@ class JobQueue:
                 return True
             if job.state == "running" and job._task:
                 job.cancelled_by_player = True   # type: ignore[attr-defined]
+                # Cancelling the task leaves a download thread running (and
+                # holding its file lock) until the whole file arrived: halt
+                # this run so it stops at its next piece (v1 review P1-11).
+                job._halted.add(job._run)
                 job._task.cancel()
                 return True
         return False

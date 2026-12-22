@@ -242,7 +242,12 @@ class EpicProvider(Provider):
         user = self.ctx.paths.provider_config(self.id) / "user.json"
         token = json.loads(user.read_text()) if user.exists() else {}
         if token and time.time() > _epoch(token.get("expires_at", "")) - 120:
-            await self._run("status", timeout=120)     # legendary refreshes its session
+            # One refresh at a time (v1 review P1-14): callers that find the
+            # session stale together wait for the same `legendary status`.
+            task = getattr(self, "_session_refresh", None)
+            if task is None or task.done():
+                task = self._session_refresh = asyncio.ensure_future(self._run("status", timeout=120))
+            await asyncio.shield(task)     # legendary refreshes its session
             token = json.loads(user.read_text())
         return token
 

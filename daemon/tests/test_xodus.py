@@ -228,6 +228,22 @@ class XodusTests(unittest.TestCase):
             self.assertEqual(entries[0]["extra"]["partnerLauncher"], "ea")
             self.assertEqual(entries[0]["extra"]["designation"], "EA app")
 
+    def test_offline_catalogue_raises_instead_of_emptying_the_list(self):
+        """P1-13: a boot before Wi-Fi is up must not delete every Game Pass row."""
+        from mudosd.providers.base import ProviderError
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            prov = XodusProvider(ctx)
+            prov.exe = ""
+            prov._save_auth({"signedIn": True, "gamertag": "Tester", "market": "GB", "productIds": ["9PCUSTOM"]})
+
+            def offline(url: str, timeout: float = 15.0):
+                raise OSError("network is unreachable")
+
+            with patch("mudosd.providers.xodus._http_json", side_effect=offline), \
+                    self.assertRaises(ProviderError):
+                asyncio.run(prov.catalogue())
+
     def test_installed_ignores_hidden_xodus_chain_views(self):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td))
@@ -538,6 +554,8 @@ class MembershipTests(unittest.TestCase):
             ids = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["bigIds"][0].split(",")
             out = []
             for pid in ids:
+                if pid not in products:      # the Store lists unknown ids as nothing
+                    continue
                 p = dict(products[pid])
                 p["ProductId"] = pid
                 p["DisplaySkuAvailabilities"] = [{"Sku": {"Properties": {"Packages": p.pop("pk")}}}]
