@@ -145,6 +145,23 @@ class RunnersTests(unittest.TestCase):
             ctx.runners._fetch_family = AsyncMock(return_value=[newer])
             self.assertEqual(asyncio.run(upd._check_proton()), "GE-Proton11-20")
 
+    def test_extract_archive_uses_the_data_filter(self):
+        """P2-8: a link out of the runner folder is refused whatever the
+        Python version's default."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            dest = tmp / "compat"
+            dest.mkdir()
+            archive = tmp / "GE-Proton-evil.tar.gz"
+            with tarfile.open(archive, "w:gz") as tf:
+                info = tarfile.TarInfo("GE-Proton-evil/escape")
+                info.type = tarfile.SYMTYPE
+                info.linkname = "../../../outside"
+                tf.addfile(info)
+            with self.assertRaises(tarfile.FilterError):
+                _extract_archive(archive, dest)
+            self.assertEqual(list(dest.iterdir()), [])
+
     def test_extract_archive_stages_and_preserves_existing_runner(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

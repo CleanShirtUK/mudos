@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -230,38 +231,61 @@ def read_profile_packages(profile: str) -> list[str]:
     return base
 
 
+SEED_MOUNT_OPTIONS = "ro,nosuid,nodev,noexec,nosymfollow"
+MAX_SEED_BYTES = 1 << 20
+MAX_ACCOUNTS_BYTES = 8 << 20
+
+
+def _read_seed_file(path: Path, limit: int) -> bytes | None:
+    """A stick file as bytes: a regular file of at most limit bytes, opened
+    without following a link (P2-1). None when absent or refused."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            print(f"==> Ignored MUDOS-SEED/{path.name}: not a regular file of a usable size.", flush=True)
+            return None
+        data = stream.read(limit + 1)
+    return data if len(data) <= limit else None
+
+
+def _write_private(dst: Path, data: bytes) -> None:
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write(data)
+
+
 def copy_seed_if_present() -> bool:
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
     if not dev.exists():
         return False
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
     try:
-        r = subprocess.run(["mount", "-o", "ro", str(dev), str(mnt)], capture_output=True)
+        r = subprocess.run(["mount", "-o", SEED_MOUNT_OPTIONS, str(dev), str(mnt)], capture_output=True)
         if r.returncode != 0:
             return False
-        src = mnt / "mudos-seed.json"
         accounts = mnt / "mudos-accounts.enc"
-        if not src.is_file() and not accounts.is_file():
+        seed_data = _read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)
+        accounts_data = _read_seed_file(accounts, MAX_ACCOUNTS_BYTES)
+        if seed_data is None and accounts_data is None:
             return False
         (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
         one_time = False
-        if src.is_file():
-            dst = MOUNT_ROOT / "etc/mudos/seed.json"
-            shutil.copy2(src, dst)
-            os.chmod(dst, 0o600)
+        if seed_data is not None:
+            _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
             try:
-                one_time = json.loads(src.read_text(encoding="utf-8")).get("accountsOneTime") is True
-            except (OSError, ValueError, AttributeError):
+                one_time = json.loads(seed_data.decode("utf-8")).get("accountsOneTime") is True
+            except (ValueError, AttributeError):
                 one_time = False
             print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
-        if accounts.is_file():
+        if accounts_data is not None:
             # Store and social sign-ins, encrypted with the PIN Mudos Desktop
             # showed; the console asks for it once, on first start.
-            dst = MOUNT_ROOT / "etc/mudos/accounts.enc"
-            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "wb") as out:
-                out.write(accounts.read_bytes())
-            os.chmod(dst, 0o600)
+            _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
             print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
             if one_time:
                 # Asked for in Mudos Desktop: the stick keeps no sign-ins once used.

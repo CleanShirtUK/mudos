@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import http.server
+import os
 import runpy
 import shutil
 import subprocess
@@ -119,7 +120,8 @@ class UsbCancellationTests(unittest.TestCase):
               patch.dict(main.__globals__, {"check_cancelled": lambda: None}),
               patch.dict(main.__globals__, {
                   "verify_usb_target": lambda *_: None,
-                  "unmount_children": lambda *_: None,
+                  "unmount_children": lambda *a, **k: None,
+                  "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
                   "write_iso": lambda *_: (5, "digest"),
               })):
             verify = Mock(side_effect=writer["WriteCancelled"])

@@ -104,8 +104,9 @@ class SeedPartition(unittest.TestCase):
         with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
                 patch.object(w["os"], "sync"), \
                 patch.dict(main.__globals__, {
-                    "verify_usb_target": lambda *_: None, "unmount_children": lambda *_: None,
-                    "write_iso": lambda *_: (1, "d"), "verify_written_iso": lambda *_: None,
+                    "verify_usb_target": lambda *_: None, "unmount_children": lambda *a, **k: None,
+                    "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
+                    "write_iso": lambda *_: (1, "d"), "verify_written_iso": lambda *a, **k: None,
                     "write_seed_partition": Mock(side_effect=FileNotFoundError("partprobe")),
                     "eject_usb": eject, "emit": events}):
             self.assertEqual(main(), 0)
@@ -158,6 +159,74 @@ class ConfirmedDisk(unittest.TestCase):
             self.assertIsNone(disks.same_drive(d))
         self.assertTrue(backup.large)
         self.assertFalse(d.large)
+
+
+class RootOnlyForTheDisk(unittest.TestCase):
+    """P2-2: inputs are opened as the pkexec caller, the device once and
+    exclusively, a busy partition is a refusal, and no cached authorisation."""
+
+    def test_inputs_are_opened_with_the_callers_rights(self):
+        w = _writer()
+        src = Path(tempfile.mkdtemp()) / "a.iso"
+        src.write_bytes(b"iso")
+        order = []
+        fake_os = w["os"]
+        user = SimpleNamespace(pw_name="someone", pw_uid=1000, pw_gid=1000)
+        with patch.dict(os.environ, {"PKEXEC_UID": "1000"}), \
+                patch.object(fake_os, "geteuid", return_value=0), \
+                patch.object(fake_os, "getgroups", return_value=[0]), \
+                patch.object(fake_os, "getgrouplist", return_value=[1000, 998]), \
+                patch.object(fake_os, "setgroups", side_effect=lambda g: order.append(("groups", g))), \
+                patch.object(fake_os, "setegid", side_effect=lambda g: order.append(("egid", g))), \
+                patch.object(fake_os, "seteuid", side_effect=lambda u: order.append(("euid", u))), \
+                patch("pwd.getpwuid", return_value=user):
+            fd = w["open_as_caller"](str(src))
+            os.close(fd)
+        self.assertEqual(order, [("groups", [1000, 998]), ("egid", 1000), ("euid", 1000),
+                                 ("euid", 0), ("egid", 0), ("groups", [0])])
+
+    def test_a_directory_or_device_is_not_an_input(self):
+        w = _writer()
+        with self.assertRaises(RuntimeError):
+            w["open_as_caller"](tempfile.mkdtemp())
+
+    def test_target_must_be_the_checked_block_device(self):
+        w = _writer()
+        plain = Path(tempfile.mkdtemp()) / "not-a-disk"
+        plain.write_bytes(b"")
+        with self.assertRaises(RuntimeError):
+            w["open_target"](str(plain), None)
+        with self.assertRaises(RuntimeError):
+            w["open_target"]("/nonexistent/sdx", None)
+
+    def test_lsblk_device_number_is_returned(self):
+        w = _writer()
+        out = json.dumps({"blockdevices": [{"path": "/dev/sdx", "type": "disk", "tran": "usb", "rm": True,
+                                             "hotplug": True, "size": 1, "serial": "S", "maj:min": "8:16",
+                                             "mountpoint": None, "mountpoints": [None]}]})
+        with patch.object(w["subprocess"], "run", lambda *a, **k: SimpleNamespace(returncode=0, stdout=out)):
+            self.assertEqual(w["verify_usb_target"]("/dev/sdx"), os.makedev(8, 16))
+
+    def test_busy_partition_refuses_instead_of_lazy_unmount(self):
+        w = _writer()
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            if argv[0] == "lsblk":
+                return SimpleNamespace(returncode=0, stdout="/dev/sdx1 /run/media/u/STICK\n")
+            return SimpleNamespace(returncode=32 if argv[:1] == ["umount"] else 0, stdout="")
+
+        with patch.object(w["subprocess"], "run", run), patch.object(w["time"], "sleep"):
+            with self.assertRaises(RuntimeError):
+                w["unmount_children"]("/dev/sdx", lazy=False)
+            self.assertNotIn(["umount", "-l", "/dev/sdx1"], calls)
+            w["unmount_children"]("/dev/sdx")          # the final eject may detach lazily
+            self.assertIn(["umount", "-l", "/dev/sdx1"], calls)
+
+    def test_policy_does_not_keep_the_authorisation(self):
+        policy = (DESKTOP / "data/org.mudos.usbwriter.policy").read_text()
+        self.assertNotIn("auth_admin_keep", policy)
 
 
 class StagingDaemonDiesWithTheApp(unittest.TestCase):

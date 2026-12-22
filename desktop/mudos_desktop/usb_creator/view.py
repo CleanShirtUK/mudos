@@ -6,14 +6,15 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .. import install_paths
 from ..daemon import DaemonClient
 from ..guides import make_link_button
 from .accounts import AccountsGroup
@@ -42,25 +43,14 @@ def _find_iso_builder() -> Path | None:
 
 def _seed_builder():
     """Import shared `mudosd.seed.build_seed_payload` directly from the monorepo or installed daemon."""
-    for p in (Path(__file__).resolve().parents[3] / "daemon", Path.home() / ".local/lib/mudos/daemon", Path("/usr/lib/mudos/daemon")):
-        if (p / "mudosd" / "seed.py").is_file():
-            if str(p) not in sys.path:
-                sys.path.insert(0, str(p))
-            break
+    install_paths.add_daemon_to_path("seed")
     from mudosd.seed import build_seed_payload
     return build_seed_payload
 
 
 def _find_usb_writer() -> Path | None:
-    for p in (
-        Path(__file__).resolve().parents[2] / "bin" / "mudos-usb-writer",
-        Path.home() / ".local/lib/mudos/mudos-usb-writer",
-        Path("/usr/lib/mudos/mudos-usb-writer"),
-        Path("/usr/bin/mudos-usb-writer"),
-    ):
-        if p.is_file():
-            return p
-    return None
+    # This install's own writer first: never a stale --user copy (P2-3).
+    return install_paths.usb_writer()
 
 
 class UsbCreatorView(Gtk.ScrolledWindow):

@@ -472,13 +472,25 @@ storage_eject:*|storage-eject:*)
     [[ "$dev" =~ ^(mmcblk[0-9]+(p[0-9]+)?|sd[a-z]+[0-9]*|nvme[0-9]+n[0-9]+(p[0-9]+)?)$ ]] || { echo "invalid device: $dev" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || exit 0
-    if lsblk -n -o MOUNTPOINT "$devpath" 2>/dev/null | grep -Eq '^(/|/boot|/home|/var|/usr|/etc)$'; then
-        echo "refusing to eject system disk: $devpath" >&2; exit 2
+    exec 9>/run/lock/mudos-storage.lock
+    flock 9
+    # The whole disk passes the checks mounting and formatting use (P2-5):
+    # not the system disk or the installer's, and no mount outside game
+    # storage (MOUNTPOINTS lists every btrfs subvolume mount).
+    disk=$devpath
+    parent=$(lsblk -dnro PKNAME "$devpath")
+    if [[ -n "$parent" ]]; then
+        [[ "$parent" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] ||
+            storage_error "cannot identify parent disk: $devpath"
+        disk="/dev/$parent"
     fi
+    storage_check_disk "$disk"
     sync
-    for m in $(lsblk -nr -o MOUNTPOINT "$devpath" | grep -v '^$'); do
-        umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
-    done
+    mounts=$(lsblk -nr -o MOUNTPOINTS "$devpath")
+    while IFS= read -r target; do
+        [[ "$target" =~ ^/run/media/mudos/[A-Za-z0-9_-]+$ ]] || continue
+        umount -- "$target" 2>/dev/null || umount -l -- "$target" 2>/dev/null || true
+    done <<< "${mounts//\\x0a/$'\n'}"
     ;;
 # ---- Updates (System › Updates): the release channel --------------------------
 mudos-reset:settings|mudos-reset:factory)

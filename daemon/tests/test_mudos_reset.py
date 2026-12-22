@@ -99,5 +99,48 @@ class OnDiskInstallerGateTest(unittest.TestCase):
         self.assertTrue(self.mod.use_on_disk_installer(self.root))
 
 
+class RootStaysOutOfTheHome(unittest.TestCase):
+    """P2-6 / P2-15: root never opens the user's database, and never empties
+    a home that isn't one under /home."""
+
+    def setUp(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("mudos_reset_root", str(SCRIPT))
+        spec = importlib.util.spec_from_loader("mudos_reset_root", loader)
+        self.mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.mod)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "home/mudos").mkdir(parents=True)
+
+    def test_settings_reset_runs_as_the_console_user(self):
+        from unittest.mock import patch
+        with patch.object(self.mod, "REAL", True), patch.object(self.mod, "ROOT", self.root), \
+                patch.object(self.mod.os, "geteuid", return_value=0), \
+                patch.object(self.mod.pwd, "getpwnam", return_value=type("P", (), {"pw_dir": "/home/mudos"})), \
+                patch.object(self.mod.subprocess, "run") as run, \
+                patch.object(self.mod, "reset_settings") as direct, \
+                patch.object(self.mod.sys, "argv", ["mudos-reset", "settings"]), \
+                patch.dict(os.environ, {"MUDOS_NO_REBOOT": "1"}):
+            self.assertEqual(self.mod.main(), 0)
+        direct.assert_not_called()
+        argv = run.call_args_list[0].args[0]
+        self.assertEqual(argv[:4], ["runuser", "-u", "mudos", "--"])
+        self.assertEqual(argv[-1], "settings-as-user")
+
+    def test_home_must_be_below_home(self):
+        from unittest.mock import patch
+        with patch.object(self.mod, "ROOT", self.root):
+            self.assertEqual(self.mod.checked_home(self.root / "home/mudos"), (self.root / "home/mudos").resolve())
+            for bad in (self.root, self.root / "home", self.root / "home/..", self.root / "etc"):
+                with self.assertRaises(SystemExit):
+                    self.mod.checked_home(bad)
+            (self.root / "home/link").symlink_to(self.root)
+            with self.assertRaises(SystemExit):
+                self.mod.checked_home(self.root / "home/link")
+
+
 if __name__ == "__main__":
     unittest.main()

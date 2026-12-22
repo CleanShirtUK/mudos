@@ -40,6 +40,14 @@ class SeedApplyTests(unittest.TestCase):
         self.enterContext(patch.object(seed, "ETC_ACCOUNTS", self.etc_accounts))
         self.enterContext(patch.object(seed, "ACCOUNTS_STAMP", self.accounts_stamp))
         self.enterContext(patch.object(seed.os, "fchown", side_effect=self.record_owner))
+        self.window = self.root / "state" / "seed-window"
+        self.boot_id = self.root / "boot_id"
+        self.boot_id.write_text("boot-one\n")
+        self.enterContext(patch.object(seed, "SEED_WINDOW", self.window))
+        self.enterContext(patch.object(seed, "BOOT_ID", self.boot_id))
+        self.enterContext(patch.object(seed, "SEED_LABEL", self.root / "no-such-label"))
+        self.nm = self.root / "system-connections"
+        self.enterContext(patch.object(seed, "NM_CONNECTIONS", self.nm))
 
     def record_owner(self, fd, uid, gid):
         self.ownership.append((Path(os.readlink(f"/proc/self/fd/{fd}")), uid, gid))
@@ -172,3 +180,79 @@ class SeedApplyTests(unittest.TestCase):
         with patch.object(seed, "SOCKET_WAIT", 0), self.assertLogs(seed.log, "ERROR") as messages:
             self.assertFalse(seed.call_mudosd_apply(self.local, self.user))
         self.assertIn("socket was unavailable", messages.output[0])
+
+
+class SeedStickHardeningTests(SeedApplyTests):
+    """P2-1: the stick is read on the first boot only, safely, and the Wi-Fi
+    passphrase stays off the command line."""
+
+    def test_stick_window_is_the_first_boot_only(self):
+        self.assertTrue(seed.stick_window_open())
+        self.assertEqual(self.window.read_text().strip(), "boot-one")
+        self.assertTrue(seed.stick_window_open())          # a service restart in the same boot
+        self.boot_id.write_text("boot-two\n")
+        self.assertFalse(seed.stick_window_open())
+        self.boot_id.write_text("boot-one\n")
+        seed.close_stick_window()
+        self.assertFalse(seed.stick_window_open())
+
+    def test_closed_window_does_not_mount_the_stick(self):
+        label = self.root / "label"
+        label.touch()
+        with patch.object(seed, "SEED_LABEL", label), patch.object(seed.subprocess, "run") as run:
+            self.assertEqual(seed.find_seed_file(window_open=False), (None, None))
+            seed.hand_over_accounts(self.user, window_open=False)
+        run.assert_not_called()
+
+    def test_stick_is_mounted_without_links_devices_or_programs(self):
+        label = self.root / "label"
+        label.touch()
+        with patch.object(seed, "SEED_LABEL", label), \
+             patch.object(seed.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            mnt = seed.mount_stick()
+            seed.unmount_stick(mnt)
+        options = run.call_args_list[0].args[0][2].split(",")
+        self.assertEqual(sorted(options), ["nodev", "noexec", "nosuid", "nosymfollow", "ro"])
+
+    def test_read_regular_refuses_links_specials_and_large_files(self):
+        target = self.root / "shadow"
+        target.write_bytes(b"secret")
+        link = self.root / "mudos-accounts.enc"
+        link.symlink_to(target)
+        with self.assertRaises(OSError):
+            seed.read_regular(link, 1024)
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        with self.assertRaises(OSError):
+            seed.read_regular(fifo, 1024)
+        with self.assertRaises(OSError):
+            seed.read_regular(target, 3)
+        self.assertEqual(seed.read_regular(target, 6), b"secret")
+
+    def test_wifi_passphrase_goes_to_a_private_keyfile_not_argv(self):
+        with patch.object(seed.subprocess, "run") as run, patch.object(seed.time, "sleep"):
+            seed.apply_wifi({"ssid": "Home; Net", "psk": "fixture password\\"})
+        files = list(self.nm.iterdir())
+        self.assertEqual(len(files), 1)
+        self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
+        text = files[0].read_text()
+        self.assertIn("psk=fixture\\spassword\\\\\n", text)
+        self.assertIn("ssid=" + "".join(f"{b};" for b in b"Home; Net") + "\n", text)
+        for call in run.call_args_list:
+            self.assertFalse(any("fixture" in str(arg) for arg in call.args[0]))
+        # Applying again replaces the same connection.
+        with patch.object(seed.subprocess, "run"), patch.object(seed.time, "sleep"):
+            seed.apply_wifi({"ssid": "Home; Net", "psk": "other"})
+        self.assertEqual(len(list(self.nm.iterdir())), 1)
+
+    def test_failed_stick_seed_is_kept_root_only_for_the_next_boot(self):
+        stick = self.root / "stick"
+        stick.mkdir()
+        (stick / "mudos-seed.json").write_text(json.dumps(self.data))
+        with patch.object(seed, "find_seed_file", return_value=(stick / "mudos-seed.json", None)), \
+             patch.object(seed, "target_user", return_value=self.user), \
+             patch.object(seed, "apply_wifi"), patch.object(seed, "apply_appearance"), \
+             patch.object(seed, "call_mudosd_apply", return_value=False), self.assertLogs(seed.log, "ERROR"):
+            self.assertEqual(seed.main(), 1)
+        self.assertEqual(json.loads(self.local.read_text()), self.data)
+        self.assertEqual(stat.S_IMODE(self.local.stat().st_mode), 0o600)

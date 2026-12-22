@@ -56,5 +56,51 @@ class Shred(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"keep")
 
 
+class StickCopy(unittest.TestCase):
+    """P2-1: the live installer mounts the stick safely and copies only
+    regular files of a bounded size."""
+
+    def test_links_are_not_copied_and_mount_is_restricted(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        mod = _load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stick, target = root / "stick", root / "target"
+            stick.mkdir()
+            target.mkdir()
+            (root / "shadow").write_text("root:secret")
+            os.symlink(root / "shadow", stick / "mudos-accounts.enc")
+            (stick / "mudos-seed.json").write_text('{"wifi": {}}')
+            label = root / "label"
+            label.touch()
+            calls = []
+
+            def run(cmd, **kw):
+                calls.append(cmd)
+                return SimpleNamespace(returncode=0)
+
+            real_exists = Path.exists
+            with patch.object(mod, "MOUNT_ROOT", target), \
+                 patch.object(mod.tempfile, "mkdtemp", return_value=str(stick)), \
+                 patch.object(mod.subprocess, "run", side_effect=run), \
+                 patch.object(mod.Path, "exists", lambda self: True if str(self).endswith("MUDOS-SEED")
+                              else real_exists(self)):
+                self.assertTrue(mod.copy_seed_if_present())
+            self.assertEqual(sorted(calls[0][2].split(",")), ["nodev", "noexec", "nosuid", "nosymfollow", "ro"])
+            seed = target / "etc/mudos/seed.json"
+            self.assertEqual(seed.read_text(), '{"wifi": {}}')
+            self.assertEqual(seed.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((target / "etc/mudos/accounts.enc").exists())
+
+    def test_oversized_file_is_refused(self):
+        mod = _load()
+        with tempfile.TemporaryDirectory() as td:
+            big = Path(td) / "mudos-seed.json"
+            big.write_bytes(b" " * 32)
+            self.assertIsNone(mod._read_seed_file(big, 16))
+            self.assertEqual(mod._read_seed_file(big, 32), b" " * 32)
+
+
 if __name__ == "__main__":
     unittest.main()

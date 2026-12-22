@@ -6,14 +6,18 @@
                            done); games, saves, sign-ins, downloads and
                            compatibility data stay. On a BC-250 its hardware
                            goes back to stock too. Setup runs again.
-    mudos-reset factory    Everything of the player's goes: the console user's
-                           home (games, saves, sign-ins), Wi-Fi networks,
-                           Bluetooth pairings, remote access, the time zone, and
-                           on a BC-250 its tuning. The console starts as it did
-                           after the installer, at setup.
+    mudos-reset factory    Everything of the player's on this console goes: the
+                           console user's home (games installed on the internal
+                           drive, saves, sign-ins), Wi-Fi networks, Bluetooth
+                           pairings, remote access, the time zone, and on a
+                           BC-250 its tuning. Game drives (SD cards, USB and
+                           other disks) and the games on them are kept. The
+                           console starts as it did after the installer, at setup.
 
 Run as root by mudos-helper (System › Reset, and the recovery menu); both end
-in a restart. ROOT (default /) and MUDOS_NO_REBOOT=1 are for the tests.
+in a restart. Root never opens the console user's database: the settings are
+cleared by this script run as that user (P2-6). ROOT (default /) and
+MUDOS_NO_REBOOT=1 are for the tests.
 """
 
 from __future__ import annotations
@@ -41,9 +45,20 @@ def log(msg: str) -> None:
 
 def home() -> Path:
     try:
-        return ROOT / pwd.getpwnam(USER).pw_dir.lstrip("/") if REAL else ROOT / "home" / USER
+        h = ROOT / pwd.getpwnam(USER).pw_dir.lstrip("/") if REAL else ROOT / "home" / USER
     except KeyError:
-        return ROOT / "home" / USER
+        h = ROOT / "home" / USER
+    return checked_home(h)
+
+
+def checked_home(h: Path) -> Path:
+    """The console user's home, only if it really is one under /home: root
+    empties it on a factory reset (P2-15)."""
+    homes = (ROOT / "home").resolve()
+    resolved = h.resolve()
+    if not resolved.is_relative_to(homes) or resolved == homes:
+        raise SystemExit(f"mudos-reset: refusing an unexpected home directory: {h}")
+    return resolved
 
 
 def run(argv: list[str]) -> None:
@@ -141,16 +156,24 @@ def use_on_disk_installer(root: Path) -> bool:
 
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode not in ("settings", "factory"):
+    if mode not in ("settings", "factory", "settings-as-user"):
         print(__doc__, file=sys.stderr)
         return 2
     if mode == "factory" and REAL and use_on_disk_installer(ROOT):
         # No desktop data is erased until the booted installer verifies its
         # image, confirms the disk and gets the player's confirmation.
         return subprocess.run(["/usr/lib/mudos/mudos-recovery", "boot"], check=False).returncode
+    if mode == "settings-as-user":
+        # The settings part, run by the console user itself.
+        reset_settings(home())
+        return 0
     h = home()
     if mode == "settings":
-        reset_settings(h)
+        if REAL and os.geteuid() == 0:
+            run(["runuser", "-u", USER, "--", sys.executable, str(Path(__file__).resolve()),
+                 "settings-as-user"])
+        else:
+            reset_settings(h)
     else:
         factory(h)
     bc250_stock()

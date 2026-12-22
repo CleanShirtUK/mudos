@@ -5,10 +5,15 @@ import os
 import sys
 from pathlib import Path
 
+# A checkout's desktop/, else this script's own install (<prefix>/bin ->
+# <prefix>/lib/mudos/desktop), else the system one: a stale --user install
+# never runs in place of a system one (P2-3).
 ROOT = Path(__file__).resolve().parents[1]
-for cand in (ROOT, Path.home() / ".local/lib/mudos/desktop", Path("/usr/lib/mudos/desktop")):
-    if (cand / "mudos_desktop").is_dir() and str(cand) not in sys.path:
-        sys.path.insert(0, str(cand))
+for cand in (ROOT, ROOT / "lib/mudos/desktop", Path("/usr/lib/mudos/desktop")):
+    if (cand / "mudos_desktop").is_dir():
+        if str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+        break
 
 from mudos_desktop.app import main
 

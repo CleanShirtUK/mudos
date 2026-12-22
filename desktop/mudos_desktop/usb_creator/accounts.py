@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import sys
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -25,6 +24,7 @@ from typing import Any
 
 from gi.repository import Adw, GLib, Gtk
 
+from .. import install_paths
 from ..daemon import DaemonClient
 from ..dialogs import (
     open_provider_signin_dialog,
@@ -47,12 +47,7 @@ RUNTIMES = (("ubisoft", "Ubisoft Connect runtime"), ("battlenet", "Battle.net ru
 
 
 def _seed_accounts():
-    for p in (Path(__file__).resolve().parents[3] / "daemon", Path.home() / ".local/lib/mudos/daemon",
-              Path("/usr/lib/mudos/daemon")):
-        if (p / "mudosd" / "seed_accounts.py").is_file():
-            if str(p) not in sys.path:
-                sys.path.insert(0, str(p))
-            break
+    install_paths.add_daemon_to_path("seed_accounts")
     from mudosd import seed_accounts
     return seed_accounts
 

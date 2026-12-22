@@ -67,9 +67,11 @@ class EpicProvider(Provider):
         config.mkdir(parents=True, exist_ok=True)
         return {"LEGENDARY_CONFIG_PATH": str(config)}
 
-    async def _run(self, *args: str, timeout: float = 300) -> str:
+    async def _run(self, *args: str, timeout: float = 300, input: bytes | None = None,
+                   env: dict[str, str] | None = None) -> str:
         try:
-            return await procutil.run([self.exe, *args], env=self._env(), timeout=timeout)
+            return await procutil.run([self.exe, *args], env={**self._env(), **(env or {})},
+                                      input=input, timeout=timeout)
         except procutil.CommandError as err:
             raise ProviderError(_last_error(err.output) or str(err)) from err
 
@@ -117,7 +119,11 @@ class EpicProvider(Provider):
                 code = raw
             else:
                 raise ProviderError("Epic did not return a sign-in code. Please try again.")
-        await self._run("auth", "--code", code, timeout=120)
+        # The code goes to legendary's own prompt on stdin, never on its
+        # command line (/proc/*/cmdline, ps, diagnostics; P2-7). BROWSER=true
+        # keeps that prompt from opening a browser window.
+        await self._run("auth", "--disable-webview", input=(code + "\n").encode(), env={"BROWSER": "true"},
+                        timeout=120)
         self._account = (NEVER, None)
         if not await self.account():
             raise ProviderError("Epic sign-in did not complete. Please try again.")

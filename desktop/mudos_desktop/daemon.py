@@ -10,10 +10,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from gi.repository import GLib
+
+from . import install_paths
 
 log = logging.getLogger("mudos_desktop.daemon")
 
@@ -27,12 +30,9 @@ def default_socket_path() -> Path:
 
 def _daemon_pythonpath() -> str:
     """Locate the shared `daemon/` directory (works from repo checkout or /usr/lib/mudos/daemon)."""
-    candidates = [
-        Path(__file__).resolve().parents[2] / "daemon",
-        Path.home() / ".local/lib/mudos/daemon",
-        Path("/usr/lib/mudos/daemon"),
-    ]
-    parts = [str(p) for p in candidates if (p / "mudosd").is_dir()]
+    # The running install's daemon only, then the system one (P2-3).
+    candidates = install_paths.daemon_dirs()
+    parts = [str(p) for p in candidates if (p / "mudosd").is_dir()][:1]
     if existing := os.environ.get("PYTHONPATH"):
         parts.append(existing)
     return ":".join(parts)

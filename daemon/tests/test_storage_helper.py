@@ -102,6 +102,18 @@ esac
                            "/mnt/data", str(self.base / "GAMES") + r"\x0a/"):
                 self.refused(action, "outside game storage", MOUNTS=target)
 
+    def test_eject_checks_the_whole_disk(self):
+        """P2-5: eject refuses the system disk and any mount outside game
+        storage, and unmounts only game storage."""
+        for dev in ("sdb", "sdb1"):
+            self.refused(f"storage-eject:{dev}", "system disk", ROOT_DISK="sdb")
+            self.refused(f"storage-eject:{dev}", "outside game storage", MOUNTS="/srv/data")
+            self.refused(f"storage-eject:{dev}", "outside game storage",
+                         MOUNTS=str(self.base / "GAMES") + r"\x0a/home")
+        result = self.call("storage-eject:sdb1", MOUNTS=str(self.base / "GAMES"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), f"umount -- {self.base}/GAMES\n")
+
     def test_symlinks(self):
         other = self.root / "other"
         other.mkdir()

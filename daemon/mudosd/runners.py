@@ -581,7 +581,8 @@ def _extract_archive(archive: Path, dest_root: Path) -> None:
                     target = (staging / member.name).resolve()
                     if not (target == root_resolved or str(target).startswith(str(root_resolved) + os.sep)):
                         raise RpcError(f"Unsafe path in runner archive: {member.name}")
-                tf.extractall(staging)
+                # Explicitly: older Pythons default to no filter (P2-8).
+                tf.extractall(staging, filter="data")
         # Ensure extracted proton script is executable
         for p in staging.glob("*/proton"):
             try:
