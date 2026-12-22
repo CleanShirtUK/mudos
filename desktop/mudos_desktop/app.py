@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import logging
 import os
 import sys
@@ -11,7 +12,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from .config import load_prefs, save_prefs
 from .daemon import DaemonClient
@@ -171,6 +172,26 @@ class MudosDesktopApp(Adw.Application):
         Adw.Application.do_shutdown(self)
 
 
+GC_INTERVAL_S = 5
+
+
+def collect_cycles_on_main_thread() -> None:
+    """Python's automatic cycle collector runs on whichever thread happens to
+    allocate. Run on a worker (the USB stick's account encryption, a drive
+    scan), it freed a closed sign-in window's WebKit view, and WebKit aborts
+    when an object of its main thread is destroyed on another (UAT
+    2026-12-22: Mudos Desktop died at "Encrypting your accounts…"). So the
+    automatic collector is off and cycles are collected here, on the main
+    loop, every few seconds."""
+    gc.disable()
+
+    def collect() -> bool:
+        gc.collect()
+        return GLib.SOURCE_CONTINUE
+
+    GLib.timeout_add_seconds(GC_INTERVAL_S, collect)
+
+
 def main(argv: list[str] | None = None) -> int:
     # MUDOS_DESKTOP_DEBUG=1: the app's own INFO logs (sign-in windows, links)
     # on stderr, for UAT. URLs are logged without their query (it holds tokens).
@@ -202,4 +223,5 @@ def main(argv: list[str] | None = None) -> int:
         else ("onboarding" if args.onboarding else ("launcher" if args.launcher else ""))
     )
     app = MudosDesktopApp(force_mode=force)
+    collect_cycles_on_main_thread()
     return app.run([sys.argv[0], *remaining])
