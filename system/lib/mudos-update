@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -57,6 +58,12 @@ KEEP = ("third_party", "shell/build")
 REBOOT = re.compile(r"^(linux.*|.*-firmware|amd-ucode|intel-ucode|systemd|glibc|mesa|lib32-mesa|vulkan-.*"
                     r"|nvidia.*|gamescope|bc250-.*|cyan-skillfish.*)$")
 USER_AGENT = "mudos-update"
+# Signed releases (P1-3): release.sh signs mudos-release.json (tag, commit and
+# every asset's sha256) with the owner's key; a console with this file installs
+# only a release that key signed, from the source tarball the manifest names.
+SIGNERS = Path(os.environ.get("MUDOS_UPDATE_SIGNERS", "/usr/lib/mudos/release-signers"))
+SIGN_NAMESPACE = "mudos-release"
+MANIFEST, SIGNATURE = "mudos-release.json", "mudos-release.json.sig"
 
 
 # ---- what is installed, and what is offered ------------------------------------------
@@ -133,7 +140,48 @@ def offered(chan: str, have: dict) -> dict | None:
             return None
     return {"tag": tag, "commit": commit, "name": str(rel.get("name") or tag), "url": str(rel.get("html_url") or ""),
             "published": str(rel.get("published_at") or ""), "notes": str(rel.get("body") or "")[:4000],
-            "prerelease": bool(rel.get("prerelease"))}
+            "prerelease": bool(rel.get("prerelease")),
+            "assets": {str(a.get("name")): str(a.get("browser_download_url"))
+                       for a in rel.get("assets") or [] if isinstance(a, dict) and a.get("name")}}
+
+
+def _download(url: str, out: Path, limit: int, timeout: float = 120) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as resp, out.open("wb") as f:
+        total = 0
+        while chunk := resp.read(1 << 20):
+            total += len(chunk)
+            if total > limit:
+                raise RuntimeError(f"{out.name} is larger than expected")
+            f.write(chunk)
+
+
+def signed_source(rel: dict, work: Path) -> tuple[str, str]:
+    """(url, sha256) of the release's source tarball, from its manifest once
+    the pinned key's signature on it checks out. Raises if it does not."""
+    assets = rel.get("assets") or {}
+    if MANIFEST not in assets or SIGNATURE not in assets:
+        raise RuntimeError(f"Mudos {rel['tag']} is not signed: this console installs only signed releases")
+    manifest, sig = work / MANIFEST, work / SIGNATURE
+    _download(assets[MANIFEST], manifest, 1 << 20, timeout=30)
+    _download(assets[SIGNATURE], sig, 1 << 16, timeout=30)
+    with manifest.open("rb") as data:
+        check = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(SIGNERS), "-I", SIGN_NAMESPACE,
+                                "-n", SIGN_NAMESPACE, "-s", str(sig)], stdin=data,
+                               capture_output=True, text=True, timeout=30, check=False)
+    if check.returncode != 0:
+        raise RuntimeError(f"Mudos {rel['tag']}'s signature does not match this console's release key")
+    try:
+        meta = json.loads(manifest.read_text())
+        src = meta["source"]
+        name, digest = str(src["name"]), str(src["sha256"])
+    except (ValueError, KeyError, TypeError) as err:
+        raise RuntimeError(f"Mudos {rel['tag']}'s release manifest is unreadable") from err
+    if meta.get("tag") != rel["tag"] or meta.get("commit") != rel["commit"]:
+        raise RuntimeError(f"Mudos {rel['tag']}'s signed manifest is for another release")
+    if name not in assets or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise RuntimeError(f"Mudos {rel['tag']}'s source is missing from the release")
+    return assets[name], digest
 
 
 def pending_packages() -> list[dict]:
@@ -388,18 +436,25 @@ def update_mudos(status: Status, rel: dict) -> None:
     swapped = False
     try:
         archive = work / "src.tar.gz"
-        req = urllib.request.Request(f"https://github.com/{REPO}/archive/{rel['commit']}.tar.gz",
-                                     headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=120) as resp, archive.open("wb") as out:
-            shutil.copyfileobj(resp, out)
+        if SIGNERS.is_file():
+            url, digest = signed_source(rel, work)
+            _download(url, archive, 1 << 30)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+                raise RuntimeError(f"Mudos {rel['tag']}'s source does not match its signed checksum")
+        else:
+            # Installed before releases were signed: GitHub's archive of the
+            # commit; the update installs the key (install.sh) for next time.
+            req = urllib.request.Request(f"https://github.com/{REPO}/archive/{rel['commit']}.tar.gz",
+                                         headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=120) as resp, archive.open("wb") as out:
+                shutil.copyfileobj(resp, out)
         with tarfile.open(archive) as tar:
             tar.extractall(work / "x", filter="data")
         tops = [p for p in (work / "x").iterdir() if p.is_dir()]
         if len(tops) != 1 or not (tops[0] / "install.sh").is_file():
             raise RuntimeError("the release's source has no install.sh")
-        # GitHub names the archive's folder <repo>-<full commit>: anything
-        # else is not the commit the tag resolved to (P1-3, until releases
-        # are signed with a pinned key).
+        # The folder is <repo>-<full commit> (GitHub's archive, and release.sh's
+        # source tarball): anything else is not the commit the tag resolved to.
         if not re.fullmatch(r"[0-9a-f]{40}", rel["commit"]) or not tops[0].name.endswith("-" + rel["commit"]):
             raise RuntimeError("the downloaded source is not the release's commit")
         new = tops[0]

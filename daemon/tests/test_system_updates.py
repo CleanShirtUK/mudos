@@ -240,6 +240,93 @@ class Swap(unittest.TestCase):
         self.assertEqual(seen, [self.src.parent])
 
 
+
+@unittest.skipUnless(__import__("shutil").which("ssh-keygen"), "needs ssh-keygen")
+class SignedSwap(Swap):
+    """P1-3: with a pinned key, only a release it signed installs, from the
+    source tarball its manifest names, whose checksum must match."""
+
+    def setUp(self):
+        import hashlib
+        import subprocess
+        super().setUp()
+        self.k = Path(tempfile.mkdtemp())   # keys and signing, apart from the swap's folder
+        def key(name):
+            k = self.k / name
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(k)], check=True)
+            return k
+        self.key, self.other = key("owner"), key("stranger")
+        self.signers = self.k / "release-signers"
+        self.signers.write_text(f'mudos-release namespaces="mudos-release" {(self.k / "owner.pub").read_text()}')
+        self.manifest = {"format": 1, "tag": "v2", "commit": B,
+                         "source": {"name": "mudos-source-v2.tar.gz", "sha256": hashlib.sha256(self.archive).hexdigest()}}
+        self.rel = {"tag": "v2", "commit": B, "assets": {n: "https://x/" + n for n in
+                    ("mudos-release.json", "mudos-release.json.sig", "mudos-source-v2.tar.gz")}}
+        self.signer = self.key
+
+    def files(self):
+        import subprocess
+        m = self.k / "m.json"
+        m.write_text(json.dumps(self.manifest))
+        sig = self.k / "m.json.sig"
+        sig.unlink(missing_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-n", "mudos-release", "-f", str(self.signer), str(m)],
+                       check=True, capture_output=True)
+        return m.read_bytes(), sig.read_bytes()
+
+    def update(self, install_ok=True, manifest_bytes=None):
+        import io
+        data, sig = self.files()
+        served = {"mudos-release.json": manifest_bytes or data, "mudos-release.json.sig": sig,
+                  "mudos-source-v2.tar.gz": self.archive}
+
+        def urlopen(req, timeout=0):
+            url = req.full_url if hasattr(req, "full_url") else req
+            name = url.rsplit("/", 1)[1]
+            if name not in served:
+                raise AssertionError(url)
+            return io.BytesIO(served[name])
+
+        def run(status, argv, **kw):
+            if not install_ok:
+                raise RuntimeError("install.sh failed")
+        cache = self.d / "cache"
+        with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(tool, "run", run), mock.patch.object(tool, "SIGNERS", self.signers), \
+             mock.patch.object(tool, "Path", lambda p: cache if p == "/var/cache/mudos" else Path(p)), \
+             mock.patch.object(tool, "CONF", self.d / "none"):
+            tool.update_mudos(self.status, self.rel)
+
+    def refused(self, **kw):
+        with self.assertRaises(RuntimeError) as caught:
+            self.update(**kw)
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        return str(caught.exception)
+
+    def test_unsigned_release_is_refused(self):
+        del self.rel["assets"]["mudos-release.json.sig"]
+        self.assertIn("not signed", self.refused())
+
+    def test_another_key_is_refused(self):
+        self.signer = self.other
+        self.assertIn("signature", self.refused())
+
+    def test_tampered_manifest_is_refused(self):
+        data, _ = self.files()
+        self.assertIn("signature", self.refused(manifest_bytes=data.replace(b'"v2"', b'"v3"')))
+
+    def test_manifest_for_another_commit_is_refused(self):
+        self.manifest["commit"] = A
+        self.assertIn("another release", self.refused())
+
+    def test_swapped_source_is_refused(self):
+        self.manifest["source"]["sha256"] = "0" * 64
+        self.assertIn("checksum", self.refused())
+
+    def test_staging_is_on_the_sources_file_system(self):
+        pass     # Swap covers it; the signed path stages the same way
+
+
 class Builds(unittest.TestCase):
     def test_epic_build(self):
         game = {"asset_infos": {"Windows": {"build_version": "1.2"}}}

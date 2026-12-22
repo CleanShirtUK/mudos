@@ -271,6 +271,10 @@ if systemctl is-active --quiet sshd.service; then
 fi
 install -D -o root -g root -m755 "$SRC/system/lib/mudos-polkit-caller" "$PREFIX/lib/mudos/mudos-polkit-caller"
 install -Dm755 "$SRC/system/lib/mudos-update" "$PREFIX/lib/mudos/mudos-update"
+# The release key the updater trusts (P1-3): only releases it signed install.
+if [[ -f $SRC/system/release-signers ]]; then
+    install -Dm644 "$SRC/system/release-signers" "$PREFIX/lib/mudos/release-signers"
+fi
 install -Dm755 "$SRC/system/lib/mudos-reset" "$PREFIX/lib/mudos/mudos-reset"
 install -Dm755 "$SRC/system/lib/mudos-recovery" "$PREFIX/lib/mudos/mudos-recovery"
 install -Dm755 "$SRC/system/lib/mudos-recovery-session" "$PREFIX/lib/mudos/mudos-recovery-session"

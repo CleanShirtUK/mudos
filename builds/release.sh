@@ -6,6 +6,11 @@
 # commit the images record. Refuses dev-SSH images, dirty builds and mixed commits.
 # A tag with -dev is a pre-release (the Dev channel); --stable is required for a full release.
 # The images must be built first (as root): sudo ./builds/build-iso.sh pc|handheld|bc250
+# Every release is signed (P1-3): mudos-release.json lists the tag, the commit and each
+# asset's sha256, signed with the owner's key ($MUDOS_SIGNING_KEY, default
+# ~/.config/mudos-release/release-signing; ssh-keygen asks for its passphrase). Consoles
+# install only what that key signed, from the source tarball the manifest names. The
+# signature is checked against system/release-signers as committed in the images' commit.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TAG=${1:?usage: $0 <tag> [--stable] [--notes FILE]}; shift
@@ -19,6 +24,8 @@ done
 cd "$ROOT"
 VERSION=${TAG%%-dev*}
 DIST=$ROOT/dist
+KEY=${MUDOS_SIGNING_KEY:-$HOME/.config/mudos-release/release-signing}
+[[ -f $KEY ]] || { echo "no signing key at $KEY (set MUDOS_SIGNING_KEY)" >&2; exit 1; }
 OUT=$(mktemp -d)          # dist/ belongs to root (the images are built with sudo)
 trap 'rm -rf "$OUT"' EXIT
 # Tag the commit the images were built from (build-iso.sh records it in
@@ -56,6 +63,34 @@ if sdk=$(bash shell/discord/find-sdk) && [[ -n $sdk ]]; then
 fi
 tar -czf "$OUT/$DESK.tar.gz" -C "$stage" "$DESK"
 (cd "$OUT" && sha256sum "$DESK.tar.gz" > "$DESK.tar.gz.sha256")
+# What a console's updater installs: the commit's source, in a folder named as
+# GitHub's archive names it (mudos-<full commit>).
+FULL=$(git rev-parse "$COMMIT^{commit}")
+SRCTAR=mudos-source-$TAG.tar.gz
+git archive --format=tar.gz --prefix="mudos-$FULL/" -o "$OUT/$SRCTAR" "$FULL"
+# The signed manifest, checked against the key the images' commit pins.
+git show "$FULL:system/release-signers" > "$OUT/signers" 2>/dev/null \
+    || { echo "$COMMIT has no system/release-signers: commit the release key first" >&2; exit 1; }
+python3 - "$TAG" "$FULL" "$SRCTAR" "$OUT/mudos-release.json" "${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$SRCTAR" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+tag, commit, src, out, *files = sys.argv[1:]
+files = [Path(f) for f in files if not f.endswith(".sha256")]
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+sums = {f.name: digest(f) for f in files}
+Path(out).write_text(json.dumps({"format": 1, "tag": tag, "commit": commit,
+                                 "source": {"name": src, "sha256": sums[src]}, "assets": sums}, indent=1) + "\n")
+PY
+rm -f "$OUT/mudos-release.json.sig"
+ssh-keygen -Y sign -n mudos-release -f "$KEY" "$OUT/mudos-release.json"
+ssh-keygen -Y verify -f "$OUT/signers" -I mudos-release -n mudos-release -s "$OUT/mudos-release.json.sig" \
+    < "$OUT/mudos-release.json" >/dev/null \
+    || { echo "the signature does not match system/release-signers in $COMMIT: wrong key?" >&2; exit 1; }
 # Safe to run again after a failed upload (P2-42): a tag already on $COMMIT
 # is kept (one elsewhere stops it), and a release that exists gets the files.
 if tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
@@ -65,7 +100,8 @@ else
     git tag "$TAG" "$COMMIT"
 fi
 git push origin "refs/tags/$TAG"
-assets=("${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256")
+assets=("${isos[@]}" "$OUT/$DESK.tar.gz" "$OUT/$DESK.tar.gz.sha256" "$OUT/$SRCTAR"
+        "$OUT/mudos-release.json" "$OUT/mudos-release.json.sig")
 if gh release view "$TAG" >/dev/null 2>&1; then
     echo "release $TAG exists: uploading its files again"
     gh release upload "$TAG" --clobber "${assets[@]}"

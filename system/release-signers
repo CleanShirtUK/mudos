@@ -1,0 +1,3 @@
+# The key Mudos releases are signed with (P1-3): builds/release.sh signs, system/lib/mudos-update checks.
+# ssh-keygen allowed_signers format. Fingerprint SHA256:bGUVcXUIaRX7Dm+NqYb9H0/9XlBPfD9W0pm1cf2KpmA
+mudos-release namespaces="mudos-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID3b747iNYsCPB8SZoZg9tQ24EA+VRksYyZcQSRLEZDt mudos-release
