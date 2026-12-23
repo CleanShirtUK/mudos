@@ -66,10 +66,10 @@ Item {
     onTwChanged: aim()
     onThChanged: aim()
     // The edge in front (lead) is stiffer than the one behind (trail).
-    Behavior on l { enabled: lens.flowing; SpringAnimation { spring: Motion.spring(lens.goingRight ? lens.sp.trail : lens.sp.lead); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
-    Behavior on r { enabled: lens.flowing; SpringAnimation { spring: Motion.spring(lens.goingRight ? lens.sp.lead : lens.sp.trail); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
-    Behavior on t { enabled: lens.flowing; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.trail : lens.sp.lead); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
-    Behavior on b { enabled: lens.flowing; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.lead : lens.sp.trail); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
+    Behavior on l { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingRight ? lens.sp.trail : lens.sp.lead); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
+    Behavior on r { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingRight ? lens.sp.lead : lens.sp.trail); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
+    Behavior on t { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.trail : lens.sp.lead); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
+    Behavior on b { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.lead : lens.sp.trail); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
 
     // Stretched one way, a little thinner the other.
     readonly property real stretchX: tw > 0 ? Math.max(1, (r - l) / tw) : 1

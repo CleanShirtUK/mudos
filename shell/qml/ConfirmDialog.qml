@@ -32,9 +32,13 @@ FocusScope {
     // Modal: B closes it, and no other key reaches what is behind it.
     Keys.onPressed: (event) => { if (Buttons.is(event, Buttons.b)) close(); event.accepted = true }
 
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Pour { id: pour; shown: dialog.visible; card: pourCard }
+    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.dim }
     Rectangle {
+        id: pourCard
         anchors.centerIn: parent
+        transform: pour.scale
+        opacity: pour.fade
         width: 760
         height: col.implicitHeight + 96
         color: "transparent"

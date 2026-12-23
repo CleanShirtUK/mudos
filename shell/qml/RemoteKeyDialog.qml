@@ -70,9 +70,13 @@ FocusScope {
         event.accepted = true
     }
 
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Pour { id: pour; shown: dialog.visible; card: pourCard }
+    Rectangle { anchors.fill: parent; color: Theme.scrim; opacity: pour.dim }
     Item {
+        id: pourCard
         anchors.centerIn: parent
+        transform: pour.scale
+        opacity: pour.fade
         width: 960
         height: col.implicitHeight + 96
         PanelSurface { anchors.fill: parent; solid: true }

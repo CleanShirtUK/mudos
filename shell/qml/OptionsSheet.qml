@@ -64,9 +64,12 @@ FocusScope {
         event.accepted = true
     }
 
+    // It pours from the top right corner, where it sits.
+    Pour { id: pour; shown: sheet.visible; card: pourCard; originX: pourCard.width; originY: 0 }
     Rectangle {
         anchors.fill: parent
         color: Theme.scrim
+        opacity: pour.dim
         TapHandler {
             onTapped: {
                 Ui.touchMode = true
@@ -76,6 +79,9 @@ FocusScope {
         }
     }
     PanelSurface {
+        id: pourCard
+        transform: pour.scale
+        opacity: pour.fade
         anchors { top: parent.top; right: parent.right; margins: 24 }
         width: 720
         // As tall as its rows and hints, up to the full screen (then the list scrolls).

@@ -112,6 +112,9 @@ QtObject {
     property real focusPull: 0
     // Per-space hue rotation (turns), set by the home layout.
     property real hue: 0
+    // A dialog pouring open (Pour): lenses in it sit still on their row
+    // until it has its shape.
+    property bool pouring: false
     // Which way the hero art changes over (1: the selection went right).
     property int heroDirection: 1
     // The ribbons drawn in from the left, 0..1 (the boot; 1 the rest of the time).
