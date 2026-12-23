@@ -114,7 +114,14 @@ Item {
         } else {
             l = tx; r = tx + tw; t = ty; b = ty + th
         }
-        Qt.callLater(() => { lens.flowing = true; lens.aim() })
+        settle.restart()
+    }
+    // Starts flowing a moment later, once laid out. A timer, not callLater: it
+    // goes with the lens if its shelf is removed first (a regroup).
+    Timer {
+        id: settle
+        interval: 0
+        onTriggered: { lens.flowing = true; lens.aim() }
     }
     onLiveChanged: if (live) begin(); else store()
     onTargetChanged: if (!flowing && target) begin()

@@ -102,6 +102,9 @@ public:
     void setGroupBy(const QString &v);
     void setGroupKey(const QString &v);
     Q_INVOKABLE QVariantMap get(int row) const;
+    // Its games' ids in order: views key their delegates by them (Ui.syncKeys)
+    // so a change in the library moves cards rather than rebuilding them.
+    Q_INVOKABLE QStringList ids() const;
     // The groups this view's games fall into, ignoring groupKey:
     // [{key, count}] in browsing order, then {key: "other", count} for games
     // in none (with many groups, series and developers with a single game

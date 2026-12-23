@@ -123,4 +123,21 @@ QtObject {
     function artMissing(url) { return !!url && missingArt[url] === true }
     function markArtMissing(url) { if (url) missingArt[url] = true }
     property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, watts: 0, minutesRemaining: -1 } })
+
+    // Make a ListModel's entries (role "key") follow `keys` by moving,
+    // inserting and removing entries, never resetting: a view keyed this way
+    // keeps the delegates it has (no rebuild, no reloaded art) as data
+    // arrives, and its selection follows its item (no pop-in).
+    function syncKeys(model, keys) {
+        const want = new Set(keys)
+        for (let i = model.count - 1; i >= 0; i--)
+            if (!want.has(model.get(i).key)) model.remove(i)
+        for (let i = 0; i < keys.length; i++) {
+            if (i < model.count && model.get(i).key === keys[i]) continue
+            let j = -1
+            for (let k = i + 1; k < model.count; k++) if (model.get(k).key === keys[i]) { j = k; break }
+            if (j >= 0) model.move(j, i, 1)
+            else model.insert(i, { key: keys[i] })
+        }
+    }
 }

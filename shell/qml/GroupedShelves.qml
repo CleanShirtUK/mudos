@@ -45,6 +45,12 @@ FocusScope {
         return scope.groups(view.groupBy).filter(g => !g.small)
     }
     readonly property int count: groups.length
+    // The shelves, keyed by group (Ui.syncKeys): a library change moves,
+    // adds or drains shelves; the others keep their cards (no pop-in).
+    ListModel { id: shelfModel }
+    onGroupsChanged: Ui.syncKeys(shelfModel, groups.map(g => String(g.key)))
+    Component.onCompleted: Ui.syncKeys(shelfModel, groups.map(g => String(g.key)))
+    function groupFor(key) { return groups.find(g => String(g.key) === key) || ({ key: key }) }
     // A new grouping, source, filter or sort: the shelves change over on a
     // diagonal front (Motion), the chosen chip having pressed in first.
     function regroup() { if (visible) Motion.cue("regroup", { direction: "diagonal" }) }
@@ -73,8 +79,10 @@ FocusScope {
             return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - view.footRoom)
         }
         anchors { fill: parent; topMargin: view.topInset }
-        model: view.groups
+        model: shelfModel
         spacing: 24
+        // Liquid: shelves that make room slide to their place.
+        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         topMargin: 8
         keyNavigationEnabled: true
         highlightRangeMode: ListView.NoHighlightRange
@@ -93,9 +101,9 @@ FocusScope {
 
         delegate: FocusScope {
             id: shelf
-            required property var modelData
+            required property string key
             required property int index
-            readonly property string key: modelData.key
+            readonly property var modelData: view.groupFor(key)
             readonly property string name: Format.groupName(view.groupBy, key, view.platformNames)
             readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
             readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
@@ -123,8 +131,16 @@ FocusScope {
                 sort: view.sort
                 groupBy: view.groupBy
                 groupKey: shelf.key
-                onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
+                function syncCards() { Ui.syncKeys(cardModel, count > 0 ? ["all"].concat(ids()) : []) }
+                onCountChanged: {
+                    syncCards()
+                    if (count && (row.currentIndex < 0 || row.currentIndex > count)) row.currentIndex = 0
+                }
+                onRevisionChanged: syncCards()
+                Component.onCompleted: syncCards()
             }
+            // The cards, keyed by game: "all" (View All) first.
+            ListModel { id: cardModel }
 
             ShelfHeader {   // title, its count under it (OBS-12)
                 id: header
@@ -151,7 +167,9 @@ FocusScope {
                 rightMargin: view.sideMargin
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // Index 0 is "View All", indices 1..count are games.
-                model: games.count > 0 ? games.count + 1 : 0
+                model: cardModel
+                // Liquid: cards that make room for one arriving slide over.
+                displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: view.sideMargin
@@ -171,8 +189,9 @@ FocusScope {
                     opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
                     Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property int index
-                    readonly property bool isViewAll: index === 0
-                    readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
+                    required property string key
+                    readonly property bool isViewAll: key === "all"
+                    readonly property var itemGame: { games.revision; Backend.games.revision; return isViewAll ? ({}) : Backend.games.get(key) }
                     readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
                     width: Ui.shelfCardWidth
                     height: row.height

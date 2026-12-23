@@ -292,6 +292,14 @@ QVariantMap GameFilter::get(int row) const {
     return data(index(row, 0), GameModel::GameRole).toMap();
 }
 
+QStringList GameFilter::ids() const {
+    QStringList out;
+    const int n = rowCount();
+    out.reserve(n);
+    for (int r = 0; r < n; ++r) out.append(data(index(r, 0), GameModel::IdRole).toString());
+    return out;
+}
+
 bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const {
     const auto idx = sourceModel()->index(row, 0, parent);
     return accepts(idx.data(GameModel::GameRole).toMap(), false);
