@@ -142,14 +142,16 @@ class SteamTricksTest(unittest.TestCase):
         buttons, labels = profile["layout"]["buttons"], profile["layout"]["labels"]
         self.assertEqual(buttons["y"], ["pad:lt", "pad:l3"], "both Full_Press activators")
         self.assertEqual(buttons["rb"], ["pad:lb", "pad:rs_down"], "a stick pushed")
-        self.assertEqual(labels, {"y": "Place checkpoint", "rb": "Superman"})
+        self.assertEqual(labels, {"a": "Jump/Select", "y": "Place checkpoint", "rb": "Superman"})
 
-    def test_an_input_half_played_plays_only_its_press(self):
+    def test_a_start_press_and_release_play_as_taps(self):
         profile = parse_layout(TRICKS)
-        # A's start press is not played: its release (the stick let up) must
-        # not be either. Only its press remains: A itself, so left out.
-        self.assertNotIn("a", profile["layout"]["buttons"])
-        self.assertIn("start press activators", profile["unsupported"])
+        # Descenders' A: the stick flicked down as it goes down, up as it
+        # comes up (a bunny hop), with A itself held between.
+        self.assertEqual(profile["layout"]["buttons"]["a"],
+                         {"press": "pad:a", "tap": "pad:rs_down", "release": "pad:rs_up"})
+        self.assertEqual(profile["layout"]["labels"]["a"], "Jump/Select")
+        self.assertEqual(profile["unsupported"], [])
 
     def test_labels_and_stick_outputs_survive_sanitizing(self):
         clean = input_layouts.sanitize({"buttons": {"rb": ["pad:lb", "pad:rs_down"]},

@@ -201,6 +201,9 @@ impl Engine {
                 p.play_frame(now);
             }
             p.tick(now);
+            for e in p.take_events() {
+                self.server.broadcast(&e);
+            }
         }
         self.sync_outputs();
         // An unpatched InputPlumber's unified gamepad never carries data.
@@ -362,6 +365,7 @@ impl Engine {
             mouse_buttons: 0,
             mouse: (0, 0),
             wheel: 0,
+            events: Vec::new(),
         });
         self.publish();
     }

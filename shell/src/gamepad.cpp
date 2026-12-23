@@ -186,6 +186,7 @@ signals:
     // kind: 0 = move, 1 = tap/click, 2 = scroll
     void touchpad(int touchpad, int kind, float dx, float dy);
     void volumeKey(const QString &key, bool down);
+    void engineMenu(const QVariantMap &menu);
     void controllers(const QVariantList &list);
     void ready();
 
@@ -711,6 +712,9 @@ private:
                   float(m.value("x").toDouble()), float(m.value("y").toDouble()));
         } else if (t == QLatin1String("key")) {
             emit volumeKey(m.value("key").toString(), m.value("v").toInt() != 0);
+        } else if (t == QLatin1String("menu")) {
+            // A touch or radial menu the game's layout opened, moved or closed.
+            emit engineMenu(m.toVariantMap());
         } else if (t == QLatin1String("pads")) {
             QHash<int, EnginePad> now;
             QVariantList list;
@@ -830,6 +834,7 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(worker, &SdlWorker::button, this, &Gamepad::onButton, Qt::QueuedConnection);
     connect(worker, &SdlWorker::touchpad, this, &Gamepad::onTouchpad, Qt::QueuedConnection);
     connect(worker, &SdlWorker::volumeKey, this, &Gamepad::volumeKey, Qt::QueuedConnection);
+    connect(worker, &SdlWorker::engineMenu, this, &Gamepad::engineMenu, Qt::QueuedConnection);
     connect(worker, &SdlWorker::controllers, this, &Gamepad::onControllers, Qt::QueuedConnection);
     connect(worker, &SdlWorker::ready, this, &Gamepad::onWorkerReady, Qt::QueuedConnection);
     m_thread.setObjectName("sdl-gamepad");

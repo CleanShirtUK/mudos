@@ -95,9 +95,19 @@ Item {
         }
         if (kind === "key") return action(o)
         if (kind === "mouse") return mouseNames[o] || (rest === "8" ? qsTr("Mouse back") : rest === "9" ? qsTr("Mouse forward") : o)
-        if (kind === "layer") return qsTr("Hold layer %1").arg(rest)
-        if (kind === "toggle") return qsTr("Layer %1 on/off").arg(rest)
+        if (kind === "layer") return rest.startsWith("shift") ? qsTr("Hold: mode shift") : qsTr("Hold %1").arg(setName(rest))
+        if (kind === "toggle") return qsTr("%1 on/off").arg(setName(rest))
+        if (kind === "on") return qsTr("%1 on").arg(setName(rest))
+        if (kind === "off") return qsTr("%1 off").arg(setName(rest))
+        if (kind === "set") return qsTr("Switch to %1").arg(rest === "" ? qsTr("the first set") : setName(rest))
         return ""
+    }
+    // A layer's or action set's name, as its layout gives it ("Driving").
+    function setName(n) {
+        const given = (layout.names || {})[n]
+        if (given) return given
+        const m = /^(layer|set)(\d+)$/.exec(n)
+        return m ? (m[1] === "set" ? qsTr("set %1").arg(m[2]) : qsTr("layer %1").arg(m[2])) : n
     }
     function outputs(v) {
         if (v === undefined || v === null) return ""
@@ -106,6 +116,7 @@ Item {
         // Activators: what a press does, then a hold or double press.
         const parts = []
         if (v.press !== undefined) parts.push(outputs(v.press) + (v.turbo ? qsTr(" (turbo)") : ""))
+        if (v.tap !== undefined) parts.push(qsTr("tap: %1").arg(outputs(v.tap)))
         if (v.long !== undefined) parts.push(qsTr("hold: %1").arg(outputs(v.long)))
         if (v.double !== undefined) parts.push(qsTr("double: %1").arg(outputs(v.double)))
         if (v.release !== undefined) parts.push(qsTr("release: %1").arg(outputs(v.release)))
@@ -116,8 +127,14 @@ Item {
         if (s.mode === "joystick") return (s.target || (left ? "left" : "right")) === "left" ? qsTr("Left stick") : qsTr("Right stick")
         if (s.mode === "dpad" && (s.up || s.down || s.left || s.right))
             return ["up", "down", "left", "right"].map(d => outputs(s[d])).filter(t => t).join(" / ")
+        if (s.mode === "menu") return menuWords(s)
         return ({ none: qsTr("Off"), dpad: qsTr("D-pad"), wasd: "WASD", arrows: qsTr("Arrow keys"), mouse: qsTr("Mouse"),
                   scroll: qsTr("Scroll wheel"), flick: qsTr("Flick stick") })[s.mode] || ""
+    }
+    function menuWords(m) {
+        const items = (m.outputs || []).map((o, i) => ((m.labels || [])[i]) || outputs(o)).filter(t => t)
+        const kind = m.kind === "radial" ? qsTr("Radial menu") : qsTr("Touch menu")
+        return items.length ? qsTr("%1: %2").arg(kind).arg(items.slice(0, 4).join(", ") + (items.length > 4 ? "…" : "")) : kind
     }
     function triggerWords(t) {
         if (!t) return ""
@@ -128,6 +145,8 @@ Item {
     }
     function padWords(p) {
         if (!p) return ""
+        if (p.mode === "menu") return menuWords(p)
+        if (p.mode === "button") return p.touch ? qsTr("touch: %1").arg(outputs(p.touch)) : qsTr("A button")
         return ({ none: qsTr("Nothing"), mouse: qsTr("Mouse"), scroll: qsTr("Scroll wheel"), dpad: qsTr("D-pad"),
                   buttons: qsTr("Buttons"),
                   joystick: p.target === "left" ? qsTr("Left stick") : qsTr("Right stick") })[p.mode] || ""
@@ -175,6 +194,8 @@ Item {
         }
         if (layout.layers && Object.keys(layout.layers).length)
             out.push(qsTr("%1 layers").arg(Format.number(Object.keys(layout.layers).length)))
+        if (layout.sets && Object.keys(layout.sets).length)
+            out.push(qsTr("%1 action sets").arg(Format.number(Object.keys(layout.sets).length + 1)))
         return out.join("   ·   ")
     }
 

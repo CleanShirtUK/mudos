@@ -164,7 +164,7 @@ class ParseTests(unittest.TestCase):
                                                "left": "key:a", "right": "key:d"})
         self.assertEqual(layout["rightStick"], {"mode": "mouse"})
         self.assertEqual(layout["rightTrigger"]["full"], "mouse:3")
-        self.assertIn("mode shifts", profile["unsupported"])
+        self.assertEqual(profile["unsupported"], [])   # its mode shift group: no button shifts to it
         self.assertEqual((profile["leftStick"], profile["rightStick"]), ("wasd", "mouse"))
         self.assertEqual(profile["bindings"], {
             "a": "key:space", "b": "key:Control_L", "x": "key:r",      # Y sends a pad button: left out
@@ -348,6 +348,82 @@ class ApplyTests(unittest.TestCase):
         self.workshop.assert_awaited_once()
         with self.assertRaises(RpcError):
             asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:../../etc"))
+
+
+# Steam Input's bigger features, as community layouts use them.
+FEATURES = """"controller_mappings" { "title" "Everything"
+ "actions" { "Default" { "title" "On foot" } "Preset_1000001" { "title" "Driving" } }
+ "action_layers" { "Preset_1000002" { "title" "Build" "parent_set_name" "Default" } }
+ "group" { "id" "0" "mode" "joystick_move" }
+ "group" { "id" "1" "mode" "switches" "inputs" {
+  "button_menu" { "activators" { "Full_Press" { "bindings" { "binding" "controller_action CHANGE_PRESET 2 0 0, Drive" } } } }
+  "button_back_left" { "activators" { "Full_Press" { "bindings" { "binding" "controller_action add_layer 3 0 0, Build" } } } }
+  "button_back_right" { "activators" { "Full_Press" { "bindings" { "binding" "controller_action remove_layer 3 0 0" } }
+   "chord" { "bindings" { "binding" "key_press F1" } "settings" { "chord_button" "9" } } } }
+  "left_bumper" { "activators" { "Full_Press" { "bindings" { "binding" "mode_shift right_joystick 5" } } } } } }
+ "group" { "id" "2" "mode" "single_button" "inputs" {
+  "click" { "activators" { "Full_Press" { "bindings" { "binding" "mouse_button LEFT" } } } }
+  "touch" { "activators" { "Full_Press" { "bindings" { "binding" "key_press F" } } } } } }
+ "group" { "id" "3" "mode" "touch_menu" "inputs" {
+  "touch_menu_button_0" { "activators" { "Full_Press" { "bindings" { "binding" "key_press 1, Heal" } } } }
+  "touch_menu_button_1" { "activators" { "Full_Press" { "bindings" { "binding" "key_press 2, Grenade" } } } } }
+  "settings" { "touch_menu_button_count" "4" "touchmenu_button_fire_type" "1" } }
+ "group" { "id" "4" "mode" "reference" "settings" { "referenced_mode" "0" } }
+ "group" { "id" "5" "mode" "radial_menu" "inputs" {
+  "touch_menu_button_1" { "activators" { "Full_Press" { "bindings" { "binding" "key_press Q, Ping" } } } }
+  "touch_menu_button_2" { "activators" { "Full_Press" { "bindings" { "binding" "key_press E" } } } } } }
+ "group" { "id" "6" "mode" "dpad" "inputs" {
+  "dpad_north" { "activators" { "Full_Press" { "bindings" { "binding" "xinput_button DPAD_UP" } } } } } }
+ "group" { "id" "7" "mode" "switches" "inputs" {
+  "button_menu" { "activators" { "Start_Press" { "bindings" { "binding" "controller_action CHANGE_PRESET 1 0 0, On foot" } } } } } }
+ "group" { "id" "8" "mode" "four_buttons" "inputs" {
+  "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "game_action Default Jump" } } } } } }
+ "group" { "id" "9" "mode" "four_buttons" "inputs" {
+  "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press B, Bulldoze" } } } } } }
+ "preset" { "id" "0" "name" "Default" "group_source_bindings" {
+  "0" "button_diamond active" "1" "switch active" "2" "right_trackpad active" "3" "left_trackpad active"
+  "4" "joystick active" "5" "right_joystick active modeshift" } }
+ "preset" { "id" "1" "name" "Preset_1000001" "group_source_bindings" {
+  "6" "button_diamond active" "7" "switch active" "8" "dpad active" } }
+ "preset" { "id" "2" "name" "Preset_1000002" "group_source_bindings" { "9" "button_diamond active" } } }"""
+
+
+class SteamFeaturesTest(unittest.TestCase):
+    def setUp(self):
+        self.profile = parse_layout(FEATURES)
+        self.layout = self.profile["layout"]
+
+    def test_the_button_diamond_can_push_a_stick(self):
+        self.assertEqual({b: self.layout["buttons"][b] for b in "yaxb"},
+                         {"y": "pad:ls_up", "a": "pad:ls_down", "x": "pad:ls_left", "b": "pad:ls_right"})
+
+    def test_action_sets_layers_and_mode_shifts(self):
+        buttons = self.layout["buttons"]
+        self.assertEqual(buttons["select"], "set:set2")
+        self.assertEqual((buttons["l4"], buttons["r4"]), ("on:layer3", "off:layer3"))
+        self.assertEqual(buttons["lb"], "layer:shift5")
+        self.assertEqual(self.layout["layers"]["layer3"]["buttons"], {"a": "key:b"})
+        shift = self.layout["layers"]["shift5"]["rightStick"]
+        self.assertEqual((shift["mode"], shift["kind"], shift["outputs"], shift["labels"], shift["fire"]),
+                         ("menu", "radial", ["key:q", "key:e"], ["Ping", ""], "release"))
+        drive = self.layout["sets"]["set2"]
+        # A whole controller of its own: the D-pad on the diamond, the way back.
+        self.assertEqual(drive["buttons"]["y"], "pad:up")
+        self.assertEqual(drive["buttons"]["select"], {"tap": "set:"})
+        self.assertEqual(drive["leftStick"], {"mode": "none"})
+        self.assertEqual(self.layout["names"], {"set2": "Driving", "layer3": "Build"})
+
+    def test_trackpad_buttons_menus_and_references(self):
+        self.assertEqual(self.layout["rightPad"], {"mode": "button", "touch": "key:f"})
+        self.assertEqual(self.layout["buttons"]["rpad_click"], "mouse:1")
+        menu = self.layout["leftPad"]
+        self.assertEqual((menu["kind"], menu["fire"], menu["outputs"], menu["labels"]),
+                         ("grid", "release", ["key:1", "key:2", "none:", "none:"], ["Heal", "Grenade", "", ""]))
+        self.assertNotIn("leftStick", self.layout, "a reference to the left stick's own: as it is")
+
+    def test_what_is_not_played_is_said(self):
+        self.assertEqual(self.profile["unsupported"], ["chord activators", "the game's own actions"])
+        self.assertEqual(self.layout["buttons"]["r4"], "off:layer3", "a chord is extra: the rest plays")
 
 
 if __name__ == "__main__":

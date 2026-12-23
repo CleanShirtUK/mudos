@@ -16,14 +16,21 @@
 //!   "leftPad": {"mode": "none" | "mouse" | "scroll" | "joystick" | "dpad" | "buttons", ...},
 //!   "rightPad": {...}, "centerPad": {...},
 //!   "gyro": {"mode": "off" | "mouse" | "joystick", "enable": "always" | "touch:r3" | "hold:l5" | "toggle:r4" | "off:l5", ...},
-//!   "layers": {"alt": {"buttons": {...}, "rightPad": {...}, ...}}
+//!   "layers": {"alt": {"buttons": {...}, "rightPad": {...}, ...}},
+//!   "sets": {"driving": {...a whole layout: in place of the base while it is the set...}}
 //! }
 //! ```
 //!
 //! Outputs: `pad:<a|b|x|y|lb|rb|lt|rt|l3|r3|start|select|up|down|left|right>`,
 //! `key:<X keysym name>` (several with `+`), `mouse:<1 left|2 middle|3 right|4
 //! wheel up|5 wheel down|8 back|9 forward>`, `layer:<name>` (while held),
-//! `toggle:<name>`, `none`.
+//! `toggle:<name>`, `on:<name>` / `off:<name>` (a layer on or off),
+//! `set:<name>` (the action set; `set:` the base), `none`.
+//!
+//! A button's `tap` plays its outputs briefly as it goes down (Steam's start
+//! press). Trackpads and sticks can be menus (`{"mode": "menu", "kind":
+//! "grid" | "radial", "outputs": [...], "labels": [...], "fire": "click" |
+//! "release"}`): the shell draws them while they are open (`menu` events).
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -58,6 +65,10 @@ pub enum Output {
     Mouse(u8),
     Layer(String),
     Toggle(String),
+    On(String),
+    Off(String),
+    /// The action set ("" the base).
+    Set(String),
 }
 
 fn pad_out(name: &str) -> Option<PadOut> {
@@ -102,6 +113,9 @@ pub fn parse_outputs(text: &str) -> Vec<Output> {
         },
         "layer" if !rest.is_empty() => vec![Output::Layer(rest.to_owned())],
         "toggle" if !rest.is_empty() => vec![Output::Toggle(rest.to_owned())],
+        "on" if !rest.is_empty() => vec![Output::On(rest.to_owned())],
+        "off" if !rest.is_empty() => vec![Output::Off(rest.to_owned())],
+        "set" => vec![Output::Set(rest.to_owned())],
         _ => Vec::new(),
     }
 }
@@ -164,6 +178,7 @@ pub struct Activators {
     pub long_ms: u64,
     pub double: Vec<Output>,
     pub release: Vec<Output>,
+    pub tap: Vec<Output>,
     pub turbo_ms: u64,
 }
 
@@ -176,6 +191,7 @@ impl Activators {
                 long_ms: o.get("longMs").and_then(Value::as_u64).unwrap_or(400).clamp(100, 3000),
                 double: outputs_of(o.get("double")),
                 release: outputs_of(o.get("release")),
+                tap: outputs_of(o.get("tap")),
                 turbo_ms: o.get("turbo").and_then(Value::as_u64).map(|t| t.clamp(30, 1000)).unwrap_or(0),
             },
             other => Activators { press: outputs_of(Some(other)), long_ms: 400, ..Default::default() },
@@ -200,6 +216,63 @@ pub enum StickMode {
     Mouse { speed: f32 },
     Scroll { speed: f32 },
     Flick { turn: f32 },
+    Menu(Menu),
+}
+
+/// A touch or radial menu: what each of its items sends, and what the shell
+/// shows for them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub radial: bool,
+    pub rows: usize,
+    pub cols: usize,
+    pub outputs: Vec<Vec<Output>>,
+    pub labels: Vec<String>,
+    /// Fires as the finger lifts (or the stick returns), not only on a click.
+    pub on_release: bool,
+}
+
+impl Menu {
+    fn parse(o: &serde_json::Map<String, Value>) -> Option<Menu> {
+        let outputs: Vec<Vec<Output>> = o.get("outputs").and_then(Value::as_array)?
+            .iter().take(16).map(|v| outputs_of(Some(v))).collect();
+        if outputs.is_empty() {
+            return None;
+        }
+        let radial = o.get("kind").and_then(Value::as_str) == Some("radial");
+        let n = outputs.len();
+        let cols = o.get("cols").and_then(Value::as_u64).map(|c| c.clamp(1, 4) as usize)
+            .unwrap_or_else(|| (n as f32).sqrt().ceil() as usize);
+        let rows = n.div_ceil(cols);
+        let labels = o.get("labels").and_then(Value::as_array)
+            .map(|a| a.iter().take(n).map(|v| v.as_str().unwrap_or("").chars().take(40).collect()).collect())
+            .unwrap_or_default();
+        Some(Menu { radial, rows, cols, outputs, labels, on_release: o.get("fire").and_then(Value::as_str) == Some("release") })
+    }
+
+    /// The item at a point (-1..1 from the centre, down and right positive).
+    fn at(&self, x: f32, y: f32, inner: f32) -> Option<usize> {
+        let n = self.outputs.len();
+        if self.radial {
+            if (x * x + y * y).sqrt() < inner {
+                return None;
+            }
+            let angle = (x.atan2(-y).to_degrees() + 360.0) % 360.0;   // 0 up, clockwise
+            let sector = 360.0 / n as f32;
+            return Some(((angle + sector / 2.0) / sector) as usize % n);
+        }
+        let r = (((y + 1.0) / 2.0 * self.rows as f32) as usize).min(self.rows - 1);
+        let c = (((x + 1.0) / 2.0 * self.cols as f32) as usize).min(self.cols - 1);
+        let i = r * self.cols + c;
+        (i < n).then_some(i)
+    }
+
+    fn event(&self, source: &str, open: bool, at: Option<usize>) -> Value {
+        serde_json::json!({
+            "t": "menu", "source": source, "open": open, "kind": if self.radial { "radial" } else { "grid" },
+            "rows": self.rows, "cols": self.cols, "count": self.outputs.len(), "labels": self.labels, "at": at,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +292,9 @@ pub enum PadMode {
     /// A grid of regions (the D-pad is 3 x 3 with the corners and centre
     /// empty), each pressed on touch or only on click.
     Regions { rows: usize, cols: usize, outputs: Vec<Vec<Output>>, on_click: bool, haptics: bool },
+    /// One button: these outputs while touched (its click is the pad's click).
+    Button { touch: Vec<Output> },
+    Menu(Menu),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -277,6 +353,7 @@ pub struct Bindings {
 pub struct Layout {
     pub base: Bindings,
     pub layers: HashMap<String, Bindings>,
+    pub sets: HashMap<String, Bindings>,
 }
 
 /// A layout's button name as the physical button (Xbox positions: "a" is
@@ -326,6 +403,7 @@ fn stick_mode(v: &Value, own: Side) -> Option<StickMode> {
         "mouse" => StickMode::Mouse { speed: num(o, "speed", 1200.0, 50.0, 10000.0) },
         "scroll" => StickMode::Scroll { speed: num(o, "speed", 14.0, 1.0, 100.0) },
         "flick" => StickMode::Flick { turn: num(o, "turn", 3600.0, 100.0, 100000.0) },
+        "menu" => StickMode::Menu(Menu::parse(o)?),
         _ => return None,
     })
 }
@@ -393,6 +471,8 @@ fn pad_mode(v: &Value) -> Option<PadMode> {
                 haptics: o.get("haptics").and_then(Value::as_bool).unwrap_or(true),
             }
         }
+        "button" => PadMode::Button { touch: outputs_of(o.get("touch")) },
+        "menu" => PadMode::Menu(Menu::parse(o)?),
         _ => return None,
     })
 }
@@ -466,7 +546,12 @@ impl Bindings {
 
 impl Layout {
     pub fn parse(v: &Value) -> Layout {
-        let mut layout = Layout { base: Bindings::parse(v), layers: HashMap::new() };
+        let mut layout = Layout { base: Bindings::parse(v), layers: HashMap::new(), sets: HashMap::new() };
+        if let Some(sets) = v.get("sets").and_then(Value::as_object) {
+            for (name, l) in sets.iter().take(16) {
+                layout.sets.insert(name.clone(), Bindings::parse(l));
+            }
+        }
         if let Some(layers) = v.get("layers").and_then(Value::as_object) {
             for (name, l) in layers.iter().take(16) {
                 layout.layers.insert(name.clone(), Bindings::parse(l));
@@ -518,6 +603,9 @@ struct PadTrack {
     last: Option<(f32, f32)>,
     scroll: f32,
     region: Option<usize>,
+    /// A menu's: open, its item, the click as it was.
+    menu: Option<Option<usize>>,
+    clicked: bool,
 }
 
 #[derive(Default)]
@@ -544,7 +632,12 @@ pub struct Player {
     pulses: Vec<(Vec<Output>, Instant)>,
     toggled: Vec<String>,
     held_layers: Vec<String>,
+    /// The action set ("" the base).
+    set: String,
     pads: [PadTrack; 3],
+    sticks: [PadTrack; 2],
+    /// Menus opened, moved or closed: for the shell, which draws them.
+    pub menu_events: Vec<Value>,
     gyro: GyroTrack,
     flick: [FlickTrack; 2],
     mouse_acc: (f32, f32),
@@ -571,7 +664,10 @@ impl Player {
             pulses: Vec::new(),
             toggled: Vec::new(),
             held_layers: Vec::new(),
+            set: String::new(),
             pads: Default::default(),
+            sticks: Default::default(),
+            menu_events: Vec::new(),
             gyro: GyroTrack::default(),
             flick: Default::default(),
             mouse_acc: (0.0, 0.0),
@@ -593,7 +689,7 @@ impl Player {
 
     /// The active layers, topmost last.
     fn layers(&self) -> Vec<&Bindings> {
-        let mut out = vec![&self.layout.base];
+        let mut out = vec![self.layout.sets.get(&self.set).unwrap_or(&self.layout.base)];
         for name in self.toggled.iter().chain(self.held_layers.iter()) {
             if let Some(l) = self.layout.layers.get(name) {
                 out.push(l);
@@ -631,6 +727,7 @@ impl Player {
         let changed = s.buttons ^ self.last_buttons;
         self.last_buttons = s.buttons;
         let mut new_layers: Vec<String> = Vec::new();
+        let mut edges: Vec<Output> = Vec::new();   // layers and sets, changed as a button goes down or up
         for b in Button::ALL {
             let down = s.pressed(b);
             let Some(act) = self.activators(b, s) else { continue };
@@ -641,14 +738,12 @@ impl Player {
                         && press.last_release.is_some_and(|r| now.duration_since(r) < DOUBLE);
                     press.since = Some(now);
                     press.long_fired = false;
-                    for o in act.press.iter().chain(act.double.iter()) {
-                        if let Output::Toggle(name) = o {
-                            if let Some(i) = self.toggled.iter().position(|t| t == name) {
-                                self.toggled.remove(i);
-                            } else {
-                                self.toggled.push(name.clone());
-                            }
-                        }
+                    edges.extend(act.press.iter().chain(act.tap.iter()).cloned());
+                    if press.double {
+                        edges.extend(act.double.iter().cloned());
+                    }
+                    if !act.tap.is_empty() {
+                        self.pulses.push((act.tap.clone(), now + TAP));
                     }
                 } else {
                     let held = press.since.map(|t| now.duration_since(t)).unwrap_or_default();
@@ -658,6 +753,7 @@ impl Player {
                     }
                     if !act.release.is_empty() {
                         self.pulses.push((act.release.clone(), now + TAP));
+                        edges.extend(act.release.iter().cloned());
                     }
                     press.since = None;
                     press.last_release = Some(now);
@@ -683,6 +779,31 @@ impl Player {
                 outs.extend(act.press.iter().cloned());
             }
         }
+        for o in edges {
+            match o {
+                Output::Toggle(name) => {
+                    if let Some(i) = self.toggled.iter().position(|t| *t == name) {
+                        self.toggled.remove(i);
+                    } else {
+                        self.toggled.push(name);
+                    }
+                }
+                Output::On(name) => {
+                    if !self.toggled.contains(&name) {
+                        self.toggled.push(name);
+                    }
+                }
+                Output::Off(name) => self.toggled.retain(|t| *t != name),
+                // A set's layers are its own: they go with it.
+                Output::Set(name) => {
+                    if name != self.set {
+                        self.set = name;
+                        self.toggled.clear();
+                    }
+                }
+                _ => {}
+            }
+        }
         self.pulses.retain(|(_, until)| *until > now);
         for (o, _) in &self.pulses {
             outs.extend(o.iter().cloned());
@@ -700,6 +821,10 @@ impl Player {
         let rs = self.pick(|l| l.right_stick.clone()).unwrap_or(StickMode::Joystick { target: Side::Right, deadzone: 0.0, invert_y: false });
         self.stick(&ls, s.left_stick, 0, dt, &mut sticks, &mut outs);
         self.stick(&rs, s.right_stick, 1, dt, &mut sticks, &mut outs);
+        for (which, mode, xy, click) in [(0, &ls, s.left_stick, s.pressed(Button::LeftStick)), (1, &rs, s.right_stick, s.pressed(Button::RightStick))] {
+            let menu = if let StickMode::Menu(m) = mode { Some(m) } else { None };
+            self.stick_menu(which, menu, xy, click, now, &mut outs);
+        }
 
         // Triggers.
         let mut triggers = [0f32; 2];
@@ -762,7 +887,7 @@ impl Player {
                 Output::Mouse(4) => f.wheel += 1,   // held: one notch a frame is too fast
                 Output::Mouse(5) => f.wheel -= 1,
                 Output::Mouse(n) => f.mouse_buttons |= 1 << (n - 1),
-                Output::Layer(_) | Output::Toggle(_) => {}
+                Output::Layer(_) | Output::Toggle(_) | Output::On(_) | Output::Off(_) | Output::Set(_) => {}
             }
         }
         let axis = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i32;
@@ -821,13 +946,53 @@ impl Player {
                 t.remaining -= step;
                 self.mouse_acc.0 += step;
             }
+            StickMode::Menu(_) => {}   // stick_menu
+        }
+    }
+
+    /// A stick as a radial menu: open while pushed, an item by the angle;
+    /// it fires on the stick's click, or as it returns if `on_release`.
+    fn stick_menu(&mut self, which: usize, menu: Option<&Menu>, (x, y): (f32, f32), click: bool, now: Instant, outs: &mut Vec<Output>) {
+        let source = ["leftStick", "rightStick"][which];
+        let t = &mut self.sticks[which];
+        let Some(menu) = menu else {
+            if t.menu.take().is_some() {
+                self.menu_events.push(serde_json::json!({"t": "menu", "source": source, "open": false}));
+            }
+            return;
+        };
+        let mag = (x * x + y * y).sqrt();
+        let was = t.menu;
+        let clicked = click && !t.clicked;
+        t.clicked = click;
+        let now_at = if mag > 0.5 { Some(menu.at(x, y, 0.0)) } else if mag < 0.3 { None } else { was };
+        let fire = match (was, now_at) {
+            (Some(Some(i)), None) if menu.on_release => Some(i),
+            (_, Some(Some(i))) if clicked => Some(i),
+            _ => None,
+        };
+        if let Some(i) = fire {
+            self.pulses.push((menu.outputs[i].clone(), now + TAP));
+            outs.extend(menu.outputs[i].iter().cloned());
+        }
+        let t = &mut self.sticks[which];
+        if now_at != was {
+            t.menu = now_at;
+            self.menu_events.push(menu.event(source, now_at.is_some(), now_at.flatten()));
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn trackpad(&mut self, i: usize, mode: PadMode, t: Touch, click: bool, hside: u8, sticks: &mut [f32; 4], outs: &mut Vec<Output>, f: &mut Frame) {
+        let source = ["leftPad", "rightPad", "centerPad"][i];
         let track = &mut self.pads[i];
         let last = track.last.take();
+        let clicked = click && !track.clicked;
+        track.clicked = click;
+        if !matches!(mode, PadMode::Menu(_)) && track.menu.take().is_some() {
+            self.menu_events.push(serde_json::json!({"t": "menu", "source": source, "open": false}));
+        }
+        let track = &mut self.pads[i];
         if t.touching {
             track.last = Some((t.x, t.y));
         }
@@ -878,6 +1043,32 @@ impl Player {
                     if !on_click || click {
                         outs.extend(outputs[r].iter().cloned());
                     }
+                }
+            }
+            PadMode::Button { touch } => {
+                if t.touching {
+                    outs.extend(touch);
+                }
+            }
+            PadMode::Menu(menu) => {
+                let was = track.menu;
+                let now_at = t.touching.then(|| menu.at(t.x * 2.0 - 1.0, t.y * 2.0 - 1.0, 0.3));
+                let fire = match (was, now_at) {
+                    (Some(Some(i)), None) if menu.on_release => Some(i),
+                    (_, Some(Some(i))) if clicked => Some(i),
+                    _ => None,
+                };
+                if now_at.flatten() != was.flatten() && now_at.flatten().is_some() {
+                    f.haptics.push((hside, 500));
+                }
+                if now_at != was {
+                    track.menu = now_at;
+                    self.menu_events.push(menu.event(source, now_at.is_some(), now_at.flatten()));
+                }
+                if let Some(i) = fire {
+                    let until = self.last.unwrap_or_else(Instant::now) + TAP;
+                    self.pulses.push((menu.outputs[i].clone(), until));
+                    outs.extend(menu.outputs[i].iter().cloned());
                 }
             }
         }
@@ -989,6 +1180,90 @@ mod tests {
         assert!(f.pad.buttons[4] && !f.pad.buttons[5]);
         assert_eq!(f.pad.sticks[3], 32767);
         assert_eq!(p.frame(&st(&[]), Instant::now()).pad.sticks[3], 0);
+    }
+
+    #[test]
+    fn action_sets_and_layers_on_and_off() {
+        let l = Layout::parse(&json!({
+            "buttons": {"a": "key:space", "select": "set:drive", "l4": "on:alt", "r4": "off:alt"},
+            "layers": {"alt": {"buttons": {"a": "key:e"}}},
+            "sets": {"drive": {"buttons": {"a": "key:w", "select": "set:"}}}
+        }));
+        let mut p = Player::new(l);
+        let t = Instant::now();
+        let space = keycode("space").unwrap();
+        assert!(p.frame(&st(&[Button::South]), t).keys.contains(&space));
+        p.frame(&st(&[]), t);
+        p.frame(&st(&[Button::LeftPaddle1]), t);
+        p.frame(&st(&[]), t);
+        p.frame(&st(&[Button::LeftPaddle1]), t);   // on twice is still on
+        p.frame(&st(&[]), t);
+        assert!(p.frame(&st(&[Button::South]), t).keys.contains(&keycode("e").unwrap()), "the layer is on");
+        p.frame(&st(&[]), t);
+        p.frame(&st(&[Button::Select]), t);
+        p.frame(&st(&[]), t);
+        assert!(p.frame(&st(&[Button::South]), t).keys.contains(&keycode("w").unwrap()), "the set, its layers gone");
+        p.frame(&st(&[]), t);
+        p.frame(&st(&[Button::Select]), t);
+        p.frame(&st(&[]), t);
+        assert!(p.frame(&st(&[Button::South]), t).keys.contains(&space), "back to the base");
+    }
+
+    #[test]
+    fn a_tap_plays_briefly_as_a_button_goes_down() {
+        let l = Layout::parse(&json!({"buttons": {"a": {"press": "pad:a", "tap": "key:q"}}}));
+        let mut p = Player::new(l);
+        let t = Instant::now();
+        let q = keycode("q").unwrap();
+        let f = p.frame(&st(&[Button::South]), t);
+        assert!(f.keys.contains(&q) && f.pad.buttons[0]);
+        let f = p.frame(&st(&[Button::South]), t + Duration::from_millis(200));
+        assert!(!f.keys.contains(&q) && f.pad.buttons[0], "held, only the press");
+    }
+
+    #[test]
+    fn a_trackpad_button_plays_while_touched() {
+        let l = Layout::parse(&json!({"rightPad": {"mode": "button", "touch": "key:f"}}));
+        let mut p = Player::new(l);
+        let mut s = State::default();
+        s.right_pad = Touch { touching: true, x: 0.2, y: 0.9 };
+        assert!(p.frame(&s, Instant::now()).keys.contains(&keycode("f").unwrap()));
+        s.right_pad.touching = false;
+        assert!(p.frame(&s, Instant::now()).keys.is_empty());
+    }
+
+    #[test]
+    fn a_touch_menu_shows_and_fires_on_click() {
+        let l = Layout::parse(&json!({"rightPad": {"mode": "menu", "kind": "grid", "outputs": ["key:1", "key:2", "key:3", "key:4"], "labels": ["One", "Two", "Three", "Four"]}}));
+        let mut p = Player::new(l);
+        let t = Instant::now();
+        let mut s = State::default();
+        s.right_pad = Touch { touching: true, x: 0.8, y: 0.2 };   // top right: Two
+        let f = p.frame(&s, t);
+        assert!(f.keys.is_empty(), "hovering sends nothing");
+        let e = p.menu_events.drain(..).last().unwrap();
+        assert_eq!((e["open"].clone(), e["at"].clone(), e["labels"][1].clone()), (json!(true), json!(1), json!("Two")));
+        s.set(Button::RightPadClick, true);
+        assert!(p.frame(&s, t).keys.contains(&keycode("2").unwrap()));
+        s.right_pad.touching = false;
+        s.set(Button::RightPadClick, false);
+        p.frame(&s, t + Duration::from_millis(100));
+        assert_eq!(p.menu_events.drain(..).last().unwrap()["open"], json!(false));
+    }
+
+    #[test]
+    fn a_radial_stick_menu_fires_as_it_returns() {
+        let l = Layout::parse(&json!({"leftStick": {"mode": "menu", "kind": "radial", "fire": "release", "outputs": ["key:1", "key:2", "key:3", "key:4"]}}));
+        let mut p = Player::new(l);
+        let t = Instant::now();
+        let mut s = State::default();
+        s.left_stick = (1.0, 0.0);   // right: the second of four, clockwise from the top
+        assert!(p.frame(&s, t).keys.is_empty());
+        assert_eq!(p.menu_events.drain(..).last().unwrap()["at"], json!(1));
+        s.left_stick = (0.0, 0.0);
+        let f = p.frame(&s, t);
+        assert!(f.keys.contains(&keycode("2").unwrap()));
+        assert!(f.pad.sticks == [0; 4], "a menu is not a stick");
     }
 
     #[test]

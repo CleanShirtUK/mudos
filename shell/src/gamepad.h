@@ -118,6 +118,9 @@ signals:
     // A handheld's own volume or mute key (the input engine passes them on
     // in every mode): "volume_up", "volume_down" or "mute".
     void volumeKey(const QString &key, bool down);
+    // A touch or radial menu of the game's layout: {source, open, kind, rows,
+    // cols, count, labels, at} (inputd's layout.rs). Drawn over the game.
+    void engineMenu(const QVariantMap &menu);
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);

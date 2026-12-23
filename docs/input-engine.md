@@ -66,11 +66,17 @@ every frame of input (the unified gamepad reports at the pad's own rate,
   trackpad as mouse, relative or absolute); scroll wheel; flick stick; gyro to
   mouse, gyro to joystick (camera or deflection), with an enable condition
   (always, while touching a trackpad or stick, or while a button is held, or
-  toggled) and ratcheting; trackpad regions (as buttons or a touch grid).
-* **Activators:** regular press, long press, double press, release, chords,
-  turbo; outputs are pad buttons and axes, keys, mouse buttons and wheel, and
-  layer switches.
-* **Action layers** (Steam's action sets and layers): held or toggled.
+  toggled) and ratcheting; trackpad regions (as buttons or a touch grid); a
+  trackpad as one button (touch and click); touch menus (a grid) and radial
+  menus on a trackpad or stick, which the shell draws over the game while
+  they are open (`{"t":"menu"}` events, `shell/qml/LayoutMenu.qml`).
+* **Activators:** regular press, start press (a tap as it goes down), soft
+  press (as the press), long press, double press, release, chords of two
+  pad buttons, turbo; outputs are pad buttons and axes (a stick pushed all
+  the way), keys, mouse buttons and wheel, layer and action-set switches.
+* **Action sets** (a whole controller each, switched by a button) and
+  **action layers** over them: held, toggled, or turned on and off; Steam's
+  mode shifts are held layers of the one source.
 * **Haptics:** trackpad ticks for scroll and region crossings, a click on
   trackpad press, and game rumble passed through to the pad.
 
@@ -91,11 +97,14 @@ player's own Steam Input layouts for the game and the Steam Community's, best
 rated first. The community's are found with `PublishedFile.QueryFiles` on app
 241100 for file type 15 and the key-value tag `app=<appid>`, which Mudos's
 patched Aurelia asks for (`builds/common/aurelia`; the upstream release
-cannot). The daemon translates a Steam layout (`steam_layouts.py`): pad
-outputs, keys and mouse, back paddles, trackpads, gyro, long and double
-presses, turbo and held or toggled action layers come across; an input Steam
-leaves unbound does nothing; what is not played (radial and touch menus,
-mode shifts, action sets) is named when the layout is chosen.
+cannot). The daemon translates a Steam layout (`steam_layouts.py`):
+everything above comes across, with the names the layout gives its bindings,
+sets and layers; an input Steam leaves unbound does nothing. What is not
+played is named when the layout is chosen: Steam's chord activators (the
+number naming the chord's button is not documented), mouse regions, 2D
+scroll, hotbars, a gyro as a D-pad, and the actions of games made for Steam
+Input (only Steam can play those). Of 428 community layouts for 15 popular
+games (2026-12-23), 380 play whole.
 
 ## Virtual pads for games
 

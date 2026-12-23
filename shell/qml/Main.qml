@@ -1220,6 +1220,7 @@ Window {
     Connections {
         target: Gamepad
         function onVolumeKey(key, down) { home.volumeKey(key, down) }
+        function onEngineMenu(menu) { gameLayoutMenu.update(menu) }
         function onGuidePressed() {
             // What decides what Guide does, for the journal (_COMM=mudos-shell).
             console.info("guide: running", home.runningId || "-", "inFront", Gamescope.gameInFront,
@@ -1619,6 +1620,7 @@ Window {
             height: 1080
             anchors.centerIn: parent
             scale: Math.min(notifier.width / width, notifier.height / height)
+            LayoutMenu { id: gameLayoutMenu; anchors.fill: parent }
             Toasts { id: gameToasts; anchors.fill: parent }
             VolumeOsd { id: gameVolumeOsd; anchors.fill: parent }
         }

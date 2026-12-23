@@ -157,6 +157,8 @@ pub struct Player {
     pub mouse_buttons: u16,
     pub mouse: (i32, i32),
     pub wheel: i32,
+    /// For the shell, from playing the layout (menus to draw).
+    pub events: Vec<Value>,
 }
 
 impl Player {
@@ -201,6 +203,15 @@ impl Player {
         for (side, us) in f.haptics {
             let _ = self.dev.pulse(side, us, 10000, 1);
         }
+        for mut e in self.play.menu_events.drain(..) {
+            e["id"] = json!(self.id);
+            self.events.push(e);
+        }
+    }
+
+    /// What playing the layout has for the shell (menus to draw) since last asked.
+    pub fn take_events(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.events)
     }
 
     /// The game gets the pad (game) or loses it to the shell (shell).
@@ -209,6 +220,7 @@ impl Player {
             Mode::Shell => {
                 self.show(GamePad::default());
                 self.play.reset();
+                self.events.push(json!({"t": "menu", "id": self.id, "open": false}));   // every menu closes
                 self.keys.clear();
                 self.mouse_buttons = 0;
                 self.mouse = (0, 0);

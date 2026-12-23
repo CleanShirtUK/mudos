@@ -24,12 +24,14 @@ PAD_OUTPUTS = {"a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "start", 
 MOUSE_OUTPUTS = {"1", "2", "3", "4", "5", "8", "9"}
 _KEY = re.compile(r"[A-Za-z0-9_]{1,16}")
 _LAYER = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
-STICK_MODES = {"none", "joystick", "dpad", "wasd", "arrows", "mouse", "scroll", "flick"}
+STICK_MODES = {"none", "joystick", "dpad", "wasd", "arrows", "mouse", "scroll", "flick", "menu"}
 TRIGGER_MODES = {"none", "trigger", "button"}
-PAD_MODES = {"none", "mouse", "scroll", "joystick", "dpad", "buttons"}
+PAD_MODES = {"none", "mouse", "scroll", "joystick", "dpad", "buttons", "button", "menu"}
 GYRO_MODES = {"off", "mouse", "joystick"}
 GYRO_TOUCH = {"lpad", "rpad", "cpad", "l3", "r3"}
-MAX_LAYERS = 8
+MAX_LAYERS = 16   # held, toggled and mode-shift layers (the engine takes 16)
+MAX_SETS = 8
+MAX_MENU = 16
 
 
 def _output(text: object) -> str:
@@ -43,8 +45,12 @@ def _output(text: object) -> str:
         return "key:" + "+".join(rest.split("+")[:4])
     if kind == "mouse" and rest in MOUSE_OUTPUTS:
         return text
-    if kind in ("layer", "toggle") and _LAYER.fullmatch(rest):
+    if kind in ("layer", "toggle", "on", "off") and _LAYER.fullmatch(rest):
         return text
+    if kind == "set" and (rest == "" or _LAYER.fullmatch(rest)):
+        return text     # the action set ("set:" the base)
+    if kind == "none" and rest == "":
+        return text     # an empty place (a menu's item that does nothing)
     return ""
 
 
@@ -68,7 +74,7 @@ def _activators(value: object) -> object:
     if not isinstance(value, dict):
         return _outputs(value)
     out: dict = {}
-    for key in ("press", "long", "double", "release"):
+    for key in ("press", "long", "double", "release", "tap"):
         if (o := _outputs(value.get(key))) is not None:
             out[key] = o
     out |= _number(value, "longMs", 100, 3000) | _number(value, "turbo", 30, 1000)
@@ -79,10 +85,26 @@ def _side(raw: dict) -> dict:
     return {"target": raw["target"]} if raw.get("target") in ("left", "right") else {}
 
 
+def _menu(raw: dict) -> dict:
+    """A touch or radial menu's items: what each sends, and its name."""
+    out: dict = {}
+    if raw.get("kind") in ("grid", "radial"):
+        out["kind"] = raw["kind"]
+    if raw.get("fire") in ("click", "release"):
+        out["fire"] = raw["fire"]
+    if isinstance(raw.get("labels"), list):
+        out["labels"] = [v.strip()[:40] if isinstance(v, str) else "" for v in raw["labels"][:MAX_MENU]]
+    return out
+
+
 def _stick(raw: object) -> dict | None:
     if not isinstance(raw, dict) or raw.get("mode") not in STICK_MODES:
         return None
     out = {"mode": raw["mode"]} | _side(raw)
+    if raw["mode"] == "menu":
+        if not isinstance(raw.get("outputs"), list) or not raw["outputs"]:
+            return None
+        return out | _menu(raw) | {"outputs": [_outputs(o) or "none:" for o in raw["outputs"][:MAX_MENU]]}
     out |= _number(raw, "deadzone", 0, 0.9) | _number(raw, "speed", 1, 10000) | _number(raw, "turn", 100, 100000)
     if isinstance(raw.get("invertY"), bool):
         out["invertY"] = raw["invertY"]
@@ -116,7 +138,13 @@ def _trackpad(raw: object) -> dict | None:
         if (o := _outputs(raw.get(d))) is not None:
             out[d] = o
     if isinstance(raw.get("outputs"), list):
-        out["outputs"] = [_outputs(o) or "none:" for o in raw["outputs"][:16]]
+        out["outputs"] = [_outputs(o) or "none:" for o in raw["outputs"][:MAX_MENU]]
+    if (o := _outputs(raw.get("touch"))) is not None:
+        out["touch"] = o
+    if raw["mode"] == "menu":
+        if not out.get("outputs"):
+            return None
+        out |= _menu(raw)
     return out
 
 
@@ -177,6 +205,18 @@ def sanitize(raw: object) -> dict | None:
                 if _LAYER.fullmatch(str(n)) and isinstance(l, dict)}
         if kept:
             out["layers"] = kept
+    # What the layout calls its layers and sets ("Driving"): shown, not played.
+    if isinstance(raw.get("names"), dict):
+        names = {str(n): v.strip()[:40] for n, v in list(raw["names"].items())[:MAX_LAYERS + MAX_SETS]
+                 if _LAYER.fullmatch(str(n)) and isinstance(v, str) and v.strip()}
+        if names:
+            out["names"] = names
+    sets = raw.get("sets")
+    if isinstance(sets, dict):
+        kept = {str(n): _bindings(l) for n, l in list(sets.items())[:MAX_SETS]
+                if _LAYER.fullmatch(str(n)) and isinstance(l, dict)}
+        if kept:
+            out["sets"] = kept
     return out or None
 
 
