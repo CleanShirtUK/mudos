@@ -730,6 +730,15 @@ Phase 0 of USB account seeding, BC-250 to a desktop with the same Proton:
   Connect after collecting it. The Mudos Desktop flow collects right after
   sign-in, so this holds; re-collecting later does not.
 
+Whether Connect is signed in (B36, 2026-12-23): `ConnectSecureStorage.dat` holds
+a `RememberMeTicket` entry (names in plain text) only while the login works; one
+Ubisoft refused keeps `SessionInfo`, `user.vdat` and `store/`. Checked on the
+Steam Deck after a sign-in, two launches and a restart; Connect saves a new
+ticket at every start, so read it before Connect starts. Still not seen: a
+copied ticket that another machine used first looks good until Connect opens
+its login. “Remember me” left unticked has not been tried; without a ticket,
+Accounts shows signed out.
+
 Resolved since (see the next section):
 
 - A stale `ConnectSecureStorage.dat` no longer ends `library.clientSignIn` in

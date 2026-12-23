@@ -948,9 +948,11 @@ class Library:
             await asyncio.sleep(1)   # after_exit (a restored login) has run
             client = await provider.client()
             if client and not client.get("signedIn"):
+                text = "Its window closed before a sign-in was saved. Try again in System › Accounts."
+                if hint := getattr(provider, "client_sign_in_hint", ""):
+                    text = f"{text} {hint}"
                 self.ctx.rpc.notify("notice", {
-                    "title": f"{client.get('name') or provider.name} is not signed in",
-                    "text": "Its window closed before a sign-in was saved. Try again in System › Accounts."})
+                    "title": f"{client.get('name') or provider.name} is not signed in", "text": text})
         await self.push_provider(provider)
         self._notify_partner_changes()
 

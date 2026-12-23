@@ -56,6 +56,8 @@ GAMEPASS_API_BASE = (
 GAMEPASS_OWNERSHIP_PROBE_IDS = (1803, 3539, 635)
 CONNECT_STORAGE = "ConnectSecureStorage.dat"   # Connect's saved login (remember me)
 STALE_SUFFIX = ".mudos-stale"
+CONNECT_TICKET = b"RememberMeTicket"           # its entry that signs Connect in
+CONNECT_SESSION = b"SessionInfo"               # there with or without a ticket
 # Connect's login form (its main window, 1280x720 on the console): the email
 # field's centre as fractions of the window, measured on the BC-250.
 CONNECT_EMAIL_FIELD = (0.5, 0.306)
@@ -561,6 +563,64 @@ def _friendly_optima_error(output: str, code: int) -> str:
     return f"Ubisoft download failed: {tail[:240]}"
 
 
+def _proto_fields(data: bytes) -> list[tuple[int, Any]]:
+    """One protobuf message's (number, value) pairs; ValueError when it is not one."""
+    def varint(at: int) -> tuple[int, int]:
+        value = shift = 0
+        while at < len(data) and shift < 64:
+            byte = data[at]
+            at += 1
+            value |= (byte & 0x7F) << shift
+            if byte < 0x80:
+                return value, at
+            shift += 7
+        raise ValueError("not a protobuf message")
+
+    out: list[tuple[int, Any]] = []
+    at = 0
+    while at < len(data):
+        tag, at = varint(at)
+        value: Any
+        if tag & 7 == 0:
+            value, at = varint(at)
+        elif tag & 7 == 2:
+            size, at = varint(at)
+            if at + size > len(data):
+                raise ValueError("cut short")
+            value, at = data[at:at + size], at + size
+        else:
+            raise ValueError("not a field this file uses")
+        out.append((tag >> 3, value))
+    return out
+
+
+def connect_ticket(data: bytes) -> bool | None:
+    """Whether a ConnectSecureStorage.dat holds a remember-me ticket, without
+    which Connect asks for the sign-in; None when the file is not understood.
+
+    Seen in Connect 175 (B36): {1: {1: {1: id, 2: {1: entry, 1: entry…}}}},
+    an entry being {1: name, 2: {1: type, 3: encrypted value}}. Only the names
+    and whether a value is there are read."""
+    def inside(message: Any, number: int) -> list[bytes]:
+        if not isinstance(message, bytes):
+            raise ValueError("not a message")   # noqa: TRY004 - one error for "not understood"
+        return [value for n, value in _proto_fields(message) if n == number]
+
+    names = set()
+    try:
+        for store in inside(data, 1):
+            for owner in inside(store, 1):
+                for entries in inside(owner, 2):
+                    for entry in inside(entries, 1):
+                        if any(value for box in inside(entry, 2) for value in inside(box, 3)):
+                            names.update(inside(entry, 1))
+    except ValueError:
+        return None
+    if CONNECT_TICKET in names:
+        return True
+    return False if CONNECT_SESSION in names else None
+
+
 class UbisoftProvider(Provider):
     """First-class Mudos Ubisoft Connect provider backed by ``optima-cli``."""
 
@@ -967,6 +1027,9 @@ class UbisoftProvider(Provider):
         self._rate_limit_until = 0.0
 
     # ---- one-time Ubisoft Connect runtime sign-in --------------------------
+    # Said when its sign-in window closed without a login it can use again.
+    client_sign_in_hint = "Tick “Remember me” in Ubisoft Connect when you sign in."
+
     def client_installed(self) -> bool:
         return (
             self.connect_prefix
@@ -988,9 +1051,18 @@ class UbisoftProvider(Provider):
         return found
 
     def client_signed_in(self) -> bool:
+        """A saved login with its remember-me ticket. One Ubisoft refused
+        stays behind without it (B36). A file that cannot be read or is not
+        understood counts as signed in: Connect itself decides then."""
         if not self.client_installed():
             return False
-        return bool(self._connect_storage())
+        for dat in self._connect_storage():
+            try:
+                if connect_ticket(dat.read_bytes()) is not False:
+                    return True
+            except OSError:
+                return True
+        return False
 
     def _set_aside_connect_login(self) -> list[Path]:
         """The player is signing Connect in again: a saved login it can no
@@ -1555,7 +1627,13 @@ class UbisoftProvider(Provider):
                     return True
         return False
 
-    async def _drive_launch(self, handle: Any, raw_path: str, title: str, exe_names: set[str]) -> None:
+    async def _drive_launch(self, handle: Any, raw_path: str, title: str, exe_names: set[str],
+                            signed_in: bool | None = None) -> None:
+        """``signed_in``: as it was before Connect started. Connect spends its
+        ticket and saves a new one as it starts, so while it runs only a login
+        file that is gone counts as signed out."""
+        if signed_in is None:
+            signed_in = self.client_signed_in()
         started_at = time.monotonic()
         revealed = False
         while handle.is_running():
@@ -1565,7 +1643,7 @@ class UbisoftProvider(Provider):
                 return
             if not revealed:
                 elapsed = time.monotonic() - started_at
-                if not self.client_signed_in():
+                if not signed_in or not self._connect_storage():
                     revealed = True
                     handle.set_stage(
                         "Sign in to Ubisoft Connect…",
@@ -1599,9 +1677,10 @@ class UbisoftProvider(Provider):
         }
         title = str(game.get("title") or pid_str)
         exe_names = _game_exe_names(Path(raw_path))
+        signed_in = await asyncio.to_thread(self.client_signed_in)
 
         async def drive_launch(handle: Any) -> None:
-            await self._drive_launch(handle, raw_path, title, exe_names)
+            await self._drive_launch(handle, raw_path, title, exe_names, signed_in)
 
         return LaunchSpec(
             argv=[self._optima(), "launch", pid_str, "--path", raw_path],

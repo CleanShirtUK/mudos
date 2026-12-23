@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -758,6 +758,104 @@ class UbisoftProviderTests(unittest.IsolatedAsyncioTestCase):
                 await provider._drive_launch(handle2, td, "Riders Republic", {"ridersrepublic.exe"})
             self.assertEqual(len(handle2.revealed), 1)
             self.assertEqual(handle2.restored, 1)
+
+
+def _field(number: int, value: bytes | int) -> bytes:
+    def varint(n: int) -> bytes:
+        out = b""
+        while n > 0x7F:
+            out += bytes([n & 0x7F | 0x80])
+            n >>= 7
+        return out + bytes([n])
+    if isinstance(value, int):
+        return varint(number << 3) + varint(value)
+    return varint(number << 3 | 2) + varint(len(value)) + value
+
+
+def connect_login(**entries: bytes) -> bytes:
+    """A ConnectSecureStorage.dat laid out as Connect 175 writes it."""
+    body = b"".join(_field(1, _field(1, name.encode()) + _field(2, _field(1, 1) + _field(3, value)))
+                    for name, value in entries.items())
+    return _field(1, _field(1, _field(1, b"c" * 36) + _field(2, body)))
+
+
+class UbisoftConnectTicketTests(unittest.IsolatedAsyncioTestCase):
+    """B36: a login Ubisoft refused keeps its file, without the ticket."""
+
+    LIVE = connect_login(SessionInfo=b"s" * 5248, RememberMeTicket=b"t" * 1112)
+    DEAD = connect_login(SessionInfo=b"s" * 5248)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        paths = Paths(home=root / "home", runtime=root / "run")
+        paths.ensure()
+        self.provider = UbisoftProvider(Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket)))
+        exe = self.provider.connect_prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        self.storage = (self.provider.connect_prefix
+                        / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/ConnectSecureStorage.dat")
+        self.storage.parent.mkdir(parents=True)
+
+    def signed_in(self, data: bytes) -> bool:
+        self.storage.write_bytes(data)
+        return self.provider.client_signed_in()
+
+    def test_the_fixtures_match_the_sizes_on_the_deck(self):
+        self.assertEqual((len(self.LIVE), len(self.DEAD)), (6460, 5319))
+
+    def test_signed_in_means_a_ticket(self):
+        self.assertTrue(self.signed_in(self.LIVE))
+        self.assertTrue(self.signed_in(connect_login(RememberMeTicket=b"t", SessionInfo=b"s")))
+        self.assertFalse(self.signed_in(self.DEAD))
+        self.assertFalse(self.signed_in(connect_login(SessionInfo=b"s", RememberMeTicket=b"")))
+        self.assertFalse(self.signed_in(b""))
+
+    def test_a_file_not_understood_still_counts(self):
+        for data in (b"token-bytes", self.DEAD[:-9], b"\x00" * 40, b"\xff" * 40, connect_login(Other=b"x"),
+                     _field(1, 7), _field(1, _field(1, _field(2, 7)))):
+            self.assertTrue(self.signed_in(data), data[:20])
+        self.storage.write_bytes(self.DEAD)
+        with patch.object(Path, "read_bytes", side_effect=PermissionError):
+            self.assertTrue(self.provider.client_signed_in())
+
+    async def test_signing_in_again_moves_a_dead_login_aside(self):
+        self.storage.write_bytes(self.DEAD)
+        self.provider._optima = lambda: "/usr/bin/optima-cli"
+        self.provider.available = AsyncMock(return_value=(True, ""))
+        spec = await self.provider.client_sign_in()
+        self.assertFalse(self.storage.exists())
+        self.assertIsNotNone(spec.background_task)
+
+    async def _stages(self, before: bytes, during: bytes | None, clock) -> list[str]:
+        self.storage.write_bytes(before)
+        signed_in = self.provider.client_signed_in()
+        if during is None:
+            self.storage.unlink()
+        else:
+            self.storage.write_bytes(during)
+        stages: list[str] = []
+        ticks = iter([True] * (len(clock) - 1) + [False])
+        handle = Mock(is_running=lambda: next(ticks), set_stage=lambda stage, _detail="": stages.append(stage))
+        with (patch.object(self.provider, "_game_process_running", return_value=False),
+              patch("mudosd.providers.ubisoft.time.monotonic", side_effect=clock),
+              patch("mudosd.providers.ubisoft.asyncio.sleep", AsyncMock())):
+            await self.provider._drive_launch(handle, "/g", "Riders Republic", set(), signed_in)
+        return stages
+
+    async def test_a_dead_login_shows_the_sign_in_at_once(self):
+        self.assertEqual(await self._stages(self.DEAD, self.DEAD, [0, 1]), ["Sign in to Ubisoft Connect…"])
+
+    async def test_a_ticket_being_replaced_as_connect_starts_is_not_a_sign_out(self):
+        self.assertEqual(await self._stages(self.LIVE, self.DEAD, [0, 1, 44]), [])
+
+    async def test_a_login_removed_during_the_launch_shows_the_sign_in(self):
+        self.assertEqual(await self._stages(self.LIVE, None, [0, 1]), ["Sign in to Ubisoft Connect…"])
+
+    async def test_a_signed_in_connect_that_starts_nothing_is_shown_after_45_s(self):
+        self.assertEqual(await self._stages(self.LIVE, self.LIVE, [0, 44, 46]), ["Waiting for Riders Republic…"])
 
 
 class UbisoftStaleConnectLoginTests(unittest.IsolatedAsyncioTestCase):
