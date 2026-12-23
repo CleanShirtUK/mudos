@@ -65,7 +65,9 @@ keeps every screen readable from the sofa.
   theme's layout parts and material components so every theme draws it its
   own way; if a theme has a part for it (its Guide, Frame, Backdrop…), use it.
   No surface may look the same in every theme. (User rule, 2026-12-15; F4.)
-- **Rule: nothing on the bare wallpaper.** No menu, list, loading or empty
+- **Rule: nothing on the bare wallpaper.** (Exception: Liquid's Home, where
+  the chosen game's facts and description sit on its hero art with a `Halo`,
+  like the title; owner's call, 2026-12-23.) No menu, list, loading or empty
   message, error or block of text is drawn straight onto the wallpaper (or a
   page's background art): each has a backing panel of the theme's material.
   (User rule, 2026-12-23.) Layouts whose pages float on the wallpaper set

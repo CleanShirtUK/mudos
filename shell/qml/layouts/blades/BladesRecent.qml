@@ -156,16 +156,7 @@ FocusScope {
                 columns: 2
                 columnSpacing: 28
                 rowSpacing: 6
-                readonly property var rows: {
-                    const g = preview.g, out = []
-                    if (g.lastPlayed) out.push([qsTr("Last played"), Format.ago(g.lastPlayed)])
-                    if (g.playtime >= 60) out.push([qsTr("Play time"), Format.duration(g.playtime)])
-                    if ((g.genres || []).length) out.push([qsTr("Genre"), g.genres.slice(0, 3).join(", ")])
-                    if ((g.modes || []).length) out.push([qsTr("Players"), g.modes.slice(0, 3).join(", ")])
-                    if (g.developer || g.year)
-                        out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join("  ·\u00a0")])
-                    return out
-                }
+                readonly property var rows: Format.gameFacts(preview.g)
                 Repeater {
                     model: facts.rows.length * 2
                     Text {

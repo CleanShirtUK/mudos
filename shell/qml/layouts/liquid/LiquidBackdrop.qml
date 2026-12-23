@@ -115,8 +115,54 @@ Item {
             opacity: targetOpacity
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
 
+            // Full motion: the two arts change over in a liquid wipe the way
+            // the selection went (herodissolve), each drifting slowly while it
+            // is shown. Otherwise the plain crossfade below.
+            ShaderEffect {
+                id: dissolve
+                anchors.fill: parent
+                visible: Motion.full
+                z: 2
+                property var a: heroA
+                property var b: heroB
+                property real progress: 1
+                property real newIsB: root.useSlotB ? 1 : 0
+                property real dir: Motion.heroDirection >= 0 ? 1 : -1
+                property real aspect: width / Math.max(1, height)
+                property real aspectA: heroA.implicitWidth / Math.max(1, heroA.implicitHeight)
+                property real aspectB: heroB.implicitWidth / Math.max(1, heroB.implicitHeight)
+                property real zoomA: 1
+                property real zoomB: 1
+                property point panA: Qt.point(0, 0)
+                property point panB: Qt.point(0, 0)
+                fragmentShader: "qrc:/shaders/herodissolve.frag.qsb"
+                NumberAnimation on progress { id: wipe; running: false; from: 0; to: 1; duration: Motion.ms(720); easing.type: Easing.InOutSine }
+                // The new art drifts in a little, the way the selection went.
+                function drift(isB) {
+                    const p = isB ? "B" : "A"
+                    const anim = isB ? driftB : driftA
+                    anim.stop()
+                    dissolve["zoom" + p] = 1
+                    dissolve["pan" + p] = Qt.point(0, 0)
+                    panTo[p] = Qt.point(-dir * 0.012, -0.004)
+                    anim.start()
+                }
+                property var panTo: ({ A: Qt.point(0, 0), B: Qt.point(0, 0) })
+                ParallelAnimation {
+                    id: driftA
+                    NumberAnimation { target: dissolve; property: "zoomA"; to: 1.045; duration: Motion.ms(22000); easing.type: Easing.OutSine }
+                    PropertyAnimation { target: dissolve; property: "panA"; to: dissolve.panTo.A; duration: Motion.ms(22000); easing.type: Easing.OutSine }
+                }
+                ParallelAnimation {
+                    id: driftB
+                    NumberAnimation { target: dissolve; property: "zoomB"; to: 1.045; duration: Motion.ms(22000); easing.type: Easing.OutSine }
+                    PropertyAnimation { target: dissolve; property: "panB"; to: dissolve.panTo.B; duration: Motion.ms(22000); easing.type: Easing.OutSine }
+                }
+                onNewIsBChanged: { drift(newIsB > 0.5); wipe.restart() }
+            }
             Image {
                 id: heroA
+                visible: !Motion.full
                 anchors.fill: parent
                 source: root.heroUrlA
                 fillMode: Image.PreserveAspectCrop
@@ -135,6 +181,7 @@ Item {
             }
             Image {
                 id: heroB
+                visible: !Motion.full
                 anchors.fill: parent
                 source: root.heroUrlB
                 fillMode: Image.PreserveAspectCrop
@@ -151,7 +198,7 @@ Item {
             }
             Rectangle {   // shaded as it was when the lines showed through it, but solid
                 anchors.fill: parent
-                z: 2
+                z: 3
                 color: Qt.rgba(0, 0, 0, 0.28)
             }
         }

@@ -20,7 +20,10 @@ Item {
     Connections {
         target: Motion
         function onCued(kind) { if (kind === "boot" && Motion.full) bootIn.restart() }
-        function onSettled() { if (bootIn.running) bootIn.complete() }
+        function onSettled() {
+            if (!bootIn.running) return
+            bootIn.stop(); bar.unroll = 1; bar.labelsIn = 100; bar.lensDrop = 0
+        }
     }
     SequentialAnimation {
         id: bootIn

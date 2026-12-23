@@ -112,6 +112,8 @@ QtObject {
     property real focusPull: 0
     // Per-space hue rotation (turns), set by the home layout.
     property real hue: 0
+    // Which way the hero art changes over (1: the selection went right).
+    property int heroDirection: 1
     // The ribbons drawn in from the left, 0..1 (the boot; 1 the rest of the time).
     property real reveal: 1
     // At boot the crest goes when the cards do (Choreo.bootDelay).

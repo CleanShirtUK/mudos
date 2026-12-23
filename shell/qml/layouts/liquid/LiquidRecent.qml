@@ -21,6 +21,35 @@ FocusScope {
         onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
     }
 
+    // ---- the chosen game: its title, its line, and what there is to know ----
+    // A change of game while the player is moving fast just updates; once
+    // the selection rests between moves, the new words rise in, one after
+    // another, from the way the selection went (Motion).
+    property real changedAt: 0
+    property int travel: 1
+    property int lastShown: 0
+    property bool wordsMoving: false
+    onCurrentEntryChanged: {
+        const now = Date.now()
+        travel = row.currentIndex >= lastShown ? 1 : -1
+        Motion.heroDirection = travel
+        lastShown = row.currentIndex
+        wordsMoving = Motion.full && now - changedAt > 260 && changedAt > 0
+        changedAt = now
+        if (wordsMoving) wordsIn.restart()
+        else { wordsIn.stop(); wordsShift = 0; wordsFade = 1; wordsPlayed = 99 }
+    }
+    property real wordsShift: 0
+    property real wordsFade: 1
+    property real wordsPlayed: 99     // how many words (and facts) are in
+    ParallelAnimation {
+        id: wordsIn
+        NumberAnimation { target: tab; property: "wordsPlayed"; from: 0; to: 30; duration: Motion.ms(30 * 38) }
+        SpringAnimation { target: tab; property: "wordsShift"; from: tab.travel * 26; to: 0; spring: Motion.spring(3); damping: Motion.damping(0.4); epsilon: 0.1 }
+    }
+    // Each word's (or fact's) own share of the entrance.
+    function wordIn(i) { return Math.max(0, Math.min(1, wordsPlayed - i * 0.9)) }
+
     Halo { target: heroWords }   // over the hero art: a soft glow behind the words
     Column {
         id: heroWords
@@ -32,15 +61,29 @@ FocusScope {
         x: Theme.margin; y: 210
         width: parent.width - 2 * Theme.margin
         spacing: 12
-        Text {
+        Flow {   // the whole title, never cut (F22), a word at a time
+            id: titleWords
             width: parent.width
-            text: tab.current ? tab.current.title : ""
-            color: "white"
-            font.family: Theme.displayFont
-            font.pixelSize: Theme.textHero
-            font.weight: Font.Bold
-            wrapMode: Text.WordWrap   // the whole title, never cut (F22)
-            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.35)
+            spacing: Math.round(Theme.textHero * 0.26)
+            Repeater {
+                model: tab.current ? tab.current.title.split(/\s+/).filter(w => w) : []
+                Text {
+                    required property string modelData
+                    required property int index
+                    text: modelData
+                    color: "white"
+                    font.family: Theme.displayFont
+                    font.pixelSize: Theme.textHero
+                    font.weight: Font.Bold
+                    style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.35)
+                    // (A word longer than the line shrinks to fit rather than being cut.)
+                    width: Math.min(implicitWidth, titleWords.width)
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Theme.textTitle
+                    opacity: tab.wordIn(index)
+                    transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(index)) * 1.5; y: (1 - tab.wordIn(index)) * 22 }
+                }
+            }
         }
         Text {
             text: {
@@ -50,13 +93,98 @@ FocusScope {
                 const parts = [Format.sourceName(g)]
                 if (!g.installed) parts.push("Recently added ·\u00a0Available to install")
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
-                if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
-                if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
                 return parts.join("  ·\u00a0")
             }
             color: Qt.rgba(1, 1, 1, 0.88)
             font.family: Theme.font
             font.pixelSize: Theme.textBody
+            opacity: tab.wordIn(titleWords.children.length)
+        }
+    }
+
+    // What there is to know (4.14), in the room between the words and the
+    // cards: the facts Blades shows (Format.gameFacts) down the left, what
+    // the game is in as many whole lines as fit on the right. Home is the one
+    // place text sits on the art without a panel (owner's call, 2026-12-23):
+    // a soft halo behind it keeps it readable instead.
+    readonly property var facts: Format.gameFacts(current)
+    readonly property string about: current && current.description ? current.description.replace(/\s+/g, " ").trim() : ""
+    readonly property real aboutTop: heroWords.y + heroWords.height + 30
+    readonly property real aboutBottom: row.y + (row.height - 360) / 2 - 36
+    readonly property real aboutRoom: aboutBottom - aboutTop
+    readonly property real factHeight: 40
+    readonly property real lineHeight: Math.round(Theme.textSmall * 1.36)
+    readonly property int factsShown: Math.max(0, Math.min(facts.length, Math.floor(aboutRoom / factHeight)))
+    readonly property int aboutLines: Math.max(0, Math.min(5, Math.floor(aboutRoom / lineHeight)))
+    readonly property real factsWidth: 600
+    Item {
+        id: about
+        visible: !!tab.current
+        x: Theme.margin
+        y: tab.aboutTop
+        width: parent.width - 2 * Theme.margin
+        height: Math.max(0, tab.aboutRoom)
+        Choreo { id: aboutEnter; target: about; kinds: ["boot"]; bootDelay: 860; distance: 50 }
+        transform: [aboutEnter.shift]
+        opacity: aboutEnter.fade
+
+        Halo { target: factCol }
+        Column {
+            id: factCol
+            width: tab.factsWidth
+            Repeater {
+                model: tab.facts.slice(0, tab.factsShown)
+                Row {
+                    required property var modelData
+                    required property int index
+                    height: tab.factHeight
+                    spacing: 18
+                    opacity: tab.wordIn(index + 2)
+                    transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(index + 2)) }
+                    Text {
+                        width: 190
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData[0]
+                        color: Qt.rgba(1, 1, 1, 0.66)
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall - 4
+                        font.weight: Font.DemiBold
+                        font.capitalization: Font.AllUppercase
+                        font.letterSpacing: 1
+                        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+                    }
+                    Text {
+                        width: tab.factsWidth - 208
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData[1]
+                        color: "white"
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textBody - 2
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+                    }
+                }
+            }
+        }
+        Halo { target: aboutText }
+        Text {   // what it is: whole lines only (never clip)
+            id: aboutText
+            visible: tab.aboutLines > 0 && tab.about !== ""
+            x: tab.factsShown > 0 ? tab.factsWidth + 60 : 0
+            width: Math.min(860, parent.width - x)
+            text: tab.about
+            color: Qt.rgba(1, 1, 1, 0.9)
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            lineHeight: tab.lineHeight
+            lineHeightMode: Text.FixedHeight
+            wrapMode: Text.WordWrap
+            maximumLineCount: Math.max(1, tab.aboutLines)
+            elide: Text.ElideRight
+            style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
+            opacity: tab.wordIn(tab.factsShown + 3)
+            transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(tab.factsShown + 3)) }
         }
     }
 

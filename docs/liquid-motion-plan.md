@@ -454,19 +454,19 @@ and the cards start at y ≈ 554, leaving about 200 px of wallpaper (about
 110 px when the title wraps). Fill it with what Blades' Home already shows for
 the selected game (`BladesRecent.qml`, OBS-06) (decided 2026-12-23):
 
-- **Facts**, in one row across the width: *Last played*, *Play time*,
-  *Genre*, *Players*, *Developer · year*. Each is a small caps label over its
-  value, as in Blades. The facts are worked out by one shared function, used
-  by both layouts, so they never disagree. *Last played* and *play time*
-  then come out of the line under the title, which keeps the source and the
-  status (Paused, Recently installed, Available to install).
-- **What it is:** the description, as many whole lines as fit in the space
-  left (two at most with a one-line title, none when the title wraps), cut
-  only between lines (never clip).
-- **Backing:** the facts and the description are content to read, so they sit
-  on a glass panel (`Backing`), as the README requires on the bare wallpaper.
-  The title keeps its `Halo`. The panel stays the same size from game to
-  game: a game with fewer facts leaves gaps, not a smaller panel (no pop-in).
+- **Facts down the left, description on the right** (changed 2026-12-23,
+  owner: one row across was too horizontal). The facts are *Last played*,
+  *Play time*, *Genre*, *Players*, *Developer · year*, each a small caps
+  label beside its value. They are worked out by one shared function
+  (`Format.gameFacts`), used by both layouts, so they never disagree. *Last
+  played* and *play time* come out of the line under the title, which keeps
+  the source and the status.
+- **What it is:** the description, as many whole lines as fit (up to five),
+  cut only between lines (never clip).
+- **No panel on Home** (owner's call, 2026-12-23): the facts and the
+  description sit on the hero art with a soft `Halo`, like the title. Home is
+  the one exception to "nothing on the bare wallpaper"
+  (docs/themes/README.md).
 - **Loading:** metadata (genres, developer, description) can arrive after the
   game is selected. Its slots show placeholders until it does (4.13).
 - **Motion:** the facts and description change with the title (4.5). The old

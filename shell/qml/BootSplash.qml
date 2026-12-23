@@ -128,7 +128,10 @@ FocusScope {
     }
     Connections {
         target: Motion
-        function onSettled() { if (finale.running) finale.complete() }
+        function onSettled() {
+            if (!finale.running) return
+            finale.stop(); ground.opacity = 0; logo.opacity = 0; drop.opacity = 0; splash.playing = false
+        }
     }
 
     // ---- View + Menu held: recovery ------------------------------------------------

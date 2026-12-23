@@ -70,6 +70,20 @@ QtObject {
         }
         return end > 0 ? t.slice(0, end) : t
     }
+    // What there is to know about a game at a glance, as [label, value]
+    // pairs: both layouts' Home show these (Blades beside its list, Liquid
+    // between the title and the cards), so they never disagree.
+    function gameFacts(g) {
+        const out = []
+        if (!g) return out
+        if (g.lastPlayed) out.push([qsTr("Last played"), ago(g.lastPlayed)])
+        if (g.playtime >= 60) out.push([qsTr("Play time"), duration(g.playtime)])
+        if ((g.genres || []).length) out.push([qsTr("Genre"), g.genres.slice(0, 3).join(", ")])
+        if ((g.modes || []).length) out.push([qsTr("Players"), g.modes.slice(0, 3).join(", ")])
+        if (g.developer || g.year)
+            out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join("  ·\u00a0")])
+        return out
+    }
     function bytes(n) {
         if (!n || n <= 0) return ""
         const units = ["B", "KB", "MB", "GB", "TB"]

@@ -52,6 +52,9 @@ Item {
         pause.duration = wait
         run.start()
     }
+    // Where it ends, at once (a button during the boot, Reduced motion).
+    // (complete() leaves an animation that has not started where it was.)
+    function rest() { run.stop(); dx = 0; dy = 0; sc = 1; fade = 1 }
     SequentialAnimation {
         id: run
         PauseAnimation { id: pause }
@@ -66,8 +69,8 @@ Item {
     Connections {
         target: Motion
         function onCued() { choreo.play(0) }
-        function onSettled() { run.complete() }
-        function onFullChanged() { if (!Motion.full) { run.stop(); choreo.dx = 0; choreo.dy = 0; choreo.sc = 1; choreo.fade = 1 } }
+        function onSettled() { choreo.rest() }
+        function onFullChanged() { if (!Motion.full) choreo.rest() }
     }
     Component.onCompleted: if (Motion.inBeat()) Qt.callLater(() => choreo.play(Motion.sinceBeat()))
 }
