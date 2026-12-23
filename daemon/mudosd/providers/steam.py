@@ -986,13 +986,22 @@ class SteamProvider(Provider):
 
     async def wait_client_signed_in(self, timeout: float) -> bool:
         """Until Valve's running client has signed in (its web helper up and
-        its connection log at Logged On). False if it stops or time runs out."""
+        its connection log at Logged On). False if it stops or time runs out.
+
+        A client that is starting has no "steam" process for moments at a time
+        (steam.sh, then again inside its runtime's container), so only one
+        missing for CLIENT_GONE_GRACE has stopped. Taking the first miss for
+        an answer gave up 24 ms after starting it."""
         loop = asyncio.get_running_loop()
         end = loop.time() + timeout
+        seen = loop.time()
         while True:
             if await self._client_usable():
                 return True
-            if not await asyncio.to_thread(_steam_running) or loop.time() >= end:
+            now = loop.time()
+            if await asyncio.to_thread(_steam_running):
+                seen = now
+            if now - seen >= CLIENT_GONE_GRACE or now >= end:
                 return False
             await asyncio.sleep(CLIENT_POLL)
 
@@ -1174,6 +1183,7 @@ def _no_linux_build(err: Exception) -> bool:
 
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
 CLIENT_SIGN_IN_WAIT = 90   # seconds a launch waits for the client to sign in
+CLIENT_GONE_GRACE = 8      # seconds without a "steam" process before the client counts as stopped
 CLIENT_POLL = 1.0
 CLIENT_QR_TIMEOUT = 600        # seconds a client sign-in code is kept fresh for
 CLIENT_BOOTSTRAP_WAIT = 1200   # seconds a first client start may take (its runtime download)

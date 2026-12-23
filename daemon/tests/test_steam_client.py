@@ -256,6 +256,7 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
 
         from mudosd.providers import steam
         p, stages, state, patches = self._provider(running=True, usable=[False])
+        patches.append(mock.patch.object(steam, "CLIENT_GONE_GRACE", 0.05))
         state["running"] = False
         for pt in patches:
             pt.start()
@@ -264,6 +265,13 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
         finally:
             for pt in patches:
                 pt.stop()
+
+    async def test_wait_outlasts_the_gaps_in_a_starting_client(self):
+        """steam re-executes itself as it starts: no "steam" process at first."""
+        p, stages, state, patches = self._provider(running=False, usable=[False, False, False, True])
+        spec = await self._launch(p, patches)      # started, but never seen running
+        p._start_client.assert_awaited_once()
+        self.assertFalse(spec.retry_quick_exit)
 
 
 class StartAgainTest(unittest.IsolatedAsyncioTestCase):
