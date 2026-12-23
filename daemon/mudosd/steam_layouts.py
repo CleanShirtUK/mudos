@@ -176,6 +176,9 @@ _XINPUT = {
     "TRIGGER_LEFT": "lt", "TRIGGER_RIGHT": "rt", "JOYSTICK_LEFT": "l3", "JOYSTICK_RIGHT": "r3",
     "START": "start", "SELECT": "select", "BACK": "select",
     "DPAD_UP": "up", "DPAD_DOWN": "down", "DPAD_LEFT": "left", "DPAD_RIGHT": "right",
+    # A stick pushed all the way (Descenders' tricks: a bumper with a stick).
+    "LSTICK_UP": "ls_up", "LSTICK_DOWN": "ls_down", "LSTICK_LEFT": "ls_left", "LSTICK_RIGHT": "ls_right",
+    "RSTICK_UP": "rs_up", "RSTICK_DOWN": "rs_down", "RSTICK_LEFT": "rs_left", "RSTICK_RIGHT": "rs_right",
 }
 # Steam's input names in each group mode -> the engine's button names.
 _SWITCHES = {
@@ -219,20 +222,38 @@ def _output(binding: str, layers: dict[str, str]) -> str:
     return _action(binding)
 
 
-def _activators(node: object, layers: dict[str, str], report: set[str]) -> object:
+def _label(binding: str) -> str:
+    """The name a layout gives a binding ("xinput_button SHOULDER_LEFT,
+    Superman, , " is Superman): what the game does with it."""
+    parts = [p.strip() for p in binding.split(",")]
+    label = parts[1] if len(parts) > 1 else ""
+    return "" if label.startswith("#") else label[:40]
+
+
+def _activators(node: object, layers: dict[str, str], report: set[str], labels: list[str] | None = None) -> object:
     acts = _get(node, "activators")
     if not isinstance(acts, list):
         return None
     out: dict = {}
+    # An input may have several activators of one kind (Descenders' Y: two
+    # Full_Press, LT and L3, a checkpoint): all of them play.
+    gathered: dict[str, list[str]] = {}
+    skipped = False
     for kind, act in acts:
-        outputs = [o for b in _all(_get(act, "bindings"), "binding") if isinstance(b, str) and (o := _output(b, layers))]
+        bindings = [b for b in _all(_get(act, "bindings"), "binding") if isinstance(b, str)]
+        outputs = [o for b in bindings if (o := _output(b, layers))]
         settings = _get(act, "settings")
         key = {"full_press": "press", "long_press": "long", "double_press": "double", "release": "release"}.get(kind.lower())
         if key is None:
             report.add(f"{kind.replace('_', ' ').lower()} activators")
+            skipped = True
             continue
+        if labels is not None and key == "press":
+            labels.extend(t for b in bindings if (t := _label(b)))
         if not outputs:
             continue
+        outputs = list(dict.fromkeys(gathered.get(key, []) + outputs))
+        gathered[key] = outputs
         # Several keys pressed together are one key output ("key:a+b").
         keys = [o[4:] for o in outputs if o.startswith("key:")]
         out[key] = outputs[0] if len(outputs) == 1 else (
@@ -242,17 +263,25 @@ def _activators(node: object, layers: dict[str, str], report: set[str]) -> objec
         if key == "press" and str(_get(settings, "repeat") or "0") == "1":
             rate = str(_get(settings, "repeat_rate") or "")
             out["turbo"] = int(rate) if rate.isdecimal() else 100
+    # Half of what an input does is no good (Descenders' A: a start press that
+    # holds the stick down, a release that lets it up): only its press plays.
+    if skipped:
+        return out.get("press")
     if set(out) == {"press"}:
         return out["press"]
     return out or None
 
 
-def _inputs(group: object, names: dict[str, str], buttons: dict, layers: dict, report: set[str]) -> None:
+def _inputs(group: object, names: dict[str, str], buttons: dict, layers: dict, report: set[str],
+            labels: dict | None = None) -> None:
     inputs = _get(group, "inputs")
     for name, node in inputs if isinstance(inputs, list) else []:
         button = names.get(name.lower())
-        if button and (act := _activators(node, layers, report)) is not None:
+        said: list[str] = []
+        if button and (act := _activators(node, layers, report, said)) is not None:
             buttons[button] = act
+        if button and said and labels is not None:
+            labels[button] = said[0]
 
 
 def _stick_layout(group: object, own: str, layers: dict, report: set[str]) -> tuple[dict, dict]:
@@ -323,6 +352,7 @@ def _preset_layout(groups: dict, preset: object, layers: dict, report: set[str])
     sources = _get(preset, "group_source_bindings")
     out: dict = {}
     buttons: dict = {}
+    labels: dict = {}   # what the layout calls each button's binding
     for gid, value in sources if isinstance(sources, list) else []:
         words = str(value).lower().split()
         if len(words) < 2 or words[1] != "active" or gid not in groups:
@@ -337,22 +367,22 @@ def _preset_layout(groups: dict, preset: object, layers: dict, report: set[str])
             report.add(f"{mode.replace('_', ' ')} on the {source.replace('_', ' ')}")
             continue
         if source == "button_diamond":
-            _inputs(group, _FACE, buttons, layers, report)
+            _inputs(group, _FACE, buttons, layers, report, labels)
         elif source == "dpad":
-            _inputs(group, _DPAD, buttons, layers, report)
+            _inputs(group, _DPAD, buttons, layers, report, labels)
         elif source == "switch":
-            _inputs(group, _SWITCHES, buttons, layers, report)
+            _inputs(group, _SWITCHES, buttons, layers, report, labels)
         elif source in _STICK_SOURCES:
             key, click, own = _STICK_SOURCES[source]
             stick, _ = _stick_layout(group, own, layers, report)
             if stick:
                 out[key] = stick
-            _inputs(group, {"click": click}, buttons, layers, report)
+            _inputs(group, {"click": click}, buttons, layers, report, labels)
         elif source in _PAD_SOURCES:
             key, click = _PAD_SOURCES[source]
             if pad := _pad_layout(group, layers, report):
                 out[key] = pad
-            _inputs(group, {"click": click}, buttons, layers, report)
+            _inputs(group, {"click": click}, buttons, layers, report, labels)
         elif source in _TRIGGER_SOURCES:
             key, own = _TRIGGER_SOURCES[source]
             mode = str(_get(group, "mode") or "").lower()
@@ -372,6 +402,8 @@ def _preset_layout(groups: dict, preset: object, layers: dict, report: set[str])
             report.add(f"{source.replace('_', ' ')}")
     if buttons:
         out["buttons"] = buttons
+    if labels:
+        out["labels"] = labels
     return out
 
 
@@ -448,6 +480,9 @@ def _kind(layout: dict) -> str:
     for name, act in (layout.get("buttons") or {}).items():
         if name not in _STANDARD or (isinstance(act, dict) and set(act) - {"press"}):
             return "engine"          # back paddles, long and double presses, turbo
+        # A button sending other pad buttons (Y as LT and L3), or a stick.
+        if any(o.startswith("pad:") for o in _flat(act)) and _flat(act) != [f"pad:{name}"]:
+            return "engine"
         for o in _flat(act):
             if o.startswith(("layer:", "toggle:")):
                 return "engine"

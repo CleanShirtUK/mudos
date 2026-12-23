@@ -117,5 +117,46 @@ class PadTypeTest(unittest.TestCase):
             self.assertEqual(pad_type_env(path), {})
 
 
+# The parts of "Decenders QoL 2" (Steam Community, Descenders) that came
+# across wrong on the Deck (2026-12-23).
+TRICKS = """"controller_mappings" { "title" "Decenders QoL 2"
+ "group" { "id" "0" "mode" "four_buttons" "inputs" {
+  "button_a" { "activators" {
+   "start_press" { "bindings" { "binding" "xinput_button RSTICK_DOWN, Jump/Select, , " } }
+   "release" { "bindings" { "binding" "xinput_button RSTICK_UP, , " } }
+   "Full_Press" { "bindings" { "binding" "xinput_button A, , " } } } }
+  "button_y" { "activators" {
+   "Full_Press" { "bindings" { "binding" "xinput_button TRIGGER_LEFT, Place checkpoint, , " } }
+   "Full_Press" { "bindings" { "binding" "xinput_button JOYSTICK_LEFT, , " } } } } } }
+ "group" { "id" "7" "mode" "switches" "inputs" {
+  "right_bumper" { "activators" {
+   "Full_Press" { "bindings" { "binding" "xinput_button SHOULDER_LEFT, Superman, , " } }
+   "Full_Press" { "bindings" { "binding" "xinput_button RSTICK_DOWN, , " } } } } } }
+ "preset" { "id" "0" "name" "Default" "group_source_bindings" {
+  "0" "button_diamond active" "7" "switch active" } } }"""
+
+
+class SteamTricksTest(unittest.TestCase):
+    def test_every_activator_of_a_kind_plays_and_keeps_its_name(self):
+        profile = parse_layout(TRICKS)
+        buttons, labels = profile["layout"]["buttons"], profile["layout"]["labels"]
+        self.assertEqual(buttons["y"], ["pad:lt", "pad:l3"], "both Full_Press activators")
+        self.assertEqual(buttons["rb"], ["pad:lb", "pad:rs_down"], "a stick pushed")
+        self.assertEqual(labels, {"y": "Place checkpoint", "rb": "Superman"})
+
+    def test_an_input_half_played_plays_only_its_press(self):
+        profile = parse_layout(TRICKS)
+        # A's start press is not played: its release (the stick let up) must
+        # not be either. Only its press remains: A itself, so left out.
+        self.assertNotIn("a", profile["layout"]["buttons"])
+        self.assertIn("start press activators", profile["unsupported"])
+
+    def test_labels_and_stick_outputs_survive_sanitizing(self):
+        clean = input_layouts.sanitize({"buttons": {"rb": ["pad:lb", "pad:rs_down"]},
+                                        "labels": {"rb": "Superman", "nope": "x", "lb": 7}})
+        self.assertEqual(clean["buttons"]["rb"], ["pad:lb", "pad:rs_down"])
+        self.assertEqual(clean["labels"], {"rb": "Superman"})
+
+
 if __name__ == "__main__":
     unittest.main()

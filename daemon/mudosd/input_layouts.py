@@ -19,7 +19,8 @@ BUTTONS = {
     "l3_touch", "r3_touch", "lpad_click", "rpad_click", "cpad_click", "lt_top", "rt_top",
 }
 PAD_OUTPUTS = {"a", "b", "x", "y", "lb", "rb", "lt", "rt", "l3", "r3", "start", "select",
-               "up", "down", "left", "right"}
+               "up", "down", "left", "right",
+               "ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right"}
 MOUSE_OUTPUTS = {"1", "2", "3", "4", "5", "8", "9"}
 _KEY = re.compile(r"[A-Za-z0-9_]{1,16}")
 _LAYER = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
@@ -151,6 +152,12 @@ def _bindings(raw: dict) -> dict:
             buttons["+".join(parts)] = []     # does nothing (a pad button turned off)
     if buttons:
         out["buttons"] = buttons
+    # What the layout calls a button's binding ("Superman"): shown, not played.
+    if isinstance(raw.get("labels"), dict):
+        labels = {str(n): v.strip()[:40] for n, v in list(raw["labels"].items())[:64]
+                  if str(n) in BUTTONS and isinstance(v, str) and v.strip()}
+        if labels:
+            out["labels"] = labels
     for key, clean in (("leftStick", _stick), ("rightStick", _stick), ("leftTrigger", _trigger),
                        ("rightTrigger", _trigger), ("leftPad", _trackpad), ("rightPad", _trackpad),
                        ("centerPad", _trackpad), ("gyro", _gyro)):

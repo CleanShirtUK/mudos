@@ -87,7 +87,12 @@ Item {
     function output(o) {
         if (typeof o !== "string") return ""
         const [kind, rest] = [o.slice(0, o.indexOf(":")), o.slice(o.indexOf(":") + 1)]
-        if (kind === "pad") return rest === "l3" ? qsTr("Left stick click") : rest === "r3" ? qsTr("Right stick click") : name(rest)
+        if (kind === "pad") {
+            const stick = /^(l|r)s_(up|down|left|right)$/.exec(rest)
+            if (stick) return qsTr("%1 %2").arg(stick[1] === "l" ? qsTr("Left stick") : qsTr("Right stick"))
+                                         .arg(({ up: "↑", down: "↓", left: "←", right: "→" })[stick[2]])
+            return rest === "l3" ? qsTr("Left stick click") : rest === "r3" ? qsTr("Right stick click") : name(rest)
+        }
         if (kind === "key") return action(o)
         if (kind === "mouse") return mouseNames[o] || (rest === "8" ? qsTr("Mouse back") : rest === "9" ? qsTr("Mouse forward") : o)
         if (kind === "layer") return qsTr("Hold layer %1").arg(rest)
@@ -127,18 +132,24 @@ Item {
                   buttons: qsTr("Buttons"),
                   joystick: p.target === "left" ? qsTr("Left stick") : qsTr("Right stick") })[p.mode] || ""
     }
+    // What the layout calls a button's binding ("Superman"), else its outputs.
+    function named(button, fallback) {
+        const label = (layout.labels || {})[button]
+        return label || fallback
+    }
     function layoutSays(control) {
         const buttons = layout.buttons || {}
+        const labels = layout.labels || {}
         let said = ""
         if (control === "ls" || control === "rs") {
             const left = control === "ls"
             const move = stickWords(layout[left ? "leftStick" : "rightStick"], left)
-            const click = outputs(buttons[left ? "l3" : "r3"])
+            const click = labels[left ? "l3" : "r3"] || outputs(buttons[left ? "l3" : "r3"])
             said = [move, click ? qsTr("click %1").arg(click) : ""].filter(t => t).join(" · ")
         } else if (control === "lt" || control === "rt") {
-            said = triggerWords(layout[control === "lt" ? "leftTrigger" : "rightTrigger"]) || outputs(buttons[control])
+            said = labels[control] || triggerWords(layout[control === "lt" ? "leftTrigger" : "rightTrigger"]) || outputs(buttons[control])
         } else {
-            said = outputs(buttons[control])
+            said = labels[control] || outputs(buttons[control])
         }
         return said
     }
@@ -150,7 +161,7 @@ Item {
         const out = []
         for (const b of ["l4", "l5", "r4", "r5"])
             if (buttons[b] !== undefined && outputs(buttons[b]) !== qsTr("Nothing"))
-                out.push(qsTr("%1: %2").arg(b.toUpperCase()).arg(outputs(buttons[b])))
+                out.push(qsTr("%1: %2").arg(b.toUpperCase()).arg(named(b, outputs(buttons[b]))))
         const pads = [["leftPad", qsTr("Left trackpad")], ["rightPad", qsTr("Right trackpad")], ["centerPad", qsTr("Touchpad")]]
         for (const [key, label] of pads)
             if (layout[key] && layout[key].mode !== "none") out.push(qsTr("%1: %2").arg(label).arg(padWords(layout[key])))

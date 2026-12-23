@@ -46,6 +46,9 @@ pub enum PadOut {
     Right,
     LeftTrigger,
     RightTrigger,
+    /// A stick pushed all the way: the axis (0 left x, 1 left y, 2 right x,
+    /// 3 right y) and its direction (-1 up or left, 1 down or right).
+    Stick(usize, i8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -75,6 +78,14 @@ fn pad_out(name: &str) -> Option<PadOut> {
         "right" => PadOut::Right,
         "lt" => PadOut::LeftTrigger,
         "rt" => PadOut::RightTrigger,
+        "ls_up" => PadOut::Stick(1, -1),
+        "ls_down" => PadOut::Stick(1, 1),
+        "ls_left" => PadOut::Stick(0, -1),
+        "ls_right" => PadOut::Stick(0, 1),
+        "rs_up" => PadOut::Stick(3, -1),
+        "rs_down" => PadOut::Stick(3, 1),
+        "rs_left" => PadOut::Stick(2, -1),
+        "rs_right" => PadOut::Stick(2, 1),
         _ => return None,
     })
 }
@@ -744,6 +755,7 @@ impl Player {
                 Output::Pad(PadOut::Right) => f.pad.hat.0 = 1,
                 Output::Pad(PadOut::LeftTrigger) => triggers[0] = 1.0,
                 Output::Pad(PadOut::RightTrigger) => triggers[1] = 1.0,
+                Output::Pad(PadOut::Stick(i, dir)) => sticks[i] = f32::from(dir),
                 Output::Key(k) => {
                     f.keys.insert(k);
                 }
@@ -963,6 +975,20 @@ mod tests {
         assert_eq!(f.pad.sticks[0], 32767);
         assert_eq!(f.pad.triggers[1], 255);
         assert!(f.keys.is_empty());   // the paddle does nothing
+    }
+
+    #[test]
+    fn a_button_can_push_a_stick() {
+        // Descenders' tricks: a bumper with the right stick pushed up.
+        let l = Layout::parse(&json!({"buttons": {"lb": ["pad:lb", "pad:rs_up"], "rb": ["pad:lb", "pad:rs_down"]}}));
+        let mut p = Player::new(l);
+        let f = p.frame(&st(&[Button::LeftBumper]), Instant::now());
+        assert!(f.pad.buttons[4]);
+        assert_eq!(f.pad.sticks[3], -32767);
+        let f = p.frame(&st(&[Button::RightBumper]), Instant::now());
+        assert!(f.pad.buttons[4] && !f.pad.buttons[5]);
+        assert_eq!(f.pad.sticks[3], 32767);
+        assert_eq!(p.frame(&st(&[]), Instant::now()).pad.sticks[3], 0);
     }
 
     #[test]
