@@ -15,9 +15,7 @@ ShaderEffect {
     property real idle: 0
     property real strength: selected ? 1 : 0
     Behavior on strength { NumberAnimation { duration: Motion.ms(selected ? 90 : Theme.normal) } }
-    // One angle whichever way the selection moves: tilted by the lens's
-    // sideways speed it swung about from frame to frame (thin bands flying).
-    readonly property real leaning: 0
+    // (lean is not used: the band keeps one angle, cardsheen.frag.)
     fragmentShader: "qrc:/shaders/cardsheen.frag.qsb"
     // The sweep starts once the lens has landed on the card (Motion.lensMoving),
     // whichever way it came: started at once, it ran under the moving lens on
