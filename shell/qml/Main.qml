@@ -1499,6 +1499,11 @@ Window {
             sourceComponent: GuideMenu { shell: home; game: home.runningGame.title ? home.runningGame : ({ title: "A game" }); focus: true }
             onLoaded: item.forceActiveFocus()
         }
+        Shortcut {   // development: everything at a fifth of its speed, to judge the motion
+            sequence: "F9"
+            enabled: !Gamescope.available
+            onActivated: Motion.timeScale = Motion.timeScale < 1 ? 1 : 0.2
+        }
         Shortcut {   // previewing the first-run pages, likewise
             sequence: "F11"
             enabled: !Gamescope.available

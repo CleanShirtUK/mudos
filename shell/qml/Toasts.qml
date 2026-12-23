@@ -5,24 +5,31 @@ import Mudos
 Item {
     id: root
     function show(text, kind, artwork) {
-        model.append({ text: text, kind: kind, artwork: artwork || "", born: Date.now() })
+        model.append({ text: text, kind: kind, artwork: artwork || "", born: Date.now(), leaving: false })
         if (model.count > 4) model.remove(0)
         expiry.restart()
+        Sounds.play(kind === "bad" ? "error" : "toast")
     }
     ListModel { id: model }
+    readonly property int drain: Motion.full ? 360 : 0
     Timer {
         id: expiry
         interval: 500
         repeat: true
         onTriggered: {
+            // Each drains away (leaving) before it goes, the rest sliding up.
             const now = Date.now()
-            while (model.count && now - model.get(0).born > 5000) model.remove(0)
+            for (let i = 0; i < model.count; i++)
+                if (now - model.get(i).born > 5000) model.setProperty(i, "leaving", true)
+            while (model.count && now - model.get(0).born > 5000 + root.drain) model.remove(0)
             if (!model.count) stop()
         }
     }
     Column {
         anchors { top: parent.top; right: parent.right; topMargin: 120; rightMargin: Theme.margin }
         spacing: 12
+        // Liquid: the others slide to their new place when one comes or goes.
+        move: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         Repeater {
             model: model
             Rectangle {
@@ -30,7 +37,29 @@ Item {
                 required property string text
                 required property string kind
                 required property string artwork
-                readonly property int inset: picture.visible ? 80 : 0
+                required property bool leaving
+                // Room for its picture from the start (it does not widen when
+                // the picture arrives): an empty square until then.
+                readonly property int inset: artwork !== "" ? 80 : 0
+                // Liquid: it pours in from the right, a bead that finds its
+                // width, and drains away again before it goes.
+                property real pour: Motion.full ? 0 : 1
+                Component.onCompleted: if (Motion.full) pouring.start()
+                SpringAnimation on pour { id: pouring; running: false; to: 1; spring: Motion.spring(3.6); damping: Motion.damping(0.42); epsilon: 0.002 }
+                onLeavingChanged: if (leaving && Motion.full) { pouring.stop(); draining.start() }
+                NumberAnimation on pour { id: draining; running: false; to: 0; duration: Motion.ms(340); easing.type: Easing.InCubic }
+                opacity: Math.max(0, Math.min(1, pour * 1.6))
+                transform: [
+                    Scale { origin.x: notice.width; origin.y: notice.height / 2; xScale: 0.25 + 0.75 * notice.pour; yScale: 0.6 + 0.4 * Math.min(1, notice.pour * 1.3) },
+                    Translate { x: 60 * (1 - notice.pour) }
+                ]
+                Placeholder {
+                    x: 24
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 64; height: 64
+                    shape: "card"
+                    visible: parent.artwork !== "" && picture.status !== Image.Ready
+                }
                 readonly property bool blade: Theme.layout === "blades"
                 Image {
                     id: picture
