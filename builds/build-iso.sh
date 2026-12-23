@@ -378,6 +378,11 @@ prebuild() {
     cp "$STAGED/airootfs/opt/mudos-src/.mudos-release" "$out/source" 2>/dev/null || true
     prebuild_inputplumber "$user" "$home" "$out" ||
         echo "warning: no patched InputPlumber in this image: consoles will compile it" >&2
+    log "compiling the input engine"
+    local inputd=$home/.cache/mudos/inputd-target
+    sudo -u "$user" cargo build --quiet --release --locked --manifest-path "$SRC/inputd/Cargo.toml" \
+        --target-dir "$inputd" && cp "$inputd/release/mudos-inputd" "$out/" ||
+        echo "warning: no input engine in this image: consoles will compile it" >&2
     chown -R root:root "$out"
 }
 prebuild || echo "warning: no prebuilt binaries in this image: consoles will compile the shell and RetroArch" >&2

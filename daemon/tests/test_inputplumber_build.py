@@ -47,7 +47,7 @@ class WrapperTest(unittest.TestCase):
 class PatchesTest(unittest.TestCase):
     def test_the_patches_are_numbered_and_only_touch_the_unified_gamepad(self):
         patches = sorted((HERE / "patches").glob("*.patch"))
-        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003"])
+        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005"])
         for p in patches:
             touched = set(re.findall(r"^diff --git a/(\S+)", p.read_text(), re.MULTILINE))
             self.assertTrue(touched)
@@ -66,6 +66,43 @@ class InstallTest(unittest.TestCase):
 
     def test_the_installed_system_gets_the_package(self):
         self.assertIn('"inputplumber"', (ROOT / "builds/common/mudos-live-installer").read_text())
+
+
+class InputEngineTest(unittest.TestCase):
+    """No app reads a pad's raw HID: only the input engine hears the pads."""
+
+    RULES = ROOT / "system/udev/rules.d"
+
+    def test_no_rule_gives_the_console_user_raw_hid(self):
+        for rules in self.RULES.glob("*.rules"):
+            for line in rules.read_text().splitlines():
+                if "hidraw" in line and not line.lstrip().startswith("#"):
+                    self.assertNotIn('TAG+="uaccess"', line, f"{rules.name}: {line}")
+
+    def test_rules_have_no_comments_at_line_ends(self):
+        # udev drops the whole line ("Invalid key/value pair").
+        for rules in self.RULES.glob("*.rules"):
+            for line in rules.read_text().splitlines():
+                if not line.lstrip().startswith("#"):
+                    self.assertNotRegex(line, r'"\s+#', f"{rules.name}: {line}")
+
+    def test_inputplumbers_own_grants_are_taken_back(self):
+        text = (self.RULES / "71-mudos-input.rules").read_text()
+        for vendor in ("28DE", "054C"):   # 60-inputplumber-uaccess.rules
+            self.assertRegex(text, rf'KERNELS=="000\[356\]:{vendor}:\*", TAG-="uaccess"')
+        self.assertRegex(text, r'0003:1D50:616A.*OWNER="mudos-input".*MODE="0600"')
+        # It must sort before 73-seat-late.rules, which applies the tag.
+        self.assertLess("71-mudos-input.rules", "73-seat-late.rules")
+
+    def test_the_engine_is_installed_with_its_user_and_released_on_stop(self):
+        text = (ROOT / "install.sh").read_text()
+        self.assertIn("mudos-inputd.service", text)
+        self.assertIn("rm -f /etc/udev/rules.d/70-mudos-controllers.rules", text)
+        unit = (ROOT / "system/systemd/system/mudos-inputd.service").read_text()
+        self.assertIn("User=mudos-input", unit)
+        self.assertIn("ExecStopPost=/usr/lib/mudos/bin/mudos-inputd --release", unit)
+        users = (ROOT / "system/sysusers.d/mudos-input.conf").read_text()
+        self.assertIn("m mudos-input inputplumber", users)
 
 
 if __name__ == "__main__":

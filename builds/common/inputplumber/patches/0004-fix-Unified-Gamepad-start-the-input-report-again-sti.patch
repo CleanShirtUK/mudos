@@ -1,0 +1,42 @@
+From ae53a29dedbf6fe3f013af213f5697005f321187 Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:18:20 +0000
+Subject: [PATCH] fix(Unified Gamepad): start the input report again, sticks
+ centred, when capabilities change
+
+---
+ src/input/target/unified_gamepad.rs | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/src/input/target/unified_gamepad.rs b/src/input/target/unified_gamepad.rs
+index ea025c8..b5fa717 100644
+--- a/src/input/target/unified_gamepad.rs
++++ b/src/input/target/unified_gamepad.rs
+@@ -145,6 +145,27 @@ impl UnifiedGamepadDevice {
+         }
+         log::debug!("Using capability report: {}", self.capability_report);
+ 
++        // The report's layout follows the capabilities, so start it again, with
++        // the sticks centred: an all-zero stick reads as pushed fully up-left
++        // until it first moves.
++        self.state = InputDataReport::default();
++        for capability in [
++            InputCapability::GamepadAxisLeftStick,
++            InputCapability::GamepadAxisRightStick,
++        ] {
++            let centre = UInt16Vector2Update {
++                x: Some(u16::MAX / 2 + 1),
++                y: Some(u16::MAX / 2 + 1),
++            };
++            let update = StateUpdate {
++                capability,
++                value: ValueUpdate::UInt16Vector2(centre),
++            };
++            if let Err(e) = self.state.update(&self.capability_report, update) {
++                log::debug!("Not centring {capability:?}: {e}");
++            }
++        }
++
+         // Inform the composite device that the capabilities have changed
+         if let Some(dbus_path) = self.dbus_path.clone() {
+             log::debug!("Updating composite device with new capabilities");

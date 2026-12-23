@@ -1,0 +1,33 @@
+[Unit]
+Description=Mudos input engine (owns the controllers; games get virtual pads)
+Documentation=file:///usr/share/doc/mudos/input-engine.md
+After=inputplumber.service systemd-udevd.service
+Wants=inputplumber.service
+
+[Service]
+# Its own user: only it may open InputPlumber's unified gamepads (udev), so a
+# game running as the console user cannot read a pad around it.
+User=mudos-input
+Group=mudos-input
+SupplementaryGroups=inputplumber
+RuntimeDirectory=mudos-input
+RuntimeDirectoryMode=0755
+ExecStart=/usr/lib/mudos/bin/mudos-inputd
+# Whatever stopped it (a crash included), the pads go back to InputPlumber's
+# default virtual devices, so no game is left without a controller.
+ExecStopPost=/usr/lib/mudos/bin/mudos-inputd --release
+Restart=always
+RestartSec=1
+Nice=-10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

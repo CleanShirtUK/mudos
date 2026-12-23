@@ -167,6 +167,26 @@ elif [[ -n $inputplumber_have && $BUILD == 1 ]]; then
 fi
 install -Dm755 "$SRC/builds/common/inputplumber/mudos-inputplumber" "$PREFIX/lib/mudos/bin/mudos-inputplumber"
 install -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/system/inputplumber.service.d/mudos.conf
+
+# --- input engine -------------------------------------------------------------
+# mudos-inputd (inputd/, docs/input-engine.md): the image's copy, else compiled.
+if [[ $PREBUILT == 1 && -x $SRC/prebuilt/mudos-inputd ]]; then
+    install -Dm755 "$SRC/prebuilt/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+elif [[ $BUILD == 1 ]]; then
+    log "building the input engine"
+    inputd_user=${SUDO_USER:-root}
+    inputd_out=$(sudo -u "$inputd_user" mktemp -d)
+    if sudo -u "$inputd_user" cargo build --quiet --release --locked \
+            --manifest-path "$SRC/inputd/Cargo.toml" --target-dir "$inputd_out"; then
+        install -Dm755 "$inputd_out/release/mudos-inputd" "$PREFIX/lib/mudos/bin/mudos-inputd"
+    else
+        log "input engine unavailable: the shell reads the controllers itself"
+    fi
+    rm -rf "$inputd_out"
+fi
+install -Dm644 "$SRC/system/sysusers.d/mudos-input.conf" "$PREFIX/lib/sysusers.d/mudos-input.conf"
+systemd-sysusers "$PREFIX/lib/sysusers.d/mudos-input.conf" >/dev/null 2>&1 || true
+install -Dm644 "$SRC/docs/input-engine.md" "$PREFIX/share/doc/mudos/input-engine.md"
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
 if [[ $BUILD == 1 ]] &&
    ! bash "$SRC/builds/common/retroarch/build.sh" "$PREFIX/lib/mudos/bin/retroarch-mudos"; then
@@ -373,6 +393,8 @@ fi
 install -Dm644 "$SRC/system/pam.d/mudos-session" /etc/pam.d/mudos-session
 install -Dm644 -t /etc/polkit-1/rules.d "$SRC"/system/polkit-1/rules.d/*.rules
 install -Dm644 -t /etc/udev/rules.d "$SRC"/system/udev/rules.d/*.rules
+# Gone: raw HID for every app (the input engine owns the pads now).
+rm -f /etc/udev/rules.d/70-mudos-controllers.rules
 install -Dm644 -t /etc/modprobe.d "$SRC"/system/modprobe.d/*.conf
 # lsfg-vk's own manifest names its library without a path, which the Steam
 # Linux Runtime cannot resolve; this one (same layer name, found first) can.
@@ -445,6 +467,15 @@ fi
 if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
     systemctl enable inputplumber.service >/dev/null 2>&1 || true
     [[ -d /run/systemd/system ]] && { systemctl restart inputplumber.service 2>/dev/null || true; }
+fi
+# The input engine takes the pads from InputPlumber. A running one is left for
+# the next boot to replace: restarting it would take the pads from a game.
+if [[ -x $PREFIX/lib/mudos/bin/mudos-inputd ]]; then
+    systemctl enable mudos-inputd.service >/dev/null 2>&1 || true
+    [[ -d /run/systemd/system ]] && udevadm control --reload 2>/dev/null && udevadm trigger -s hidraw -s misc 2>/dev/null
+    [[ -d /run/systemd/system ]] && { systemctl start mudos-inputd.service 2>/dev/null || true; }
+else
+    systemctl disable mudos-inputd.service >/dev/null 2>&1 || true
 fi
 # Profile-specific hardware setup (PC NVIDIA/Mesa, BC-250 tuning stack, Steam Deck Jupiter/InputPlumber)
 PROFILE_SCRIPT="$SRC/builds/$PROFILE/setup-$PROFILE.sh"

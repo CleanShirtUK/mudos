@@ -1,0 +1,20 @@
+# Controllers belong to the input engine (mudos-inputd, docs/input-engine.md).
+# No app reads a pad's raw HID: an app that did (Ubisoft Connect's
+# winedevice.exe) heard every press made on the on-screen keyboard. Games get
+# the engine's virtual pads instead. This takes back the access InputPlumber's
+# own rules (60-inputplumber-uaccess.rules) and others give the console user;
+# it must sort before 73-seat-late.rules, which applies the uaccess tag.
+# Valve, Sony, Nintendo, Microsoft, 8BitDo, Hori, PDP (udev allows no
+# comment at the end of a line).
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:054C:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:057E:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:045E:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:2DC8:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:0F0D:*", TAG-="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="000[356]:0E6F:*", TAG-="uaccess"
+
+# The unified gamepads InputPlumber makes for each pad carry its whole state:
+# only the engine (user mudos-input) may read them.
+SUBSYSTEM=="hidraw", KERNELS=="0003:1D50:616A.*", OWNER="mudos-input", GROUP="mudos-input", MODE="0600", TAG-="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="mudos-input", MODE="0660", OPTIONS+="static_node=uinput"

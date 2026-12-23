@@ -9,3 +9,4 @@ dist/
 .mudos-handoff.md
 /.mudos-orchestrator-state.json
 /docs/release-v1/logs/
+/inputd/target/

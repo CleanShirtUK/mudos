@@ -1,0 +1,30 @@
+From b226e95226e2eec558245d8d787a8ede3dc5906c Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:22:19 +0000
+Subject: [PATCH] feat(Unified Gamepad): pass the rumble command on as generic
+ rumble, for every pad
+
+---
+ src/input/target/unified_gamepad.rs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/input/target/unified_gamepad.rs b/src/input/target/unified_gamepad.rs
+index b5fa717..6ec3bb7 100644
+--- a/src/input/target/unified_gamepad.rs
++++ b/src/input/target/unified_gamepad.rs
+@@ -225,8 +225,14 @@ impl UnifiedGamepadDevice {
+             Some(0xEA) => PackedTriggerHapticPulse::unpack(&padded::<64>(data))
+                 .map(OutputEvent::TriggerHapticPulse)
+                 .ok(),
++            // Rumble is passed on as generic rumble, which every source with a
++            // motor handles: left speed strong, right speed weak, as the
++            // Steam Deck lays them out.
+             Some(0xEB) => PackedTriggerVibration::unpack(&padded::<64>(data))
+-                .map(OutputEvent::TriggerVibration)
++                .map(|report| OutputEvent::GenericRumble {
++                    weak_magnitude: report.right_speed.to_primitive(),
++                    strong_magnitude: report.left_speed.to_primitive(),
++                })
+                 .ok(),
+             Some(0xEC) => PackedTriggerVibrationExtended::unpack(&padded::<12>(data))
+                 .map(OutputEvent::TriggerVibrationExtended)

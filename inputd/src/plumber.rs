@@ -1,0 +1,124 @@
+//! InputPlumber over D-Bus, through busctl: what it manages and which virtual
+//! devices each pad (a "composite device") gets. Calls are rare (start-up,
+//! hot-plug, shutdown), so a process per call is fine.
+
+use std::process::Command;
+
+const SERVICE: &str = "org.shadowblip.InputPlumber";
+const MANAGER: &str = "/org/shadowblip/InputPlumber/Manager";
+const COMPOSITE: &str = "org.shadowblip.Input.CompositeDevice";
+
+/// The targets a pad gets back when the engine lets it go: an ordinary
+/// virtual pad, mouse and keyboard, as InputPlumber's own configs default to.
+pub const RELEASED_TARGETS: &[&str] = &["xbox-elite", "mouse", "keyboard"];
+
+fn busctl(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("busctl")
+        .arg("--system")
+        .args(args)
+        .output()
+        .map_err(|e| format!("busctl: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        // busctl prints introspection noise ("Unexpected signal <arg> direction")
+        // on stderr even when a call works: only the last line is the error.
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(err.lines().rfind(|l| !l.contains("Unexpected signal")).unwrap_or("failed").to_owned())
+    }
+}
+
+pub fn running() -> bool {
+    busctl(&["status", SERVICE]).is_ok()
+}
+
+pub fn manage_all(on: bool) -> Result<(), String> {
+    busctl(&["set-property", SERVICE, MANAGER, "org.shadowblip.InputManager", "ManageAllDevices", "b",
+             if on { "true" } else { "false" }])
+        .map(|_| ())
+}
+
+/// The object paths of every composite device (one per physical pad).
+pub fn composites() -> Vec<String> {
+    let Ok(tree) = busctl(&["tree", "--list", SERVICE]) else { return Vec::new() };
+    let mut paths: Vec<String> = tree
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.rsplit('/').next().is_some_and(|last| {
+                last.strip_prefix("CompositeDevice").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn property(path: &str, name: &str) -> Option<serde_json::Value> {
+    let out = busctl(&["--json=short", "get-property", SERVICE, path, COMPOSITE, name]).ok()?;
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    v.get("data").cloned()
+}
+
+pub fn name(path: &str) -> String {
+    property(path, "Name").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "Controller".into())
+}
+
+pub fn source_paths(path: &str) -> Vec<String> {
+    property(path, "SourceDevicePaths")
+        .and_then(|v| v.as_array().cloned())
+        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
+pub fn set_targets(path: &str, targets: &[&str]) -> Result<(), String> {
+    let count = targets.len().to_string();
+    let mut args = vec!["call", SERVICE, path, COMPOSITE, "SetTargetDevices", "as", count.as_str()];
+    args.extend_from_slice(targets);
+    busctl(&args).map(|_| ())
+}
+
+/// The USB vendor of a pad's first source device, for its button style.
+pub fn vendor(path: &str) -> Option<u16> {
+    for source in source_paths(path) {
+        let node = source.rsplit('/').next()?.to_owned();
+        let class = if node.starts_with("hidraw") { "hidraw" } else { "input" };
+        let uevent = std::fs::read_to_string(format!("/sys/class/{class}/{node}/device/uevent")).ok();
+        let id = uevent.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("HID_ID=").map(str::to_owned)));
+        if let Some(id) = id {
+            // HID_ID=0003:0000054C:00000CE6
+            if let Some(v) = id.split(':').nth(1).and_then(|v| u32::from_str_radix(v, 16).ok()) {
+                return Some(v as u16);
+            }
+        }
+        if let Ok(v) = std::fs::read_to_string(format!("/sys/class/{class}/{node}/device/id/vendor")) {
+            if let Ok(v) = u16::from_str_radix(v.trim(), 16) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// The shell's button style for a vendor.
+pub fn style(vendor: Option<u16>) -> &'static str {
+    match vendor {
+        Some(0x054c) => "playstation",
+        Some(0x057e) => "nintendo",
+        _ => "xbox",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn styles_by_vendor() {
+        assert_eq!(style(Some(0x054c)), "playstation");
+        assert_eq!(style(Some(0x057e)), "nintendo");
+        assert_eq!(style(Some(0x28de)), "xbox");
+        assert_eq!(style(None), "xbox");
+    }
+}

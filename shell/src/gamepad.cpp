@@ -1,6 +1,10 @@
 #include "gamepad.h"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QGuiApplication>
 #include <qpa/qwindowsysteminterface.h>
 #include <QKeyEvent>
@@ -14,7 +18,10 @@
 #include <cmath>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 Q_LOGGING_CATEGORY(lcPad, "mudos.gamepad")
@@ -111,6 +118,40 @@ QString styleFor(SDL_Gamepad *pad) {
         return QStringLiteral("xbox");
     }
 }
+// A pad the input engine made for games (mudos-inputd, inputd/src/uinput.rs):
+// never read as a controller of its own.
+bool engineDevice(SDL_JoystickID id) {
+    const char *path = SDL_GetGamepadPathForID(id);
+    if (!path || qstrncmp(path, "/dev/input/event", 16) != 0) return false;
+    QFile phys(QStringLiteral("/sys/class/input/%1/device/phys").arg(QString::fromUtf8(path + 11)));
+    return phys.open(QIODevice::ReadOnly) && phys.readAll().startsWith("mudos-inputd");
+}
+
+// The engine's button names as SDL's buttons (-1: none the shell reads).
+int engineButton(const QString &name) {
+    static const QHash<QString, int> map{
+        {QStringLiteral("south"), SDL_GAMEPAD_BUTTON_SOUTH}, {QStringLiteral("east"), SDL_GAMEPAD_BUTTON_EAST},
+        {QStringLiteral("west"), SDL_GAMEPAD_BUTTON_WEST}, {QStringLiteral("north"), SDL_GAMEPAD_BUTTON_NORTH},
+        {QStringLiteral("select"), SDL_GAMEPAD_BUTTON_BACK}, {QStringLiteral("start"), SDL_GAMEPAD_BUTTON_START},
+        {QStringLiteral("guide"), SDL_GAMEPAD_BUTTON_GUIDE}, {QStringLiteral("quick"), SDL_GAMEPAD_BUTTON_MISC1},
+        {QStringLiteral("up"), SDL_GAMEPAD_BUTTON_DPAD_UP}, {QStringLiteral("down"), SDL_GAMEPAD_BUTTON_DPAD_DOWN},
+        {QStringLiteral("left"), SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {QStringLiteral("right"), SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+        {QStringLiteral("lb"), SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}, {QStringLiteral("rb"), SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER},
+        {QStringLiteral("l3"), SDL_GAMEPAD_BUTTON_LEFT_STICK}, {QStringLiteral("r3"), SDL_GAMEPAD_BUTTON_RIGHT_STICK},
+        {QStringLiteral("l4"), SDL_GAMEPAD_BUTTON_LEFT_PADDLE1}, {QStringLiteral("l5"), SDL_GAMEPAD_BUTTON_LEFT_PADDLE2},
+        {QStringLiteral("r4"), SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1}, {QStringLiteral("r5"), SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2},
+    };
+    return map.value(name, -1);
+}
+
+int engineAxis(const QString &name) {
+    static const QHash<QString, int> map{
+        {QStringLiteral("leftx"), SDL_GAMEPAD_AXIS_LEFTX}, {QStringLiteral("lefty"), SDL_GAMEPAD_AXIS_LEFTY},
+        {QStringLiteral("rightx"), SDL_GAMEPAD_AXIS_RIGHTX}, {QStringLiteral("righty"), SDL_GAMEPAD_AXIS_RIGHTY},
+        {QStringLiteral("lt"), SDL_GAMEPAD_AXIS_LEFT_TRIGGER}, {QStringLiteral("rt"), SDL_GAMEPAD_AXIS_RIGHT_TRIGGER},
+    };
+    return map.value(name, -1);
+}
 }  // namespace
 
 // Runs SDL on its own thread so the UI thread never waits on input.
@@ -124,6 +165,11 @@ public:
     // game no longer receives them, and read here instead (SDL's own handle
     // goes quiet while another holds the grab).
     std::atomic_bool grab{false};
+    // With the input engine (mudos-inputd) the pads are read from its socket
+    // and SDL only stands in when it is not running. Shell mode: the game's
+    // pads sit at rest and only the shell hears the controllers (the
+    // keyboard, keyboard-and-mouse mode, the menus over a game).
+    std::atomic_bool engineShell{true};
 
 signals:
     void button(int button, bool pressed, const QString &style);
@@ -151,6 +197,22 @@ public slots:
         quint64 lastInput = 0;
         bool announced = false;
         while (!stop) {
+            const quint64 now = SDL_GetTicks();
+            if (engineFd < 0 && !engineDisabled && now - lastEngineTry >= 2000) {
+                lastEngineTry = now;
+                if (connectEngine()) enterEngine();
+            }
+            if (engineFd >= 0) {
+                SDL_PumpEvents();
+                while (SDL_PollEvent(&e))
+                    if (e.type == SDL_EVENT_QUIT) handle(e);   // the pads are the engine's
+                if (!announced) {
+                    announced = true;
+                    emit ready();
+                }
+                if (!serviceEngine()) leaveEngine();
+                continue;
+            }
             if (int ms = rumbleMs.exchange(0); ms > 0) {
                 for (auto [id, pad] : pads.asKeyValueRange())
                     SDL_RumbleGamepad(pad, 0x5000, 0x9000, ms);
@@ -169,6 +231,7 @@ public slots:
             pollBattery();
             SDL_Delay(SDL_GetTicks() - lastInput < 3000 ? 4 : 16);
         }
+        if (engineFd >= 0) ::close(engineFd);
         releaseGrabs(false);
         for (auto *pad : pads) SDL_CloseGamepad(pad);
         SDL_Quit();
@@ -398,6 +461,7 @@ private:
             QMetaObject::invokeMethod(QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection);
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
+            if (engineDevice(e.gdevice.which)) break;
             if (auto *pad = SDL_OpenGamepad(e.gdevice.which)) {
                 pads.insert(e.gdevice.which, pad);
                 qCInfo(lcPad) << "connected:" << SDL_GetGamepadName(pad);
@@ -426,37 +490,213 @@ private:
         case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
         case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
         case SDL_EVENT_GAMEPAD_TOUCHPAD_UP: {
-            const int tp = e.gtouchpad.touchpad;
-            const quint64 key = (quint64(e.gtouchpad.which) << 16) | quint64(tp & 0xffff);
-            auto &st = touchState[key];
-            if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN) {
-                st = {true, e.gtouchpad.x, e.gtouchpad.y, e.gtouchpad.x, e.gtouchpad.y, SDL_GetTicks(), false};
-            } else if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION && st.down) {
-                const float dx = e.gtouchpad.x - st.lastX;
-                const float dy = e.gtouchpad.y - st.lastY;
-                st.lastX = e.gtouchpad.x;
-                st.lastY = e.gtouchpad.y;
-                if (std::abs(e.gtouchpad.x - st.startX) > 0.03f || std::abs(e.gtouchpad.y - st.startY) > 0.03f)
-                    st.moved = true;
-                if (std::abs(dx) > 0.0005f || std::abs(dy) > 0.0005f) {
-                    const int numPads = pads.value(e.gtouchpad.which)
-                                            ? SDL_GetNumGamepadTouchpads(pads.value(e.gtouchpad.which)) : 1;
-                    // On dual-trackpad handhelds (Steam Deck): touchpad 0 = left scroll, touchpad 1 = right pointer.
-                    // On single-trackpad controllers (DualSense): touchpad 0 = pointer.
-                    const int kind = (numPads >= 2 && tp == 0) ? 2 : 0;
-                    emit touchpad(tp, kind, dx, dy);
-                }
-            } else if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP) {
-                const quint64 elapsed = SDL_GetTicks() - st.downMs;
-                if (st.down && !st.moved && elapsed < 260) {
-                    emit touchpad(tp, 1, 0.0f, 0.0f);
-                }
-                st.down = false;
-            }
+            const int numPads = pads.value(e.gtouchpad.which)
+                                    ? SDL_GetNumGamepadTouchpads(pads.value(e.gtouchpad.which)) : 1;
+            const int phase = e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN ? 0
+                              : e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION ? 1 : 2;
+            touch(e.gtouchpad.which, e.gtouchpad.touchpad, numPads, phase, e.gtouchpad.x, e.gtouchpad.y);
             break;
         }
         default:
             break;
+        }
+    }
+
+    // A finger on a trackpad (phase 0 down, 1 moving, 2 up), turned into the
+    // shell's gestures: moves, scrolls and taps.
+    void touch(quint32 which, int tp, int numPads, int phase, float x, float y) {
+        const quint64 key = (quint64(which) << 16) | quint64(tp & 0xffff);
+        auto &st = touchState[key];
+        if (phase == 0) {
+            st = {true, x, y, x, y, SDL_GetTicks(), false};
+        } else if (phase == 1 && st.down) {
+            const float dx = x - st.lastX;
+            const float dy = y - st.lastY;
+            st.lastX = x;
+            st.lastY = y;
+            if (std::abs(x - st.startX) > 0.03f || std::abs(y - st.startY) > 0.03f) st.moved = true;
+            if (std::abs(dx) > 0.0005f || std::abs(dy) > 0.0005f) {
+                // On dual-trackpad handhelds (Steam Deck): touchpad 0 = left scroll, touchpad 1 = right pointer.
+                // On single-trackpad controllers (DualSense): touchpad 0 = pointer.
+                const int kind = (numPads >= 2 && tp == 0) ? 2 : 0;
+                emit touchpad(tp, kind, dx, dy);
+            }
+        } else if (phase == 2) {
+            const quint64 elapsed = SDL_GetTicks() - st.downMs;
+            if (st.down && !st.moved && elapsed < 260) {
+                emit touchpad(tp, 1, 0.0f, 0.0f);
+                haptic(numPads >= 2 && tp == 0 ? "left" : "right", "click");
+            }
+            st.down = false;
+        }
+    }
+
+    // --- the input engine ------------------------------------------------
+    int engineFd = -1;
+    bool engineDisabled = qEnvironmentVariableIsSet("MUDOS_NO_INPUT_ENGINE");
+    bool engineRefusedLogged = false;
+    quint64 lastEngineTry = 0;
+    quint64 engineConnectedAt = 0;
+    QByteArray engineIn, engineOut;
+    int engineModeSent = -1;    // 0 game, 1 shell, -1 not yet told
+    struct EnginePad { QString style; int touchpads = 0; QSet<int> down; };
+    QHash<int, EnginePad> enginePads;
+
+    void haptic(const char *side, const char *kind) {
+        if (engineFd < 0 || !engineShell) return;   // a game's trackpads are its own
+        queue(QJsonObject{{"t", "haptic"}, {"side", side}, {"kind", kind}});
+    }
+
+    void queue(const QJsonObject &o) {
+        engineOut += QJsonDocument(o).toJson(QJsonDocument::Compact);
+        engineOut += '\n';
+    }
+
+    bool connectEngine() {
+        const QByteArray path = qEnvironmentVariable("MUDOS_INPUT_SOCKET",
+                                                     QStringLiteral("/run/mudos-input/shell.sock")).toLocal8Bit();
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (fd < 0) return false;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        qstrncpy(addr.sun_path, path.constData(), sizeof addr.sun_path);
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) != 0) {
+            ::close(fd);
+            return false;
+        }
+        engineFd = fd;
+        engineConnectedAt = SDL_GetTicks();
+        return true;
+    }
+
+    // The engine has the pads: let SDL's go.
+    void enterEngine() {
+        qCInfo(lcPad) << "reading the controllers from the input engine";
+        releaseGrabs(false);
+        for (auto [id, pad] : pads.asKeyValueRange()) {
+            releaseAxes(id);
+            SDL_CloseGamepad(pad);
+        }
+        pads.clear();
+        touchState.clear();
+        engineIn.clear();
+        engineOut.clear();
+        engineModeSent = -1;
+        emit controllers({});
+    }
+
+    // The engine went away: let go of what its pads held and read SDL's.
+    void leaveEngine() {
+        ::close(engineFd);
+        engineFd = -1;
+        for (auto [id, pad] : enginePads.asKeyValueRange()) {
+            for (int b : pad.down) emit button(b, false, pad.style);
+            releaseAxes(id);
+        }
+        enginePads.clear();
+        touchState.clear();
+        // Dropped at once: the engine refused this shell (a preview, say).
+        if (SDL_GetTicks() - engineConnectedAt < 500) {
+            if (!engineRefusedLogged) qCWarning(lcPad) << "the input engine refused this shell: reading SDL";
+            engineRefusedLogged = true;
+        } else {
+            qCWarning(lcPad) << "lost the input engine: reading SDL until it is back";
+        }
+        int count = 0;
+        if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
+            for (int i = 0; i < count; ++i) {
+                if (engineDevice(ids[i]) || pads.contains(ids[i])) continue;
+                if (auto *pad = SDL_OpenGamepad(ids[i])) pads.insert(ids[i], pad);
+            }
+            SDL_free(ids);
+        }
+        publish();
+    }
+
+    // Talk to the engine for up to 8 ms; false once it is gone.
+    bool serviceEngine() {
+        const int mode = engineShell ? 1 : 0;
+        if (mode != engineModeSent) {
+            queue(QJsonObject{{"t", "mode"}, {"mode", mode ? "shell" : "game"}});
+            engineModeSent = mode;
+        }
+        if (int ms = rumbleMs.exchange(0); ms > 0) queue(QJsonObject{{"t", "rumble"}, {"ms", ms}});
+        while (!engineOut.isEmpty()) {
+            const ssize_t n = ::send(engineFd, engineOut.constData(), engineOut.size(), MSG_NOSIGNAL);
+            if (n > 0) engineOut.remove(0, int(n));
+            else if (n < 0 && (errno == EAGAIN || errno == EINTR)) break;
+            else return false;
+        }
+        pollfd p{engineFd, POLLIN, 0};
+        if (::poll(&p, 1, 8) <= 0) return true;
+        char buf[8192];
+        for (;;) {
+            const ssize_t n = ::recv(engineFd, buf, sizeof buf, 0);
+            if (n > 0) { engineIn.append(buf, int(n)); continue; }
+            if (n == 0) return false;
+            if (errno == EAGAIN) break;
+            if (errno != EINTR) return false;
+        }
+        qsizetype end;
+        while ((end = engineIn.indexOf('\n')) >= 0) {
+            const QJsonObject m = QJsonDocument::fromJson(engineIn.left(end)).object();
+            engineIn.remove(0, end + 1);
+            engineMessage(m);
+        }
+        return engineIn.size() < (1 << 16);
+    }
+
+    void engineMessage(const QJsonObject &m) {
+        const QString t = m.value("t").toString();
+        const int id = m.value("id").toInt();
+        if (t == QLatin1String("b")) {
+            auto &pad = enginePads[id];
+            const QString name = m.value("b").toString();
+            const bool down = m.value("v").toInt() != 0;
+            // A trackpad's click is a tap of it.
+            if (name == QLatin1String("rpad_click") || name == QLatin1String("cpad_click")) {
+                if (down) {
+                    emit touchpad(name == QLatin1String("rpad_click") ? 1 : 0, 1, 0.0f, 0.0f);
+                    haptic(name == QLatin1String("rpad_click") ? "right" : "both", "click");
+                }
+                return;
+            }
+            const int b = engineButton(name);
+            if (b < 0) return;
+            if (down) pad.down.insert(b); else pad.down.remove(b);
+            emit button(b, down, pad.style);
+        } else if (t == QLatin1String("a")) {
+            const int a = engineAxis(m.value("a").toString());
+            if (a >= 0) axis(SDL_JoystickID(id), a, m.value("v").toInt());
+        } else if (t == QLatin1String("tp")) {
+            const auto &pad = enginePads[id];
+            const int tp = m.value("tp").toInt();
+            const bool down = m.value("down").toBool();
+            const quint64 key = (quint64(id) << 16) | quint64(tp & 0xffff);
+            const bool was = touchState.value(key).down;
+            const int phase = down ? (was ? 1 : 0) : 2;
+            if (!down && !was) return;
+            touch(quint32(id), tp, std::max(pad.touchpads, 1), phase,
+                  float(m.value("x").toDouble()), float(m.value("y").toDouble()));
+        } else if (t == QLatin1String("pads")) {
+            QHash<int, EnginePad> now;
+            QVariantList list;
+            for (const QJsonValue v : m.value("pads").toArray()) {
+                const QJsonObject p = v.toObject();
+                const int pid = p.value("id").toInt();
+                EnginePad pad = enginePads.value(pid);
+                pad.style = p.value("style").toString(QStringLiteral("xbox"));
+                pad.touchpads = p.value("touchpads").toInt();
+                now.insert(pid, pad);
+                list.append(p.toVariantMap());
+            }
+            for (auto [pid, pad] : enginePads.asKeyValueRange()) {
+                if (now.contains(pid)) continue;
+                for (int b : pad.down) emit button(b, false, pad.style);
+                releaseAxes(pid);
+            }
+            enginePads = now;
+            emit controllers(list);
         }
     }
 
@@ -500,6 +740,8 @@ private:
     }
 
     QString style(SDL_JoystickID id) const {
+        if (engineFd >= 0) return enginePads.value(int(id)).style.isEmpty() ? QStringLiteral("xbox")
+                                                                            : enginePads.value(int(id)).style;
         auto *pad = pads.value(id);
         return pad ? styleFor(pad) : QStringLiteral("xbox");
     }
@@ -717,7 +959,13 @@ void Gamepad::updatePointerTimer() {
     // (B2): releasing the grab while a launcher runs behind the browser lets
     // Wine's winedevice.exe read B presses and cancel Battle.net's OAuth popup.
     const bool kbActive = activeKeyboard() != nullptr;
-    if (m_worker) static_cast<SdlWorker *>(m_worker)->grab = m_mouseMode || kbActive;
+    if (m_worker) {
+        auto *worker = static_cast<SdlWorker *>(m_worker);
+        worker->grab = m_mouseMode || kbActive;
+        // The input engine's mode: the game has the pads only while it is in
+        // front with no keyboard, keyboard-and-mouse mode or menu over it.
+        worker->engineShell = !(m_passthrough && !m_mouseMode && !kbActive);
+    }
     const bool live = (m_mouseMode && m_passthrough) || itemPointer();
     if (live && !m_pointer.isActive()) {
         m_accX = m_accY = m_accScroll = 0;

@@ -32,6 +32,9 @@ prepare a new console's credentials and settings from an existing Linux PC.
 
 ```text
 systemd (system)
+├─ inputplumber.service (patched)                     takes every controller
+├─ mudos-inputd.service  User=mudos-input (Rust)      input engine: reads the
+│                                                     pads, makes games' pads
 └─ mudos-session.service  User=mudos  PAMName=mudos-session  TTY=tty1
    └─ gamescope -e  ──────────────────────────────── one compositor, always
       └─ mudos-shell (C++/Qt Quick)                   UI, input, window focus
@@ -43,8 +46,7 @@ systemd --user (mudos)
 ```
 
 * **mudos-shell** owns everything the player sees and touches: the UI, gamepad
-  input (SDL3, background events enabled so the Guide button works while a game
-  has focus), the on-screen keyboard, the Guide overlay (a second window
+  input (from the input engine, or SDL3 without it), the on-screen keyboard, the Guide overlay (a second window
   tagged `STEAM_OVERLAY`) and gamescope focus (`GAMESCOPECTRL_BASELAYER_APPID`).
   It holds no business logic.
 * **mudosd** owns state and side effects. One process, one event loop, one
@@ -54,7 +56,8 @@ systemd --user (mudos)
   freeze/thaw via the cgroup freezer; teardown thaws before stopping and
   the next console launch cleans up any leftover game units.
 
-There is no root daemon. Privileged actions go through existing system services
+There is no root daemon (InputPlumber is a stock system service; the input
+engine runs as its own user). Privileged actions go through existing system services
 (NetworkManager, BlueZ, logind) using polkit rules scoped to the `mudos` user,
 plus narrowly allow-listed system units (`mudos-update.service`, `mudos-helper@<action>`).
 
@@ -242,9 +245,21 @@ controller. Adding a port is adding a recipe, not code.
 
 ## Input
 
-* The shell reads gamepads with SDL3, so any controller SDL knows works with no
-  per-device profile. InputPlumber is not used.
-* Games receive the controller directly.
+* Controllers belong to the input engine, `mudos-inputd` (a Rust system
+  service, `inputd/`, design in `docs/input-engine.md`). InputPlumber (with
+  Mudos's patches, `builds/common/inputplumber/`) takes every pad and hides its
+  raw nodes. The engine reads each one's full state (buttons, sticks, triggers,
+  paddles, trackpads, gyro) from InputPlumber's unified gamepad, which only it
+  may open.
+* Games receive a virtual Xbox 360 pad per player from the engine, never the
+  controller itself: no app reads a pad's raw HID (`71-mudos-input.rules`).
+* The shell reads the pads from the engine's socket, and tells it the mode:
+  **game** while a game is in front with nothing over it, **shell** whenever the
+  on-screen keyboard, keyboard-and-mouse mode or a menu is up. In shell mode the
+  game's pad sits at rest, so nothing typed on the keyboard reaches a game or
+  its launcher. Guide and Quick Access never reach a game.
+* Without the engine (not installed, stopped, or the shell is a preview) the
+  shell reads gamepads with SDL3 as before, skipping the engine's own pads.
 * Guide button: the shell opens the overlay and (by default) freezes the game's
   cgroup, so the game does not also act on overlay navigation; closing the
   overlay thaws it.

@@ -1,0 +1,19 @@
+[package]
+name = "mudos-inputd"
+version = "0.1.0"
+edition = "2021"
+description = "Mudos input engine: owns the console's controllers through InputPlumber and gives games virtual ones"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "mudos-inputd"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
