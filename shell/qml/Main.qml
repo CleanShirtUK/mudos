@@ -975,6 +975,8 @@ Window {
     // alone, plus the compositor). Any input wakes it: pad buttons, and keys,
     // clicks and touches (main.cpp's ActivityFilter emits Gamepad.anyInput).
     function wake() {
+        // Back from idle: a small swell runs through the waves as they pick up.
+        if (!Ui.ambient) Motion.cue("stir", { sound: false })
         Ui.ambient = true
         ambientIdle.restart()
         idleSince = Date.now()

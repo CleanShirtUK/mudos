@@ -299,6 +299,10 @@ A shared-element flight for push and pop (`Ui.flight`, an overlay layer on
   a quick roll. Hints that stay the same do not move.
 - **Idle:** before the screen dims, the ribbons slow down and the lens breathes
   slowly. On the next input, a small `surge` runs through the backdrop.
+  *Built:* the ribbons ease to a stop (AmbientClock) and the first input
+  after idle cues `stir`, a small swell. *Not built:* the breathing lens: it
+  would keep the screen redrawing while idle, which the idle pause exists to
+  stop; revisit in the optimisation pass if wanted.
 
 ### 4.10 Sound
 
