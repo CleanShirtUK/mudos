@@ -17,6 +17,19 @@ Glass {
     // The height it must fit in (0: none). Fact rows get shorter to fit, so
     // a long list never runs into the hint bar (Ready to play, onboarding).
     property real maxHeight: 0
+    // Showing another thing (a different title or picture): its content
+    // fades in, rather than swapping in place. The same thing updating (a
+    // live value, a friend's status) does not fade.
+    property real contentOpacity: 1
+    property string shownKey: ""
+    onDetailChanged: {
+        const key = (detail.title || "") + "|" + (detail.image || "")
+        if (key === shownKey) return
+        if (shownKey !== "" && Motion.full) contentIn.restart()
+        shownKey = key
+    }
+    NumberAnimation { id: contentIn; target: panel; property: "contentOpacity"; from: 0.2; to: 1
+                      duration: Motion.ms(220); easing.type: Easing.OutCubic }
     readonly property int factHeight: {
         const roomy = compact ? 44 : 64
         if (maxHeight <= 0 || facts.length === 0) return roomy
@@ -28,6 +41,7 @@ Glass {
 
     Column {
         id: body
+        opacity: panel.contentOpacity
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: panel.compact ? 28 : 48 }
         spacing: panel.compact ? 16 : 28
 
@@ -164,6 +178,7 @@ Glass {
     }
     Text {   // a closing remark, kept to the bottom, but never over the facts
         id: noteText
+        opacity: panel.contentOpacity
         anchors { left: parent.left; right: parent.right; leftMargin: 48; rightMargin: 48 }
         y: Math.max(body.y + body.height + 28, panel.height - 48 - height)
         visible: text !== ""

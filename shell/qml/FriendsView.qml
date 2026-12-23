@@ -132,6 +132,25 @@ FocusScope {
         keyNavigationEnabled: true
         displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         highlightMoveDuration: Theme.fast
+        // Liquid: the selection is one lens that flows from friend to friend
+        // (FlowLens, as System's menu), not a highlight that blinks across.
+        readonly property bool flowing: Theme.gel.material === "liquid" && !view.onBlade
+        highlightFollowsCurrentItem: !flowing
+        highlight: flowing ? friendLens : null
+        Component {
+            id: friendLens
+            FlowLens {
+                target: list.currentItem
+                sub: list.currentItem ? list.currentItem.lensBox : null
+                live: list.activeFocus && !!list.currentItem
+                z: 0
+                radius: Theme.radius
+                refraction: 46
+                aberration: 0.8
+                tint: Theme.fade(Theme.accent, 0.38)
+                opacity: live && (!list.currentItem || list.currentItem.opacity > 0.5) ? 1 : 0
+            }
+        }
         preferredHighlightBegin: height * 0.3
         preferredHighlightEnd: height * 0.7
         highlightRangeMode: ListView.ApplyRange
@@ -149,6 +168,7 @@ FocusScope {
             readonly property var modelData: view.rowsByKey[key] || ({ kind: "network", network: ({ id: "" }) })
             readonly property var entry: modelData
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
+            readonly property Item lensBox: card
             readonly property var f: modelData.friend || null
             readonly property var prev: index > 0 ? view.rows[index - 1] : null
             // A heading where the section changes: Recents, Playing, Online, Away, Sign in, Offline.
@@ -172,7 +192,7 @@ FocusScope {
                 y: row.heading ? 56 : 0
                 width: parent.width
                 height: 96
-                Gel { anchors.fill: parent; radius: Theme.radius; visible: row.current && !view.onBlade; tint: Theme.accent }
+                Gel { anchors.fill: parent; radius: Theme.radius; visible: row.current && !view.onBlade && !list.flowing; tint: Theme.accent }
                 Rectangle {
                     anchors.fill: parent
                     visible: row.current && view.onBlade
