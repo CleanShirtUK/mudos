@@ -1,0 +1,23 @@
+From 629b3a811e49f0ba4b1cdbe4bebca39a0615069e Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:56:30 +0000
+Subject: [PATCH 2/3] fix(Unified Gamepad): clear a released button's bit
+ instead of toggling it
+
+---
+ src/drivers/unified_gamepad/reports/input_data_report.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/drivers/unified_gamepad/reports/input_data_report.rs b/src/drivers/unified_gamepad/reports/input_data_report.rs
+index e0c6bd2..1acf2ef 100644
+--- a/src/drivers/unified_gamepad/reports/input_data_report.rs
++++ b/src/drivers/unified_gamepad/reports/input_data_report.rs
+@@ -123,7 +123,7 @@ impl InputDataReport {
+                     self.data[byte_start] |= 1 << offset_remainder;
+                 } else {
+                     // Toggle off the bit at the offset remainder
+-                    self.data[byte_start] ^= 1 << offset_remainder;
++                    self.data[byte_start] &= !(1 << offset_remainder);
+                 }
+             }
+             ValueUpdate::UInt8(value) => {

@@ -98,8 +98,9 @@ DEPS+=(lsfg-vk)   # frame generation (Lossless Scaling) as a Vulkan layer; Cachy
 DEPS+=(mangohud lib32-mangohud)  # performance overlay (Guide › Performance overlay)
 DEPS+=(bluez bluez-utils)        # Bluetooth controller pairing and quick settings
 DEPS+=(sunshine)  # streaming to other screens with Moonlight (System › Streaming)
+DEPS+=(inputplumber)  # owns every controller: games get Mudos's virtual pads (builds/common/inputplumber)
 DEPS+=(pacman-contrib fakeroot snapper)   # System › Updates: checkupdates; a snapshot before each update
-BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat)
+BUILD_DEPS=(cmake ninja gcc pkgconf make patch sdl2-compat rust clang git)
 if compgen -G "$SRC/shell/i18n/qml_*.ts" >/dev/null; then
     BUILD_DEPS+=(qt6-tools)
 fi
@@ -140,6 +141,32 @@ if [[ $BUILD == 1 && $PREBUILT == 0 ]]; then
     sudo -u "$build_user" ninja -C "$SRC/shell/build"
 fi
 [[ -x $SRC/shell/build/mudos-shell ]] || { echo "shell not built" >&2; exit 1; }
+
+# --- InputPlumber -------------------------------------------------------------
+# Mudos's patched build (builds/common/inputplumber), for exactly the package
+# installed: the image's copy when it matches, else compiled here. Without it
+# (or after a package update) mudos-inputplumber starts the package's own.
+inputplumber_have=$(pacman -Q inputplumber 2>/dev/null | cut -d' ' -f2 || true)
+if [[ -n $inputplumber_have && -x $SRC/prebuilt/inputplumber &&
+      "$(cat "$SRC/prebuilt/inputplumber.version" 2>/dev/null)" == "$inputplumber_have" ]]; then
+    log "using the InputPlumber compiled for this image"
+    install -Dm755 "$SRC/prebuilt/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
+    install -Dm644 "$SRC/prebuilt/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+elif [[ -n $inputplumber_have && $BUILD == 1 ]]; then
+    log "building InputPlumber $inputplumber_have with Mudos's patches"
+    ip_user=${SUDO_USER:-root}
+    ip_out=$(sudo -u "$ip_user" mktemp -d)
+    if sudo -u "$ip_user" env MUDOS_INPUTPLUMBER_VERSION="$inputplumber_have" \
+            bash "$SRC/builds/common/inputplumber/build.sh" "$ip_out"; then
+        install -Dm755 "$ip_out/inputplumber" "$PREFIX/lib/mudos/bin/inputplumber"
+        install -Dm644 "$ip_out/inputplumber.version" "$PREFIX/lib/mudos/bin/inputplumber.version"
+    else
+        log "patched InputPlumber unavailable: the package's own runs"
+    fi
+    rm -rf "$ip_out"
+fi
+install -Dm755 "$SRC/builds/common/inputplumber/mudos-inputplumber" "$PREFIX/lib/mudos/bin/mudos-inputplumber"
+install -Dm644 "$SRC/system/systemd/system/inputplumber-mudos.conf" /etc/systemd/system/inputplumber.service.d/mudos.conf
 install -Dm755 "$SRC/shell/build/mudos-shell" "$PREFIX/bin/mudos-shell"
 if [[ $BUILD == 1 ]] &&
    ! bash "$SRC/builds/common/retroarch/build.sh" "$PREFIX/lib/mudos/bin/retroarch-mudos"; then
@@ -412,11 +439,12 @@ if [[ -d /run/systemd/system ]]; then
     udevadm control --reload || true
     udevadm trigger --subsystem-match=hidraw --action=change || true
 fi
-# On PC/BC-250, InputPlumber would hide controllers behind virtual devices; the
-# shell reads them directly with SDL. On Steam Deck (handheld), InputPlumber is
-# required to claim the Deck HID controller and prevent Lizard Mode!
-if [[ "$PROFILE" != "handheld" ]] && systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
-    systemctl disable --now inputplumber.service 2>/dev/null || true
+# InputPlumber owns every controller on every console build, so nothing but
+# Mudos reads a pad directly (an app reading it natively while the on-screen
+# keyboard is open gets the same presses). Started through mudos-inputplumber.
+if systemctl list-unit-files inputplumber.service >/dev/null 2>&1; then
+    systemctl enable inputplumber.service >/dev/null 2>&1 || true
+    [[ -d /run/systemd/system ]] && { systemctl restart inputplumber.service 2>/dev/null || true; }
 fi
 # Profile-specific hardware setup (PC NVIDIA/Mesa, BC-250 tuning stack, Steam Deck Jupiter/InputPlumber)
 PROFILE_SCRIPT="$SRC/builds/$PROFILE/setup-$PROFILE.sh"

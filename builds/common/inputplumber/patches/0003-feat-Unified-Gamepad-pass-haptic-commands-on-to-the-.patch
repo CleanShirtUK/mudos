@@ -1,0 +1,98 @@
+From 92a4369b39b97d632bc3af6bf0772fdb3480ccc8 Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:56:31 +0000
+Subject: [PATCH 3/3] feat(Unified Gamepad): pass haptic commands on to the
+ source devices
+
+---
+ src/input/target/unified_gamepad.rs | 56 +++++++++++++++++++++++++----
+ 1 file changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/src/input/target/unified_gamepad.rs b/src/input/target/unified_gamepad.rs
+index 1f4b55d..ea025c8 100644
+--- a/src/input/target/unified_gamepad.rs
++++ b/src/input/target/unified_gamepad.rs
+@@ -38,6 +38,11 @@ use crate::{
+ };
+ 
+ use crate::dbus::interface::{target::gamepad::TargetGamepadInterface, DBusInterfaceManager};
++use crate::drivers::steam_deck::hid_report::{
++    PackedTriggerHapticPulse, PackedTriggerRepeatedHapticPulse, PackedTriggerVibration,
++    PackedTriggerVibrationExtended,
++};
++use crate::input::output_capability::Haptic;
+ 
+ use super::{
+     client::TargetDeviceClient, InputError, OutputError, TargetDeviceTypeId, TargetInputDevice,
+@@ -172,9 +177,45 @@ impl UnifiedGamepadDevice {
+ 
+     /// Handle [OutputEvent::Output] events from the HIDRAW device. These are
+     /// output events which should be forwarded back to source devices.
+-    fn handle_output(&mut self, _data: Vec<u8>) -> Result<Vec<OutputEvent>, Box<dyn Error>> {
+-        // TODO: Implement output events
+-        Ok(vec![])
++    fn handle_output(&mut self, data: Vec<u8>) -> Result<Vec<OutputEvent>, Box<dyn Error>> {
++        Ok(Self::haptic_events(&data))
++    }
++
++    /// The Unified Controller Input Specification's haptic commands use the
++    /// Steam Deck's command ids and layouts (0x8F repeated pulse, 0xEA pulse,
++    /// 0xEB vibration, 0xEC extended vibration), so they are passed on to the
++    /// source devices as the same output events the Steam Deck target sends.
++    fn haptic_events(data: &[u8]) -> Vec<OutputEvent> {
++        // A write without report ids may still carry a leading report number 0.
++        let data = match data {
++            [0, rest @ ..] if !rest.is_empty() => rest,
++            _ => data,
++        };
++        fn padded<const N: usize>(data: &[u8]) -> [u8; N] {
++            let mut buf = [0u8; N];
++            let n = data.len().min(N);
++            buf[..n].copy_from_slice(&data[..n]);
++            buf
++        }
++        let event = match data.first() {
++            Some(0x8F) => PackedTriggerRepeatedHapticPulse::unpack(&padded::<10>(data))
++                .map(OutputEvent::TriggerRepeatedHapticPulse)
++                .ok(),
++            Some(0xEA) => PackedTriggerHapticPulse::unpack(&padded::<64>(data))
++                .map(OutputEvent::TriggerHapticPulse)
++                .ok(),
++            Some(0xEB) => PackedTriggerVibration::unpack(&padded::<64>(data))
++                .map(OutputEvent::TriggerVibration)
++                .ok(),
++            Some(0xEC) => PackedTriggerVibrationExtended::unpack(&padded::<12>(data))
++                .map(OutputEvent::TriggerVibrationExtended)
++                .ok(),
++            _ => None,
++        };
++        if event.is_none() {
++            log::trace!("Ignoring unknown output data: {data:?}");
++        }
++        event.into_iter().collect()
+     }
+ 
+     /// Handle [OutputEvent::GetReport] events from the HIDRAW device
+@@ -401,7 +442,7 @@ impl TargetOutputDevice for UnifiedGamepadDevice {
+                     log::warn!("Failed to write set report reply: {:?}", e);
+                     return Err(e.to_string().into());
+                 }
+-                Ok(vec![])
++                Ok(Self::haptic_events(&data))
+             }
+         };
+ 
+@@ -414,8 +455,11 @@ impl TargetOutputDevice for UnifiedGamepadDevice {
+     }
+ 
+     fn get_output_capabilities(&self) -> Result<Vec<OutputCapability>, OutputError> {
+-        // TODO: Get the output capabilities from the source device(s)
+-        Ok(vec![])
++        Ok(vec![
++            OutputCapability::ForceFeedback,
++            OutputCapability::Haptics(Haptic::TrackpadLeft),
++            OutputCapability::Haptics(Haptic::TrackpadRight),
++        ])
+     }
+ }
+ 

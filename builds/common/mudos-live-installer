@@ -228,6 +228,7 @@ def read_profile_packages(profile: str) -> list[str]:
         "networkmanager", "bluez", "bluez-utils", "pipewire", "pipewire-alsa", "pipewire-pulse",
         "wireplumber", "sudo", "python", "git", "curl", "plymouth", "openssh", "ufw",
         "avahi", "nss-mdns",
+        "inputplumber",  # owns every controller on every console build
     ]
     pkg_file = BUNDLED_SRC / "builds" / profile / "packages.x86_64"
     if pkg_file.is_file():

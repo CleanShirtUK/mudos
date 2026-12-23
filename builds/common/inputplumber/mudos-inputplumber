@@ -1,0 +1,14 @@
+#!/bin/sh
+# Start Mudos's patched InputPlumber (builds/common/inputplumber) when it was
+# built for the InputPlumber package installed now, and the package's own
+# binary otherwise: after a package update, until Mudos rebuilds it, the
+# console keeps its controllers (without the patches' fixes).
+patched=${MUDOS_INPUTPLUMBER:-/usr/lib/mudos/bin/inputplumber}
+stock=${MUDOS_INPUTPLUMBER_STOCK:-/usr/bin/inputplumber}
+want=$(cat "$patched.version" 2>/dev/null)
+have=$(pacman -Q inputplumber 2>/dev/null | cut -d' ' -f2)
+if [ -x "$patched" ] && [ -n "$want" ] && [ "$want" = "$have" ]; then
+    exec "$patched" "$@"
+fi
+echo "mudos: patched InputPlumber (${want:-not installed}) is not for the installed ${have:-unknown}: running the package's own" >&2
+exec "$stock" "$@"

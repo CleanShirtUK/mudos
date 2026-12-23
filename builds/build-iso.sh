@@ -328,6 +328,24 @@ fi
 # install.sh uses them only if the console has the very package versions they
 # were built against (builds/common/prebuilt.sh) and compiles them otherwise.
 # Built as the user who ran sudo, once per commit (the three images share it).
+# InputPlumber with Mudos's patches (builds/common/inputplumber), for the
+# version the repositories install now; cached by that version and the patches.
+prebuild_inputplumber() {
+    local user=$1 home=$2 out=$3 ver key cache
+    ver=$(pacman -Si inputplumber 2>/dev/null | awk '$1 == "Version" { print $3; exit }')
+    [[ -n $ver ]] || return 1
+    key=$(cat "$SRC"/builds/common/inputplumber/patches/*.patch | sha256sum | cut -c1-16)
+    cache=$home/.cache/mudos/prebuilt/inputplumber-$ver-$key
+    if [[ ! -x $cache/inputplumber ]]; then
+        log "compiling InputPlumber $ver with Mudos's patches"
+        sudo -u "$user" env MUDOS_INPUTPLUMBER_VERSION="$ver" \
+            bash "$SRC/builds/common/inputplumber/build.sh" "$cache" "$home/.cache/mudos/inputplumber-source" || return 1
+    else
+        log "patched InputPlumber $ver: reusing $cache"
+    fi
+    cp -a "$cache/inputplumber" "$cache/inputplumber.version" "$out/"
+}
+
 prebuild() {
     local user=${SUDO_USER:-}
     [[ -n $user && $user != root ]] || { echo "warning: run with sudo from your user to bundle prebuilt binaries" >&2; return 1; }
@@ -358,6 +376,8 @@ prebuild() {
     mkdir -p "$out"
     cp -a "$cache/." "$out/"
     cp "$STAGED/airootfs/opt/mudos-src/.mudos-release" "$out/source" 2>/dev/null || true
+    prebuild_inputplumber "$user" "$home" "$out" ||
+        echo "warning: no patched InputPlumber in this image: consoles will compile it" >&2
     chown -R root:root "$out"
 }
 prebuild || echo "warning: no prebuilt binaries in this image: consoles will compile the shell and RetroArch" >&2
