@@ -122,6 +122,24 @@ second).
 
 ## 4. Proposals, ranked
 
+**1 to 3 are done (2026-12-23), measured on the Deck:**
+
+| # | Commit | Before | After |
+|---|---|---|---|
+| 1 | 19484115 | client down until the next Steam launch, which waits about 5 s | client back and signed in 6 s after the new gamescope starts; next launch 6.1 s |
+| 2 | 0ea4ffba | NFS Payback 28.1 to 29.8 s | 24.4 to 25.5 s (five launches) |
+| 3 | 27730fbf | save check 4.0 s; Soulstorm 12.7 to 14.1 s, Mirror's Edge 11.2 to 12.5 s | about 2 s; 11.1 to 11.2 s, 10.1 s (one launch) |
+
+- Confirmed for 1: the client exits as gamescope goes, 1 to 2 s before the new
+  one starts.
+- For 2, the setting covers only Maxima's Wine and runtime checks;
+  `setup_wine_registry()` always runs. A wrapper was enough, so Maxima is not
+  patched. On a new prefix the import still ran (4.0 s) and the repeat was
+  skipped (0.07 s).
+- NFS Payback stays black for its first 20 s or more after the cover lifts,
+  with or without the wrapper. "On screen" in section 1 is its window, not its
+  first picture.
+
 | # | Change | Expected gain | Cost | Risk |
 |---|---|---|---|---|
 | 1 | Start Valve's client again after a session restart | about 5 s on the next Steam launch | small | low: must wait for the old one to exit |
