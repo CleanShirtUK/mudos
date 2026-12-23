@@ -24,6 +24,10 @@ log = logging.getLogger("mudosd.system")
 
 
 MAX_VOLUME = 100
+IDLE_DEFAULTS = {"dimMinutes": 5, "offMinutes": 15, "sleepMinutes": 30}
+IDLE_CHOICES = {"dimMinutes": [0, 1, 2, 5, 10, 15, 30],
+                "offMinutes": [0, 2, 5, 10, 15, 30, 60],
+                "sleepMinutes": [0, 5, 10, 15, 30, 60, 120]}
 
 
 class System:
@@ -52,6 +56,46 @@ class System:
         await self._power("suspend")
 
     # ---- time zone (B23) -----------------------------------------------------
+    # ---- idle: the display dims, turns off, then the console sleeps -------
+    # Minutes for each (0: never). The shell counts from the last input and
+    # does the dimming; sleeping is asked of rpc_idle_sleep.
+    def rpc_idle_settings(self) -> dict:
+        saved = self.ctx.db.setting("idle", {}) or {}
+        out = {}
+        for key, default in IDLE_DEFAULTS.items():
+            value = saved.get(key, default) if isinstance(saved, dict) else default
+            out[key] = value if isinstance(value, int) and value in IDLE_CHOICES[key] else default
+        if not _can_suspend():
+            out["sleepMinutes"] = 0
+        return {**out, "canSleep": _can_suspend(), "choices": IDLE_CHOICES}
+
+    def rpc_set_idle_settings(self, dim_minutes: int | None = None, off_minutes: int | None = None,
+                              sleep_minutes: int | None = None) -> dict:
+        saved = dict(self.ctx.db.setting("idle", {}) or {})
+        given = {"dimMinutes": dim_minutes, "offMinutes": off_minutes, "sleepMinutes": sleep_minutes}
+        for key, value in given.items():
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool) or value not in IDLE_CHOICES[key]:
+                raise RpcError(f"{key} must be one of {IDLE_CHOICES[key]}")
+            saved[key] = value
+        self.ctx.db.set_setting("idle", saved)
+        return self.rpc_idle_settings()
+
+    async def rpc_idle_sleep(self) -> dict:
+        """Sleep for being left idle, unless something should keep it awake:
+        a download or install (it would stop), or no sleep on this hardware."""
+        if not _can_suspend():
+            return {"slept": False, "reason": "unsupported"}
+        # Sleeping quits the game (_power): left idle, it is never quit.
+        if self.ctx.launcher.current:
+            return {"slept": False, "reason": "playing"}
+        jobs = getattr(self.ctx, "jobs", None)
+        if jobs is not None and any(j.get("state") in ("queued", "running") for j in jobs.active()):
+            return {"slept": False, "reason": "downloading"}
+        await self._power("suspend")
+        return {"slept": True}
+
     async def rpc_timezone(self) -> dict:
         """The zone set, whether the player chose it, a suggestion, and every
         zone by region with its offset now. The suggestion sends nothing out:

@@ -118,7 +118,7 @@ impl State {
         let i = code as usize;
         i < 768 && self.keys[i / 64] & (1u64 << (i % 64)) != 0
     }
-    fn set_key(&mut self, code: u16, on: bool) {
+    pub fn set_key(&mut self, code: u16, on: bool) {
         let i = code as usize;
         if i >= 768 {
             return;

@@ -33,6 +33,9 @@ class Gamepad : public QObject {
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
     Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+    // The display is off for idleness: the press that wakes it does nothing
+    // else (an unseen A would start whatever is focused).
+    Q_PROPERTY(bool blanked MEMBER m_blanked NOTIFY blankedChanged)
     // While a game is in front, active Gamepad Mode profile (mode: "gamepad" | "kbm",
     // leftStick, rightStick, relativeMouse, mouseSpeed, bindings).
     Q_PROPERTY(bool mouseMode READ mouseMode WRITE setMouseMode NOTIFY mouseModeChanged)
@@ -96,6 +99,7 @@ signals:
     void styleChanged();
     void controllersChanged();
     void readyChanged();
+    void blankedChanged();
     void guidePressed();
     void guideHeld();       // ~0.8 s hold: quick power menu
     void guideKeyboardRequested();   // Guide + X: toggle on-screen keyboard anywhere
@@ -111,6 +115,9 @@ signals:
     // Steam Deck / DualSense trackpad integration (#28)
     void touchpadPointerUsed();
     void touchpadClicked();
+    // A handheld's own volume or mute key (the input engine passes them on
+    // in every mode): "volume_up", "volume_down" or "mute".
+    void volumeKey(const QString &key, bool down);
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);
@@ -151,6 +158,8 @@ private:
     QTimer m_guideHold;
     bool m_guideDown = false;
     bool m_guideHeldFired = false;
+    bool m_blanked = false;
+    QSet<int> m_wakePresses;    // pressed to wake the display: their release too is swallowed
     bool m_swallowXRelease = false;
     bool m_mouseMode = false;
     QVariantMap m_profile;

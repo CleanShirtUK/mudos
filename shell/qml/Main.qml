@@ -253,6 +253,78 @@ Window {
         if (inGame) gameToasts.show(text, kind, image)
         else toasts.show(text, kind, image)
     }
+    // ---- Volume keys (a handheld's own buttons) -----------------------------
+    // Each press steps the volume 5 %; held, it repeats. Presses while the
+    // daemon answers the last are added up and sent as one, so a fast run of
+    // presses never lags; the display shows where it is going at once.
+    property int volumeLevel: -1          // -1: not yet read
+    property bool volumeMuted: false
+    property bool volumeBusy: false
+    property int volumeTarget: -1
+    property string volumeHeld: ""
+    function showVolume() {
+        const overGame = runningId !== "" && Gamescope.available && (Gamescope.gameInFront || guideOpen)
+        ;(overGame ? gameVolumeOsd : homeVolumeOsd).show(volumeLevel, volumeMuted)
+    }
+    function volumeKey(key, down) {
+        if (!down) { if (volumeHeld === key) volumeHeld = ""; return }
+        if (key === "mute") {
+            volumeMuted = !volumeMuted
+            if (volumeLevel >= 0) showVolume()
+            Backend.call("system.setMuted", { muted: volumeMuted }, (r, e) => {
+                if (!e && r) { home.volumeMuted = r.muted; if (r.volume !== undefined) home.volumeLevel = Math.min(100, r.volume) }
+                home.showVolume()
+            })
+            return
+        }
+        volumeHeld = key
+        volumeRepeat.interval = 400
+        volumeRepeat.restart()
+        stepVolume(key === "volume_up" ? 5 : -5)
+    }
+    function stepVolume(delta) {
+        if (volumeLevel < 0) {   // read it first, then step
+            if (volumeBusy) return
+            volumeBusy = true
+            Backend.call("system.audioStatus", {}, (r, e) => {
+                home.volumeBusy = false
+                if (e || !r || !r.available) return
+                home.volumeLevel = Math.min(100, r.volume); home.volumeMuted = r.muted
+                home.stepVolume(delta)
+            })
+            return
+        }
+        // A step up unmutes, as a volume key does everywhere else.
+        if (delta > 0 && volumeMuted) {
+            volumeMuted = false
+            Backend.call("system.setMuted", { muted: false }, () => {})
+        }
+        volumeLevel = Math.max(0, Math.min(100, Math.round((volumeLevel + delta) / 5) * 5))
+        volumeTarget = volumeLevel
+        showVolume()
+        sendVolume()
+    }
+    function sendVolume() {
+        if (volumeBusy || volumeTarget < 0) return
+        const level = volumeTarget
+        volumeTarget = -1
+        volumeBusy = true
+        Backend.call("system.setVolume", { volume: level }, (r, e) => {
+            home.volumeBusy = false
+            if (e) { home.volumeLevel = -1; return }
+            if (home.volumeTarget >= 0) home.sendVolume()
+        })
+    }
+    Timer {
+        id: volumeRepeat
+        repeat: true
+        onTriggered: {
+            if (!home.volumeHeld) { stop(); return }
+            interval = 120
+            home.stepVolume(home.volumeHeld === "volume_up" ? 5 : -5)
+        }
+    }
+
     // A failure the player can act on: in full, until dismissed (not a toast that fades).
     function notice(title, body) { notices.show(title, body) }
     function reviewRemoteKey(request) { remoteKeys.open(request) }
@@ -861,6 +933,7 @@ Window {
             home.checkOnboarding()
             if (Backend.connected) {
                 home.loadSocial()
+                home.loadIdle()
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
                 Backend.call("remote.status", {}, (r, e) => { if (!e) remoteKeys.pending = r.pending || [] })
@@ -904,6 +977,63 @@ Window {
     function wake() {
         Ui.ambient = true
         ambientIdle.restart()
+        idleSince = Date.now()
+        idleSleepAsked = false
+        if (idleStage > 0) setIdleStage(0)
+    }
+    // ---- Idle: the display dims, turns off, then the console sleeps --------
+    // Timeouts from System › Display & sleep (system.idleSettings, minutes,
+    // 0 never). Counted from the last input of any kind, a game's included
+    // (the input engine passes every pad's buttons to the shell). Sleep is
+    // the daemon's to decide (system.idleSleep: never during a game or a
+    // download).
+    property var idle: ({ dimMinutes: 5, offMinutes: 15, sleepMinutes: 30 })
+    property int idleStage: 0            // 0 awake, 1 dimmed, 2 display off
+    property real idleSince: Date.now()
+    property real idleTicked: Date.now()
+    property bool idleSleepAsked: false
+    property int idleBrightness: -1      // the backlight before dimming (handhelds)
+    function loadIdle() { Backend.call("system.idleSettings", {}, (r, e) => { if (!e && r) home.idle = r }) }
+    function setIdleStage(stage) {
+        const was = idleStage
+        idleStage = stage
+        Gamepad.blanked = stage === 2
+        if (stage > 0 && was === 0) {
+            Backend.call("handheld.status", {}, (r, e) => {
+                if (e || !r || !r.brightness || !r.brightness.available || home.idleStage === 0) return
+                home.idleBrightness = r.brightness.percent
+                home.idleBacklight()
+            })
+        } else {
+            idleBacklight()
+        }
+    }
+    function idleBacklight() {
+        if (idleBrightness < 0) return
+        const level = idleStage === 0 ? idleBrightness : idleStage === 1 ? Math.max(5, Math.round(idleBrightness * 0.3)) : 5
+        Backend.call("handheld.setBrightness", { percent: level }, () => {})
+        if (idleStage === 0) idleBrightness = -1
+    }
+    Timer {
+        interval: 5000
+        repeat: true
+        running: Backend.connected
+        onTriggered: {
+            const now = Date.now()
+            // Just woken from sleep (the clock jumped): awake, from now.
+            if (now - home.idleTicked > 60000) { home.idleTicked = now; home.wake(); return }
+            home.idleTicked = now
+            const minutes = (now - home.idleSince) / 60000
+            const i = home.idle
+            const want = i.offMinutes && minutes >= i.offMinutes ? 2 : i.dimMinutes && minutes >= i.dimMinutes ? 1 : 0
+            if (want > home.idleStage) home.setIdleStage(want)
+            if (i.sleepMinutes && minutes >= i.sleepMinutes && !home.idleSleepAsked) {
+                home.idleSleepAsked = true   // asked once per idle spell
+                Backend.call("system.idleSleep", {}, (r, e) => {
+                    if (!e && r && !r.slept) console.info("idle: not sleeping:", r.reason)
+                })
+            }
+        }
     }
     Timer {
         id: ambientIdle
@@ -1089,6 +1219,7 @@ Window {
 
     Connections {
         target: Gamepad
+        function onVolumeKey(key, down) { home.volumeKey(key, down) }
         function onGuidePressed() {
             // What decides what Guide does, for the journal (_COMM=mudos-shell).
             console.info("guide: running", home.runningId || "-", "inFront", Gamescope.gameInFront,
@@ -1298,6 +1429,15 @@ Window {
         // A BC-250 tuning test, while it runs: its own full screen (F2).
         Bc250TestScreen { anchors.fill: parent; shell: home }
         Toasts { id: toasts; anchors.fill: parent }
+        VolumeOsd { id: homeVolumeOsd; anchors.fill: parent; z: 1000 }
+        Rectangle {   // idle, where gamescope's notifier window is not there to draw it
+            anchors.fill: parent
+            z: 1001
+            visible: !Gamescope.available
+            color: "black"
+            opacity: home.idleStage === 2 ? 1 : home.idleStage === 1 && home.idleBrightness < 0 ? 0.6 : 0
+            Behavior on opacity { NumberAnimation { duration: home.idleStage ? 1500 : 150 } }
+        }
 
         // Still unreachable after a minute (a crash loop, a broken update):
         // the recovery menu, whose "Restart the console" restarts the
@@ -1480,6 +1620,14 @@ Window {
             anchors.centerIn: parent
             scale: Math.min(notifier.width / width, notifier.height / height)
             Toasts { id: gameToasts; anchors.fill: parent }
+            VolumeOsd { id: gameVolumeOsd; anchors.fill: parent }
+        }
+        // Idle: drawn over everything, the console's own screens and games.
+        Rectangle {
+            anchors.fill: parent
+            color: "black"
+            opacity: home.idleStage === 2 ? 1 : home.idleStage === 1 && home.idleBrightness < 0 ? 0.6 : 0
+            Behavior on opacity { NumberAnimation { duration: home.idleStage ? 1500 : 150 } }
         }
     }
 

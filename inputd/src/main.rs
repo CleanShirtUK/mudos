@@ -447,7 +447,7 @@ impl Engine {
         let (mut dx, mut dy, mut wheel) = (0, 0, 0);
         for p in &mut self.players {
             keys.extend(p.keys.iter().copied());
-            keys.extend((1u16..=248).filter(|c| p.state.key(*c)));
+            keys.extend((1u16..=248).filter(|c| p.state.key(*c) && !engine::SHELL_KEYS.iter().any(|(k, _)| k == c)));
             buttons |= p.mouse_buttons;
             dx += std::mem::take(&mut p.mouse.0);
             dy += std::mem::take(&mut p.mouse.1);

@@ -112,8 +112,18 @@ pub fn shell_events(id: u32, from: &State, to: &State) -> Vec<Value> {
             out.push(m);
         }
     }
+    // A handheld's own volume keys: the shell's, in every mode.
+    for (code, name) in SHELL_KEYS {
+        if from.key(code) != to.key(code) {
+            out.push(json!({"t": "key", "id": id, "key": name, "v": to.key(code) as u8}));
+        }
+    }
     out
 }
+
+/// Keys a pad's composite carries that the shell answers (volume, with its
+/// on-screen display): never passed on to the virtual keyboard.
+pub const SHELL_KEYS: [(u16, &str); 3] = [(113, "mute"), (114, "volume_down"), (115, "volume_up")];
 
 fn touch_event(id: u32, tp: u8, from: &Touch, to: &Touch) -> Option<Value> {
     let moved = (from.x - to.x).abs() > 0.0005 || (from.y - to.y).abs() > 0.0005;
@@ -267,6 +277,16 @@ fn shell_only_mask() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_keys_go_to_the_shell() {
+        let mut up = State::default();
+        up.set_key(115, true);
+        let events = shell_events(1, &State::default(), &up);
+        assert!(events.iter().any(|e| e["t"] == "key" && e["key"] == "volume_up" && e["v"] == 1));
+        let events = shell_events(1, &up, &State::default());
+        assert!(events.iter().any(|e| e["key"] == "volume_up" && e["v"] == 0));
+    }
 
     fn pressed(buttons: &[Button]) -> State {
         let mut s = State::default();

@@ -229,6 +229,16 @@ FocusScope {
                    about: "Sign in to the console over SSH from a computer at home, and save its logs, "
                         + "to look into a problem. Off until you turn it on.",
                    facts: [{ label: "Status", value: tab.remote.enabled ? "On" : "Off", tone: tab.remote.enabled ? "good" : "" }] } },
+        { text: qsTr("Display & sleep"), icon: "moon",
+          detail: tab.shell && tab.shell.idle ? (tab.shell.idle.offMinutes ? qsTr("Off after %1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Always on")) : "",
+          action: () => tab.open("DisplaySleepPage.qml"),
+          panel: { title: qsTr("Display & sleep"),
+                   about: qsTr("How long the console waits, with nothing pressed, before it dims the display, turns it off and sleeps."),
+                   facts: tab.shell && tab.shell.idle ? [
+                       { label: qsTr("Dim"), value: tab.shell.idle.dimMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.dimMinutes)) : qsTr("Never") },
+                       { label: qsTr("Display off"), value: tab.shell.idle.offMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Never") },
+                       { label: qsTr("Sleep"), value: tab.shell.idle.sleepMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.sleepMinutes)) : qsTr("Never") },
+                   ] : [] } },
         { text: "Power", icon: "power",
           action: () => tab.shell.openPowerMenu(),
           panel: { title: "Power", about: tab.shell && tab.shell.canSuspend ? "Sleep, restart or turn off the console."
@@ -253,7 +263,7 @@ FocusScope {
                                         .map(t => row(t)).filter(x => x)
     readonly property var grouped: [
         { heading: "Console" },
-        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row("Power"), row("About this console"),
+        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row(qsTr("Display & sleep")), row("Power"), row("About this console"),
         { heading: qsTr("Tools") },
     ].concat(tab.toolItems).concat([
         { heading: "Accounts & Cloud" },
