@@ -50,11 +50,13 @@ SubPage {
     Component.onCompleted: Backend.call("store.game", { title: game.title, offers: game.offers || [], art: game.art || {} },
                                         (r, err) => { if (!err) page.info = r })
 
-    Item {   // the hero art, faint behind the list and the about text
-        anchors.fill: parent
+    // The hero art, faint behind everything. Under Liquid it is whole and
+    // shaded instead of see-through, and the page's glass refracts it (PageArt).
+    PageArt {
+        id: pageArt
+        owner: page
         clip: true
-        z: -1
-        opacity: hero.status === Image.Ready ? 0.22 : 0
+        opacity: hero.status === Image.Ready ? (liquid ? 1 : 0.22) : 0
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
         Image {
             id: hero
@@ -62,6 +64,11 @@ SubPage {
             source: (page.full.art || {}).hero || (page.full.art || {}).wide || ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: pageArt.liquid
+            color: Theme.fade(Theme.background, 0.8)
         }
     }
 

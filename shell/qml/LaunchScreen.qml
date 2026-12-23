@@ -13,12 +13,20 @@ Rectangle {
     PanelSurface { anchors.fill: parent }
 
     GameArt {
+        id: art
+        // Liquid: whole and shaded, never see-through to the glass under it.
+        readonly property bool liquid: Theme.surfaceStyle.material === "liquid"
         anchors.fill: parent
         art: root.game.art || {}
         title: ""
         provider: root.game.provider || ""
         kind: "hero"
-        opacity: 0.35
+        opacity: liquid ? 1 : 0.35
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: art.liquid
+        color: Theme.fade(Theme.background, 0.65)
     }
     Rectangle {
         anchors.fill: parent

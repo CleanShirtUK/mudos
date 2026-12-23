@@ -31,8 +31,9 @@ Item {
 
     Rounded {
         anchors.fill: parent
-        Glass {
+        Glass {   // Liquid: the lens around the card is its glass (one in here would be in a layer, refracting the wrong place)
             anchors.fill: parent
+            visible: Theme.surfaceStyle.material !== "liquid"
             radius: Theme.radius
         }
         Rectangle {

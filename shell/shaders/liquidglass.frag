@@ -19,6 +19,10 @@ layout(std140, binding = 0) uniform buf {
     float frost;       // blur radius, item pixels
     float shine;       // rim light
     vec4 tint;
+    float mapped;      // 1: the scene covers an item (a panel, the stage), not the screen
+    vec2 offset;       // where the glass is on that item, item pixels
+    vec2 areaSize;     // that item, item pixels
+    vec2 span;         // the glass, in that item's pixels
 };
 layout(binding = 1) uniform sampler2D scene;
 
@@ -49,10 +53,16 @@ void main() {
     float depth = clamp(-d / max(bevel, 1.0), 0.0, 1.0);   // 0 at the rim, 1 past the curve
     float bend = pow(1.0 - depth, 2.2);
 
-    vec2 fc = gl_FragCoord.xy;
-    if (flipY > 0.5) fc.y = screen.y - fc.y;
-    vec2 uv = fc / screen;
-    vec2 px = pxScale / screen;                             // one item pixel, in uv
+    vec2 uv, px;                                            // px: one item pixel, in uv
+    if (mapped > 0.5) {
+        uv = (offset + qt_TexCoord0 * span) / areaSize;
+        px = span / max(size, vec2(1.0)) / areaSize;
+    } else {
+        vec2 fc = gl_FragCoord.xy;
+        if (flipY > 0.5) fc.y = screen.y - fc.y;
+        uv = fc / screen;
+        px = pxScale / screen;
+    }
     vec2 shift = -n * bend * refraction * px;               // the rim magnifies inwards
     vec2 split = n * bend * aberration * refraction * 0.45 * px;
 

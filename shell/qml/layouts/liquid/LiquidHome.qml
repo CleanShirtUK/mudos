@@ -21,9 +21,17 @@ FocusScope {
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
         else if (event.key === Buttons.start) { showTab(5); event.accepted = true }
     }
+    // Friends and System are shaded. The backdrop shades its scene
+    // (Ui.liquidShade) while Home is on screen, so their glass bends it shaded.
+    readonly property bool shadeInScene: !!Ui.liquidScene && Ui.liquidScene.Window.window === page.Window.window
+    Binding {
+        target: Ui
+        property: "liquidShade"
+        value: page.tab >= 4 && page.shadeInScene && page.visible
+    }
     Rectangle {
         anchors.fill: parent
-        visible: page.tab >= 4
+        visible: page.tab >= 4 && !page.shadeInScene
         color: Theme.fade(Theme.scrim, 0.38)
     }
     Item {

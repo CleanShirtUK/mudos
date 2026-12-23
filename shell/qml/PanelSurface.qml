@@ -33,11 +33,19 @@ Item {
     // clear of the strip at every height: its furthest-in point and a gap.
     readonly property real bladeRightInset: guideBlade ? spineGap + spineStrip + curveBulge + 28 : 0
 
+    // Liquid: the panel as drawn, for a selection on it to bend (LiquidGlass).
+    readonly property Item liquidSurface: blade ? null : panelGlass.liquidSurface
     Glass {
+        id: panelGlass
         anchors.fill: parent
         visible: !panel.blade
         radius: panel.radius
         solid: panel.solid
+        // Kept out of the picture of the screen it takes as it opens (Liquid):
+        // a panel filling its parent is that dialog's backing, its text
+        // beside it in the parent; otherwise its content is inside it.
+        covers: panel.parent && panel.width >= panel.parent.width && panel.height >= panel.parent.height
+                ? panel.parent : panel
     }
     Loader {
         anchors.fill: parent

@@ -112,11 +112,13 @@ SubPage {
     }
     asideMinHeight: 640
 
-    Item {   // the hero art, faint behind everything
-        anchors.fill: parent
+    // The hero art, faint behind everything. Under Liquid it is whole and
+    // shaded instead of see-through, and the page's glass refracts it (PageArt).
+    PageArt {
+        id: pageArt
+        owner: page
         clip: true
-        z: -1
-        opacity: hero.status === Image.Ready ? 0.22 : 0
+        opacity: hero.status === Image.Ready ? (liquid ? 1 : 0.22) : 0
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
         Image {
             id: hero
@@ -124,6 +126,11 @@ SubPage {
             source: (page.full.art || {}).hero || (page.full.art || {}).wide || ""
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
+        }
+        Rectangle {
+            anchors.fill: parent
+            visible: pageArt.liquid
+            color: Theme.fade(Theme.background, 0.8)
         }
     }
 

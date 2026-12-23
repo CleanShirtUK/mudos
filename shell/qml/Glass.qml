@@ -18,13 +18,71 @@ Item {
 
     // Liquid glass (surface.material "liquid"): refracts the scene behind.
     readonly property bool liquid: style.material === "liquid"
+    // A solid panel (a dialog, sheet or menu) over the console's screens
+    // refracts what is under it: the page, its art and cards, not only the
+    // backdrop. As it opens, the screen without it (`covers` hidden for that
+    // one frame) is kept, and that is what it bends. Lenses on it (the
+    // selection) bend the panel itself (liquidSurface).
+    property Item covers: parent
+    readonly property bool overStage: liquid && solid && !!Ui.liquidStage
+                                      && Ui.liquidStage.Window.window === glass.Window.window
+    readonly property Item liquidSurface: overStage ? surface : null
+    readonly property bool countedPanel: !!liquidSurface && visible
+    onCountedPanelChanged: Ui.liquidPanels += countedPanel ? 1 : -1
+    Component.onDestruction: if (countedPanel) Ui.liquidPanels -= 1
+    function capture() {
+        if (!overStage || !visible) return
+        hider.sourceItem = covers
+        beneath.scheduleUpdate()
+        unhide.restart()
+    }
+    Timer {   // should the picture never be taken, the panel still shows
+        id: unhide
+        interval: 250
+        onTriggered: hider.sourceItem = null
+    }
+    onVisibleChanged: if (visible) capture()
+    onOverStageChanged: capture()
+    ShaderEffectSource {   // the screen under the panel, as it opened
+        id: beneath
+        // Kept out of the panel (hidden while it is taken) and drawn, though
+        // not seen: a texture is only made for something in the scene.
+        parent: glass.overStage && glass.Window.window ? glass.Window.window.contentItem : glass
+        // (Fully transparent things are left out of the scene: nearly so.)
+        width: 1
+        height: 1
+        opacity: 0.001
+        // Only while the panel is shown: each is a picture of the whole screen.
+        visible: glass.overStage && glass.visible
+        sourceItem: visible ? Ui.liquidStage : null
+        live: false
+        recursive: true
+        onScheduledUpdateCompleted: hider.sourceItem = null
+    }
+    ShaderEffectSource {   // keeps the panel out of that picture
+        id: hider
+        visible: false
+        hideSource: true
+        live: false
+    }
     LiquidGlass {
+        id: lens
         visible: glass.liquid
         anchors.fill: parent
         radius: glass.radius
         frost: 9
         refraction: 30
         tint: glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Qt.rgba(0.04, 0.05, 0.08, 0.30)
+        seesPanel: !glass.solid
+        scene: glass.overStage ? beneath : null
+        sceneItem: Ui.liquidStage
+    }
+    ShaderEffectSource {   // the panel as drawn, for lenses on it to bend
+        id: surface
+        anchors.fill: parent
+        visible: glass.overStage
+        sourceItem: glass.overStage ? lens : null
+        hideSource: true
     }
     Rectangle {
         visible: glass.solid && !glass.chamfer && !glass.liquid

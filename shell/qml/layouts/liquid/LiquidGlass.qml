@@ -2,7 +2,13 @@ import QtQuick
 import QtQuick.Window
 import Mudos
 
-// A piece of liquid glass refracting the scene behind it (Ui.liquidScene).
+// A piece of liquid glass refracting what is behind it. That is, in order:
+//  - the panel it sits on (a solid Glass: a dialog, sheet or menu) when there
+//    is one, so a selection on a panel bends the panel, not what the panel
+//    covers;
+//  - `scene`, when given (a solid Glass passes what was under it as it opened);
+//  - the backdrop's scene (Ui.liquidScene: the lines, the hero art and the
+//    page's own art, PageArt).
 // Where there is no scene in this window (the Guide is a window of its own)
 // it falls back to frosted white.
 Item {
@@ -14,7 +20,50 @@ Item {
     property real frost: 4
     property real shine: 1
     property color tint: Theme.fade(Theme.palettePrimary, 0.09)
-    readonly property bool live: !!Ui.liquidScene && Ui.liquidScene.Window.window === glass.Window.window
+    // A texture to refract instead of the backdrop's, and the item it covers
+    // (a solid Glass passes what was under it as it opened, and the stage).
+    property Item scene: null
+    property Item sceneItem: null
+    // Never refract a panel (a solid Glass's own lens).
+    property bool seesPanel: true
+
+    // The solid Glass this lens sits on: one beside it or beside one of its
+    // parents (dialogs and sheets put the panel first, their rows after it).
+    readonly property Item panel: {
+        if (!seesPanel || Ui.liquidPanels <= 0) return null
+        let from = glass
+        for (let p = glass.parent; p; from = p, p = p.parent) {
+            const kids = p.children
+            for (let i = 0; i < kids.length; i++) {
+                const k = kids[i]
+                if (k !== from && k.liquidSurface && k.visible) return k
+            }
+        }
+        return null
+    }
+    readonly property Item source: panel ? panel.liquidSurface : scene || Ui.liquidScene
+    // What the source covers, when it is not the screen. The backdrop's scene
+    // is read by screen position; a panel's texture or a stage snapshot by
+    // where the lens is on it, followed while it is on screen (rows scroll,
+    // the selection slides, panels slide in). They are drawn into textures
+    // of their own, where the screen position means nothing.
+    readonly property Item area: panel ? panel : scene ? sceneItem : null
+    readonly property bool live: !!source && source.Window.window === glass.Window.window
+    property point offset: Qt.point(0, 0)
+    property size span: Qt.size(1, 1)      // the lens's size in `area`'s pixels
+    function place() {
+        if (!area) return
+        const p = glass.mapToItem(area, 0, 0), q = glass.mapToItem(area, width, height)
+        if (p.x !== offset.x || p.y !== offset.y) offset = p
+        if (q.x - p.x !== span.width || q.y - p.y !== span.height) span = Qt.size(q.x - p.x, q.y - p.y)
+    }
+    onWidthChanged: place()
+    onHeightChanged: place()
+    onAreaChanged: place()
+    FrameAnimation {
+        running: !!glass.area && glass.visible && glass.live
+        onTriggered: glass.place()
+    }
 
     Loader {   // only in the window whose scene it reads
         anchors.fill: parent
@@ -36,7 +85,12 @@ Item {
             readonly property real frost: glass.frost
             readonly property real shine: glass.shine
             readonly property color tint: glass.tint
-            readonly property var scene: Ui.liquidScene
+            // Read by place on `area`, not by screen position.
+            readonly property real mapped: glass.area ? 1 : 0
+            readonly property point offset: glass.offset
+            readonly property size span: glass.span
+            readonly property size areaSize: glass.area ? Qt.size(Math.max(1, glass.area.width), Math.max(1, glass.area.height)) : Qt.size(1, 1)
+            readonly property var scene: glass.source
             fragmentShader: "qrc:/shaders/liquidglass.frag.qsb"
         }
     }

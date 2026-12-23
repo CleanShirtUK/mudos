@@ -70,7 +70,10 @@ Item {
         Item {
             id: heroLayer
             anchors.fill: parent
-            readonly property real targetOpacity: !Ui.liquidHero ? 0.0 : Ui.pagesOpen > 0 ? 0.22 : 0.72
+            // Opaque: art never lets the lines show through it. A page with no
+            // art of its own shows the lines; one with art covers it.
+            readonly property real targetOpacity: !Ui.liquidHero ? 0.0
+                : Ui.pagesOpen > 0 && !Ui.liquidPageArt ? 0.0 : 1.0
             opacity: targetOpacity
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }
 
@@ -82,7 +85,10 @@ Item {
                 asynchronous: true
                 cache: true
                 sourceSize: Qt.size(1920, 1080)
-                opacity: (!root.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+                // The incoming art fades in on top; the outgoing stays whole
+                // under it until covered, so nothing shows through between.
+                z: root.useSlotB ? 0 : 1
+                opacity: status !== Image.Ready ? 0.0 : !root.useSlotB || heroB.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
                     if (status === Image.Ready && root.heroUrlA === root.pendingHeroUrl && root.useSlotB) root.useSlotB = false
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlA); root.failures++ }
@@ -97,13 +103,48 @@ Item {
                 asynchronous: true
                 cache: true
                 sourceSize: Qt.size(1920, 1080)
-                opacity: (root.useSlotB && status === Image.Ready) ? 1.0 : 0.0
+                z: root.useSlotB ? 1 : 0
+                opacity: status !== Image.Ready ? 0.0 : root.useSlotB || heroA.opacity < 1 ? 1.0 : 0.0
                 onStatusChanged: {
                     if (status === Image.Ready && root.heroUrlB === root.pendingHeroUrl && !root.useSlotB) root.useSlotB = true
                     if (status === Image.Error) { Ui.markArtMissing(root.heroUrlB); root.failures++ }
                 }
                 Behavior on opacity { NumberAnimation { duration: 460; easing.type: Easing.InOutCubic } }
             }
+            Rectangle {   // shaded as it was when the lines showed through it, but solid
+                anchors.fill: parent
+                z: 2
+                color: Qt.rgba(0, 0, 0, 0.28)
+            }
+        }
+
+        // The page's own art (PageArt), drawn here instead of on the page so
+        // it is in the scene the page's glass refracts. It moves as the page
+        // moves in and out.
+        ShaderEffectSource {
+            readonly property Item page: Ui.liquidPageArt ? Ui.liquidPageArt.parent : null
+            anchors.fill: parent
+            visible: !!sourceItem
+            sourceItem: Ui.liquidPageArt
+            hideSource: true
+            live: !Gamescope.gameInFront
+            opacity: page ? page.opacity : 1
+            scale: page ? page.scale : 1
+            z: 2
+        }
+        Rectangle {   // Home's shade on Friends and System (LiquidHome)
+            anchors.fill: parent
+            opacity: Ui.liquidShade && !Ui.liquidPageArt ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+            color: Theme.fade(Theme.scrim, 0.38)
+            z: 2
+        }
+        Rectangle {   // a sub-page's veil (LiquidFrame), moving as its page moves
+            anchors.fill: parent
+            visible: !!Ui.liquidVeil
+            opacity: Ui.liquidVeil ? Ui.liquidVeil.opacity : 0
+            color: Qt.rgba(0.03, 0.02, 0.04, 0.42)
+            z: 2
         }
 
         // Subtle readability gradient so foreground glass and text stay crisp

@@ -1156,6 +1156,7 @@ Window {
                 interval = parseInt(Backend.previewValue("STEP_MS")) || 5000
             }
             home.previewStep++
+            home.requestActivate()   // offscreen: focus (selections) needs an active window
             const step = home.previewSteps[home.previewStep]
             if (!step) { stop(); console.info("preview: done"); return }
             stack.pop(null, StackView.Immediate)
@@ -1181,7 +1182,9 @@ Window {
                     return null
                 }
                 const target = find(stack.currentItem)
-                if (target) target[step.call](...(step.args || [])); else console.warn("preview: no", step.call)
+                if (!target) console.warn("preview: no", step.call)
+                else if (step.focus) target.forceActiveFocus()   // focus what has it: its selection shows
+                else target[step.call](...(step.args || []))
             })
             console.info("preview: step", home.previewStep)
             if (Backend.previewValue("SHOTS")) previewShot.restart()
@@ -1323,6 +1326,7 @@ Window {
     readonly property real uiScale: Math.max(0.25, Math.min(home.width / 1920.0, home.height / 1080.0))
     Item {
         id: stage
+        Component.onCompleted: Ui.liquidStage = stage
         width: Math.max(1920, Math.round(home.width / home.uiScale))
         height: Math.max(1080, Math.round(home.height / home.uiScale))
         anchors.centerIn: parent

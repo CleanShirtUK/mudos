@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 // A sub-page floating cleanly over Main.qml's single live Backdrop (never
@@ -9,9 +10,24 @@ Item {
     property var page
     readonly property rect area: Qt.rect(Theme.margin, 184, width - 2 * Theme.margin, height - 184 - 96)
 
-    // Subtle dark veil so lists & grids stay legible over the warm glowing backdrop
+    // Subtle dark veil so lists & grids stay legible over the warm glowing
+    // backdrop. The backdrop draws it (Ui.liquidVeil) while the page is on
+    // screen, so the glass on the page bends the veiled backdrop, as seen.
+    readonly property Item pageItem: frame.page || null
+    readonly property bool showing: !!pageItem
+        && (pageItem.StackView.view ? pageItem.StackView.status !== StackView.Inactive : pageItem.visible)
+    readonly property bool inScene: !!Ui.liquidScene && Ui.liquidScene.Window.window === frame.Window.window
+    function claim() {
+        if (showing && inScene) Ui.liquidVeil = pageItem
+        else if (Ui.liquidVeil === pageItem) Ui.liquidVeil = null
+    }
+    onShowingChanged: claim()
+    onInSceneChanged: claim()
+    Component.onCompleted: claim()
+    Component.onDestruction: if (pageItem && Ui.liquidVeil === pageItem) Ui.liquidVeil = null
     Rectangle {
         anchors.fill: parent
+        visible: !frame.inScene
         color: Qt.rgba(0.03, 0.02, 0.04, 0.42)
     }
 

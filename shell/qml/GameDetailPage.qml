@@ -423,21 +423,37 @@ FocusScope {
         more.show()
     }
 
-    GameArt {
-        anchors.fill: parent
-        kind: "hero"
-        art: page.game.art || {}
-        title: ""
-        provider: page.game.provider || ""
-    }
-    Rectangle {
-        anchors.fill: parent
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.96) }
-            GradientStop { position: 0.5; color: Theme.fade(Theme.background, 0.78) }
-            GradientStop { position: 0.62; color: Theme.fade(Theme.background, 0.4) }
-            GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.55) }
+    // The art, its shading and the actions' panel: what the actions' glass
+    // sits on (PageArt), so under Liquid the selection refracts the art.
+    PageArt {
+        owner: page
+        GameArt {
+            anchors.fill: parent
+            kind: "hero"
+            art: page.game.art || {}
+            title: ""
+            provider: page.game.provider || ""
+        }
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Theme.fade(Theme.background, 0.96) }
+                GradientStop { position: 0.5; color: Theme.fade(Theme.background, 0.78) }
+                GradientStop { position: 0.62; color: Theme.fade(Theme.background, 0.4) }
+                GradientStop { position: 1.0; color: Theme.fade(Theme.background, 0.55) }
+            }
+        }
+        Rectangle {
+            id: actionsPanel
+            x: page.width - Theme.margin - page.actionsWidth
+            y: page.contentTop - 24
+            width: page.actionsWidth
+            height: Math.min(page.height - y - page.bottomRoom + 24, actions.height + 48)
+            radius: Theme.radius
+            color: Theme.fade(Theme.background, 0.62)
+            border.width: 1
+            border.color: Theme.fade(Theme.text, 0.08)
         }
     }
 
@@ -622,24 +638,16 @@ FocusScope {
             ProgressStrip { width: parent.width; height: 10; value: page.job ? page.job.progress : 0 }
         }
     }
-    Rectangle {
-        id: actionsPanel
-        x: page.width - Theme.margin - page.actionsWidth
-        y: page.contentTop - 24
-        width: page.actionsWidth
-        height: Math.min(page.height - y - page.bottomRoom + 24, actions.height + 48)
-        radius: Theme.radius
-        color: Theme.fade(Theme.background, 0.62)
-        border.width: 1
-        border.color: Theme.fade(Theme.text, 0.08)
-    }
     MenuList {
         id: actions
         // As many rows as there are actions, shrunk (to a floor that still
         // holds a subtitle) when there are more than the full size fits.
         readonly property real room: page.height - page.contentTop - page.bottomRoom
         readonly property int rows: Math.max(1, page.actionItems.length)
-        anchors { left: actionsPanel.left; right: actionsPanel.right; top: actionsPanel.top; margins: 24 }
+        // On the panel (in PageArt, so placed by its coordinates: the art fills the page).
+        x: actionsPanel.x + 24
+        y: actionsPanel.y + 24
+        width: actionsPanel.width - 48
         rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
         height: Math.min(implicitHeight, room)
         interactive: contentHeight > height

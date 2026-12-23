@@ -15,6 +15,18 @@ QtObject {
     // by the console window's backdrop), and the game art it shows.
     property Item liquidScene: null
     property var liquidHero: null
+    // The background of the page on screen (PageArt): drawn into that scene,
+    // so glass on the page refracts the page's own art.
+    property Item liquidPageArt: null
+    // The console's stage (backdrop, pages, overlays), which solid panels
+    // keep a picture of as they open, and how many such panels are open.
+    property Item liquidStage: null
+    // The sub-page whose veil (LiquidFrame) the backdrop draws into that
+    // scene, under the page's glass title.
+    property Item liquidVeil: null
+    // Home's Friends and System spaces: their shade, drawn in that scene.
+    property bool liquidShade: false
+    property int liquidPanels: 0
     // Active hardware profile ("pc" | "bc250" | "handheld") and touch/handheld state.
     property string hardwareProfile: "pc"
     property bool touchMode: hardwareProfile === "handheld"
