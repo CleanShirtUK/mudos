@@ -1,0 +1,81 @@
+From 886ca48dbf1ca863fad099a7c442e2d099046149 Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:14:00 +0000
+Subject: [PATCH] fix(launch): run a game's 64-bit build before its 32-bit one
+
+Steam marks a launch entry's architecture (config/osarch). Entries were
+sorted by id alone, so a game whose entry 0 is its 32-bit build (such as
+Descenders) started that one on a 64-bit system, where Steam starts the
+64-bit build: the 32-bit build then ran out of address space.
+---
+ src/steam_client/pics.rs       | 16 +++++++++++++++-
+ src/steam_client/tests/pics.rs | 13 +++++++++++++
+ 2 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/src/steam_client/pics.rs b/src/steam_client/pics.rs
+index 08c9671..81550d9 100644
+--- a/src/steam_client/pics.rs
++++ b/src/steam_client/pics.rs
+@@ -151,7 +151,14 @@ pub(super) fn parse_launch_info_from_vdf(
+     }
+ 
+     let mut options = Vec::new();
++    // Entries Steam marks 32-bit (`osarch` "32"), by id: a 64-bit host runs
++    // a game's 64-bit build, as Steam does, when it ships both (Descenders'
++    // 32-bit build runs out of address space building its map).
++    let mut only_32: std::collections::HashSet<String> = std::collections::HashSet::new();
+     for (id, entry) in &config.launch {
++        if entry.config.as_ref().and_then(|c| c.osarch.as_deref()) == Some("32") {
++            only_32.insert(id.clone());
++        }
+         let exe = entry.executable.as_deref().unwrap_or("");
+         let os_list = entry.config.as_ref().and_then(|c| c.oslist.as_deref());
+         let description = entry.description.as_deref().unwrap_or("Game");
+@@ -209,8 +216,13 @@ pub(super) fn parse_launch_info_from_vdf(
+         bail!("no suitable launch option found for app {appid}");
+     }
+ 
+-    // Sort options: prefer key "0", then by id
++    // Sort options: 64-bit (or unmarked) builds before 32-bit ones, then
++    // prefer key "0", then by id
+     options.sort_by(|a, b| {
++        let (a32, b32) = (only_32.contains(&a.id), only_32.contains(&b.id));
++        if a32 != b32 {
++            return a32.cmp(&b32);
++        }
+         if a.id == "0" {
+             return std::cmp::Ordering::Less;
+         }
+@@ -519,6 +531,8 @@ pub(super) struct ProductLaunchEntry {
+ pub(super) struct ProductLaunchConfigInner {
+     #[serde(default)]
+     oslist: Option<String>,
++    #[serde(default)]
++    osarch: Option<String>,
+ }
+ 
+ /// One-app PICS `ProductInfo` buffer request.
+diff --git a/src/steam_client/tests/pics.rs b/src/steam_client/tests/pics.rs
+index 6ad4cb7..44c8831 100644
+--- a/src/steam_client/tests/pics.rs
++++ b/src/steam_client/tests/pics.rs
+@@ -194,3 +194,16 @@ fn ea_url_entry_is_a_windows_build() {
+         [LaunchTarget::WindowsProton]
+     );
+ }
++
++#[test]
++fn a_64_bit_build_comes_before_its_32_bit_one() {
++    // Descenders: its 32-bit Linux build is entry "0".
++    let vdf = launch_vdf(
++        r#""0" { "executable" "Descenders.x86" "config" { "oslist" "linux" "osarch" "32" } }
++           "1" { "executable" "Descenders.x86_64" "config" { "oslist" "linux" "osarch" "64" } }
++           "2" { "executable" "Descenders.exe" "config" { "oslist" "windows" } }"#,
++    );
++    let options = parse_launch_info_from_vdf(681280, &vdf, DepotPlatform::Linux).unwrap();
++    let exes: Vec<&str> = options.iter().map(|o| o.executable.as_str()).collect();
++    assert_eq!(exes, ["Descenders.x86_64", "Descenders.exe", "Descenders.x86"]);
++}
+-- 
+2.56.1
+
