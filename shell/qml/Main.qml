@@ -1219,7 +1219,10 @@ Window {
 
     Connections {
         target: Gamepad
-        function onVolumeKey(key, down) { home.volumeKey(key, down) }
+        function onVolumeKey(key, down) {
+            if (down) home.wake()   // a volume press is input too: it wakes the display
+            home.volumeKey(key, down)
+        }
         function onEngineMenu(menu) { gameLayoutMenu.update(menu) }
         function onGuidePressed() {
             // What decides what Guide does, for the journal (_COMM=mudos-shell).
