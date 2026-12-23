@@ -84,6 +84,17 @@ _LOGIN_PORT_BUSY = (
     "Another EA sign-in is still open (EA's sign-in port 127.0.0.1:31033 is in use). "
     "Close any other Mudos EA sign-in window, or restart Mudos, then try again."
 )
+# Maxima takes any failed check of the saved sign-in, no network included, for
+# "signed out": it opens EA's login page and waits on that port for ever. Only
+# sign_in_start() wants that. Everywhere else $BROWSER is a program that does
+# not exist, so the login ends as it starts it, before it takes the port, and
+# auth.toml stays as it is. (Not /usr/bin/true: it would start, and wait.)
+_NO_LOGIN_BROWSER = "/nonexistent/mudos-ea-login-not-wanted"
+_EA_PING_URL = "https://accounts.ea.com/connect/tokeninfo"    # what Maxima's check asks
+_EA_PING_TIMEOUT = 4.0
+_UNREACHABLE = "Can't reach EA. Check the internet connection, then try again. You are still signed in."
+_SIGN_IN_AGAIN = "EA sign-in expired. Sign in to EA app again in System › Accounts."
+_BACK_DELAYS = (5.0, 10.0, 20.0, 40.0, 60.0)    # between looks for EA while it is out of reach
 _TOKEN_REFRESH_MIN_INTERVAL = 60.0
 _CLAIM_POLL_DELAYS = (0.0, 1.5, 2.5, 4.0)
 _JAVELIN_MESSAGE = "This game uses EA Javelin Anticheat, which prevents play on Linux."
@@ -345,6 +356,48 @@ def parse_maxima_games_json(stdout: str) -> list[dict[str, Any]]:
     if not isinstance(parsed, list):
         return []
     return [item for item in parsed if isinstance(item, dict) and item.get("slug")]
+
+
+def _has_games_json(stdout: str) -> bool:
+    """Whether ``list-games --json`` answered at all: an account without games
+    prints ``[]``; a check of the sign-in that failed prints nothing, and
+    exits 0 like everything maxima-cli does."""
+    text = stdout or ""
+    return any(text.startswith(("[]", "[{", "[\n", "[ "), m.start()) for m in re.finditer(r"\[", text))
+
+
+def _login_wanted(output: str) -> bool:
+    """Whether maxima-cli gave up because it did not get the saved sign-in accepted."""
+    text = _strip_ansi(output or "")
+    at = text.rfind("Logging in...")
+    return at >= 0 and "os error 2)" in text[at:]
+
+
+def _ea_answers(tries: int = 2) -> bool:
+    """Whether EA's account server answers. No sign-in is sent: a refusal is an
+    answer. A captive portal, a server error or silence is not."""
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(
+                    urllib.request.Request(_EA_PING_URL, headers={"User-Agent": "Mudos/1.0"}), timeout=_EA_PING_TIMEOUT):
+                return True
+        except urllib.error.HTTPError as err:
+            return err.code < 500 and err.code != 429
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def _ea_connects() -> bool:
+    """The quick look before a launch: a connection to EA opens at all."""
+    host = urllib.parse.urlsplit(_EA_PING_URL).hostname
+    for _ in range(2):
+        try:
+            with socket.create_connection((host, 443), timeout=_EA_PING_TIMEOUT):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def parse_ea_active_pc_subscription(payload: Any) -> dict[str, Any] | None:
@@ -656,7 +709,7 @@ def _friendly_maxima_error(output: str, rc: int) -> str:
             "is linked on EA's Connections page and your Game Pass / EA Play subscription is active."
         )
     if "not logged in" in low or "unauthorized" in low or "401" in low:
-        return "EA sign-in expired. Sign in to EA app again in System › Accounts."
+        return _SIGN_IN_AGAIN
     lines = [line.strip() for line in clean.splitlines() if line.strip()]
     tail = lines[-1] if lines else f"exit {rc}"
     return f"EA install failed: {tail[:240]}"
@@ -718,6 +771,9 @@ class EaProvider(Provider):
         self._catalogue_cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._last_link_rest_at = 0.0
         self._last_token_refresh_at = 0.0
+        self._trouble = ""              # why the last library read did not reach EA
+        self._back_task: asyncio.Task | None = None
+        self._back_tries = 0
         self._rate_limit_until = 0.0
         self._pending_signin: tuple[asyncio.subprocess.Process, Path, str] | None = None
 
@@ -807,6 +863,10 @@ class EaProvider(Provider):
         env["NO_COLOR"] = "1"
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
+        # maxima-umu-run gives the game its own $BROWSER back, for its links.
+        launcher = getattr(self.ctx, "launcher", None)
+        env["MUDOS_GAME_BROWSER"] = getattr(launcher, "session_env", {}).get("BROWSER") or env.get("BROWSER", "")
+        env["BROWSER"] = _NO_LOGIN_BROWSER
         if umu := umu_run():
             # umu-run without the registry import Maxima repeats every launch.
             env["MAXIMA_WINE_COMMAND"] = self._tool("maxima-umu-run") or umu
@@ -970,6 +1030,46 @@ class EaProvider(Provider):
             stderr.decode("utf-8", errors="replace"),
         )
 
+    # ---- EA out of reach ---------------------------------------------------
+    async def _why_no_login(self) -> str:
+        """Maxima did not get the saved sign-in accepted: EA out of reach, or
+        refusing it. Refused only if EA answers and says so a second time: a
+        connection that dropped for a moment must not read as signed out."""
+        if await asyncio.to_thread(_ea_answers):
+            try:
+                _, stdout, stderr = await self._run_maxima("account-info", timeout=30.0)
+            except ProviderError:
+                return _UNREACHABLE
+            if _login_wanted(f"{stdout}\n{stderr}") and await asyncio.to_thread(_ea_answers):
+                return _SIGN_IN_AGAIN
+        return _UNREACHABLE
+
+    async def _explain_launch(self, lines: list[str]) -> str:
+        return await self._why_no_login() if _login_wanted("\n".join(lines)) else ""
+
+    def _look_for_ea(self) -> None:
+        """Read the library again once EA answers (one watch at a time)."""
+        if self._back_task and not self._back_task.done():
+            return
+        self._back_task = asyncio.create_task(self._refresh_when_back())
+
+    async def _refresh_when_back(self) -> None:
+        while self.has_credentials():
+            delay = _BACK_DELAYS[min(self._back_tries, len(_BACK_DELAYS) - 1)]
+            self._back_tries += 1
+            await asyncio.sleep(delay)
+            if await asyncio.to_thread(_ea_answers, 1):
+                log.info("EA answers again: reading the library")
+                self.ctx.library.refresh(self.id)
+                return
+
+    def _ea_back(self) -> None:
+        self._trouble = ""
+        self._back_tries = 0
+        task, self._back_task = self._back_task, None
+        if task:
+            task.cancel()
+
     # ---- OAuth sign in & sign out ------------------------------------------
     async def sign_in_start(self) -> SignIn:
         await self.sign_in_cancel()
@@ -978,6 +1078,9 @@ class EaProvider(Provider):
             raise ProviderError(reason)
         if not await asyncio.to_thread(_login_port_free):
             raise ProviderError(_LOGIN_PORT_BUSY)
+        if not await asyncio.to_thread(_ea_answers):
+            # Before the saved sign-in goes: nothing could replace it now.
+            raise ProviderError("Can't reach EA. Check the internet connection, then try again.")
 
         # Remove any existing auth.toml so `account-info` runs begin_oauth_login_flow().
         self._maxima_auth_path().unlink(missing_ok=True)
@@ -1155,6 +1258,7 @@ class EaProvider(Provider):
 
     async def sign_out(self) -> None:
         await self.sign_in_cancel()
+        self._ea_back()
         self._maxima_auth_path().unlink(missing_ok=True)
         self.auth_file.unlink(missing_ok=True)
         self._invalidate_catalogue()
@@ -1313,11 +1417,18 @@ class EaProvider(Provider):
             rc, stdout, stderr = await self._run_maxima("list-games", "--json", timeout=60.0)
         except ProviderError as err:
             log.warning("maxima-cli list-games failed: %s", err)
+            if not await asyncio.to_thread(_ea_answers):
+                self._trouble = _UNREACHABLE
             return cached_items or disk_items
         if rc != 0:
             log.warning("maxima-cli list-games exited %s: %s", rc, _strip_ansi(stderr or stdout).strip()[:240])
             return cached_items or disk_items
+        if not _has_games_json(stdout):
+            self._trouble = await self._why_no_login()
+            log.warning("maxima-cli list-games got no sign-in: %s", self._trouble)
+            return cached_items or disk_items
 
+        self._ea_back()
         items = parse_maxima_games_json(stdout)
         if items:
             self._catalogue_cache = (now, items)
@@ -1328,7 +1439,13 @@ class EaProvider(Provider):
     async def catalogue(self) -> list[dict]:
         if not self.has_credentials() or not self._maxima():
             return []
+        self._trouble = ""
         owned = await self._list_owned_games()
+        if self._trouble:
+            # The library keeps the games it has, and says why if this lasts.
+            if self._trouble == _UNREACHABLE:
+                self._look_for_ea()
+            raise ProviderError(self._trouble)
         recorded = self._load_installed()
         entries: dict[str, dict[str, Any]] = {}
 
@@ -1608,6 +1725,7 @@ class EaProvider(Provider):
             )
 
         title = str(game.get("title") or "")
+        self._trouble = ""
         owned = await self._list_owned_games(force=False)
         matched = self._match_owned_game(title, owned)
         if not matched:
@@ -1616,6 +1734,8 @@ class EaProvider(Provider):
         if not matched and allow_claim:
             matched = await self._claim_ea_play_game(title)
         if not matched:
+            if self._trouble:
+                raise ProviderError(self._trouble)
             if self._auth().get("xboxLinked"):
                 raise ProviderError(f"Could not find {title or 'this game'} in your EA library or the EA Play catalog.")
             raise ProviderError(
@@ -1666,6 +1786,7 @@ class EaProvider(Provider):
 
         stderr_lines: list[str] = []
         json_error = ""
+        finished = False
 
         async def _drain_stderr() -> None:
             assert proc.stderr is not None
@@ -1690,6 +1811,7 @@ class EaProvider(Provider):
                     json_error = parsed["error"]
                     continue
                 if parsed.get("done"):
+                    finished = True
                     job.update(stage=parsed["stage"], progress=1.0, force=True)
                 else:
                     job.update(stage=parsed["stage"], progress=parsed.get("progress", -1))
@@ -1708,6 +1830,9 @@ class EaProvider(Provider):
             if json_error:
                 raise ProviderError(f"EA install failed: {json_error[:240]}")
             raise ProviderError(_friendly_maxima_error("\n".join(stderr_lines), rc))
+        if not finished:
+            # It exits 0 whatever happened; only "done" means the files are there.
+            raise ProviderError(f"EA install failed: {json_error[:240]}" if json_error else await self._why_no_login())
 
         # Best-effort registry self-heal so Maxima recognizes the install path.
         try:
@@ -1805,6 +1930,11 @@ class EaProvider(Provider):
         if blocked:
             raise ProviderError(blocked)
 
+        # Maxima starts nothing without EA's answer, and without a route it can
+        # wait minutes for one: say so now.
+        if not await asyncio.to_thread(_ea_connects):
+            raise ProviderError(_UNREACHABLE)
+
         env = self._maxima_env()
 
         # Four Proton starts one after another (about 15 s on a Steam Deck), so
@@ -1828,6 +1958,8 @@ class EaProvider(Provider):
                 (r"is not installed", "EA could not find this game's installation. Try repairing or reinstalling it."),
                 (r"no offer was found", "EA does not show this game on your account. Check your Xbox link and EA Play subscription."),
                 (r"bootstrap was not found", "EA launcher shim (maxima-bootstrap) is missing."),
-                (r"unauthorized|401|not logged in", "EA sign-in expired. Sign in to EA app again in System › Accounts."),
+                (r"unauthorized|401|not logged in", _SIGN_IN_AGAIN),
             ),
+            # Or the connection dropped after that check.
+            explain_failure=self._explain_launch,
         )

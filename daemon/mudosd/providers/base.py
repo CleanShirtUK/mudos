@@ -41,6 +41,10 @@ class LaunchSpec:
     # what to tell the player; {0} is the regex's group 1, if any). The
     # first that matches is said instead of the bare exit code.
     failure_reasons: tuple[tuple[str, str], ...] = ()
+    # Asked once the game has ended by itself, with the end of its log, when a
+    # line alone does not say why: what to tell the player if it never really
+    # started, however long that took ("" when it did).
+    explain_failure: Callable[[list[str]], Awaitable[str]] | None = None
     # A log file of the game's own (not the journal) searched for those too:
     # only what this start adds to it.
     failure_log: str | None = None

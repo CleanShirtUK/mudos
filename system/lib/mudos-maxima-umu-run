@@ -8,6 +8,8 @@ after the first one it changes nothing. Such an import is skipped when the
 prefix's system.reg already has every value in the file. Anything else, or
 anything not understood, goes to umu-run untouched.
 
+It also gives the game back the $BROWSER that Mudos hides from Maxima.
+
 Installed as ``maxima-umu-run``: Maxima forces its own WINEDLLOVERRIDES on a
 command whose path does not end in "umu-run".
 """
@@ -78,6 +80,13 @@ def already_imported(args: list[str], prefix: str) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    # Mudos hides $BROWSER from Maxima (it must not open EA's login by itself);
+    # the game's own links still need it.
+    browser = os.environ.pop("MUDOS_GAME_BROWSER", None)
+    if browser:
+        os.environ["BROWSER"] = browser
+    elif browser is not None:
+        os.environ.pop("BROWSER", None)
     if already_imported(argv[1:], os.environ.get("WINEPREFIX", "")):
         return 0
     umu = shutil.which("umu-run")

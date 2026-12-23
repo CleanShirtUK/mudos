@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 WRAPPER = Path(__file__).resolve().parents[2] / "system/lib/mudos-maxima-umu-run"
 CONHOST = "C:/Windows/System32/conhost.exe"
@@ -91,6 +92,13 @@ class MaximaUmuRunTest(unittest.TestCase):
                       '[HKEY_CURRENT_USER\\Software\\Origin]\n"a"="b"\n'):
             with self.subTest(extra):
                 self.assertTrue(self.import_(reg_file(KEYS) + extra, system_reg(KEYS)))
+
+    def test_the_game_gets_its_browser_back(self):
+        (self.dir / "umu-run").write_text('#!/bin/sh\necho "${BROWSER-unset} ${MUDOS_GAME_BROWSER-unset}" > "$OUT"\n')
+        for given, want in (("/bin/open", "/bin/open unset"), ("", "unset unset"), (None, "/none unset")):
+            env = {"BROWSER": "/none"} | ({} if given is None else {"MUDOS_GAME_BROWSER": given})
+            with self.subTest(given), mock.patch.dict(os.environ, env):
+                self.assertEqual(self.run_it("/games/a.exe")[1].strip(), want)
 
     def test_other_commands_reach_umu_run(self):
         self.assertEqual(self.run_it("/games/a b.exe", "-x"), (7, "/games/a b.exe|-x|"))

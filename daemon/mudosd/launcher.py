@@ -333,6 +333,7 @@ class Launcher:
         self._proc = await asyncio.create_subprocess_exec(*argv, env=env_full, cwd=spec.cwd or None, **pipes)
         self._relaunch = (game, spec) if spec.retry_quick_exit else None
         self._failure_reasons = spec.failure_reasons
+        self._explain_failure = spec.explain_failure
         self._after_exit = spec.after_exit
         self._failure_log = (spec.failure_log, _file_size(spec.failure_log)) if spec.failure_log else None
         gp_profile = SETUP_POINTER if spec.pointer else (
@@ -699,6 +700,13 @@ class Launcher:
                 self.current, self._proc = None, None
                 await self._start_again(game, spec)
                 return
+            explained = ""
+            if (explain := getattr(self, "_explain_failure", None)) and not (
+                    current.get("failed") or current.get("userQuit")):
+                try:
+                    explained = await explain(await _unit_log(current.get("unit", ""), 80))
+                except Exception:
+                    log.exception("could not tell why %s ended", game_id)
             if current.get("failed"):
                 pass   # already told (_watch_fatal), and not play
             elif not code and game_id.startswith("system:") and game_id.endswith("-client"):
@@ -707,7 +715,8 @@ class Launcher:
                 # "reinstalling it may help" (a stale Ubisoft Connect login).
                 pass
             elif not current.get("userQuit") and (
-                ended - current["started"] < FAILED_START_SECONDS
+                explained
+                or ended - current["started"] < FAILED_START_SECONDS
                 or (code and current.get("portIdentity"))
                 or (code and game_id.startswith("system:") and game_id.endswith("-launcher"))
             ):
@@ -719,7 +728,7 @@ class Launcher:
                 if flog := getattr(self, "_failure_log", None):
                     lines += _new_lines(*flog)
                 # A wrapper script (Kyty's) can exit 0 after the emulator failed.
-                why = _failure_reason(getattr(self, "_failure_reasons", ()), lines)
+                why = explained or _failure_reason(getattr(self, "_failure_reasons", ()), lines)
                 error = (f"{name} could not start: {why}" if why else
                          f"{name} could not start (exit code {code})." if code else
                          f"{name} closed as soon as it started. Its files may be incomplete: reinstalling it may help.")

@@ -14,13 +14,16 @@ import unittest
 import urllib.error
 from email.message import Message
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
 from mudosd.jobs import JobQueue
+from mudosd.launcher import Launcher
 from mudosd.library import PARTNER_STATES, Library
 from mudosd.paths import Paths
+from mudosd.providers import ea
 from mudosd.providers.base import ProviderError
 from mudosd.providers.ea import (
     EaProvider,
@@ -99,6 +102,11 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
         port = patch("mudosd.providers.ea._login_port_free", return_value=True)
         port.start()
         self.addCleanup(port.stop)
+        # And EA itself is not asked from tests.
+        for look in ("_ea_answers", "_ea_connects"):
+            pt = patch(f"mudosd.providers.ea.{look}", return_value=True)
+            pt.start()
+            self.addCleanup(pt.stop)
 
     def _make_env(self, td: str) -> tuple[Path, Context, EaProvider]:
         root = Path(td)
@@ -921,6 +929,236 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# maxima-cli 0.14.4 as it is, checked against the shipped binary without a
+# network: any failed check of the sign-in is "signed out", its login spawns
+# $BROWSER before it takes the port, errors exit 0, and --json mutes them.
+MAXIMA_LIKE = r"""#!{python}
+import json, os, subprocess, sys
+from pathlib import Path
+state = Path({state!r})
+cmd = sys.argv[1]
+with open(state / "calls", "a") as fh:
+    fh.write(cmd + "\n")
+say = (lambda *_: None) if "--json" in sys.argv else (lambda t: print(t, flush=True))
+say("\x1b[32mINFO\x1b[37m - [maxima_cli] - Starting Maxima...")
+if (state / "down").exists() or (state / "refused").exists():
+    print("Failed to connect: failed to lookup address information: Try again")
+    say("\x1b[32mINFO\x1b[37m - [maxima_cli] - Logging in...")
+    try:
+        subprocess.run([os.environ["BROWSER"], "https://accounts.ea.com/connect/auth?x=1"])
+    except OSError:
+        say("\x1b[31mERROR\x1b[37m - [maxima-cli/src/main.rs:482] - No such file or directory (os error 2): "
+            "No such file or directory (os error 2)")
+        sys.exit(0)
+    (state / "port-held").touch()
+    sys.exit(0)
+if cmd == "list-games":
+    print((state / "games").read_text())
+if cmd == "install":
+    print(json.dumps({{"event": "done", "elapsed_secs": 1.0}}))
+"""
+WRC = {"slug": "wrc", "name": "WRC", "offer_id": "O", "content_id": "C"}
+
+
+class EaOutOfReachTests(unittest.IsolatedAsyncioTestCase):
+    """No network is not a sign-out: Maxima says it is, Mudos must not."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        paths = Paths(home=self.root / "home", runtime=self.root / "run")
+        paths.ensure()
+        self.ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        self.provider = EaProvider(self.ctx)
+        self.ctx.library = Library(self.ctx, [self.provider])
+        self.ctx.library.quiet = True
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.owned(WRC)
+        fake = self.root / "maxima-cli"
+        fake.write_text(MAXIMA_LIKE.format(python=sys.executable, state=str(self.state)))
+        fake.chmod(0o755)
+        boot = self.root / "maxima-bootstrap"
+        boot.write_text("#!/bin/sh\n")
+        boot.chmod(0o755)
+        self.provider._maxima = lambda: str(fake)
+        _write_auth_toml(self.provider)
+        self.saved = self.provider._maxima_auth_path().read_bytes()
+
+        def up(*_args) -> bool:
+            return not (self.state / "down").exists()
+
+        for target, new in (("_ea_answers", up), ("_ea_connects", up), ("_login_port_free", lambda *_: True),
+                            ("_BACK_DELAYS", (0.05,)), ("_DISK_CATALOGUE_TTL", 0), ("_CATALOGUE_TTL", 0)):
+            pt = patch(f"mudosd.providers.ea.{target}", new)
+            pt.start()
+            self.addCleanup(pt.stop)
+
+    async def asyncTearDown(self) -> None:
+        self.provider._ea_back()
+
+    def owned(self, *games: dict) -> None:
+        (self.state / "games").write_text(json.dumps(games))
+
+    def network(self, up: bool) -> None:
+        if up:
+            (self.state / "down").unlink(missing_ok=True)
+        else:
+            (self.state / "down").touch()
+
+    def calls(self) -> list[str]:
+        f = self.state / "calls"
+        return f.read_text().split() if f.exists() else []
+
+    async def refresh(self) -> dict:
+        await self.ctx.library.refresh_now("ea")
+        return await self.ctx.library.provider_state(self.provider)
+
+    def titles(self) -> list[str]:
+        return sorted(g["title"] for g in self.ctx.db.games("ea"))
+
+    def assert_still_signed_in(self) -> None:
+        self.assertTrue(self.provider.has_credentials())
+        self.assertEqual(self.provider._maxima_auth_path().read_bytes(), self.saved)
+        self.assertFalse((self.state / "port-held").exists(), "EA's login was opened")
+
+    async def test_boot_without_network_then_the_network_comes_up(self) -> None:
+        await self.refresh()                    # an earlier session
+        provider = EaProvider(self.ctx)         # and a new boot
+        provider._maxima = self.provider._maxima
+        self.provider = provider
+        self.ctx.library = Library(self.ctx, [provider])
+        self.ctx.library.quiet = True
+        self.network(False)
+        state = await self.refresh()
+        self.assertEqual(self.titles(), ["WRC"])
+        self.assertTrue(state["account"])
+        self.assertEqual(state["error"], "", "the first misses are quiet")
+        self.assertTrue(state["refreshing"])
+        self.assert_still_signed_in()
+        self.owned(WRC, {**WRC, "slug": "fc", "name": "FC"})
+        self.network(True)
+        for _ in range(200):                    # by itself, once EA answers
+            if len(self.titles()) == 2:
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(self.titles(), ["FC", "WRC"])
+
+    async def test_a_drop_mid_session_keeps_the_library_and_says_why_if_it_lasts(self) -> None:
+        await self.refresh()
+        self.network(False)
+        with patch("mudosd.providers.ea._BACK_DELAYS", (60.0,)):
+            for _ in range(3):
+                state = await self.refresh()
+        self.assertEqual(self.titles(), ["WRC"])
+        self.assertIn("Can't reach EA", state["error"])
+        self.assertNotIn("expired", state["error"])
+        self.assertTrue(state["account"])
+        self.assert_still_signed_in()
+
+    async def _launch(self) -> object:
+        with (patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"),
+              patch("mudosd.providers.ea.proton_path", return_value=str(self.root))):
+            return await self.provider.launch({"id": "ea:wrc", "key": "wrc", "provider": "ea", "title": "WRC", "extra": {}})
+
+    async def test_an_offline_launch_says_so_at_once(self) -> None:
+        self.network(False)
+        with self.assertRaises(ProviderError) as err:
+            await self._launch()
+        self.assertIn("Can't reach EA", str(err.exception))
+        self.assertEqual(self.calls(), [])
+        self.assert_still_signed_in()
+
+    def _start(self, spec) -> list[str]:
+        out = subprocess.run(spec.argv, env=spec.env, capture_output=True, text=True, check=False)
+        self.assertEqual(out.returncode, 0)
+        return out.stdout.splitlines()
+
+    async def test_a_drop_during_a_launch_is_not_a_sign_out(self) -> None:
+        spec = await self._launch()
+        self.network(False)
+        log = self._start(spec)
+        self.assertIn("Can't reach EA", await spec.explain_failure(log))
+        # Back by the time Mudos looks: the sign-in is tried again, and works.
+        self.network(True)
+        self.assertIn("Can't reach EA", await spec.explain_failure(log))
+        self.assert_still_signed_in()
+
+    async def test_a_sign_in_ea_refuses_is_called_that(self) -> None:
+        spec = await self._launch()
+        (self.state / "refused").touch()
+        self.assertIn("sign-in expired", await spec.explain_failure(self._start(spec)))
+        with self.assertRaises(ProviderError) as err:
+            await self.provider.catalogue()
+        self.assertIn("sign-in expired", str(err.exception))
+        self.assertIsNone(self.provider._back_task, "waiting for the network would not help")
+        self.assert_still_signed_in()
+
+    async def test_a_game_that_ran_is_not_explained(self) -> None:
+        spec = await self._launch()
+        self.assertEqual(await spec.explain_failure(self._start(spec)), "")
+        self.assertEqual(self.calls(), ["launch"])
+
+    async def test_an_offline_install_does_not_count_as_installed(self) -> None:
+        game = {"id": "ea:wrc", "key": "wrc", "provider": "ea", "title": "WRC", "extra": {"slug": "wrc"}}
+        self.network(False)
+        with self.assertRaises(ProviderError) as err:
+            await self.provider.install(game, MagicMock(), self.root / "games")
+        self.assertIn("Can't reach EA", str(err.exception))
+        self.assertEqual(self.provider._load_installed(), {})
+        self.network(True)
+        await self.provider.install(game, MagicMock(), self.root / "games")
+        self.assertIn("wrc", self.provider._load_installed())
+
+    async def test_signing_in_offline_keeps_the_saved_sign_in(self) -> None:
+        self.network(False)
+        with self.assertRaises(ProviderError) as err:
+            await self.provider.sign_in_start()
+        self.assertIn("Can't reach EA", str(err.exception))
+        self.assert_still_signed_in()
+
+    async def test_only_a_sign_in_gets_a_browser(self) -> None:
+        self.ctx.launcher = SimpleNamespace(session_env={"BROWSER": "/usr/lib/mudos/mudos-open-url"})
+        env = self.provider._maxima_env()
+        self.assertFalse(Path(env["BROWSER"]).exists())
+        self.assertEqual(env["MUDOS_GAME_BROWSER"], "/usr/lib/mudos/mudos-open-url")
+        (self.state / "refused").touch()      # signed out: Maxima opens its login
+        signin = await self.provider.sign_in_start()
+        await self.provider._pending_signin[0].wait()
+        self.assertTrue(signin.url.startswith("https://accounts.ea.com/"))
+        self.assertTrue((self.state / "port-held").exists())
+        await self.provider.sign_in_cancel()
+
+    def test_an_empty_library_is_an_answer(self) -> None:
+        for text in ("[]", "[\n  {}\n]", 'Failed to connect: x\n[{"slug": "a"}]'):
+            self.assertTrue(ea._has_games_json(text), text)
+        for text in ("", "Failed to connect: failed to lookup address information: Try again\n", "\x1b[32mINFO\x1b[37m"):
+            self.assertFalse(ea._has_games_json(text), text)
+
+    async def test_the_launcher_tells_it_however_long_the_start_took(self) -> None:
+        for explained, userquit in (("Can't reach EA.", False), ("", False), ("Can't reach EA.", True)):
+            with self.subTest(explained=explained, userquit=userquit):
+                ctx = MagicMock()
+                lch = Launcher(ctx)
+                lch.current = {"gameId": "ea:wrc", "unit": "u", "started": time.time() - 120, "state": "running",
+                               "title": "WRC", "userQuit": userquit}
+                lch._proc = SimpleNamespace(wait=AsyncMock(return_value=0))
+                lch._explain_failure = AsyncMock(return_value=explained)
+                lch._any_active = AsyncMock(return_value=False)
+                lch._sync_saves_after = AsyncMock()
+                with patch("mudosd.launcher._unit_log", AsyncMock(return_value=[])), \
+                        patch("mudosd.launcher._end_unit", AsyncMock()), patch.object(lch, "_write_game_file"):
+                    await lch._wait("ea:wrc")
+                failed = [c.args[1]["error"] for c in ctx.rpc.notify.call_args_list if c.args[0] == "game.failed"]
+                if explained and not userquit:
+                    self.assertEqual(failed, ["WRC could not start: Can't reach EA."])
+                    ctx.db.record_play.assert_not_called()
+                else:
+                    self.assertEqual(failed, [])
+                    ctx.db.record_play.assert_called_once()
 
 
 class EditionMatchTest(unittest.TestCase):
