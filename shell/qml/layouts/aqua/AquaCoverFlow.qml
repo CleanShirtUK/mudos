@@ -25,7 +25,7 @@ FocusScope {
         id: view
         focus: true
         anchors.fill: parent
-        model: feed.items
+        model: feed.model   // keyed by game: no rebuild on a library change
         pathItemCount: 13
         preferredHighlightBegin: 0.5
         preferredHighlightEnd: 0.5
@@ -61,7 +61,8 @@ FocusScope {
         }
         delegate: Item {
             id: cover
-            required property var modelData
+            required property string key
+            readonly property var modelData: feed.entryFor(key)
             readonly property var game: modelData.game
             readonly property string badge: modelData.badge || ""
             readonly property string badgeTone: modelData.badgeTone || "accent"

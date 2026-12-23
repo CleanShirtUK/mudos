@@ -54,6 +54,18 @@ FocusScope {
         return recents.concat(on).concat(filter ? [] : setup.map(n => ({ kind: "network", section: "Sign in", network: n }))).concat(off)
     }
 
+    // The list, keyed by friend (or network) (Ui.syncKeys): presence changes
+    // move a friend between sections instead of rebuilding the list (no
+    // pop-in), and the selection stays on its friend.
+    function rowKey(r) { return r.kind === "friend" ? (r.recent ? "recent:" : "friend:") + r.friend.key : "network:" + r.network.id }
+    readonly property var rowsByKey: {
+        const out = {}
+        for (const r of rows) out[rowKey(r)] = r
+        return out
+    }
+    ListModel { id: rowModel }
+    onRowsChanged: Ui.syncKeys(rowModel, rows.map(rowKey))
+
     function load() { Backend.call("social.overview", {}, (r, err) => { if (!err) view.overview = r }) }
     function openRow(row) {
         if (!row) return
@@ -71,7 +83,7 @@ FocusScope {
     }
 
     // Checked more often while on screen (repeat every minute).
-    Component.onCompleted: load()
+    Component.onCompleted: { Ui.syncKeys(rowModel, rows.map(rowKey)); load() }
     onVisibleChanged: { Backend.call("social.watch", { on: visible }); if (visible) load() }
     Component.onDestruction: if (visible) Backend.call("social.watch", { on: false })
     Timer { interval: 60000; repeat: true; running: view.visible; triggeredOnStart: true
@@ -116,8 +128,9 @@ FocusScope {
         width: view.aside ? view.listWidth : Math.min(view.width, Theme.listWidth)
         height: parent.height
         spacing: 6
-        model: view.rows
+        model: rowModel
         keyNavigationEnabled: true
+        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "y"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         highlightMoveDuration: Theme.fast
         preferredHighlightBegin: height * 0.3
         preferredHighlightEnd: height * 0.7
@@ -131,8 +144,9 @@ FocusScope {
             opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             id: row
-            required property var modelData
+            required property string key
             required property int index
+            readonly property var modelData: view.rowsByKey[key] || ({ kind: "network", network: ({ id: "" }) })
             readonly property var entry: modelData
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             readonly property var f: modelData.friend || null
