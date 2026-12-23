@@ -1,0 +1,102 @@
+import QtQuick
+import QtQuick.Effects
+import Mudos
+
+// A row of chips between LT and RT: the sources of the Library and Available,
+// the Store's categories. Running past an end, the chips fade there rather
+// than being cut (never clip), and the chosen one is scrolled clear of the
+// fade. LT/RT are the owner's keys; tapping a chip emits picked(index).
+Item {
+    id: bar
+    property var chips: []          // [{ name }]
+    property int current: 0
+    signal picked(int index)
+    height: 52
+    ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
+    ListView {
+        id: chipList
+        anchors { left: lt.right; leftMargin: 24; right: parent.right; rightMargin: rt.width + 24
+                  top: parent.top; bottom: parent.bottom }
+        orientation: ListView.Horizontal
+        spacing: 16
+        // Chips running past an end fade out there instead of being cut.
+        readonly property bool overflows: contentWidth > width + 1
+        // In every theme: a lens in a layer finds its real place on the
+        // screen (LiquidGlass.layered), so Liquid fades its ends too
+        // rather than cutting a chip at the list's edge (never clip).
+        layer.enabled: overflows
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: chipFade
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
+        interactive: false
+        model: bar.chips
+        currentIndex: bar.current
+        // The chosen chip stays clear of the faded ends (12% each side),
+        // scrolled there explicitly: a range without a highlight item
+        // left it under the fade.
+        function reveal() {
+            const it = currentItem
+            if (!it || !overflows) { contentX = originX; return }
+            const edge = Math.round(width * 0.14)
+            let x = contentX
+            if (it.x - x < edge) x = it.x - edge
+            if (it.x + it.width - x > width - edge) x = it.x + it.width - width + edge
+            contentX = Math.max(originX, Math.min(x, originX + contentWidth - width))
+        }
+        onCurrentIndexChanged: Qt.callLater(reveal)
+        onWidthChanged: Qt.callLater(reveal)
+        onContentWidthChanged: Qt.callLater(reveal)
+        Behavior on contentX { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+        highlightFollowsCurrentItem: false
+        delegate: Rectangle {
+            required property var modelData
+            required property int index
+            readonly property bool on: index === bar.current
+            height: 52
+            width: chipText.implicitWidth + 44
+            radius: Theme.pill(height)
+            color: on ? "transparent" : Theme.glass
+            border.width: on ? 0 : 1
+            border.color: Theme.glassRim
+            Gel { anchors.fill: parent; visible: parent.on }
+            Text {
+                id: chipText
+                anchors.centerIn: parent
+                text: modelData.name
+                color: parent.on ? Theme.selectedText : Theme.textDim
+                z: 1
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                font.weight: Font.DemiBold
+            }
+            TapHandler {
+                onTapped: {
+                    Ui.touchMode = true
+                    bar.picked(index)
+                }
+            }
+        }
+    }
+    Rectangle {   // the fade: opaque in the middle, clear at an end with more chips past it
+        id: chipFade
+        anchors.fill: chipList
+        visible: false
+        layer.enabled: true
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: chipList.atXBeginning ? "white" : "transparent" }
+            GradientStop { position: 0.12; color: "white" }
+            GradientStop { position: 0.88; color: "white" }
+            GradientStop { position: 1.0; color: chipList.atXEnd ? "white" : "transparent" }
+        }
+    }
+    ButtonHint {
+        id: rt
+        button: "rt"
+        anchors.verticalCenter: parent.verticalCenter
+        x: Math.min(chipList.x + chipList.contentWidth + 24, parent.width - width)
+    }
+}

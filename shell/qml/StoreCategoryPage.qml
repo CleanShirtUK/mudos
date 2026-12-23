@@ -1,0 +1,142 @@
+import QtQuick
+import Mudos
+
+// One of the Store's categories in full, opened from its card on the Store's
+// front page: every game in it as a grid, laid out like the Library and
+// Available (the categories as chips; LT/RT move between them). Options
+// sort the grid (featured, price, discount, title) and narrow it to one
+// store. A game's page shows each store's price; buying is on the phone.
+SubPage {
+    id: page
+    property var sections: []       // store.home's sections: [{ id, title, items }]
+    property int section: 0
+    property string sort: "featured"
+    property string store: ""        // "" every store, else steam | epic | gog
+    title: qsTr("Store")
+    hints: jumperHints
+
+    readonly property var current: sections[section] || ({ title: "", items: [] })
+    readonly property var sorts: [
+        { value: "featured", text: qsTr("Featured") },
+        { value: "price", text: qsTr("Price, lowest first") },
+        { value: "discount", text: qsTr("Biggest discount") },
+        { value: "title", text: qsTr("Title") },
+    ]
+    readonly property var stores: [
+        { value: "", text: qsTr("Every store") },
+        { value: "steam", text: "Steam" },
+        { value: "epic", text: "Epic Games Store" },
+        { value: "gog", text: "GOG" },
+    ]
+    function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
+    function best(g) { const o = g.offers || []; return o.find(x => x.store === g.best) || o[0] || {} }
+    readonly property var shown: {
+        let list = (current.items || []).slice()
+        if (store) list = list.filter(g => (g.offers || []).some(o => o.store === store))
+        if (sort === "price") {
+            const cents = g => { const c = best(g).cents; return c === undefined || c < 0 ? Infinity : c }
+            list.sort((a, b) => cents(a) - cents(b))
+        } else if (sort === "discount") list.sort((a, b) => (b.discount || 0) - (a.discount || 0))
+        else if (sort === "title") list.sort((a, b) => (a.title || "").localeCompare(b.title || ""))
+        return list
+    }
+    onSectionChanged: { grid.currentIndex = 0; grid.positionViewAtBeginning() }
+    onShownChanged: if (grid.currentIndex >= shown.length) grid.currentIndex = Math.max(0, shown.length - 1)
+
+    function move(step) { if (sections.length > 1) section = (section + step + sections.length) % sections.length }
+    function open(game) {
+        if (!game) return
+        page.shell.push(Qt.resolvedUrl(game.port ? "PortPage.qml" : "StoreGamePage.qml"), { shell: page.shell, game: game })
+    }
+    function openOptions() {
+        options.rows = [
+            { label: qsTr("Sort by"), value: label(sorts, sort), current: sort, choices: sorts, pick: (v) => page.sort = v },
+            { label: qsTr("Store"), value: label(stores, store), current: store, choices: stores, pick: (v) => page.store = v },
+        ]
+        options.show()
+    }
+    readonly property var jumperHints: options.visible ? [] : (shown.length ? [{ button: "a", text: qsTr("Buy options") }] : [])
+        .concat([{ button: "start", text: qsTr("Options") }, { button: "b", text: qsTr("Back") }])
+
+    FocusScope {
+        anchors.fill: parent
+        anchors.leftMargin: -Theme.margin
+        anchors.rightMargin: -Theme.margin
+        focus: true
+        Keys.onPressed: (event) => {
+            if (event.key === Buttons.lt) { page.move(-1); event.accepted = true }
+            else if (event.key === Buttons.rt) { page.move(1); event.accepted = true }
+            else if (event.key === Buttons.start) { page.openOptions(); event.accepted = true }
+        }
+
+        ChipBar {
+            id: chips
+            anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32; top: parent.top }
+            chips: page.sections.map(s => ({ name: s.title }))
+            current: page.section
+            onPicked: (i) => page.section = i
+        }
+        Halo { target: countLabel }
+        Text {
+            id: countLabel
+            anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 12 }
+            text: (page.shown.length === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(page.shown.length)))
+                  + (page.store ? " · " + page.label(page.stores, page.store) : "")
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            width: Math.max(implicitWidth, 170)
+            horizontalAlignment: Text.AlignRight
+        }
+
+        GridView {
+            id: grid
+            focus: true
+            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom
+                      topMargin: 22; leftMargin: Theme.margin - 20; rightMargin: Theme.margin - 20 }
+            model: page.shown
+            cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
+            readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
+            cellHeight: Math.max(1, Math.floor(height / rowsVisible))
+            snapMode: GridView.SnapToRow
+            keyNavigationEnabled: true
+            highlightRangeMode: GridView.ApplyRange
+            preferredHighlightBegin: 0
+            preferredHighlightEnd: Math.max(0, height - cellHeight)
+            highlightMoveDuration: Theme.normal
+            cacheBuffer: 800
+            delegate: Item {
+                id: cell
+                required property var modelData
+                required property int index
+                // Never clipped (docs/themes/README.md): shown while all of it is in view.
+                opacity: Ui.fits(y, height, grid.contentY, grid.height) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+                width: grid.cellWidth
+                height: grid.cellHeight
+                StoreCard {
+                    anchors.centerIn: parent
+                    height: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                    width: height * 2 / 3
+                    game: cell.modelData
+                    selected: grid.activeFocus && cell.index === grid.currentIndex
+                    onActivated: { grid.currentIndex = cell.index; page.open(cell.modelData) }
+                }
+            }
+            Keys.onPressed: (event) => {
+                if (Buttons.is(event, Buttons.a)) { page.open(page.shown[currentIndex]); event.accepted = true }
+            }
+        }
+        Notice {
+            visible: page.shown.length === 0
+            anchors.centerIn: grid
+            text: page.store ? qsTr("Nothing from %1 here. Press Menu to show every store.").arg(page.label(page.stores, page.store))
+                             : qsTr("Nothing here right now.")
+        }
+        OptionsSheet {
+            id: options
+            anchors.fill: parent
+            returnFocus: grid
+        }
+    }
+}

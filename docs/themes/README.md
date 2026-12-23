@@ -89,8 +89,9 @@ keeps every screen readable from the sofa.
   2026-12-23.) Scrolling views do not `clip`; each item in them shows while
   all of it is in view and fades out whole when not (`Ui.fits(pos, size,
   viewPos, viewSize)` on the delegate's opacity):
-  - Shelves (Store, the Library's groups; Available is the Library's chips
-    and grid, `availableMode`): a shelf's title and its row
+  - Shelves (the Library's groups; Available is the Library's chips and
+    grid, `availableMode`; the Store is a spotlight and a row of category
+    cards, each opening `StoreCategoryPage`, chips and a grid again): a shelf's title and its row
     of cards show or hide separately, so the next shelf's title can sit
     under the last whole row as a sign there is more. The hints' band at the
     foot counts as outside the view. Shelf cards are `Ui.shelfCardWidth` ×
