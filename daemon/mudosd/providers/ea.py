@@ -729,12 +729,16 @@ class EaProvider(Provider):
         return shutil.which("maxima-cli") or ""
 
     def _bootstrap(self) -> str:
+        return self._tool("maxima-bootstrap")
+
+    def _tool(self, name: str) -> str:
+        """One of Mudos's helpers for maxima-cli: beside it, or in our bin."""
         maxima = self._maxima()
         if maxima:
-            sibling = Path(maxima).parent / "maxima-bootstrap"
+            sibling = Path(maxima).parent / name
             if sibling.is_file() and os.access(sibling, os.X_OK):
                 return str(sibling)
-        bundled = self.ctx.paths.libexec / "bin" / "maxima-bootstrap"
+        bundled = self.ctx.paths.libexec / "bin" / name
         if bundled.is_file() and os.access(bundled, os.X_OK):
             return str(bundled)
         return ""
@@ -804,7 +808,8 @@ class EaProvider(Provider):
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
         if umu := umu_run():
-            env["MAXIMA_WINE_COMMAND"] = umu
+            # umu-run without the registry import Maxima repeats every launch.
+            env["MAXIMA_WINE_COMMAND"] = self._tool("maxima-umu-run") or umu
         if pp := proton_path(self.ctx.paths.home):
             env["PROTONPATH"] = pp
             self._sync_wine_links(pp)

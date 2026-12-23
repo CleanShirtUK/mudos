@@ -361,6 +361,7 @@ class DesktopStoresTests(unittest.TestCase):
             self.assertEqual(spec.dest_rel, f"bin/{name}")
         text = (ROOT / "desktop/install-desktop.sh").read_text()
         self.assertEqual(text.count('system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"'), 2)
+        self.assertEqual(text.count('system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"'), 2)
 
     def test_features_need_their_clis(self):
         self.assertEqual(deps.FEATURES_BY_ID["ea"].bundled, ("maxima_cli", "maxima_bootstrap"))

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""umu-run for maxima-cli (its MAXIMA_WINE_COMMAND), without repeat registry imports.
+
+Every ``maxima-cli launch`` runs ``regedit /S wine.reg`` to say that Origin and
+the EA app are installed (setup_wine_registry; MAXIMA_DISABLE_WINE_VERIFICATION
+does not cover it). That is a whole Proton start, 3 to 5 s on a Steam Deck, and
+after the first one it changes nothing. Such an import is skipped when the
+prefix's system.reg already has every value in the file. Anything else, or
+anything not understood, goes to umu-run untouched.
+
+Installed as ``maxima-umu-run``: Maxima forces its own WINEDLLOVERRIDES on a
+command whose path does not end in "umu-run".
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+_VALUE = re.compile(r'"((?:[^"\\]|\\.)*)"="((?:[^"\\]|\\.)*)"')
+_MACHINE = "hkey_local_machine\\"
+
+
+def _unescape(text: str) -> str:
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def wanted(text: str) -> dict[tuple[str, str], str] | None:
+    """(key, name) -> value of a .reg file; None if it has anything but plain
+    strings under HKEY_LOCAL_MACHINE."""
+    lines = [line.strip() for line in text.lstrip("\ufeff").splitlines()]
+    lines = [line for line in lines if line]
+    if not lines or not lines[0].startswith("Windows Registry Editor"):
+        return None
+    out: dict[tuple[str, str], str] = {}
+    key = ""
+    for line in lines[1:]:
+        if line.startswith("[") and line.endswith("]"):
+            key = line[1:-1].casefold()
+            if not key.startswith(_MACHINE):
+                return None
+            key = key[len(_MACHINE):]
+        elif key and (match := _VALUE.fullmatch(line)):
+            out[key, _unescape(match[1]).casefold()] = _unescape(match[2])
+        else:
+            return None
+    return out or None
+
+
+def has_all(system_reg: Path, want: dict[tuple[str, str], str]) -> bool:
+    keys = {key for key, _ in want}
+    left = dict(want)
+    key = ""
+    with system_reg.open(encoding="utf-8", errors="replace") as reg:
+        for line in reg:
+            if line.startswith("["):
+                key = line[1:].split("]", 1)[0].replace("\\\\", "\\").casefold()
+            elif key in keys and (match := _VALUE.fullmatch(line.strip())):
+                name = key, _unescape(match[1]).casefold()
+                if left.get(name) == _unescape(match[2]):
+                    del left[name]
+                    if not left:
+                        return True
+    return False
+
+
+def already_imported(args: list[str], prefix: str) -> bool:
+    if len(args) != 3 or args[0] != "regedit" or args[1].upper() != "/S" or not prefix:
+        return False
+    try:
+        want = wanted(Path(args[2]).read_text(encoding="utf-8"))
+        return want is not None and has_all(Path(prefix) / "system.reg", want)
+    except (OSError, ValueError):
+        return False
+
+
+def main(argv: list[str]) -> int:
+    if already_imported(argv[1:], os.environ.get("WINEPREFIX", "")):
+        return 0
+    umu = shutil.which("umu-run")
+    if not umu:
+        print("maxima-umu-run: umu-run not found", file=sys.stderr)
+        return 127
+    os.execv(umu, [umu, *argv[1:]])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

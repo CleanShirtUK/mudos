@@ -66,7 +66,7 @@ uninstall() { # prefix
           "$apps/mudos-desktop.desktop" "$apps/mudos-usb-creator.desktop"
     rm -rf "$lib/daemon" "$lib/desktop" "$prefix/share/mudos/recipes"
     rm -f "$lib/mudos-usb-writer" "$lib/mudos-game-wrapper" "$lib/mudos-with-comet" \
-          "$lib/bin/maxima-bootstrap" "$lib/libdiscord_partner_sdk.so"
+          "$lib/bin/maxima-bootstrap" "$lib/bin/maxima-umu-run" "$lib/libdiscord_partner_sdk.so"
     [[ $prefix == /usr ]] && rm -f "$prefix/share/polkit-1/actions/org.mudos.usbwriter.policy"
     echo "==> Removed Mudos Desktop from $prefix"
     echo "    Kept: the store tools in $lib/bin, and your settings and sign-ins"
@@ -221,6 +221,7 @@ if [[ $USER_MODE -eq 1 ]]; then
     install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
     install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
     install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
+    install -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"   # its umu-run, without repeat registry imports
     install_entries "$PREFIX"
     mask_legacy_system_entries "$PREFIX/share/applications"
     [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"
@@ -244,6 +245,7 @@ install -Dm755 "$SRC/desktop/bin/mudos-usb-writer" "$LIB/mudos-usb-writer"
 install -Dm755 "$SRC/system/lib/mudos-game-wrapper" "$LIB/mudos-game-wrapper"
 install -Dm755 "$SRC/system/lib/mudos-with-comet" "$LIB/mudos-with-comet"
 install -Dm755 "$SRC/system/lib/mudos-maxima-bootstrap" "$LIB/bin/maxima-bootstrap"   # maxima-cli's launch shim
+install -Dm755 "$SRC/system/lib/mudos-maxima-umu-run" "$LIB/bin/maxima-umu-run"   # its umu-run, without repeat registry imports
 install_entries "$PREFIX"
 install -Dm644 "$SRC/desktop/data/org.mudos.usbwriter.policy" "$PREFIX/share/polkit-1/actions/org.mudos.usbwriter.policy"
 [[ $TOOLS -eq 1 ]] && install_store_tools "$LIB"

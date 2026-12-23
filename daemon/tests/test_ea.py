@@ -582,6 +582,18 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                         await provider.launch(game)
                     self.assertEqual(run.await_count, int(registers))
 
+    def test_wine_command_is_the_wrapper_when_installed(self) -> None:
+        with tempfile.TemporaryDirectory() as td, patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"):
+            _, _, provider = self._make_env(td)
+            fake = self._install_fake_maxima(provider)
+            self.assertEqual(provider._maxima_env()["MAXIMA_WINE_COMMAND"], "/usr/bin/umu-run")
+            wrapper = fake.parent / "maxima-umu-run"
+            wrapper.write_text("#!/bin/sh\n")
+            wrapper.chmod(0o755)
+            command = provider._maxima_env()["MAXIMA_WINE_COMMAND"]
+            self.assertEqual(command, str(wrapper))
+            self.assertTrue(command.endswith("umu-run"))     # or Maxima forces its own DLL overrides
+
     async def test_launch_spec_and_bootstrap_shim(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root, _, provider = self._make_env(td)
