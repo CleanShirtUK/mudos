@@ -265,7 +265,8 @@ FocusScope {
             left: parent.left; right: parent.right
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
             bottom: browserHints.top
-            topMargin: 6; bottomMargin: 6
+            // On the panel: a little more clear of the hints below it.
+            topMargin: 6; bottomMargin: browser.panelled ? 9 : 6
             leftMargin: browser.footer > 0 ? -16 : 0
             rightMargin: browser.footer > 0 ? -16 : 0
         }
@@ -288,7 +289,7 @@ FocusScope {
             id: itemCell
             required property var modelData
             required property int index
-            readonly property Item lensTarget: itemCard.item
+            readonly property Item lensTarget: itemCard.item ? itemCard : null   // the card's place in the cell (it is at 0, 0 in its Loader)
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
             opacity: Ui.fits(y, height, itemGrid.contentY, itemGrid.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }

@@ -69,9 +69,26 @@ SubPage {
             else if (event.key === Buttons.start) { page.openOptions(); event.accepted = true }
         }
 
+        // The chips and the cards on one panel, as the Library's and
+        // Available's (GameBrowser): Liquid only for now.
+        readonly property bool panelled: Theme.layout === "liquid" && Theme.bareWallpaper
+        readonly property real panelInset: Math.max(0, Theme.margin - 26)
+        readonly property real panelRoom: panelled ? 18 : 0
+        readonly property real panelDrop: panelled ? 14 : 0
+        Backing {
+            target: band
+            lensOwners: [chips]
+            shade: 0.3
+            padding: 0
+            offset: Qt.point(parent.panelInset, parent.panelDrop - 16 - band.y)
+            targetWidth: band.width - 2 * parent.panelInset
+            targetHeight: band.height + band.y - (parent.panelDrop - 16)
+            wanted: parent.panelled
+        }
         ChipBar {
             id: chips
-            anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32; top: parent.top }
+            anchors { left: parent.left; leftMargin: Theme.margin; right: countLabel.left; rightMargin: 32
+                      top: parent.top; topMargin: parent.panelDrop }
             chips: page.sections.map(s => ({ name: s.title }))
             current: page.section
             onPicked: (i) => page.section = i
@@ -79,7 +96,7 @@ SubPage {
         Halo { target: countLabel }
         Text {
             id: countLabel
-            anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 12 }
+            anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 12 + parent.panelDrop }
             text: (page.shown.length === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(page.shown.length)))
                   + (page.store ? " · " + page.label(page.stores, page.store) : "")
             color: Theme.textDim
@@ -94,13 +111,16 @@ SubPage {
         Item {
             id: band
             clip: true
-            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 6 }
+            // On the panel: it ends clear of the hints below it.
+            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 6
+                      bottomMargin: parent.panelled ? 20 : 0 }
         GridView {
             id: grid
             focus: true
-            anchors { fill: parent; topMargin: 16; leftMargin: Theme.margin - 20; rightMargin: Theme.margin - 20 }
+            readonly property real room: band.parent.panelRoom
+            anchors { fill: parent; topMargin: 16; leftMargin: Theme.margin - 20 + room; rightMargin: Theme.margin - 20 + room }
             model: page.shown
-            cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
+            cellWidth: width / Math.max(1, Math.floor((width + 2 * room) / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
             readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
             cellHeight: Math.max(1, Math.floor(height / rowsVisible))
             snapMode: GridView.SnapToRow
@@ -112,7 +132,7 @@ SubPage {
             cacheBuffer: 800
             CardLens { id: catGridLens; view: grid }
             delegate: Item {
-                readonly property Item lensTarget: made.item
+                readonly property Item lensTarget: made.item ? made : null   // the card's place in the cell (it is at 0, 0 in its Loader)
                 id: cell
                 required property var modelData
                 required property int index
@@ -121,7 +141,7 @@ SubPage {
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 width: grid.cellWidth
                 height: grid.cellHeight
-                readonly property real cardH: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                readonly property real cardH: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * grid.room))
                 // The page's cards are made over a few frames, not all in the
                 // one it opens in (a grid's worth held a frame for ~90 ms):
                 // each shows its empty shape until it is there (no pop-in).
