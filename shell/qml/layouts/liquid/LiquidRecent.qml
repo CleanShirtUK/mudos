@@ -216,7 +216,10 @@ FocusScope {
         rightMargin: Theme.margin
         // Generous gap: 240px card + 8px glass margin each side + 1.06 scale leaves >20px crisp gap.
         spacing: 48
-        model: feed.items
+        model: feed.model
+        // A game that moves (just played) or arrives: the others slide over.
+        displaced: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
+        move: Transition { enabled: Motion.full; NumberAnimation { properties: "x"; duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
         // Keep LiquidGlass cards out of an offscreen FBO so screen-space refraction
         // stays aligned and never drops cards on Liquid Home.
         clip: false
@@ -238,7 +241,8 @@ FocusScope {
         }
         delegate: Item {
             id: slot
-            required property var modelData
+            required property string key
+            readonly property var modelData: feed.entryFor(key)
             required property int index
             readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
             readonly property Item lensTarget: homeCard

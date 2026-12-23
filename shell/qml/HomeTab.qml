@@ -96,7 +96,7 @@ FocusScope {
         leftMargin: Theme.margin
         rightMargin: Theme.margin
         spacing: Theme.gap
-        model: feed.items
+        model: feed.model
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: Theme.margin
         preferredHighlightEnd: width - Theme.margin - 240
@@ -107,7 +107,8 @@ FocusScope {
             id: slot
             opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-            required property var modelData
+            required property string key
+            readonly property var modelData: feed.entryFor(key)
             required property int index
             readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
             width: 240

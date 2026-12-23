@@ -78,4 +78,10 @@ Item {
         return out
     }
     readonly property int count: items.length
+    // The rows' model, keyed by game (Ui.syncKeys): a library change moves or
+    // adds only what changed, the selection staying on its game (no pop-in).
+    readonly property ListModel model: ListModel {}
+    onItemsChanged: Ui.syncKeys(model, items.map(e => String(e.game.id)))
+    Component.onCompleted: Ui.syncKeys(model, items.map(e => String(e.game.id)))
+    function entryFor(key) { return items.find(e => String(e.game.id) === key) || ({ game: ({}), badge: "", badgeTone: "accent" }) }
 }

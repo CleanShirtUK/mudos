@@ -30,7 +30,7 @@ FocusScope {
         x: 10; y: 10
         width: Math.round(parent.width * 0.41)
         height: Math.max(86, Math.floor((parent.height - y - 94 + spacing) / (86 + spacing)) * (86 + spacing) - spacing)
-        model: feed.items
+        model: feed.model
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
@@ -42,7 +42,8 @@ FocusScope {
             opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             id: row
-            required property var modelData
+            required property string key
+            readonly property var modelData: feed.entryFor(key)
             readonly property var game: modelData.game
             readonly property string badge: modelData.badge || ""
             readonly property bool chosen: ListView.isCurrentItem && list.activeFocus
