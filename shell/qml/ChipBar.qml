@@ -28,8 +28,11 @@ Item {
     ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
     ListView {
         id: chipList
+        // Taller than the chips by `room` above and below: drawn into a layer
+        // (the faded ends), a chip's outline on the layer's edge was shaved.
+        readonly property real room: 4
         anchors { left: lt.right; leftMargin: 24; right: parent.right; rightMargin: rt.width + 24
-                  top: parent.top; bottom: parent.bottom }
+                  top: parent.top; topMargin: -room; bottom: parent.bottom; bottomMargin: -room }
         orientation: ListView.Horizontal
         spacing: 16
         // Chips running past an end fade out there instead of being cut.
@@ -71,37 +74,46 @@ Item {
             id: chipLens
             FlowLens {
                 target: chipList.currentItem
+                sub: chipList.currentItem ? chipList.currentItem.chip : null
                 live: !!chipList.currentItem
                 handoff: false
                 z: 0
             }
         }
-        delegate: Rectangle {
+        delegate: Item {
+            id: slot
             required property string key
             required property int index
-            readonly property var modelData: bar.chipFor(key)
-            readonly property bool on: index === bar.current
-            height: 52
-            width: chipText.implicitWidth + 44
-            radius: Theme.pill(height)
-            color: on ? "transparent" : Theme.glass
-            border.width: on ? 0 : 1
-            border.color: Theme.glassRim
-            Gel { anchors.fill: parent; visible: parent.on && !chipList.flowing }
-            Text {
-                id: chipText
-                anchors.centerIn: parent
-                text: modelData.name
-                color: parent.on ? Theme.selectedText : Theme.textDim
-                z: 1
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
-                font.weight: Font.DemiBold
-            }
-            TapHandler {
-                onTapped: {
-                    Ui.touchMode = true
-                    bar.picked(index)
+            readonly property Item chip: chipBody
+            height: chipList.height
+            width: chipBody.width
+            Rectangle {
+                id: chipBody
+                readonly property var modelData: bar.chipFor(slot.key)
+                readonly property bool on: slot.index === bar.current
+                anchors.verticalCenter: parent.verticalCenter
+                height: 52
+                width: chipText.implicitWidth + 44
+                radius: Theme.pill(height)
+                color: on ? "transparent" : Theme.glass
+                border.width: on ? 0 : 1
+                border.color: Theme.glassRim
+                Gel { anchors.fill: parent; visible: chipBody.on && !chipList.flowing }
+                Text {
+                    id: chipText
+                    anchors.centerIn: parent
+                    text: chipBody.modelData.name
+                    color: chipBody.on ? Theme.selectedText : Theme.textDim
+                    z: 1
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textSmall
+                    font.weight: Font.DemiBold
+                }
+                TapHandler {
+                    onTapped: {
+                        Ui.touchMode = true
+                        bar.picked(slot.index)
+                    }
                 }
             }
         }

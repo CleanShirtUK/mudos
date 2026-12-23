@@ -123,7 +123,7 @@ FocusScope {
     }
     LiquidTabs {
         // Left-aligned with the page margin so Home/Library/Available tabs line
-        // up cleanly above the Group by / source chip bar and shelf headers.
+        // up cleanly above the source chip bar.
         anchors { top: parent.top; topMargin: 40; left: parent.left; leftMargin: Theme.margin }
         tabs: page.tabs
         current: page.tab

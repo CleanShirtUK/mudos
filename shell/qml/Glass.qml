@@ -12,6 +12,10 @@ Item {
     // panel would otherwise show through its glass.
     property bool solid: false
     property real radius: Theme.radiusLarge
+    // Liquid: how dark the glass is (0..1; below 0, the panel shade). A panel
+    // carrying artwork rather than text can be lighter: the backdrop shows
+    // through it, frosted.
+    property real shade: -1
     readonly property var style: Theme.surfaceStyle
     readonly property bool chamfer: Theme.shape.corner === "chamfer"
     readonly property color fill: light ? style.fillLight : style.fill
@@ -27,6 +31,8 @@ Item {
     // A panel that is not solid can still be the thing lenses on it bend
     // (a menu's backing): `lensOwner` is the one item whose lenses read it.
     property Item lensOwner: null
+    // Others beside it whose lenses read it too (a chip bar on a grid's panel).
+    property var lensOwners: []
     // Something to read can sit on this: lists inside it need no backing.
     readonly property bool backsContent: true
     readonly property bool overStage: liquid && solid && !!Ui.liquidStage
@@ -84,7 +90,8 @@ Item {
         radius: glass.radius
         frost: 9
         refraction: 30
-        tint: glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Ui.liquidPanelShade   // dense enough to read on anywhere
+        tint: glass.shade >= 0 ? Qt.rgba(0.04, 0.05, 0.08, glass.shade)
+              : glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Ui.liquidPanelShade   // dense enough to read on anywhere
         seesPanel: !glass.solid
         scene: glass.overStage ? beneath : null
         sceneItem: Ui.liquidStage

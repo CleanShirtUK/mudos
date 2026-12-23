@@ -43,7 +43,7 @@ Item {
             let from = glass, depth = 0
             for (let p = glass.parent; p && depth < nearest; from = p, p = p.parent, depth++) {
                 if (p !== k.parent) continue
-                if (k !== from && (!k.lensOwner || k.lensOwner === from)) { best = k; nearest = depth }
+                if (k !== from && (!k.lensOwner || k.lensOwner === from || k.lensOwners.indexOf(from) >= 0)) { best = k; nearest = depth }
                 break
             }
         }

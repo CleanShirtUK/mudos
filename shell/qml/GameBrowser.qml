@@ -20,34 +20,19 @@ FocusScope {
     property string platform: ""
     property bool availableMode: false    // games you can install, not installed ones
     property string settingsKey: "library"
-    // One row of a grouped view, shown in full (BrowsePage from "See all").
-    property string fixedGroupBy: ""
-    property string fixedGroupKey: ""
-    // Grid, or rows by a grouping (Format.groupings). Grouped, the chip bar
-    // lists the groupings instead of sources, and LT/RT moves between them.
-    property string view: "grid"
     property bool startSearch: false
-    property string groupBy: "platform"
-    readonly property bool grouped: view === "groups" && !fixedGroupBy
-    readonly property var groupChips: Format.groupings.map(g => ({ name: g.text, groupBy: g.value }))
-    readonly property var shownChips: grouped ? groupChips : chips
-    readonly property int shownChip: grouped ? Math.max(0, Format.groupings.findIndex(g => g.value === groupBy)) : chip
-    function moveShown(step) {
-        if (grouped) groupBy = groupChips[(shownChip + step + groupChips.length) % groupChips.length].groupBy
-        else moveChip(step)
-    }
-    readonly property Item active: grouped ? shelves : cover ? coverKeys : items ? itemGrid : grid
+    readonly property Item active: cover ? coverKeys : items ? itemGrid : grid
     // A chip whose source has nothing to list yet says why instead of a grid,
     // with the one thing that fixes it (Available: sign in, retry). Given
     // (chip, count), returns null for the grid, or { text, detail?, busy?,
     // action?: label for A, run?: function }.
     property var chipState: null
-    readonly property var cover: !grouped && chipState && chips.length ? chipState(chips[chip] || {}, games.count) : null
+    readonly property var cover: chipState && chips.length ? chipState(chips[chip] || {}, games.count) : null
     // A chip that lists something other than games (Available's Recomps &
     // Ports): given the chip, the cards to show in the grid's place (shown
     // as StoreCards; A emits itemOpened), or null for the games.
     property var chipItems: null
-    readonly property var items: !grouped && chipItems && chips.length ? chipItems(chips[chip] || {}) : null
+    readonly property var items: chipItems && chips.length ? chipItems(chips[chip] || {}) : null
     readonly property int shownCount: items ? items.length : games.count
     signal itemOpened(var item)
     property real topInset: 150
@@ -65,12 +50,11 @@ FocusScope {
     property string sort: "title"
     property string genre: ""
     property alias search: games.search
-    // The grid changes over on the beat when what it shows changes (the
-    // shelves do their own: GroupedShelves.regroup). Not while the page is
-    // still being made.
+    // The grid changes over on the beat when what it shows changes. Not
+    // while the page is still being made.
     property bool made: false
     function regroup() {
-        if (!made || !visible || grouped) return
+        if (!made || !visible) return
         Sounds.play("chip")
         Motion.cue("regroup", { direction: "diagonal" })
     }
@@ -86,8 +70,6 @@ FocusScope {
         property alias chipKey: browser.chipKey
         property alias show: browser.show
         property alias sort: browser.sort
-        property alias view: browser.view
-        property alias groupBy: browser.groupBy
     }
 
     readonly property var sorts: [
@@ -98,15 +80,13 @@ FocusScope {
     readonly property var shows: [
         { value: "all", text: availableMode ? "Everything you can install" : "Everything installed" },
         { value: "favourites", text: "Favourites" }, { value: "hidden", text: "Hidden games" }]
-    // Settings saved by older versions may name a view that no longer exists.
+    // Settings saved by older versions may name a choice that no longer exists.
     Component.onCompleted: {
         followChip()
         if (!shows.some(x => x.value === show)) show = "all"
-        if (!Format.groupings.some(x => x.value === groupBy)) groupBy = "platform"
         if (startSearch) Qt.callLater(() => { browser.search = ""; browser.openSearch() })
         Qt.callLater(() => { browser.made = true })
     }
-    readonly property var views: [{ value: "grid", text: "Grid" }, { value: "groups", text: "Grouped" }]
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
 
     // The chip the games are filtered by: a chip with its own cards (items)
@@ -122,10 +102,8 @@ FocusScope {
     GameFilter {
         id: games
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
-        provider: browser.chips.length && !browser.grouped ? browser.gameChip.id || "" : browser.provider
-        platform: browser.chips.length && !browser.grouped ? browser.gameChip.platform || "" : browser.platform
-        groupBy: browser.fixedGroupBy
-        groupKey: browser.fixedGroupKey
+        provider: browser.chips.length ? browser.gameChip.id || "" : browser.provider
+        platform: browser.chips.length ? browser.gameChip.platform || "" : browser.platform
         installedOnly: !browser.availableMode
         notInstalledOnly: browser.availableMode
         favouritesOnly: browser.show === "favourites"
@@ -137,13 +115,6 @@ FocusScope {
     function openOptions() {
         const genres = games.genres()
         const rows = []
-        if (!fixedGroupBy) {
-            rows.push({ label: "View", value: label(views, view), current: view, choices: views,
-                        pick: (v) => browser.view = v })
-            rows.push({ label: "Group by", value: Format.groupingName(groupBy), current: groupBy,
-                        choices: Format.groupings.map(g => ({ value: g.value, text: g.text, detail: g.detail })),
-                        pick: (v) => { browser.groupBy = v; browser.view = "groups" } })
-        }
         rows.push(
             { label: "Sort by", value: label(sorts, sort), current: sort, choices: sorts,
               pick: (v) => browser.sort = v },
@@ -175,36 +146,32 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt && shownChips.length > 1) { moveShown(-1); event.accepted = true }
-        else if (event.key === Buttons.rt && shownChips.length > 1) { moveShown(1); event.accepted = true }
+        if (event.key === Buttons.lt && chips.length > 1) { moveChip(-1); event.accepted = true }
+        else if (event.key === Buttons.rt && chips.length > 1) { moveChip(1); event.accepted = true }
         else if (event.key === Buttons.y) { openSearch(); event.accepted = true }
         else if (event.key === Buttons.start) { openOptions(); event.accepted = true }
-        else if (event.key === Buttons.select && !grouped) { openLetters(); event.accepted = true }
+        else if (event.key === Buttons.select) { openLetters(); event.accepted = true }
     }
 
     // ---- source chips -------------------------------------------------------
     ChipBar {
         id: chipBar
-        visible: browser.shownChips.length > 0
+        visible: browser.chips.length > 0
         anchors { left: parent.left; leftMargin: browser.side
                   right: countLabel.visible ? countLabel.left : parent.right
                   rightMargin: countLabel.visible ? 32 : browser.side
-                  top: parent.top; topMargin: browser.topInset }
-        chips: browser.shownChips
-        current: browser.shownChip
-        onPicked: (i) => {
-            if (browser.grouped) browser.groupBy = browser.groupChips[i].groupBy
-            else browser.chipKey = browser.keyOf(browser.chips[i])
-        }
+                  top: parent.top; topMargin: browser.topInset + browser.panelDrop }
+        chips: browser.chips
+        current: browser.chip
+        onPicked: (i) => browser.chipKey = browser.keyOf(browser.chips[i])
     }
     Halo { target: countLabel }   // a label: a soft glow behind it
     Text {
         id: countLabel
         // The Library needs no count beside its filters (B16): its grid says it.
-        visible: browser.availableMode || browser.show !== "all" || browser.grouped
-        anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
-        text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
-              + browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
+        visible: browser.availableMode || browser.show !== "all"
+        anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + browser.panelDrop + 12 }
+        text: browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden"
               // The Library: what is on the console now (Available installs, the Store finds).
               : !browser.availableMode ? "installed · ready to play"
@@ -239,33 +206,30 @@ FocusScope {
         elide: Text.ElideRight
     }
 
-    GroupedShelves {
-        id: shelves
-        visible: browser.grouped
-        focus: browser.grouped
-        // Ends above the hints and clips there and under the chips: a shelf
-        // on its way out is cut at the edge, never drawn over them.
-        clip: true
-        footRoom: 0
-        anchors {
-            left: parent.left; leftMargin: browser.footer > 0 ? -28 : 0
-            right: parent.right; rightMargin: browser.footer > 0 ? -28 : 0
-            bottom: browserHints.top; bottomMargin: 6
-            top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-            topMargin: 20
-        }
-        topInset: 0
-        footer: browser.footer
-        sideMargin: browser.footer > 0 ? 38 : Theme.margin
-        shell: browser.shell
-        provider: browser.provider
-        platform: browser.platform
-        availableMode: browser.availableMode
-        groupBy: browser.groupBy
-        show: browser.show
-        sort: browser.sort
-        search: browser.search
-        genre: browser.genre
+    // The cards sit on a panel, not straight on the wallpaper (where the
+    // layout floats its pages on it, Theme.bareWallpaper): the same light
+    // glass as a menu's (Backing), its lenses bending it. It follows its
+    // area (the grids' band) and moves with the space.
+    readonly property real panelInset: browser.footer > 0 ? 0 : Math.max(0, Theme.margin - 26)
+    // Liquid only for now (its ribbons cut vividly between the cards).
+    readonly property bool panelled: Theme.layout === "liquid" && Theme.bareWallpaper && browser.footer <= 0
+    // Room between the cards and the panel's edge (the chosen card's glow).
+    readonly property real panelRoom: panelled ? 18 : 0
+    // Lighter than a menu's: it carries artwork, not text.
+    readonly property real panelShade: 0.3
+    // The chips sit inside it, along its top: moved down a little so the
+    // panel clears the top bar.
+    readonly property real panelDrop: panelled ? 14 : 0
+    readonly property real panelTop: browser.topInset + panelDrop - 16
+    Backing {
+        target: gridBand
+        lensOwners: [chipBar]
+        shade: browser.panelShade
+        padding: 0
+        offset: Qt.point(browser.panelInset, browser.panelTop - gridBand.y)
+        targetWidth: gridBand.width - 2 * browser.panelInset
+        targetHeight: gridBand.height + gridBand.y - browser.panelTop
+        wanted: browser.panelled
     }
 
     // A library still being checked: its grid of empty cards, not dots (no
@@ -284,7 +248,7 @@ FocusScope {
     Item {
         id: coverKeys
         visible: !!browser.cover
-        focus: !browser.grouped && !!browser.cover
+        focus: !!browser.cover
         Keys.onPressed: (event) => {
             const c = browser.cover
             if (c && c.run && Buttons.is(event, Buttons.a)) { c.run(); event.accepted = true }
@@ -307,7 +271,7 @@ FocusScope {
         }
     GridView {   // a chip's own cards in the games' place (chipItems)
         id: itemGrid
-        visible: !browser.grouped && !browser.cover && !!browser.items
+        visible: !browser.cover && !!browser.items
         focus: visible
         anchors.fill: grid
         model: browser.keptItems
@@ -330,7 +294,7 @@ FocusScope {
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: itemGrid.cellWidth
             height: itemGrid.cellHeight
-            readonly property real cardH: Math.max(1, Math.min(360, itemGrid.cellHeight - 40))
+            readonly property real cardH: Math.max(1, Math.min(360, itemGrid.cellHeight - 40 - 2 * browser.panelRoom))
             // Made over a few frames, not all in the one the chip changes in;
             // each shows its empty shape until it is there (no pop-in).
             Placeholder { anchors.centerIn: parent; shape: "card"; height: itemCell.cardH; width: height * 2 / 3; visible: !itemCard.item }
@@ -357,7 +321,7 @@ FocusScope {
         }
     }
     Grid {   // the empty cards, laid out as the grid's own
-        visible: coverWait.shown && !browser.grouped
+        visible: coverWait.shown
         x: grid.x
         y: grid.y
         columns: Math.max(1, Math.round(grid.width / grid.cellWidth))
@@ -366,22 +330,23 @@ FocusScope {
             Item {
                 width: grid.cellWidth
                 height: grid.cellHeight
-                Placeholder { anchors.centerIn: parent; shape: "card"; width: 240; height: 360 }
+                Placeholder { anchors.centerIn: parent; shape: "card"; height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom)); width: height * 2 / 3 }
             }
         }
     }
     GridView {
         id: grid
-        visible: !browser.grouped && !browser.cover && !browser.items
-        focus: !browser.grouped && !browser.cover && !browser.items
+        visible: !browser.cover && !browser.items
+        focus: !browser.cover && !browser.items
         anchors {
             fill: parent
             topMargin: 16; bottomMargin: 6
-            leftMargin: browser.footer > 0 ? 0 : Theme.margin - 20
-            rightMargin: browser.footer > 0 ? 0 : Theme.margin - 20
+            leftMargin: browser.footer > 0 ? 0 : Theme.margin - 20 + browser.panelRoom
+            rightMargin: browser.footer > 0 ? 0 : Theme.margin - 20 + browser.panelRoom
         }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
-        cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
+        // (The panel's room is not counted: as many columns with it as without.)
+        cellWidth: width / Math.max(1, Math.floor((width + 2 * browser.panelRoom) / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
         // Leave enough room at the edge of each row for the focused card's bezel.
         readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
         cellHeight: Math.max(1, Math.floor(height / rowsVisible))
@@ -415,7 +380,7 @@ FocusScope {
                 lensed: gridLens.wanted
                 lean: gridLens.velocity
                 neighbour: Ui.besideChosen(grid, cell.index)
-                height: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                height: Math.max(1, Math.min(360, grid.cellHeight - 40 - 2 * browser.panelRoom))
                 width: height * 2 / 3
                 game: cell.game
                 // A chip (or the page) of one store or one system says it already.
@@ -450,7 +415,7 @@ FocusScope {
 
     }
     Notice {
-        visible: !browser.cover && !browser.items && games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
+        visible: !browser.cover && !browser.items && games.count === 0
         anchors.centerIn: parent
         maxWidth: parent.width - 2 * Theme.margin
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
@@ -471,8 +436,6 @@ FocusScope {
         // Available); only what applies to the focused game is shown.
         // The letter strip open: only what it does (moving jumps as you go).
         hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
-            : browser.grouped
-            ? shelves.hints.concat([{ button: "start", text: "Options" }])
             : browser.items
             ? [{ button: "a", text: qsTr("Open") }, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }]
             : browser.cover

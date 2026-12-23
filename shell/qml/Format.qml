@@ -29,24 +29,6 @@ QtObject {
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
                   local: qsTr("Your games") })[id] || id
     }
-    // Ways to browse grouped (Menu › Group by), and what each row is called.
-    readonly property var groupings: [
-        { value: "source", text: "Source", detail: "Store or RomM" },
-        { value: "platform", text: "Platform", detail: "PC and each console" },
-        { value: "genre", text: "Genre" }, { value: "series", text: "Series" },
-        { value: "players", text: "Players", detail: "Single player, multiplayer, co-op" },
-        { value: "developer", text: "Developer" }, { value: "decade", text: "Decade" }]
-    function groupingName(by) { const g = groupings.find(x => x.value === by); return g ? g.text : "" }
-    // A group's row title; platformNames maps system ids to names.
-    function groupName(by, key, platformNames) {
-        if (key === "other")
-            return ({ source: "Other", platform: "Other systems", genre: "No genre listed",
-                      series: "Not part of a series", players: "Players not listed",
-                      developer: "Other developers", decade: "Release year unknown" })[by] || "Other"
-        if (by === "source") return providerName(key)
-        if (by === "platform") return key === "pc" ? "PC" : (platformNames && platformNames[key]) || key
-        return key
-    }
     // Where a game comes from, as the player thinks of it.
     function sourceName(game) {
         if (game && game.partnerLauncher)
