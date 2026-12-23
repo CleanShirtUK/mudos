@@ -67,7 +67,11 @@ in the plan but outside what this pass could fix; reason given).
 | `LiquidRecent.qml:80` title words | a Repeater of words: rebuilt per selection | intended: the words rise in (4.14) | ok |
 | `XmbHome.qml:115,116` | XMB columns | checked: built once per data change, off screen until shown | ok |
 | `LibrarySetupPage.qml:106`, `ControllerMap.qml:357` | rows from the page's own data | checked: built when the page opens | ok |
-| Library and Available shelves (`GroupedShelves`) on a library refresh | rows rebuilt when a store's games arrive | cards that arrive drop in (Choreo regroup); others stay | later: needs a keyed model in the daemon's reply (plan 4.11, "Library refresh") |
+| Library and Available shelves (`GroupedShelves`) on a library change | every shelf and card rebuilt (a JS array of shelves, a count of cards) | keyed `ListModel`s (`Ui.syncKeys`, `GameFilter.ids()`): only what changed moves, arrives or leaves; Liquid slides the rest over | fixed |
+| Home's row (Liquid, Blades, default, aqua cover flow) | `HomeFeed.items` as the model: every card rebuilt on any library change | `HomeFeed.model`, keyed by game; the selection stays on its game | fixed |
+| `FriendsView.qml` list | rebuilt whenever anyone's presence changed | keyed by friend; a friend moving section slides there | fixed |
+| `HintBar.qml` | hints rebuilt whenever they changed | keyed by button; a new label rolls in (Liquid); Liquid Home shares one bar between spaces | fixed |
+| `ChipBar.qml` | chips rebuilt when counts change (an install): the list's currentIndex reset to 0, the lens on the wrong chip | keyed by name; binding re-asserted | fixed |
 
 ## Check
 
