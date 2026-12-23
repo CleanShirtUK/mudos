@@ -31,6 +31,12 @@ QtObject {
     // "Never clip"): in a scrolling view an item shows only while all of it is
     // inside the view, and fades out as a whole once it is not. True when the
     // span [pos, pos + size] lies within [viewPos, viewPos + viewSize].
+    // Cards on a shelf (Library, Available, Store): small enough that two
+    // shelves, titles and all, are in view at once; the row leaves room for
+    // the chosen card to grow (1.06).
+    readonly property real shelfCardWidth: 172
+    readonly property real shelfCardHeight: 258
+    readonly property real shelfRowHeight: 280
     function fits(pos, size, viewPos, viewSize) {
         return pos >= viewPos - 1 && pos + size <= viewPos + viewSize + 1
     }
@@ -40,6 +46,26 @@ QtObject {
     // panel (Blades) may not, and a card it would cut is hidden whole.
     function across(x, w, view, toEdges) {
         return toEdges || fits(x, w, view.contentX, view.width)
+    }
+    // Where a list of tall items (shelves) scrolls to so the current one is
+    // all in view and the top of the view is the top of an item (or the
+    // list's start), never part-way down one, which would have to hide.
+    // `room`: the view's height less the band at its foot.
+    function wholeScroll(view, room) {
+        const cur = view.currentItem
+        const start = view.originY - view.topMargin
+        if (!cur || view.currentIndex <= 0) return start
+        let y = view.contentY
+        if (cur.y < y) y = cur.y
+        else if (cur.y + cur.height > y + room) {
+            y = cur.y + cur.height - room
+            for (let i = 0; i <= view.currentIndex; i++) {
+                const it = view.itemAtIndex(i)
+                if (it && it.y >= y - 0.5) { y = it.y; break }
+            }
+        }
+        const highest = Math.max(start, view.originY + view.contentHeight + view.bottomMargin - view.height)
+        return Math.max(start, Math.min(highest, y))
     }
     // Scrolled text: where a cut may fall, never through a line. The top of
     // each line of `item` (a Text, or a Column of Texts and other items, which

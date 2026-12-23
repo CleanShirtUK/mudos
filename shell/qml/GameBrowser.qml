@@ -156,11 +156,10 @@ FocusScope {
             spacing: 16
             // Chips running past an end fade out there instead of being cut.
             readonly property bool overflows: contentWidth > width + 1
-            // Keep LiquidGlass chips out of an offscreen FBO so screen-space refraction stays aligned.
-            layer.enabled: overflows && Theme.surfaceStyle.material !== "liquid"
-            // Without the fade (Liquid), chips past the ends are cut at the
-            // list's edge, not drawn under the LT/RT hints (B16).
-            clip: overflows && !layer.enabled
+            // In every theme: a lens in a layer finds its real place on the
+            // screen (LiquidGlass.layered), so Liquid fades its ends too
+            // rather than cutting a chip at the list's edge (never clip).
+            layer.enabled: overflows
             layer.effect: MultiEffect {
                 maskEnabled: true
                 maskSource: chipFade

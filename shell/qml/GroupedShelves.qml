@@ -51,16 +51,19 @@ FocusScope {
         // title and row show while all of them is in view, above the hints,
         // and fade out whole when not (Ui.fits).
         function shows(shelf, item, inset) {
-            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - (view.footer > 0 ? 115 : 140))
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - (view.footer > 0 ? view.footer + 12 : 104))
         }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
-        spacing: 32
+        spacing: 24
         topMargin: 8
         keyNavigationEnabled: true
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
-        preferredHighlightEnd: height - 500
+        highlightRangeMode: ListView.NoHighlightRange
+        // whole shelves at a time (Ui.wholeScroll), never one cut by the top
+        function reveal() { const y = Ui.wholeScroll(rows, height - (view.footer > 0 ? view.footer + 12 : 104)); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
+        onCurrentIndexChanged: Qt.callLater(reveal)
+        onHeightChanged: Qt.callLater(reveal)
+        NumberAnimation { id: glide; target: rows; property: "contentY"; duration: Theme.normal; easing.type: Easing.OutCubic }
         highlightMoveDuration: Theme.normal
         bottomMargin: view.footer > 0 ? 116 : 140
         cacheBuffer: 1200
@@ -78,7 +81,7 @@ FocusScope {
             readonly property bool onViewAll: games.count > 0 && row.currentIndex === 0
             readonly property var focusGame: games.count && row.currentIndex > 0 ? games.get(row.currentIndex - 1) : null
             width: rows.width
-            height: header.height + 8 + 448
+            height: header.height + 8 + Ui.shelfRowHeight + 8
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -116,11 +119,11 @@ FocusScope {
 
             ListView {
                 id: row
-                opacity: rows.shows(shelf, row, 24) ? 1 : 0
+                opacity: rows.shows(shelf, row, 6) ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 focus: true
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 432
+                height: Ui.shelfRowHeight
                 orientation: ListView.Horizontal
                 clip: true
                 // the ends fade where the screen cuts a card; in a panel none is cut
@@ -134,7 +137,7 @@ FocusScope {
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: view.sideMargin
-                preferredHighlightEnd: width - view.sideMargin - 240
+                preferredHighlightEnd: width - view.sideMargin - Ui.shelfCardWidth
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: Item {
@@ -145,12 +148,13 @@ FocusScope {
                     readonly property bool isViewAll: index === 0
                     readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
                     readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
-                    width: 240
+                    width: Ui.shelfCardWidth
                     height: row.height
                     z: isSel ? 2 : 1
 
                     ViewAllCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: slot.isViewAll
                         title: "View All"
                         count: games.count
@@ -163,6 +167,7 @@ FocusScope {
                     }
                     GameCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: !slot.isViewAll
                         onActivated: {
                             rows.currentIndex = shelf.index

@@ -92,7 +92,10 @@ keeps every screen readable from the sofa.
   - Shelves (Available, Store, Library groups): a shelf's title and its row
     of cards show or hide separately, so the next shelf's title can sit
     under the last whole row as a sign there is more. The hints' band at the
-    foot counts as outside the view.
+    foot counts as outside the view. Shelf cards are `Ui.shelfCardWidth` ×
+    `Ui.shelfCardHeight` in a row `Ui.shelfRowHeight` tall, sized so two whole
+    shelves fit on a 16:9 screen, and the list scrolls a whole shelf at a time
+    (`Ui.wholeScroll`), its top always a shelf's top.
   - Cards in a sideways row use `Ui.across(x, width, row, toEdges)`. A row
     across the whole screen (Liquid) runs cards off the screen's edges, so
     those may be cut there; a row inside a panel (Blades) hides a card it
@@ -107,6 +110,9 @@ keeps every screen readable from the sofa.
     `Ui.scrollStop`).
   A `clip` is only for keeping a picture inside its own rounded frame, or
   for a view sized to whole rows (the achievements overlay).
+  Where the screen cuts a row of chips or cards, its ends fade (`EdgeFade`)
+  rather than stop hard; Liquid's lenses read their real place from inside
+  the fade's layer.
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
   `GameArt` (placeholder tiles), `Backing` and `Notice` (panels behind what is

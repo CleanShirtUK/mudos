@@ -118,17 +118,19 @@ FocusScope {
         // title and row show while all of them is in view, above the hints,
         // and fade out whole when not (Ui.fits).
         function shows(shelf, item, inset) {
-            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - view.bottomFade - 20)
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - 104)
         }
         model: view.sections
-        spacing: 28
+        spacing: 24
         topMargin: 8
         bottomMargin: view.bottomFade + 20
         keyNavigationEnabled: true
-        highlightRangeMode: ListView.ApplyRange
-        // below the intro line, so it stays in view on the first shelf
-        preferredHighlightBegin: headerItem ? headerItem.height : 0
-        preferredHighlightEnd: Math.max(0, height - 420)
+        highlightRangeMode: ListView.NoHighlightRange
+        // whole shelves at a time (Ui.wholeScroll), never one cut by the top
+        function reveal() { const y = Ui.wholeScroll(shelves, height - 104); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
+        onCurrentIndexChanged: Qt.callLater(reveal)
+        onHeightChanged: Qt.callLater(reveal)
+        NumberAnimation { id: glide; target: shelves; property: "contentY"; duration: Theme.normal; easing.type: Easing.OutCubic }
         // What this space is, next to Library (installed) and Available (one press).
         header: Item {   // its height from the text's: on the Text itself that looped
             width: shelves.width
@@ -172,11 +174,11 @@ FocusScope {
             }
             ListView {
                 id: row
-                opacity: shelves.shows(shelf, row, 24) ? 1 : 0
+                opacity: shelves.shows(shelf, row, 6) ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 y: shelfHeader.height + 4
                 width: parent.width
-                height: 432
+                height: Ui.shelfRowHeight
                 orientation: ListView.Horizontal
                 focus: true
                 clip: true
@@ -191,7 +193,7 @@ FocusScope {
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: leftMargin
-                preferredHighlightEnd: width - rightMargin - 240
+                preferredHighlightEnd: width - rightMargin - Ui.shelfCardWidth
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: Item {
@@ -201,11 +203,12 @@ FocusScope {
                     required property var modelData
                     required property int index
                     readonly property bool isSel: shelf.activeFocus && ListView.isCurrentItem
-                    width: 240
+                    width: Ui.shelfCardWidth
                     height: row.height
                     z: isSel ? 2 : 1
                     StoreCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         game: slot.modelData
                         selected: slot.isSel
                         onActivated: {

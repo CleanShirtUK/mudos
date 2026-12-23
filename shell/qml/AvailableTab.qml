@@ -124,21 +124,22 @@ FocusScope {
             bottomMargin: tab.footer > 0 ? tab.footer + 4 : 0
         }
         model: shelfModel
-        spacing: 32
+        spacing: 24
         topMargin: 8
         // Never clipped (docs/themes/README.md, "Never clip"): each shelf's
         // title, action and row show while all of them is in view, above the
         // hints, and fade out whole when not (Ui.fits).
-        readonly property real foot: tab.footer > 0 ? 115 : 140
+        readonly property real foot: tab.footer > 0 ? tab.footer + 12 : 104
         function shows(shelf, item, inset) {
             return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - foot)
         }
         keyNavigationEnabled: true
-        highlightRangeMode: ListView.ApplyRange
-        // below the intro line, so it stays in view on the first shelf
-        preferredHighlightBegin: headerItem ? headerItem.height : 0
-        preferredHighlightEnd: height - 500
-        highlightMoveDuration: Theme.normal
+        highlightRangeMode: ListView.NoHighlightRange
+        // whole shelves at a time (Ui.wholeScroll), never one cut by the top
+        function reveal() { const y = Ui.wholeScroll(shelves, height - foot); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
+        onCurrentIndexChanged: Qt.callLater(reveal)
+        onHeightChanged: Qt.callLater(reveal)
+        NumberAnimation { id: glide; target: shelves; property: "contentY"; duration: Theme.normal; easing.type: Easing.OutCubic }
         bottomMargin: tab.footer > 0 ? 116 : 140
         cacheBuffer: 1600
         // What this space is, next to Library (installed) and Store (new games).
@@ -183,7 +184,7 @@ FocusScope {
             readonly property bool onPortsAll: portsShelf && portRow.currentIndex === 0
             readonly property var focusPort: portsShelf && portRow.currentIndex > 0 ? tab.readyPorts[portRow.currentIndex - 1] : null
             width: shelves.width
-            height: header.height + 8 + (portsShelf ? 448 : signInOnly || !provider.available || games.count === 0 ? 150 : 448)
+            height: header.height + 8 + (portsShelf ? Ui.shelfRowHeight + 8 : signInOnly || !provider.available || games.count === 0 ? 150 : Ui.shelfRowHeight + 8)
             focus: ListView.isCurrentItem
 
             function openAll() {
@@ -274,12 +275,12 @@ FocusScope {
 
             ListView {
                 id: row
-                opacity: shelves.shows(shelf, row, 24) ? 1 : 0   // its cards: the row less the room they grow into
+                opacity: shelves.shows(shelf, row, 6) ? 1 : 0   // its cards: the row less the room they grow into
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 visible: !action.visible && !shelf.portsShelf
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 432
+                height: Ui.shelfRowHeight
                 orientation: ListView.Horizontal
                 clip: true
                 // the ends fade where the screen cuts a card; in a panel none is cut
@@ -293,7 +294,7 @@ FocusScope {
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: tab.side
-                preferredHighlightEnd: width - tab.side - 240
+                preferredHighlightEnd: width - tab.side - Ui.shelfCardWidth
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
                 delegate: Item {
@@ -304,12 +305,13 @@ FocusScope {
                     readonly property bool isViewAll: index === 0
                     readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
                     readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
-                    width: 240
+                    width: Ui.shelfCardWidth
                     height: row.height
                     z: isSel ? 2 : 1
 
                     ViewAllCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: slot.isViewAll
                         title: "View All"
                         count: games.count
@@ -317,6 +319,7 @@ FocusScope {
                     }
                     GameCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: !slot.isViewAll
                         game: slot.itemGame
                         storeShown: !shelf.portsShelf      // a row per store, named above it
@@ -343,12 +346,12 @@ FocusScope {
             }
             ListView {
                 id: portRow
-                opacity: shelves.shows(shelf, portRow, 24) ? 1 : 0
+                opacity: shelves.shows(shelf, portRow, 6) ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 visible: shelf.portsShelf
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
-                height: 432
+                height: Ui.shelfRowHeight
                 orientation: ListView.Horizontal
                 clip: true
                 leftMargin: tab.side
@@ -358,7 +361,7 @@ FocusScope {
                 keyNavigationEnabled: true
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: tab.side
-                preferredHighlightEnd: width - tab.side - 240
+                preferredHighlightEnd: width - tab.side - Ui.shelfCardWidth
                 highlightMoveDuration: Theme.normal
                 delegate: Item {
                     id: pslot
@@ -368,11 +371,12 @@ FocusScope {
                     readonly property bool isViewAll: index === 0
                     readonly property var port: index > 0 ? tab.readyPorts[index - 1] : null
                     readonly property bool isSel: ListView.isCurrentItem && portRow.activeFocus
-                    width: 240
+                    width: Ui.shelfCardWidth
                     height: portRow.height
                     z: isSel ? 2 : 1
                     ViewAllCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: pslot.isViewAll
                         title: "View All"
                         count: tab.readyPorts.length
@@ -380,6 +384,7 @@ FocusScope {
                     }
                     StoreCard {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: !pslot.isViewAll
                         game: pslot.port || ({})
                         selected: pslot.isSel

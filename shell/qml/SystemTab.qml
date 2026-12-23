@@ -255,31 +255,50 @@ FocusScope {
                    ] } },
     ].filter(x => x)
 
-    // The menu: four headed groups; Advanced opens on request. (`items` stays
-    // flat for the layouts that draw their own list.)
-    property bool showAdvanced: false
+    // The menu has two levels: the sections (Console, Tools, Accounts &
+    // Cloud, Look, Advanced), and, opened with A, that section's settings;
+    // B goes back up. (`items` stays flat for the layouts that draw their
+    // own list.)
     function row(text) { return tab.items.find(r => r.text === text) }
     readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware", "Remote access", "Reset"]
                                         .map(t => row(t)).filter(x => x)
-    readonly property var grouped: [
-        { heading: "Console" },
-        row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row(qsTr("Display & sleep")), row("Power"), row("About this console"),
-        { heading: qsTr("Tools") },
-    ].concat(tab.toolItems).concat([
-        { heading: "Accounts & Cloud" },
-        row("Accounts"), row("Saves"), row("Streaming"),
-        { heading: "Look" },
-        row("Appearance"), row("Performance overlay"),
-        { heading: "Advanced" },
-        { text: tab.showAdvanced ? "Hide advanced settings" : "Show advanced settings", icon: "tools",
-          subtitle: tab.showAdvanced ? "" : tab.advancedRows.map(r => r.text.replace(" Settings", "")).join(", "),
-          action: () => { tab.showAdvanced = !tab.showAdvanced },
-          panel: { title: "Advanced",
-                   about: "Settings most people never need: Mudos chooses well by itself. "
-                        + "Windows game compatibility, artwork lookup keys"
-                        + (tab.row("BC-250 Hardware") ? ", BC-250 hardware tuning" : "")
-                        + ", remote access and reset." } },
-    ]).concat(tab.showAdvanced ? tab.advancedRows : []).filter(x => x)
+    readonly property var sections: [
+        { key: "console", text: qsTr("Console"), icon: "power",
+          about: qsTr("The network, controllers, storage, updates, the time, the screen and power."),
+          rows: [row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row(qsTr("Display & sleep")), row("Power"), row("About this console")] },
+        { key: "tools", text: qsTr("Tools"), icon: "tools",
+          about: qsTr("Frame generation, files from other devices, and downloads."),
+          rows: tab.toolItems },
+        { key: "accounts", text: qsTr("Accounts & Cloud"), icon: "key",
+          about: qsTr("The stores and services you sign in to, saves kept in the cloud, and streaming."),
+          rows: [row("Accounts"), row("Saves"), row("Streaming")] },
+        { key: "look", text: qsTr("Look"), icon: "palette",
+          about: qsTr("The theme, and what the performance overlay shows during play."),
+          rows: [row("Appearance"), row("Performance overlay")] },
+        { key: "advanced", text: qsTr("Advanced"), icon: "tools",
+          about: qsTr("Settings most people never need: Mudos chooses well by itself."),
+          rows: tab.advancedRows },
+    ].map(g => Object.assign({}, g, { rows: (g.rows || []).filter(x => x) })).filter(g => g.rows.length > 0)
+    property string group: ""          // "" for the sections, else the open one's key
+    property int groupAt: 0            // the section to come back to
+    readonly property var openSection: sections.find(g => g.key === group) || null
+    function enter(i) {
+        groupAt = i
+        group = sections[i].key
+        Qt.callLater(() => { menu.currentIndex = 1 })   // the first setting, under its heading
+    }
+    function back() {
+        group = ""
+        Qt.callLater(() => { menu.currentIndex = groupAt })
+    }
+    readonly property var grouped: openSection
+        ? [{ heading: openSection.text }].concat(openSection.rows)
+        : sections.map((g, i) => ({
+              text: g.text, icon: g.icon,
+              subtitle: g.rows.slice(0, 3).map(r => r.text).join(", ") + (g.rows.length > 3 ? "…" : ""),
+              action: () => tab.enter(i),
+              panel: { title: g.text, about: g.about,
+                       facts: g.rows.map(r => ({ label: r.text, value: r.detail || "" })) } }))
 
     Text {
         visible: tab.showTitle
@@ -303,6 +322,10 @@ FocusScope {
         rowHeight: 88
         height: parent.height - y - 150
         items: tab.grouped
+        Keys.onEscapePressed: (event) => {
+            if (tab.group !== "") { tab.back(); event.accepted = true }
+            else event.accepted = false
+        }
     }
     DetailPanel {
         id: panel
@@ -315,6 +338,7 @@ FocusScope {
         pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
                   rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
-        hints: [{ button: "a", text: "Open" }]
+        hints: tab.group !== "" ? [{ button: "a", text: qsTr("Open") }, { button: "b", text: qsTr("Back") }]
+                                : [{ button: "a", text: qsTr("Open") }]
     }
 }

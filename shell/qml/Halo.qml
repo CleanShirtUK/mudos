@@ -11,7 +11,7 @@ Item {
     id: halo
     property Item target: null
     property real radius: 16
-    property color color: Qt.rgba(0, 0, 0, 0.72)
+    property color color: Qt.rgba(0, 0, 0, 0.5)   // softer: enough to lift text off bright lines, not a dark smudge
     property bool wanted: true
     // Where the target's parent sits in this one's, when they differ.
     property point offset: Qt.point(0, 0)
