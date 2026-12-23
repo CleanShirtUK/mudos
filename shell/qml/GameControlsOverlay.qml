@@ -88,7 +88,9 @@ FocusScope {
                  action: () => { root.page = "steam"; root.editing = true }},
                 {text: qsTr("Edit this game's keyboard and mouse mapping"), enabled: !root.saving,
                  action: () => { root.page = "kbm"; root.editing = true }},
-                {text: qsTr("Use the recommended mode"), enabled: !root.saving, action: () => root.saveMode("default")}
+                {text: qsTr("Use the recommended mode"), enabled: !root.saving, action: () => root.saveMode("default")},
+                {text: qsTr("Controllers"), subtitle: qsTr("Buttons by name or position, profiles, players · System › Controllers"),
+                 enabled: !root.saving, action: () => { root.page = "controllers"; root.editing = true }}
             ]
         }
         Text {   // what the last action came to (an error stays until the next one)
@@ -125,7 +127,8 @@ FocusScope {
         anchors.fill: parent
         active: root.editing
         focus: active
-        sourceComponent: root.page === "layout" ? layoutEditor : root.page === "steam" ? steamLayouts : kbmEditor
+        sourceComponent: root.page === "layout" ? layoutEditor : root.page === "steam" ? steamLayouts
+                       : root.page === "controllers" ? controllers : kbmEditor
     }
     Component {
         id: kbmEditor
@@ -158,6 +161,35 @@ FocusScope {
             gameTitle: root.gameTitle
             onSaved: result => root.shell.rememberGameControls(result)
             onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
+        }
+    }
+    Component {   // System › Controllers, over the game; its profile editor opens over it
+        id: controllers
+        FocusScope {
+            id: controllersScope
+            focus: true
+            property var editorProps: null
+            ControllersPage {
+                anchors.fill: parent
+                visible: !controllersScope.editorProps
+                focus: !controllersScope.editorProps
+                shell: root.shell
+                openEditor: props => { controllersScope.editorProps = props }
+                onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
+            }
+            Loader {
+                anchors.fill: parent
+                active: !!controllersScope.editorProps
+                focus: active
+                sourceComponent: GamepadProfileEditor {
+                    shell: root.shell
+                    readonly property var props: controllersScope.editorProps || ({})
+                    isNew: !!props.isNew
+                    initialProfile: props.initialProfile || null
+                    onSaved: () => root.shell.loadGamepadProfiles()
+                    onClose: () => { controllersScope.editorProps = null }
+                }
+            }
         }
     }
 }

@@ -9,6 +9,12 @@ SubPage {
     readonly property var pads: Gamepad.controllers.slice()
         .sort((a, b) => (a.player < 0 ? 99 : a.player) - (b.player < 0 ? 99 : b.player))
     property var profiles: (shell && shell.gamepadProfiles) ? shell.gamepadProfiles : []
+    // Opens the profile editor: pushed on Home's stack here; the Guide, which
+    // shows this page over a game, opens it over itself instead.
+    property var openEditor: props => shell.push(Qt.resolvedUrl("GamepadProfileEditor.qml"),
+                                                 Object.assign({ shell: shell, onSaved: () => shell.loadGamepadProfiles() }, props))
+    property var onClose: () => shell.pop()
+    onBack: function() { onClose(); return true }
 
     // Face buttons by name or by position (F13).
     property string buttons: "names"
@@ -60,11 +66,7 @@ SubPage {
             text: "+ Add gamepad profile",
             subtitle: "Create a custom keyboard & mouse control scheme",
             detail: "New",
-            action: () => shell.push(Qt.resolvedUrl("GamepadProfileEditor.qml"), {
-                shell: shell,
-                isNew: true,
-                onSaved: () => shell.loadGamepadProfiles(),
-            }),
+            action: () => page.openEditor({ isNew: true }),
         })
         for (const p of page.profiles) {
             const prof = p
@@ -80,12 +82,7 @@ SubPage {
                     if (prof.builtin) {
                         shell.toast(prof.name + " is built-in. Use '+ Add gamepad profile' to customize.", "info")
                     } else {
-                        shell.push(Qt.resolvedUrl("GamepadProfileEditor.qml"), {
-                            shell: shell,
-                            initialProfile: prof,
-                            isNew: false,
-                            onSaved: () => shell.loadGamepadProfiles(),
-                        })
+                        page.openEditor({ initialProfile: prof, isNew: false })
                     }
                 },
             })
