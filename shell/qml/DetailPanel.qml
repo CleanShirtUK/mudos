@@ -106,7 +106,17 @@ Glass {
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                         elide: Text.ElideRight
                     }
+                    // A value not known yet ({pending: true}): a placeholder
+                    // line where it will be.
+                    Placeholder {
+                        visible: !!modelData.pending
+                        shape: "line"
+                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                        width: Math.min(120, parent.width * 0.3)
+                        height: 12
+                    }
                     Text {
+                        visible: !modelData.pending
                         anchors { left: label.right; leftMargin: 16; right: parent.right
                                   verticalCenter: parent.verticalCenter }
                         horizontalAlignment: Text.AlignRight

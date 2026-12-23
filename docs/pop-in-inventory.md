@@ -72,6 +72,7 @@ in the plan but outside what this pass could fix; reason given).
 | `FriendsView.qml` list | rebuilt whenever anyone's presence changed | keyed by friend; a friend moving section slides there | fixed |
 | `HintBar.qml` | hints rebuilt whenever they changed | keyed by button; a new label rolls in (Liquid); Liquid Home shares one bar between spaces | fixed |
 | `GameDetailPage.qml` menu | rows added as ports, achievements and saves replied (the panel grew; the RomM Super Mario 64 page gained four rows) | eight fixed rows, greyed with a reason when they do not apply, "Checking…" till their reply is in; ports and clients under Other versions | fixed |
+| `SystemTab.qml` hub values (Network, Storage, Time zone, Performance overlay) | stand-ins before the replies ("UTC", "Off", blank), then the real value; seconds after a theme switch | `pending: true` draws a placeholder line in the value's place (`DetailPanel`, `MenuList`) | fixed |
 | `ChipBar.qml` | chips rebuilt when counts change (an install): the list's currentIndex reset to 0, the lens on the wrong chip | keyed by name; binding re-asserted | fixed |
 
 ## Check

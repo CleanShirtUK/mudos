@@ -41,17 +41,22 @@ FocusScope {
     function open(file, props) {
         shell.push(Qt.resolvedUrl(file), Object.assign({ shell: shell }, props || {}))
     }
+    // Which replies are in (by name): a row whose value is not known yet
+    // shows a placeholder line in its place, never a stand-in such as "UTC"
+    // or "Off" that then changes (no pop-in).
+    property var known: ({})
+    function arrived(name) { if (!known[name]) known = Object.assign({}, known, { [name]: true }) }
     function refresh() {
-        Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r })
+        Backend.call("system.storage", {}, (r, e) => { if (!e) tab.storage = r; tab.arrived("storage") })
         Backend.call("remote.status", {}, (r, e) => { if (!e && r) tab.remote = r })
-        Backend.call("updates.status", {}, (r, e) => { if (!e && r) tab.updates = r })
+        Backend.call("updates.status", {}, (r, e) => { if (!e && r) tab.updates = r; tab.arrived("updates") })
         Backend.call("runners.list", {}, (r, e) => { if (!e && r) tab.runnersInfo = r })
         Backend.call("metadata.status", {}, (r, e) => { if (!e) tab.metadata = r })
         Backend.call("streaming.status", {}, (r, e) => { if (!e) tab.streaming = r })
         Backend.call("saves.homeStatus", {}, (r, e) => { if (!e) tab.homeSaves = r })
-        Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r })
+        Backend.call("perfoverlay.status", {}, (r, e) => { if (!e) tab.perfOverlay = r; tab.arrived("perf") })
         Backend.call("network.status", {}, (r, e) => { if (!e && r) tab.netStatus = r })
-        Backend.call("system.timezone", {}, (r, e) => { if (!e && r) tab.timezone = { zone: r.zone, chosen: r.chosen } })
+        Backend.call("system.timezone", {}, (r, e) => { if (!e && r) tab.timezone = { zone: r.zone, chosen: r.chosen }; tab.arrived("timezone") })
         if (Ui.hardwareProfile === "bc250")
             Backend.call("bc250.status", {}, (r, e) => { if (!e && r) tab.bc250 = r })
         tools.refresh()
@@ -68,6 +73,7 @@ FocusScope {
         { text: "Network & Wi-Fi", icon: "wifi",
           // Not answered yet (just after a start): not "Offline".
           detail: netStatus.online === undefined ? "Checking…" : netStatus.online ? (netStatus.connection || "Online") : "Offline",
+          pending: netStatus.online === undefined,
           action: () => tab.open("NetworkPage.qml"),
           panel: { title: "Network & Wi-Fi",
                    about: "Connect to Wi-Fi networks, check signal strength, or view your console's IP address.",
@@ -118,6 +124,7 @@ FocusScope {
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
         { text: "Performance overlay", icon: "sparkle",
           detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
+          pending: !tab.known.perf,
           action: () => tab.open("PerfOverlayPage.qml"),
           panel: { title: "Performance overlay",
                    about: "Frame rate, temperatures and more, shown in a corner while you play. "
@@ -140,6 +147,7 @@ FocusScope {
                    ] } },
         { text: "Storage", icon: "disk",
           detail: storage.total ? Format.bytes(storage.free) + " free" : "",
+          pending: !tab.known.storage,
           action: () => tab.open("StoragePage.qml"),
           panel: { title: "Storage",
                    about: "Manage internal storage, microSD cards, USB drives, default install location, and move games between drives.",
@@ -212,6 +220,7 @@ FocusScope {
                    ] } },
         { text: "Time zone", icon: "about",
           detail: tab.timezone.zone ? tab.timezone.zone.split("/").pop().replace(/_/g, " ") : "UTC",
+          pending: !tab.known.timezone,
           action: () => tab.open("TimeZonePage.qml"),
           panel: { title: "Time zone",
                    about: "The console's clock follows it: the time on Home, in saves and in games.",
@@ -303,7 +312,7 @@ FocusScope {
               subtitle: g.rows.slice(0, 3).map(r => r.text).join(", ") + (g.rows.length > 3 ? "…" : ""),
               action: () => tab.enter(i),
               panel: { title: g.text, about: g.about,
-                       facts: g.rows.map(r => ({ label: r.text, value: r.detail || "" })) } }))
+                       facts: g.rows.map(r => ({ label: r.text, value: r.detail || "", pending: !!r.pending })) } }))
 
     Text {
         visible: tab.showTitle

@@ -289,11 +289,19 @@ ListView {
                 elide: Text.ElideRight
             }
         }
+        // A value not known yet ({pending: true}): a placeholder line there.
+        Placeholder {
+            visible: !!row.modelData.pending && !row.heading
+            shape: "line"
+            anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            width: 72
+            height: 12
+        }
         Text {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
             width: Math.min(implicitWidth, parent.width * 0.45)
-            visible: !row.heading
+            visible: !row.heading && !row.modelData.pending
             text: row.modelData.detail || ""
             color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
