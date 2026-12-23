@@ -922,6 +922,26 @@ class EaProvider(Provider):
         return bool(self._maxima())
 
     # ---- Maxima subprocess helper ------------------------------------------
+    def _install_registered(self, install_dir: Path) -> bool:
+        """Whether Maxima's prefix already has what ``register-install`` writes
+        for this folder: "Install Dir", in the 64-bit and 32-bit registry."""
+        prefix = "\"Install Dir\"=\""
+        want = "Z:" + str(install_dir).replace("/", "\\")
+        views: set[bool] = set()
+        section = ""
+        try:
+            with (self._maxima_dir() / "wine/prefix/system.reg").open(encoding="utf-8", errors="replace") as reg:
+                for line in reg:
+                    if line.startswith("["):
+                        section = line.casefold()
+                    elif line.startswith(prefix):
+                        value = line.rstrip()[len(prefix):-1].replace("\\\\", "\\")
+                        if value.rstrip("\\") == want:
+                            views.add("wow6432node" in section)
+        except OSError:
+            return False
+        return views == {True, False}
+
     async def _run_maxima(self, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
         maxima = self._maxima()
         if not maxima:
@@ -1782,7 +1802,10 @@ class EaProvider(Provider):
 
         env = self._maxima_env()
 
-        if install_dir and install_dir.is_dir():
+        # Four Proton starts one after another (about 15 s on a Steam Deck), so
+        # only when the prefix does not say so already: a game that moved, a
+        # new prefix, an install whose registration failed.
+        if install_dir and install_dir.is_dir() and not await asyncio.to_thread(self._install_registered, install_dir):
             try:
                 reg_rc, _, reg_err = await self._run_maxima(
                     "register-install", slug, "--path", str(install_dir), timeout=30.0

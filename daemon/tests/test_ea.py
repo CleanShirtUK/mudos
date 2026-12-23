@@ -14,7 +14,7 @@ import unittest
 import urllib.error
 from email.message import Message
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -547,6 +547,40 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             await provider.uninstall(ea_game)
             self.assertFalse(install_dir.exists())
             self.assertNotIn("it-takes-two", provider._load_installed())
+
+    async def test_launch_registers_the_folder_only_when_the_prefix_does_not_have_it(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+            game_dir = root / "home/Games/ea/Titanfall 2"
+            game_dir.mkdir(parents=True)
+            game = {"id": "ea:titanfall-2", "key": "titanfall-2", "provider": "ea", "title": "Titanfall 2",
+                    "install_path": str(game_dir), "extra": {"slug": "titanfall-2", "installDir": str(game_dir)}}
+            reg = provider._maxima_dir() / "wine/prefix/system.reg"
+            reg.parent.mkdir(parents=True)
+
+            def section(key: str, folder: Path) -> str:
+                value = ("Z:" + str(folder).replace("/", "\\") + "\\").replace("\\", "\\\\")
+                return f'[{key}] 1798024084\n#time=1dd92cde1b26b70\n"Install Dir"="{value}"\n\n'
+            native, wow = r"Software\\Respawn\\Titanfall2", r"Software\\Wow6432Node\\Respawn\\Titanfall2"
+            cases = {
+                "no prefix yet": (None, True),
+                "both views": (section(native, game_dir) + section(wow, game_dir), False),
+                "one view": (section(native, game_dir), True),
+                "moved": (section(native, root / "old") + section(wow, root / "old"), True),
+            }
+            for name, (text, registers) in cases.items():
+                with self.subTest(name):
+                    reg.unlink(missing_ok=True)
+                    if text is not None:
+                        reg.write_text(text, encoding="utf-8")
+                    run = AsyncMock(return_value=(0, "", ""))
+                    with (patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"),
+                          patch("mudosd.providers.ea.proton_path", return_value=str(root)),
+                          patch.object(provider, "_run_maxima", run)):
+                        await provider.launch(game)
+                    self.assertEqual(run.await_count, int(registers))
 
     async def test_launch_spec_and_bootstrap_shim(self) -> None:
         with tempfile.TemporaryDirectory() as td:
