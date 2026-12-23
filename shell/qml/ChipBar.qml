@@ -11,6 +11,19 @@ Item {
     property var chips: []          // [{ name }]
     property int current: 0
     signal picked(int index)
+    // Keyed by name (Ui.syncKeys): chips rebuilt with new counts (an install
+    // in Available) keep their delegates. A reset would send the list's
+    // currentIndex to 0 behind bar.current's back, the lens on the first
+    // chip and another lit.
+    function keyAt(i) { return (chips[i] && chips[i].name || "") + "#" + chips.slice(0, i).filter(c => c.name === chips[i].name).length }
+    function chipFor(key) { for (let i = 0; i < chips.length; i++) if (keyAt(i) === key) return chips[i]; return ({ name: "" }) }
+    ListModel { id: chipModel }
+    function sync() {
+        Ui.syncKeys(chipModel, chips.map((c, i) => keyAt(i)))
+        chipList.currentIndex = Qt.binding(() => bar.current)
+    }
+    onChipsChanged: sync()
+    Component.onCompleted: sync()
     height: 52
     ButtonHint { id: lt; button: "lt"; anchors.verticalCenter: parent.verticalCenter }
     ListView {
@@ -32,7 +45,7 @@ Item {
             maskSpreadAtMin: 1.0
         }
         interactive: false
-        model: bar.chips
+        model: chipModel
         currentIndex: bar.current
         // The chosen chip stays clear of the faded ends (12% each side),
         // scrolled there explicitly: a range without a highlight item
@@ -64,8 +77,9 @@ Item {
             }
         }
         delegate: Rectangle {
-            required property var modelData
+            required property string key
             required property int index
+            readonly property var modelData: bar.chipFor(key)
             readonly property bool on: index === bar.current
             height: 52
             width: chipText.implicitWidth + 44
