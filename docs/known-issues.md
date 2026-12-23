@@ -528,8 +528,8 @@ the launch cover stayed up. ("Starting Steam Linux Runtime" is chosen from the
 client's pressure-vessel processes, which live as long as the client does.)
 Fixed in the shell (`system:steam-client` uses app id 769 and the client's
 windows count as its own); not yet in an image. Worked round on the UAT
-console by tagging the windows by hand. Still to do: don't pick the
-"Steam Linux Runtime" launch text for the client's own sign-in.
+console by tagging the windows by hand. The client's own sign-in no longer
+reads "Starting Steam Linux Runtime": it says what to do (b4b7311).
 
 ## Live installer: restart after installing waits 1 min 30 s (2026-12-14, BC-250) — fixed in 1417caa (B7; needs an ISO)
 
