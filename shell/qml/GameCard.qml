@@ -257,10 +257,15 @@ Item {
     // Made only on the chosen card (and the sheen until it has faded off):
     // a grid makes many cards at once (a chip change) and these are never
     // seen on the rest.
+    // Kept a moment after the card is left, while its sheen fades off
+    // (CardSheen's strength eases out over Theme.normal).
+    onSelectedChanged: if (!selected && sheenLoader.item) { sheenLoader.fading = true; sheenOff.restart() }
+    Timer { id: sheenOff; interval: Theme.normal + 80; onTriggered: sheenLoader.fading = false }
     Loader {
         id: sheenLoader
+        property bool fading: false
         anchors.fill: parent
-        active: card.selected || (!!item && item.strength > 0.001)
+        active: card.selected || fading
         sourceComponent: CardSheen {   // light across it as it is chosen (Liquid)
             selected: card.selected
             lensed: card.lensed

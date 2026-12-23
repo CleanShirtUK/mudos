@@ -147,3 +147,30 @@ screen by itself, about 8 s after boot, through `$BROWSER` → `mudos-open-url`
 (log: `console opened a page on accounts.ea.com`; `list-games` also timed
 out). A background library refresh should never bring a page to the front.
 The second boot did not do it.
+
+## Rerun after the fixes (2026-12-23, 16:40)
+
+The same method: a cold boot with frame timing on, the sampler from boot,
+three bursts of `nav.sh` with the same idle gaps.
+
+| | Baseline missed frames | Rerun missed frames | Worst frame | Daemon CPU |
+|---|---|---|---|---|
+| Burst 1 (cold) | 156 | 99 | 198 → 204 ms | 35% → 2% |
+| Burst 2 | 68 | 19 | 177 → 66 ms | 24% → 2% |
+| Burst 3 | 70 | 24 | 239 → 88 ms | 24% → 2% |
+
+- Available's chips: 42, 34 and 42 missed frames → 7, 0 and 0.
+- The daemon no longer blocks: 2% CPU through every burst. Shell CPU in a
+  burst went from about 50% to 33%, polish peaks from 158–220 ms to 3–48 ms.
+- Idle stops drawing once the ambient pause starts (about a minute after the
+  last input), where the baseline drew 60 frames a second for good.
+- Burst 1's worst frames (about 200 ms) were moving to Friends just after
+  the Store's category page: a binding loop in the new on-demand sheen
+  Loader fired then. It is fixed; a replay of those steps after the fix
+  missed 2 frames moving to Friends.
+- Left, first visit only: the Store's front (20 missed, one frame about
+  190 ms; it was spread over seconds before, while the daemon was slow) and
+  System (11 missed, about 100 ms). Store progress now carries only the
+  shelves that changed (the ports shelves, 640 KB, once instead of with every
+  store); that took the Store's first visit from 26 to 20 missed frames, and
+  the rest needs profiling.

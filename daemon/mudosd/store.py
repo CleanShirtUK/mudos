@@ -365,6 +365,23 @@ class Store:
             ports = [s for s in results.get("ports", []) if s["id"] != "ports-ready"]
             return {"sections": ports + [s for s in sections if s["items"]], "unavailable": sorted(unavailable)}
 
+        # Progress carries only the shelves that changed since the last one,
+        # with every shelf's id in order: the ports shelves (most of the
+        # payload, about 640 KB) go once, not again with each store that
+        # answers after them. The shell keeps the rest by id.
+        sent: dict[str, tuple] = {}
+
+        def progress() -> dict:
+            view = snapshot()
+            changed = []
+            for s in view["sections"]:
+                sig = (len(s["items"]), tuple(i.get("key") or i.get("id") or i.get("title") for i in s["items"]))
+                if sent.get(s["id"]) != sig:
+                    sent[s["id"]] = sig
+                    changed.append(s)
+            return {"order": [s["id"] for s in view["sections"]], "sections": changed,
+                    "unavailable": view["unavailable"]}
+
         tasks = [asyncio.create_task(fetch(key, *source)) for key, source in sources.items()]
         self._owned_holds = getattr(self, "_owned_holds", 0) + 1
         try:
@@ -375,7 +392,7 @@ class Store:
                 else:
                     results[key] = value
                 if request_id:
-                    self.ctx.rpc.notify("store.homeProgress", {"requestId": request_id, **snapshot()})
+                    self.ctx.rpc.notify("store.homeProgress", {"requestId": request_id, **progress()})
             return snapshot()
         finally:
             self._owned_holds -= 1

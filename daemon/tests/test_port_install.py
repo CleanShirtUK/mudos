@@ -267,7 +267,12 @@ class BucketsTest(unittest.TestCase):
             self.assertTrue(any(s["sections"] and not s["unavailable"] for s in sent))
             self.assertEqual(result["unavailable"], ["Epic Games"])
             self.assertEqual(sent[-1]["requestId"], "test-request")
-            self.assertEqual(sent[-1]["sections"], result["sections"])
+            # Each shelf is sent once it changes; kept by id, they add up to the result.
+            kept = {}
+            for s in sent:
+                kept.update({x["id"]: x for x in s["sections"]})
+            self.assertEqual([kept[i] for i in sent[-1]["order"]], result["sections"])
+            self.assertEqual(sum(x["id"] == "ports-needed" for s in sent for x in s["sections"]), 1)
         asyncio.run(run())
 
     def test_store_leaves_ready_ports_to_available(self):

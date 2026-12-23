@@ -38,6 +38,14 @@ FocusScope {
         .concat(searching ? [{ button: "b", text: "Clear search" }] : [])
         .concat(!searching && (unavailable.length || error) && !homeLoading ? [{ button: "x", text: qsTr("Retry") }] : [])
 
+    // Progress (store.homeProgress) brings only the shelves that changed,
+    // and every shelf's id in order: the rest are the ones it sent before.
+    property var shelves: ({})
+    function applyProgress(p) {
+        if (!p.order) { applyHome(p); return }
+        for (const s of p.sections || []) shelves[s.id] = s
+        applyHome({ sections: p.order.map(id => shelves[id]).filter(s => !!s), unavailable: p.unavailable })
+    }
     function applyHome(r) {
         // the chosen category stays chosen as the stores answer one by one
         const was = (sections[categories.currentIndex] || {}).id
@@ -95,6 +103,7 @@ FocusScope {
     function load() {
         if (homeLoading) return
         homeLoading = true
+        shelves = ({})
         error = ""
         homeRequest = String(Date.now()) + String(Math.random())
         const request = homeRequest
@@ -144,7 +153,7 @@ FocusScope {
         target: Backend
         function onNotification(method, params) {
             if (method === "store.homeProgress" && params.requestId === view.homeRequest && view.homeLoading)
-                view.applyHome(params)
+                view.applyProgress(params)
             if (view.loaded && !view.homeLoading && (method === "romm.indexChanged" || method === "ports.changed"
                                                  || method === "companion.fulfilled")) view.load()
         }
