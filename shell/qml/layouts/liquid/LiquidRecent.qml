@@ -50,6 +50,17 @@ FocusScope {
     // Each word's (or fact's) own share of the entrance.
     function wordIn(i) { return Math.max(0, Math.min(1, wordsPlayed - i * 0.9)) }
 
+    // Readability over the art, at an angle: darker behind the title and
+    // facts at the top left and behind the description at the right.
+    ShaderEffect {
+        anchors.fill: parent
+        visible: !!tab.current
+        opacity: wordsEnter.fade
+        property real aspect: width / Math.max(1, height)
+        property real strength: 0.55
+        property real split: 0.5
+        fragmentShader: "qrc:/shaders/homescrim.frag.qsb"
+    }
     Halo { target: heroWords }   // over the hero art: a soft glow behind the words
     Column {
         id: heroWords
@@ -171,8 +182,11 @@ FocusScope {
         Text {   // what it is: whole lines only (never clip)
             id: aboutText
             visible: tab.aboutLines > 0 && tab.about !== ""
-            x: tab.factsShown > 0 ? tab.factsWidth + 60 : 0
-            width: Math.min(860, parent.width - x)
+            // At the right, set to the right edge: it balances the title and
+            // facts at the left.
+            width: Math.min(820, parent.width - (tab.factsShown > 0 ? tab.factsWidth + 80 : 0))
+            x: parent.width - width
+            horizontalAlignment: Text.AlignRight
             text: tab.about
             color: Qt.rgba(1, 1, 1, 0.9)
             font.family: Theme.font

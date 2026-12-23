@@ -23,7 +23,10 @@ Item {
     }
     onShowingChanged: claim()
     onInSceneChanged: claim()
-    Component.onCompleted: claim()
+    Component.onCompleted: {
+        claim()
+        if (Motion.full) { unroll = 0; unrolling.start() }
+    }
     Component.onDestruction: if (pageItem && Ui.liquidVeil === pageItem) Ui.liquidVeil = null
     Rectangle {
         anchors.fill: parent
@@ -31,14 +34,20 @@ Item {
         color: Qt.rgba(0.03, 0.02, 0.04, 0.42)
     }
 
+    // The title's pill unrolls from a drop as the page opens (Liquid), the
+    // title fading in behind it.
+    property real unroll: 1
+    SpringAnimation on unroll { id: unrolling; running: false; to: 1; spring: Motion.spring(3.2); damping: Motion.damping(0.5); epsilon: 0.002 }
     LiquidGlass {
         x: Theme.margin - 24; y: 46
-        width: Math.min(title.implicitWidth + 76, frame.width - 540); height: 92
+        readonly property real full: Math.min(title.implicitWidth + 76, frame.width - 540)
+        width: 92 + (full - 92) * Math.max(0, frame.unroll); height: 92
         frost: 6
     }
     Text {
         id: title
         x: Theme.margin + 12; y: 46
+        opacity: Math.max(0, Math.min(1, frame.unroll * 1.6 - 0.4))
         height: 92
         width: Math.min(implicitWidth, frame.width - 616)
         verticalAlignment: Text.AlignVCenter

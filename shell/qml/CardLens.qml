@@ -37,6 +37,10 @@ FlowLens {
     onXChanged: if (live) Motion.lookAt(cardLens)
     onYChanged: if (live) Motion.lookAt(cardLens)
     onLiveChanged: if (live) Motion.lookAt(cardLens)
+    // The card a page opened now would grow out of.
+    readonly property Item chosen: live ? sub || target : null
+    onChosenChanged: if (chosen) Motion.chosenCard = chosen
+    Component.onDestruction: if (Motion.chosenCard === chosen) Motion.chosenCard = null
     FocusRing {
         anchors.fill: parent
         radius: cardLens.radius

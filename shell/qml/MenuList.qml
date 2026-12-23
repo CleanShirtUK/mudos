@@ -213,7 +213,10 @@ ListView {
         readonly property real inset: list.curveInset(y - list.contentY + height / 2)
         readonly property real shift: list.curveShift(y - list.contentY + height / 2)
         width: list.width - 2 * list.inner - inset
-        opacity: (modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0)
+        // Rows cascade in with a page that opens (Liquid).
+        Choreo { id: rowEnter; target: row; kinds: ["enter"]; distance: 60 }
+        transform: [rowEnter.shift]
+        opacity: (modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0) * rowEnter.fade
         // A heading shows only with the row under it (never alone at the foot).
         readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
                                               list.contentY + list.topMargin, list.band)

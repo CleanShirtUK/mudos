@@ -152,4 +152,6 @@ QtObject {
     // focus; a lens that takes focus starts from it and flows to its own row.
     property rect lensRect: Qt.rect(0, 0, 0, 0)
     property real lensAt: 0
+    // The card the lens is on (CardLens): a page it opens grows out of it.
+    property Item chosenCard: null
 }

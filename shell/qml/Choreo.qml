@@ -68,7 +68,9 @@ Item {
     // Stops where it is when the theme stops choreographing (Reduced motion).
     Connections {
         target: Motion
-        function onCued() { choreo.play(0) }
+        // A page opening: only what is made with it moves (below), not the
+        // page being left.
+        function onCued(kind) { if (kind !== "enter") choreo.play(0) }
         function onSettled() { choreo.rest() }
         function onFullChanged() { if (!Motion.full) choreo.rest() }
     }
