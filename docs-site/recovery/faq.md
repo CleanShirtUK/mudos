@@ -30,6 +30,14 @@ Mudos accesses the Steam library and downloads through Aurelia. Steam games with
 
 After updating to a version with the factory reset guard, older installations erase local user data and reset in place, even if they have an older offline recovery image. This avoids a boot failure caused by stale Limine root references during reinstall. Fresh installations from updated ISOs with the boot-entry fix can reinstall from the on-disk recovery partition. Both paths return to first-boot setup. See [Factory restore](snapshots.md#factory-restore) before resetting.
 
+## My EA, Ubisoft or Battle.net game takes a long time to start
+
+This is normal. The publisher's client or licence check runs first, so allow 30 seconds to a minute or more, and longer the first time. See [Some games take a while to start](../games/stores.md#some-games-take-a-while-to-start).
+
+## Can my store account get banned?
+
+We don't expect it, but we can't rule it out. Mudos uses unofficial community tools that the stores do not support. See [Accounts, risk & AI](../getting-started/safety.md).
+
 ## The game will not start, or starts to a black screen
 
 1. Read any compatibility note on the game page. **Unsupported** can mean anti-cheat will block it, even with the correct account. See [Game Pass and Unsupported badges](../games/stores.md#understand-the-badges) for details on EA Javelin. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for background.

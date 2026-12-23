@@ -4,6 +4,9 @@ Mudos is a controller-first Linux console OS and desktop companion. It combines 
 
 **[Read the web user guide](https://cleanshirtuk.github.io/mudos/)** · [Read it in this checkout](docs-site/index.md) · [Releases](https://github.com/CleanShirtUK/mudos/releases)
 
+> [!WARNING]
+> Mudos is not affiliated with any game store. It uses unofficial community tools, so you connect your store accounts **at your own risk**. Xbox / Game Pass support is **experimental**. Mudos is developed with the help of AI tools. See [Accounts, risk & AI](docs-site/getting-started/safety.md).
+
 ## Targets
 
 | Target | Distribution or app |

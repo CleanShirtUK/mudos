@@ -53,6 +53,7 @@ nav:
   - Getting Started:
       - Introduction: index.md
       - Choosing your hardware & requirements: getting-started/requirements.md
+      - Accounts, risk & AI: getting-started/safety.md
       - Installing Mudos: getting-started/install.md
   - Using Mudos Every Day:
       - Navigating the console: everyday/navigation.md

@@ -2,6 +2,9 @@
 
 Connect the stores and accounts you use, install the games you own or can access through Game Pass from Available, and play from Library. Free Flathub games need no store account.
 
+!!! warning "At your own risk"
+    Mudos connects to stores with unofficial community tools that the stores do not support. We don't expect account problems, but can't rule them out. **Xbox / Game Pass support is experimental** and may break. Read [Accounts, risk & AI](../getting-started/safety.md) before you sign in.
+
 ## Pre-seed your accounts when creating the USB
 
 With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Creator's **3. Accounts to Pre-Seed (Optional)** section. Sign in to Epic Games, GOG, EA, Ubisoft, Battle.net and Xbox / Game Pass. Discord and Fluxer are available here too on supported builds. Sign-ins are prepared for the new console and encrypted with a six-digit PIN. Enter the PIN at **Unlock your accounts** on first boot to import them. See [Make a bootable USB](../getting-started/install.md#make-a-bootable-usb).
@@ -22,7 +25,7 @@ With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Cr
 | Battle.net | Sign in with your Battle.net account to access your games. Complete runtime sign-in if prompted. | [Battle.net](https://battle.net/) |
 | Ubisoft Connect | Sign in with your Ubisoft account to access your games. | [Optima](https://github.com/Starkka15/Optima) |
 | EA app | Sign in with your EA account to access your games. Check compatibility before downloading. | [Maxima](https://github.com/Starkka15/Maxima) |
-| Xbox / Game Pass (Xodus) | Sign in with your Microsoft account for supported PC Game Pass titles. Link publisher accounts for eligible titles. | [Xodus / Nexus Backend](https://github.com/domsvoboda/nexus-backend) |
+| Xbox / Game Pass (Xodus) | **Experimental.** Sign in with your Microsoft account for supported PC Game Pass titles. Link publisher accounts for eligible titles. | [Xodus / Nexus Backend](https://github.com/domsvoboda/nexus-backend) |
 | Flathub | Find free games and apps in the Flathub shelf. | [Flatpak](https://flatpak.org/), [Flathub](https://flathub.org/) |
 
 !!! tip "If a game is missing"
@@ -59,6 +62,19 @@ These Windows clients may require their own one-time runtime sign-in in addition
 - Move the pointer with the left stick and press **A** to click when the on-screen keyboard is closed. The keyboard opens automatically over Battle.net's login. While it is open, buttons, sticks and touchpad input are captured by the keyboard so they cannot also click the launcher underneath.
 - Ubisoft Connect can show a splash and updater first. Wait for the sign-in form. Mudos clicks the email field and opens the on-screen keyboard when the form is ready, or you can open it with **Guide + X**. Use the keyboard's Tab key to move from email to password. Mudos clicks the next login field so it accepts typed input.
 - If Ubisoft Connect asks you to sign in again when starting a game, use **Sign in to the Ubisoft Connect runtime again** under **System › Accounts**. This sets aside the stale saved sign-in so the login window can open. If you close it without saving a new sign-in, the previous saved sign-in is restored.
+
+## Some games take a while to start
+
+EA app, Ubisoft Connect and Battle.net games, including those from Game Pass, often need **30 seconds to a minute or more** to start. Their publisher's client or licence check has to run before the game does. This is normal, so give it time before you quit.
+
+| Store | Typical time from Play to the game |
+| --- | --- |
+| EA app | About 30 to 45 seconds |
+| Ubisoft Connect | About 55 to 70 seconds |
+| Battle.net | Not measured yet. Expect a similar wait. |
+| Steam, Epic Games, GOG, Xbox | Usually under 20 seconds |
+
+These times come from one game per store on a single test console. Yours will vary with the game, hardware and connection. The first start after installing or updating a game can take longer, as can any game that opens a publisher's client, whichever store you bought it from. Mudos reminds you on the game's page and while it starts.
 
 ## Understand the badges
 

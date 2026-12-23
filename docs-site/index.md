@@ -2,6 +2,9 @@
 
 Mudos OS turns your gaming PC into a controller-first console. Bring your existing PC games, emulation library and native ports together in one place, then play from the sofa, a handheld or another screen in your home.
 
+!!! warning "Before you connect your accounts"
+    Mudos is not affiliated with any game store. It uses unofficial community tools, so you connect your accounts **at your own risk**, and Xbox / Game Pass support is **experimental**. Mudos is developed with the help of AI tools. See [Accounts, risk & AI](getting-started/safety.md).
+
 ## Choose your Mudos
 
 | Where you play | What to install |
