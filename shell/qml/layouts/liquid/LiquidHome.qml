@@ -75,7 +75,7 @@ FocusScope {
     Item {
         id: content
         anchors.fill: parent
-        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.shows(0)
+        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.shows(0); front: page.tab === 0
             opacity: page.tab === 0 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 0 ? page.inX : page.outX } }
         LibraryTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(1)

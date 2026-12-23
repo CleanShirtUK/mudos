@@ -10,8 +10,12 @@ FocusScope {
     readonly property var currentEntry: row.currentIndex >= 0 && row.currentIndex < feed.items.length ? feed.items[row.currentIndex] : null
     readonly property var current: currentEntry ? currentEntry.game : null
     readonly property bool currentRunning: !!current && shell && shell.runningId === current.id
-    onCurrentChanged: if (activeFocus || visible) Ui.liquidHero = current
-    onVisibleChanged: if (visible) Ui.liquidHero = current
+    // The hero is this row's only while Home is the space in front: not while
+    // it slides out (still visible) after the controller moved on.
+    property bool front: true
+    onCurrentChanged: if (front && visible) Ui.liquidHero = current
+    onFrontChanged: if (front) Ui.liquidHero = current
+    onVisibleChanged: if (visible && front) Ui.liquidHero = current
 
     // The lines lean towards the chosen card while the row has the controller.
     Binding { target: Motion; property: "focusPull"; value: 0.9; when: tab.visible && row.activeFocus }
