@@ -169,24 +169,12 @@ SubPage {
             }
         }
     }
-    Column {
+    Notice {
         visible: Backend.jobs.length === 0
         anchors.centerIn: parent
-        spacing: 12
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Nothing downloading"
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textLarge
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Games you install show their progress here. Install from a game's page, or from Available."
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-        }
+        emphasis: true
+        text: qsTr("Nothing downloading")
+        detail: qsTr("Games you install show their progress here. Install from a game's page, or from Available.")
     }
 
     OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: list }

@@ -99,7 +99,9 @@ SubPage {
         submitText: page.busy ? "Connecting…" : "Connect"
         onSubmitted: values => page.approval.enterCode ? page.poll(values.code) : page.start(values)
     }
+    Backing { target: cloudStatus }
     Text {
+        id: cloudStatus
         visible: !form.visible
         width: page.listWidth
         text: page.problem ? page.problem + " " + qsTr("Press B to go back.")

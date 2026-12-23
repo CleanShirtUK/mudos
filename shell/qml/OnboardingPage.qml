@@ -270,6 +270,7 @@ FocusScope {
         y: page.area.y
         width: page.area.width
         height: page.area.height
+        Backing { target: column; padding: 28 }
         Column {
             id: column
             width: Theme.hubListWidth

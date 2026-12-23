@@ -35,6 +35,7 @@ SubPage {
     readonly property real shotWidth: count ? Math.min(Math.round(area.height * 16 / 9) - 80,
         hasDescription ? Math.round(area.width * 0.5) : area.width) : 0
 
+    Backing { target: text; padding: 28; targetHeight: Math.min(text.height, text.contentHeight) }
     Flickable {
         id: text
         visible: page.hasDescription || !page.count

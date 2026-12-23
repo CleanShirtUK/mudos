@@ -368,20 +368,15 @@ FocusScope {
         }
     }
 
-    Text {
+    Notice {
         visible: games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
         anchors.centerIn: parent
-        width: parent.width - 2 * Theme.margin
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
+        maxWidth: parent.width - 2 * Theme.margin
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
             : browser.show === "favourites" ? "No favourites here yet. Add one from a game's page."
             : browser.show === "hidden" ? "No hidden games here."
             : browser.availableMode ? "Everything from here is installed."
             : "Nothing installed yet. Install games you own from Available."
-        color: Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
     }
 
     HintBar {

@@ -24,9 +24,15 @@ Item {
     // one frame) is kept, and that is what it bends. Lenses on it (the
     // selection) bend the panel itself (liquidSurface).
     property Item covers: parent
+    // A panel that is not solid can still be the thing lenses on it bend
+    // (a menu's backing): `lensOwner` is the one item whose lenses read it.
+    property Item lensOwner: null
+    // Something to read can sit on this: lists inside it need no backing.
+    readonly property bool backsContent: true
     readonly property bool overStage: liquid && solid && !!Ui.liquidStage
                                       && Ui.liquidStage.Window.window === glass.Window.window
-    readonly property Item liquidSurface: overStage ? surface : null
+    readonly property bool hostsLenses: overStage || (liquid && !!lensOwner)
+    readonly property Item liquidSurface: hostsLenses ? surface : null
     readonly property bool countedPanel: !!liquidSurface && visible
     onCountedPanelChanged: Ui.liquidPanels += countedPanel ? 1 : -1
     Component.onDestruction: if (countedPanel) Ui.liquidPanels -= 1
@@ -86,8 +92,8 @@ Item {
     ShaderEffectSource {   // the panel as drawn, for lenses on it to bend
         id: surface
         anchors.fill: parent
-        visible: glass.overStage
-        sourceItem: glass.overStage ? lens : null
+        visible: glass.hostsLenses
+        sourceItem: glass.hostsLenses ? lens : null
         hideSource: true
     }
     Rectangle {

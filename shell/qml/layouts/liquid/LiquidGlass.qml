@@ -36,7 +36,7 @@ Item {
             const kids = p.children
             for (let i = 0; i < kids.length; i++) {
                 const k = kids[i]
-                if (k !== from && k.liquidSurface && k.visible) return k
+                if (k !== from && k.liquidSurface && k.visible && (!k.lensOwner || k.lensOwner === from)) return k
             }
         }
         return null

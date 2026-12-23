@@ -104,6 +104,12 @@ FocusScope {
              : qsTr("Sign in to %1 in Accounts to see your friends there.").arg(networkName(selected.network.id))
     } : null
 
+    Backing {   // its rows are a menu: never on the bare wallpaper
+        target: list
+        padding: 12
+        wanted: !view.onBlade
+        targetHeight: Math.min(list.height, list.contentHeight)
+    }
     ListView {
         id: list
         focus: true
@@ -251,17 +257,11 @@ FocusScope {
         }
     }
 
-    Column {   // nothing to show yet
+    Notice {   // nothing to show yet
         anchors.centerIn: list
-        spacing: 20
         visible: view.rows.length === 0
-        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: !view.overview.ready }
-        Text {
-            text: view.overview.ready ? "No friends to show." : "Finding your friends…"
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-        }
+        busy: !view.overview.ready
+        text: view.overview.ready ? qsTr("No friends to show.") : qsTr("Finding your friends…")
     }
 
     DetailPanel {

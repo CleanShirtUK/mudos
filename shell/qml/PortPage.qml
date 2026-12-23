@@ -175,7 +175,9 @@ SubPage {
         }
     }
 
+    Backing { target: builtOn; padding: 24 }
     Column {   // what the port is built on, and where each file comes from
+        id: builtOn
         anchors { top: menu.bottom; topMargin: 36; left: menu.left; leftMargin: 28 }
         width: page.listWidth - 56
         spacing: 14
@@ -213,5 +215,5 @@ SubPage {
             }
         }
     }
-    BusyDots { anchors.centerIn: parent; visible: page.info === null }
+    Notice { anchors.centerIn: parent; visible: page.info === null; busy: true }
 }

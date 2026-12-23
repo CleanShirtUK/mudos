@@ -44,7 +44,9 @@ SubPage {
     } : null
     asideMinHeight: 640
 
+    Backing { target: discordBody; padding: 28 }
     Column {
+        id: discordBody
         width: page.listWidth
         spacing: 28
         Text {

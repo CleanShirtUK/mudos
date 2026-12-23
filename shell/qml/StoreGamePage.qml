@@ -86,7 +86,9 @@ SubPage {
                                            + page.storeName(o.store), "")
         }))
     }
+    Backing { target: asking; padding: 16 }
     Row {   // still asking the other stores
+        id: asking
         anchors { top: menu.bottom; topMargin: 20; left: menu.left; leftMargin: 28 }
         spacing: 16
         visible: page.info === null
@@ -98,7 +100,9 @@ SubPage {
             font.pixelSize: Theme.textSmall
         }
     }
+    Backing { target: summary; padding: 24; targetHeight: Math.min(summary.height, summary.contentHeight) }
     Text {
+        id: summary
         anchors { top: menu.bottom; topMargin: 40; left: menu.left; leftMargin: 28 }
         width: page.listWidth - 56
         height: parent.height - y

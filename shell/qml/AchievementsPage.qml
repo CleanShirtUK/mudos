@@ -50,6 +50,7 @@ SubPage {
     } : null
     asideMinHeight: list.height
 
+    Backing { target: summary; padding: 20 }
     Column {
         id: summary
         width: page.listWidth
@@ -172,12 +173,10 @@ SubPage {
             }
         }
     }
-    Text {
+    Notice {
         visible: !page.info
         anchors.centerIn: parent
-        text: "Looking up achievements…"
-        color: Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
+        busy: true
+        text: qsTr("Looking up achievements…")
     }
 }

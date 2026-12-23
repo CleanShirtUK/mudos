@@ -75,16 +75,13 @@ SubPage {
         }
     }
 
-    Text {
+    Notice {
         anchors.centerIn: parent
         visible: page.loading || !!page.error || (!page.loading && page.options.length === 0)
-        width: 1100
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
+        maxWidth: 1100
+        busy: page.loading
         text: page.loading ? "Looking for artwork…" : page.error ? page.error : "No " + page.kinds[page.kindIndex].name.toLowerCase() + " artwork found for this game."
         color: page.error ? Theme.warn : Theme.textDim
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
     }
 
     GridView {

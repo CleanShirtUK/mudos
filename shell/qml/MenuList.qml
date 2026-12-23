@@ -47,6 +47,31 @@ ListView {
         || curveLeft + width >= curveRef.spineX(curveRef.height / 2) - curveClear - 2 * curveBulge)
     function curveShift(yInList) { return curveNear ? curveBulge * (1 - curveT2(yInList)) : 0 }
     readonly property var selected: items[currentIndex] || null
+    // No menu on the bare wallpaper (docs/themes/README.md): one that is not on a
+    // panel gets one of its own, which its selection bends. `backed: false`
+    // where something beside the list (not under it) already backs it.
+    property bool backed: true
+    readonly property bool onPanel: {
+        for (let p = parent; p; p = p.parent) {
+            if (p.backsContent) return true
+            const kids = p.parent ? p.parent.children : []
+            for (let i = 0; i < kids.length; i++) if (kids[i].backs === p) return true
+        }
+        return false
+    }
+    // Its panel goes in its parent, or beside it when that is a positioner
+    // (Column, Row: it would be laid out as one of their items).
+    readonly property Item backingHost: parent && typeof parent.forceLayout === "function" ? parent.parent : parent
+    Backing {
+        parent: list.backingHost
+        offset: list.backingHost && list.parent && list.backingHost !== list.parent
+                ? Qt.point(list.parent.x, list.parent.y) : Qt.point(0, 0)
+        target: list
+        lensOwner: list
+        padding: 12
+        wanted: list.backed && !list.onPanel && !list.onBlade
+        targetHeight: Math.min(list.height, list.contentHeight)
+    }
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
     // each row reads its entry from `items`, so a rebuild refreshes the rows

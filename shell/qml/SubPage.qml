@@ -101,24 +101,12 @@ FocusScope {
                 event.accepted = true      // nothing behind the dots takes a press
             }
         }
-        Column {
+        Notice {
             anchors.centerIn: parent
-            width: Math.min(parent.width, Theme.listWidth)
-            spacing: 24
-            BusyDots {
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: waiting.visible && !page.loadError
-            }
-            Text {
-                visible: page.loadError !== ""
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: qsTr("Couldn't load this page: %1").arg(page.loadError)
-                color: Theme.warn
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
-            }
+            maxWidth: Math.min(parent.width, Theme.listWidth)
+            busy: waiting.visible && !page.loadError
+            text: page.loadError ? qsTr("Couldn't load this page: %1").arg(page.loadError) : ""
+            color: Theme.warn
         }
     }
     DetailPanel {

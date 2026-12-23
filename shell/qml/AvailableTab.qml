@@ -142,6 +142,7 @@ FocusScope {
             width: shelves.width
             height: visible ? note.implicitHeight + 20 : 0
             visible: tab.portsUnavailable || (tab.portsLoading && !tab.portsChecked)
+            Backing { target: note; padding: 14; targetWidth: Math.min(note.width, note.contentWidth) }
             Text {
                 id: note
                 x: tab.side

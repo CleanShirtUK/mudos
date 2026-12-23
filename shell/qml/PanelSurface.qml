@@ -35,6 +35,7 @@ Item {
 
     // Liquid: the panel as drawn, for a selection on it to bend (LiquidGlass).
     readonly property Item liquidSurface: blade ? null : panelGlass.liquidSurface
+    readonly property bool backsContent: true   // lists on it need no backing (Backing.qml)
     Glass {
         id: panelGlass
         anchors.fill: parent

@@ -107,6 +107,7 @@ SubPage {
         }
     }
 
+    Backing { target: who; padding: 20 }
     Row {   // who
         id: who
         width: page.listWidth * 0.8

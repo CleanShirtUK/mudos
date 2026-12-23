@@ -38,7 +38,9 @@ SubPage {
         }
     }
 
+    Backing { target: choices; padding: 28 }
     Column {
+        id: choices
         width: parent.width
         spacing: 22
 

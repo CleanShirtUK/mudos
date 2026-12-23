@@ -121,6 +121,11 @@ QtObject {
         liquid:    { file: "Liquid",    parts: ["Home", "Frame", "Guide", "Backdrop"] },
     })
     readonly property string layout: layouts[t.layout] ? t.layout : "tabs"
+    // Layouts whose pages float on the wallpaper, with no panel of their own
+    // under what they show. There nothing to read is drawn straight on the
+    // wallpaper (docs/themes/README.md, "Nothing on the bare wallpaper"): menus,
+    // loading and empty messages get a panel behind them (Backing.qml).
+    readonly property bool bareWallpaper: layout === "liquid" || layout === "tabs" || layout === "dashboard"
     function part(name) {
         const id = layouts[layout].parts.includes(name) ? layout : "tabs"
         return Qt.resolvedUrl("layouts/" + id + "/" + layouts[id].file + name + ".qml")

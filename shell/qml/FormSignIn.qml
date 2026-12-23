@@ -46,6 +46,7 @@ FocusScope {
     // A field marked optional never holds the form back.
     readonly property bool complete: requireAll ? fields.every(f => f.optional || filled(f)) : fields.some(f => filled(f))
 
+    Backing { target: column; padding: 28 }
     Column {
         id: column
         anchors { top: parent.top; topMargin: 40; horizontalCenter: parent.horizontalCenter }

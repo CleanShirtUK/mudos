@@ -63,7 +63,9 @@ SubPage {
         }
     }
 
+    Backing { target: fluxerBody; padding: 28 }
     Column {
+        id: fluxerBody
         width: page.aside ? page.listWidth : Math.min(parent.width, 1050)
         spacing: 32
         Text {

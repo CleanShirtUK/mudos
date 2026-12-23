@@ -648,6 +648,7 @@ FocusScope {
         x: actionsPanel.x + 24
         y: actionsPanel.y + 24
         width: actionsPanel.width - 48
+        backed: false   // actionsPanel is its panel
         rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
         height: Math.min(implicitHeight, room)
         interactive: contentHeight > height

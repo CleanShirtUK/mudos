@@ -42,7 +42,9 @@ SubPage {
         }
     }
 
+    Backing { target: portsEmpty; padding: 32 }
     Column {
+        id: portsEmpty
         visible: page.ports.length === 0
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.margin, 760)

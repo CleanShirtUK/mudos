@@ -140,24 +140,23 @@ SubPage {
         }
     }
 
-    Text {
+    Notice {
         visible: !!page.error && !(page.request && page.request.method === "form")
         anchors.centerIn: parent
-        width: parent.width * 0.7
+        maxWidth: parent.width * 0.7
         text: page.error
         color: Theme.bad
-        font.family: Theme.font
-        font.pixelSize: Theme.textBody
-        wrapMode: Text.WordWrap
-        horizontalAlignment: Text.AlignHCenter
     }
-    BusyDots {
+    Notice {
         anchors.centerIn: parent
         visible: !page.error && (!page.request || page.finishing || page.hostBusy)
+        busy: true
     }
 
     // ---- QR --------------------------------------------------------------
+    Backing { target: qrBody; padding: 32 }
     Column {
+        id: qrBody
         visible: !page.error && !!page.request && page.request.method === "qr"
         anchors.centerIn: parent
         spacing: page.twoStep || page.clientOnly ? 24 : 36

@@ -282,20 +282,13 @@ FocusScope {
         fadeHeight: grid.atYEnd ? 0 : view.bottomFade
     }
 
-    Column {   // loading, failed, or nothing at all
+    Notice {   // loading, failed, or nothing at all
         anchors.centerIn: parent
-        spacing: 24
         visible: !view.searching && view.sections.length === 0
-        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; visible: view.homeLoading }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: view.homeLoading ? qsTr("Loading stores…") : view.error ? qsTr("Could not load the Store. Press X to retry.")
+        busy: view.homeLoading
+        text: view.homeLoading ? qsTr("Loading stores…") : view.error ? qsTr("Could not load the Store. Press X to retry.")
                 : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
                 : qsTr("Find new games or native versions here. No offers available right now.")
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-        }
     }
     BusyDots {   // a search on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }

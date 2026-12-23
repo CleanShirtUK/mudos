@@ -65,9 +65,27 @@ keeps every screen readable from the sofa.
   theme's layout parts and material components so every theme draws it its
   own way; if a theme has a part for it (its Guide, Frame, Backdrop…), use it.
   No surface may look the same in every theme. (User rule, 2026-12-15; F4.)
+- **Rule: nothing on the bare wallpaper.** No menu, list, loading or empty
+  message, error or block of text is drawn straight onto the wallpaper (or a
+  page's background art): each has a backing panel of the theme's material.
+  (User rule, 2026-12-23.) Layouts whose pages float on the wallpaper set
+  `Theme.bareWallpaper` (Liquid, Tabs, Dashboard); there:
+  - `MenuList` puts its own panel behind itself unless it is already on one
+    (inside a `Glass`, `PanelSurface` or another `Backing`'s target). Set
+    `backed: false` only where something beside it, not under it, backs it
+    (the game page's action panel).
+  - Loading, failed and empty states use `Notice` (dots, message, second
+    line), which carries its own panel.
+  - Anything else to read gets `Backing { target: thing }`, placed before it
+    in the same parent. A selection (`Gel`) inside the target bends that panel,
+    not the wallpaper behind it.
+  Titles over a page's art (a game's name on its page), shelf titles and the
+  clock are labels, not content, and stay as they are. Blades and the
+  archived layouts that put pages on their own panels need nothing.
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
-  `GameArt` (placeholder tiles), with `ChamferRect` and `Brackets` beneath them.
+  `GameArt` (placeholder tiles), `Backing` and `Notice` (panels behind what is
+  read, above), with `ChamferRect` and `Brackets` beneath them.
   No literal colours, sizes or durations. Headings use `Theme.displayFont`.
 - Don't name a theme value `on…` with a capital after it (`onAccent`): QML reads
   that as a signal handler and the value comes back empty.
