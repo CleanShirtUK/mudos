@@ -1,0 +1,118 @@
+# Performance baseline, 2026-12-23 (Steam Deck LCD, Liquid, Full motion)
+
+A first measurement before the optimisation pass: a cold boot, then three
+bursts of quick navigation (about 80 s each, the same script), with idle
+gaps of 90 s and 120 s between them.
+
+## How it was measured
+
+- **Frames:** `QSG_RENDER_TIMING=1` with a timestamped `QT_MESSAGE_PATTERN`
+  (set in `/etc/mudos/gamescope.env`, removed afterwards). It logs every frame
+  from both threads: render-thread sync/render/swap, GUI-thread
+  polish/animations/sync wait. A **missed frame** is a gap of 25–250 ms between
+  rendered frames during continuous drawing (counted in 60 Hz vsyncs). Longer
+  gaps are idle time, not drops.
+- **CPU, GPU, memory:** a sampler reading `/proc` every 0.25 s: per process
+  (shell, daemon, gamescope, Xwayland), per shell thread, shell RSS, and
+  `gpu_busy_percent`. The GPU counter is noisy, so read it as a trend.
+- **Hot spots:** `py-spy` (non-blocking, 100 Hz) on the daemon and `perf`
+  (299 Hz, call graphs) on the shell, during one more burst.
+- **The navigation** (`nav.sh`): Home row along and back (taps and held),
+  every space right and left, Library chips, grid, a game's page and back,
+  the Options sheet, Available chips, a long scroll, a game's page, the Store
+  front, a category page, Friends, and System (moving only). Each step waits
+  for the virtual pad to finish its presses, and is timestamped, so costs map
+  to steps.
+- Tools on the Deck: `perf` (pacman), `py-spy` (venv in `/root/pyspy`), the
+  scripts and raw data in `/root/perf`.
+
+## Findings, biggest first
+
+### 1. Idle never stopped drawing (fixed, e8bf2f8)
+
+Two minutes after the last input the shell still drew 60 frames a second:
+shell about 13% CPU, GPU 36–46% busy. The ambient pause stopped the waves,
+which halved the shell's CPU, but `CardSheen`'s slow glint on the chosen card
+looped forever. It now pauses with the ambient motion. Measured after the
+fix: no frames drawn, shell 0.6% CPU, GPU 0%.
+
+### 2. The daemon blocks its event loop with matching work (not fixed)
+
+In one 95 s burst the daemon used 22 s of CPU, all on its asyncio loop. While
+it works, no other reply goes out. This is why the System tab took seconds to
+get its values after a theme switch, although each call alone answers in
+under 60 ms.
+
+- **Ports, 13.5 s:** `PortsProvider.sections` → `rom_state` → `romm_match` →
+  `metadata.best_match`. For each port it fuzzy-matches titles against the
+  whole RomM index (`norm`, `norm_loose` and `clean_title` regexes for every
+  candidate, then `difflib`), and nothing is cached between calls.
+  `rpc_ready` (Available's shelf) runs all of `sections()` again.
+- **Store front, 8.1 s:** every `store.home` snapshot runs `Store._mark_owned`
+  → `_owned` → `Database.games`, which loads and JSON-decodes every game of
+  every PC store, for each offer.
+- **Suggested fixes:**
+  - `functools.lru_cache` on the pure normalisers (`norm`, `norm_loose`,
+    `clean_title`).
+  - Cache the per-port match results until the RomM index or the catalogue
+    changes.
+  - Load the owned games once per snapshot, keyed by the database's change
+    count.
+  - Move the remaining matching off the event loop (`asyncio.to_thread`).
+
+### 3. Changing chip in Available drops frames (not fixed)
+
+`av-chips` missed 34–42 frames in every burst, with frames up to 240 ms and
+GUI polish up to 220 ms. The shell's CPU sat at about 100% during it and
+145% while scrolling the long grid. A chip change re-filters thousands of
+games (All: 3,930) and rebuilds the grid's delegates. It is the worst spot on
+the console, and it does not improve with use. Next step: profile it with the
+QML profiler (the profiling build is ready; it needs a session where the Deck
+is free).
+
+### 4. A game's page, first time only (not fixed)
+
+On the first burst, moving in a game's page right after it opened missed 55
+frames (up to 198 ms). Later bursts: none. It coincides with the daemon at
+100% (item 2). GUI polish was 0, so the frames waited on something else:
+first-use shader or pipeline setup for the page's art, or uploading its
+textures. The Store's first category page also cost 12 missed frames and
+87 ms of polish the first time, and about 3 later.
+
+### 5. Space changes: a few frames each (not fixed)
+
+Each space change misses 1–5 frames (33–90 ms), the same in every burst. The
+worst are the wrap from System to Home and back (5, about 90 ms), and Friends
+to System (5–6). Polish is 0, so this is likely the incoming space building
+its first frame, or the GPU (two spaces and the glass drawn at once while they
+slide).
+
+### 6. Cold start
+
+The first frame is logged as the session starts. Over the first 40 s: 71
+missed frames, one 3.1 s polish (the first layout of Home), and about 10 fps
+for a few seconds while the shell (111% CPU) and the daemon (up to 73%) both
+build. It settles to 60 fps about 20 s after the first frame. Shell RSS
+starts at 683 MB, reaches 884 MB after the first burst, then levels off
+(915–916 MB after the second and third).
+
+### 7. Settling
+
+Missed frames per burst: 156 (first after boot), then 68, then 70. The first
+burst pays for first-time page builds, art decoding (`QQuickPixmapReader` at
+8% CPU in bursts) and the daemon's first matches. After that the cost is
+steady: Available's chips and space changes.
+
+### Measurement overhead
+
+Logging five lines per frame costs something: system writes and event posting
+show up in `perf`. The numbers above are slightly pessimistic for the shell's
+CPU, not for missed frames.
+
+## Seen on the way
+
+On the first of two cold boots, maxima-cli (EA) opened EA's sign-in page on
+screen by itself, about 8 s after boot, through `$BROWSER` → `mudos-open-url`
+(log: `console opened a page on accounts.ea.com`; `list-games` also timed
+out). A background library refresh should never bring a page to the front.
+The second boot did not do it.
