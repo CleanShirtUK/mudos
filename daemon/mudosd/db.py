@@ -124,6 +124,22 @@ class Database:
         return _game(row) if row else None
 
     def games(self, provider: str | None = None) -> list[dict]:
+        """Every game (of one provider), decoded. Remembered until anything
+        is written: this connection's change count, and SQLite's data_version
+        for another connection's. The library, metadata passes, the Store and
+        the ports all read the whole library, often many times a second at
+        start, and decoding it was most of the daemon's start-up time.
+        The dicts are shared between callers: read them, never change them
+        (copy one to change it). Each call gets a list of its own."""
+        key = (self.conn.total_changes, self.conn.execute("PRAGMA data_version").fetchone()[0])
+        if getattr(self, "_games_key", None) != key:
+            self._games_key, self._games_memo = key, {}
+        hit = self._games_memo.get(provider)
+        if hit is None:
+            hit = self._games_memo[provider] = self._games(provider)
+        return list(hit)
+
+    def _games(self, provider: str | None) -> list[dict]:
         if provider:
             rows = self.conn.execute(self._SELECT + " WHERE g.provider = ? ORDER BY g.sort_title",
                                      (provider,))

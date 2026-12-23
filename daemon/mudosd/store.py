@@ -321,6 +321,16 @@ class Store:
                     return offer("epic", slug, EPIC_PAGE.format(slug), cents=None, original=None, currency="")
         return None
 
+    async def warm(self) -> None:
+        """At start (console): the Store's front and the ports matching it
+        shares with Available, done before the player first goes there, so
+        the first visit is as quick as any other."""
+        await asyncio.sleep(1)                  # after the shell's first calls
+        try:
+            await self.rpc_home()
+        except Exception:  # noqa: BLE001 - a warm-up that fails changes nothing
+            log.exception("store warm-up")
+
     # ---- what the shell asks -----------------------------------------------------
     async def rpc_home(self, request_id: str = "") -> dict:
         """Return each available shelf as its source completes, then the full view.

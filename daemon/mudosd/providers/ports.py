@@ -452,6 +452,13 @@ class PortsProvider(Provider):
         romm = self._romm()
         index = romm.rom_index() if romm else []
         installed = self._installed()
+        # The title matching (the slow part: every port's game against the
+        # whole RomM index) is pure, so it runs in a worker thread and the
+        # loop keeps answering; the loop below then finds every answer
+        # remembered (romm_match). The database stays on the loop's thread.
+        if len(index) > 1:
+            todo = [(e, s) for e in entries if not self.adapters.get(e["slug"]) for s in wants(e)]
+            await asyncio.to_thread(lambda: [self.romm_match(e, s, index) for e, s in todo])
         ready, waiting, sent = [], [], []
         for entry in entries:
             needs = self.rom_state(entry, index)

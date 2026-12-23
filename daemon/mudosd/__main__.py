@@ -164,7 +164,8 @@ async def main_async(args: argparse.Namespace) -> None:
     ctx.rpc.register_object("framegen", ctx.framegen)
     ctx.rpc.register_object("perfoverlay", ctx.perfoverlay)
     ctx.rpc.register_object("gamepad", ctx.gamepad)
-    ctx.rpc.register_object("store", Store(ctx))
+    store = Store(ctx)
+    ctx.rpc.register_object("store", store)
     ctx.rpc.register_object("ports", ctx.library.providers["ports"])
     ctx.rpc.register_object("local", ctx.library.providers["local"])
     ctx.rpc.register_object("seed", ctx.seed)
@@ -249,6 +250,9 @@ async def main_async(args: argparse.Namespace) -> None:
         steam = ctx.library.providers.get("steam")
         if steam is not None and hasattr(steam, "warm_client"):
             asyncio.get_running_loop().create_task(steam.warm_client())
+        # The Store's first visit: its front and the ports matching, before
+        # anyone asks (behind the shell's boot screen).
+        asyncio.get_running_loop().create_task(store.warm())
     for game_id, paused in ctx.jobs.saved_installs():
         try:
             job = ctx.library.queue_install(game_id)
