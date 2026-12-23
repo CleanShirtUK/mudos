@@ -63,6 +63,9 @@ QtObject {
     // ribbons draw in as the stores settle; then cue("boot") plays the finale.
     // Any button during it settles everything at once (settle()).
     property bool booting: false
+    // Home's spaces have each been drawn once behind the boot screen
+    // (LiquidHome's warming): the boot screen waits for it, a little.
+    property bool warmed: true
     signal settled()
     function settle() { if (beat === "boot" && sinceBeat() < 3000) settled() }
 

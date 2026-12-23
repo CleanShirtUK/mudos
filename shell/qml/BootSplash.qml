@@ -32,8 +32,11 @@ FocusScope {
     readonly property var busy: providers.filter(p => p.available && (!p.settled || p.busy))
     property real onlineAt: Boot.online ? started : 0
     readonly property bool settledOnline: Boot.online && onlineAt > 0 && now - onlineAt > 1200
+    // Home's spaces drawn once behind it (Motion.warmed), waited for (up to
+    // 15 s): a smooth first visit matters more than a quick boot, which is rare.
+    readonly property bool warmDone: Motion.warmed || elapsed > 15000
     readonly property bool ready: homeReady && Backend.connected && providers.length > 0
-                                  && busy.length === 0 && settledOnline
+                                  && busy.length === 0 && settledOnline && warmDone
     Connections {
         target: Boot
         function onOnlineChanged() {

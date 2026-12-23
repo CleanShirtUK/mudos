@@ -33,7 +33,28 @@ FocusScope {
     property real outFade: 1
     property real inX: 0
     property real inFade: 1
-    function shows(i) { return tab === i || leavingTab === i }
+    function shows(i) { return tab === i || leavingTab === i || warming === i }
+    // Behind the boot screen (Motion.booting: it covers everything), each
+    // other space is shown in turn for a moment: drawn once (its shaders,
+    // its textures, its cards) and its data asked for, so a first visit costs
+    // no more than any other. It stops the moment the boot screen goes.
+    property int warming: -1
+    property int warmNext: 1
+    Timer {
+        id: warmStep
+        // Long enough for a space's data to come and be drawn too (boot
+        // time matters less than a smooth first visit).
+        interval: 600
+        repeat: true
+        running: Motion.booting
+        Component.onCompleted: if (Motion.booting) Motion.warmed = false
+        onTriggered: {
+            while (page.warmNext < page.tabs.length && page.warmNext === page.tab) page.warmNext++
+            if (page.warmNext >= page.tabs.length) { page.warming = -1; Motion.warmed = true; stop(); return }
+            page.warming = page.warmNext++
+        }
+        onRunningChanged: if (!running) page.warming = -1
+    }
     function changeOver(was) {
         changing.stop()
         if (!Motion.full) { leavingTab = -1; inX = 0; inFade = 1; return }
@@ -116,5 +137,7 @@ FocusScope {
         opacity: statusEnter.fade
     }
     // Hidden behind the boot splash while it waits; the finish brings it in.
-    opacity: Motion.booting ? 0 : 1
+    // While a space warms (above) it is drawn, at an opacity nobody can see
+    // (at 0 the renderer would skip it, and nothing would be drawn once).
+    opacity: Motion.booting ? (warming >= 0 ? 0.004 : 0) : 1
 }

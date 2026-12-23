@@ -65,6 +65,9 @@ FocusScope {
     ToolsTab { id: tools; shell: tab.shell; visible: false; enabled: false; focus: false }
     readonly property var toolItems: tools.items
     onActiveFocusChanged: if (activeFocus) refresh()
+    // Drawn behind the boot screen (LiquidHome's warming): its values come
+    // then, so the first visit swaps no placeholders for them.
+    onVisibleChanged: if (visible && Motion.booting) refresh()
 
     readonly property var accounts: Backend.providers.filter(p => p.needsAccount)
     readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")

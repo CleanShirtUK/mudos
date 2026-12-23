@@ -174,3 +174,25 @@ three bursts of `nav.sh` with the same idle gaps.
   shelves that changed (the ports shelves, 640 KB, once instead of with every
   store); that took the Store's first visit from 26 to 20 missed frames, and
   the rest needs profiling.
+
+## First visits warmed behind the boot screen (2026-12-23, 17:00)
+
+- The daemon builds the Store's front and the ports matching at start
+  (`Store.warm`); the matching runs in a worker thread; `Database.games`
+  is remembered until a write. Loop busy in the first 10 s: 4.7 → 3.5 s.
+- The shell draws each of Home's other spaces once behind the boot screen
+  (LiquidHome's warming, 600 ms each, at an opacity nobody can see), and the
+  boot screen waits for it (up to 15 s; boot time matters less than a smooth
+  first visit). A shell start now takes about 10.7 s to Home, from 6–8 s.
+- The same Store → Friends → System replay from a fresh shell start:
+
+| First visit | Before | After |
+|---|---|---|
+| To the Store | 20–26 missed, 180–190 ms | 1 missed |
+| To System | 11 missed, about 100 ms | 7 missed, about 90 ms |
+| A Store category page | 8 missed, about 155 ms | 8 (a page, not a space: not warmed) |
+| The whole replay | 49 missed | 21 missed |
+
+- System's first visit is not its data (loaded while warming too, no
+  change): it is what happens on its first focus, which warming does not
+  give (the boot screen keeps focus for the recovery buttons).
