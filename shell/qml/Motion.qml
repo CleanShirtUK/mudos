@@ -219,6 +219,6 @@ QtObject {
         lineRun.duration = ms(curve === "intro" ? 4500 : 1000)
         lineRun.start()
     }
-    // The card the lens is on (CardLens): a page it opens grows out of it.
+    // The card the lens is on (CardLens). (Pages no longer grow out of it: they fade.)
     property Item chosenCard: null
 }

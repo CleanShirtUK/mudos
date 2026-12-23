@@ -169,8 +169,9 @@ ListView {
             refraction: 46
             aberration: 0.8
             tint: Theme.fade(list.selected && list.selected.danger ? Theme.bad : Theme.accent, 0.38)
-            // A row hidden at the list's edge (Ui.fits) takes the lens with it.
-            opacity: live && (!list.currentItem || list.currentItem.opacity > 0.5) ? 1 : 0
+            // A row hidden at the list's edge (Ui.fits) takes the lens with it;
+            // a greyed-out row keeps it (its own opacity is low, but it is there).
+            opacity: live && (!list.currentItem || list.currentItem.shown !== false) ? 1 : 0
         }
     }
     // Never clipped: a row shows only while all of it is in the list

@@ -1390,107 +1390,6 @@ Window {
             }
         }
 
-        // ---- a game's page growing out of its card, and back (Liquid) ---------
-        Item {
-            id: flight
-            anchors.fill: parent
-            z: -0.5   // over the backdrop, under the pages: the page arrives on it
-            visible: flying.running || landing.running
-            property Item card: null
-            property Item page: null
-            property var art: ({})
-            property rect from: Qt.rect(0, 0, 0, 0)
-            property real fx: 0
-            property real fy: 0
-            property real fw: 0
-            property real fh: 0
-            property real cardShown: 1
-            // The page shades its art; the flight takes on that shade as it grows.
-            readonly property real shade: Math.max(0, Math.min(1, (fw - from.width) / Math.max(1, stage.width - from.width)))
-            function rectOf(c) {
-                const p = c.mapToItem(stage, 0, 0), q = c.mapToItem(stage, c.width, c.height)
-                return Qt.rect(p.x, p.y, q.x - p.x, q.y - p.y)
-            }
-            function out(c) {
-                card = c
-                art = c.game && c.game.art ? c.game.art : {}
-                from = rectOf(c)
-                shot.sourceItem = c
-                shot.scheduleUpdate()
-                landing.stop()
-                fx = from.x; fy = from.y; fw = from.width; fh = from.height; cardShown = 1
-                flying.restart()
-            }
-            function back() {
-                const c = card
-                page = null
-                if (!c || !c.Window.window) return
-                flying.stop()
-                from = rectOf(c)
-                fx = 0; fy = 0; fw = stage.width; fh = stage.height; cardShown = 0
-                landing.restart()
-            }
-            Item {
-                id: plane
-                x: flight.fx; y: flight.fy; width: flight.fw; height: flight.fh
-                Rounded {
-                    anchors.fill: parent
-                    radius: Theme.radius * Math.min(1, 280 / Math.max(1, Math.min(plane.width, plane.height)) * 1.2)
-                    GameArt {
-                        anchors.fill: parent
-                        kind: "hero"
-                        art: flight.art
-                        title: ""
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        opacity: flight.shade
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.45) }
-                            GradientStop { position: 0.6; color: Qt.rgba(0, 0, 0, 0.55) }
-                            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.8) }
-                        }
-                    }
-                    ShaderEffectSource {   // the card itself, fading as it grows
-                        id: shot
-                        anchors.centerIn: parent
-                        width: parent.height * flight.from.width / Math.max(1, flight.from.height)
-                        height: parent.height
-                        live: false
-                        hideSource: false
-                        opacity: flight.cardShown
-                    }
-                }
-            }
-            SequentialAnimation {
-                id: flying
-                ParallelAnimation {
-                    NumberAnimation { target: flight; property: "fx"; to: 0; duration: Motion.ms(460); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fy"; to: 0; duration: Motion.ms(460); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fw"; to: stage.width; duration: Motion.ms(460); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fh"; to: stage.height; duration: Motion.ms(460); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "cardShown"; to: 0; duration: Motion.ms(300); easing.type: Easing.InQuad }
-                }
-                NumberAnimation { target: plane; property: "opacity"; from: 1; to: 0; duration: Motion.ms(220) }
-                PropertyAction { target: plane; property: "opacity"; value: 1 }
-            }
-            SequentialAnimation {
-                id: landing
-                ParallelAnimation {
-                    NumberAnimation { target: flight; property: "fx"; to: flight.from.x; duration: Motion.ms(420); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fy"; to: flight.from.y; duration: Motion.ms(420); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fw"; to: flight.from.width; duration: Motion.ms(420); easing.type: Easing.InOutCubic }
-                    NumberAnimation { target: flight; property: "fh"; to: flight.from.height; duration: Motion.ms(420); easing.type: Easing.InOutCubic }
-                    SequentialAnimation {
-                        PauseAnimation { duration: Motion.ms(160) }
-                        NumberAnimation { target: flight; property: "cardShown"; to: 1; duration: Motion.ms(260) }
-                    }
-                }
-                NumberAnimation { target: plane; property: "opacity"; from: 1; to: 0; duration: Motion.ms(140) }
-                PropertyAction { target: plane; property: "opacity"; value: 1 }
-            }
-        }
-
         // Development (no gamescope): F12 shows the Guide here, to see the theme's.
         Image {   // previews: a game's screenshot under the Guide, as on the console
             anchors.fill: parent
@@ -1640,24 +1539,15 @@ Window {
         else stack.forceActiveFocus()
     }
     function push(component, props) {
-        const url = String(component)
-        const card = Motion.chosenCard
-        // A game's page grows out of its card (Liquid): the art swells from
-        // the card to the whole screen, where the page's own art takes over.
-        const flies = Motion.full && !!card && card.visible && card.Window.window === home
-                      && /(GameDetailPage|StoreGamePage|PortPage)\.qml$/.test(url)
-        if (flies) flight.out(card)
+        // A game's page fades in (its art comes in on the backdrop once the
+        // lines have gone dark, LiquidBackdrop); nothing grows out of its card.
         Motion.cue("enter", { direction: "down" })
-        const page = stack.push(component, props || {})
-        if (flies) flight.page = page
-        return page
+        return stack.push(component, props || {})
     }
     function pop(expected) {
         if (stack.depth > 1 && (!expected || stack.currentItem === expected)) {
-            const leaving = stack.currentItem
             Motion.cue("leave")
             stack.pop()
-            if (flight.page && flight.page === leaving) flight.back()
         }
     }
 

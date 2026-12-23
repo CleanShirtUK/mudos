@@ -20,13 +20,34 @@ Item {
     implicitHeight: row.height + 2 * padY
     width: implicitWidth
     height: implicitHeight
+    // While the buttons change over, the pill eases to its new width.
+    Behavior on width { enabled: swap.running; NumberAnimation { duration: Motion.ms(200); easing.type: Easing.OutCubic } }
     visible: hints.length > 0 && !docked
     // Keyed by button (Ui.syncKeys): a hint that stays stays still, a new
     // label for its button rolls in, and only new buttons arrive.
+    // A different set of buttons (another space, page or row) changes over
+    // the same way every time: the row fades out, the pill eases to its new
+    // width, the new row fades in. The same buttons keep their places and
+    // only a changed label rolls.
     ListModel { id: hintModel }
-    function hintFor(key) { return hints.find(h => h.button === key) || ({ button: key, text: "" }) }
-    onHintsChanged: Ui.syncKeys(hintModel, hints.map(h => h.button))
-    Component.onCompleted: Ui.syncKeys(hintModel, hints.map(h => h.button))
+    property var shownHints: []
+    function hintFor(key) { return shownHints.find(h => h.button === key) || ({ button: key, text: "" }) }
+    function keysOf(list) { return list.map(h => h.button) }
+    function show() { shownHints = hints; Ui.syncKeys(hintModel, keysOf(hints)) }
+    onHintsChanged: {
+        const same = keysOf(hints).join("|") === keysOf(shownHints).join("|")
+        const animated = Theme.surfaceStyle.material === "liquid" && Motion.full && visible && shownHints.length > 0
+        if (same || !animated) { if (!swap.running) show(); return }
+        swap.restart()
+    }
+    Component.onCompleted: show()
+    SequentialAnimation {
+        id: swap
+        NumberAnimation { target: row; property: "opacity"; to: 0; duration: Motion.ms(90); easing.type: Easing.InQuad }
+        ScriptAction { script: bar.show() }
+        PauseAnimation { duration: Motion.ms(60) }
+        NumberAnimation { target: row; property: "opacity"; to: 1; duration: Motion.ms(200); easing.type: Easing.OutCubic }
+    }
 
     Rectangle {
         visible: bar.pill
