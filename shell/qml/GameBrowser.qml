@@ -32,13 +32,20 @@ FocusScope {
         if (grouped) groupBy = groupChips[(shownChip + step + groupChips.length) % groupChips.length].groupBy
         else moveChip(step)
     }
-    readonly property Item active: grouped ? shelves : cover ? coverKeys : grid
+    readonly property Item active: grouped ? shelves : cover ? coverKeys : items ? itemGrid : grid
     // A chip whose source has nothing to list yet says why instead of a grid,
     // with the one thing that fixes it (Available: sign in, retry). Given
     // (chip, count), returns null for the grid, or { text, detail?, busy?,
     // action?: label for A, run?: function }.
     property var chipState: null
     readonly property var cover: !grouped && chipState && chips.length ? chipState(chips[chip] || {}, games.count) : null
+    // A chip that lists something other than games (Available's Recomps &
+    // Ports): given the chip, the cards to show in the grid's place (shown
+    // as StoreCards; A emits itemOpened), or null for the games.
+    property var chipItems: null
+    readonly property var items: !grouped && chipItems && chips.length ? chipItems(chips[chip] || {}) : null
+    readonly property int shownCount: items ? items.length : games.count
+    signal itemOpened(var item)
     property real topInset: 150
     // A footer band the layout draws at the bottom of this space (Blades):
     // the content stops cleanly above it with a soft fade and the hints sit flat in it.
@@ -166,11 +173,11 @@ FocusScope {
         visible: browser.availableMode || browser.show !== "all" || browser.grouped
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + 12 }
         text: (browser.grouped ? shelves.count + (shelves.count === 1 ? " group · " : " groups · ") : "")
-              + games.count + " " + (browser.show === "favourites" ? (games.count === 1 ? "favourite" : "favourites")
+              + browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden"
               // The Library: what is on the console now (Available installs, the Store finds).
               : !browser.availableMode ? "installed · ready to play"
-              : games.count === 1 ? "game" : "games")
+              : browser.shownCount === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.textSmall
@@ -244,10 +251,48 @@ FocusScope {
             if (c && c.run && Buttons.is(event, Buttons.a)) { c.run(); event.accepted = true }
         }
     }
+    GridView {   // a chip's own cards in the games' place (chipItems)
+        id: itemGrid
+        visible: !browser.grouped && !browser.cover && !!browser.items
+        focus: visible
+        anchors.fill: grid
+        model: browser.items || []
+        cellWidth: grid.cellWidth
+        cellHeight: grid.cellHeight
+        snapMode: GridView.SnapToRow
+        keyNavigationEnabled: true
+        highlightRangeMode: GridView.ApplyRange
+        preferredHighlightBegin: 0
+        preferredHighlightEnd: Math.max(0, height - cellHeight)
+        highlightMoveDuration: Theme.normal
+        delegate: Item {
+            id: itemCell
+            required property var modelData
+            required property int index
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, itemGrid.contentY, itemGrid.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+            width: itemGrid.cellWidth
+            height: itemGrid.cellHeight
+            StoreCard {
+                anchors.centerIn: parent
+                height: Math.max(1, Math.min(360, itemGrid.cellHeight - 40))
+                width: height * 2 / 3
+                game: itemCell.modelData
+                selected: itemGrid.activeFocus && itemCell.index === itemGrid.currentIndex
+                onActivated: { itemGrid.currentIndex = itemCell.index; browser.itemOpened(itemCell.modelData) }
+            }
+        }
+        Keys.onPressed: (event) => {
+            if (Buttons.is(event, Buttons.a) && browser.items[currentIndex]) {
+                browser.itemOpened(browser.items[currentIndex]); event.accepted = true
+            }
+        }
+    }
     GridView {
         id: grid
-        visible: !browser.grouped && !browser.cover
-        focus: !browser.grouped && !browser.cover
+        visible: !browser.grouped && !browser.cover && !browser.items
+        focus: !browser.grouped && !browser.cover && !browser.items
         anchors {
             left: parent.left; right: parent.right
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
@@ -314,7 +359,7 @@ FocusScope {
     }
 
     Notice {
-        visible: !browser.cover && games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
+        visible: !browser.cover && !browser.items && games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
         anchors.centerIn: parent
         maxWidth: parent.width - 2 * Theme.margin
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
@@ -336,6 +381,8 @@ FocusScope {
         hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
             : browser.grouped
             ? shelves.hints.concat([{ button: "start", text: "Options" }])
+            : browser.items
+            ? [{ button: "a", text: qsTr("Open") }, { button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }]
             : browser.cover
             ? (browser.cover.action ? [{ button: "a", text: browser.cover.action }] : [])
               .concat([{ button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }])

@@ -15,5 +15,6 @@ SubPage {
         focus: true
         shell: page.shell
         sideMargin: 0
+        footRoom: 12   // the page's frame draws the hints, outside this area
     }
 }

@@ -2,8 +2,8 @@ import QtQuick
 import Mudos
 
 // One of the Store's categories on its front page (Free to keep, Deals, Top
-// sellers…): three of its covers fanned out, its name, and a line on what is
-// in it. A opens the category in full (StoreCategoryPage). Also the Search
+// sellers…), a wide card in its grid: three of its covers fanned out at the
+// left, its name and a line on what is in it beside them. A opens the category in full (StoreCategoryPage). Also the Search
 // card at the end of the row (`search`: a magnifier instead of covers).
 Item {
     id: card
@@ -14,9 +14,9 @@ Item {
     property bool selected: false
     signal activated()
 
-    width: 300
-    height: 300
-    scale: selected ? 1.06 : 1.0
+    width: 420
+    height: 200
+    scale: selected ? 1.04 : 1.0
     z: selected ? 2 : 1
     Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
@@ -47,12 +47,15 @@ Item {
         }
     }
 
-    // Three covers, fanned: the middle one in front.
+    // Three covers, fanned (the middle one in front) at the left; the words
+    // beside them. Sized from the card's height: the grid gives the room.
+    readonly property real coverH: Math.max(40, height - 56)
+    readonly property real coverW: coverH * 2 / 3
     Item {
         id: fan
         visible: !card.search
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 26 }
-        width: 220; height: 168
+        anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
+        width: card.coverW * 1.55; height: card.coverH
         Repeater {
             model: [2, 0, 1]   // drawn back to front: right, left, then the middle
             Rounded {
@@ -61,9 +64,9 @@ Item {
                 readonly property var game: card.items[modelData] || null
                 readonly property int place: modelData === 0 ? 0 : modelData === 1 ? -1 : 1
                 visible: !!game
-                width: 104; height: 156
-                x: (fan.width - width) / 2 + place * 62
-                y: place === 0 ? 0 : 10
+                width: card.coverW * 0.86; height: card.coverH * 0.86
+                x: (fan.width - width) / 2 + place * card.coverW * 0.36
+                y: (fan.height - height) / 2 + (place === 0 ? -4 : 6)
                 rotation: place * 7
                 z: place === 0 ? 2 : 1
                 radius: Theme.radius / 2
@@ -80,28 +83,33 @@ Item {
             }
         }
     }
-    Item {   // the Search card's magnifier
+    Item {   // the Search card's magnifier, in the covers' place
+        id: glass
         visible: card.search
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 52 }
-        width: 120; height: 120
-        Rectangle {
-            width: 80; height: 80; radius: 40
-            color: "transparent"
-            border.width: 10
-            border.color: card.selected ? Theme.accent : Theme.textDim
-        }
-        Rectangle {
-            x: 68; y: 74
-            width: 48; height: 12; radius: 6
-            rotation: 45
-            transformOrigin: Item.Left
-            color: card.selected ? Theme.accent : Theme.textDim
+        anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
+        width: card.coverW * 1.55; height: card.coverH
+        Item {
+            anchors.centerIn: parent
+            width: 104; height: 104
+            Rectangle {
+                width: 72; height: 72; radius: 36
+                color: "transparent"
+                border.width: 9
+                border.color: card.selected ? Theme.accent : Theme.textDim
+            }
+            Rectangle {
+                x: 62; y: 66
+                width: 42; height: 11; radius: 5.5
+                rotation: 45
+                transformOrigin: Item.Left
+                color: card.selected ? Theme.accent : Theme.textDim
+            }
         }
     }
 
     Column {
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 22 }
-        spacing: 4
+        anchors { left: fan.right; leftMargin: 18; right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter }
+        spacing: 6
         Text {
             width: parent.width
             text: card.title
@@ -109,22 +117,19 @@ Item {
             font.family: Theme.displayFont
             font.pixelSize: Theme.textBody + 2
             font.weight: Font.Bold
-            horizontalAlignment: Text.AlignHCenter
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
         Text {
             width: parent.width
-            visible: text !== ""
             text: card.line
             color: card.selected ? Theme.accent : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
-            horizontalAlignment: Text.AlignHCenter
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
     }

@@ -27,6 +27,7 @@ FocusScope {
         }
         sideMargin: tab.footer > 0 ? 38 : Theme.margin
         bottomFade: tab.footer > 0 ? 115 : 140
+        footRoom: tab.footer > 0 ? 12 : 124
     }
     HintBar {
         pill: tab.footer <= 0

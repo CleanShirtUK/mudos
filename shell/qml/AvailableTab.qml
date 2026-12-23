@@ -3,8 +3,8 @@ import Mudos
 
 // Everything you can install with one press, laid out like the Library: a
 // row of sources (all, each PC store, then each system, newest first) over
-// a grid of what each has left to install. Native versions of games you own
-// get a chip of their own when any are ready. A source with nothing to list
+// a grid of what each has left to install. Recomps and ports of games you
+// own get a chip of their own when any are ready. A source with nothing to list
 // yet says why, with the fix on A: sign in, retry, or wait while it updates.
 GameBrowser {
     id: tab
@@ -39,19 +39,16 @@ GameBrowser {
         Backend.providers
         const list = Sources.availableChips()
         if (tab.readyPorts.length)
-            list.splice(1, 0, { key: "ports", id: "", platform: "", name: qsTr("Native versions"), ports: true })
+            list.splice(1, 0, { key: "ports", id: "", platform: "", name: qsTr("Recomps & Ports"), ports: true })
         return list
     }
 
+    // Recomps & Ports: native versions of games you own, at hand, ready to
+    // install; each opens on its own page (PortPage), one press from there.
+    chipItems: (chip) => chip.ports ? tab.readyPorts : null
+    onItemOpened: (item) => tab.shell.push(Qt.resolvedUrl("PortPage.qml"), { shell: tab.shell, game: item })
+
     chipState: (chip, count) => {
-        if (chip.ports) {
-            const n = tab.readyPorts.length
-            return { text: n === 1 ? qsTr("A native version of a game you own is ready")
-                                   : qsTr("Native versions of %1 games you own are ready").arg(Format.number(n)),
-                     detail: qsTr("Often sharper and smoother than the original. One press installs it, and the game too if needed."),
-                     action: qsTr("Browse"),
-                     run: () => tab.shell.push(Qt.resolvedUrl("PortsBrowsePage.qml"), { shell: tab.shell, ports: tab.readyPorts }) }
-        }
         const p = chip.provider
         if (!p) return null
         if (!p.available)

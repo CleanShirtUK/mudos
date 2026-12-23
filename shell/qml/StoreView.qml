@@ -15,6 +15,7 @@ FocusScope {
     property var shell
     property real sideMargin: Theme.margin    // between the edge and the first card
     property real bottomFade: 110             // soft bottom fade height (px)
+    property real footRoom: 110               // below the category grid: the hints' band
     property var sections: []
     property string query: ""
     property var results: null       // null: not searching
@@ -40,7 +41,14 @@ FocusScope {
         // the chosen category stays chosen as the stores answer one by one
         const was = (sections[categories.currentIndex] || {}).id
         const search = sections.length > 0 && categories.currentIndex >= sections.length
-        sections = r.sections || []
+        // The daemon's port sections (bring your game, console classics) are
+        // one category here: Recomps & Ports, first.
+        const all = r.sections || []
+        const ports = all.filter(x => String(x.id).startsWith("ports"))
+        const rest = all.filter(x => !String(x.id).startsWith("ports"))
+        const merged = ports.length ? [{ id: "ports", title: qsTr("Recomps & Ports"),
+                                         items: [].concat(...ports.map(x => x.items || [])) }] : []
+        sections = merged.concat(rest)
         unavailable = r.unavailable || []
         const index = search ? sections.length : sections.findIndex(s => s.id === was)
         categories.currentIndex = Math.max(0, index)
@@ -258,34 +266,34 @@ FocusScope {
             }
         }
 
-        ListView {
+        // The categories as a grid as wide as the spotlight, four across, its
+        // rows sharing the height left under it (no sideways scrolling).
+        GridView {
             id: categories
             focus: !view.spot
-            anchors { left: parent.left; right: parent.right }
-            y: spotlight.y + spotlight.height + (spotlight.visible ? 44 : 0)
-            height: 300
-            orientation: ListView.Horizontal
-            leftMargin: view.sideMargin
-            rightMargin: view.sideMargin
-            spacing: Theme.surfaceStyle.material === "liquid" ? 40 : Theme.gap
+            interactive: false
+            x: spotlight.x - gap / 2
+            width: spotlight.width + gap
+            y: spotlight.y + spotlight.height + (spotlight.visible ? 32 : 0) - gap / 2
+            height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
+            readonly property real gap: 28
+            readonly property int columns: 4
+            readonly property int rows: Math.max(1, Math.ceil(count / columns))
+            cellWidth: width / columns
+            cellHeight: Math.min(260, height / rows)
             model: view.sections.map(x => ({ id: x.id, title: x.title, items: x.items, line: view.categoryLine(x) }))
                        .concat([{ search: true, title: qsTr("Search"), line: qsTr("Every store at once"), items: [] }])
             keyNavigationEnabled: true
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: view.sideMargin
-            preferredHighlightEnd: width - view.sideMargin - 300
-            highlightMoveDuration: Theme.normal
             delegate: Item {
                 id: slot
                 required property var modelData
                 required property int index
-                // never cut but at the screen's edge (Ui.across)
-                opacity: Ui.across(x, width, categories, Theme.bareWallpaper) ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-                width: 300
-                height: categories.height
+                width: categories.cellWidth
+                height: categories.cellHeight
                 StoreCategoryCard {
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.centerIn: parent
+                    width: parent.width - categories.gap
+                    height: parent.height - categories.gap
                     title: slot.modelData.title
                     line: slot.modelData.line
                     items: slot.modelData.items
@@ -302,7 +310,7 @@ FocusScope {
             }
             Keys.onPressed: (event) => {
                 if (Buttons.is(event, Buttons.a)) { activate(); event.accepted = true }
-                else if (event.key === Qt.Key_Up && spotlight.visible) { spotlight.forceActiveFocus(); event.accepted = true }
+                else if (event.key === Qt.Key_Up && spotlight.visible && currentIndex < columns) { spotlight.forceActiveFocus(); event.accepted = true }
             }
         }
     }
