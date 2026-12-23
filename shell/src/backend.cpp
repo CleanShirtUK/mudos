@@ -8,6 +8,7 @@
 #include <QLoggingCategory>
 #include <QProcessEnvironment>
 #include <QQmlEngine>
+#include <QTimer>
 
 Q_LOGGING_CATEGORY(lcBackend, "mudos.backend")
 
@@ -194,6 +195,19 @@ void Backend::onReadyRead() {
         const auto pending = m_pending.take(msg.value("id").toInt());
         const QString err = msg.value("error").toObject().value("message").toString();
         const QJsonValue result = msg.value("result");
+        // Development: MUDOS_SLOW_REPLIES=<ms> holds every reply that long, to
+        // see each screen's loading state (docs/pop-in-inventory.md, "Check").
+        static const int slow = qEnvironmentVariableIntValue("MUDOS_SLOW_REPLIES");
+        if (slow > 0) {
+            QTimer::singleShot(slow, this, [this, pending, err, result] { deliver(pending, result, err); });
+            continue;
+        }
+        deliver(pending, result, err);
+    }
+}
+
+void Backend::deliver(const Pending &pending, const QJsonValue &result, const QString &err) {
+    {
         if (pending.native) pending.native(result, err);
         if (pending.callback.isCallable()) {
             QJSEngine *engine = qjsEngine(this);

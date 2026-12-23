@@ -23,7 +23,8 @@ SubPage {
         return h
     }
 
-    loading: !loaded   // P8: dots until the daemon first answers
+    loading: !loaded   // P8: placeholders until the daemon first answers
+    waitTop: 116       // its list sits under the drive chip and the usage bar
     onRetry: () => refresh()
     function refresh() {
         Backend.call("storage.list", {}, (r, e) => {

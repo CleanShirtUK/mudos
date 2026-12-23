@@ -25,6 +25,12 @@ FocusScope {
     // The panel's least height: pages match it to their list so the two line up.
     property real asideMinHeight: 0
     property bool loading: false
+    // While it waits, empty rows where its list will be (and an empty panel
+    // where its side panel will be): no pop-in (docs/themes/README.md).
+    property int waitRows: 5
+    property bool waitCards: false   // a page of cards: empty cards, not rows
+    property real waitTop: 0     // where its list starts, below anything above it
+    Loading { id: wait; active: page.loading && !page.loadError }
     property string loadError: ""
     property var onRetry: null
     // Pages that wait set `loading: !loaded` and pass each first-load answer's
@@ -78,7 +84,7 @@ FocusScope {
         FocusScope {
             id: body
             focus: !page.loading
-            visible: !page.loading
+            visible: !page.loading && !wait.shown
             x: page.area.x - clipper.x
             y: page.area.y - clipper.y
             width: page.area.width
@@ -88,7 +94,7 @@ FocusScope {
     Item {
         id: waiting
         focus: page.loading
-        visible: page.loading
+        visible: page.loading || wait.shown
         x: page.area.x
         y: page.area.y
         width: page.area.width
@@ -101,10 +107,41 @@ FocusScope {
                 event.accepted = true      // nothing behind the dots takes a press
             }
         }
+        Grid {   // the cards to come
+            visible: wait.shown && !page.loadError && page.waitCards
+            y: page.waitTop
+            readonly property real cell: Theme.surfaceStyle.material === "liquid" ? 292 : 268
+            columns: Math.max(1, Math.floor(parent.width / cell))
+            Repeater {
+                model: parent.columns * Math.max(1, Math.floor((parent.parent.height - parent.y) / 400))
+                Item {
+                    width: parent.cell
+                    height: 400
+                    Placeholder { anchors.centerIn: parent; shape: "card"; width: 240; height: 360 }
+                }
+            }
+        }
+        Column {   // the rows to come
+            visible: wait.shown && !page.loadError && !page.waitCards
+            y: page.waitTop
+            width: page.listWidth
+            spacing: 6
+            Repeater {
+                model: page.waitRows
+                Placeholder { width: parent.width; height: 84; opacity: 1 - index * 0.12 }
+            }
+        }
+        Placeholder {   // the side panel to come
+            visible: wait.shown && !page.loadError && !page.waitCards && (!!page.aside || page.asideMinHeight > 0)
+            shape: "panel"
+            x: page.listWidth + 48
+            width: parent.width - x
+            height: Math.min(parent.height, Math.max(page.asideMinHeight, 420))
+        }
         Notice {
             anchors.centerIn: parent
             maxWidth: Math.min(parent.width, Theme.listWidth)
-            busy: waiting.visible && !page.loadError
+            visible: !!page.loadError
             text: page.loadError ? qsTr("Couldn't load this page: %1").arg(page.loadError) : ""
             color: Theme.warn
         }

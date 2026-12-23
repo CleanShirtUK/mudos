@@ -18,6 +18,7 @@ SubPage {
     )
     property var ports: []
     property bool loading: false
+    waitCards: true   // while it loads: empty cards (SubPage)
     property string error: ""
     function load() {
         if (loading) return

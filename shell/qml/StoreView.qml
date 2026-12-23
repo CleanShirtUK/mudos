@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import QtCore
 import Mudos
 
 // Every store at once: Steam, Epic and GOG as one shop. Its front page is a
@@ -50,9 +51,47 @@ FocusScope {
                                          items: [].concat(...ports.map(x => x.items || [])) }] : []
         sections = merged.concat(rest)
         unavailable = r.unavailable || []
+        syncCards()
         const index = search ? sections.length : sections.findIndex(s => s.id === was)
         categories.currentIndex = Math.max(0, index)
     }
+    // ---- the category cards, kept in place (no pop-in) -------------------------
+    // One entry per card, by key: as the stores answer one by one, a card
+    // that is there already keeps its delegate (its art is not reloaded) and a
+    // new one takes the place of an empty card. Until the stores answer, the
+    // grid shows as many empty cards as it had last time (remembered), so it
+    // has its final shape from the start.
+    ListModel { id: cardModel }
+    property Settings remembered: Settings { category: "store"; property int cards: 8 }
+    readonly property var cardKeys: {
+        const keys = sections.map(x => String(x.id))
+        if (homeLoading)
+            for (let i = keys.length; i < remembered.cards - 1; i++) keys.push("wait-" + i)
+        keys.push("search")
+        return keys
+    }
+    function syncCards() {
+        const keys = cardKeys
+        for (let i = 0; i < keys.length; i++) {
+            if (i < cardModel.count && cardModel.get(i).key === keys[i]) continue
+            let j = -1
+            for (let k = i + 1; k < cardModel.count; k++) if (cardModel.get(k).key === keys[i]) { j = k; break }
+            if (j >= 0) cardModel.move(j, i, 1)
+            else if (i < cardModel.count && String(cardModel.get(i).key).startsWith("wait-")) cardModel.set(i, { key: keys[i] })
+            else cardModel.insert(i, { key: keys[i] })
+        }
+        while (cardModel.count > keys.length) cardModel.remove(cardModel.count - 1)
+        // Empty cards go in ahead of Search: the selection stays on the first.
+        if (!sections.length) categories.currentIndex = 0
+        if (!homeLoading && sections.length) remembered.cards = keys.length
+    }
+    onCardKeysChanged: syncCards()
+    function cardFor(key) {
+        if (key === "search") return { search: true, title: qsTr("Search"), line: qsTr("Every store at once"), items: [] }
+        const x = sections.find(s => String(s.id) === key)
+        return x ? { id: x.id, title: x.title, items: x.items, line: categoryLine(x) } : { wait: true, title: "", line: "", items: [] }
+    }
+
     function load() {
         if (homeLoading) return
         homeLoading = true
@@ -71,13 +110,19 @@ FocusScope {
         query = text.trim()
         if (!query) { clearSearch(); return }
         loading = true
+        // The results' page at once, its cards empty until they come.
+        results = []
+        grid.forceActiveFocus()
+        const asked = query
         Backend.call("store.search", { query: query }, (r, err) => {
+            if (view.query !== asked) return
             view.loading = false
-            if (err) { view.shell.toast(err, "bad"); return }
+            if (err) { view.shell.toast(err, "bad"); view.clearSearch(); return }
             view.results = r.items || []
             grid.currentIndex = 0
             grid.positionViewAtBeginning()
             grid.forceActiveFocus()
+            Motion.cue("regroup", { direction: "diagonal" })
         })
     }
     function clearSearch() {
@@ -159,17 +204,20 @@ FocusScope {
     FocusScope {
         id: front
         anchors.fill: parent
-        visible: !view.searching && view.sections.length > 0
+        // Shown from the start, in its final shape: empty cards and an empty
+        // spotlight until the stores answer (no pop-in).
+        visible: !view.searching && (view.sections.length > 0 || view.homeLoading)
         focus: !view.searching
         readonly property bool onSpot: spotlight.activeFocus
 
         Halo { target: note; visible: note.visible }
         Text {   // stores that could not be reached
             id: note
+            // In the foot, beside the hints: it never pushes the page down.
             x: view.sideMargin
-            width: parent.width - 2 * view.sideMargin
+            width: Math.min(parent.width * 0.5, parent.width - 2 * view.sideMargin)
+            y: parent.height - view.footRoom / 2 - height / 2 - 4
             visible: view.unavailable.length > 0 || !!view.error
-            height: visible ? implicitHeight + 16 : 0
             text: view.error || qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
             wrapMode: Text.WordWrap   // wrapped, never shrunk or cut (OBS-12)
             maximumLineCount: 2
@@ -182,16 +230,23 @@ FocusScope {
         Item {
             id: spotlight
             focus: !!view.spot
-            visible: !!view.spot
+            // Its room is kept while the stores answer (an empty spotlight);
+            // only if none of them has a game at all does it go.
+            visible: !!view.spot || view.homeLoading
             x: view.sideMargin
-            y: note.height + 12
+            y: 12
             width: parent.width - 2 * view.sideMargin
             height: visible ? 340 : 0
             readonly property bool selected: activeFocus
+            Placeholder {
+                anchors.fill: parent
+                shape: "panel"
+                visible: !view.spot
+            }
             scale: selected ? 1.015 : 1
             Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
             LiquidGlass {
-                visible: Theme.surfaceStyle.material === "liquid"
+                visible: Theme.surfaceStyle.material === "liquid" && !!view.spot
                 anchors { fill: parent; margins: -8 }
                 radius: Theme.radiusLarge + 8
                 bevel: 18
@@ -204,6 +259,7 @@ FocusScope {
             Rounded {
                 anchors.fill: parent
                 radius: Theme.radiusLarge
+                visible: !!view.spot
                 Rectangle { anchors.fill: parent; color: Theme.surface }
                 GameArt {
                     anchors.fill: parent
@@ -226,6 +282,7 @@ FocusScope {
             }
             // the words: outside the rounded layer, on its shade
             Column {
+                visible: !!view.spot
                 anchors { left: parent.left; leftMargin: 48; verticalCenter: parent.verticalCenter }
                 width: Math.min(760, parent.width * 0.55)
                 spacing: 10
@@ -278,22 +335,32 @@ FocusScope {
             height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
             readonly property real gap: 28
             readonly property int columns: 4
-            readonly property int rows: Math.max(1, Math.ceil(count / columns))
+            // Rows as many as last time (remembered): the cards keep their size
+            // as the stores answer.
+            readonly property int rows: Math.max(1, Math.ceil(Math.max(count, view.remembered.cards) / columns))
             cellWidth: width / columns
             cellHeight: Math.min(260, height / rows)
-            model: view.sections.map(x => ({ id: x.id, title: x.title, items: x.items, line: view.categoryLine(x) }))
-                       .concat([{ search: true, title: qsTr("Search"), line: qsTr("Every store at once"), items: [] }])
+            model: cardModel
             keyNavigationEnabled: true
             CardLens { id: catLens; view: categories }
             delegate: Item {
                 readonly property Item lensTarget: catCard
                 id: slot
-                required property var modelData
+                required property string key
                 required property int index
+                readonly property var modelData: view.cardFor(key)
                 width: categories.cellWidth
                 height: categories.cellHeight
+                Placeholder {   // a store still to answer
+                    visible: !!slot.modelData.wait
+                    shape: "card"
+                    anchors.centerIn: parent
+                    width: parent.width - categories.gap
+                    height: parent.height - categories.gap
+                }
                 StoreCategoryCard {
                     id: catCard
+                    visible: !slot.modelData.wait
                     lensed: catLens.wanted
                     lean: catLens.velocity
                     neighbour: Ui.besideChosen(categories, parent.index)
@@ -309,8 +376,8 @@ FocusScope {
                 }
             }
             function activate() {
-                const c = model[currentIndex]
-                if (!c) return
+                const c = currentIndex >= 0 && currentIndex < cardModel.count ? view.cardFor(cardModel.get(currentIndex).key) : null
+                if (!c || c.wait) return
                 if (c.search) view.openKeyboard()
                 else view.openCategory(currentIndex)
             }
@@ -357,7 +424,8 @@ FocusScope {
             leftPadding: 16
 
             verticalAlignment: Text.AlignVCenter
-            text: view.results && view.results.length ? "Results for “" + view.query + "”" : "Nothing found for “" + view.query + "”"
+            text: view.loading ? qsTr("Searching for “%1”…").arg(view.query)
+                  : view.results && view.results.length ? qsTr("Results for “%1”").arg(view.query) : qsTr("Nothing found for “%1”").arg(view.query)
             color: Theme.text
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
@@ -368,6 +436,26 @@ FocusScope {
         }
         }
         CardLens { id: resultLens; view: grid }
+        // Empty cards while the stores are searched (no pop-in).
+        Grid {
+            parent: grid.contentItem
+            visible: view.loading && grid.count === 0
+            y: 56
+            columns: grid.columns
+            Repeater {
+                model: grid.columns * Math.max(1, Math.floor((grid.height - 56) / grid.cellHeight))
+                Item {
+                    width: grid.cellWidth
+                    height: grid.cellHeight
+                    Placeholder {
+                        anchors.centerIn: parent
+                        shape: "card"
+                        width: parent.width - 32
+                        height: parent.height - 36
+                    }
+                }
+            }
+        }
         delegate: Item {
             readonly property Item lensTarget: resultCard
             required property var modelData
@@ -393,17 +481,16 @@ FocusScope {
     }
     }
 
-    Notice {   // loading, failed, or nothing at all
+    Notice {   // failed, or nothing at all (while loading: the empty cards)
         anchors.centerIn: parent
-        visible: !view.searching && view.sections.length === 0
-        busy: view.homeLoading
-        text: view.homeLoading ? qsTr("Loading stores…") : view.error ? qsTr("Could not load the Store. Press X to retry.")
+        visible: !view.searching && view.sections.length === 0 && !view.homeLoading
+        text: view.error ? qsTr("Could not load the Store. Press X to retry.")
                 : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
                 : qsTr("Find new games or native versions here. No offers available right now.")
     }
     BusyDots {   // a search on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
-        visible: view.searching ? view.loading : view.homeLoading && view.sections.length > 0
+        visible: view.searching && view.loading
     }
 
     Rectangle {   // what is being typed

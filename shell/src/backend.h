@@ -89,6 +89,7 @@ private:
         QString method;   // for the log, when a callback throws
     };
     QHash<int, Pending> m_pending;
+    void deliver(const Pending &pending, const QJsonValue &result, const QString &err);
     GameModel *m_games;
     QVariant m_running;
     QHash<int, QVariantMap> m_jobs;  // by job id, insertion order kept in m_jobOrder

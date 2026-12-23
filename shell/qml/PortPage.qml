@@ -215,5 +215,6 @@ SubPage {
             }
         }
     }
-    Notice { anchors.centerIn: parent; visible: page.info === null; busy: true }
+    // Until ports.detail answers: SubPage's empty rows and panel (no pop-in).
+    loading: page.info === null
 }

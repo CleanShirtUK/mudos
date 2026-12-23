@@ -175,10 +175,6 @@ SubPage {
             }
         }
     }
-    Notice {
-        visible: !page.info
-        anchors.centerIn: parent
-        busy: true
-        text: qsTr("Looking up achievements…")
-    }
+    // Until the achievements come: SubPage's empty rows and panel (no pop-in).
+    loading: !page.info
 }

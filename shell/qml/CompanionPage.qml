@@ -66,7 +66,7 @@ SubPage {
                     smooth: false
                     fillMode: Image.PreserveAspectFit
                 }
-                BusyDots { anchors.centerIn: parent; visible: !page.status.pairUrl }
+                Placeholder { anchors.fill: parent; shape: "card"; visible: !page.status.pairUrl }
             }
             Rectangle {
                 visible: !!(page.status.pairPin)

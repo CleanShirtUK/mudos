@@ -234,7 +234,7 @@ SubPage {
                     cache: true
                     sourceSize.width: Math.ceil(width)
                 }
-                BusyDots { anchors.centerIn: parent; visible: shot.status === Image.Loading }
+                Placeholder { anchors.fill: parent; shape: "card"; visible: shot.status === Image.Loading }
                 Text {
                     anchors.centerIn: parent
                     visible: shot.status === Image.Error
@@ -302,7 +302,7 @@ SubPage {
             asynchronous: true
             cache: true
         }
-        BusyDots { anchors.centerIn: parent; visible: fullImage.status === Image.Loading }
+        Placeholder { anchors.fill: parent; shape: "panel"; visible: fullImage.status === Image.Loading }
         Text {
             anchors.centerIn: parent
             visible: fullImage.status === Image.Error

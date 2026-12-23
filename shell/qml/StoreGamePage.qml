@@ -86,18 +86,18 @@ SubPage {
                                            + page.storeName(o.store), "")
         }))
     }
-    Backing { target: asking; padding: 16 }
-    Row {   // still asking the other stores
-        id: asking
-        anchors { top: menu.bottom; topMargin: 20; left: menu.left; leftMargin: 28 }
-        spacing: 16
+    // Still asking the other stores: an empty row where their offers will
+    // go and empty lines where the summary will be (no pop-in).
+    Column {
+        anchors { top: menu.bottom; topMargin: 6; left: menu.left }
+        width: page.listWidth
+        spacing: 6
         visible: page.info === null
-        BusyDots { anchors.verticalCenter: parent.verticalCenter }
-        Text {
-            text: "Checking the other stores…"
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
+        Placeholder { width: parent.width; height: 84 }
+        Item { width: 1; height: 28 }
+        Repeater {
+            model: 3
+            Placeholder { x: 28; width: (parent.width - 56) * (index === 2 ? 0.6 : 1); height: 22; shape: "line" }
         }
     }
     Backing { target: summary; padding: 24; targetHeight: Math.min(summary.height, summary.contentHeight) }

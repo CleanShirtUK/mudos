@@ -12,20 +12,20 @@ SubPage {
                                   { id: "logo", name: "Logo" }]
     readonly property string kind: kinds[kindIndex].id
     property var options: []
-    property bool loading: false
+    property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
     title: "Artwork · " + (game.title || "")
     hints: [{ button: "lt", text: "" }, { button: "rt", text: "Cover / background / logo" },
             { button: "a", text: "Use" }, { button: "y", text: "Default" }, { button: "b", text: "Back" }]
 
     function load() {
-        loading = true
+        fetching = true
         error = ""
         options = []
         const wanted = kind
         Backend.call("metadata.artOptions", { gameId: gameId, kind: wanted }, (r, err) => {
             if (wanted !== page.kind) return
-            page.loading = false
+            page.fetching = false
             if (err) page.error = err
             else page.options = r || []
             grid.currentIndex = 0
@@ -75,12 +75,26 @@ SubPage {
         }
     }
 
+    Loading { id: fetchWait; active: page.fetching }
+    Grid {   // the artwork to come: empty tiles in the grid's own shape (no pop-in)
+        visible: fetchWait.shown
+        x: grid.x
+        y: grid.y
+        columns: Math.max(1, Math.floor(grid.width / grid.cellWidth))
+        Repeater {
+            model: parent.columns * Math.max(1, Math.floor(grid.height / grid.cellHeight))
+            Item {
+                width: grid.cellWidth
+                height: grid.cellHeight
+                Placeholder { anchors { fill: parent; margins: 14 } shape: "card" }
+            }
+        }
+    }
     Notice {
         anchors.centerIn: parent
-        visible: page.loading || !!page.error || (!page.loading && page.options.length === 0)
+        visible: !page.fetching && (!!page.error || page.options.length === 0)
         maxWidth: 1100
-        busy: page.loading
-        text: page.loading ? "Looking for artwork…" : page.error ? page.error : "No " + page.kinds[page.kindIndex].name.toLowerCase() + " artwork found for this game."
+        text: page.error ? page.error : "No " + page.kinds[page.kindIndex].name.toLowerCase() + " artwork found for this game."
         color: page.error ? Theme.warn : Theme.textDim
     }
 

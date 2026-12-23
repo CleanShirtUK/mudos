@@ -252,9 +252,13 @@ FocusScope {
         genre: browser.genre
     }
 
+    // A library still being checked: its grid of empty cards, not dots (no
+    // pop-in). Messages (signed out, failed, nothing here) stay a Notice.
+    readonly property bool coverWaits: !!(browser.cover && browser.cover.busy)
+    Loading { id: coverWait; active: browser.coverWaits }
     Notice {
         id: coverNotice
-        visible: !!browser.cover
+        visible: !!browser.cover && !browser.coverWaits
         anchors.centerIn: gridBand
         maxWidth: Math.min(1000, parent.width - 2 * Theme.margin)
         text: browser.cover ? browser.cover.text || "" : ""
@@ -326,6 +330,20 @@ FocusScope {
         Keys.onPressed: (event) => {
             if (Buttons.is(event, Buttons.a) && browser.items[currentIndex]) {
                 browser.itemOpened(browser.items[currentIndex]); event.accepted = true
+            }
+        }
+    }
+    Grid {   // the empty cards, laid out as the grid's own
+        visible: coverWait.shown && !browser.grouped
+        x: grid.x
+        y: grid.y
+        columns: Math.max(1, Math.round(grid.width / grid.cellWidth))
+        Repeater {
+            model: parent.columns * grid.rowsVisible
+            Item {
+                width: grid.cellWidth
+                height: grid.cellHeight
+                Placeholder { anchors.centerIn: parent; shape: "card"; width: 240; height: 360 }
             }
         }
     }

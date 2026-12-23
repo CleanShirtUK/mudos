@@ -259,10 +259,21 @@ FocusScope {
         }
     }
 
-    Notice {   // nothing to show yet
+    Loading { id: friendsWait; active: !view.overview.ready && view.rows.length === 0 }
+    Column {   // the friends to come: empty rows where the list will be (no pop-in)
+        x: list.x
+        y: list.y
+        width: list.width
+        spacing: 6
+        visible: friendsWait.shown
+        Repeater {
+            model: 5
+            Placeholder { width: parent.width; height: 84; opacity: 1 - index * 0.12 }
+        }
+    }
+    Notice {   // nothing to show
         anchors.centerIn: list
-        visible: view.rows.length === 0
-        busy: !view.overview.ready
+        visible: view.rows.length === 0 && view.overview.ready
         text: view.overview.ready ? qsTr("No friends to show.") : qsTr("Finding your friends…")
     }
 
