@@ -146,7 +146,10 @@ class HomeRestoreOwedTest(unittest.TestCase):
                     return {"games": {"G": {"change": "Different", "files": {"/s/a.sav": {}}}}}
                 return {"games": {"G": {"files": {"/s/a.sav": {}}}}}
 
-            cloud.home = SimpleNamespace(api=api, target="nas:saves")
+            async def checks(*commands):
+                return [await api(*c) for c in commands]
+
+            cloud.home = SimpleNamespace(api=api, checks=checks, target="nas:saves")
 
             async def name(game):
                 return "G"

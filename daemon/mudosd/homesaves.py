@@ -23,6 +23,7 @@ import shutil
 import socket
 import tempfile
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -82,6 +83,9 @@ class HomeSaves:
         self.key = self.dir / "id_ed25519"
         self.known_hosts = self.dir / "known_hosts"
         self._lock = asyncio.Lock()
+        # Ludusavi processes that may write its files (the manifest, its
+        # cache) run alone; see checks().
+        self._ludusavi_lock = asyncio.Lock()
         self._login = None
         self._pending_cloud_switch: dict | None = None
         self._select(self.settings().get("target", ""))
@@ -683,15 +687,57 @@ class HomeSaves:
 
     # ---- Ludusavi ----------------------------------------------------------------------
     async def ludusavi(self, *args: str, timeout: float = 300) -> str:
+        async with self._ludusavi_lock:
+            return await self._update_or_run(*args, timeout=timeout)
+
+    async def _update_or_run(self, *args: str, timeout: float) -> str:
         return await procutil.run([self._ludusavi_bin(), "--config", str(self.config), "--try-manifest-update", *args],
                                   timeout=timeout)
 
     async def api(self, *args: str, timeout: float = 300) -> dict:
         """Ludusavi's JSON answer, which it gives even when something failed
         (a game it does not know): stdout whatever the exit code."""
+        async with self._ludusavi_lock:
+            return await self._api("--try-manifest-update", *args, timeout=timeout)
+
+    async def checks(self, *commands: tuple[str, ...], timeout: float = 300) -> list[dict]:
+        """Several previews at once (each takes 1.5 to 2 s on a Steam Deck,
+        most of it reading the manifest). None of them may update the
+        manifest: when that is due it is done first, by itself, so no process
+        writes it while another writes or reads it."""
+        async with self._ludusavi_lock:
+            if self._manifest_due():
+                try:
+                    await self._update_or_run("manifest", "update", timeout=timeout)
+                except procutil.CommandError as err:
+                    log.warning("ludusavi manifest: %s", err)      # offline: the one here will do
+            answers = await asyncio.gather(
+                *(self._api("--no-manifest-update", *c, timeout=timeout) for c in commands), return_exceptions=True)
+        for answer in answers:
+            if isinstance(answer, BaseException):
+                raise answer
+        return answers
+
+    def _manifest_due(self) -> bool:
+        """Whether Ludusavi would look for a newer manifest (a day after it
+        last did), has none, or is a new version that will rewrite its files."""
+        cache = self.config / "cache.yaml"
+        try:
+            if not (self.config / "manifest.yaml").is_file():
+                return True
+            if Path(self._ludusavi_bin()).stat().st_mtime > cache.stat().st_mtime:
+                return True
+            manifests = cache.read_text().split("\nmanifests:", 1)[1]
+            checked = re.search(r'checked: "(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)', manifests)
+            then = datetime.fromisoformat(checked[1] + "+00:00")
+        except (OSError, ValueError, IndexError, TypeError):
+            return True
+        return not timedelta(0) <= datetime.now(UTC) - then < timedelta(hours=24)
+
+    async def _api(self, update: str, *args: str, timeout: float) -> dict:
         bin_path = self._ludusavi_bin()
         proc = await asyncio.create_subprocess_exec(
-            bin_path, "--config", str(self.config), "--try-manifest-update", *args, "--api",
+            bin_path, "--config", str(self.config), update, *args, "--api",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)

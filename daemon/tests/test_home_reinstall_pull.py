@@ -28,12 +28,15 @@ class ReinstallPullTest(unittest.TestCase):
             if args[:3] == ("cloud", "upload", "--preview"):
                 return {"cloud": {"x": {"change": "Removed"}}}
             return {}
+
+        async def checks(*commands):
+            return [await api(*c) for c in commands]
         local = tmp / "Games/saves/home"
         local.mkdir(parents=True)
         if with_backup:
             (local / "Odd").mkdir()
             (local / "Odd/mapping.yaml").write_text(f'name: "{NAME}"\n')
-        cloud.home = SimpleNamespace(on=True, local=local, api=api)
+        cloud.home = SimpleNamespace(on=True, local=local, api=api, checks=checks)
         return cloud, calls
 
     def test_no_local_copy_pulls_before_play(self):

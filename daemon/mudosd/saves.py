@@ -689,8 +689,6 @@ class CloudSaves:
             return out
 
         prefix = self._home_prefix(game)
-        live = check(await home.api("backup", "--preview", *prefix, name)).get("games", {}).get(name, {})
-        files = [Path(f) for f in live.get("files") or {}]
         state = self._state(game["id"])
         target = getattr(home, "target", "")
         pending = state.get("homePending", False) and state.get("homeTarget", "") == target
@@ -698,6 +696,12 @@ class CloudSaves:
         # server's copy, the game still has the old saves. Pushing those
         # would overwrite newer ones; the restore is finished first (P2-12).
         owed = state.get("homeRestoreOwed", False) and state.get("homeRestoreTarget", "") == target
+        look = [("backup", "--preview", *prefix, name)]
+        if not force and not owed:
+            look.append(("cloud", "upload", "--preview", name))
+        answers = [check(out) for out in await home.checks(*look)]
+        live = answers[0].get("games", {}).get(name, {})
+        files = [Path(f) for f in live.get("files") or {}]
         if force:
             action = "pull" if direction == "down" else "push"
         elif owed:
@@ -705,7 +709,7 @@ class CloudSaves:
             log.info("home saves of %s: finishing a restore that did not complete", game["id"])
         else:
             here = live.get("change") in ("New", "Different")
-            there = bool(check(await home.api("cloud", "upload", "--preview", name)).get("cloud")) and not pending
+            there = bool(answers[1].get("cloud")) and not pending
             if there and direction == "down" and not await asyncio.to_thread(self._home_backup, name):
                 # No local copy to compare with (a reinstall, a new console):
                 # everything here looks new, but the server's copy is the
