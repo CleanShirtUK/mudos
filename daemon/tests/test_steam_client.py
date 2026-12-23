@@ -274,6 +274,67 @@ class LaunchWaitsForSignInTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(spec.retry_quick_exit)
 
 
+class RestoreClientTest(unittest.IsolatedAsyncioTestCase):
+    """A new session gets Valve's client back, once the old one is gone."""
+
+    def _provider(self, *, outlived: bool, running: bool, left: list[bool]):
+        from unittest import mock
+
+        from mudosd.providers import steam
+        p = steam.SteamProvider.__new__(steam.SteamProvider)
+        p.events = []
+        answers = list(left)
+
+        def client_left():
+            here = answers.pop(0) if len(answers) > 1 else answers[0]
+            p.events.append("left" if here else "gone")
+            return here
+        p.warm_client = mock.AsyncMock(side_effect=lambda: p.events.append("start"))
+        p._stop_client = mock.AsyncMock(side_effect=lambda: p.events.append("stop"))
+        for name, value in {"_client_outlived_session": lambda: outlived, "_steam_running": lambda: running,
+                            "_client_left": client_left, "CLIENT_POLL": 0, "CLIENT_EXIT_WAIT": 0.05}.items():
+            pt = mock.patch.object(steam, name, value)
+            pt.start()
+            self.addCleanup(pt.stop)
+        return p
+
+    async def test_waits_for_the_old_client_to_be_gone(self):
+        p = self._provider(outlived=True, running=True, left=[True, True, False, True, False, False])
+        await p.restore_client()
+        self.assertEqual(p.events, ["left", "left", "gone", "left", "gone", "gone", "start"])
+        p._stop_client.assert_not_awaited()
+
+    async def test_already_gone_starts_a_new_one(self):
+        p = self._provider(outlived=False, running=False, left=[False])
+        await p.restore_client()
+        p.warm_client.assert_awaited_once()
+
+    async def test_this_sessions_client_is_left_alone(self):
+        p = self._provider(outlived=False, running=True, left=[True])
+        await p.restore_client()
+        p.warm_client.assert_not_awaited()
+        p._stop_client.assert_not_awaited()
+
+    async def test_one_that_will_not_go_is_stopped_and_never_doubled(self):
+        p = self._provider(outlived=True, running=True, left=[True])
+        await p.restore_client()
+        p._stop_client.assert_awaited_once()
+        p.warm_client.assert_not_awaited()
+
+    async def test_two_starts_at_once_start_one_client(self):
+        import asyncio
+        from unittest import mock
+
+        from mudosd.providers import steam
+        p = steam.SteamProvider.__new__(steam.SteamProvider)
+        p._clear_client_unit = mock.AsyncMock()
+        run = mock.AsyncMock()
+        with (mock.patch.object(steam.procutil, "run", run), mock.patch.object(steam, "_quiet_client"),
+              mock.patch.object(steam.SteamProvider, "client_root", Path("/nowhere"))):
+            await asyncio.gather(p._start_client(), p._start_client())
+        run.assert_awaited_once()
+
+
 class StartAgainTest(unittest.IsolatedAsyncioTestCase):
     """The launcher's second start waits for what the game needed first."""
 

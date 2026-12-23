@@ -29,6 +29,19 @@ class FreshHello(unittest.TestCase):
         asyncio.run(Session(ctx).rpc_hello(fresh=True))
         ctx.launcher.set_frozen.assert_not_awaited()
 
+    def test_console_session_gets_its_steam_client_back(self):
+        async def hello(**kw):
+            ctx = _ctx(frozen=False)
+            ctx.mode = "console"
+            steam = SimpleNamespace(restore_client=AsyncMock())
+            ctx.library = SimpleNamespace(providers={"steam": steam})
+            await Session(ctx).rpc_hello(**kw)
+            await asyncio.sleep(0)
+            return steam.restore_client.await_count
+        self.assertEqual(asyncio.run(hello(fresh=True)), 1)
+        self.assertEqual(asyncio.run(hello(fresh=False)), 0)
+        self.assertEqual(asyncio.run(hello(fresh=True, readonly=True)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

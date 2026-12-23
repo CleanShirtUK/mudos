@@ -59,6 +59,8 @@ class SteamProvider(Provider):
     # Class defaults too: tests build providers without __init__.
     _client_qr_task: asyncio.Task | None = None
     _bootstrap_task: asyncio.Task | None = None
+    _client_started = float("-inf")     # when _start_client last began (loop time)
+    _restoring = False                  # restore_client is at work
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
@@ -836,6 +838,9 @@ class SteamProvider(Provider):
         games nor `steam -shutdown`: stop its unit and whatever is left of it,
         so it can be started again cleanly."""
         log.warning("Valve's Steam client is running without steamwebhelper; restarting it")
+        await self._stop_client()
+
+    async def _stop_client(self) -> None:
         for argv in (["systemctl", "--user", "stop", CLIENT_UNIT],
                      ["pkill", "-u", str(os.getuid()), "-x", "steam"]):
             try:
@@ -1007,11 +1012,22 @@ class SteamProvider(Provider):
 
     async def _start_client(self, *, replace: bool = False) -> None:
         """Valve's client, out of sight, in its own unit. Its per-user settings
-        appear only after the first sign-in; they are made quiet each time."""
-        await self._clear_client_unit(force=replace)
-        await asyncio.to_thread(_quiet_client, self.client_root)
-        await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
-                            "steam", "-silent"], timeout=30)
+        appear only after the first sign-in; they are made quiet each time.
+
+        Once at a time: a game and restore_client can both find it missing,
+        and it has no "steam" process for moments as it starts."""
+        now = asyncio.get_running_loop().time()
+        if not replace and now - self._client_started < CLIENT_GONE_GRACE:
+            return
+        self._client_started = now
+        try:
+            await self._clear_client_unit(force=replace)
+            await asyncio.to_thread(_quiet_client, self.client_root)
+            await procutil.run(["systemd-run", "--user", "--collect", "--quiet", "--unit", CLIENT_UNIT,
+                                "steam", "-silent"], timeout=30)
+        except BaseException:
+            self._client_started = float("-inf")
+            raise
 
     async def _clear_client_unit(self, *, force: bool = False) -> None:
         """A client unit left loaded (its helpers outlived `steam -shutdown`,
@@ -1028,6 +1044,47 @@ class SteamProvider(Provider):
                 await procutil.run(argv, timeout=30)
             except procutil.CommandError:
                 pass    # not loaded: nothing to clear
+
+    async def restore_client(self) -> None:
+        """A new session: the client went with the old one's display and
+        nothing started it again, so the next Steam game waited for it. Start
+        it once the old one has gone completely: two of them would share one
+        login and one set of files."""
+        if self._restoring or self._bootstrap_task:
+            return
+        self._restoring = True
+        try:
+            if await asyncio.to_thread(_client_outlived_session):
+                if not await self._client_gone(CLIENT_EXIT_WAIT):
+                    log.info("Valve's Steam client outlived its session; stopping it")
+                    await self._stop_client()
+                    if not await self._client_gone(CLIENT_EXIT_WAIT):
+                        log.warning("Valve's old Steam client is still there; not starting another")
+                        return
+            elif await asyncio.to_thread(_steam_running):
+                return      # only the shell restarted: the client belongs to this session
+            elif not await self._client_gone(CLIENT_EXIT_WAIT):
+                return      # a game started one meanwhile
+            await self.warm_client()
+        except Exception as err:  # noqa: BLE001 - a game will start it later anyway
+            log.warning("could not restore the Steam client: %s", err)
+        finally:
+            self._restoring = False
+
+    async def _client_gone(self, timeout: float) -> bool:
+        """Until nothing is left of the client: no process of its own, and its
+        unit no longer loaded or ending. Twice in a row, because a client that
+        is starting has no "steam" process for moments."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        clear = 0
+        while True:
+            clear = 0 if await asyncio.to_thread(_client_left) else clear + 1
+            if clear >= 2:
+                return True
+            if loop.time() >= end:
+                return False
+            await asyncio.sleep(CLIENT_POLL)
 
     async def warm_client(self, watch: bool = True) -> None:
         """Start Valve's client, out of sight, when the console starts, so it
@@ -1184,6 +1241,7 @@ def _no_linux_build(err: Exception) -> bool:
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
 CLIENT_SIGN_IN_WAIT = 90   # seconds a launch waits for the client to sign in
 CLIENT_GONE_GRACE = 8      # seconds without a "steam" process before the client counts as stopped
+CLIENT_EXIT_WAIT = 30      # seconds the last session's client may take to exit
 CLIENT_POLL = 1.0
 CLIENT_QR_TIMEOUT = 600        # seconds a client sign-in code is kept fresh for
 CLIENT_BOOTSTRAP_WAIT = 1200   # seconds a first client start may take (its runtime download)
@@ -1223,6 +1281,32 @@ def _client_state() -> str:
         return "ready"
     age = _process_age(pids[0])
     return "starting" if age is None or age < CLIENT_START_GRACE else "wedged"
+
+
+def _client_left() -> bool:
+    """Anything of Valve's client still there: its processes, or its unit."""
+    import subprocess
+    uid = str(os.getuid())
+    for match in (["-x", "steam"], ["-f", "steamwebhelper"]):
+        if subprocess.run(["pgrep", "-u", uid, *match], stdout=subprocess.DEVNULL, check=False).returncode == 0:
+            return True
+    state = subprocess.run(["systemctl", "--user", "show", CLIENT_UNIT, "-p", "ActiveState", "--value"],
+                           capture_output=True, text=True, check=False).stdout.strip()
+    return state not in ("inactive", "failed", "")
+
+
+def _client_outlived_session() -> bool:
+    """Valve's client is older than the compositor: it belongs to the session
+    before this one, and is on its way out with that one's display."""
+    import subprocess
+    uid = str(os.getuid())
+
+    def age(name: str) -> float | None:
+        pids = subprocess.run(["pgrep", "-u", uid, "-o", "-x", name],
+                              capture_output=True, text=True, check=False).stdout.split()
+        return _process_age(pids[0]) if pids else None
+    client, screen = age("steam"), age("gamescope-wl")
+    return client is not None and screen is not None and client > screen
 
 
 def _process_age(pid: str) -> float | None:

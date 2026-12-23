@@ -99,6 +99,10 @@ class Session:
         # The screen is up now (the shell runs inside it): what Sunshine captures (console mode only).
         if self.ctx.mode == "console" and hasattr(self.ctx, "streaming"):
             asyncio.get_running_loop().create_task(self.ctx.streaming.start(restart=True))
+        if self.ctx.mode == "console" and fresh and hasattr(self.ctx, "library"):
+            steam = self.ctx.library.providers.get("steam")
+            if steam is not None and hasattr(steam, "restore_client"):
+                asyncio.get_running_loop().create_task(steam.restore_client())
         return {"running": self.ctx.launcher.state(), "jobs": self.ctx.jobs.active(),
                 "mode": self.ctx.mode, "profile": self.ctx.profile}
 
