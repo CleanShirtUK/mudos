@@ -1,6 +1,7 @@
 #include "gamemodel.h"
 #include "backend.h"
 
+#include <QCollator>
 #include <QJsonObject>
 #include <QMap>
 
@@ -55,10 +56,22 @@ QHash<int, QByteArray> GameModel::roleNames() const {
             {AddedAtRole, "addedAt"}, {InstalledAtRole, "installedAt"}, {SortTitleRole, "sortTitle"}, {GameRole, "game"}};
 }
 
+GameModel::SortKeys GameModel::keysOf(const QVariantMap &g) {
+    static const QCollator collator;   // the locale's order, as QString::localeAwareCompare
+    const auto num = [&](const char *key) { return g.value(QLatin1String(key)).toDouble(); };
+    const QString title = g.value(QStringLiteral("sortTitle"), g.value(QStringLiteral("title"))).toString();
+    return {collator.sortKey(title), num("lastPlayed"), num("addedAt"), num("installedAt"), num("playtime"),
+            num("installSize"), num("downloadSize"), num("year"), num("rating")};
+}
+
 void GameModel::reset(const QJsonArray &games) {
     beginResetModel();
     m_games.clear();
-    for (const auto &g : games) m_games.append(g.toObject().toVariantMap());
+    m_keys.clear();
+    for (const auto &g : games) {
+        m_games.append(g.toObject().toVariantMap());
+        m_keys.append(keysOf(m_games.constLast()));
+    }
     reindex();
     endResetModel();
     m_revisionTimer.stop();
@@ -75,6 +88,7 @@ void GameModel::apply(const QJsonArray &changed, const QJsonArray &removed) {
         if (row < 0) continue;
         beginRemoveRows({}, row, row);
         m_games.removeAt(row);
+        m_keys.removeAt(row);
         reindex();
         endRemoveRows();
         emit gameChanged(id);
@@ -85,11 +99,13 @@ void GameModel::apply(const QJsonArray &changed, const QJsonArray &removed) {
         const int row = m_index.value(id, -1);
         if (row >= 0) {
             m_games[row] = game;
+            m_keys[row] = keysOf(game);
             emit dataChanged(index(row), index(row));
         } else {
             const int at = int(m_games.size());
             beginInsertRows({}, at, at);
             m_games.append(game);
+            m_keys.append(keysOf(game));
             m_index.insert(id, at);
             endInsertRows();
         }
@@ -363,28 +379,23 @@ QVariantList GameFilter::letters() const {
 }
 
 bool GameFilter::lessThan(const QModelIndex &l, const QModelIndex &r) const {
+    // The source is always the games (GameModel): its keys, not its maps.
+    const auto *games = static_cast<const GameModel *>(sourceModel());
+    const GameModel::SortKeys &a = games->sortKeys(l.row()), &b = games->sortKeys(r.row());
     // Every order but title puts the biggest/newest first and falls back to title.
-    const auto number = [&](const QModelIndex &i) -> double {
-        if (m_sort == QLatin1String("recent")) return i.data(GameModel::LastPlayedRole).toDouble();
-        if (m_sort == QLatin1String("added")) return i.data(GameModel::AddedAtRole).toDouble();
-        if (m_sort == QLatin1String("installed")) {
-            const double ins = i.data(GameModel::InstalledAtRole).toDouble();
-            return ins > 0 ? ins : i.data(GameModel::AddedAtRole).toDouble();
-        }
-        if (m_sort == QLatin1String("playtime")) return i.data(GameModel::PlaytimeRole).toDouble();
-        if (m_sort == QLatin1String("size")) {
-            const double s = i.data(GameModel::InstallSizeRole).toDouble();
-            return s > 0 ? s : i.data(GameModel::DownloadSizeRole).toDouble();
-        }
-        const auto g = i.data(GameModel::GameRole).toMap();
-        if (m_sort == QLatin1String("year")) return g.value("year").toDouble();
-        if (m_sort == QLatin1String("rating")) return g.value("rating").toDouble();
+    const auto number = [&](const GameModel::SortKeys &k) -> double {
+        if (m_sort == QLatin1String("recent")) return k.lastPlayed;
+        if (m_sort == QLatin1String("added")) return k.addedAt;
+        if (m_sort == QLatin1String("installed")) return k.installedAt > 0 ? k.installedAt : k.addedAt;
+        if (m_sort == QLatin1String("playtime")) return k.playtime;
+        if (m_sort == QLatin1String("size")) return k.installSize > 0 ? k.installSize : k.downloadSize;
+        if (m_sort == QLatin1String("year")) return k.year;
+        if (m_sort == QLatin1String("rating")) return k.rating;
         return 0;
     };
     if (m_sort != QLatin1String("title")) {
-        const double a = number(l), b = number(r);
-        if (a != b) return a > b;
+        const double x = number(a), y = number(b);
+        if (x != y) return x > y;
     }
-    return QString::localeAwareCompare(l.data(GameModel::SortTitleRole).toString(),
-                                       r.data(GameModel::SortTitleRole).toString()) < 0;
+    return a.title.compare(b.title) < 0;
 }

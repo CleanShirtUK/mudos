@@ -21,8 +21,12 @@ GameBrowser {
         Backend.call("ports.ready", {}, (r, err) => {
             tab.portsLoading = false
             if (err) return
-            const next = r || []
-            if (JSON.stringify(next) !== JSON.stringify(tab.readyPorts)) tab.readyPorts = next
+            // Kept as a plain JS array (parsed from its text, made here anyway
+            // to compare): the reply as it comes is a wrapped QVariantList, and
+            // every read of it (the grid's model, at each visit to its chip)
+            // converted all its ports again (~40 ms for 815).
+            const text = JSON.stringify(r || [])
+            if (text !== JSON.stringify(tab.readyPorts)) tab.readyPorts = JSON.parse(text)
         })
     }
     Component.onCompleted: loadReadyPorts()

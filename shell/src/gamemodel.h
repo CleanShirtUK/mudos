@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QCollatorSortKey>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QQmlEngine>
@@ -39,6 +40,15 @@ public:
 
     int revision() const { return m_revision; }
 
+    // What GameFilter sorts by, worked out once per game as it arrives. A
+    // sort compares N log N pairs (about 94,000 for 4,000 games), and reading
+    // each value from the game's map by name held a chip change ~230 ms.
+    struct SortKeys {
+        QCollatorSortKey title;   // sortTitle, else title, collated for the locale
+        double lastPlayed, addedAt, installedAt, playtime, installSize, downloadSize, year, rating;
+    };
+    const SortKeys &sortKeys(int row) const { return m_keys.at(row); }
+
 signals:
     void countChanged();
     void gameChanged(const QString &id);
@@ -46,6 +56,8 @@ signals:
 
 private:
     QList<QVariantMap> m_games;
+    QList<SortKeys> m_keys;   // row for row with m_games
+    static SortKeys keysOf(const QVariantMap &game);
     QHash<QString, int> m_index;
     void reindex();
     int m_revision = 0;

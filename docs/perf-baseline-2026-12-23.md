@@ -211,3 +211,28 @@ three bursts of `nav.sh` with the same idle gaps.
 - Choreo: a card made on the beat is hidden at once, not only when its
   entrance starts a moment later; made asynchronously, it was drawn once at
   rest (its stand-in art) and then vanished to enter.
+
+## Chip changes on Available (2026-12-23, 17:55)
+
+Measured with `perf` on the shell's GUI thread (an unstripped build), cut to
+the frames of the longest stall (wall-clock frame log against perf's
+monotonic stamps). The sequence: from All, right 7 chips, left 7.
+
+| | Missed frames (sequence) | Onto Recomps & Ports | An ordinary chip |
+|---|---|---|---|
+| Before | 51 | 396–433 ms | 50–65 ms |
+| Sort keys | 43 | 246 ms | |
+| Filter held under item chips, plain JS ports list | 30 | 152–193 ms | |
+| Item grid keeps its list, its cards made asynchronously | 21 | 79–121 ms | 50–60 ms |
+| Card texts laid out only when shown | 12–15 | 62–95 ms | 30–45 ms |
+
+- GameFilter's sort read each value from the game's QVariantMap by name,
+  twice per comparison (about 94,000 for 4,000 games): 58% of the stall.
+  GameModel now keeps each game's sort keys (a collation key for the title,
+  the numbers) as it arrives.
+- Recomps & Ports (its own cards) re-filtered and re-sorted every game under
+  its grid; the filter now keeps the last games chip. Its 815 ports were a
+  wrapped QVariantList, converted at every read.
+- GameArt's placeholder title (fitted to the card, several layouts each) is
+  set only when there is no art or the art is slow (250 ms); a card's
+  caption title only while the caption shows.

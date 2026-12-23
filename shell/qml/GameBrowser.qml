@@ -74,7 +74,8 @@ FocusScope {
         Sounds.play("chip")
         Motion.cue("regroup", { direction: "diagonal" })
     }
-    onChipChanged: regroup()
+    onChipChanged: { followChip(); regroup() }
+    onChipsChanged: followChip()
     onShowChanged: regroup()
     onSortChanged: regroup()
     onGenreChanged: regroup()
@@ -99,6 +100,7 @@ FocusScope {
         { value: "favourites", text: "Favourites" }, { value: "hidden", text: "Hidden games" }]
     // Settings saved by older versions may name a view that no longer exists.
     Component.onCompleted: {
+        followChip()
         if (!shows.some(x => x.value === show)) show = "all"
         if (!Format.groupings.some(x => x.value === groupBy)) groupBy = "platform"
         if (startSearch) Qt.callLater(() => { browser.search = ""; browser.openSearch() })
@@ -107,11 +109,21 @@ FocusScope {
     readonly property var views: [{ value: "grid", text: "Grid" }, { value: "groups", text: "Grouped" }]
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
 
+    // The chip the games are filtered by: a chip with its own cards (items)
+    // leaves the games as they were, under its grid, rather than filtering
+    // and sorting every game for nothing (~150 ms for 4,000 on a Deck).
+    property var gameChip: ({})
+    function followChip() { if (!items) gameChip = chips[chip] || {} }
+    // The chip's own cards, kept while another chip is shown: handing the
+    // grid its list again at each visit converted every item (815 ports) and
+    // made its cards anew.
+    property var keptItems: []
+    onItemsChanged: { followChip(); if (items && items !== keptItems) keptItems = items }
     GameFilter {
         id: games
         onCountChanged: if (count && (grid.currentIndex < 0 || grid.currentIndex >= count)) grid.currentIndex = 0
-        provider: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).id || "" : browser.provider
-        platform: browser.chips.length && !browser.grouped ? (browser.chips[browser.chip] || {}).platform || "" : browser.platform
+        provider: browser.chips.length && !browser.grouped ? browser.gameChip.id || "" : browser.provider
+        platform: browser.chips.length && !browser.grouped ? browser.gameChip.platform || "" : browser.platform
         groupBy: browser.fixedGroupBy
         groupKey: browser.fixedGroupKey
         installedOnly: !browser.availableMode
@@ -298,7 +310,7 @@ FocusScope {
         visible: !browser.grouped && !browser.cover && !!browser.items
         focus: visible
         anchors.fill: grid
-        model: browser.items || []
+        model: browser.keptItems
         cellWidth: grid.cellWidth
         cellHeight: grid.cellHeight
         snapMode: GridView.SnapToRow
@@ -312,23 +324,30 @@ FocusScope {
             id: itemCell
             required property var modelData
             required property int index
-            readonly property Item lensTarget: itemCard
+            readonly property Item lensTarget: itemCard.item
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
             opacity: Ui.fits(y, height, itemGrid.contentY, itemGrid.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: itemGrid.cellWidth
             height: itemGrid.cellHeight
-            StoreCard {
+            readonly property real cardH: Math.max(1, Math.min(360, itemGrid.cellHeight - 40))
+            // Made over a few frames, not all in the one the chip changes in;
+            // each shows its empty shape until it is there (no pop-in).
+            Placeholder { anchors.centerIn: parent; shape: "card"; height: itemCell.cardH; width: height * 2 / 3; visible: !itemCard.item }
+            Loader {
                 id: itemCard
                 anchors.centerIn: parent
-                lensed: itemLens.wanted
-                lean: itemLens.velocity
-                neighbour: Ui.besideChosen(itemGrid, itemCell.index)
-                height: Math.max(1, Math.min(360, itemGrid.cellHeight - 40))
+                height: itemCell.cardH
                 width: height * 2 / 3
-                game: itemCell.modelData
-                selected: itemGrid.activeFocus && itemCell.index === itemGrid.currentIndex
-                onActivated: { itemGrid.currentIndex = itemCell.index; browser.itemOpened(itemCell.modelData) }
+                asynchronous: true
+                sourceComponent: StoreCard {
+                    lensed: itemLens.wanted
+                    lean: itemLens.velocity
+                    neighbour: Ui.besideChosen(itemGrid, itemCell.index)
+                    game: itemCell.modelData
+                    selected: itemGrid.activeFocus && itemCell.index === itemGrid.currentIndex
+                    onActivated: { itemGrid.currentIndex = itemCell.index; browser.itemOpened(itemCell.modelData) }
+                }
             }
         }
         Keys.onPressed: (event) => {
@@ -400,8 +419,8 @@ FocusScope {
                 width: height * 2 / 3
                 game: cell.game
                 // A chip (or the page) of one store or one system says it already.
-                storeShown: browser.chips.length ? !!(browser.chips[browser.chip] || {}).id : browser.provider !== ""
-                systemShown: browser.chips.length ? !!(browser.chips[browser.chip] || {}).platform : browser.platform !== ""
+                storeShown: browser.chips.length ? !!browser.gameChip.id : browser.provider !== ""
+                systemShown: browser.chips.length ? !!browser.gameChip.platform : browser.platform !== ""
                 readonly property var job: browser.shell && cell.game ? browser.shell.jobFor(cell.game.id) : null
                 progress: job ? job.progress : -2
                 // The view's attached properties live on the delegate's root.

@@ -25,6 +25,14 @@ Item {
         return choices.find(u => u && !Ui.artMissing(u)) || ""
     }
     readonly property bool ready: image.status === Image.Ready
+    // The placeholder's title: at once when there is no art to wait for, else
+    // only if the art is slow to come. A view handing its cards new games (a
+    // chip change) would otherwise fit every title to its card (several
+    // layouts each) for the frame or two before cached art arrives.
+    property bool slow: false
+    onSourceChanged: slow = false
+    Timer { interval: 250; running: image.status === Image.Loading; onTriggered: root.slow = true }
+    readonly property bool titled: !ready && (slow || image.status !== Image.Loading)
 
     Rectangle {
         anchors.fill: parent
@@ -60,7 +68,7 @@ Item {
         Text {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18
                       bottomMargin: 18 + root.footReserve }
-            text: root.title
+            text: root.titled ? root.title : ""
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: root.kind === "hero" ? Theme.textTitle : Theme.textBody

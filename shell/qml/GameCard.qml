@@ -209,6 +209,7 @@ Item {
     }
 
     Rectangle {   // the focused card's title, over the foot of its artwork
+        id: captionBand
         anchors { left: frame.left; right: frame.right; bottom: frame.bottom
                   bottomMargin: card.progress > -2 ? 10 : 0 }   // above a download's progress strip
         bottomLeftRadius: frame.chamfer || card.progress > -2 ? 0 : Theme.radius
@@ -226,9 +227,11 @@ Item {
             id: captionCol
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
             spacing: 4
+            // Laid out only while shown (fitting a wrapped title is the
+            // costliest text on a card, and only the chosen card shows it).
             Text {
                 width: parent.width
-                text: card.game.title || ""
+                text: captionBand.visible ? card.game.title || "" : ""
                 color: "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -243,7 +246,7 @@ Item {
             Text {
                 width: parent.width
                 visible: card.subheading !== "" || !!(card.game && card.game.subheading)
-                text: card.subheading || (card.game && card.game.subheading) || ""
+                text: captionBand.visible ? card.subheading || (card.game && card.game.subheading) || "" : ""
                 color: Qt.rgba(1, 1, 1, 0.78)
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 4
