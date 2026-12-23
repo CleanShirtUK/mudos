@@ -34,6 +34,7 @@ Item {
     property bool lensed: false
     readonly property real chosenScale: 1.06
     CardMotion { id: moves; selected: card.selected; neighbour: card.neighbour; lean: card.lean; chosenScale: card.chosenScale }
+    function reused() { moves.replay() }
     readonly property real moveX: moves.dx
     readonly property real moveY: moves.dy
     scale: moves.scale
@@ -253,15 +254,23 @@ Item {
             }
         }
     }
-    CardSheen {   // light across it as it is chosen (Liquid)
+    // Made only on the chosen card (and the sheen until it has faded off):
+    // a grid makes many cards at once (a chip change) and these are never
+    // seen on the rest.
+    Loader {
+        id: sheenLoader
         anchors.fill: parent
-        selected: card.selected
-        lensed: card.lensed
-        lean: card.lean
+        active: card.selected || (!!item && item.strength > 0.001)
+        sourceComponent: CardSheen {   // light across it as it is chosen (Liquid)
+            selected: card.selected
+            lensed: card.lensed
+            lean: card.lean
+        }
     }
-    FocusRing {
+    Loader {
         anchors.fill: parent
-        visible: card.selected && !card.lensed
+        active: card.selected && !card.lensed
+        sourceComponent: FocusRing { anchors.fill: parent }
     }
     TapHandler {
         onTapped: {

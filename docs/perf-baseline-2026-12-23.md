@@ -78,6 +78,29 @@ the console, and it does not improve with use. Next step: profile it with the
 QML profiler (the profiling build is ready; it needs a session where the Deck
 is free).
 
+**Profiled and improved (2026-12-23).** QML profiler over 14 chip changes
+(7 right, 7 back), the same scripted run before and after each change:
+
+| | Card creation (total) | Frames over 100 ms | Worst frames |
+|---|---|---|---|
+| Before | 507 ms | 6 | 186 to 232 ms |
+| Single-pass corners, ring and sheen on demand | 377 ms | 4 | 143 to 178 ms |
+| Plus card reuse | 112 ms | 3 | 116 to 140 ms |
+
+- The long frames were the grid making a new set of cards in one frame:
+  each chip change resets the filter model, and every card built a content
+  layer, a second layer for its corner mask and a MultiEffect (`Rounded`),
+  plus a focus ring and a sheen shader only the chosen card shows.
+- `Rounded` now masks in one small shader (`roundmask.frag`): no mask layer
+  and no MultiEffect. Every card in every theme uses it, so it also saves a
+  layer per card on the GPU on every frame.
+- `GameCard` makes its `FocusRing` and `CardSheen` only when chosen.
+- The grid reuses its cards (`reuseItems`); a reused card replays its
+  entrance on the beat (`CardMotion.replay`).
+- Left: the filter itself (`GameBrowser.qml:165`, 75 to 97 ms when moving
+  to a large chip, in `GameFilter`), and `LiquidGlass.place` (about 2% of a
+  core while cards in a layer are on screen: it maps every bezel each frame).
+
 ### 4. A game's page, first time only (not fixed)
 
 On the first burst, moving in a game's page right after it opened missed 55

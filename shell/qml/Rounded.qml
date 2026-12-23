@@ -1,9 +1,11 @@
 import QtQuick
-import QtQuick.Effects
 import Mudos
 
 // Clips its children to the theme's corner: rounded at `radius`, or cut at
 // 45° for chamfer themes. (Item.clip only ever cuts a plain rectangle.)
+// One layer for the content and one small shader (roundmask.frag) for the
+// corner: every card has one, and a mask layer and a MultiEffect each made
+// it slow to create (a chip change makes a grid's worth at once).
 Item {
     id: root
     property real radius: Theme.radius
@@ -19,31 +21,14 @@ Item {
         layer.enabled: true
         visible: false
     }
-    Rectangle {
-        id: roundMask
+    ShaderEffect {
         anchors.fill: parent
-        visible: false
-        layer.enabled: !root.chamfer
-        radius: root.radius
-        antialiasing: true
-    }
-    ChamferRect {
-        id: cutMask
-        anchors.fill: parent
-        visible: false
-        layer.enabled: root.chamfer
-        cut: Math.min(height / 3, 14)
-        fill: "white"
-    }
-    MultiEffect {
-        anchors.fill: parent
-        source: inner
-        maskEnabled: true
-        maskSource: root.chamfer ? cutMask : roundMask
-        saturation: root.saturation
-        brightness: root.brightness
-        // Soft edge over one pixel, so the curve is antialiased.
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1.0
+        property var source: inner
+        property size size: Qt.size(width, height)
+        property real radius: root.radius
+        property real cut: root.chamfer ? Math.min(height / 3, 14) : 0
+        property real saturation: root.saturation
+        property real brightness: root.brightness
+        fragmentShader: "qrc:/shaders/roundmask.frag.qsb"
     }
 }

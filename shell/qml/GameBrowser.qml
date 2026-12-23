@@ -374,9 +374,14 @@ FocusScope {
         preferredHighlightEnd: Math.max(0, height - cellHeight)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
+        // A chip change (a new filter) gives every card another game: the
+        // grid keeps its cards and hands them on instead of making a new set
+        // in one frame (the slowest thing a chip change did).
+        reuseItems: true
         CardLens { id: gridLens; view: grid }
         delegate: Item {
             id: cell
+            GridView.onReused: cellCard.reused()
             required property var game
             required property int index
             readonly property Item lensTarget: cellCard

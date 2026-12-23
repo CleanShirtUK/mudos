@@ -23,10 +23,13 @@ ShaderEffect {
     property bool lensed: false
     property bool waiting: false
     function sweepNow() { waiting = false; landed.stop(); sweeping.restart(); idling.restart() }
-    onSelectedChanged: {
+    function chosen() {
         if (selected && wanted) { if (lensed) { waiting = true; landed.restart() } else sweepNow() }
         else { waiting = false; landed.stop(); idling.stop() }
     }
+    onSelectedChanged: chosen()
+    // Made already chosen (GameCard makes it only then).
+    Component.onCompleted: if (selected) chosen()
     Connections {
         target: Motion
         enabled: sheen.waiting

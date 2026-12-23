@@ -18,6 +18,9 @@ Item {
     visible: false
 
     Choreo { id: enter; target: moves.card }
+    // A card a view kept and gave another game (GridView.reuseItems) enters
+    // as a new one would, on the beat.
+    function replay() { if (Motion.inBeat()) enter.play(Motion.sinceBeat()) }
     readonly property real fade: enter.fade
     // Where the entrance has it now, off its place (the lens follows it).
     readonly property real dx: enter.dx
