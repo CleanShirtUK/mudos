@@ -49,31 +49,95 @@ SubPage {
         })
     }
 
-    aside: ({
-        title: qsTr("Steam layouts"),
-        about: qsTr("Layouts made for this game in Steam: yours, then the Steam Community's most liked. Gyro, trackpads, back buttons, long presses and layers all come across."),
-        note: page.communityError,
-    })
+    // The highlighted layout, drawn as the Controls overlay would draw it
+    // once applied (gamepad.previewLayout reads it without applying it).
+    property var previews: ({})
+    property string previewId: ""
+    readonly property var preview: previews[previewId] || null
+    readonly property var highlighted: menu.selected && menu.selected.layout ? menu.selected.layout : null
+    onHighlightedChanged: previewTimer.restart()
+    Timer {
+        id: previewTimer
+        interval: 350   // scrolling past a row does not download it
+        onTriggered: {
+            const item = page.highlighted
+            page.previewId = item ? item.id : ""
+            if (!item || page.previews[item.id]) return
+            const id = item.id
+            Backend.call("gamepad.previewLayout", { gameId: page.gameId, id: id }, (r, err) => {
+                const next = Object.assign({}, page.previews)
+                next[id] = err ? { error: String(err) } : r
+                page.previews = next
+            })
+        }
+    }
 
     MenuList {
         id: menu
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: page.listWidth
+        width: Theme.hubListWidth   // the preview takes the rest
         clip: true
         focus: true
         items: {
             const rows = []
             for (const o of page.own)
                 rows.push({ text: o.name, subtitle: qsTr("Yours"), detail: o.mode === "kbm" ? qsTr("Keyboard and mouse") : "",
-                            action: () => page.apply(o) })
+                            layout: o, action: () => page.apply(o) })
             for (const c of page.community) {
                 const likes = c.likes ? qsTr("%1 likes").arg(Format.number(c.likes)) : ""
                 rows.push({ text: c.name, subtitle: [c.author, likes].filter(s => !!s).join(" · "),
-                            action: () => page.apply(c) })
+                            layout: c, action: () => page.apply(c) })
             }
             if (!rows.length)
                 rows.push({ text: page.loading ? qsTr("Looking…") : qsTr("No layouts for this game yet"), enabled: false })
             return rows
+        }
+    }
+
+    Item {
+        id: previewArea
+        anchors { left: menu.right; leftMargin: 40; right: parent.right; top: parent.top; bottom: parent.bottom }
+        Column {
+            id: about
+            width: parent.width
+            spacing: 6
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                visible: text !== ""
+                text: page.highlighted ? page.highlighted.description || "" : page.communityError
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                visible: text !== ""
+                text: !page.preview ? ""
+                      : page.preview.error ? page.preview.error
+                      : (page.preview.unsupported || []).length
+                        ? qsTr("Not played here: %1").arg(page.preview.unsupported.join(", ")) : ""
+                color: page.preview && page.preview.error ? Theme.bad : Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                font.weight: Font.DemiBold
+            }
+        }
+        ControllerMap {
+            anchors { left: parent.left; right: parent.right; top: about.bottom; topMargin: 16; bottom: parent.bottom }
+            visible: !!page.preview && !!page.preview.profile
+            profile: page.preview ? page.preview.profile || null : null
+        }
+        Text {
+            anchors.centerIn: parent
+            visible: !!page.highlighted && !page.preview
+            text: qsTr("Reading the layout…")
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
         }
     }
 }

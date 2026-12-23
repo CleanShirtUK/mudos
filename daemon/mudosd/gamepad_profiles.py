@@ -187,6 +187,9 @@ class GamepadProfiles:
         self.ctx = ctx
         # Community layouts' files, by Workshop id, from the last listing.
         self._layout_files: dict[str, str] = {}
+        # Community layouts already read (a preview, then applying it).
+        self._layout_cache: dict[str, dict] = {}
+        self._layout_titles: dict[str, str] = {}
 
     def _custom_list(self) -> list[dict]:
         saved = self.ctx.db.setting("gamepad_profiles", []) or []
@@ -210,9 +213,8 @@ class GamepadProfiles:
         if isinstance(entry, dict):
             mode = entry.get("mode", "gamepad")
             if mode == "custom" and isinstance(entry.get("customProfile"), dict):
-                prof = _sanitize_profile(entry["customProfile"], profile_id=f"game:{game_id}", default_name="Custom")
-                prof["name"] = "Custom"
-                return prof
+                # Named for what it is: a Steam layout keeps its own name.
+                return _sanitize_profile(entry["customProfile"], profile_id=f"game:{game_id}", default_name="Custom")
             found = self.by_id(str(mode))
             if found:
                 return found
@@ -313,7 +315,6 @@ class GamepadProfiles:
         elif m == "custom":
             base = custom_profile if isinstance(custom_profile, dict) else copy.deepcopy(BUILTIN_KBM)
             clean = _sanitize_profile(base, profile_id=f"game:{game_id}", default_name="Custom")
-            clean["name"] = "Custom"
             games[game_id] = {"mode": "custom", "customProfile": clean}
         else:
             if not self.by_id(m):
@@ -378,6 +379,7 @@ class GamepadProfiles:
                         continue
                     if url := steam_layouts.layout_url(item.get("file_url")):
                         self._layout_files[item_id] = url
+                    self._layout_titles[item_id] = str(item["title"])[:40]
                     community.append({"id": f"workshop:{item_id}", "source": "community",
                                       "name": str(item["title"])[:60],
                                       "description": str(item.get("short_description") or item.get("description") or "")[:200],
@@ -394,6 +396,18 @@ class GamepadProfiles:
 
     async def rpc_apply_layout(self, game_id: str, id: str) -> dict:
         """Make a Steam Input layout this game's Custom mapping."""
+        profile = await self._read_layout(game_id, id)
+        result = self.rpc_set_game(game_id, "custom", profile)
+        return {**result, "applied": profile["name"], "unsupported": profile.get("unsupported") or []}
+
+    async def rpc_preview_layout(self, game_id: str, id: str) -> dict:
+        """A Steam Input layout as it would play here, without applying it:
+        the profile the Controls overlay draws, and what is not played."""
+        profile = await self._read_layout(game_id, id)
+        clean = _sanitize_profile(profile, profile_id=f"preview:{game_id}", default_name="Custom")
+        return {"id": str(id), "profile": clean, "unsupported": profile.get("unsupported") or []}
+
+    async def _read_layout(self, game_id: str, id: str) -> dict:
         _, app_id = self._layout_game(game_id)
         layout_id = str(id or "")
         roots = self._steam_roots()
@@ -401,6 +415,8 @@ class GamepadProfiles:
         if layout_id.startswith("file:"):
             own = await asyncio.to_thread(steam_layouts.own_layouts, roots, app_id)
             profile = next((o for o in own if o["id"] == layout_id), None)
+        elif layout_id in self._layout_cache:   # previewed: read once
+            profile = copy.deepcopy(self._layout_cache[layout_id])
         elif match := COMMUNITY_ID.fullmatch(layout_id):
             path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
             url = self._layout_files.get(match[1], "")
@@ -414,9 +430,15 @@ class GamepadProfiles:
                 path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
             if path:
                 profile = await asyncio.to_thread(steam_layouts.read_layout, path)
+            # Called what the Steam Community calls it, not its file's title.
+            if profile is not None and (title := self._layout_titles.get(match[1])):
+                profile["name"] = title
         if profile is None:
             raise RpcError("That layout could not be read.", code=404)
         if profile["mode"] != "kbm" and not profile.get("layout"):
             raise RpcError("That layout sends controller buttons; this game already gets them.", code=412)
-        result = self.rpc_set_game(game_id, "custom", profile)
-        return {**result, "applied": profile["name"], "unsupported": profile.get("unsupported") or []}
+        if layout_id.startswith("workshop:"):
+            self._layout_cache[layout_id] = copy.deepcopy(profile)
+            while len(self._layout_cache) > 40:
+                self._layout_cache.pop(next(iter(self._layout_cache)))
+        return profile

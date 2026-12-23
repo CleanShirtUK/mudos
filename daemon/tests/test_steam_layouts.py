@@ -276,6 +276,22 @@ class ApplyTests(unittest.TestCase):
         workshop.assert_not_awaited()
         self.assertEqual(out["mode"], "custom")
 
+    def test_a_previewed_layout_is_read_once_and_keeps_its_community_name(self):
+        url = "https://cdn.steamusercontent.com/ugc/1/ABC/"
+        self.ctx.library.providers["steam"].workshop_layouts = AsyncMock(
+            return_value=[{"id": "4001", "title": "Decenders QoL 2", "file_url": url}])
+        asyncio.run(self.pads.rpc_layouts("steam:220"))
+        with patch("mudosd.steam_layouts.fetch_layout", return_value=parse_layout(LAYOUT)) as fetch:
+            preview = asyncio.run(self.pads.rpc_preview_layout("steam:220", "workshop:4001"))
+            self.assertEqual(preview["profile"]["name"], "Decenders QoL 2")
+            self.assertIn("mode", preview["profile"])
+            self.assertEqual(self.pads.rpc_game("steam:220")["mode"], "default", "a preview applies nothing")
+            out = asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:4001"))
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(out["applied"], "Decenders QoL 2")
+        # The Controls overlay names the game's controls after it, not "Custom".
+        self.assertEqual(self.pads.resolve_for_game("steam:220")["name"], "Decenders QoL 2")
+
     def test_layout_files_only_from_steams_hosts(self):
         from mudosd.steam_layouts import fetch_layout, layout_url
         self.assertTrue(layout_url("https://cdn.steamusercontent.com/ugc/1/ABC/"))

@@ -127,7 +127,9 @@ SubPage {
     function save() {
         if (saving) return
         saving = true
-        const profile = { name: "Custom", mode: "gamepad", layout: layout }
+        // An edited Steam layout keeps its name.
+        const named = initialProfile && initialProfile.mode === "gamepad" && initialProfile.id === "game:" + gameId
+        const profile = { name: named ? initialProfile.name : "Custom", mode: "gamepad", layout: layout }
         Backend.call("gamepad.setGame", { gameId: gameId, mode: "custom", customProfile: profile }, (r, err) => {
             page.saving = false
             if (err) { shell.toast(err, "bad"); return }

@@ -13,6 +13,10 @@ Item {
     property var profile
     property bool onBlade: false
     readonly property bool keyboard: !!profile && profile.mode === "kbm"
+    // A gamepad-mode layout the input engine plays (a Steam layout, gyro,
+    // paddles): what it changes is called out; the rest plays as the pad.
+    readonly property var layout: !!profile && profile.mode === "gamepad" && profile.layout ? profile.layout : null
+    readonly property bool remapped: !!layout
 
     readonly property color ink: onBlade ? "#161b1f" : Theme.text
     readonly property color inkDim: onBlade ? "#3d454b" : Theme.textDim
@@ -25,7 +29,7 @@ Item {
     // ---- geometry -------------------------------------------------------------
     readonly property var leftControls: ["lt", "lb", "ls", "select", "up", "left", "right", "down"]
     readonly property var rightControls: ["rt", "rb", "y", "b", "x", "a", "start", "rs"]
-    readonly property real captionH: 96
+    readonly property real captionH: remapped ? 150 : 96
     readonly property real rowH: Math.min(66, (height - captionH) / leftControls.length)
     readonly property real colW: Math.min(280, width * 0.27)
     readonly property real gap: 18
@@ -78,7 +82,93 @@ Item {
         return ({ wasd: "WASD", arrows: qsTr("Arrow keys"), mouse: qsTr("Mouse"), scroll: qsTr("Scroll wheel") })[mode]
                || qsTr("Off")
     }
+    // ---- a layout's outputs, in words --------------------------------------------
+    readonly property var padNames: ({ ls: "l3", rs: "r3" })
+    function output(o) {
+        if (typeof o !== "string") return ""
+        const [kind, rest] = [o.slice(0, o.indexOf(":")), o.slice(o.indexOf(":") + 1)]
+        if (kind === "pad") return rest === "l3" ? qsTr("Left stick click") : rest === "r3" ? qsTr("Right stick click") : name(rest)
+        if (kind === "key") return action(o)
+        if (kind === "mouse") return mouseNames[o] || (rest === "8" ? qsTr("Mouse back") : rest === "9" ? qsTr("Mouse forward") : o)
+        if (kind === "layer") return qsTr("Hold layer %1").arg(rest)
+        if (kind === "toggle") return qsTr("Layer %1 on/off").arg(rest)
+        return ""
+    }
+    function outputs(v) {
+        if (v === undefined || v === null) return ""
+        if (Array.isArray(v)) return v.length ? v.map(output).filter(t => t).join(" + ") : qsTr("Nothing")
+        if (typeof v === "string") return output(v)
+        // Activators: what a press does, then a hold or double press.
+        const parts = []
+        if (v.press !== undefined) parts.push(outputs(v.press) + (v.turbo ? qsTr(" (turbo)") : ""))
+        if (v.long !== undefined) parts.push(qsTr("hold: %1").arg(outputs(v.long)))
+        if (v.double !== undefined) parts.push(qsTr("double: %1").arg(outputs(v.double)))
+        if (v.release !== undefined) parts.push(qsTr("release: %1").arg(outputs(v.release)))
+        return parts.join(" · ")
+    }
+    function stickWords(s, left) {
+        if (!s) return ""
+        if (s.mode === "joystick") return (s.target || (left ? "left" : "right")) === "left" ? qsTr("Left stick") : qsTr("Right stick")
+        if (s.mode === "dpad" && (s.up || s.down || s.left || s.right))
+            return ["up", "down", "left", "right"].map(d => outputs(s[d])).filter(t => t).join(" / ")
+        return ({ none: qsTr("Off"), dpad: qsTr("D-pad"), wasd: "WASD", arrows: qsTr("Arrow keys"), mouse: qsTr("Mouse"),
+                  scroll: qsTr("Scroll wheel"), flick: qsTr("Flick stick") })[s.mode] || ""
+    }
+    function triggerWords(t) {
+        if (!t) return ""
+        if (t.mode === "none") return qsTr("Off")
+        if (t.mode === "trigger") return t.target === "left" ? name("lt") : t.target === "right" ? name("rt") : ""
+        const soft = outputs(t.soft), full = outputs(t.full)
+        return soft && full && soft !== full ? qsTr("%1 · pulled: %2").arg(soft).arg(full) : (full || soft)
+    }
+    function padWords(p) {
+        if (!p) return ""
+        return ({ none: qsTr("Nothing"), mouse: qsTr("Mouse"), scroll: qsTr("Scroll wheel"), dpad: qsTr("D-pad"),
+                  buttons: qsTr("Buttons"),
+                  joystick: p.target === "left" ? qsTr("Left stick") : qsTr("Right stick") })[p.mode] || ""
+    }
+    function layoutSays(control) {
+        const buttons = layout.buttons || {}
+        let said = ""
+        if (control === "ls" || control === "rs") {
+            const left = control === "ls"
+            const move = stickWords(layout[left ? "leftStick" : "rightStick"], left)
+            const click = outputs(buttons[left ? "l3" : "r3"])
+            said = [move, click ? qsTr("click %1").arg(click) : ""].filter(t => t).join(" · ")
+        } else if (control === "lt" || control === "rt") {
+            said = triggerWords(layout[control === "lt" ? "leftTrigger" : "rightTrigger"]) || outputs(buttons[control])
+        } else {
+            said = outputs(buttons[control])
+        }
+        return said
+    }
+    // What the layout changes that the drawing has no place for: back
+    // paddles, trackpads, gyro, layers.
+    readonly property string extras: {
+        if (!layout) return ""
+        const buttons = layout.buttons || {}
+        const out = []
+        for (const b of ["l4", "l5", "r4", "r5"])
+            if (buttons[b] !== undefined && outputs(buttons[b]) !== qsTr("Nothing"))
+                out.push(qsTr("%1: %2").arg(b.toUpperCase()).arg(outputs(buttons[b])))
+        const pads = [["leftPad", qsTr("Left trackpad")], ["rightPad", qsTr("Right trackpad")], ["centerPad", qsTr("Touchpad")]]
+        for (const [key, label] of pads)
+            if (layout[key] && layout[key].mode !== "none") out.push(qsTr("%1: %2").arg(label).arg(padWords(layout[key])))
+        const g = layout.gyro
+        if (g && g.mode !== "off") {
+            const how = g.mode === "mouse" ? qsTr("aims like a mouse") : qsTr("aims like the right stick")
+            const when = ({ always: "", "touch:r3": qsTr("while touching the right stick"),
+                            "touch:rpad": qsTr("while touching the right trackpad"),
+                            "touch:lpad": qsTr("while touching the left trackpad") })[g.enable || "always"]
+            out.push(qsTr("Gyro %1").arg(how) + (when === undefined ? qsTr(" (%1)").arg(g.enable) : when ? " " + when : ""))
+        }
+        if (layout.layers && Object.keys(layout.layers).length)
+            out.push(qsTr("%1 layers").arg(Format.number(Object.keys(layout.layers).length)))
+        return out.join("   ·   ")
+    }
+
     function says(control) {
+        if (layout) return layoutSays(control) || name(control)
         if (!keyboard) return name(control)
         if (control === "ls" || control === "rs") {
             const left = control === "ls"
@@ -291,11 +381,12 @@ Item {
             x: callout.rightSide ? chip.width + 14 : 0
             width: parent.width - chip.width - 14
             horizontalAlignment: callout.rightSide ? Text.AlignLeft : Text.AlignRight
+            readonly property bool changed: map.keyboard || (map.remapped && map.layoutSays(callout.control) !== "")
             text: map.says(callout.control)
-            color: map.keyboard ? map.ink : map.inkDim
+            color: changed ? map.ink : map.inkDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
-            font.weight: map.keyboard ? Font.DemiBold : Font.Normal
+            font.weight: changed ? Font.DemiBold : Font.Normal
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: Theme.textSmall
             elide: callout.rightSide ? Text.ElideRight : Text.ElideLeft
@@ -324,10 +415,25 @@ Item {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: map.keyboard ? qsTr("Keyboard and mouse for this game") : qsTr("Buttons go directly to the game.")
+            text: map.keyboard ? qsTr("Keyboard and mouse for this game")
+                  : map.remapped ? qsTr("Remapped for this game: the rest plays as the controller")
+                  : qsTr("Buttons go directly to the game.")
             color: map.ink
             font.family: Theme.font
             font.pixelSize: Theme.textBody
+        }
+        Text {
+            width: parent.width
+            visible: text !== ""
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            text: map.extras
+            color: map.ink
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            font.weight: Font.DemiBold
         }
         Text {
             width: parent.width
