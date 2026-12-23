@@ -6,7 +6,15 @@ import Mudos
 LiquidGlass {
     id: bezel
     property bool selected: false
-    visible: Theme.surfaceStyle.material === "liquid"
+    // The view draws the selection as a lens (CardLens): the chosen card's
+    // own bezel gives way to it, quickly, and comes back slowly once the lens
+    // has left, so the two never sit on each other.
+    property bool lensed: false
+    readonly property bool givenWay: lensed && selected
+    opacity: givenWay ? 0 : 1
+    Behavior on opacity { NumberAnimation { duration: Motion.ms(bezel.givenWay ? 110 : 520)
+                                            easing.type: bezel.givenWay ? Easing.OutQuad : Easing.InQuad } }
+    visible: Theme.surfaceStyle.material === "liquid" && opacity > 0.01
     radius: Theme.radius + 8
     bevel: 18
     refraction: selected ? 64 : 36

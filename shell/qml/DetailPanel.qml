@@ -28,6 +28,11 @@ Glass {
         if (shownKey !== "" && Motion.full) contentIn.restart()
         shownKey = key
     }
+    // Grows and shrinks to the new content rather than jumping; what does
+    // not fit yet is clipped while it grows.
+    Behavior on height { enabled: Motion.full && panel.visible
+        NumberAnimation { id: sizing; duration: Motion.ms(260); easing.type: Easing.OutCubic } }
+    clip: sizing.running
     NumberAnimation { id: contentIn; target: panel; property: "contentOpacity"; from: 0.2; to: 1
                       duration: Motion.ms(220); easing.type: Easing.OutCubic }
     readonly property int factHeight: {

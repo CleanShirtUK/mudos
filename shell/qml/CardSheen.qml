@@ -15,7 +15,9 @@ ShaderEffect {
     property real idle: 0
     property real strength: selected ? 1 : 0
     Behavior on strength { NumberAnimation { duration: Motion.ms(selected ? 90 : Theme.normal) } }
-    property real leaning: Math.max(-1, Math.min(1, lean * 0.0012))
+    // One angle whichever way the selection moves: tilted by the lens's
+    // sideways speed it swung about from frame to frame (thin bands flying).
+    readonly property real leaning: 0
     fragmentShader: "qrc:/shaders/cardsheen.frag.qsb"
     onSelectedChanged: if (selected && wanted) { sweeping.restart(); idling.restart() } else idling.stop()
     NumberAnimation on sweep { id: sweeping; running: false; from: 0; to: 1.001; duration: Motion.ms(620); easing.type: Easing.OutCubic }

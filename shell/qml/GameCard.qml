@@ -44,6 +44,7 @@ Item {
     CardGlass {
         anchors { fill: parent; margins: -8 }
         selected: card.selected
+        lensed: card.lensed
     }
 
     Rounded {

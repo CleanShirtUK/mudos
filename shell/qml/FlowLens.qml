@@ -106,7 +106,7 @@ Item {
     // Taking over from the lens that had the focus: start where it was.
     function begin() {
         flowing = false
-        if (handoff && Motion.full && parent && Motion.lensRect.width > 0 && Date.now() - Motion.lensAt < 1500) {
+        if (handoff && Motion.full && !Motion.lensCut && parent && Motion.lensRect.width > 0 && Date.now() - Motion.lensAt < 1500) {
             const p = parent.mapFromItem(null, Motion.lensRect.x, Motion.lensRect.y)
             const q = parent.mapFromItem(null, Motion.lensRect.x + Motion.lensRect.width,
                                          Motion.lensRect.y + Motion.lensRect.height)

@@ -11,7 +11,11 @@ FocusScope {
     function showTab(i) {
         const was = tab
         tab = (i + tabs.length) % tabs.length
+        // A lens in the new space rides in with it, not across from this one.
+        Motion.lensCut = true
         content.children[tab].forceActiveFocus()
+        Motion.lensCut = false
+        if (tab !== was) Motion.lensAt = 0
         if (tab !== 0) Ui.liquidHero = null
         if (tab === was) return
         // Which way: the way the lens went (wrapping round goes on round).
@@ -59,19 +63,8 @@ FocusScope {
         else if (event.key === Buttons.rb) { showTab(tab + 1); event.accepted = true }
         else if (event.key === Buttons.start) { showTab(5); event.accepted = true }
     }
-    // Friends and System are shaded. The backdrop shades its scene
-    // (Ui.liquidShade) while Home is on screen, so their glass bends it shaded.
-    readonly property bool shadeInScene: !!Ui.liquidScene && Ui.liquidScene.Window.window === page.Window.window
-    Binding {
-        target: Ui
-        property: "liquidShade"
-        value: page.tab >= 4 && page.shadeInScene && page.visible
-    }
-    Rectangle {
-        anchors.fill: parent
-        visible: page.tab >= 4 && !page.shadeInScene
-        color: Theme.fade(Theme.scrim, 0.38)
-    }
+    // Friends and System are no longer shaded behind: every panel's glass is
+    // dense enough to read on (Glass), the same in every space.
     Item {
         id: content
         anchors.fill: parent

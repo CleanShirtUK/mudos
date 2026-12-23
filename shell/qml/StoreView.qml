@@ -333,7 +333,7 @@ FocusScope {
             width: spotlight.width + gap
             y: spotlight.y + spotlight.height + (spotlight.visible ? 32 : 0) - gap / 2
             height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
-            readonly property real gap: 28
+            readonly property real gap: 44   // room for the chosen tile's lens beside its neighbours' glass
             readonly property int columns: 4
             // Rows as many as last time (remembered): the cards keep their size
             // as the stores answer.

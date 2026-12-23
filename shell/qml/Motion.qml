@@ -155,6 +155,9 @@ QtObject {
     // focus; a lens that takes focus starts from it and flows to its own row.
     property rect lensRect: Qt.rect(0, 0, 0, 0)
     property real lensAt: 0
+    // Set while the focus moves to another space (LiquidHome): a lens there
+    // rides in with its space instead of taking over from this one's.
+    property bool lensCut: false
     // The card the lens is on (CardLens): a page it opens grows out of it.
     property Item chosenCard: null
 }

@@ -11,15 +11,17 @@ Item {
     readonly property var style: Theme.focus
     anchors.margins: -style.gap
 
-    Rectangle {   // glow
+    ShaderEffect {   // glow: fading smoothly out from the ring, no edge of its own
         id: glow
         visible: ring.style.glowWidth > 0
         anchors.fill: parent
-        anchors.margins: -ring.style.glowWidth * 0.75
-        radius: ring.radius + ring.style.gap + ring.style.glowWidth * 0.75
-        color: "transparent"
-        border.width: ring.style.glowWidth
-        border.color: Theme.fade(ring.tint, ring.style.glowAlpha)
+        anchors.margins: -spread
+        readonly property real spread: ring.style.glowWidth * 1.8
+        property size size: Qt.size(width, height)
+        property real radius: ring.radius + ring.style.gap
+        property real inset: spread
+        property color color: Theme.fade(ring.tint, Math.min(1, ring.style.glowAlpha * 1.3))
+        fragmentShader: "qrc:/shaders/ringglow.frag.qsb"
         SequentialAnimation on opacity {
             running: ring.visible && ring.style.pulse > 0
             paused: running && !Ui.ambient

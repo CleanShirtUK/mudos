@@ -105,6 +105,7 @@ FocusScope {
             }
         }
         Text {
+            id: subheading
             text: {
                 const g = tab.current
                 if (!g) return ""
@@ -134,7 +135,33 @@ FocusScope {
     readonly property real factHeight: 40
     readonly property real lineHeight: Math.round(Theme.textSmall * 1.36)
     readonly property int factsShown: Math.max(0, Math.min(facts.length, Math.floor(aboutRoom / factHeight)))
-    readonly property int aboutLines: Math.max(0, Math.min(5, Math.floor(aboutRoom / lineHeight)))
+    // The description at the right runs from the top of the line under the
+    // title down to the foot of the facts at their most (five rows), so it
+    // keeps the same box whichever game is chosen.
+    readonly property int factsMost: Math.max(0, Math.min(5, Math.floor(aboutRoom / factHeight)))
+    readonly property real aboutTextTop: heroWords.y + subheading.y
+    readonly property real aboutTextBottom: aboutTop + factsMost * factHeight
+    readonly property int aboutLines: Math.max(0, Math.floor((aboutTextBottom - aboutTextTop) / lineHeight))
+    // Whole sentences only, as on the game's page (F22): as many as fit in
+    // those lines. Only when the first alone is too long is it cut short.
+    property string aboutShown: ""
+    function fitAbout() {
+        const t = tab.about, lines = tab.aboutLines   // (about alone is the Item below)
+        if (!t || lines <= 0 || aboutText.width <= 0) { aboutShown = ""; return }
+        const re = /[.!?…]["')\]]?(?=\s|$)/g
+        let best = "", m
+        while ((m = re.exec(t)) !== null) {
+            const cut = t.slice(0, m.index + m[0].length)
+            aboutFit.text = cut
+            if (aboutFit.lineCount > lines) break
+            best = cut
+        }
+        if (!best) { aboutFit.text = t; if (aboutFit.lineCount <= lines) best = t }
+        aboutShown = best || t      // the first sentence alone too long: elided
+    }
+    Timer { id: refit; interval: 0; onTriggered: tab.fitAbout() }
+    onAboutChanged: refit.restart()
+    onAboutLinesChanged: refit.restart()
     readonly property real factsWidth: 600
     Item {
         id: about
@@ -186,6 +213,15 @@ FocusScope {
                 }
             }
         }
+        Text {   // measures: how many lines a cut of the description takes
+            id: aboutFit
+            visible: false
+            width: aboutText.width
+            font: aboutText.font
+            lineHeight: tab.lineHeight
+            lineHeightMode: Text.FixedHeight
+            wrapMode: Text.WordWrap
+        }
         Halo { target: aboutText }
         Text {   // what it is: whole lines only (never clip)
             id: aboutText
@@ -193,9 +229,11 @@ FocusScope {
             // At the right, set to the right edge: it balances the title and
             // facts at the left.
             width: Math.min(820, parent.width - (tab.factsShown > 0 ? tab.factsWidth + 80 : 0))
+            onWidthChanged: refit.restart()
             x: parent.width - width
             horizontalAlignment: Text.AlignRight
-            text: tab.about
+            y: tab.aboutTextTop - tab.aboutTop
+            text: tab.aboutShown
             color: Qt.rgba(1, 1, 1, 0.9)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
