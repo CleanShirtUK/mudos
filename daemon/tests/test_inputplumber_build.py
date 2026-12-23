@@ -120,6 +120,16 @@ class DevSshPolicyTest(unittest.TestCase):
         self.assertIn("--no-dev-ssh", (ROOT / "builds/build-iso.sh").read_text())
 
 
+    def test_dev_ssh_survives_remote_access(self):
+        # sshd keeps the first value it reads: the dev drop-in must sort
+        # before Remote access's, which says "PermitRootLogin no".
+        iso = (ROOT / "builds/build-iso.sh").read_text()
+        self.assertIn("sshd_config.d/00-mudos-dev.conf", iso)
+        self.assertLess("00-mudos-dev.conf", "00-mudos-remote.conf")
+        self.assertIn("AllowUsers mudos root", iso)
+        self.assertIn("sshd_config.d/00-mudos-dev.conf", (ROOT / "builds/common/mudos-live-installer").read_text())
+
+
 class AureliaBuildTest(unittest.TestCase):
     HERE = ROOT / "builds/common/aurelia"
 

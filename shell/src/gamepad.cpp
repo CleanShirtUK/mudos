@@ -212,20 +212,27 @@ public slots:
                 lastEngineTry = now;
                 if (connectEngine()) enterEngine();
             }
+            if (int ms = rumbleMs.exchange(0); ms > 0) {
+                for (auto [id, pad] : pads.asKeyValueRange())
+                    SDL_RumbleGamepad(pad, 0x5000, 0x9000, ms);
+                if (engineFd >= 0) queue(QJsonObject{{"t", "rumble"}, {"ms", ms}});
+            }
             if (engineFd >= 0) {
+                // The engine's pads come from the engine. A pad it does not
+                // hold (one it gave back to InputPlumber, or that InputPlumber
+                // does not manage) is still SDL's, read and grabbed as ever:
+                // the engine's own have no event node SDL could open.
                 SDL_PumpEvents();
-                while (SDL_PollEvent(&e))
-                    if (e.type == SDL_EVENT_QUIT) handle(e);   // the pads are the engine's
+                while (SDL_PollEvent(&e)) handle(e);
+                syncGrab();
+                readGrabbed();
                 if (!announced) {
                     announced = true;
                     emit ready();
                 }
+                pollBattery();
                 if (!serviceEngine()) leaveEngine();
                 continue;
-            }
-            if (int ms = rumbleMs.exchange(0); ms > 0) {
-                for (auto [id, pad] : pads.asKeyValueRange())
-                    SDL_RumbleGamepad(pad, 0x5000, 0x9000, ms);
             }
             SDL_PumpEvents();
             while (SDL_PollEvent(&e)) {
@@ -554,6 +561,8 @@ private:
     bool layoutDirty = true;
     struct EnginePad { QString style; int touchpads = 0; QSet<int> down; };
     QHash<int, EnginePad> enginePads;
+    QVariantList engineList;    // the engine's pads, as it describes them
+    static constexpr int kEngineId = 0x40000000;
 
     void haptic(const char *side, const char *kind) {
         if (engineFd < 0 || !engineShell) return;   // a game's trackpads are its own
@@ -582,15 +591,10 @@ private:
         return true;
     }
 
-    // The engine has the pads: let SDL's go.
+    // The engine has the pads it can take; SDL's go as the engine takes them
+    // (InputPlumber removes their event nodes).
     void enterEngine() {
         qCInfo(lcPad) << "reading the controllers from the input engine";
-        releaseGrabs(false);
-        for (auto [id, pad] : pads.asKeyValueRange()) {
-            releaseAxes(id);
-            SDL_CloseGamepad(pad);
-        }
-        pads.clear();
         touchState.clear();
         engineIn.clear();
         engineOut.clear();
@@ -599,7 +603,8 @@ private:
             QMutexLocker lock(&layoutLock);
             layoutDirty = true;
         }
-        emit controllers({});
+        engineList.clear();
+        publish();
     }
 
     // The engine went away: let go of what its pads held and read SDL's.
@@ -611,6 +616,7 @@ private:
             releaseAxes(id);
         }
         enginePads.clear();
+        engineList.clear();
         touchState.clear();
         // Dropped at once: the engine refused this shell (a preview, say).
         if (SDL_GetTicks() - engineConnectedAt < 500) {
@@ -637,7 +643,6 @@ private:
             queue(QJsonObject{{"t", "mode"}, {"mode", mode ? "shell" : "game"}});
             engineModeSent = mode;
         }
-        if (int ms = rumbleMs.exchange(0); ms > 0) queue(QJsonObject{{"t", "rumble"}, {"ms", ms}});
         {
             QMutexLocker lock(&layoutLock);
             if (layoutDirty) {
@@ -672,7 +677,8 @@ private:
 
     void engineMessage(const QJsonObject &m) {
         const QString t = m.value("t").toString();
-        const int id = m.value("id").toInt();
+        // Apart from SDL's joystick ids, which count up from 1.
+        const int id = m.value("id").toInt() | kEngineId;
         if (t == QLatin1String("b")) {
             auto &pad = enginePads[id];
             const QString name = m.value("b").toString();
@@ -707,12 +713,14 @@ private:
             QVariantList list;
             for (const QJsonValue v : m.value("pads").toArray()) {
                 const QJsonObject p = v.toObject();
-                const int pid = p.value("id").toInt();
+                const int pid = p.value("id").toInt() | kEngineId;
                 EnginePad pad = enginePads.value(pid);
                 pad.style = p.value("style").toString(QStringLiteral("xbox"));
                 pad.touchpads = p.value("touchpads").toInt();
                 now.insert(pid, pad);
-                list.append(p.toVariantMap());
+                QVariantMap entry = p.toVariantMap();
+                entry.insert(QStringLiteral("id"), pid);
+                list.append(entry);
             }
             for (auto [pid, pad] : enginePads.asKeyValueRange()) {
                 if (now.contains(pid)) continue;
@@ -720,7 +728,8 @@ private:
                 releaseAxes(pid);
             }
             enginePads = now;
-            emit controllers(list);
+            engineList = list;
+            publish();
         }
     }
 
@@ -787,7 +796,7 @@ private:
     }
 
     void publish() {
-        QVariantList list;
+        QVariantList list = engineList;
         for (auto [id, pad] : pads.asKeyValueRange()) {
             int percent = -1;
             const SDL_PowerState power = SDL_GetGamepadPowerInfo(pad, &percent);

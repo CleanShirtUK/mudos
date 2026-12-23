@@ -254,8 +254,12 @@ if [[ $DEV_SSH -eq 1 ]]; then
         log "enabling dev SSH debugging in live ISO with pubkey: $SSH_PUBKEY"
         mkdir -p "$STAGED/airootfs/root/.ssh" "$STAGED/airootfs/etc/ssh/sshd_config.d"
         install -Dm600 "$SSH_PUBKEY" "$STAGED/airootfs/root/.ssh/authorized_keys"
-        cat > "$STAGED/airootfs/etc/ssh/sshd_config.d/10-mudos-dev.conf" <<'EOF'
+        # 00-: before System › Remote access's 00-mudos-remote.conf, whose
+        # "PermitRootLogin no" would otherwise win (sshd keeps the first
+        # value); AllowUsers lines add up, so the console user keeps its own.
+        cat > "$STAGED/airootfs/etc/ssh/sshd_config.d/00-mudos-dev.conf" <<'EOF'
 PermitRootLogin prohibit-password
+AllowUsers mudos root
 PasswordAuthentication no
 EOF
         ln -sf /usr/lib/systemd/system/sshd.service \

@@ -10,7 +10,7 @@ mod shell;
 mod ucis;
 mod uinput;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -26,11 +26,23 @@ extern "C" fn on_signal(_: libc::c_int) {
 }
 
 /// How long a pad's unified gamepad has to appear once asked for.
-const PAIR_TIMEOUT: Duration = Duration::from_secs(4);
+const PAIR_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long a composite must have been there before it is taken: InputPlumber
+/// is still adding its sources at first (the Deck's at boot, a second apart).
+const SETTLE: Duration = Duration::from_secs(3);
+/// A composite given back is asked for again after these waits (doubling),
+/// while the shell has the screen, so a game never loses its pad to a retry.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+const RETRY_TRIES: u32 = 4;
 /// How long a new unified gamepad has to carry data (an unpatched InputPlumber
 /// sends only zeros) before the pad is given back to InputPlumber's defaults.
 const DATA_TIMEOUT: Duration = Duration::from_secs(3);
 const RESCAN: Duration = Duration::from_secs(2);
+
+struct Retry {
+    at: Instant,
+    tries: u32,
+}
 
 struct Pairing {
     composite: String,
@@ -41,9 +53,11 @@ struct Pairing {
 struct Engine {
     mode: Mode,
     players: Vec<Player>,
-    /// Composites given back to InputPlumber (their unified gamepad sent
-    /// nothing): left alone until they go away.
-    released: HashSet<String>,
+    /// Composites given back to InputPlumber: retried a few times, then left
+    /// alone until they go away.
+    released: HashMap<String, Retry>,
+    /// When each composite was first seen.
+    seen: HashMap<String, Instant>,
     pairing: Option<Pairing>,
     next_id: u32,
     server: shell::Server,
@@ -91,7 +105,8 @@ fn main() {
     let mut engine = Engine {
         mode: Mode::Shell,
         players: Vec::new(),
-        released: HashSet::new(),
+        released: HashMap::new(),
+        seen: HashMap::new(),
         pairing: None,
         next_id: 1,
         server,
@@ -189,12 +204,12 @@ impl Engine {
         }
         self.sync_outputs();
         // An unpatched InputPlumber's unified gamepad never carries data.
+        let mut stale = Vec::new();
         for (i, p) in self.players.iter().enumerate() {
             if !p.dev.seen_data && now.duration_since(p.opened) > DATA_TIMEOUT && !gone.contains(&i) {
                 eprintln!("mudos-inputd: {} ({}) sends no input: is InputPlumber patched? giving it back",
                           p.name, p.composite);
-                let _ = plumber::set_targets(&p.composite, plumber::RELEASED_TARGETS);
-                self.released.insert(p.composite.clone());
+                stale.push(p.composite.clone());
                 gone.push(i);
             }
         }
@@ -207,7 +222,21 @@ impl Engine {
             }
             self.publish();
         }
+        for composite in stale {
+            self.give_back(composite, now);
+        }
         self.server.flush();
+    }
+
+    /// Hand a composite back to InputPlumber's own targets, to be asked for
+    /// again later (a few times: an unpatched InputPlumber never pairs).
+    fn give_back(&mut self, composite: String, now: Instant) {
+        let _ = plumber::set_targets(&composite, plumber::RELEASED_TARGETS);
+        let tries = self.released.get(&composite).map_or(0, |r| r.tries) + 1;
+        if tries < RETRY_TRIES {
+            eprintln!("mudos-inputd: will ask for {composite} again in {}s", (RETRY_FIRST * (1 << (tries - 1))).as_secs());
+        }
+        self.released.insert(composite, Retry { at: now + RETRY_FIRST * (1 << (tries - 1)), tries });
     }
 
     /// Find composites to pair, and forget ones that went away.
@@ -226,7 +255,12 @@ impl Engine {
             return;
         }
         let present: HashSet<String> = plumber::composites().into_iter().collect();
-        self.released.retain(|c| present.contains(c));
+        let now = Instant::now();
+        self.released.retain(|c, _| present.contains(c));
+        self.seen.retain(|c, _| present.contains(c));
+        for c in &present {
+            self.seen.entry(c.clone()).or_insert(now);
+        }
         let before = self.players.len();
         self.players.retain(|p| present.contains(&p.composite));
         if self.players.len() != before {
@@ -236,7 +270,13 @@ impl Engine {
             return;
         }
         let paired: HashSet<&String> = self.players.iter().map(|p| &p.composite).collect();
-        let next = present.iter().filter(|c| !paired.contains(c) && !self.released.contains(*c)).min().cloned();
+        let ready = |c: &String| {
+            now.duration_since(self.seen[c]) >= SETTLE
+                && self.released.get(c).is_none_or(|r| {
+                    r.tries < RETRY_TRIES && now >= r.at && self.mode == Mode::Shell
+                })
+        };
+        let next = present.iter().filter(|c| !paired.contains(c) && ready(c)).min().cloned();
         if let Some(composite) = next {
             self.start_pairing(composite);
         }
@@ -251,8 +291,7 @@ impl Engine {
         let before: HashSet<PathBuf> = ucis::present().into_iter().collect();
         if let Err(e) = plumber::set_targets(&composite, &["unified-gamepad"]) {
             eprintln!("mudos-inputd: cannot take {composite}: {e}");
-            let _ = plumber::set_targets(&composite, plumber::RELEASED_TARGETS);
-            self.released.insert(composite);
+            self.give_back(composite, Instant::now());
             return;
         }
         self.pairing = Some(Pairing { composite, before, deadline: Instant::now() + PAIR_TIMEOUT });
@@ -265,9 +304,9 @@ impl Engine {
         let Some(path) = new else {
             if now >= pairing.deadline {
                 eprintln!("mudos-inputd: no unified gamepad appeared for {}: giving it back", pairing.composite);
-                let _ = plumber::set_targets(&pairing.composite, plumber::RELEASED_TARGETS);
-                self.released.insert(pairing.composite.clone());
+                let composite = pairing.composite.clone();
                 self.pairing = None;
+                self.give_back(composite, now);
             }
             return;
         };
@@ -285,8 +324,7 @@ impl Engine {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("mudos-inputd: cannot open {} for {composite}: {e}", path.display());
-                let _ = plumber::set_targets(&composite, plumber::RELEASED_TARGETS);
-                self.released.insert(composite);
+                self.give_back(composite, Instant::now());
                 return;
             }
         };
@@ -294,11 +332,11 @@ impl Engine {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("mudos-inputd: cannot make a virtual pad: {e}");
-                let _ = plumber::set_targets(&composite, plumber::RELEASED_TARGETS);
-                self.released.insert(composite);
+                self.give_back(composite, Instant::now());
                 return;
             }
         };
+        self.released.remove(&composite);
         let name = plumber::name(&composite);
         let ids = plumber::ids(&composite);
         let style = plumber::style(ids.map(|i| i.0));

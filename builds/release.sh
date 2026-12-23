@@ -54,7 +54,7 @@ for p in pc handheld bc250; do
     meta=$(unsquashfs -cat "$OUT/root.sfs" opt/mudos-src/.mudos-release)
     # A dev-SSH image carries a key and root login: only dev releases before
     # RC1 may (builds/common/dev-ssh-policy); stable never.
-    if unsquashfs -l "$OUT/root.sfs" | grep -q -E 'root/\.ssh/authorized_keys|sshd_config\.d/10-mudos-dev\.conf'; then
+    if unsquashfs -l "$OUT/root.sfs" | grep -q -E 'root/\.ssh/authorized_keys|sshd_config\.d/[01]0-mudos-dev\.conf'; then
         # shellcheck source=common/dev-ssh-policy
         source "$ROOT/builds/common/dev-ssh-policy"
         if [[ $STABLE == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]; then

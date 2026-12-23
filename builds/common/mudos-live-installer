@@ -685,9 +685,9 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
                 os.chmod(dst_keys, 0o600)
                 if owner != "0:0":
                     run(["arch-chroot", str(MOUNT_ROOT), "chown", "-R", owner, "/home/mudos/.ssh"], check=False)
-        dev_sshd = Path("/etc/ssh/sshd_config.d/10-mudos-dev.conf")
+        dev_sshd = Path("/etc/ssh/sshd_config.d/00-mudos-dev.conf")
         if dev_sshd.is_file():
-            dst_sshd = MOUNT_ROOT / "etc/ssh/sshd_config.d/10-mudos-dev.conf"
+            dst_sshd = MOUNT_ROOT / "etc/ssh/sshd_config.d/00-mudos-dev.conf"
             dst_sshd.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dev_sshd, dst_sshd)
         run(["arch-chroot", str(MOUNT_ROOT), "systemctl", "enable", "sshd"], check=False)
