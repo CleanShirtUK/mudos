@@ -40,8 +40,8 @@ const SHELL_ONLY: [Button; 3] = [Button::Guide, Button::Quick, Button::Quick2];
 const GAME_BUTTONS: [(Button, u16); 10] = [
     (Button::South, uinput::BTN_SOUTH),
     (Button::East, uinput::BTN_EAST),
-    (Button::North, uinput::BTN_NORTH),
-    (Button::West, uinput::BTN_WEST),
+    (Button::North, uinput::BTN_Y),
+    (Button::West, uinput::BTN_X),
     (Button::LeftBumper, uinput::BTN_TL),
     (Button::RightBumper, uinput::BTN_TR),
     (Button::Select, uinput::BTN_SELECT),

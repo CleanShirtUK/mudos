@@ -64,7 +64,9 @@ impl Button {
 
     fn from_capability(cap: u16) -> Option<Button> {
         Some(match cap {
-            304 => Button::South, 305 => Button::East, 307 => Button::North, 308 => Button::West,
+            // InputPlumber names by Linux's codes: its "North" (0x133, BTN_X) is
+            // the Xbox X, which sits west; 0x134 (BTN_Y) is Y, north.
+            304 => Button::South, 305 => Button::East, 307 => Button::West, 308 => Button::North,
             314 => Button::Select, 315 => Button::Start, 316 => Button::Guide,
             294 => Button::Quick, 295 => Button::Quick2,
             772 => Button::Keyboard, 773 => Button::Screenshot, 774 => Button::Mute,
@@ -371,6 +373,14 @@ pub fn present() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_is_west_and_y_is_north() {
+        // The Deck's X arrives as InputPlumber's GamepadButtonNorth (0x133).
+        assert_eq!(Button::from_capability(0x133), Some(Button::West));
+        assert_eq!(Button::from_capability(0x134), Some(Button::North));
+        assert_eq!(Button::West.name(), "west");
+    }
 
     fn capability_report(caps: &[(u16, u8, u16)]) -> Vec<u8> {
         let mut r = vec![1, 0, CAPABILITY_REPORT, caps.len() as u8];

@@ -19,8 +19,10 @@ const FF_RUMBLE: u16 = 0x50;
 
 pub const BTN_SOUTH: u16 = 0x130;
 pub const BTN_EAST: u16 = 0x131;
-pub const BTN_NORTH: u16 = 0x133;
-pub const BTN_WEST: u16 = 0x134;
+// Linux's names: BTN_X (0x133, also called BTN_NORTH) is the Xbox pad's X,
+// the west button; BTN_Y (0x134, "BTN_WEST") its Y, the north one.
+pub const BTN_X: u16 = 0x133;
+pub const BTN_Y: u16 = 0x134;
 pub const BTN_TL: u16 = 0x136;
 pub const BTN_TR: u16 = 0x137;
 pub const BTN_SELECT: u16 = 0x13a;
@@ -209,7 +211,7 @@ impl Pad {
             phys: format!("{PHYS_PREFIX}/pad{player}"),
             vendor: 0x045e,
             product: 0x028e,
-            keys: &[BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
+            keys: &[BTN_SOUTH, BTN_EAST, BTN_X, BTN_Y, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
                     BTN_MODE, BTN_THUMBL, BTN_THUMBR],
             rels: &[],
             abs: &[stick(ABS_X), stick(ABS_Y), stick(ABS_RX), stick(ABS_RY), trigger(ABS_Z), trigger(ABS_RZ),
