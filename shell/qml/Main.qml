@@ -84,6 +84,7 @@ Window {
         home.toast("Gamepad mode: " + next.name, "info")
     }
     property bool guideOpen: false
+    onGuideOpenChanged: Sounds.play(guideOpen ? "guide-open" : "guide-close")
     property bool overlayPowerOpen: false
     property bool overlayKeyboardOpen: false
     property bool homeKeyboardOpen: false
@@ -185,9 +186,9 @@ Window {
     // window, and this one is behind the game) a toast goes to the notifier
     // window gamescope draws above everything; on the console's own home
     // window it would never be seen (OBS-09: Controls errors went unseen).
-    function toast(text, kind, artwork) {
+    function toast(text, kind, artwork, sound) {
         const overGame = runningId !== "" && Gamescope.available && (Gamescope.gameInFront || guideOpen)
-        ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork)
+        ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork, sound)
     }
     function gameImage(id) {
         const g = id && Backend.games.get(id)
@@ -250,8 +251,9 @@ Window {
         const kind = p.kind === "invite" || p.kind === "achievement" ? "good" : "info"
         const friend = p.key && (social.friends || []).find(f => f.key === p.key)
         const image = p.icon || (friend && friend.avatar) || ""
-        if (inGame) gameToasts.show(text, kind, image)
-        else toasts.show(text, kind, image)
+        const sound = p.kind === "achievement" ? (p.rare ? "achievement-rare" : "achievement") : "toast-friend"
+        if (inGame) gameToasts.show(text, kind, image, sound)
+        else toasts.show(text, kind, image, sound)
     }
     // ---- Volume keys (a handheld's own buttons) -----------------------------
     // Each press steps the volume 5 %; held, it repeats. Presses while the
@@ -616,7 +618,7 @@ Window {
             if (platform) params.platform = platform
             Backend.call("library.install", params, function (result, error) {
                 if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-                else if (!pg.partnerGuidedInstall) toast("Added to downloads", "info", gameImage(gameId))
+                else if (!pg.partnerGuidedInstall) toast("Added to downloads", "info", gameImage(gameId), "install-start")
             })
             return
         }
@@ -645,7 +647,7 @@ Window {
     function installPort(gameId, slug) {
         Backend.call("ports.installFor", { gameId: gameId, slug: slug }, function (result, error) {
             if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-            else toast("Added to downloads", "info", gameImage(gameId))
+            else toast("Added to downloads", "info", gameImage(gameId), "install-start")
         })
     }
     function resumeGame() {
@@ -784,6 +786,7 @@ Window {
     // Guide at Home (no game running): Quick Settings over Home, nothing about
     // a game. Guide again, or B, closes it.
     property bool quickOpen: false
+    onQuickOpenChanged: Sounds.play(quickOpen ? "quick-open" : "quick-close")
     // Where focus was, and its parents: the row itself may be rebuilt while
     // the panel is open (a list refreshing its data), its list will not be.
     property var quickReturn: []
@@ -1331,11 +1334,13 @@ Window {
             if (method === "game.openUrl" && params.gameId === home.runningId) home.showGameLink(params)
             if (method === "job.changed" && params.state === "done" && params.kind === "install") {
                 notices.withdraw(params.title + " was not installed")
-                home.toast(params.title + " is ready to play", "good", gameImage(params.gameId))
+                home.toast(params.title + " is ready to play", "good", gameImage(params.gameId), "install-done")
             }
-            else if (method === "job.changed" && params.state === "failed")
+            else if (method === "job.changed" && params.state === "failed") {
+                Sounds.play("install-failed")
                 home.notice(params.title + (params.kind === "install" ? " was not installed" : ": something went wrong"),
                             params.error)
+            }
         }
     }
 
@@ -1667,8 +1672,22 @@ Window {
     }
     Connections {
         target: Gamepad
+        property int lastCount: Gamepad.controllers.length
+        property var lowWarned: ({})
         function onControllersChanged() {
             if (Gamepad.controllers.length > 0) noController.dismissed = false
+            const n = Gamepad.controllers.length
+            if (n !== lastCount) Sounds.play(n > lastCount ? "controller-on" : "controller-off")
+            lastCount = n
+            // Once as each controller's battery runs low (again after it charges).
+            const low = Object.assign({}, lowWarned)
+            for (const c of Gamepad.controllers) {
+                const key = c.name + "#" + c.player
+                if (!c.wired && c.battery >= 0 && c.battery <= 15) {
+                    if (!low[key]) { low[key] = true; Sounds.play("controller-low") }
+                } else if (c.battery > 20) delete low[key]
+            }
+            lowWarned = low
         }
     }
 

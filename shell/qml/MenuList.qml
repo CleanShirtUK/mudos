@@ -198,7 +198,11 @@ ListView {
         }
         if (Buttons.is(event, Buttons.a)) {
             if (item && item.enabled !== false && item.action) {
+                Sounds.play("confirm")
                 item.action()
+                event.accepted = true
+            } else if (item && item.enabled === false) {
+                Sounds.play("denied")   // greyed: it says why
                 event.accepted = true
             }
         }

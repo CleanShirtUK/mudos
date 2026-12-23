@@ -11,6 +11,8 @@ import Mudos
 Item {
     id: pour
     property bool shown: false
+    // Its sounds: dialog (dialog-open, dialog-close) or sheet (sheet-…).
+    property string sound: "dialog"
     property Item card: null
     // Where it pours from, in the card: its centre, or (sheets) its side.
     property real originX: card ? card.width / 2 : 0
@@ -22,6 +24,7 @@ Item {
     readonly property Scale scale: Scale { origin.x: pour.originX; origin.y: pour.originY; xScale: pour.sx; yScale: pour.sy }
 
     onShownChanged: {
+        Sounds.play(sound + (shown ? "-open" : "-close"))
         if (!shown) { pouring.stop(); Motion.pouring = false; sx = 1; sy = 1; fade = 1; dim = 1; return }
         // A lens inside starts with the card, not handed over from behind it.
         Motion.lensAt = 0
@@ -29,7 +32,7 @@ Item {
         Motion.pouring = true
         sx = 0.3; sy = 0.12; fade = 0; dim = 0
         pouring.restart()
-        Motion.cue("dialog")
+        Motion.cue("dialog", { sound: false })
     }
     ParallelAnimation {
         id: pouring

@@ -22,6 +22,14 @@ the console plays nothing for it, so these can be added one at a time.
   resonant glass and gentle swells. Nothing harsh or metallic. The boot sound is
   the identity sound; the others share its key and timbre.
 
+**Hooked in the code (2026-12-23):** every id below plays from its event
+except these, which have no single place to hook yet: `boot-wait`, `edge`,
+`wrap`, `back` (closing plays page-close, dialog-close or sheet-close
+instead), `toggle-on`/`toggle-off`, `screenshot`, `update-ready`, `wake`,
+`pin-digit`, `pin-wrong`, `paired`. Note `confirm` plays on A in any menu,
+before the page-open or sheet-open of what it opens: keep it short and
+quiet enough to sit under those.
+
 Priority: **P1** for the first set (needed for the console to feel finished),
 **P2** for the next set, **P3** for nice to have.
 

@@ -72,7 +72,7 @@ FocusScope {
     }
 
     // It pours from the top right corner, where it sits.
-    Pour { id: pour; shown: sheet.visible; card: pourCard; originX: pourCard.width; originY: 0 }
+    Pour { id: pour; shown: sheet.visible; card: pourCard; originX: pourCard.width; originY: 0; sound: "sheet" }
     Rectangle {
         anchors.fill: parent
         color: Theme.scrim

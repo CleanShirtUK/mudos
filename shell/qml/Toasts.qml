@@ -4,11 +4,13 @@ import Mudos
 // Short notices in the top-right corner. Never take focus.
 Item {
     id: root
-    function show(text, kind, artwork) {
+    // sound: the toast's own sound (toast-friend, achievement, install-done…);
+    // otherwise toast, or error for a bad one.
+    function show(text, kind, artwork, sound) {
         model.append({ text: text, kind: kind, artwork: artwork || "", born: Date.now(), leaving: false })
         if (model.count > 4) model.remove(0)
         expiry.restart()
-        Sounds.play(kind === "bad" ? "error" : "toast")
+        Sounds.play(sound || (kind === "bad" ? "error" : "toast"))
     }
     ListModel { id: model }
     readonly property int drain: Motion.full ? 360 : 0

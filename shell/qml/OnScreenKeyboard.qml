@@ -45,6 +45,7 @@ FocusScope {
         return key === "space" ? qsTr("Space") : key === "Done" ? qsTr("Done") : key
     }
     function press(key) {
+        Sounds.play(key === "⌫" ? "key-delete" : key === "Done" ? "key-submit" : "key")
         if (key === "⇧") shift = !shift
         else if (key === "?123" || key === "abc") symbols = !symbols
         else if (key === "⌫") backspace()
@@ -65,8 +66,8 @@ FocusScope {
         case Qt.Key_Left: col = (col + rows[row].length - 1) % rows[row].length; break
         case Qt.Key_Right: col = (col + 1) % rows[row].length; break
         case Buttons.a: press(rows[row][col]); break
-        case Buttons.x: backspace(); break
-        case Buttons.y: typed(" "); break
+        case Buttons.x: Sounds.play("key-delete"); backspace(); break
+        case Buttons.y: Sounds.play("key"); typed(" "); break
         case Buttons.lt: shift = !shift; break
         case Buttons.rt: symbols = !symbols; break
         case Buttons.lb:

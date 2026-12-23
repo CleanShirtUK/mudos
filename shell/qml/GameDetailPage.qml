@@ -397,7 +397,7 @@ FocusScope {
             { label: g.favourite ? "Remove from favourites" : "Add to favourites",
               action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {
                   if (err) shell.toast(err, "bad")
-                  else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good")
+                  else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
               }) },
             { label: "Launch options",
               value: "How it starts",

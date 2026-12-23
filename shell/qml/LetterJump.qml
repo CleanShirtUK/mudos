@@ -22,8 +22,8 @@ FocusScope {
     function hide() { visible = false; if (returnFocus) returnFocus.forceActiveFocus() }
 
     Keys.onPressed: (event) => {
-        if (event.key === Qt.Key_Left) { index = Math.max(0, index - 1); jump(letters[index].row) }
-        else if (event.key === Qt.Key_Right) { index = Math.min(letters.length - 1, index + 1); jump(letters[index].row) }
+        if (event.key === Qt.Key_Left) { index = Math.max(0, index - 1); jump(letters[index].row); Sounds.play("letter-jump") }
+        else if (event.key === Qt.Key_Right) { index = Math.min(letters.length - 1, index + 1); jump(letters[index].row); Sounds.play("letter-jump") }
         else if (Buttons.is(event, Buttons.a) || Buttons.is(event, Buttons.b) || event.key === Buttons.select) hide()
         else return
         event.accepted = true
