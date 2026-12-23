@@ -10,7 +10,7 @@ console without hands on a pad. Run as root; it reads lines from
     sleep 2                wait (seconds)
     quit                   remove the device
 
-Names: a b x y lb rb select start guide l3 r3 up down left right.
+Names: a b x y lb rb select start guide l3 r3 up down left right lt rt.
 It shows up as "Microsoft X-Box 360 pad" (045e:028e, no USB parent) and
 takes a player slot (player 1 in Kyty games): quit it when done."""
 import fcntl, os, struct, sys, time
@@ -53,8 +53,14 @@ def syn():
     emit(EV_SYN, 0, 0)
 
 
+TRIGGERS = {"lt": ABS_Z, "rt": ABS_RZ}
+
+
 def press(name, hold=0.08):
-    if name in DPAD:
+    if name in TRIGGERS:                        # a full pull and let go
+        emit(EV_ABS, TRIGGERS[name], 255); syn(); time.sleep(hold)
+        emit(EV_ABS, TRIGGERS[name], 0); syn()
+    elif name in DPAD:
         axis, v = DPAD[name]
         emit(EV_ABS, axis, v); syn(); time.sleep(hold)
         emit(EV_ABS, axis, 0); syn()
@@ -92,7 +98,7 @@ while True:
                     emit(EV_ABS, {"x": ABS_X, "y": ABS_Y, "rx": ABS_RX, "ry": ABS_RY}[k], int(v)); syn(); time.sleep(0.05)
                     continue
                 b, _, h = w.partition(":")
-                if b not in BTN and b not in DPAD:
+                if b not in BTN and b not in DPAD and b not in TRIGGERS:
                     print("unknown", b, flush=True)
                     continue
                 press(b, float(h) if h else 0.08)
