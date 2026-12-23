@@ -1189,7 +1189,8 @@ Window {
             // Presses, one every 300 ms: ["Down", "Right", ...] (to see a page as it is navigated)
             if (step.keys) {
                 const names = { Up: Qt.Key_Up, Down: Qt.Key_Down, Left: Qt.Key_Left, Right: Qt.Key_Right,
-                                A: Qt.Key_Return, B: Qt.Key_Escape }
+                                A: Qt.Key_Return, B: Qt.Key_Escape, X: Buttons.x, Y: Buttons.y,
+                                LT: Buttons.lt, RT: Buttons.rt, Start: Buttons.start }
                 step.keys.forEach((k, i) => previewKeys.createObject(home, { key: names[k] || k, interval: 600 + 300 * i }))
             }
             console.info("preview: step", home.previewStep)

@@ -32,7 +32,13 @@ FocusScope {
         if (grouped) groupBy = groupChips[(shownChip + step + groupChips.length) % groupChips.length].groupBy
         else moveChip(step)
     }
-    readonly property Item active: grouped ? shelves : grid
+    readonly property Item active: grouped ? shelves : cover ? coverKeys : grid
+    // A chip whose source has nothing to list yet says why instead of a grid,
+    // with the one thing that fixes it (Available: sign in, retry). Given
+    // (chip, count), returns null for the grid, or { text, detail?, busy?,
+    // action?: label for A, run?: function }.
+    property var chipState: null
+    readonly property var cover: !grouped && chipState && chips.length ? chipState(chips[chip] || {}, games.count) : null
     property real topInset: 150
     // A footer band the layout draws at the bottom of this space (Blades):
     // the content stops cleanly above it with a soft fade and the hints sit flat in it.
@@ -42,7 +48,7 @@ FocusScope {
     // The chosen chip by key, so it survives chips coming and going.
     property string chipKey: ""
     readonly property int chip: Math.max(0, chips.findIndex(c => browser.keyOf(c) === chipKey))
-    function keyOf(c) { return (c.id || "") + "/" + (c.platform || "") + "/" }
+    function keyOf(c) { return c.key || (c.id || "") + "/" + (c.platform || "") + "/" }
     function moveChip(step) { chipKey = keyOf(chips[(chip + step + chips.length) % chips.length]) }
     property string show: "all"            // all | favourites | hidden
     property string sort: "title"
@@ -302,10 +308,28 @@ FocusScope {
         genre: browser.genre
     }
 
+    Notice {
+        id: coverNotice
+        visible: !!browser.cover
+        anchors.centerIn: grid
+        maxWidth: Math.min(1000, parent.width - 2 * Theme.margin)
+        text: browser.cover ? browser.cover.text || "" : ""
+        detail: browser.cover ? browser.cover.detail || "" : ""
+        busy: !!(browser.cover && browser.cover.busy)
+    }
+    Item {
+        id: coverKeys
+        visible: !!browser.cover
+        focus: !browser.grouped && !!browser.cover
+        Keys.onPressed: (event) => {
+            const c = browser.cover
+            if (c && c.run && Buttons.is(event, Buttons.a)) { c.run(); event.accepted = true }
+        }
+    }
     GridView {
         id: grid
-        visible: !browser.grouped
-        focus: !browser.grouped
+        visible: !browser.grouped && !browser.cover
+        focus: !browser.grouped && !browser.cover
         anchors {
             left: parent.left; right: parent.right
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
@@ -372,7 +396,7 @@ FocusScope {
     }
 
     Notice {
-        visible: games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
+        visible: !browser.cover && games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
         anchors.centerIn: parent
         maxWidth: parent.width - 2 * Theme.margin
         text: browser.search || browser.genre ? "Nothing matches. Press Menu to change the search or genre."
@@ -394,6 +418,9 @@ FocusScope {
         hints: jumper.visible ? [{ button: "a", text: "Done" }, { button: "b", text: "Close" }]
             : browser.grouped
             ? shelves.hints.concat([{ button: "start", text: "Options" }])
+            : browser.cover
+            ? (browser.cover.action ? [{ button: "a", text: browser.cover.action }] : [])
+              .concat([{ button: "y", text: qsTr("Search") }, { button: "start", text: qsTr("Options") }])
             : browser.gridHints
     }
     readonly property var gridHints: {

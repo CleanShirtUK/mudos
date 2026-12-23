@@ -181,10 +181,6 @@ FocusScope {
                 height: Ui.shelfRowHeight
                 orientation: ListView.Horizontal
                 focus: true
-                clip: true
-                // the ends fade where the screen cuts a card; in a panel none is cut
-                layer.enabled: Theme.bareWallpaper && (!atXBeginning || !atXEnd)
-                layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 model: shelf.modelData.items
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
                 // room for the chosen card to grow without being cut
@@ -221,13 +217,6 @@ FocusScope {
                 Keys.onPressed: (event) => {
                     if (Buttons.is(event, Buttons.a)) { view.open(shelf.focusItem); event.accepted = true }
                 }
-            }
-            EdgeFade {
-                id: rowFade
-                target: row
-                fadeHeight: 0
-                leftFadeWidth: row.atXBeginning ? 0 : 96
-                rightFadeWidth: row.atXEnd ? 0 : 96
             }
         }
     }

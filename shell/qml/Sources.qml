@@ -76,6 +76,32 @@ QtObject {
         perSystem.forEach((s, i) => list.push(Object.assign(s, { first: i === 0 })))
         return list
     }
+    // Available as chips, like the Library's: all, each PC store with
+    // something to install (or something to fix: signed out, failing,
+    // updating, not available), each ROM source not signed in, then one per
+    // system with games left to install, newest first. [{id, platform, name, provider?}]
+    function availableChips() {
+        const left = storesWithGames.split(",")
+        const list = [{ id: "", platform: "", name: "All" }]
+        const systems = {}
+        for (const p of Backend.providers) {
+            if (isStore(p)) {
+                const settled = p.available && !(p.needsAccount && !p.account) && !p.refreshing && !p.error
+                if (settled && !left.includes("provider:" + p.id)) continue
+                list.push({ id: p.id, platform: "", name: p.name, provider: p })
+                continue
+            }
+            if (p.needsAccount && !p.account) {
+                list.push({ id: p.id, platform: "", name: p.name, provider: p })
+                continue
+            }
+            for (const pl of p.platforms || [])
+                if (pl.games > pl.installed) systems[pl.id] = systems[pl.id] || pl
+        }
+        Object.values(systems).sort(newestFirst)
+            .forEach(pl => list.push({ id: "", platform: pl.id, name: pl.name }))
+        return list
+    }
     // A shelf's name, as Available titles it.
     function shelfName(shelf) {
         return shelf.platform ? shelf.platform.name : shelf.provider.name
