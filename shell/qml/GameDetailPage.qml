@@ -362,36 +362,37 @@ FocusScope {
     function openMore() {
         const g = game
         const installedPorts = page.ports.filter(p => p.installed)
-        const portRows = installedPorts.length ? [
-            { label: "Game version", value: page.playingWith || "Original game",
+        // Always the same rows; one that does not apply is greyed out.
+        const portRows = [installedPorts.length ? {
+              label: qsTr("Game version"), value: page.playingWith || qsTr("Original game"),
               current: g.playVia || "game",
-              choices: [{ value: "game", text: "Original game",
-                          detail: page.hasOwnInstall ? "" : "Installs it" }]
+              choices: [{ value: "game", text: qsTr("Original game"),
+                          detail: page.hasOwnInstall ? "" : qsTr("Installs it") }]
                        .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
               pick: (v) => {
                   if (v === "game" && !page.hasOwnInstall)
                       Backend.call("library.setPlayWith", { gameId: g.id, via: "game" }, () => shell.installGame(g.id))
                   else Backend.call("library.setPlayWith", { gameId: g.id, via: v }, (r, err) => { if (err) shell.toast(err, "bad") })
-              } }]
-            .concat(installedPorts.map(p => ({
-                label: "Uninstall " + p.project,
-                action: () => confirm.ask("Uninstall " + p.project + "?", "The game itself stays.", "Uninstall",
-                                          () => Backend.call("library.uninstall", { gameId: p.gameId }))
-            }))) : []
+              } }
+            : { label: qsTr("Game version"), value: qsTr("Original game"), enabled: false,
+                subtitle: qsTr("No native version installed") }]
             const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
-            const otherDrives = (g.installed && page.hasOwnInstall && !!g.installPath && !g.driveDisconnected && !g.managedInstall)
-                ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
-            const moveRows = otherDrives.length ? [{
-                label: "Move to another drive",
-                value: g.storageName || "Internal Storage",
+            const movable = g.installed && page.hasOwnInstall && !!g.installPath && !g.driveDisconnected && !g.managedInstall
+            const otherDrives = movable ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
+            const moveRows = [otherDrives.length ? {
+                label: qsTr("Move to another drive"),
+                value: g.storageName || qsTr("Internal Storage"),
                 current: "",
                 choices: otherDrives.map(d => ({
-                    value: d.id, text: d.name, detail: Format.bytes(d.free || 0) + " free"
+                    value: d.id, text: d.name, detail: Format.bytes(d.free || 0) + " " + qsTr("free")
                 })),
                 pick: (sid) => Backend.call("storage.moveGame", { gameId: g.id, targetStorageId: sid }, (r, err) => {
-                    shell.toast(err ? err : "Moving " + g.title + "…", err ? "bad" : "info")
+                    shell.toast(err ? err : qsTr("Moving %1…").arg(g.title), err ? "bad" : "info")
                 })
-            }] : []
+            } : { label: qsTr("Move to another drive"), enabled: false,
+                  subtitle: !g.installed ? qsTr("Not installed")
+                            : !movable ? qsTr("Its store keeps it where it is")
+                            : qsTr("No other drive connected") }]
             more.rows = portRows.concat(moveRows).concat([
             { label: g.favourite ? "Remove from favourites" : "Add to favourites",
               action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {

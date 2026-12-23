@@ -21,7 +21,13 @@ FocusScope {
     Component.onDestruction: if (visible) Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen - 1)
 
     property bool single: false    // opened straight at one row's choices: B closes
-    function show() { single = false; open = -1; visible = true; list.currentIndex = 0; list.forceActiveFocus() }
+    // Opens on the first row that can be used (a greyed one says why, but is
+    // not where the selection starts).
+    function show() {
+        single = false; open = -1; visible = true
+        list.currentIndex = Math.max(0, rows.findIndex(r => r.enabled !== false))
+        list.forceActiveFocus()
+    }
     // Just one setting's choices, e.g. from a settings page's own list.
     function choose(row) {
         rows = [row]
