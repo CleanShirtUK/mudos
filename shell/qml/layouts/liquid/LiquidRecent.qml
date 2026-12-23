@@ -13,6 +13,8 @@ FocusScope {
     onCurrentChanged: if (activeFocus || visible) Ui.liquidHero = current
     onVisibleChanged: if (visible) Ui.liquidHero = current
 
+    // The lines lean towards the chosen card while the row has the controller.
+    Binding { target: Motion; property: "focusPull"; value: 0.9; when: tab.visible && row.activeFocus }
     HomeFeed {
         id: feed
         runningId: tab.shell ? tab.shell.runningId : ""

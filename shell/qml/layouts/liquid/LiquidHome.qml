@@ -9,10 +9,48 @@ FocusScope {
     property int tab: 0
     readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "System"]
     function showTab(i) {
+        const was = tab
         tab = (i + tabs.length) % tabs.length
         content.children[tab].forceActiveFocus()
         if (tab !== 0) Ui.liquidHero = null
+        if (tab === was) return
+        // Which way: the way the lens went (wrapping round goes on round).
+        dir = i > was ? 1 : -1
+        changeOver(was)
+        Motion.cue("space", { direction: dir > 0 ? "right" : "left" })
     }
+    // ---- changing space: the old one leaves the way you went, the new one
+    // arrives from the other side and its cards land in order (Choreo) ----
+    property int dir: 1
+    property int leavingTab: -1
+    property real outX: 0
+    property real outFade: 1
+    property real inX: 0
+    property real inFade: 1
+    function shows(i) { return tab === i || leavingTab === i }
+    function changeOver(was) {
+        changing.stop()
+        if (!Motion.full) { leavingTab = -1; inX = 0; inFade = 1; return }
+        leavingTab = was
+        outX = 0; outFade = 1
+        inX = dir * 90; inFade = 0
+        changing.start()
+    }
+    ParallelAnimation {
+        id: changing
+        SequentialAnimation {
+            ParallelAnimation {
+                NumberAnimation { target: page; property: "outX"; to: -page.dir * 170; duration: Motion.ms(230); easing.type: Easing.InCubic }
+                NumberAnimation { target: page; property: "outFade"; to: 0; duration: Motion.ms(200); easing.type: Easing.InQuad }
+            }
+            PropertyAction { target: page; property: "leavingTab"; value: -1 }
+        }
+        SpringAnimation { target: page; property: "inX"; to: 0; spring: Motion.spring(Motion.springs.page.spring); damping: Motion.damping(Motion.springs.page.damping); epsilon: 0.2 }
+        NumberAnimation { target: page; property: "inFade"; to: 1; duration: Motion.ms(260); easing.type: Easing.OutCubic }
+    }
+    // Each space has its own shade of the flavour in the lines (Motion.hue).
+    readonly property var hues: [0, -0.025, -0.012, 0.055, 0.025, -0.045]
+    Binding { target: Motion; property: "hue"; value: page.hues[page.tab] || 0 }
     // Starts on Home without taking the controller: a theme switched from a
     // page leaves that page on top, and it keeps the controller.
     Component.onCompleted: content.children[0].focus = true
@@ -37,12 +75,24 @@ FocusScope {
     Item {
         id: content
         anchors.fill: parent
-        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.tab === 0 }
-        LibraryTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 1 }
-        AvailableTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 2 }
-        StoreTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.tab === 3 }
-        FriendsTab { anchors.fill: parent; shell: page.shell; topInset: 190; visible: page.tab === 4 }
-        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.tab === 5 }
+        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.shows(0)
+            opacity: page.tab === 0 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 0 ? page.inX : page.outX } }
+        LibraryTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(1)
+            opacity: page.tab === 1 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 1 ? page.inX : page.outX } }
+        AvailableTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(2)
+            opacity: page.tab === 2 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 2 ? page.inX : page.outX } }
+        StoreTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(3)
+            opacity: page.tab === 3 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 3 ? page.inX : page.outX } }
+        FriendsTab { anchors.fill: parent; shell: page.shell; topInset: 190; visible: page.shows(4)
+            opacity: page.tab === 4 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 4 ? page.inX : page.outX } }
+        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.shows(5)
+            opacity: page.tab === 5 ? page.inFade : page.outFade
+            transform: Translate { x: page.tab === 5 ? page.inX : page.outX } }
     }
     LiquidTabs {
         // Left-aligned with the page margin so Home/Library/Available tabs line

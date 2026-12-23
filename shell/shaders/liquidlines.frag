@@ -14,13 +14,32 @@ layout(std140, binding = 0) uniform buf {
     vec4 baseTint;   // deep tinted obsidian background base
     float t;         // 0 .. 2*PI
     float aspect;    // width / height
+    // The player's moves (Motion.qml, driven by LiquidBackdrop):
+    float flow;      // extra phase: the ribbons drift sideways with a move
+    float swell;     // the whole field rises (fraction of the screen)
+    float surge;     // energy: brighter, taller, for a moment
+    float front;     // x of a crest sweeping across with the cards (0..1, <0 none)
+    float frontAmp;  // its height
+    vec2 focusAt;    // where the selection is (0..1)
+    float focusPull; // how much the ribbons lean towards it
+    float reveal;    // 0..1: drawn in from the left (boot); 1 = all there
 };
 
 float ribbon(vec2 uv, float baseY, float amp1, float freq1, float phase1, float speed1,
              float amp2, float freq2, float phase2, float speed2, float thickness) {
-    float wave = baseY
-               + amp1 * sin(uv.x * freq1 + t * speed1 + phase1)
-               + amp2 * sin(uv.x * freq2 - t * speed2 + phase2);
+    float lift = 1.0 + surge * 0.55;
+    float wave = baseY - swell
+               + lift * amp1 * sin(uv.x * freq1 + t * speed1 + phase1 + flow * speed1)
+               + lift * amp2 * sin(uv.x * freq2 - t * speed2 + phase2 - flow * 0.6);
+    // The crest that travels with the cards: the ribbons heave up as it passes.
+    if (front > -0.5) {
+        float k = (uv.x - front) / 0.11;
+        wave -= frontAmp * 0.07 * exp(-k * k) * (0.6 + 0.4 * sin(baseY * 17.0));
+    }
+    // Leaning towards the selection, softly, nearest where it is.
+    float near = exp(-pow((uv.x - focusAt.x) / 0.22, 2.0));
+    wave += focusPull * near * (focusAt.y - wave) * 0.12;
+    thickness *= 1.0 + surge * 0.35;
     float d = abs(uv.y - wave);
     float core = exp(-pow(d / (thickness * 0.35), 2.0));
     float halo = exp(-d / (thickness * 4.5)) * 0.55;
@@ -71,6 +90,12 @@ void main() {
     // Luminous filament cores where ribbons peak or intersect
     float hot = max(max(r1, r2), max(r3, r4));
     glow += cBright * smoothstep(0.95, 1.65, hot) * 0.48;
+
+    // Brighter for a moment on a beat, and at the crest.
+    float crest = front > -0.5 ? exp(-pow((uv.x - front) / 0.14, 2.0)) * frontAmp : 0.0;
+    glow *= 1.0 + surge * 0.6 + crest * 0.45;
+    // Drawn in from the left (boot): a soft leading edge.
+    glow *= smoothstep(reveal * 1.25 - 0.25, reveal * 1.25 - 0.02, uv.x) * -1.0 + 1.0;
 
     vec3 col = bg + glow;
     col = col / (1.0 + col * 0.28);

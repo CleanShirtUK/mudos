@@ -31,6 +31,10 @@ FlowLens {
     frost: 1
     shine: 1.5
     tint: Theme.fade(Theme.accent, 0.3)
+    // The ribbons lean towards the chosen card (Motion.focus).
+    onXChanged: if (live) Motion.lookAt(cardLens)
+    onYChanged: if (live) Motion.lookAt(cardLens)
+    onLiveChanged: if (live) Motion.lookAt(cardLens)
     FocusRing {
         anchors.fill: parent
         radius: cardLens.radius

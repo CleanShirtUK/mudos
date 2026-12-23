@@ -54,6 +54,7 @@ FocusScope {
     onShowChanged: regroup()
     onSortChanged: regroup()
     onGenreChanged: regroup()
+    Binding { target: Motion; property: "focusPull"; value: 0.45; when: view.visible && rows.activeFocus }
     // The ribbons rise as the list goes down.
     Connections {
         target: rows

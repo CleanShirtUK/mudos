@@ -47,13 +47,56 @@ Item {
         ShaderEffect {
             id: lines
             anchors.fill: parent
-            property color accent: Theme.palettePrimary
-            property color accent2: Theme.paletteAnalogous
-            property color accent3: Theme.paletteComplementary
-            property color highlight: Theme.paletteHighlight
-            property color baseTint: Theme.paletteDeep
+            // Each space has its own shade of the flavour (Motion.hue).
+            property real hue: Motion.hue
+            Behavior on hue { NumberAnimation { duration: Motion.ms(900); easing.type: Easing.InOutSine } }
+            function turn(c) { return Qt.hsla((c.hslHue + hue + 1) % 1, c.hslSaturation, c.hslLightness, 1) }
+            property color accent: turn(Theme.palettePrimary)
+            property color accent2: turn(Theme.paletteAnalogous)
+            property color accent3: turn(Theme.paletteComplementary)
+            property color highlight: turn(Theme.paletteHighlight)
+            property color baseTint: turn(Theme.paletteDeep)
             property real t: linesClock.value
             property real aspect: Math.max(0.5, width / Math.max(1, height))
+            // The player's moves (Motion): each on a spring, so the ribbons
+            // answer like water, not like a switch.
+            property real flow: Motion.flow
+            Behavior on flow { SpringAnimation { spring: Motion.spring(0.9); damping: Motion.damping(0.32); epsilon: 0.001 } }
+            property real swell: Motion.swell
+            Behavior on swell { SpringAnimation { spring: Motion.spring(1.2); damping: Motion.damping(0.4); epsilon: 0.0005 } }
+            property real surge: 0
+            property real front: -1
+            property real frontAmp: 0
+            property point focusAt: Motion.focus
+            Behavior on focusAt { PropertyAnimation { duration: Motion.ms(700); easing.type: Easing.OutCubic } }
+            property real focusPull: Motion.focusPull * Motion.react
+            Behavior on focusPull { NumberAnimation { duration: Motion.ms(600) } }
+            property real reveal: Motion.reveal
+            SequentialAnimation {
+                id: surging
+                NumberAnimation { target: lines; property: "surge"; to: Motion.surge; duration: Motion.ms(160); easing.type: Easing.OutQuad }
+                NumberAnimation { target: lines; property: "surge"; to: 0; duration: Motion.ms(1500); easing.type: Easing.OutCubic }
+            }
+            // The crest crosses the screen on the beat's front, a little behind
+            // the cards' start so it passes under each as it lands.
+            SequentialAnimation {
+                id: cresting
+                PropertyAction { target: lines; property: "frontAmp"; value: 1 }
+                NumberAnimation { id: crestRun; target: lines; property: "front"; easing.type: Easing.InOutSine }
+                PropertyAction { target: lines; property: "front"; value: -1 }
+                PropertyAction { target: lines; property: "frontAmp"; value: 0 }
+            }
+            Connections {
+                target: Motion
+                function onSurgeCountChanged() { surging.restart() }
+                function onFrontAtChanged() {
+                    const back = Motion.frontDirection === "left"
+                    crestRun.from = back ? 1.15 : -0.15
+                    crestRun.to = back ? -0.15 : 1.15
+                    crestRun.duration = Math.round(Motion.sweep * 1.3 + Motion.ms(320))
+                    cresting.restart()
+                }
+            }
             fragmentShader: "qrc:/shaders/liquidlines.frag.qsb"
             // One loop every 28 s; eases to a stop when idle, and back.
             AmbientClock { id: linesClock; rate: Math.PI * 2 / 28; period: Math.PI * 2 }
