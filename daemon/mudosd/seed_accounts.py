@@ -19,10 +19,11 @@ The console rate-limits attempts; Mudos Desktop can make the stick one-time.
 Launcher runtimes (Phase 0, 2026-12-21, see docs/known-issues.md):
 - Battle.net: HKCU UnifiedAuth + Battle.net.config start signed in on another
   machine with any MachineGuid.
-- Ubisoft Connect: ConnectSecureStorage.dat (+ settings.yaml, user.vdat) is
-  bound to the prefix's MachineGuid and its remember-me token is single-use:
-  it is carried with the MachineGuid, and the staging copy is never started
-  again.
+- Ubisoft Connect: ConnectSecureStorage.dat, user.vdat and store/*.bin are one
+  session (since Connect 175 user.vdat is encrypted with the store/ key it
+  names), bound to the prefix's MachineGuid, and its remember-me token is
+  single-use: they are carried together with the MachineGuid (and
+  settings.yaml), and the staging copy is never started again.
 - Xbox (Xodus): the keyring items only as the full set (user-tokens-only
   fails with ticket-interaction-required).
 """
@@ -35,6 +36,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,7 +77,10 @@ NAMES = {
 # whole set works on another machine.
 XODUS_SERVICE = "Xodus Service"
 XODUS_KEYRING_ITEMS = ("user-accounts-v2", "nexus-subscription-v2", "device-tokens", "dev_license")
-UBISOFT_FILES = ("ConnectSecureStorage.dat", "settings.yaml", "user.vdat")
+# Connect's saved login. Its session is this file, user.vdat and store/'s keys.
+UBISOFT_LOGIN = "ConnectSecureStorage.dat"
+UBISOFT_FILES = (UBISOFT_LOGIN, "settings.yaml", "user.vdat")
+UBISOFT_KEY = re.compile(r"store/[0-9A-Za-z_-]+\.bin")
 UNIFIED_AUTH_KEY = r"Software\Blizzard Entertainment\Battle.net\UnifiedAuth"
 CRYPTOGRAPHY_KEY = r"Software\Microsoft\Cryptography"
 
@@ -374,18 +379,21 @@ def _collect_ubisoft_runtime(roots: Roots) -> dict[str, Any] | None:
     root = wine_root(roots.ubisoft_prefix)
     folder = _user_dir(root) / "AppData/Local/Ubisoft Game Launcher"
     try:
-        storage = (folder / "ConnectSecureStorage.dat").read_bytes()
+        storage = (folder / UBISOFT_LOGIN).read_bytes()
         guid = machine_guid((root / "system.reg").read_text(encoding="utf-8", errors="surrogateescape"))
     except OSError:
         return None
     if not storage or not guid:
         return None
-    files = {}
-    for name in UBISOFT_FILES:
+    files = {UBISOFT_LOGIN: _b64(storage)}
+    keys = sorted(f"store/{path.name}" for path in (folder / "store").glob("*.bin"))
+    for name in (*UBISOFT_FILES[1:], *keys):
         try:
             files[name] = _b64((folder / name).read_bytes())
+        except FileNotFoundError:
+            pass            # an older Connect has no store/
         except OSError:
-            pass
+            return None     # there but unreadable: part of a session signs in nowhere
     return {"files": files, "machineGuid": guid}
 
 
@@ -506,10 +514,25 @@ def apply_ubisoft_runtime(prefix: Path, entry: dict[str, Any]) -> bool:
     reg = root / "system.reg"
     if not exe.is_file() or not reg.is_file() or wineserver_running(prefix):
         return False
+    # Only the names we know: a bundle cannot write anywhere else. All decoded
+    # before the old session goes, so a damaged one costs nothing.
+    files = {str(name): _unb64(b64) for name, b64 in (entry.get("files") or {}).items()
+             if name in UBISOFT_FILES or UBISOFT_KEY.fullmatch(str(name))}
+    login = files.pop(UBISOFT_LOGIN, b"")
+    if not login:
+        return True   # nothing to put in: done
     folder = _user_dir(root) / "AppData/Local/Ubisoft Game Launcher"
-    for name in UBISOFT_FILES:
-        if (b64 := (entry.get("files") or {}).get(name)) is not None:
-            write_private(folder / name, _unb64(b64))
+    # The prefix's earlier session goes first: Connect must never see one's
+    # user.vdat with the other's keys. The login itself is written last.
+    (folder / "user.vdat").unlink(missing_ok=True)
+    store = folder / "store"
+    if store.is_symlink() or store.is_file():
+        store.unlink()
+    elif store.exists():
+        shutil.rmtree(store)
+    for name, data in files.items():
+        write_private(folder / name, data)
+    write_private(folder / UBISOFT_LOGIN, login)
     text = reg.read_text(encoding="utf-8", errors="surrogateescape")
     replace_registry(reg, set_machine_guid(text, str(entry["machineGuid"])))
     return True

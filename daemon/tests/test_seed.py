@@ -90,6 +90,10 @@ def signed_in_home(home: Path) -> None:
     lg.mkdir(parents=True)
     (lg / "ConnectSecureStorage.dat").write_bytes(b"\x01\x02storage")
     (lg / "settings.yaml").write_text("a: 1\n")
+    (lg / "user.vdat").write_bytes(b"names key-a")
+    (lg / "store").mkdir()
+    (lg / "store/0a1b.bin").write_bytes(b"key-a")
+    (lg / "store/2c3d.bin").write_bytes(b"key-b")
     (ubi / "system.reg").write_text(SYSTEM_REG)
     bn = home / "Games/prefixes/battlenet-client"
     (bn / "drive_c/users/steamuser/AppData/Roaming/Battle.net").mkdir(parents=True)
@@ -320,6 +324,107 @@ class UnlockTest(unittest.TestCase):
         with mock.patch.object(sa, "wineserver_running", return_value=True):
             self.assertEqual(self.ctx.seed.apply_pending_runtimes(), [])
         self.assertIn(sa.BATTLENET_RUNTIME, self.ctx.seed.rpc_status()["runtimesPending"])
+
+
+class UbisoftSessionTest(unittest.TestCase):
+    """Connect's login, user.vdat and store/ keys travel as one session."""
+
+    SESSION = {"ConnectSecureStorage.dat": b"\x01\x02storage", "settings.yaml": b"a: 1\n",
+               "user.vdat": b"names key-a", "store/0a1b.bin": b"key-a", "store/2c3d.bin": b"key-b"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source, self.target = Path(tmp.name) / "a", Path(tmp.name) / "b"
+        signed_in_home(self.source)
+        self.prefix = self.target / ".local/share/optima/connect-prefix"
+        exe = self.prefix / "drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        self.other = SYSTEM_REG.replace("e253629b", "99999999")
+        (self.prefix / "system.reg").write_text(self.other)
+        self.folder = self.folder_in(self.prefix)
+        pt = mock.patch.object(sa, "wineserver_running", return_value=False)
+        pt.start()
+        self.addCleanup(pt.stop)
+
+    @staticmethod
+    def folder_in(prefix: Path) -> Path:
+        return prefix / "drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher"
+
+    def collect(self):
+        return sa.collect_accounts(sa.Roots.for_home(self.source), include={sa.UBISOFT_RUNTIME},
+                                   keyring=False)["accounts"].get(sa.UBISOFT_RUNTIME)
+
+    def old_session(self):
+        (self.folder / "store").mkdir(parents=True)
+        for name, data in {"ConnectSecureStorage.dat": b"old", "user.vdat": b"old vdat", "store/old.bin": b"old key",
+                           "store/0a1b.bin": b"old key-a", "other.txt": b"mine"}.items():
+            (self.folder / name).write_bytes(data)
+
+    def there(self) -> dict[str, bytes]:
+        return {str(p.relative_to(self.folder)): p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
+
+    def test_the_whole_session_is_carried(self):
+        self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, json.loads(json.dumps(self.collect()))))
+        self.assertEqual(self.there(), self.SESSION)
+        self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in self.folder.rglob("*") if p.is_file()))
+
+    def test_nothing_of_an_earlier_session_is_left(self):
+        self.old_session()
+        self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, self.collect()))
+        self.assertEqual(self.there(), {**self.SESSION, "other.txt": b"mine"})
+
+    def test_a_seed_without_user_vdat_or_keys_leaves_no_old_ones(self):
+        """An older Connect's session, or a stick written before store/ was carried."""
+        for path in (self.folder_in(self.source / ".local/share/optima/connect-prefix")).glob("store/*"):
+            path.unlink()
+        (self.folder_in(self.source / ".local/share/optima/connect-prefix") / "user.vdat").unlink()
+        self.old_session()
+        self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, self.collect()))
+        self.assertEqual(set(self.there()), {"ConnectSecureStorage.dat", "settings.yaml", "other.txt"})
+
+    def test_the_login_is_written_last(self):
+        written = []
+        real = sa.write_private
+        with mock.patch.object(sa, "write_private", side_effect=lambda p, d: (written.append(p.name), real(p, d))):
+            sa.apply_ubisoft_runtime(self.prefix, self.collect())
+        self.assertEqual(written[-1], "ConnectSecureStorage.dat")
+
+    def test_a_damaged_or_empty_seed_leaves_the_session_alone(self):
+        self.old_session()
+        before = self.there()
+        entry = self.collect()
+        entry["files"]["store/0a1b.bin"] = "not base64!"
+        with self.assertRaises(ValueError):
+            sa.apply_ubisoft_runtime(self.prefix, entry)
+        self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, {"files": {}, "machineGuid": "x"}))
+        self.assertEqual(self.there(), before)
+        self.assertEqual((self.prefix / "system.reg").read_text(), self.other)
+
+    def test_a_running_connect_keeps_its_session(self):
+        self.old_session()
+        before = self.there()
+        with mock.patch.object(sa, "wineserver_running", return_value=True):
+            self.assertFalse(sa.apply_ubisoft_runtime(self.prefix, self.collect()))
+        self.assertEqual(self.there(), before)
+
+    def test_a_bundle_writes_only_connects_own_files(self):
+        entry = self.collect()
+        for name in ("store/../../x.bin", "../x.bin", "store/a/b.bin", "/tmp/x.bin", "store/x.exe", "store/x.bin\n"):
+            entry["files"][name] = "eA=="
+        sa.apply_ubisoft_runtime(self.prefix, entry)
+        self.assertEqual(self.there(), self.SESSION)
+
+    def test_an_unreadable_part_carries_nothing(self):
+        real = Path.read_bytes
+
+        def read(path):
+            if path.name == "0a1b.bin":
+                raise PermissionError(path)
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", read):
+            self.assertIsNone(self.collect())
 
 
 class SplitSeedTest(unittest.TestCase):

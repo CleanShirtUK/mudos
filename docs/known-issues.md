@@ -721,8 +721,10 @@ Phase 0 of USB account seeding, BC-250 to a desktop with the same Proton:
 - **Xbox (Xodus)** needs all four keyring items (`user-accounts-v2`,
   `nexus-subscription-v2`, `device-tokens`, `dev_license`); user tokens alone fail
   with `ticket-interaction-required 8004883E`. Both machines stay signed in.
-- **Ubisoft Connect** moves with `ConnectSecureStorage.dat` (+ `settings.yaml`,
-  `user.vdat`) and the prefix's MachineGuid, but its remember-me token is single
+- **Ubisoft Connect** moves with `ConnectSecureStorage.dat`, `user.vdat` and
+  `store/*.bin` as one set (+ `settings.yaml`) and the prefix's MachineGuid.
+  Since Connect 175 `user.vdat` is encrypted with the `store/` key it names;
+  seeds left `store/` out until 2026-12-23. Its remember-me token is single
   use: the first machine to start Connect consumes it, and the other then shows
   the login. A seeded Connect runtime works only if the desktop never starts
   Connect after collecting it. The Mudos Desktop flow collects right after
