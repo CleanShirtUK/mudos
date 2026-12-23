@@ -19,7 +19,22 @@ ShaderEffect {
     // sideways speed it swung about from frame to frame (thin bands flying).
     readonly property real leaning: 0
     fragmentShader: "qrc:/shaders/cardsheen.frag.qsb"
-    onSelectedChanged: if (selected && wanted) { sweeping.restart(); idling.restart() } else idling.stop()
+    // The sweep starts once the lens has landed on the card (Motion.lensMoving),
+    // whichever way it came: started at once, it ran under the moving lens on
+    // a sideways move and was only seen on vertical ones.
+    property bool lensed: false
+    property bool waiting: false
+    function sweepNow() { waiting = false; landed.stop(); sweeping.restart(); idling.restart() }
+    onSelectedChanged: {
+        if (selected && wanted) { if (lensed) { waiting = true; landed.restart() } else sweepNow() }
+        else { waiting = false; landed.stop(); idling.stop() }
+    }
+    Connections {
+        target: Motion
+        enabled: sheen.waiting
+        function onLensMovingChanged() { if (!Motion.lensMoving) sheen.sweepNow() }
+    }
+    Timer { id: landed; interval: 700; onTriggered: sheen.sweepNow() }   // a lens that never moved
     NumberAnimation on sweep { id: sweeping; running: false; from: 0; to: 1.001; duration: Motion.ms(620); easing.type: Easing.OutCubic }
     // The slow glint pauses with the rest of the ambient motion (Ui.ambient):
     // left running it kept the whole screen redrawing on an idle console.

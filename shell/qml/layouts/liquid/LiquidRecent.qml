@@ -224,21 +224,26 @@ FocusScope {
             wrapMode: Text.WordWrap
         }
         Glass {   // the description has a panel behind it (owner, 2026-12-23); the facts do not
-            visible: aboutText.visible && aboutText.text !== ""
+            id: aboutPanel
+            visible: opacity > 0.01
             x: aboutText.x + aboutText.width - aboutText.contentWidth - 28
             y: aboutText.y - tab.aboutPad
             width: aboutText.contentWidth + 56
             height: aboutText.contentHeight + 2 * tab.aboutPad
             radius: Theme.radiusLarge
-            opacity: aboutText.opacity
-            transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(tab.factsShown + 3)) }
-            Behavior on height { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
-            Behavior on x { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
-            Behavior on width { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
+            opacity: tab.aboutPanelIn
+            scale: 0.96 + 0.04 * tab.aboutPanelIn
+            transformOrigin: Item.TopRight
+            // Its size eases to new words (as the side panels do), but not
+            // while it comes or goes: it appears at its size.
+            readonly property bool easing: Motion.full && tab.aboutPanelIn > 0.99
+            Behavior on height { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
+            Behavior on x { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
+            Behavior on width { enabled: aboutPanel.easing; NumberAnimation { duration: Motion.ms(260); easing.type: Easing.OutCubic } }
         }
         Text {   // what it is: whole lines only (never clip)
             id: aboutText
-            visible: tab.aboutLines > 0 && tab.about !== ""
+            visible: tab.aboutDisplayed !== ""
             // At the right, set to the right edge: it balances the title and
             // facts at the left.
             width: Math.min(820, parent.width - (tab.factsShown > 0 ? tab.factsWidth + 80 : 0))
@@ -246,7 +251,7 @@ FocusScope {
             x: parent.width - width - 28   // inside its panel, which ends at the margin
             horizontalAlignment: Text.AlignRight
             y: tab.aboutTextTop - tab.aboutTop + tab.aboutPad
-            text: tab.aboutShown
+            text: tab.aboutDisplayed
             color: Qt.rgba(1, 1, 1, 0.9)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -256,9 +261,48 @@ FocusScope {
             maximumLineCount: Math.max(1, tab.aboutLines)
             elide: Text.ElideRight
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
-            opacity: tab.wordIn(tab.factsShown + 3)
-            transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(tab.factsShown + 3)) }
+            opacity: tab.aboutTextIn * tab.aboutPanelIn
         }
+    }
+    // The description's panel comes and goes, and its words change, as the
+    // side panels' do (DetailPanel): it fades and grows in when there is a
+    // description, fades out when there is none; between two, the words fade
+    // out, the panel eases to the new size, and the new words fade in.
+    property string aboutDisplayed: ""
+    property real aboutPanelIn: 0
+    property real aboutTextIn: 1
+    onAboutShownChanged: aboutSwap.go()
+    QtObject {
+        id: aboutSwap
+        function go() {
+            const next = tab.aboutShown
+            aboutChange.stop(); aboutSpawn.stop(); aboutDespawn.stop()
+            if (!Motion.full) {
+                tab.aboutDisplayed = next; tab.aboutPanelIn = next ? 1 : 0; tab.aboutTextIn = 1
+                return
+            }
+            if (next === tab.aboutDisplayed) { if (next) aboutSpawn.start(); return }
+            if (!next) { aboutDespawn.start(); return }
+            if (tab.aboutDisplayed === "" || tab.aboutPanelIn < 0.5) {
+                tab.aboutDisplayed = next; tab.aboutTextIn = 1; aboutSpawn.start()
+            } else aboutChange.start()
+        }
+    }
+    NumberAnimation { id: aboutSpawn; target: tab; property: "aboutPanelIn"; to: 1; duration: Motion.ms(280); easing.type: Easing.OutCubic }
+    SequentialAnimation {
+        id: aboutDespawn
+        NumberAnimation { target: tab; property: "aboutPanelIn"; to: 0; duration: Motion.ms(200); easing.type: Easing.InCubic }
+        PropertyAction { target: tab; property: "aboutDisplayed"; value: "" }
+    }
+    SequentialAnimation {
+        id: aboutChange
+        ParallelAnimation {
+            NumberAnimation { target: tab; property: "aboutTextIn"; to: 0; duration: Motion.ms(120); easing.type: Easing.InQuad }
+            NumberAnimation { target: tab; property: "aboutPanelIn"; to: 1; duration: Motion.ms(120) }
+        }
+        ScriptAction { script: tab.aboutDisplayed = tab.aboutShown }
+        PauseAnimation { duration: Motion.ms(80) }
+        NumberAnimation { target: tab; property: "aboutTextIn"; to: 1; duration: Motion.ms(240); easing.type: Easing.OutCubic }
     }
 
     ListView {

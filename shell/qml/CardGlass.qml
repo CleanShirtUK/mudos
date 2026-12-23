@@ -22,8 +22,16 @@ LiquidGlass {
     }
     Timer { id: release; interval: 1200; onTriggered: bezel.held = false }   // in case the lens never moved
     readonly property bool givenWay: lensed && (selected || held)
-    opacity: givenWay ? 0 : 1
-    Behavior on opacity { enabled: !bezel.givenWay; NumberAnimation { duration: Motion.ms(320); easing.type: Easing.OutCubic } }
+    // Driven here, not by a Behavior switched by the same flag (which of the
+    // two updated first decided whether it faded or popped back).
+    opacity: 1
+    onGivenWayChanged: {
+        if (givenWay) { comeBack.stop(); opacity = 0 }
+        else if (Motion.full) comeBack.restart()
+        else opacity = 1
+    }
+    Component.onCompleted: if (givenWay) opacity = 0
+    NumberAnimation { id: comeBack; target: bezel; property: "opacity"; to: 1; duration: Motion.ms(360); easing.type: Easing.InOutSine }
     visible: Theme.surfaceStyle.material === "liquid" && opacity > 0.01
     radius: Theme.radius + 8
     bevel: 18

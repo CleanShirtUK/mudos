@@ -91,8 +91,9 @@ Item {
     height: Math.max(0, dh - 2 * thinY)
 
     // Still on its way to the target (any edge not there yet).
-    readonly property bool moving: flowing && (Math.abs(l - tx) > 0.5 || Math.abs(r - tx - tw) > 0.5
-                                               || Math.abs(t - ty) > 0.5 || Math.abs(b - ty - th) > 0.5)
+    // (Within 3 px it has landed: the springs' last small wobble does not count.)
+    readonly property bool moving: flowing && (Math.abs(l - tx) > 3 || Math.abs(r - tx - tw) > 3
+                                               || Math.abs(t - ty) > 3 || Math.abs(b - ty - th) > 3)
     // How fast it is going sideways (px/s, smoothed): cards lean with it.
     property real velocity: 0
     property real lastX: 0

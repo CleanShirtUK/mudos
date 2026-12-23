@@ -256,6 +256,7 @@ Item {
     CardSheen {   // light across it as it is chosen (Liquid)
         anchors.fill: parent
         selected: card.selected
+        lensed: card.lensed
         lean: card.lean
     }
     FocusRing {
