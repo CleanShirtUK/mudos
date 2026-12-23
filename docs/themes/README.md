@@ -137,6 +137,12 @@ keeps every screen readable from the sofa.
     screen keep their size and place: grids do not re-divide their space as
     the count grows, and a model is updated, not replaced, so delegates on
     screen are not rebuilt.
+  - Menus have a fixed set of rows (user rule, 2026-12-23): every option is
+    always listed in the same place, and one that does not apply to this
+    game (or is not known yet) is greyed out with a line saying why, not
+    left out. Lists whose length varies (a game's ports and community
+    clients) sit behind one row that opens them (GameDetailPage's Other
+    versions).
   - Art fades in over its placeholder tile (`GameArt`), never from nothing.
   - The centred `Notice` with dots is for a wait with no shape to show yet
     (connecting, signing in). Failed and empty states stay `Notice`

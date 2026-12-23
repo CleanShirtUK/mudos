@@ -36,7 +36,8 @@ FocusScope {
     readonly property var items: {
         if (open < 0)
             return rows.map((r, i) => ({
-                text: r.label, detail: r.value || "",
+                text: r.label, detail: r.value || "", subtitle: r.subtitle || "",
+                enabled: r.enabled !== false, danger: !!r.danger,
                 action: () => {
                     if (r.action) { sheet.hide(); r.action(); return }
                     sheet.open = i

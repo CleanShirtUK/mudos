@@ -81,8 +81,12 @@ FocusScope {
     }
     // Where its saves are kept (saves.status): Steam Cloud, Epic, GOG, RomM.
     property var saves: null
+    // Whether each reply the menu waits on is in (its row says Checking… till then).
+    property bool savesIn: false
+    property bool achievementsIn: false
+    property bool portsIn: false
     function loadSaves() {
-        Backend.call("saves.status", { gameId: gameId }, (r, err) => { if (!err) page.saves = r })
+        Backend.call("saves.status", { gameId: gameId }, (r, err) => { if (!err) page.saves = r; page.savesIn = true })
     }
     function savesLine(s) {
         if (s.state === "conflict") return "Changed here and on " + s.serviceName + ": choose which to keep"
@@ -115,13 +119,13 @@ FocusScope {
     // here, every one on AchievementsPage.
     property var achievements: null
     function loadAchievements() {
-        Backend.call("achievements.forGame", { gameId: gameId }, (r, err) => { if (!err) page.achievements = r })
+        Backend.call("achievements.forGame", { gameId: gameId }, (r, err) => { if (!err) page.achievements = r; page.achievementsIn = true })
     }
     // PC ports and recompilations that play this game: [{slug, project, how,
     // gameId (the port's), installed}]. They are only ever shown here.
     property var ports: []
     function loadPorts() {
-        Backend.call("ports.forGame", { gameId: gameId }, (r, err) => { if (!err) page.ports = r || [] })
+        Backend.call("ports.forGame", { gameId: gameId }, (r, err) => { if (!err) page.ports = r || []; page.portsIn = true })
     }
     property var storageInfo: ({ drives: [] })
     function loadStorage() {
@@ -166,132 +170,193 @@ FocusScope {
         else if (Buttons.is(event, Buttons.y) && game && game.id) { page.openMore(); event.accepted = true }
     }
 
+    // The menu: the same rows for every game, in the same places (no rows
+    // arriving as replies come in, no menu of a different length from one
+    // game to the next). A row that does not apply is greyed out and says
+    // why; the variable lists (ports, community clients) are behind Other
+    // versions.
     readonly property var actionItems: {
         const g = game
         if (!g || !g.id) return []
         const items = []
+        const grey = (text, why) => ({ text: text, subtitle: why, enabled: false })
+
+        // 1. What to do with it now.
+        const launcher = g.partnerLauncher ? Format.providerName(g.partnerLauncher) : ""
+        const partnerProv = g.partnerLauncher ? Backend.providers.find(p => p.id === g.partnerLauncher) : null
         if (running) {
-            items.push({ text: "Resume", action: () => shell.resumeGame() })
-            items.push({ text: "Quit game", danger: true, action: () => shell.quitGame() })
+            items.push({ text: qsTr("Resume"), action: () => shell.resumeGame() })
         } else if (job) {
-            items.push({ text: "Cancel " + (job.kind === "uninstall" ? "uninstall" : "download"),
-                         subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "", action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
+            items.push({ text: job.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel download"),
+                         subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "",
+                         action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
         } else if (g.unsupported) {
-            // Nothing to install or play: the reason is shown above.
+            items.push(grey(qsTr("Play"), qsTr("Cannot run on this console")))
         } else if (g.installed && page.rescued && !page.activeClient) {
-            // The original cannot start here: its community client first (below).
+            // The original cannot start here: a community client first.
+            items.push({ text: qsTr("Play"), subtitle: qsTr("Choose a community client first"),
+                         action: () => page.openVersions() })
         } else if (g.installed) {
-            items.push({ text: "Play", subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
+            items.push({ text: qsTr("Play"), subtitle: page.activeClient ? qsTr("With %1").arg(page.activeClient.name)
                                                  : page.clients.some(c => c.installed) ? qsTr("Original game")
                                                  : page.ports.some(p => p.installed)
-                                                 ? (page.playingWith ? "With " + page.playingWith : "Original game")
+                                                 ? (page.playingWith ? qsTr("With %1").arg(page.playingWith) : qsTr("Original game"))
                                                  : "", action: () => shell.launch(g.id) })
+        } else if (g.partnerLauncher && (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall)
+                   && g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
+            // Installing needs the Xbox account linked: that first.
+            items.push({ text: qsTr("Link Xbox account"),
+                         subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
+                         action: () => shell.openXboxLinkPage(partnerProv, null) })
+        } else if (g.partnerLauncher && g.partnerLinkUrl && !(g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall)
+                   && !g.partnerReady) {
+            items.push({ text: qsTr("Link Xbox account"),
+                         subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
+                         action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
         } else if (g.partnerLauncher) {
-            const launcher = Format.providerName(g.partnerLauncher)
-            if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
-                items.push({ text: qsTr("Install"),
-                             subtitle: !g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
-                                       : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
-                                       : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
-                                       : g.partnerNativeInstall ? qsTr("Downloads in Mudos · %1").arg(launcher)
-                                       : qsTr("Installs with %1").arg(launcher),
-                             detail: Format.bytes(g.downloadSize),
-                             action: () => shell.installPartner(g.id) })
-            } else {
-                items.push({ text: qsTr("Install"),
-                             subtitle: !g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
-                                       : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
-                                       : qsTr("Opens %1 to install").arg(launcher),
-                             action: () => shell.installPartner(g.id) })
-            }
+            const flow = g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall
+            items.push({ text: qsTr("Install"),
+                         subtitle: flow ? (!g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
+                                           : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
+                                           : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
+                                           : g.partnerNativeInstall ? qsTr("Downloads in Mudos · %1").arg(launcher)
+                                           : qsTr("Installs with %1").arg(launcher))
+                                        : (!g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
+                                           : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
+                                           : qsTr("Opens %1 to install").arg(launcher)),
+                         detail: flow ? Format.bytes(g.downloadSize) : "",
+                         action: () => shell.installPartner(g.id) })
         } else {
-            items.push({ text: "Install", detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
+            items.push({ text: qsTr("Install"), detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
         }
-        if (!running && !job && !g.unsupported && !g.installed && g.partnerLauncher) {
-            const launcher = Format.providerName(g.partnerLauncher)
-            if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
-                const partnerProv = Backend.providers.find(p => p.id === g.partnerLauncher)
-                if (g.partnerAccountSignedIn && !g.partnerXboxLinked && partnerProv && partnerProv.xboxLink) {
-                    items.push({ text: qsTr("Link Xbox account"),
-                                 subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
-                                 action: () => shell.openXboxLinkPage(partnerProv, null) })
-                }
-            } else if (g.partnerLinkUrl) {
-                items.push({ text: qsTr("Link Xbox account"),
-                             subtitle: qsTr("Connect Xbox to %1 for Game Pass access").arg(launcher),
-                             action: () => shell.openPartnerLinkPage(g.partnerLauncher, launcher, g.partnerLinkUrl, null) })
-            }
-        }
+
+        // 2. Other versions: native ports and community clients.
+        const versions = page.versionRows()
+        items.push(!page.portsIn ? grey(qsTr("Other versions"), qsTr("Checking…"))
+                   : versions.length && !running && !job
+                   ? { text: qsTr("Other versions"),
+                       subtitle: page.versionsLine(),
+                       action: () => page.openVersions() }
+                   : grey(qsTr("Other versions"), running || job ? qsTr("Not while it is busy")
+                                                  : qsTr("No native port or community client")))
+
+        // 3. Achievements.
+        const a = page.achievements
+        items.push(!page.achievementsIn ? grey(qsTr("Achievements"), qsTr("Checking…"))
+                   : a && a.supported && (a.total > 0 || a.signIn)
+                   ? { text: qsTr("Achievements"),
+                       subtitle: a.signIn ? a.signIn
+                                 : qsTr("%1 of %2 unlocked").arg(a.unlocked).arg(a.total) + "  ·\u00a0" + a.sourceName,
+                       detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
+                       action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) }
+                   : grey(qsTr("Achievements"), qsTr("None for this game")))
+
+        // 4. Cloud saves.
+        const sv = page.saves
+        items.push(!page.savesIn ? grey(qsTr("Cloud saves"), qsTr("Checking…"))
+                   : sv && sv.supported && (g.installed || sv.syncedAt)
+                   ? { text: qsTr("Cloud saves"), subtitle: page.savesLine(sv),
+                       detail: sv.state === "conflict" ? qsTr("Choose") : "",
+                       action: () => page.openSaves() }
+                   : grey(qsTr("Cloud saves"), sv && sv.supported ? qsTr("Once it is installed")
+                                               : qsTr("Not synced for this game")))
+
+        // 5. Mods.
+        items.push(g.supportsMods && !running && !g.unsupported
+                   ? { text: qsTr("Mods"), action: () => shell.push(Qt.resolvedUrl("ModsPage.qml"), {
+                         shell: shell, gameId: g.id, gameTitle: g.title }) }
+                   : grey(qsTr("Mods"), g.supportsMods ? qsTr("Not while it is running") : qsTr("No mod support for this game")))
+
+        // 6. About this game.
+        const more = page.shortText.length < page.fullText.length
+        items.push(page.trailer || page.shots.length || more
+                   ? { text: qsTr("About this game"),
+                       subtitle: [more ? qsTr("The full description") : "",
+                                  page.trailer ? qsTr("Trailer") : "",
+                                  page.shots.length === 1 ? qsTr("1 screenshot") : page.shots.length ? qsTr("%1 screenshots").arg(page.shots.length) : ""].filter(x => x).join("  ·\u00a0"),
+                       action: () => page.openAbout() }
+                   : grey(qsTr("About this game"), qsTr("Nothing more than above")))
+
+        // 7. Uninstall (Quit game while it runs).
+        if (running)
+            items.push({ text: qsTr("Quit game"), danger: true, action: () => shell.quitGame() })
+        else if (g.installed && !job && page.hasOwnInstall && !g.managedInstall)
+            items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true,
+                         action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
+                                                   qsTr("Your saves stay on the console."), qsTr("Uninstall"),
+                                                   () => Backend.call("library.uninstall", { gameId: g.id })) })
+        else
+            items.push(grey(qsTr("Uninstall"), job ? qsTr("Not while it is busy")
+                                              : g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
+                                              : g.installed ? qsTr("Installed through a native version: see Other versions")
+                                              : qsTr("Not installed")))
+
+        // 8. Everything else.
+        items.push({ text: qsTr("More…"), action: () => page.openMore() })
+        return items
+    }
+
+    // ---- Other versions: native ports and community clients -------------------
+    readonly property var portsOffered: page.ports.filter(p => !p.installed && (page.filesReady || p.how === "pc"))
+    function versionsLine() {
+        const n = portsOffered.length + page.ports.filter(p => p.installed).length + page.clients.length
+        if (page.activeClient) return qsTr("Playing with %1").arg(page.activeClient.name)
+        if (page.playingWith) return qsTr("Playing with %1").arg(page.playingWith)
+        return n === 1 ? qsTr("1 available") : qsTr("%1 available").arg(n)
+    }
+    function versionRows() {
+        const g = game
+        if (!g || !g.id || g.unsupported || g.partnerLauncher) return []
+        const rows = []
         // A native version of it (a fan-made port or recompilation): one
         // press, one download. Built on the game's own files: a PC game not
         // installed yet is fetched from its store as part of the same job.
-        if (!running && !job && !g.unsupported && !g.partnerLauncher)
-            for (const p of page.ports.filter(p => !p.installed)) {
-                if (!page.filesReady && p.how !== "pc") continue
-                items.push({ text: (page.filesReady ? "Play with " : "Install with ") + p.project,
-                             subtitle: p.noBuild ? "Cannot run on this console yet"
-                                       : page.filesReady ? "Native version: uses your copy of the game"
-                                       : "Native version: gets the game too, one download",
-                             enabled: !p.noBuild,
-                             action: () => shell.installPort(g.id, p.slug) })
-            }
+        for (const p of portsOffered)
+            rows.push({ label: (page.filesReady ? qsTr("Play with %1") : qsTr("Install with %1")).arg(p.project),
+                        subtitle: p.noBuild ? qsTr("Cannot run on this console yet")
+                                  : page.filesReady ? qsTr("Native version: uses your copy of the game")
+                                  : qsTr("Native version: gets the game too, one download"),
+                        enabled: !p.noBuild,
+                        action: () => shell.installPort(g.id, p.slug) })
+        for (const p of page.ports.filter(p => p.installed))
+            rows.push({ label: qsTr("Uninstall %1").arg(p.project), danger: true,
+                        subtitle: qsTr("Installed. Which version Play starts is in More…"),
+                        action: () => confirm.ask(qsTr("Uninstall %1?").arg(p.project), qsTr("The game itself stays."), qsTr("Uninstall"),
+                                                  () => Backend.call("library.uninstall", { gameId: p.gameId })) })
         // Community clients: install one, choose whether Play uses it, remove it.
-        if (!running && !job)
-            for (const c of page.clients) {
-                if (!c.installed) {
-                    const needsGame = c.layout === "overlay" && !g.installed
-                    items.push({ text: qsTr("Install %1").arg(c.name),
-                                 subtitle: needsGame ? qsTr("Install %1 first: %2 goes into its folder").arg(g.title).arg(c.name)
-                                           : c.summary,
-                                 enabled: !needsGame,
-                                 action: () => page.clientCall("clients.install", c,
-                                                               () => shell.toast(qsTr("Added to downloads"), "info", shell.gameImage(g.id))) })
-                    continue
-                }
-                if (!page.rescued || c.enabled === false)
-                    items.push({ text: c.enabled ? qsTr("Play the original game") : qsTr("Play with %1").arg(c.name),
-                                 subtitle: c.enabled ? qsTr("%1 stays installed").arg(c.name)
-                                           : qsTr("%1 %2").arg(c.name).arg(c.version),
-                                 action: () => Backend.call("clients.setEnabled",
-                                                            { gameId: g.id, client: c.id, enabled: !c.enabled },
-                                                            function (r, error) { if (error) shell.notice(c.name, error) }) })
-                items.push({ text: qsTr("Remove %1").arg(c.name), danger: true,
-                             subtitle: c.layout === "overlay" ? qsTr("The game's own files come back")
-                                       : qsTr("The game itself stays installed"),
-                             action: () => confirm.ask(qsTr("Remove %1?").arg(c.name),
-                                                       c.layout === "overlay"
-                                                       ? qsTr("Its files leave %1's folder; mods you added stay.").arg(g.title)
-                                                       : qsTr("Its folder is deleted. %1 stays installed.").arg(g.title),
-                                                       qsTr("Remove"), () => page.clientCall("clients.remove", c)) })
+        for (const c of page.clients) {
+            if (!c.installed) {
+                const needsGame = c.layout === "overlay" && !g.installed
+                rows.push({ label: qsTr("Install %1").arg(c.name),
+                            subtitle: needsGame ? qsTr("Install %1 first: %2 goes into its folder").arg(g.title).arg(c.name)
+                                      : c.summary,
+                            enabled: !needsGame,
+                            action: () => page.clientCall("clients.install", c,
+                                                          () => shell.toast(qsTr("Added to downloads"), "info", shell.gameImage(g.id))) })
+                continue
             }
-        const a = page.achievements
-        if (a && a.supported && (a.total > 0 || a.signIn))
-            items.push({ text: "Achievements",
-                         subtitle: a.signIn ? a.signIn
-                                   : a.unlocked + " of " + a.total + " unlocked  ·\u00a0" + a.sourceName,
-                         detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
-                         action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) })
-        const sv = page.saves
-        if (sv && sv.supported && (g.installed || sv.syncedAt))
-            items.push({ text: "Cloud saves", subtitle: page.savesLine(sv),
-                         detail: sv.state === "conflict" ? "Choose" : "",
-                         action: () => page.openSaves() })
-        if (g.installed && !running && !job && page.hasOwnInstall && !g.managedInstall)
-            items.push({ text: "Uninstall", detail: Format.bytes(g.installSize), danger: true,
-                         action: () => confirm.ask("Uninstall " + g.title + "?",
-                                                   "Your saves stay on the console.", "Uninstall",
-                                                   () => Backend.call("library.uninstall", { gameId: g.id })) })
-        if (g.supportsMods && !running && !g.unsupported)
-            items.push({ text: qsTr("Mods"), action: () => shell.push(Qt.resolvedUrl("ModsPage.qml"), {
-                shell: shell, gameId: g.id, gameTitle: g.title
-            }) })
-        if (page.trailer || page.shots.length || page.shortText.length < page.fullText.length)
-            items.push({ text: "About this game",
-                         subtitle: [page.shortText.length < page.fullText.length ? "The full description" : "",
-                                    page.trailer ? "Trailer" : "", page.shots.length ? page.shots.length + " screenshots" : ""].filter(x => x).join("  ·\u00a0"),
-                         action: () => page.openAbout() })
-        items.push({ text: "More…", action: () => page.openMore() })
-        return items
+            if (!page.rescued || c.enabled === false)
+                rows.push({ label: c.enabled ? qsTr("Play the original game") : qsTr("Play with %1").arg(c.name),
+                            subtitle: c.enabled ? qsTr("%1 stays installed").arg(c.name)
+                                      : qsTr("%1 %2").arg(c.name).arg(c.version),
+                            action: () => Backend.call("clients.setEnabled",
+                                                       { gameId: g.id, client: c.id, enabled: !c.enabled },
+                                                       function (r, error) { if (error) shell.notice(c.name, error) }) })
+            rows.push({ label: qsTr("Remove %1").arg(c.name), danger: true,
+                        subtitle: c.layout === "overlay" ? qsTr("The game's own files come back")
+                                  : qsTr("The game itself stays installed"),
+                        action: () => confirm.ask(qsTr("Remove %1?").arg(c.name),
+                                                  c.layout === "overlay"
+                                                  ? qsTr("Its files leave %1's folder; mods you added stay.").arg(g.title)
+                                                  : qsTr("Its folder is deleted. %1 stays installed.").arg(g.title),
+                                                  qsTr("Remove"), () => page.clientCall("clients.remove", c)) })
+        }
+        return rows
+    }
+    function openVersions() {
+        versionsSheet.title = qsTr("Other versions")
+        versionsSheet.rows = versionRows()
+        versionsSheet.show()
     }
 
     function openMore() {
@@ -660,6 +725,7 @@ FocusScope {
     ConfirmDialog { id: confirm; anchors.fill: parent; returnFocus: actions }
     OptionsSheet { id: more; anchors.fill: parent; title: page.game.title || ""; returnFocus: actions }
     OptionsSheet { id: savesSheet; anchors.fill: parent; returnFocus: actions }
+    OptionsSheet { id: versionsSheet; anchors.fill: parent; returnFocus: actions }
 
     HintBar {
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 56 }
