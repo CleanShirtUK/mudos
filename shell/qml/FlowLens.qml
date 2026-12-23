@@ -171,4 +171,26 @@ Item {
         hollow: lens.hollow
     }
     Item { id: extra; anchors.fill: parent }
+
+    // Motion blur at speed (a space's lens flying in, a quick run along a
+    // row): the glass is drawn smeared along its way, by as much as it moves
+    // in about a frame, and sharp again as it slows.
+    readonly property real smear: Motion.full ? Math.min(70, Math.abs(velocity) / 60 * 0.8) : 0
+    readonly property bool blurring: smear > 6 && visible
+    readonly property real blurPad: 48
+    ShaderEffectSource {
+        id: shot
+        sourceItem: lens.blurring ? glassItem : null
+        hideSource: lens.blurring
+        live: true
+        visible: false
+        sourceRect: Qt.rect(-lens.blurPad, 0, lens.width + 2 * lens.blurPad, lens.height)
+    }
+    ShaderEffect {
+        visible: lens.blurring
+        x: -lens.blurPad; width: lens.width + 2 * lens.blurPad; height: lens.height
+        property var source: shot
+        property real amount: lens.smear / Math.max(1, width)
+        fragmentShader: "qrc:/shaders/motionblur.frag.qsb"
+    }
 }
