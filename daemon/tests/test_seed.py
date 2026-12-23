@@ -326,11 +326,12 @@ class UnlockTest(unittest.TestCase):
         self.assertIn(sa.BATTLENET_RUNTIME, self.ctx.seed.rpc_status()["runtimesPending"])
 
 
+CONNECT_SESSION = {"ConnectSecureStorage.dat": b"\x01\x02storage", "settings.yaml": b"a: 1\n",
+                   "user.vdat": b"names key-a", "store/0a1b.bin": b"key-a", "store/2c3d.bin": b"key-b"}
+
+
 class UbisoftSessionTest(unittest.TestCase):
     """Connect's login, user.vdat and store/ keys travel as one session."""
-
-    SESSION = {"ConnectSecureStorage.dat": b"\x01\x02storage", "settings.yaml": b"a: 1\n",
-               "user.vdat": b"names key-a", "store/0a1b.bin": b"key-a", "store/2c3d.bin": b"key-b"}
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -367,13 +368,13 @@ class UbisoftSessionTest(unittest.TestCase):
 
     def test_the_whole_session_is_carried(self):
         self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, json.loads(json.dumps(self.collect()))))
-        self.assertEqual(self.there(), self.SESSION)
+        self.assertEqual(self.there(), CONNECT_SESSION)
         self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in self.folder.rglob("*") if p.is_file()))
 
     def test_nothing_of_an_earlier_session_is_left(self):
         self.old_session()
         self.assertTrue(sa.apply_ubisoft_runtime(self.prefix, self.collect()))
-        self.assertEqual(self.there(), {**self.SESSION, "other.txt": b"mine"})
+        self.assertEqual(self.there(), {**CONNECT_SESSION, "other.txt": b"mine"})
 
     def test_a_seed_without_user_vdat_or_keys_leaves_no_old_ones(self):
         """An older Connect's session, or a stick written before store/ was carried."""
@@ -414,7 +415,7 @@ class UbisoftSessionTest(unittest.TestCase):
         for name in ("store/../../x.bin", "../x.bin", "store/a/b.bin", "/tmp/x.bin", "store/x.exe", "store/x.bin\n"):
             entry["files"][name] = "eA=="
         sa.apply_ubisoft_runtime(self.prefix, entry)
-        self.assertEqual(self.there(), self.SESSION)
+        self.assertEqual(self.there(), CONNECT_SESSION)
 
     def test_an_unreadable_part_carries_nothing(self):
         real = Path.read_bytes
@@ -423,8 +424,13 @@ class UbisoftSessionTest(unittest.TestCase):
             if path.name == "0a1b.bin":
                 raise PermissionError(path)
             return real(path)
-        with mock.patch.object(Path, "read_bytes", read):
-            self.assertIsNone(self.collect())
+        roots = sa.Roots.for_home(self.source)
+        with mock.patch.object(sa, "keyring_lookup", return_value="v"):
+            self.assertEqual(sa.uncarried(roots), {})
+            with mock.patch.object(Path, "read_bytes", read):
+                self.assertIsNone(self.collect())
+                # And the USB creator says so.
+                self.assertEqual(set(sa.uncarried(roots)), {sa.UBISOFT_RUNTIME})
 
 
 class SplitSeedTest(unittest.TestCase):

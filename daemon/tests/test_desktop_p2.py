@@ -113,5 +113,42 @@ class StagingAfterFlash(unittest.TestCase):
             group._on_enabled.assert_not_called()
 
 
+LEFT_OFF = {"ubisoft-runtime": "Ubisoft can't be carried", "xodus": "Xbox can't be carried"}
+
+
+@unittest.skipIf(accounts is None, "GTK 4 / libadwaita not available")
+class ConnectLeftOff(unittest.TestCase):
+    """The USB creator says when Connect's sign-in is not on the stick."""
+
+    def _group(self, carried: dict):
+        group = accounts.AccountsGroup.__new__(accounts.AccountsGroup)
+        group.staging = SimpleNamespace(home=Path("/nowhere"), collect=lambda *_a, **_k: {"accounts": carried})
+        group._busy = None
+        group._providers = {"ubisoft": {"account": {"name": "x"}, "client": {"signedIn": True}}}
+        group._rows = {f"{pid}-runtime": (Mock(), Mock()) for pid, _name in accounts.RUNTIMES}
+        sa = SimpleNamespace(Roots=SimpleNamespace(for_home=lambda h: h), uncarried=lambda _r: dict(LEFT_OFF),
+                             encrypt_bundle=lambda *_a: b"bundle")
+        pt = patch.object(accounts, "_seed_accounts", return_value=sa)
+        pt.start()
+        self.addCleanup(pt.stop)
+        return group
+
+    def test_its_row_says_so_before_writing(self):
+        group = self._group({})
+        group._show_runtimes()
+        said = group._rows["ubisoft-runtime"][0].set_subtitle.call_args.args[0]
+        self.assertIn("can&apos;t be carried", said.replace("&#39;", "&apos;"))
+        self.assertNotIn("carried", group._rows["battlenet-runtime"][0].set_subtitle.call_args.args[0])
+        self.assertNotIn("xodus", group._uncarried(), "Xbox is not signed in here")
+
+    def test_a_written_stick_without_it_is_known(self):
+        for carried, runtimes, want in (({"epic": {}}, True, LEFT_OFF["ubisoft-runtime"]),
+                                        ({"epic": {}, "ubisoft-runtime": {}}, True, ""),
+                                        ({"epic": {}}, False, "")):
+            group = self._group(carried)
+            self.assertEqual(group.build_bundle(None, pin="123456", runtimes=runtimes), b"bundle")
+            self.assertEqual(group.connect_left_off, want)
+
+
 if __name__ == "__main__":
     unittest.main()

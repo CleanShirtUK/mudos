@@ -168,6 +168,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         self._providers: dict[str, dict] = {}
         self._busy: dict | None = None      # the staging daemon's launcher state (P10)
         self._social: dict[str, Any] = {}
+        self.connect_left_off = ""          # why the last bundle has no Connect sign-in
 
         self.enable = Adw.SwitchRow(title="Pre-seed my accounts",
                                     subtitle="Sign in again below: your PC's own sign-ins can't be copied")
@@ -299,6 +300,8 @@ class AccountsGroup(Adw.PreferencesGroup):
             p = {"id": pid, **(self._providers.get(pid) or {})}
             row, btn = self._rows[f"{pid}-runtime"]
             st = runtime_row_state(p, self._busy)
+            if st["signed_in"] and (why := self._uncarried().get(f"{pid}-runtime")):
+                st = {**st, "subtitle": f"Signed in. {why}"}
             row.set_subtitle(GLib.markup_escape_text(st["subtitle"]))
             btn.set_label(st["label"])
             btn.set_sensitive(st["sensitive"])
@@ -362,14 +365,16 @@ class AccountsGroup(Adw.PreferencesGroup):
 
     def _uncarried(self) -> dict[str, str]:
         """B29: accounts signed in here that the stick cannot carry (Xbox
-        without its full keyring set), with what to do instead."""
-        if not (self._providers.get("xodus") or {}).get("account"):
-            return {}
+        without its full keyring set, Connect without its whole session),
+        with what to do instead."""
         try:
             sa = _seed_accounts()
-            return sa.uncarried(sa.Roots.for_home(self.staging.home))
+            out = sa.uncarried(sa.Roots.for_home(self.staging.home))
         except Exception:  # noqa: BLE001 - only a warning
             return {}
+        if not (self._providers.get("xodus") or {}).get("account"):
+            out.pop("xodus", None)
+        return out
 
     # ---- writing the stick ----------------------------------------------------
     def signed_in(self) -> list[str]:
@@ -383,7 +388,11 @@ class AccountsGroup(Adw.PreferencesGroup):
     def build_bundle(self, settings: dict[str, Any] | None, *, pin: str, runtimes: bool) -> bytes | None:
         """mudos-accounts.enc for the stick (None: nothing to carry). Called off
         the main loop, with the choices read on it."""
+        self.connect_left_off = ""
         payload = self.staging.collect(settings, runtimes=runtimes)
+        if runtimes and "ubisoft-runtime" not in payload["accounts"]:
+            # Said once the stick is written: its staging copy is gone by then.
+            self.connect_left_off = self._uncarried().get("ubisoft-runtime", "")
         if not payload.get("accounts") and not payload.get("settings"):
             return None
         return _seed_accounts().encrypt_bundle(payload, pin)

@@ -336,6 +336,15 @@ def uncarried(roots: Roots) -> dict[str, str]:
             # PC's sign-in has not written them all (nexus-subscription-v2,
             # seen on 2026-12-22).
             out["xodus"] = "Xbox can't be carried on this stick: sign in to Xbox on the console"
+    # Connect's session goes whole or not at all.
+    login = _user_dir(wine_root(roots.ubisoft_prefix)) / "AppData/Local/Ubisoft Game Launcher" / UBISOFT_LOGIN
+    try:
+        saved = login.stat().st_size > 0
+    except OSError:
+        saved = False
+    if saved and _collect_ubisoft_runtime(roots) is None:
+        out[UBISOFT_RUNTIME] = ("Ubisoft Connect's sign-in can't be carried on this stick: "
+                                "sign in to Ubisoft Connect on the console")
     return out
 
 

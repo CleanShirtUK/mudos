@@ -670,11 +670,12 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return False
         GLib.idle_add(apply)
 
-    def _show_pin(self, pin: str) -> bool:
+    def _show_pin(self, pin: str, left_off: str = "") -> bool:
         """The PIN stays on screen until the console has taken it (P12): the
         PC keeps no copy of the sign-ins, so a PIN closed by mistake means
         signing in again on the console. Escape and clicks outside do nothing;
-        only the buttons close it, and closing the app asks first."""
+        only the buttons close it, and closing the app asks first.
+        ``left_off``: a sign-in made here that the stick does not carry."""
         dlg = Adw.Dialog(title="Console PIN", can_close=False, content_width=520)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                       margin_top=30, margin_bottom=24, margin_start=30, margin_end=30)
@@ -695,8 +696,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         done.add_css_class("pill")
         skip = Gtk.Button(label="I'll Sign In on the Console Instead")
         skip.add_css_class("flat")
-        for w in (heading, code, body, done, skip):
+        for w in (heading, code, body):
             box.append(w)
+        if left_off:
+            box.append(Gtk.Label(label=f"{left_off}.", wrap=True, justify=Gtk.Justification.CENTER,
+                                 max_width_chars=48, css_classes=["warning"]))
+        box.append(done)
+        box.append(skip)
         dlg.set_child(box)
 
         def close(*_a) -> None:
@@ -874,7 +880,10 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 if accounts_file and "could not be added" not in message:
                     # The stick holds the sign-ins now: this PC keeps none.
                     self.accounts.written()
-                    GLib.idle_add(self._show_pin, accounts_pin)
+                    left_off = self.accounts.connect_left_off
+                    if left_off:
+                        message = f"{message} {left_off}."
+                    GLib.idle_add(self._show_pin, accounts_pin, left_off)
                 elif accounts_file:
                     # B27: easy to miss at the end of a "ready" message, so
                     # the console was installed expecting a PIN it never asked.
