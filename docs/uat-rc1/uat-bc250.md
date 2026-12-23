@@ -64,6 +64,8 @@ UUID, drops into emergency mode, or leaves user data.
    If already on the RC, verify version/commit and record update as already
    applied.
 4. **System › Updates** again: note the installed commit.
+- After the update, over SSH: `timedatectl` says *System clock synchronized:
+  yes* and *NTP service: active*, on a console that had it off before.
 
 **Pass:** Update installs while the console stays usable; after restart the
 version/commit matches the release under test; **Update system** is listed

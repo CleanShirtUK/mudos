@@ -776,6 +776,7 @@ Findings on the BC-250, dev.8 to dev.10:
   window, a fresh client downloaded about 3.3 GB before trying to log on.
 - **The console's clock runs about 48 s fast (NTP off).** It did not stop
   Steam's sign-in; noted because the client logs `issued` times by it.
+  Since 3c5b60f2 installs and updates turn time sync on.
 - **Ubisoft Connect (CEF under Wine) takes keys only after a click.** Its
   window is ICCCM globally active (`input False`, `WM_TAKE_FOCUS`); X focus
   and the focus ring on the email field are not enough. After a click,

@@ -285,6 +285,40 @@ DirectX prefetch repeatedly fails with working network.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
+### SD-24 — EA without a network, and the clock
+**Preconditions:** A build at `3c5b60f2` or newer; SD-20 done, with EA signed in and
+one EA game installed. Know how to turn the network off: Wi-Fi in **System**, or
+the router's plug (the second also covers "connected, but no internet").
+1. Over SSH, run `timedatectl`. Expect *System clock synchronized: yes* and
+   *NTP service: active*, without having turned anything on.
+2. Turn Wi-Fi off and restart the console. Time it from the logo to Home and
+   compare with a normal start. Wait two minutes on Home.
+3. Look at **System › Accounts** and at the EA games in the Library. Press
+   **Play** on the EA game.
+4. Turn Wi-Fi on. Wait two minutes without touching anything, then press
+   **Play** again. Quit from the Guide.
+5. Unplug the router's internet side (or turn Wi-Fi off) while on Home. Press
+   **Play** on the EA game, then plug it back in.
+6. Press **Play** and turn Wi-Fi off 2 to 3 seconds later. Turn it back on.
+7. Offline, try to install a second EA game. Back online, check it is not
+   shown as installed, then install it.
+8. In **System › Accounts** sign out of EA and sign in again, online. In the
+   game, open a link to a web page if it has one.
+
+**Pass:** The start without a network takes about as long as with one. EA's login
+page never opens by itself. EA stays signed in, its games stay in the Library,
+and Play says *Can't reach EA…*, at once with Wi-Fi off and within about
+10 seconds with the router offline. Nothing says *expired* or *signed out*. Once the
+network is back EA works without a sign-in or a restart. The offline install fails
+with the same message. The normal sign-in completes.
+**Fail:** An EA page opens, EA or its games disappear, a game is shown installed
+that is not, or the clock is not synchronized. Save
+`journalctl --user -M mudos@ -u mudosd -b` and
+`~/.local/share/maxima/logs/maxima-cli.log` (it can hold sign-in codes: do not
+share it as it is).
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
 ### SD-21 — Emulators and native ports
 **Preconditions:** Owned ROMs, a supported port and network access available.
 1. Upload ROMs via Companion; launch one each in RetroArch, Dolphin, Eden,

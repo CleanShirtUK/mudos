@@ -45,6 +45,7 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | Controllers & multi-controller | ○ | ● | ● built-in + external | ● |
 | Steam (two QR approvals on console), Epic, GOG | ● | ● | ● | ● |
 | Game Pass, EA, Ubisoft, Battle.net | ● sign-in windows (DSK-04) | ● | ● | ● |
+| EA without a network; clock kept by itself | — | ● clock after an update (BC-02) | ● SD-24 | — |
 | Ubisoft Connect signed in from a fresh stick | ● left-off message (DSK-25) | — | — | ● PC-28 |
 | Your games (games you bring: upload, USB, installer, Lutris) | — | ● | — | — |
 | Safety guards (early quit, moves, uninstall saves, other systems' disks) | — | ● | — | ● storage |
