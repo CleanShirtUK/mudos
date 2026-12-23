@@ -44,6 +44,9 @@ public:
     // A file of the current theme (backdrop image, ...) as a URL; empty if it
     // does not exist or would leave the theme's folder.
     Q_INVOKABLE QUrl asset(const QString &path) const;
+    // The same, or the base theme's file when the theme has none (sounds:
+    // a theme ships only the ones it replaces).
+    Q_INVOKABLE QUrl assetOrBase(const QString &path) const;
     Q_INVOKABLE void rescan();
 
     // Lay `over` on `base`, keeping base's kinds; exposed for tests.

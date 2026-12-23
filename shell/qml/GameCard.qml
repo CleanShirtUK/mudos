@@ -26,20 +26,22 @@ Item {
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
     width: 240
     height: 360
-    scale: selected ? 1.06 : 1.0
+    // Where it is beside the chosen card (-1, 1), and the selection's speed
+    // (the view's lens): Liquid's cards step aside and lean (CardMotion).
+    property int neighbour: 0
+    property real lean: 0
+    // The view draws the focus as a lens flowing between cards (CardLens).
+    property bool lensed: false
+    readonly property real chosenScale: 1.06
+    CardMotion { id: moves; selected: card.selected; neighbour: card.neighbour; lean: card.lean; chosenScale: card.chosenScale }
+    scale: moves.scale
+    transform: moves.transforms
+    opacity: moves.fade
     z: selected ? 2 : 1
-    Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
 
-    LiquidGlass {
-        visible: Theme.surfaceStyle.material === "liquid"
+    CardGlass {
         anchors { fill: parent; margins: -8 }
-        radius: Theme.radius + 8
-        bevel: 18
-        refraction: card.selected ? 64 : 36
-        aberration: card.selected ? 1.1 : 0.6
-        frost: 2
-        shine: card.selected ? 1.3 : 0.8
-        tint: card.selected ? Theme.fade(Theme.accent, 0.16) : Qt.rgba(1, 1, 1, 0.05)
+        selected: card.selected
     }
 
     Rounded {
@@ -250,7 +252,7 @@ Item {
     }
     FocusRing {
         anchors.fill: parent
-        visible: card.selected
+        visible: card.selected && !card.lensed
     }
     TapHandler {
         onTapped: {

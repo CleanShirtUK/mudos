@@ -88,7 +88,9 @@ SubPage {
         preferredHighlightEnd: height - 60
         highlightMoveDuration: Theme.fast
         cacheBuffer: 1200
+        CardLens { id: portLens; view: grid }
         delegate: Item {
+            readonly property Item lensTarget: portCard
             required property var modelData
             required property int index
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
@@ -98,6 +100,10 @@ SubPage {
             height: grid.cellHeight
             z: GridView.isCurrentItem ? 2 : 1
             StoreCard {
+                id: portCard
+                lensed: portLens.wanted
+                lean: portLens.velocity
+                neighbour: Ui.besideChosen(grid, parent.index)
                 anchors.centerIn: parent
                 game: modelData
                 selected: parent.GridView.isCurrentItem && grid.activeFocus

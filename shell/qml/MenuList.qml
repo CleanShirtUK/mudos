@@ -154,6 +154,25 @@ ListView {
     currentIndex: 0
     keyNavigationEnabled: false      // step() does it, over headings
     highlightMoveDuration: Theme.fast
+    // Liquid glass: one lens that flows from row to row (FlowLens), not a
+    // selection that blinks from one row to the next.
+    readonly property bool flowing: Theme.gel.material === "liquid" && !onBlade
+    highlightFollowsCurrentItem: !flowing
+    highlight: flowing ? lensComponent : null
+    Component {
+        id: lensComponent
+        FlowLens {
+            target: list.currentItem
+            live: list.activeFocus && !!list.currentItem && !list.isHeading(list.currentIndex)
+            z: 0
+            radius: Theme.radius
+            refraction: 46
+            aberration: 0.8
+            tint: Theme.fade(list.selected && list.selected.danger ? Theme.bad : Theme.accent, 0.38)
+            // A row hidden at the list's edge (Ui.fits) takes the lens with it.
+            opacity: live && (!list.currentItem || list.currentItem.opacity > 0.5) ? 1 : 0
+        }
+    }
     // Never clipped: a row shows only while all of it is in the list
     // (Ui.fits), so none is ever cut in half at the list's edge.
     clip: false
@@ -216,7 +235,7 @@ ListView {
         Gel {
             anchors.fill: parent
             radius: Theme.radius
-            visible: row.current && !list.onBlade
+            visible: row.current && !list.onBlade && !list.flowing
             tint: row.modelData.danger ? Theme.bad : Theme.accent
         }
         Rectangle {

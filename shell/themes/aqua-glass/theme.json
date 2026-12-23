@@ -155,7 +155,15 @@
     "motion": {
         "fast": 130,
         "normal": 240,
-        "pageSwell": 0.0
+        "pageSwell": 0.0,
+        "choreography": "none",
+        "stagger": 34,
+        "springs": {
+            "lens": { "lead": 4.5, "trail": 2.2, "damping": 0.22 },
+            "card": { "spring": 3.2, "damping": 0.26 },
+            "page": { "spring": 2.4, "damping": 0.32 }
+        },
+        "waves": { "react": 0.0, "follow": 0.0 }
     },
     "layout": "aqua"
 }

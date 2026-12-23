@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 offset;       // where the glass is on that item, item pixels
     vec2 areaSize;     // that item, item pixels
     vec2 span;         // the glass, in that item's pixels
+    float hollow;      // >0: only a rim this wide is glass (a ring), item pixels
 };
 layout(binding = 1) uniform sampler2D scene;
 
@@ -46,6 +47,10 @@ void main() {
     float d = box(p, size * 0.5, r);
     if (d > 1.0) { fragColor = vec4(0.0); return; }
     float aa = clamp(0.5 - d, 0.0, 1.0);
+    if (hollow > 0.0) {
+        if (-d > hollow + 1.0) { fragColor = vec4(0.0); return; }
+        aa *= clamp(hollow + d + 0.5, 0.0, 1.0);
+    }
 
     vec2 e = vec2(0.75, 0.0);
     vec2 n = normalize(vec2(box(p + e.xy, size * 0.5, r) - box(p - e.xy, size * 0.5, r),

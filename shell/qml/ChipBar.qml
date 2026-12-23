@@ -51,6 +51,18 @@ Item {
         onContentWidthChanged: Qt.callLater(reveal)
         Behavior on contentX { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
         highlightFollowsCurrentItem: false
+        // Liquid: the chosen chip's lens flows to the next one.
+        readonly property bool flowing: Theme.gel.material === "liquid"
+        highlight: flowing ? chipLens : null
+        Component {
+            id: chipLens
+            FlowLens {
+                target: chipList.currentItem
+                live: !!chipList.currentItem
+                handoff: false
+                z: 0
+            }
+        }
         delegate: Rectangle {
             required property var modelData
             required property int index
@@ -61,7 +73,7 @@ Item {
             color: on ? "transparent" : Theme.glass
             border.width: on ? 0 : 1
             border.color: Theme.glassRim
-            Gel { anchors.fill: parent; visible: parent.on }
+            Gel { anchors.fill: parent; visible: parent.on && !chipList.flowing }
             Text {
                 id: chipText
                 anchors.centerIn: parent

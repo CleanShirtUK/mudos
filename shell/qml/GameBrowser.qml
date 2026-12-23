@@ -61,6 +61,20 @@ FocusScope {
     property string sort: "title"
     property string genre: ""
     property alias search: games.search
+    // The grid changes over on the beat when what it shows changes (the
+    // shelves do their own: GroupedShelves.regroup). Not while the page is
+    // still being made.
+    property bool made: false
+    function regroup() {
+        if (!made || !visible || grouped) return
+        Sounds.play("chip")
+        Motion.cue("regroup", { direction: "diagonal" })
+    }
+    onChipChanged: regroup()
+    onShowChanged: regroup()
+    onSortChanged: regroup()
+    onGenreChanged: regroup()
+    onSearchChanged: regroup()
 
     Settings {
         category: "browser-" + browser.settingsKey
@@ -84,6 +98,7 @@ FocusScope {
         if (!shows.some(x => x.value === show)) show = "all"
         if (!Format.groupings.some(x => x.value === groupBy)) groupBy = "platform"
         if (startSearch) Qt.callLater(() => { browser.search = ""; browser.openSearch() })
+        Qt.callLater(() => { browser.made = true })
     }
     readonly property var views: [{ value: "grid", text: "Grid" }, { value: "groups", text: "Grouped" }]
     function label(list, value) { const f = list.find(x => x.value === value); return f ? f.text : "" }
@@ -284,17 +299,23 @@ FocusScope {
         preferredHighlightBegin: 0
         preferredHighlightEnd: Math.max(0, height - cellHeight)
         highlightMoveDuration: Theme.normal
+        CardLens { id: itemLens; view: itemGrid }
         delegate: Item {
             id: itemCell
             required property var modelData
             required property int index
+            readonly property Item lensTarget: itemCard
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
             opacity: Ui.fits(y, height, itemGrid.contentY, itemGrid.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: itemGrid.cellWidth
             height: itemGrid.cellHeight
             StoreCard {
+                id: itemCard
                 anchors.centerIn: parent
+                lensed: itemLens.wanted
+                lean: itemLens.velocity
+                neighbour: Ui.besideChosen(itemGrid, itemCell.index)
                 height: Math.max(1, Math.min(360, itemGrid.cellHeight - 40))
                 width: height * 2 / 3
                 game: itemCell.modelData
@@ -331,17 +352,23 @@ FocusScope {
         preferredHighlightEnd: Math.max(0, height - cellHeight)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 800
+        CardLens { id: gridLens; view: grid }
         delegate: Item {
             id: cell
             required property var game
             required property int index
+            readonly property Item lensTarget: cellCard
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
             opacity: Ui.fits(y, height, grid.contentY, grid.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
             GameCard {
+                id: cellCard
                 anchors.centerIn: parent
+                lensed: gridLens.wanted
+                lean: gridLens.velocity
+                neighbour: Ui.besideChosen(grid, cell.index)
                 height: Math.max(1, Math.min(360, grid.cellHeight - 40))
                 width: height * 2 / 3
                 game: cell.game

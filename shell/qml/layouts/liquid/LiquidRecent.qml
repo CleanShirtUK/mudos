@@ -74,16 +74,31 @@ FocusScope {
         highlightMoveDuration: Theme.normal
         keyNavigationEnabled: true
         cacheBuffer: 1200
+        // The selection flows along the row; the ribbons drift with it.
+        CardLens { id: homeLens; view: row }
+        property int lastIndex: 0
+        onCurrentIndexChanged: {
+            if (activeFocus && currentIndex !== lastIndex) {
+                Motion.nudge(currentIndex - lastIndex)
+                Sounds.play("move")
+            }
+            lastIndex = currentIndex
+        }
         delegate: Item {
             id: slot
             required property var modelData
             required property int index
             readonly property bool isSel: ListView.isCurrentItem && row.activeFocus
+            readonly property Item lensTarget: homeCard
             width: 240
             height: row.height
             z: isSel ? 2 : 1
             GameCard {
+                id: homeCard
                 anchors.verticalCenter: parent.verticalCenter
+                lensed: homeLens.wanted
+                lean: homeLens.velocity
+                neighbour: row.activeFocus && Math.abs(slot.index - row.currentIndex) === 1 ? slot.index - row.currentIndex : 0
                 game: slot.modelData.game
                 badge: slot.modelData.badge
                 badgeTone: slot.modelData.badgeTone

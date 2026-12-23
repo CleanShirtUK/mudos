@@ -136,6 +136,13 @@ QtObject {
     readonly property int normal: t.motion.normal
     readonly property int pulse: focus.pulse   // 0: the focus holds still
     readonly property real pageSwell: t.motion.pageSwell
+    // How much the console moves (Motion.qml reads these): "full" choreography
+    // (cards in order, waves that answer the player) or "none"; the delay
+    // between neighbours, ms; spring constants; how far the backdrop reacts.
+    readonly property string choreography: t.motion.choreography
+    readonly property int stagger: t.motion.stagger
+    readonly property var springs: t.motion.springs
+    readonly property var waves: t.motion.waves
     // Pages drawn this many times larger than their pixels (1: smooth).
     readonly property real pixelate: t.pixelate > 1 ? t.pixelate : 1
 }

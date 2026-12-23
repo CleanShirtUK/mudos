@@ -284,13 +284,19 @@ FocusScope {
             model: view.sections.map(x => ({ id: x.id, title: x.title, items: x.items, line: view.categoryLine(x) }))
                        .concat([{ search: true, title: qsTr("Search"), line: qsTr("Every store at once"), items: [] }])
             keyNavigationEnabled: true
+            CardLens { id: catLens; view: categories }
             delegate: Item {
+                readonly property Item lensTarget: catCard
                 id: slot
                 required property var modelData
                 required property int index
                 width: categories.cellWidth
                 height: categories.cellHeight
                 StoreCategoryCard {
+                    id: catCard
+                    lensed: catLens.wanted
+                    lean: catLens.velocity
+                    neighbour: Ui.besideChosen(categories, parent.index)
                     anchors.centerIn: parent
                     width: parent.width - categories.gap
                     height: parent.height - categories.gap
@@ -361,7 +367,9 @@ FocusScope {
             font.weight: Font.DemiBold
         }
         }
+        CardLens { id: resultLens; view: grid }
         delegate: Item {
+            readonly property Item lensTarget: resultCard
             required property var modelData
             required property int index
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
@@ -370,6 +378,10 @@ FocusScope {
             width: grid.cellWidth
             height: grid.cellHeight
             StoreCard {
+                id: resultCard
+                lensed: resultLens.wanted
+                lean: resultLens.velocity
+                neighbour: Ui.besideChosen(grid, parent.index)
                 anchors.centerIn: parent
                 game: parent.modelData
                 selected: grid.activeFocus && parent.index === grid.currentIndex

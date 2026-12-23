@@ -20,6 +20,8 @@ Item {
     property real frost: 4
     property real shine: 1
     property color tint: Theme.fade(Theme.palettePrimary, 0.09)
+    // A ring of glass, this wide, instead of a whole slab (0: a slab).
+    property real hollow: 0
     // A texture to refract instead of the backdrop's, and the item it covers
     // (a solid Glass passes what was under it as it opened, and the stage).
     property Item scene: null
@@ -94,6 +96,7 @@ Item {
             readonly property real frost: glass.frost
             readonly property real shine: glass.shine
             readonly property color tint: glass.tint
+            readonly property real hollow: glass.hollow
             // Read by place on `area`, not by screen position.
             readonly property real mapped: glass.area ? 1 : 0
             readonly property point offset: glass.offset

@@ -216,6 +216,15 @@ void Themes::setCurrent(const QString &id)
     load();
 }
 
+QUrl Themes::assetOrBase(const QString &path) const
+{
+    const QUrl own = asset(path);
+    if (!own.isEmpty() || path.isEmpty() || QDir::isAbsolutePath(path) || path.split('/').contains(".."))
+        return own;
+    const QString file = QDir::cleanPath(builtinRoot + '/' + schemaBaseId + '/' + path);
+    return QFileInfo::exists(file) ? QUrl(QStringLiteral("qrc") + file) : QUrl();
+}
+
 QUrl Themes::asset(const QString &path) const
 {
     if (path.isEmpty() || m_dir.isEmpty() || QDir::isAbsolutePath(path) || path.split('/').contains(".."))

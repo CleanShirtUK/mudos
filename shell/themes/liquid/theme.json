@@ -67,5 +67,12 @@
         "title": 50,
         "hero": 76
     },
-    "motion": { "fast": 160, "normal": 280, "pageSwell": 0.02 }
+    "motion": {
+        "fast": 160,
+        "normal": 280,
+        "pageSwell": 0.02,
+        "choreography": "full",
+        "stagger": 34,
+        "waves": { "react": 1.0, "follow": 1.0 }
+    }
 }

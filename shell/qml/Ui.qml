@@ -37,6 +37,16 @@ QtObject {
     readonly property real shelfCardWidth: 172
     readonly property real shelfCardHeight: 258
     readonly property real shelfRowHeight: 280
+    // A card just left (-1) or right (1) of the chosen one, in its row of a
+    // ListView (horizontal) or GridView; 0 for the rest (CardMotion).
+    function besideChosen(view, index) {
+        if (!view.activeFocus) return 0
+        const d = index - view.currentIndex
+        if (Math.abs(d) !== 1) return 0
+        if (view.cellWidth === undefined) return d
+        const cols = Math.max(1, Math.floor(view.width / Math.max(1, view.cellWidth)))
+        return Math.floor(index / cols) === Math.floor(view.currentIndex / cols) ? d : 0
+    }
     function fits(pos, size, viewPos, viewSize) {
         return pos >= viewPos - 1 && pos + size <= viewPos + viewSize + 1
     }

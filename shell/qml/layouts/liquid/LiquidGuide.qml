@@ -62,8 +62,14 @@ FocusScope {
         interactive: false
         keyNavigationEnabled: true
         spacing: 8
-        highlightMoveDuration: 260
-        highlight: LiquidGlass { refraction: 50; aberration: 0.8; frost: 2; tint: Theme.fade(Theme.accent, 0.3) }
+        highlightFollowsCurrentItem: false
+        highlight: FlowLens {
+            target: list.currentItem
+            live: !!list.currentItem
+            handoff: false
+            refraction: 50
+            tint: Theme.fade(Theme.accent, 0.3)
+        }
         delegate: Item {
             required property var modelData
             width: list.width; height: list.rowH

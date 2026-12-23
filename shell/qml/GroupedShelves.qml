@@ -45,6 +45,22 @@ FocusScope {
         return scope.groups(view.groupBy).filter(g => !g.small)
     }
     readonly property int count: groups.length
+    // A new grouping, source, filter or sort: the shelves change over on a
+    // diagonal front (Motion), the chosen chip having pressed in first.
+    function regroup() { if (visible) Motion.cue("regroup", { direction: "diagonal" }) }
+    onGroupByChanged: regroup()
+    onProviderChanged: regroup()
+    onPlatformChanged: regroup()
+    onShowChanged: regroup()
+    onSortChanged: regroup()
+    onGenreChanged: regroup()
+    // The ribbons rise as the list goes down.
+    Connections {
+        target: rows
+        enabled: view.visible
+        function onContentYChanged() { Motion.swell = Math.max(0, rows.contentY) / Math.max(1080, rows.contentHeight) * 0.25 }
+    }
+    onVisibleChanged: if (visible) Motion.swell = Math.max(0, rows.contentY) / Math.max(1080, rows.contentHeight) * 0.25
 
     ListView {
         id: rows
@@ -63,7 +79,7 @@ FocusScope {
         highlightRangeMode: ListView.NoHighlightRange
         // whole shelves at a time (Ui.wholeScroll), never one cut by the top
         function reveal() { const y = Ui.wholeScroll(rows, height - view.footRoom); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
-        onCurrentIndexChanged: Qt.callLater(reveal)
+        onCurrentIndexChanged: { Qt.callLater(reveal); if (activeFocus) Sounds.play("move-shelf") }
         onHeightChanged: Qt.callLater(reveal)
         NumberAnimation { id: glide; target: rows; property: "contentY"; duration: Theme.normal; easing.type: Easing.OutCubic }
         highlightMoveDuration: Theme.normal
@@ -111,7 +127,10 @@ FocusScope {
 
             ShelfHeader {   // title, its count under it (OBS-12)
                 id: header
-                opacity: rows.shows(shelf, header, 0) ? 1 : 0
+                // The title leads its cards on the beat.
+                Choreo { id: headerEnter; target: header; extraDelay: -60; distance: 60 }
+                transform: [headerEnter.shift, headerEnter.grow]
+                opacity: (rows.shows(shelf, header, 0) ? 1 : 0) * headerEnter.fade
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 x: view.sideMargin
                 width: shelf.width - 2 * view.sideMargin
@@ -138,8 +157,16 @@ FocusScope {
                 preferredHighlightEnd: width - view.sideMargin - Ui.shelfCardWidth
                 highlightMoveDuration: Theme.normal
                 cacheBuffer: 1200
+                CardLens { id: shelfLens; view: row }
+                property int lastIndex: 0
+                onCurrentIndexChanged: {
+                    if (activeFocus && currentIndex !== lastIndex) { Motion.nudge(currentIndex - lastIndex); Sounds.play("move") }
+                    lastIndex = currentIndex
+                }
                 delegate: Item {
                     id: slot
+                    readonly property Item lensTarget: isViewAll ? allCard : gameCard
+                    readonly property int neighbour: row.activeFocus && Math.abs(index - row.currentIndex) === 1 ? index - row.currentIndex : 0
                     opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
                     Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property int index
@@ -151,7 +178,11 @@ FocusScope {
                     z: isSel ? 2 : 1
 
                     ViewAllCard {
+                        id: allCard
                         anchors.verticalCenter: parent.verticalCenter
+                        lensed: shelfLens.wanted
+                        lean: shelfLens.velocity
+                        neighbour: slot.neighbour
                         width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: slot.isViewAll
                         title: "View All"
@@ -164,7 +195,11 @@ FocusScope {
                         }
                     }
                     GameCard {
+                        id: gameCard
                         anchors.verticalCenter: parent.verticalCenter
+                        lensed: shelfLens.wanted
+                        lean: shelfLens.velocity
+                        neighbour: slot.neighbour
                         width: Ui.shelfCardWidth; height: Ui.shelfCardHeight
                         visible: !slot.isViewAll
                         onActivated: {

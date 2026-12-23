@@ -110,7 +110,9 @@ SubPage {
             preferredHighlightEnd: Math.max(0, height - cellHeight)
             highlightMoveDuration: Theme.normal
             cacheBuffer: 800
+            CardLens { id: catGridLens; view: grid }
             delegate: Item {
+                readonly property Item lensTarget: catGridCard
                 id: cell
                 required property var modelData
                 required property int index
@@ -120,6 +122,10 @@ SubPage {
                 width: grid.cellWidth
                 height: grid.cellHeight
                 StoreCard {
+                    id: catGridCard
+                    lensed: catGridLens.wanted
+                    lean: catGridLens.velocity
+                    neighbour: Ui.besideChosen(grid, parent.index)
                     anchors.centerIn: parent
                     height: Math.max(1, Math.min(360, grid.cellHeight - 40))
                     width: height * 2 / 3
