@@ -653,7 +653,6 @@ FocusScope {
         rowHeight: Math.max(64, Math.min(84, Math.floor((room - spacing * (rows - 1)) / rows)))
         height: Math.min(implicitHeight, room)
         interactive: contentHeight > height
-        clip: true
         focus: true
         items: page.actionItems
     }

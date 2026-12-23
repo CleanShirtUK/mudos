@@ -47,13 +47,16 @@ FocusScope {
     ListView {
         id: rows
         focus: true
-        layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: rowsFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        // Never clipped (docs/themes/README.md, "Never clip"): each shelf's
+        // title and row show while all of them is in view, above the hints,
+        // and fade out whole when not (Ui.fits).
+        function shows(shelf, item, inset) {
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - (view.footer > 0 ? 115 : 140))
+        }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
         spacing: 32
         topMargin: 8
-        clip: true
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         preferredHighlightBegin: 0
@@ -103,6 +106,8 @@ FocusScope {
 
             ShelfHeader {   // title, its count under it (OBS-12)
                 id: header
+                opacity: rows.shows(shelf, header, 0) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 x: view.sideMargin
                 width: shelf.width - 2 * view.sideMargin
                 title: shelf.name
@@ -111,12 +116,15 @@ FocusScope {
 
             ListView {
                 id: row
+                opacity: rows.shows(shelf, row, 24) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 focus: true
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
                 height: 432
                 orientation: ListView.Horizontal
                 clip: true
-                layer.enabled: !atXBeginning || !atXEnd
+                // the ends fade where the screen cuts a card; in a panel none is cut
+                layer.enabled: Theme.bareWallpaper && (!atXBeginning || !atXEnd)
                 layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 leftMargin: view.sideMargin
                 rightMargin: view.sideMargin
@@ -131,6 +139,8 @@ FocusScope {
                 cacheBuffer: 1200
                 delegate: Item {
                     id: slot
+                    opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
+                    Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property int index
                     readonly property bool isViewAll: index === 0
                     readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
@@ -200,12 +210,6 @@ FocusScope {
         }
     }
 
-    EdgeFade {
-        id: rowsFade
-        target: rows
-        topFadeHeight: rows.contentY > rows.originY + rows.topMargin + 4 ? 72 : 0
-        fadeHeight: rows.atYEnd ? 0 : (view.footer > 0 ? 115 : 140)
-    }
 
     Text {
         visible: view.count === 0

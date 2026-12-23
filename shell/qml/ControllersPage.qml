@@ -137,7 +137,6 @@ SubPage {
         id: list
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: page.listWidth
-        clip: true
         focus: true
         items: page.allRows
     }

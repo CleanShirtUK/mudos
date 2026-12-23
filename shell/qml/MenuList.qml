@@ -68,10 +68,47 @@ ListView {
                 ? Qt.point(list.parent.x, list.parent.y) : Qt.point(0, 0)
         target: list
         lensOwner: list
-        padding: 12
-        wanted: list.backed && !list.onPanel && !list.onBlade
-        targetHeight: Math.min(list.height, list.contentHeight)
+        wanted: list.ownPanel
+        padding: 0   // the panel is the list's own box: the rows sit inset in it
+        targetHeight: Math.min(list.height, list.contentHeight + list.topMargin + list.bottomMargin)
     }
+    readonly property bool ownPanel: backed && !onPanel && !onBlade && Theme.bareWallpaper
+    // Room inside its own panel, all round, so the rows (and the selection's
+    // rim) sit well clear of the panel's edge.
+    readonly property real inner: ownPanel ? 20 : 0
+    topMargin: inner
+    bottomMargin: inner
+    leftMargin: inner
+    rightMargin: inner
+    // Scrolled a whole row at a time, never leaving part of one in view (it
+    // would be hidden: Ui.fits), with a row either side of the selection kept
+    // in view where there is room. The list's own tracking is off.
+    highlightRangeMode: ListView.NoHighlightRange
+    readonly property real band: height - topMargin - bottomMargin
+    function reveal() {
+        if (height <= 0 || currentIndex < 0) return
+        const cur = itemAtIndex(currentIndex)
+        if (!cur) { positionViewAtIndex(currentIndex, ListView.Contain); return }
+        const prev = itemAtIndex(currentIndex - 1), next = itemAtIndex(currentIndex + 1)
+        let from = prev ? prev.y : cur.y, to = next ? next.y + next.height : cur.y + cur.height
+        if (to - from > band) { from = cur.y; to = cur.y + cur.height }
+        const top = contentY + topMargin
+        let y = top
+        if (from < top) y = from
+        else if (to > top + band) {
+            y = to - band
+            for (let i = 0; i <= currentIndex; i++) {
+                const it = itemAtIndex(i)
+                if (it && it.y >= y - 0.5) { y = it.y; break }
+            }
+        }
+        const lowest = originY - topMargin
+        const highest = Math.max(lowest, originY + contentHeight + bottomMargin - height)
+        y = Math.max(lowest, Math.min(highest, y - topMargin))
+        if (Math.abs(y - contentY) > 0.5) { scroll.to = y; scroll.restart() }
+    }
+    NumberAnimation { id: scroll; target: list; property: "contentY"; duration: Theme.fast; easing.type: Easing.OutCubic }
+    onHeightChanged: Qt.callLater(reveal)
     // Pages rebuild `items` whenever what a row shows changes (a status, a
     // live sensor every few seconds). The model is only the row count, and
     // each row reads its entry from `items`, so a rebuild refreshes the rows
@@ -101,6 +138,7 @@ ListView {
     onCurrentIndexChanged: {
         if (isHeading(currentIndex)) skipHeading(currentIndex >= lastIndex ? 1 : -1)
         lastIndex = currentIndex
+        Qt.callLater(reveal)
     }
     // Up/down step over headings; at either end the key goes on to the
     // layout (to its tab bar, say), as a plain list's would.
@@ -109,14 +147,16 @@ ListView {
             if (!isHeading(i)) return i
         return -1
     }
-    implicitHeight: contentHeight
+    implicitHeight: contentHeight + topMargin + bottomMargin
     interactive: true
     boundsBehavior: Flickable.StopAtBounds
     spacing: 6
     currentIndex: 0
     keyNavigationEnabled: false      // step() does it, over headings
     highlightMoveDuration: Theme.fast
-    clip: true
+    // Never clipped: a row shows only while all of it is in the list
+    // (Ui.fits), so none is ever cut in half at the list's edge.
+    clip: false
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
@@ -153,11 +193,15 @@ ListView {
         readonly property bool heading: !!modelData.heading
         readonly property real inset: list.curveInset(y - list.contentY + height / 2)
         readonly property real shift: list.curveShift(y - list.contentY + height / 2)
-        width: list.width - inset
+        width: list.width - 2 * list.inner - inset
+        opacity: (modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0)
+        // A heading shows only with the row under it (never alone at the foot).
+        readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
+                                              list.contentY + list.topMargin, list.band)
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         height: heading ? 56 : list.rowHeight
         radius: Theme.radius
         color: "transparent"
-        opacity: modelData.enabled === false ? 0.45 : 1
         Text {
             visible: row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }

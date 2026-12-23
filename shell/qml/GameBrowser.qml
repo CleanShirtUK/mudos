@@ -321,7 +321,6 @@ FocusScope {
         readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
         cellHeight: Math.max(1, Math.floor(height / rowsVisible))
         model: games
-        clip: true
         snapMode: GridView.SnapToRow
         keyNavigationEnabled: true
         highlightRangeMode: GridView.ApplyRange
@@ -333,6 +332,9 @@ FocusScope {
             id: cell
             required property var game
             required property int index
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, grid.contentY, grid.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
             GameCard {

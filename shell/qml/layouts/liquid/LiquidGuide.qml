@@ -58,7 +58,6 @@ FocusScope {
         // Every choice fits on the glass, never scrolled or cut (FB-01).
         readonly property real room: parent.height - y - 72
         readonly property real rowH: Math.max(56, Math.min(84, Math.floor((room - spacing * (count - 1)) / Math.max(1, count))))
-        clip: true
         model: root.items
         interactive: false
         keyNavigationEnabled: true

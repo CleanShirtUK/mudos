@@ -115,7 +115,6 @@ FocusScope {
         focus: true
         width: view.aside ? view.listWidth : Math.min(view.width, Theme.listWidth)
         height: parent.height
-        clip: true
         spacing: 6
         model: view.rows
         keyNavigationEnabled: true
@@ -128,6 +127,9 @@ FocusScope {
         }
 
         delegate: Item {
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             id: row
             required property var modelData
             required property int index

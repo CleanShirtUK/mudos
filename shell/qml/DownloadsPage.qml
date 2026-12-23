@@ -80,7 +80,6 @@ SubPage {
         }
         Component.onCompleted: { model = rows.length; currentIndex = 0 }
         spacing: 12
-        clip: true
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
             const job = rows[currentIndex]
@@ -104,6 +103,9 @@ SubPage {
             }
         }
         delegate: Rectangle {
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             required property int index
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus

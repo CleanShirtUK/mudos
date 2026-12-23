@@ -192,11 +192,13 @@ SubPage {
         ListView {
             id: thread
             anchors { fill: parent; margins: 28; bottomMargin: draftBox.visible ? draftBox.height + 40 : 28 }
-            clip: true
             spacing: 14
             model: page.messages
             verticalLayoutDirection: ListView.TopToBottom
             delegate: Item {
+                // Never clipped (docs/themes/README.md): shown while all of it is in view.
+                opacity: Ui.fits(y, height, thread.contentY, thread.height) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 required property var modelData
                 width: thread.width
                 height: bubble.height

@@ -119,9 +119,6 @@ FocusScope {
             interactive: true
             focus: true
             items: sheet.items
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: 80
-            preferredHighlightEnd: height - 160
         }
         HintBar {
             id: hints

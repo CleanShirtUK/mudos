@@ -1186,8 +1186,22 @@ Window {
                 else if (step.focus) target.forceActiveFocus()   // focus what has it: its selection shows
                 else target[step.call](...(step.args || []))
             })
+            // Presses, one every 300 ms: ["Down", "Right", ...] (to see a page as it is navigated)
+            if (step.keys) {
+                const names = { Up: Qt.Key_Up, Down: Qt.Key_Down, Left: Qt.Key_Left, Right: Qt.Key_Right,
+                                A: Qt.Key_Return, B: Qt.Key_Escape }
+                step.keys.forEach((k, i) => previewKeys.createObject(home, { key: names[k] || k, interval: 600 + 300 * i }))
+            }
             console.info("preview: step", home.previewStep)
             if (Backend.previewValue("SHOTS")) previewShot.restart()
+        }
+    }
+    Component {
+        id: previewKeys
+        Timer {
+            property int key
+            running: true
+            onTriggered: { Gamepad.tap(key); destroy() }
         }
     }
     // MUDOS_PREVIEW_SHOTS=<folder>: the window saves its own picture of each

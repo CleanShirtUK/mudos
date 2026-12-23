@@ -114,9 +114,12 @@ FocusScope {
         anchors.fill: parent
         visible: !view.searching
         focus: !view.searching
-        clip: true
-        layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
+        // Never clipped (docs/themes/README.md, "Never clip"): each shelf's
+        // title and row show while all of them is in view, above the hints,
+        // and fade out whole when not (Ui.fits).
+        function shows(shelf, item, inset) {
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - view.bottomFade - 20)
+        }
         model: view.sections
         spacing: 28
         topMargin: 8
@@ -160,6 +163,8 @@ FocusScope {
 
             ShelfHeader {   // its subtitle wrapped under the title, never cut (OBS-12)
                 id: shelfHeader
+                opacity: shelves.shows(shelf, shelfHeader, 0) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 x: view.sideMargin
                 width: parent.width - 2 * view.sideMargin
                 title: shelf.modelData.title || ""
@@ -167,13 +172,16 @@ FocusScope {
             }
             ListView {
                 id: row
+                opacity: shelves.shows(shelf, row, 24) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 y: shelfHeader.height + 4
                 width: parent.width
                 height: 432
                 orientation: ListView.Horizontal
                 focus: true
                 clip: true
-                layer.enabled: !atXBeginning || !atXEnd
+                // the ends fade where the screen cuts a card; in a panel none is cut
+                layer.enabled: Theme.bareWallpaper && (!atXBeginning || !atXEnd)
                 layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 model: shelf.modelData.items
                 spacing: Theme.surfaceStyle.material === "liquid" ? 48 : Theme.gap
@@ -188,6 +196,8 @@ FocusScope {
                 cacheBuffer: 1200
                 delegate: Item {
                     id: slot
+                    opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
+                    Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property var modelData
                     required property int index
                     readonly property bool isSel: shelf.activeFocus && ListView.isCurrentItem
@@ -218,12 +228,6 @@ FocusScope {
             }
         }
     }
-    EdgeFade {
-        id: shelvesFade
-        target: shelves
-        topFadeHeight: shelves.contentY > shelves.originY + shelves.topMargin + 4 ? 72 : 0
-        fadeHeight: shelves.atYEnd ? 0 : view.bottomFade
-    }
 
     // ---- search results: a grid that fits the view -----------------------------
     GridView {
@@ -231,9 +235,6 @@ FocusScope {
         anchors { fill: parent; leftMargin: Math.max(0, view.sideMargin - 16); rightMargin: Math.max(0, view.sideMargin - 16) }
         visible: view.searching
         focus: view.searching
-        clip: true
-        layer.enabled: visible
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: gridFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         topMargin: 12
         bottomMargin: view.bottomFade + 20
         model: view.results || []
@@ -270,6 +271,9 @@ FocusScope {
         delegate: Item {
             required property var modelData
             required property int index
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, grid.contentY, grid.height - view.bottomFade) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
             StoreCard {
@@ -281,12 +285,6 @@ FocusScope {
         Keys.onPressed: (event) => {
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
-    }
-    EdgeFade {
-        id: gridFade
-        target: grid
-        topFadeHeight: grid.contentY > grid.originY + grid.topMargin + 4 ? 72 : 0
-        fadeHeight: grid.atYEnd ? 0 : view.bottomFade
     }
 
     Notice {   // loading, failed, or nothing at all

@@ -170,7 +170,6 @@ FocusScope {
         width: 1100
         height: 1080 - y - 150
         focus: true
-        clip: true
         model: menu.page.items
         spacing: 6
         keyNavigationEnabled: true
@@ -183,6 +182,9 @@ FocusScope {
             }
         }
         delegate: Rectangle {
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             id: row
             required property var modelData
             required property int index

@@ -76,7 +76,6 @@ FocusScope {
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: overlayHints.top
                       margins: panel.inset; topMargin: root.blade ? 68 : 24; bottomMargin: 20
                       rightMargin: root.blade ? panel.bladeRightInset : panel.inset }
-            clip: true
             focus: true
 
             FriendsView {

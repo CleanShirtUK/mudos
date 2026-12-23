@@ -84,6 +84,29 @@ keeps every screen readable from the sofa.
   behind them, a soft dark glow around the letters (`shaders/halo.frag`)
   that keeps them readable over bright lines and art. Blades and the
   archived layouts that put pages on their own panels need nothing.
+- **Rule: never clip.** No card, line of text or menu entry is ever shown cut
+  in part, except where the screen's own edge cuts it. (User rule,
+  2026-12-23.) Scrolling views do not `clip`; each item in them shows while
+  all of it is in view and fades out whole when not (`Ui.fits(pos, size,
+  viewPos, viewSize)` on the delegate's opacity):
+  - Shelves (Available, Store, Library groups): a shelf's title and its row
+    of cards show or hide separately, so the next shelf's title can sit
+    under the last whole row as a sign there is more. The hints' band at the
+    foot counts as outside the view.
+  - Cards in a sideways row use `Ui.across(x, width, row, toEdges)`. A row
+    across the whole screen (Liquid) runs cards off the screen's edges, so
+    those may be cut there; a row inside a panel (Blades) hides a card it
+    would cut, and its ends do not fade.
+  - Grids (the library, search results, ports, artwork) and lists (friends,
+    downloads, achievements, chat, Blades' recent) hide a cell or row whole.
+  - `MenuList` keeps its rows inside its panel's margins (`inner`), scrolls
+    a whole row at a time with a row either side of the selection in view
+    where there is room, and never leaves a heading alone at the foot.
+  - Text that scrolls (a game's About, a mod's description) moves a line at
+    a time and is cut only between lines (`Ui.lineStops`, `Ui.cutAt`,
+    `Ui.scrollStop`).
+  A `clip` is only for keeping a picture inside its own rounded frame, or
+  for a view sized to whole rows (the achievements overlay).
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
   `GameArt` (placeholder tiles), `Backing` and `Notice` (panels behind what is

@@ -322,7 +322,6 @@ FocusScope {
             anchors { left: column.left; top: column.bottom; topMargin: 40 }
             width: Theme.hubListWidth
             height: parent.height - y
-            clip: true
             shell: page.shell
             dialogParent: page
             deferRuntimes: true

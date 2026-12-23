@@ -102,6 +102,9 @@ SubPage {
         delegate: Item {
             required property var modelData
             required property int index
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, grid.contentY, grid.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
             readonly property bool current: GridView.isCurrentItem && grid.activeFocus

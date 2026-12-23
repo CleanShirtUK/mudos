@@ -91,6 +91,8 @@ public:
     Q_INVOKABLE void pointerClick();
 
     Q_INVOKABLE void rumble(int durationMs = 120);
+    // A press and release, as the pad sends them (previews: MUDOS_PREVIEW_SEQ "keys").
+    Q_INVOKABLE void tap(int key) { sendKey(key, true, false); sendKey(key, false, false); }
 
 signals:
     void passthroughChanged();

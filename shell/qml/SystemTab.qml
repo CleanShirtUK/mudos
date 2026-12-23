@@ -302,11 +302,7 @@ FocusScope {
         width: Math.min(Theme.hubListWidth, Math.round((tab.width - 2 * tab.side - 48) * 0.6))
         rowHeight: 88
         height: parent.height - y - 150
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightEnd: height - rowHeight
         items: tab.grouped
-        // the heading above the chosen row stays in view
-        preferredHighlightBegin: 56
     }
     DetailPanel {
         id: panel

@@ -35,18 +35,28 @@ SubPage {
     readonly property real shotWidth: count ? Math.min(Math.round(area.height * 16 / 9) - 80,
         hasDescription ? Math.round(area.width * 0.5) : area.width) : 0
 
-    Backing { target: text; padding: 28; targetHeight: Math.min(text.height, text.contentHeight) }
-    Flickable {
-        id: text
+    Backing { target: textBox; padding: 28; targetHeight: textCut.height }
+    Item {
+        id: textBox
         visible: page.hasDescription || !page.count
         width: page.count ? Math.max(0, parent.width - page.shotWidth - page.gap) : Math.min(parent.width, 1100)
         height: parent.height
-        contentHeight: body.implicitHeight
+    // Cut only between lines, never through one (docs/themes/README.md,
+    // "Never clip"): it scrolls a whole line at a time and shows down to the
+    // last line that fits.
+    Item {
+        id: textCut
+        width: parent.width
+        height: Ui.cutAt(text.stops, text.contentY, textBox.height)
         clip: true
-        function flick(d) {
-            contentY = Math.max(0, Math.min(contentHeight - height, contentY + d * height * 0.6))
-        }
-        Behavior on contentY { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+    Flickable {
+        id: text
+        width: parent.width
+        height: textBox.height
+        contentHeight: body.implicitHeight
+        readonly property var stops: Ui.lineStops(body)
+        function flick(d) { contentY = Ui.scrollStop(stops, contentY, d * height * 0.6, height) }
+        onMovementEnded: contentY = Ui.scrollStop(stops, contentY - 1, 1, height)
         Text {
             id: body
             width: text.width
@@ -58,9 +68,11 @@ SubPage {
             wrapMode: Text.WordWrap
         }
     }
+    }
+    }
     Column {
         visible: page.count > 0
-        x: page.hasDescription ? text.width + page.gap : Math.max(0, (parent.width - width) / 2)
+        x: page.hasDescription ? textBox.width + page.gap : Math.max(0, (parent.width - width) / 2)
         width: page.shotWidth
         spacing: 16
         Rectangle {

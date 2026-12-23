@@ -138,17 +138,26 @@ SubPage {
             border.width: description.activeFocus ? 3 : 0
             border.color: Theme.accent
         }
+        // Cut only between lines, never through one (docs/themes/README.md,
+        // "Never clip"): it scrolls a line at a time and shows down to the last
+        // line that fits.
+        Item {
+            id: descriptionBox
+            anchors { fill: parent; margins: 32; bottomMargin: 72 }
+        Item {
+            width: parent.width
+            height: Ui.cutAt(description.stops, description.contentY, descriptionBox.height)
+            clip: true
         Flickable {
             id: description
-            anchors { fill: parent; margins: 32; bottomMargin: 72 }
-            clip: true
+            width: parent.width
+            height: descriptionBox.height
             contentHeight: body.height
             contentWidth: width
             boundsBehavior: Flickable.StopAtBounds
-            function scroll(direction) {
-                contentY = Math.max(0, Math.min(contentHeight - height, contentY + direction * height * 0.55))
-            }
-            Behavior on contentY { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+            readonly property var stops: Ui.lineStops(body)
+            function scroll(direction) { contentY = Ui.scrollStop(stops, contentY, direction * height * 0.55, height) }
+            onMovementEnded: contentY = Ui.scrollStop(stops, contentY - 1, 1, height)
             Keys.onPressed: event => {
                 if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                     scroll(event.key === Qt.Key_Up ? -1 : 1)
@@ -190,6 +199,8 @@ SubPage {
                     wrapMode: Text.Wrap
                 }
             }
+        }
+        }
         }
         Text {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 32; bottomMargin: 20 }

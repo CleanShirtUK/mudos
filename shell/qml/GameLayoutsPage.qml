@@ -76,7 +76,6 @@ SubPage {
         id: menu
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
         width: Theme.hubListWidth   // the preview takes the rest
-        clip: true
         focus: true
         items: {
             const rows = []

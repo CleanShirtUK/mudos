@@ -27,6 +27,56 @@ QtObject {
     // Home's Friends and System spaces: their shade, drawn in that scene.
     property bool liquidShade: false
     property int liquidPanels: 0
+    // Nothing is ever cut off except by the screen's edge (docs/themes/README.md,
+    // "Never clip"): in a scrolling view an item shows only while all of it is
+    // inside the view, and fades out as a whole once it is not. True when the
+    // span [pos, pos + size] lies within [viewPos, viewPos + viewSize].
+    function fits(pos, size, viewPos, viewSize) {
+        return pos >= viewPos - 1 && pos + size <= viewPos + viewSize + 1
+    }
+    // A card in a sideways row: shown unless the row would cut it somewhere
+    // other than the screen's edge. `toEdges`: the row runs across the whole
+    // screen (Liquid), so its ends are the screen's and may cut; one inside a
+    // panel (Blades) may not, and a card it would cut is hidden whole.
+    function across(x, w, view, toEdges) {
+        return toEdges || fits(x, w, view.contentX, view.width)
+    }
+    // Scrolled text: where a cut may fall, never through a line. The top of
+    // each line of `item` (a Text, or a Column of Texts and other items, which
+    // are whole), and the foot of the last, in `item`'s coordinates.
+    function lineStops(item) {
+        const out = [0]
+        const add = (c, dy) => {
+            if (c.lineCount !== undefined && c.lineCount > 0) {
+                const lh = c.contentHeight / c.lineCount
+                for (let k = 0; k <= c.lineCount; k++) out.push(dy + c.topPadding + k * lh)
+            } else out.push(dy, dy + c.height)
+        }
+        if (item.lineCount !== undefined) add(item, 0)
+        else for (const c of item.children) if (c.visible && c.height > 0) add(c, c.y)
+        out.push(item.height)
+        return out.sort((a, b) => a - b)
+    }
+    // How much of a view `avail` high, scrolled to `from` (a stop), to show:
+    // down to the last stop that fits.
+    function cutAt(stops, from, avail) {
+        let cut = 0
+        for (const s of stops) if (s >= from && s - from <= avail + 0.5) cut = s - from
+        return cut
+    }
+    // The stop to scroll to from `from` by about `delta`, in its direction,
+    // never past the one that shows the end.
+    function scrollStop(stops, from, delta, avail) {
+        const end = stops[stops.length - 1]
+        const last = stops.find(s => s >= end - avail - 0.5) ?? 0
+        const want = Math.max(0, Math.min(last, from + delta))
+        let best = from, gap = Infinity
+        for (const s of stops) {
+            if (s > last + 0.5 || (delta > 0 ? s <= from + 0.5 : s >= from - 0.5)) continue
+            if (Math.abs(s - want) < gap) { gap = Math.abs(s - want); best = s }
+        }
+        return best
+    }
     // Active hardware profile ("pc" | "bc250" | "handheld") and touch/handheld state.
     property string hardwareProfile: "pc"
     property bool touchMode: hardwareProfile === "handheld"

@@ -108,6 +108,8 @@ FocusScope {
         cacheBuffer: 1200
         delegate: Item {
             id: slot
+            opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             required property var modelData
             required property int index
             readonly property bool isSel: ListView.isCurrentItem && row.activeFocus

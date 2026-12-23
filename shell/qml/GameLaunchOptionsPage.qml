@@ -220,9 +220,6 @@ SubPage {
         width: page.listWidth
         focus: !keyboard.visible
         rowHeight: 88
-        highlightRangeMode: ListView.ApplyRange
-        preferredHighlightBegin: 0
-        preferredHighlightEnd: height - rowHeight
         items: page.menuItems
     }
 

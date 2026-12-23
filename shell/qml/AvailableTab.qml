@@ -116,8 +116,6 @@ FocusScope {
     ListView {
         id: shelves
         focus: true
-        layer.enabled: true
-        layer.effect: MultiEffect { maskEnabled: true; maskSource: shelvesFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
         anchors {
             fill: parent
             topMargin: tab.topInset
@@ -128,7 +126,13 @@ FocusScope {
         model: shelfModel
         spacing: 32
         topMargin: 8
-        clip: true
+        // Never clipped (docs/themes/README.md, "Never clip"): each shelf's
+        // title, action and row show while all of them is in view, above the
+        // hints, and fade out whole when not (Ui.fits).
+        readonly property real foot: tab.footer > 0 ? 115 : 140
+        function shows(shelf, item, inset) {
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - foot)
+        }
         keyNavigationEnabled: true
         highlightRangeMode: ListView.ApplyRange
         // below the intro line, so it stays in view on the first shelf
@@ -207,6 +211,8 @@ FocusScope {
             // under it (OBS-12: beside it, a long line ran off the screen).
             ShelfHeader {
                 id: header
+                opacity: shelves.shows(shelf, header, 0) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 x: tab.side
                 width: shelf.width - 2 * tab.side
                 title: shelf.portsShelf ? qsTr("Native versions of games you own") : Sources.shelfName(shelf)
@@ -228,6 +234,8 @@ FocusScope {
             // Signed out / unavailable: one clear action instead of an empty shelf.
             Rectangle {
                 id: action
+                opacity: shelves.shows(shelf, action, 0) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 visible: !shelf.portsShelf && (shelf.signInOnly || !shelf.provider.available || games.count === 0)
                 focus: visible
                 x: tab.side
@@ -266,13 +274,16 @@ FocusScope {
 
             ListView {
                 id: row
+                opacity: shelves.shows(shelf, row, 24) ? 1 : 0   // its cards: the row less the room they grow into
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 visible: !action.visible && !shelf.portsShelf
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
                 height: 432
                 orientation: ListView.Horizontal
                 clip: true
-                layer.enabled: visible && (!atXBeginning || !atXEnd)
+                // the ends fade where the screen cuts a card; in a panel none is cut
+                layer.enabled: visible && Theme.bareWallpaper && (!atXBeginning || !atXEnd)
                 layer.effect: MultiEffect { maskEnabled: true; maskSource: rowFade; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0 }
                 leftMargin: tab.side
                 rightMargin: tab.side
@@ -287,6 +298,8 @@ FocusScope {
                 cacheBuffer: 1200
                 delegate: Item {
                     id: slot
+                    opacity: Ui.across(x, width, row, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
+                    Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property int index
                     readonly property bool isViewAll: index === 0
                     readonly property var itemGame: { games.revision; return index > 0 ? games.get(index - 1) : ({}) }
@@ -330,6 +343,8 @@ FocusScope {
             }
             ListView {
                 id: portRow
+                opacity: shelves.shows(shelf, portRow, 24) ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 visible: shelf.portsShelf
                 focus: visible
                 anchors { left: parent.left; right: parent.right; top: header.bottom; topMargin: 12 }
@@ -347,6 +362,8 @@ FocusScope {
                 highlightMoveDuration: Theme.normal
                 delegate: Item {
                     id: pslot
+                    opacity: Ui.across(x, width, portRow, Theme.bareWallpaper) ? 1 : 0   // never cut but at the screen's edge
+                    Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                     required property int index
                     readonly property bool isViewAll: index === 0
                     readonly property var port: index > 0 ? tab.readyPorts[index - 1] : null
@@ -392,14 +409,6 @@ FocusScope {
         }
     }
 
-    // No fade along the top (FB-04): it dimmed the title of whichever shelf
-    // the list had scrolled to, and the note above the shelves coming and
-    // going switched it on for a moment (FB-03). Only the foot fades.
-    EdgeFade {
-        id: shelvesFade
-        target: shelves
-        fadeHeight: shelves.atYEnd ? 0 : (tab.footer > 0 ? 115 : 140)
-    }
 
     HintBar {
         pill: tab.footer <= 0

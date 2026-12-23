@@ -83,7 +83,6 @@ SubPage {
         width: page.listWidth
         height: parent.height - y
         focus: true
-        clip: true
         spacing: 10
         keyNavigationEnabled: true
         model: page.shown
@@ -99,6 +98,9 @@ SubPage {
             }
         }
         delegate: Rectangle {
+            // Never clipped (docs/themes/README.md): shown while all of it is in view.
+            opacity: Ui.fits(y, height, list.contentY, list.height) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             required property var modelData
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
             readonly property bool hiddenOne: page.secret(modelData)

@@ -371,7 +371,6 @@ FocusScope {
             visible: root.view === "main" && !root.blade
             focus: visible && !kb.visible
             anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: qHints.top; margins: 44; topMargin: 24; bottomMargin: 20 }
-            clip: true
             interactive: false
             contentHeight: grid.height
             property int sel: 0
@@ -436,11 +435,14 @@ FocusScope {
                         y: cell.row * (mainList.cellH + mainList.gap)
                         width: slider ? mainList.width : mainList.cellW
                         height: mainList.cellH
+                        // Never clipped (docs/themes/README.md): shown while all of it is in view.
+                        opacity: (modelData.enabled === false && !current ? 0.7 : 1)
+                                 * (Ui.fits(y, height, mainList.contentY, mainList.height) ? 1 : 0)
+                        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                         radius: Theme.radius
                         color: modelData.on && !slider ? Theme.fade(Theme.accent, 0.22) : Theme.fade(Theme.surfaceHigh, 0.55)
                         border.width: current ? Theme.focusWidth : 1
                         border.color: current ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
-                        opacity: modelData.enabled === false && !current ? 0.7 : 1
                         Text {
                             id: tLabel
                             anchors { left: parent.left; top: parent.top; leftMargin: 24; topMargin: 18; right: tValue.left; rightMargin: 12 }
