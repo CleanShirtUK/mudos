@@ -521,6 +521,24 @@ elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1;
     for port in 47998-48000 48002 48010; do firewall-cmd --permanent --zone=home --add-port="$port/udp" >/dev/null; done
     firewall-cmd --reload >/dev/null
 fi
+# The clock: nothing kept it right (a console was seen 48 s fast), and sign-ins
+# and certificates go by it. Starting it waits for nothing, so a console with no
+# network boots as before. Another time service already in use is left alone.
+enable_time_sync() {
+    local unit
+    for unit in chronyd chrony ntpd ntpsec openntpd; do
+        if systemctl is-enabled --quiet "$unit.service" 2>/dev/null; then
+            log "time sync: $unit is already enabled"
+            return 0
+        fi
+    done
+    systemctl enable systemd-timesyncd.service >/dev/null 2>&1 \
+        || { log "time sync: could not enable systemd-timesyncd"; return 0; }
+    if [[ -d /run/systemd/system ]]; then
+        systemctl start systemd-timesyncd.service 2>/dev/null || true
+    fi
+}
+enable_time_sync
 systemctl set-default graphical.target >/dev/null
 systemctl enable mudos-session.service mudos-virtual-display.service mudos-seed-apply.service
 # Pick up new daemon code in a running console (the session itself is left alone).

@@ -65,6 +65,40 @@ class DesktopEntries(unittest.TestCase):
             self.assertIn("--uninstall", r.stdout)
 
 
+class TimeSync(unittest.TestCase):
+    """install.sh turns systemd-timesyncd on, on installs and updates alike."""
+
+    def enable(self, *enabled: str, can_enable: bool = True) -> list[str]:
+        text = (ROOT / "install.sh").read_text()
+        func = text[text.index("enable_time_sync() {"):text.index("\nenable_time_sync\n")]
+        with tempfile.TemporaryDirectory() as td:
+            calls = Path(td) / "calls"
+            calls.touch()
+            _fake(Path(td), "systemctl", f"""
+case "$1" in
+    is-enabled) for u in {' '.join(enabled)}; do [ "$3" = "$u.service" ] && exit 0; done; exit 1 ;;
+esac
+echo "$*" >> {calls}
+[ "$1" != enable ] || {str(can_enable).lower()}
+""")
+            subprocess.run(["bash", "-euo", "pipefail", "-c", f"log() {{ :; }}\n{func}\nenable_time_sync"],
+                           env={"PATH": f"{td}:/usr/bin"}, check=True)
+            return calls.read_text().splitlines()
+
+    def test_on_unless_another_service_keeps_the_time(self):
+        self.assertIn("enable systemd-timesyncd.service", self.enable())
+        for other in ("chronyd", "ntpd", "openntpd"):
+            self.assertEqual(self.enable(other), [])
+
+    def test_a_masked_unit_does_not_stop_the_install(self):
+        self.assertEqual(self.enable(can_enable=False), ["enable systemd-timesyncd.service"])
+
+    def test_nothing_waits_for_the_clock_at_boot(self):
+        for path in [ROOT / "install.sh", *(ROOT / "system").rglob("*.service"), *(ROOT / "builds").rglob("*.service")]:
+            self.assertNotIn("time-wait-sync", path.read_text(errors="replace"), path)
+            self.assertNotIn("time-sync.target", path.read_text(errors="replace"), path)
+
+
 class InstallProfileGuard(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
