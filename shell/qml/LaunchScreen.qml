@@ -105,6 +105,13 @@ Rectangle {
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                 }
+                Text {   // a slow store: said from the start, so the wait is no surprise
+                    visible: root.mode === "starting" && text !== ""
+                    text: Format.slowStart(root.game)
+                    color: Qt.rgba(1, 1, 1, 0.72)
+                    font.family: Theme.font
+                    font.pixelSize: Theme.textBody
+                }
             }
         }
     }

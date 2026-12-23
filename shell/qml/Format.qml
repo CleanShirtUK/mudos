@@ -37,6 +37,16 @@ QtObject {
             return qsTr("%1 · Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
+    // Stores whose games need the publisher's own client or licence check
+    // first: half a minute or more from Play to the game (measured for EA
+    // and Ubisoft, docs/perf-launch-2026-12-23.md).
+    readonly property var slowStores: ["ea", "ubisoft", "battlenet"]
+    // Said before installing and while starting; "" for any other game.
+    function slowStart(game) {
+        const id = (game && (game.partnerLauncher || game.provider)) || ""
+        return slowStores.includes(id)
+            ? qsTr("%1 games often take 30 seconds to a minute or more to start.").arg(providerName(id)) : ""
+    }
     // Text cut to whole sentences (F22): as many as fit in `max` characters,
     // ending at a full stop, never mid-word. With no sentence end in reach,
     // the first sentence whole.

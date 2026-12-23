@@ -647,6 +647,15 @@ FocusScope {
                 wrapMode: Text.WordWrap
             }
         }
+        Text {   // before installing: this store's games are slow to start
+            width: parent.width
+            visible: text !== "" && !page.game.unsupported && !page.rescued
+            text: Format.slowStart(page.game)
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+        }
         Rectangle {   // its own client cannot run here; a community client plays it
             visible: page.rescued
             width: parent.width
