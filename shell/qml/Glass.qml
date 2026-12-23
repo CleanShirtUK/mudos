@@ -57,6 +57,12 @@ Item {
         sourceItem: visible ? Ui.liquidStage : null
         live: false
         recursive: true
+        // At the window's pixels, not the stage's: lenses drawn into it read
+        // the scene by screen position, and the stage (scaled to fit) is the
+        // window's size only at 1920x1080 (the Deck's is 1920x1200).
+        readonly property real dpr: glass.Window.window ? glass.Window.window.devicePixelRatio : 1
+        textureSize: glass.Window.window ? Qt.size(Math.round(glass.Window.width * dpr), Math.round(glass.Window.height * dpr))
+                                         : Qt.size(0, 0)
         onScheduledUpdateCompleted: hider.sourceItem = null
     }
     ShaderEffectSource {   // keeps the panel out of that picture

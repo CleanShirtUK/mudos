@@ -47,7 +47,16 @@ Item {
     // where the lens is on it, followed while it is on screen (rows scroll,
     // the selection slides, panels slide in). They are drawn into textures
     // of their own, where the screen position means nothing.
-    readonly property Item area: panel ? panel : scene ? sceneItem : null
+    // Inside a layer (shelves draw through a mask for their faded edges) the
+    // screen position is the layer's, the same for every card in it: read the
+    // backdrop's scene by where the lens really is instead.
+    readonly property bool layered: {
+        for (let p = glass.parent; p; p = p.parent)
+            if (p.layer && p.layer.enabled) return true
+        return false
+    }
+    readonly property Item area: panel ? panel : scene ? sceneItem
+                                 : layered && Ui.liquidScene ? Ui.liquidScene.sourceItem : null
     readonly property bool live: !!source && source.Window.window === glass.Window.window
     property point offset: Qt.point(0, 0)
     property size span: Qt.size(1, 1)      // the lens's size in `area`'s pixels
