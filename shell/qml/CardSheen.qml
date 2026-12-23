@@ -19,5 +19,8 @@ ShaderEffect {
     fragmentShader: "qrc:/shaders/cardsheen.frag.qsb"
     onSelectedChanged: if (selected && wanted) { sweeping.restart(); idling.restart() } else idling.stop()
     NumberAnimation on sweep { id: sweeping; running: false; from: 0; to: 1.001; duration: Motion.ms(620); easing.type: Easing.OutCubic }
-    NumberAnimation on idle { id: idling; running: false; from: 0; to: 1; duration: Motion.ms(5200); loops: Animation.Infinite }
+    // The slow glint pauses with the rest of the ambient motion (Ui.ambient):
+    // left running it kept the whole screen redrawing on an idle console.
+    NumberAnimation on idle { id: idling; running: false; paused: running && (!Ui.ambient || Gamescope.gameInFront)
+                              from: 0; to: 1; duration: Motion.ms(5200); loops: Animation.Infinite }
 }
