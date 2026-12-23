@@ -5,12 +5,19 @@ import Mudos
 // it (never beside it, where a long one ran off the screen: OBS-12), wrapped
 // to the width it is given. Its height follows what it holds, so the shelf
 // below starts after it whatever the wording or language.
-Column {
+Item {
     id: heading
     property string title: ""
     property string subtitle: ""
     property color subtitleColor: Theme.textDim
     property int subtitleLines: 2
+    implicitHeight: words.height
+    implicitWidth: words.implicitWidth
+    // On the wallpaper: a soft glow behind it (Halo), never a panel.
+    Halo { target: words }
+Column {
+    id: words
+    width: parent.width
     spacing: 4
 
     Text {
@@ -35,4 +42,5 @@ Column {
         maximumLineCount: heading.subtitleLines
         elide: Text.ElideRight
     }
+}
 }

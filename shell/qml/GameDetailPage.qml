@@ -464,6 +464,7 @@ FocusScope {
     readonly property real bottomRoom: 150      // the hints
     readonly property real actionsWidth: Math.min(700, Math.round(page.width * 0.36))
 
+    Halo { target: info }   // over the art: a soft glow behind the words
     Column {
         id: info
         anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: page.contentTop }

@@ -3,8 +3,15 @@ import Mudos
 
 // Clock, handheld battery (crisp vector gauge), downloads, and connected controllers.
 // Uses pure QML vectors + bundled monochrome SVGs (never emoji fonts) so glyphs stay sharp everywhere.
+Item {
+    id: status
+    implicitWidth: row.implicitWidth
+    implicitHeight: row.implicitHeight
+    // On the wallpaper: a soft glow behind it (Halo), never a panel.
+    Halo { target: row }
 Row {
     id: row
+    anchors.right: parent.right
     spacing: 24
     layoutDirection: Qt.RightToLeft
 
@@ -117,4 +124,5 @@ Row {
             anchors.verticalCenter: parent.verticalCenter
         }
     }
+}
 }

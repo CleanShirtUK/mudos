@@ -236,6 +236,7 @@ FocusScope {
             x: Math.min(chipList.x + chipList.contentWidth + 24, parent.width - width)
         }
     }
+    Halo { target: countLabel }   // a label: a soft glow behind it
     Text {
         id: countLabel
         // The Library needs no count beside its filters (B16): its grid says it.
@@ -255,6 +256,7 @@ FocusScope {
         horizontalAlignment: Text.AlignRight
     }
     // What is narrowing the list, so an empty or short grid explains itself.
+    Halo { target: refinements }   // a label: a soft glow behind it
     Text {
         id: refinements
         anchors { left: parent.left; leftMargin: browser.side; right: parent.right; rightMargin: browser.side

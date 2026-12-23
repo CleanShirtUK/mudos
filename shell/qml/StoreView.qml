@@ -246,10 +246,16 @@ FocusScope {
         preferredHighlightEnd: Math.max(56 + cellHeight, height - 20)
         highlightMoveDuration: Theme.normal
         cacheBuffer: 1200
-        header: Text {
+        header: Item {
+            width: grid.width
+            height: 56
+            Halo { target: resultsFor }   // a label: a soft glow behind it
+            Text {
+            id: resultsFor
             width: grid.width
             height: 56
             leftPadding: 16
+
             verticalAlignment: Text.AlignVCenter
             text: view.results && view.results.length ? "Results for “" + view.query + "”" : "Nothing found for “" + view.query + "”"
             color: Theme.text
@@ -259,6 +265,7 @@ FocusScope {
             font.family: Theme.font
             font.pixelSize: Theme.textLarge
             font.weight: Font.DemiBold
+        }
         }
         delegate: Item {
             required property var modelData

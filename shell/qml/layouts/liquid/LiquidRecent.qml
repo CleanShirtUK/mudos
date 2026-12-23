@@ -19,7 +19,9 @@ FocusScope {
         onCountChanged: if (count && (row.currentIndex < 0 || row.currentIndex >= count)) row.currentIndex = 0
     }
 
+    Halo { target: heroWords }   // over the hero art: a soft glow behind the words
     Column {
+        id: heroWords
         visible: !!tab.current
         x: Theme.margin; y: 210
         width: parent.width - 2 * Theme.margin
@@ -116,23 +118,13 @@ FocusScope {
         }
     }
 
-    Column {   // a new console: what to do first
+    Notice {   // a new console: what to do first
         visible: feed.count === 0
         anchors.centerIn: parent
-        spacing: 16
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "No games installed yet"
-            color: "white"; font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.Bold
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.min(implicitWidth, 1100)
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: "Press A to see the games you own and install one. Stores you have not signed in to yet are in System › Accounts."
-            color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.textBody
-        }
+        maxWidth: 1100
+        emphasis: true
+        text: qsTr("No games installed yet")
+        detail: qsTr("Press A to see the games you own and install one. Stores you have not signed in to yet are in System › Accounts.")
     }
 
     HintBar {
