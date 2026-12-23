@@ -66,7 +66,8 @@ a stick made the same way.
    accounts** and sign in to Epic, GOG, EA, Ubisoft, Battle.net, Xbox / Game
    Pass, Discord and Fluxer as in DSK-25.
 3. Enable **Also sign in to launcher runtimes** and complete the separate
-   Ubisoft Connect and Battle.net runtime sign-ins, if available. Disable
+   Ubisoft Connect and Battle.net runtime sign-ins, if available. Tick
+   **Remember me** in Connect's login (PC-28 needs it). Disable
    **One-time stick** to test retention of the encrypted bundle. Create the
    stick; keep the displayed six-digit Console PIN privately for PC-20.
 
@@ -354,6 +355,33 @@ tearing or black frames on game switch.
 **Pass:** Both pads work, player slots stable after reconnect, Guide button
 opens the Guide from either pad.
 **Fail:** Second pad ignored, slots swap, Guide dead.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### PC-28 — Ubisoft Connect from a fresh stick
+**Run this before PC-23**, whose Ubisoft steps start Connect.
+**Preconditions:** PC-20 passed. The PC-02 stick was written by a Mudos Desktop
+at `531d0dc3` or newer, with the Ubisoft Connect runtime signed in and
+**Remember me** ticked in Connect's own login. It has not been used on another
+console, and Connect was not started from its staging copy after the stick was
+written (its saved login works once). One owned Ubisoft game.
+1. On the PC-02 stick's last screen, check that nothing said Connect's
+   sign-in was left off.
+2. On the console, install the Ubisoft game and press **Play**. Connect
+   installs first if it is not there yet. Do not type anything.
+3. Quit from the Guide (**Quit game**), wait a minute for Connect to close, and
+   open **System › Accounts**. Launch and quit the game once more.
+4. Restart the console. Check **System › Accounts** again and launch the game
+   a third time.
+
+**Pass:** Connect never shows its login: the game starts three times, once of
+them after a restart, and Accounts shows the Ubisoft Connect runtime signed in
+each time.
+**Fail:** Connect asks for a sign-in at any launch, or Accounts shows it signed
+out. Before signing in again, note which launch it was and save, with Connect
+closed, the times and sizes (not the contents: they are the login) of
+`ConnectSecureStorage.dat`, `user.vdat` and `store/` from
+`~/.local/share/optima/connect-prefix/drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/`.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

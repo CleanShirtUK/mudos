@@ -309,13 +309,19 @@ accounts from README.md. Record results per store and per stick.
 8. Enable pre-seeding, start an EA (or Battle.net runtime) sign-in and close
    Mudos Desktop before finishing it. Then run `pgrep -af usb-staging` and
    `pgrep -af maxima-cli`. Start Desktop and pre-seed again.
+9. With the Ubisoft Connect runtime signed in for a stick you can write again,
+   make its session incomplete before writing: `chmod 000` the `.bin` files in
+   `store/` under `~/.cache/mudos/usb-staging/.local/share/optima/connect-prefix/drive_c/users/steamuser/AppData/Local/Ubisoft Game Launcher/`.
+   Create the stick, then make a new one for any console test.
 
 **Pass:** *Bootable Mudos (…) USB stick created.* / **USB Stick Ready**; the
 PIN is six digits, and both seed files exist on each stick. The JSON has the
 expected non-account settings and wipe flag, with no plaintext store/social
 tokens or metadata, RomM, RetroAchievements or Home Saves secrets. Each write
 cleans up its staging sign-ins, and the original Desktop accounts still work.
-A Home Saves key for the new console is listed when Home Saves is on. SD-05,
+A Home Saves key for the new console is listed when Home Saves is on. In step 9
+the PIN screen and the finished message say that Ubisoft Connect's sign-in
+can't be carried and to sign in on the console; a normal stick says neither. SD-05,
 SD-06, PC-09 and PC-20 verify copy, wipe choice and PIN unlock end to end.
 **Fail:** Verification fails; missing encrypted bundle; plaintext credentials;
 incorrect PIN display or wipe flag; stale staging accounts carried to the
