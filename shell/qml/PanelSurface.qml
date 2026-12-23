@@ -8,6 +8,8 @@ Item {
     id: panel
     property real radius: Theme.radiusLarge
     property bool solid: true
+    // Off: lays out what is on it but draws no panel (a SideSheet draws it).
+    property bool drawn: true
     property string bladeForm: ""
     property string bladeLabel: ""
     property real bladeHeader: 132
@@ -39,7 +41,7 @@ Item {
     Glass {
         id: panelGlass
         anchors.fill: parent
-        visible: !panel.blade
+        visible: !panel.blade && panel.drawn
         radius: panel.radius
         solid: panel.solid
         // Kept out of the picture of the screen it takes as it opens (Liquid):

@@ -31,6 +31,13 @@ FocusScope {
     property string pendingSsid: ""
     property string wifiPassword: ""
     readonly property bool blade: Theme.layout === "blades"
+    // Liquid: on the side sheet (SideSheet) the Guide uses too; its tiles are
+    // glass under a lens that flows between them, its sliders liquid strips.
+    readonly property bool liquid: Theme.layout === "liquid"
+    function fadeIn() { if (liquid && Motion.full && visible) { opacity = 0; arriving.restart() } }
+    NumberAnimation { id: arriving; target: root; property: "opacity"; to: 1; duration: Motion.ms(220); easing.type: Easing.OutCubic }
+    onVisibleChanged: fadeIn()
+    Component.onCompleted: fadeIn()
     readonly property var activeTile: blade ? bladeList.selected && bladeList.selected.tile : mainList.tile
     readonly property string heading: view === "wifi" ? "Wi-Fi" : view === "bluetooth" ? "Bluetooth"
                                       : view === "downloads" ? "Downloads" : "Quick settings"
@@ -333,10 +340,13 @@ FocusScope {
         .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
                                  : [{ text: "Nothing downloading", enabled: false }])
 
-    Rectangle { anchors.fill: parent; color: Theme.scrim }
+    Rectangle { anchors.fill: parent; color: Theme.scrim; visible: !root.liquid }
+    // At Home it draws the sheet; in a game the Guide's sheet is under it.
+    SideSheet { visible: root.liquid && root.atHome }
 
     PanelSurface {
         id: panel
+        drawn: !root.liquid
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
         width: root.blade ? Math.round(parent.width * 0.415) : 780
         bladeForm: "guide"
@@ -420,9 +430,24 @@ FocusScope {
             }
             Item {
                 id: grid
+                property Item chosen: null
                 width: mainList.width
                 height: root.cells.length ? (root.cells[root.cells.length - 1].row + 1) * (mainList.cellH + mainList.gap) - mainList.gap : 0
+                // Liquid: the chosen tile is under a lens that flows between them.
+                FlowLens {
+                    visible: root.liquid
+                    // The tiles are made anew whenever the settings answer (a
+                    // new model): the chosen one says so itself.
+                    target: grid.chosen
+                    live: root.liquid && mainList.activeFocus && !!target
+                    handoff: false
+                    radius: Theme.radius
+                    refraction: 46
+                    aberration: 0.8
+                    tint: Theme.fade(Theme.accent, 0.38)
+                }
                 Repeater {
+                    id: tilesRep
                     model: root.tiles
                     delegate: Rectangle {
                         id: tileItem
@@ -430,6 +455,9 @@ FocusScope {
                         required property int index
                         readonly property var cell: root.cells[index] || ({ row: 0, col: 0 })
                         readonly property bool current: mainList.activeFocus && mainList.sel === index
+                        readonly property bool chosen: mainList.sel === index
+                        onChosenChanged: if (chosen) grid.chosen = tileItem
+                        Component.onCompleted: if (chosen) grid.chosen = tileItem
                         readonly property bool slider: modelData.kind === "slider"
                         x: cell.col * (mainList.cellW + mainList.gap)
                         y: cell.row * (mainList.cellH + mainList.gap)
@@ -440,9 +468,10 @@ FocusScope {
                                  * (Ui.fits(y, height, mainList.contentY, mainList.height) ? 1 : 0)
                         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                         radius: Theme.radius
-                        color: modelData.on && !slider ? Theme.fade(Theme.accent, 0.22) : Theme.fade(Theme.surfaceHigh, 0.55)
-                        border.width: current ? Theme.focusWidth : 1
-                        border.color: current ? Theme.accent : Qt.rgba(1, 1, 1, 0.10)
+                        color: modelData.on && !slider ? Theme.fade(Theme.accent, root.liquid ? 0.16 : 0.22)
+                             : root.liquid ? Qt.rgba(1, 1, 1, 0.05) : Theme.fade(Theme.surfaceHigh, 0.55)
+                        border.width: current && !root.liquid ? Theme.focusWidth : 1
+                        border.color: current && !root.liquid ? Theme.accent : Qt.rgba(1, 1, 1, root.liquid ? 0.12 : 0.10)
                         Text {
                             id: tLabel
                             anchors { left: parent.left; top: parent.top; leftMargin: 24; topMargin: 18; right: tValue.left; rightMargin: 12 }
@@ -477,8 +506,14 @@ FocusScope {
                             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
                         }
+                        ProgressStrip {   // Liquid: the slider fills like liquid
+                            visible: tileItem.slider && root.liquid
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 30 }
+                            height: 10
+                            value: Math.max(0, Math.min(100, tileItem.modelData.percent || 0)) / 100
+                        }
                         Rectangle {   // the slider's track and fill
-                            visible: tileItem.slider
+                            visible: tileItem.slider && !root.liquid
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 30 }
                             height: 10
                             radius: 5

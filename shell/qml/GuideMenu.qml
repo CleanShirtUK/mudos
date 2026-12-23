@@ -25,6 +25,13 @@ FocusScope {
         if (loader.item) Qt.callLater(() => loader.item.forceActiveFocus())
     }
 
+    // Liquid: the Guide and Quick settings share one side sheet (SideSheet).
+    // Drawn here, it stays put as one changes to the other; only what is on
+    // it changes over.
+    readonly property bool liquid: Theme.layout === "liquid"
+    SideSheet {
+        visible: root.liquid && (root.subPanel === "" || root.subPanel === "quickSettings")
+    }
     Loader {
         id: loader
         anchors.fill: parent
