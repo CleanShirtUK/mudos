@@ -7,7 +7,8 @@
 # an image, so it keeps offering the last one that has them.
 # Uploads the three OS images built from this commit (dist/mudos-{pc,handheld,bc250}-<version>.iso,
 # where <version> is the tag without its -dev.N part) and a Mudos Desktop bundle, all from the
-# commit the images record. Refuses dev-SSH images, dirty builds and mixed commits.
+# commit the images record. Refuses dirty builds and mixed commits, and dev-SSH
+# images except in a dev release while builds/common/dev-ssh-policy allows them.
 # A tag with -dev is a pre-release (the Dev channel); --stable is required for a full release.
 # The images must be built first (as root): sudo ./builds/build-iso.sh pc|handheld|bc250
 # Every release is signed (P1-3): mudos-release.json lists the tag, the commit and each
@@ -51,9 +52,15 @@ for p in pc handheld bc250; do
     sfs=$(bsdtar -tf "$iso" | grep 'airootfs.sfs$' | head -1)
     bsdtar -xOf "$iso" "$sfs" > "$OUT/root.sfs"
     meta=$(unsquashfs -cat "$OUT/root.sfs" opt/mudos-src/.mudos-release)
-    # A dev-SSH image carries a key and root login: never publish one.
+    # A dev-SSH image carries a key and root login: only dev releases before
+    # RC1 may (builds/common/dev-ssh-policy); stable never.
     if unsquashfs -l "$OUT/root.sfs" | grep -q -E 'root/\.ssh/authorized_keys|sshd_config\.d/10-mudos-dev\.conf'; then
-        echo "$iso was built with --dev-ssh: rebuild it without" >&2; exit 1
+        # shellcheck source=common/dev-ssh-policy
+        source "$ROOT/builds/common/dev-ssh-policy"
+        if [[ $STABLE == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]; then
+            echo "$iso was built with dev SSH: rebuild it with --no-dev-ssh" >&2; exit 1
+        fi
+        echo "note: $(basename "$iso") carries dev SSH (a dev release before RC1)" >&2
     fi
     rm -f "$OUT/root.sfs"
     c=$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(m["commit"] + ("-dirty" if m.get("dirty") else ""))' "$meta")

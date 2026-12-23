@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The stamp of Mudos's Aurelia build: the pinned release and its patches.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+printf '%s+%s\n' "$(<"$here/version")" "$(cat "$here"/patches/*.patch | sha256sum | cut -c1-12)"

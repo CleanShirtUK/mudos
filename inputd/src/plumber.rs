@@ -79,8 +79,9 @@ pub fn set_targets(path: &str, targets: &[&str]) -> Result<(), String> {
     busctl(&args).map(|_| ())
 }
 
-/// The USB vendor of a pad's first source device, for its button style.
-pub fn vendor(path: &str) -> Option<u16> {
+/// The USB vendor and product of a pad's first source device, for its
+/// button style and the prompts games show.
+pub fn ids(path: &str) -> Option<(u16, u16)> {
     for source in source_paths(path) {
         let node = source.rsplit('/').next()?.to_owned();
         let class = if node.starts_with("hidraw") { "hidraw" } else { "input" };
@@ -88,17 +89,29 @@ pub fn vendor(path: &str) -> Option<u16> {
         let id = uevent.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("HID_ID=").map(str::to_owned)));
         if let Some(id) = id {
             // HID_ID=0003:0000054C:00000CE6
-            if let Some(v) = id.split(':').nth(1).and_then(|v| u32::from_str_radix(v, 16).ok()) {
-                return Some(v as u16);
+            let mut parts = id.split(':').skip(1).map(|v| u32::from_str_radix(v, 16).ok());
+            if let (Some(Some(v)), Some(Some(p))) = (parts.next(), parts.next()) {
+                return Some((v as u16, p as u16));
             }
         }
-        if let Ok(v) = std::fs::read_to_string(format!("/sys/class/{class}/{node}/device/id/vendor")) {
-            if let Ok(v) = u16::from_str_radix(v.trim(), 16) {
-                return Some(v);
-            }
+        let read = |what: &str| std::fs::read_to_string(format!("/sys/class/{class}/{node}/device/id/{what}")).ok()
+            .and_then(|v| u16::from_str_radix(v.trim(), 16).ok());
+        if let (Some(v), Some(p)) = (read("vendor"), read("product")) {
+            return Some((v, p));
         }
     }
     None
+}
+
+/// What SDL should call a pad of this kind (SDL_GAMECONTROLLERTYPE), so a
+/// game shows its buttons: none for an Xbox-style pad, which the game's pad is.
+pub fn sdl_type((vendor, product): (u16, u16)) -> Option<&'static str> {
+    match (vendor, product) {
+        (0x054c, 0x0ce6 | 0x0df2) => Some("PS5"),
+        (0x054c, _) => Some("PS4"),
+        (0x057e, _) => Some("SwitchPro"),
+        _ => None,
+    }
 }
 
 /// The shell's button style for a vendor.
@@ -120,5 +133,8 @@ mod tests {
         assert_eq!(style(Some(0x057e)), "nintendo");
         assert_eq!(style(Some(0x28de)), "xbox");
         assert_eq!(style(None), "xbox");
+        assert_eq!(sdl_type((0x054c, 0x0ce6)), Some("PS5"));
+        assert_eq!(sdl_type((0x054c, 0x09cc)), Some("PS4"));
+        assert_eq!(sdl_type((0x28de, 0x1205)), None);
     }
 }

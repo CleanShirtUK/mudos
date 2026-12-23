@@ -4,10 +4,10 @@
 //!   mudos-inputd --release      give every pad back to InputPlumber's defaults
 
 mod engine;
+mod layout;
 mod plumber;
 mod shell;
 mod ucis;
-#[allow(dead_code)] // the mouse and its codes: for layouts (Phase B)
 mod uinput;
 
 use std::collections::HashSet;
@@ -49,7 +49,13 @@ struct Engine {
     server: shell::Server,
     available: bool,
     last_scan: Instant,
+    /// The shared virtual keyboard and mouse, and what they hold.
     keyboard: Option<uinput::Device>,
+    keys_shown: HashSet<u16>,
+    mouse: Option<uinput::Device>,
+    mouse_shown: u16,
+    /// The game's layout (the shell sends it), for every pad.
+    layout: serde_json::Value,
 }
 
 fn main() {
@@ -92,6 +98,10 @@ fn main() {
         available: false,
         last_scan: Instant::now() - RESCAN,
         keyboard: None,
+        keys_shown: HashSet::new(),
+        mouse: None,
+        mouse_shown: 0,
+        layout: serde_json::Value::Null,
     };
     eprintln!("mudos-inputd: listening on {}", socket.display());
     while !STOP.load(Ordering::SeqCst) {
@@ -132,7 +142,9 @@ impl Engine {
             fds.push(poll(p.dev.fd()));
             fds.push(poll(p.pad.dev.fd()));
         }
-        let timeout = if self.pairing.is_some() { 50 } else { 250 };
+        // In game mode the layout plays between reports too (8 ms).
+        let timeout = if self.mode == Mode::Game && !self.players.is_empty() { 8 }
+                      else if self.pairing.is_some() { 50 } else { 250 };
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
         if n < 0 {
             return; // EINTR: a signal; the loop checks STOP
@@ -159,10 +171,9 @@ impl Engine {
             if input != 0 {
                 match p.dev.read() {
                     Ok(Some(state)) => {
-                        for e in p.update(state, self.mode) {
+                        for e in p.update(state, self.mode, now) {
                             self.server.broadcast(&e);
                         }
-                        forward_keys(&mut self.keyboard, p);
                     }
                     Ok(None) => {}
                     Err(_) => gone.push(i),
@@ -171,8 +182,12 @@ impl Engine {
             if ff != 0 {
                 p.force_feedback();
             }
+            if input == 0 && self.mode == Mode::Game {
+                p.play_frame(now);
+            }
             p.tick(now);
         }
+        self.sync_outputs();
         // An unpatched InputPlumber's unified gamepad never carries data.
         for (i, p) in self.players.iter().enumerate() {
             if !p.dev.seen_data && now.duration_since(p.opened) > DATA_TIMEOUT && !gone.contains(&i) {
@@ -285,7 +300,8 @@ impl Engine {
             }
         };
         let name = plumber::name(&composite);
-        let style = plumber::style(plumber::vendor(&composite));
+        let ids = plumber::ids(&composite);
+        let style = plumber::style(ids.map(|i| i.0));
         eprintln!("mudos-inputd: {name} ({composite}) is player {} via {}: {} touchpads, gyro {}, {} paddles",
                   self.players.len() + 1, path.display(), dev.layout.touchpads, dev.layout.has_gyro, dev.layout.paddles);
         let id = self.next_id;
@@ -295,6 +311,7 @@ impl Engine {
             composite,
             name,
             style,
+            sdl_type: ids.and_then(plumber::sdl_type),
             dev,
             pad,
             state: Default::default(),
@@ -302,7 +319,11 @@ impl Engine {
             suppressed: 0,
             rumble_until: None,
             opened: Instant::now(),
-            keys_shown: [0; 12],
+            play: layout::Player::new(layout::Layout::parse(&self.layout)),
+            keys: HashSet::new(),
+            mouse_buttons: 0,
+            mouse: (0, 0),
+            wheel: 0,
         });
         self.publish();
     }
@@ -316,9 +337,18 @@ impl Engine {
                 }
                 self.mode = mode;
                 for p in &mut self.players {
-                    p.set_mode(mode);
+                    p.set_mode(mode, Instant::now());
                 }
+                self.sync_outputs();
                 self.server.broadcast(&json!({"t": "mode", "mode": mode.name()}));
+            }
+            shell::Request::Layout(v) => {
+                let parsed = layout::Layout::parse(&v);
+                self.layout = v;
+                for p in &mut self.players {
+                    p.set_layout(parsed.clone(), self.mode, Instant::now());
+                }
+                self.sync_outputs();
             }
             shell::Request::Rumble(ms) => {
                 for p in &mut self.players {
@@ -343,6 +373,17 @@ impl Engine {
     fn publish(&mut self) {
         let m = self.pads_message();
         self.server.broadcast(&m);
+        // For the launcher (any user may read it): what each player's pad
+        // really is, so a game's prompts match it (SDL_GAMECONTROLLERTYPE).
+        if let Some(dir) = self.server.dir() {
+            let pads: Vec<_> = self.players.iter().enumerate()
+                .map(|(i, p)| json!({"player": i, "style": p.style, "sdlType": p.sdl_type}))
+                .collect();
+            let tmp = dir.join(".pads.json");
+            if std::fs::write(&tmp, json!({"pads": pads}).to_string()).is_ok() {
+                let _ = std::fs::rename(&tmp, dir.join("pads.json"));
+            }
+        }
     }
 
     fn greet(&mut self, index: usize) {
@@ -352,36 +393,71 @@ impl Engine {
         if self.mode != Mode::Shell {
             self.mode = Mode::Shell;
             for p in &mut self.players {
-                p.set_mode(Mode::Shell);
+                p.set_mode(Mode::Shell, Instant::now());
             }
         }
     }
 }
 
-/// Keys a pad's composite carries (a handheld's volume keys, say) go to the
-/// engine's own virtual keyboard, in every mode.
-fn forward_keys(keyboard: &mut Option<uinput::Device>, p: &mut Player) {
-    if p.state.keys == p.keys_shown {
-        return;
+impl Engine {
+    /// The shared keyboard and mouse: what every pad's layout holds, and the
+    /// keys a pad's composite carries itself (a handheld's volume keys, in
+    /// every mode).
+    fn sync_outputs(&mut self) {
+        let mut keys: HashSet<u16> = HashSet::new();
+        let mut buttons = 0u16;
+        let (mut dx, mut dy, mut wheel) = (0, 0, 0);
+        for p in &mut self.players {
+            keys.extend(p.keys.iter().copied());
+            keys.extend((1u16..=248).filter(|c| p.state.key(*c)));
+            buttons |= p.mouse_buttons;
+            dx += std::mem::take(&mut p.mouse.0);
+            dy += std::mem::take(&mut p.mouse.1);
+            wheel += std::mem::take(&mut p.wheel);
+        }
+        if keys != self.keys_shown {
+            if let Some(dev) = device(&mut self.keyboard, uinput::keyboard, "keyboard") {
+                for k in self.keys_shown.difference(&keys) {
+                    dev.event(uinput::EV_KEY, *k, 0);
+                }
+                for k in keys.difference(&self.keys_shown) {
+                    dev.event(uinput::EV_KEY, *k, 1);
+                }
+                let _ = dev.frame();
+            }
+            self.keys_shown = keys;
+        }
+        if buttons != self.mouse_shown || dx != 0 || dy != 0 || wheel != 0 {
+            if let Some(dev) = device(&mut self.mouse, uinput::mouse, "mouse") {
+                const CODES: [(u16, u16); 5] = [(0, uinput::BTN_LEFT), (1, uinput::BTN_MIDDLE), (2, uinput::BTN_RIGHT),
+                                                (7, uinput::BTN_SIDE), (8, uinput::BTN_EXTRA)];
+                for (bit, code) in CODES {
+                    let (was, now) = (self.mouse_shown >> bit & 1, buttons >> bit & 1);
+                    if was != now {
+                        dev.event(uinput::EV_KEY, code, now as i32);
+                    }
+                }
+                if dx != 0 { dev.event(uinput::EV_REL, uinput::REL_X, dx) }
+                if dy != 0 { dev.event(uinput::EV_REL, uinput::REL_Y, dy) }
+                if wheel != 0 { dev.event(uinput::EV_REL, uinput::REL_WHEEL, wheel) }
+                let _ = dev.frame();
+            }
+            self.mouse_shown = buttons;
+        }
     }
-    if keyboard.is_none() {
-        match uinput::keyboard() {
-            Ok(dev) => *keyboard = Some(dev),
+}
+
+/// A shared device, made the first time it is needed.
+fn device<'a>(slot: &'a mut Option<uinput::Device>, make: fn() -> std::io::Result<uinput::Device>,
+              what: &str) -> Option<&'a mut uinput::Device> {
+    if slot.is_none() {
+        match make() {
+            Ok(dev) => *slot = Some(dev),
             Err(e) => {
-                eprintln!("mudos-inputd: cannot make the virtual keyboard: {e}");
-                p.keys_shown = p.state.keys;
-                return;
+                eprintln!("mudos-inputd: cannot make the virtual {what}: {e}");
+                return None;
             }
         }
     }
-    let Some(dev) = keyboard.as_mut() else { return };
-    for code in 1u16..=248 {
-        let was = p.keys_shown[code as usize / 64] & (1u64 << (code % 64)) != 0;
-        let now = p.state.key(code);
-        if was != now {
-            dev.event(uinput::EV_KEY, code, now as i32);
-        }
-    }
-    let _ = dev.frame();
-    p.keys_shown = p.state.keys;
+    slot.as_mut()
 }

@@ -19,7 +19,7 @@ sudo ./builds/build-iso.sh handheld --version v1.0.0
 sudo ./builds/build-iso.sh bc250 --version v1.0.0
 ```
 
-Build on an Arch/CachyOS host with `archiso` installed. The images are written to `dist/` by default. `--out` and `--work` select output and staging locations. BC-250 builds configure the required community package repositories and the project's signed package repo from `bc250/pkgs/`. A developer-only `--dev-ssh` image can include SSH access for testing and must never be released.
+Build on an Arch/CachyOS host with `archiso` installed. The images are written to `dist/` by default. `--out` and `--work` select output and staging locations. BC-250 builds configure the required community package repositories and the project's signed package repo from `bc250/pkgs/`. Builds from the dev branch include dev SSH (key-only root login, carried into the installed console) while `builds/common/dev-ssh-policy` says so, which it does until RC1; `--no-dev-ssh` leaves it out and `--dev-ssh` adds it to any build. Stable releases refuse an image with it.
 
 `release.sh <tag> [--stable] [--notes FILE]` publishes all three images and checksums, plus the Mudos Desktop tarball and checksum. It extracts the `.mudos-release` marker from each image and rejects dirty builds, mixed commits, and development SSH images. Build all profiles from the same clean, tracked source commit and ensure that commit is present on the corresponding remote branch before publishing. The script tags and pushes the release commit, so reserve it for actual releases. Tags with `-dev.N` select prereleases and full-release tags require `--stable`.
 

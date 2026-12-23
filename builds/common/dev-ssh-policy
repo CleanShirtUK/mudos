@@ -1,0 +1,6 @@
+# Read by build-iso.sh and release.sh. Until RC1 (the first build opened to
+# external testers), every dev build carries dev SSH (key-only root login,
+# carried into the installed console) and dev releases may publish it; stable
+# never does. At RC1 set this to 0: then no image built for release has it,
+# and --dev-ssh is for local test images only.
+DEV_SSH_ON_DEV_BUILDS=1

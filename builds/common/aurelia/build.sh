@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build Aurelia (the console's Steam client) at the release Mudos pins
+# (./version) with Mudos's patches (patches/*.patch): the Steam Community's
+# controller layouts need QueryFiles by file type and key-value tag.
+#
+#   build.sh OUT_DIR [SOURCE_CACHE]
+#
+# OUT_DIR receives aurelia and aurelia.version (the release and the patches'
+# hash: install.sh keeps a binary whose stamp matches, and installs the
+# upstream release otherwise). MUDOS_AURELIA_JOBS limits cargo's jobs.
+set -euo pipefail
+
+out=${1:?usage: build.sh OUT_DIR [SOURCE_CACHE]}
+cache=${2:-${XDG_CACHE_HOME:-$HOME/.cache}/mudos/aurelia-source}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+tag=$(<"$here/version")
+src=$cache/$tag
+
+if [[ ! -d $src/.git ]]; then
+    rm -rf "$src"
+    mkdir -p "$cache"
+    git clone -q --depth 1 --branch "$tag" https://github.com/Drackrath/Aurelia.git "$src"
+fi
+git -C "$src" reset -q --hard
+git -C "$src" clean -qfd -e target
+git -C "$src" apply --whitespace=nowarn "$here"/patches/*.patch
+
+cargo build --quiet --manifest-path "$src/Cargo.toml" --release --locked \
+    ${MUDOS_AURELIA_JOBS:+--jobs "$MUDOS_AURELIA_JOBS"}
+install -Dm755 "$src/target/release/aurelia" "$out/aurelia"
+bash "$here/stamp" > "$out/aurelia.version"

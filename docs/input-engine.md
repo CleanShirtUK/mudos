@@ -44,7 +44,7 @@ The engine routes each pad's input to exactly one consumer:
 |---|---|---|
 | `game` | the game, through the game's layout | the virtual pad / mouse / keyboard |
 | `shell` | mudos-shell: its UI, the on-screen keyboard, the Guide overlay | a neutral pad (centred sticks, nothing pressed) |
-| `pointer` | the engine drives the virtual mouse and keys (sign-in windows, desktop apps); the shell gets the Guide button and the keyboard button | only the mouse and keyboard |
+| (pointer) | keyboard-and-mouse mode, the Guide's quick pointer and launchers' sign-in windows: the engine is in `shell` mode and the shell drives gamescope's pointer and keys itself | a neutral pad, and the shell's pointer and keys |
 
 The shell sets the mode. Opening the on-screen keyboard or the Guide always
 switches to `shell`, whatever is running, and closing it restores the previous
@@ -74,19 +74,38 @@ every frame of input (the unified gamepad reports at the pad's own rate,
 * **Haptics:** trackpad ticks for scroll and region crossings, a click on
   trackpad press, and game rumble passed through to the pad.
 
-Layouts are stored as TOML (`~/.config/mudos/layouts/`), with a default for
-each pad family and one per game. Steam community layouts
-(`PublishedFile.QueryFiles`, app 241100, file type 15, kv tag `app=<appid>`,
-through Aurelia) are translated into this format by the daemon
-(`steam_layouts.py`), with a report of anything we do not play.
+A layout is JSON, the `layout` of a game's gamepad-mode controller profile:
+the daemon keeps it with the game's other controller choices
+(`gamepad_profiles.py`, checked by `input_layouts.py`), the shell sends it to
+the engine when the game's profile applies (`{"t":"layout"}`), and the engine
+plays it (`inputd/src/layout.rs`, whose header documents the format). Anything
+a layout leaves out plays as the pad itself: buttons, sticks and triggers to
+the same ones on the game's pad; back paddles, stick touch and trackpads to
+nothing; gyro off. Keyboard-and-mouse profiles stay the shell's to play (the
+engine holds the game's pad at rest then).
+
+In the Guide's **Controls** sheet, *Gyro, trackpads and paddles* edits the
+running game's layout (gyro aim as the right stick or as a mouse, when it is
+on, its speed; each trackpad; L4, L5, R4, R5), and *Steam layouts* lists the
+player's own Steam Input layouts for the game and the Steam Community's, best
+rated first. The community's are found with `PublishedFile.QueryFiles` on app
+241100 for file type 15 and the key-value tag `app=<appid>`, which Mudos's
+patched Aurelia asks for (`builds/common/aurelia`; the upstream release
+cannot). The daemon translates a Steam layout (`steam_layouts.py`): pad
+outputs, keys and mouse, back paddles, trackpads, gyro, long and double
+presses, turbo and held or toggled action layers come across; an input Steam
+leaves unbound does nothing; what is not played (radial and touch menus,
+mode shifts, action sets) is named when the layout is chosen.
 
 ## Virtual pads for games
 
 One virtual pad per physical pad, in player order, with the Xbox 360 layout
 (the one every game and Proton handles), plus one virtual mouse and one
 virtual keyboard shared by all pads. So that games show the right button
-prompts, the launcher tells SDL what each virtual pad really is
-(`SDL_GAMECONTROLLERTYPE=<vid>/<pid>=PS5,...` for a DualSense, etc.).
+prompts, the engine writes what each player's pad really is to
+`/run/mudos-input/pads.json`, and the launcher tells SDL
+(`SDL_GAMECONTROLLERTYPE=0x045E/0x028E=PS5` when player 1 holds a DualSense;
+PS4 for other Sony pads, SwitchPro for Nintendo's).
 
 ## Failure rules
 

@@ -145,11 +145,26 @@ class ParseTests(unittest.TestCase):
         pairs = parse_vdf_pairs('// layout\n"a" { "g" "1" "g" "2" bare word }')
         self.assertEqual(pairs, [("a", [("g", "1"), ("g", "2"), ("bare", "word")])])
 
-    def test_layout_becomes_a_keyboard_and_mouse_profile(self):
+    def test_a_layout_of_keys_and_mouse_only_is_a_keyboard_and_mouse_profile(self):
+        profile = parse_layout(LAYOUT.replace('"xinput_button Y"', '"key_press E"'))
+        self.assertEqual(profile["mode"], "kbm")
+        self.assertNotIn("layout", profile)
+        self.assertEqual(profile["bindings"]["y"], "key:e")
+
+    def test_a_layout_with_pad_outputs_is_played_by_the_input_engine(self):
         profile = parse_layout(LAYOUT)
         self.assertEqual(profile["name"], "WASD shooter")
         self.assertEqual(profile["description"], "Mouse aim on the right stick")
-        self.assertEqual(profile["mode"], "kbm")
+        self.assertEqual(profile["mode"], "gamepad")   # Y sends a pad button among the keys
+        layout = profile["layout"]
+        self.assertNotIn("y", layout["buttons"])               # plays as itself
+        self.assertEqual(layout["buttons"]["right"], [])        # unbound in Steam: nothing
+        self.assertEqual(layout["buttons"]["lb"], "key:Control_L+c")
+        self.assertEqual(layout["leftStick"], {"mode": "dpad", "up": "key:w", "down": "key:s",
+                                               "left": "key:a", "right": "key:d"})
+        self.assertEqual(layout["rightStick"], {"mode": "mouse"})
+        self.assertEqual(layout["rightTrigger"]["full"], "mouse:3")
+        self.assertIn("mode shifts", profile["unsupported"])
         self.assertEqual((profile["leftStick"], profile["rightStick"]), ("wasd", "mouse"))
         self.assertEqual(profile["bindings"], {
             "a": "key:space", "b": "key:Control_L", "x": "key:r",      # Y sends a pad button: left out
@@ -228,6 +243,24 @@ class ApplyTests(unittest.TestCase):
         asyncio.run(self.pads.rpc_layouts("steam:220", "hl2 wasd"))
         self.assertEqual(self.browse.await_args.args[1], "hl2 wasd")
 
+    def test_the_games_own_community_layouts_by_file_type_and_app_tag(self):
+        from mudosd.providers.steam import SteamProvider
+        layouts = AsyncMock(return_value=[{"id": "4001", "title": "Gyro aim", "votes_up": 99}])
+        self.ctx.library.providers["steam"].workshop_layouts = layouts
+        out = asyncio.run(self.pads.rpc_layouts("steam:220"))
+        self.assertEqual(layouts.await_args.args, ("220",))
+        self.assertEqual([c["name"] for c in out["community"]], ["Gyro aim"])
+        self.browse.assert_not_awaited()
+        # What the provider asks Aurelia for.
+        provider = SteamProvider.__new__(SteamProvider)
+        provider.workshop = AsyncMock(return_value={"items": [{"id": "1"}]})
+        asyncio.run(provider.workshop_layouts("220"))
+        args = provider.workshop.await_args.args
+        self.assertEqual(args[:2], ("browse", "241100"))
+        self.assertIn("--filetype", args)
+        self.assertEqual(args[args.index("--filetype") + 1], "15")
+        self.assertIn("--kv=app=220", args)
+
     def test_community_errors_keep_own_layouts_and_non_steam_games_refused(self):
         self.browse.side_effect = RuntimeError("Steam is offline")
         out = asyncio.run(self.pads.rpc_layouts("steam:220"))
@@ -253,9 +286,9 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(out["mode"], "custom")
         resolved = self.pads.resolve_for_game("steam:220")
         self.assertEqual(resolved["id"], "game:steam:220")
-        self.assertEqual(resolved["leftStick"], "wasd")
-        self.assertEqual(resolved["bindings"]["lb"], "key:Control_L+c")
-        self.assertEqual(resolved["bindings"]["y"], "")
+        self.assertEqual(resolved["mode"], "gamepad")
+        self.assertEqual(resolved["layout"]["buttons"]["lb"], "key:Control_L+c")
+        self.assertNotIn("y", resolved["layout"]["buttons"])
         # A gamepad-only layout changes nothing, nor does a path outside the game's.
         with self.assertRaises(RpcError):
             asyncio.run(self.pads.rpc_apply_layout("steam:220", own[1]["id"]))

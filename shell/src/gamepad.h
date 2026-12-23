@@ -121,6 +121,7 @@ private slots:
     void onPointerTick();
 
 private:
+    void sendLayout();
     void sendKey(int key, bool pressed, bool autoRepeat);
     void press(int key);
     void release(int key);

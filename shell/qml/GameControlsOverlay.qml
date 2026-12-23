@@ -6,6 +6,9 @@ FocusScope {
     property var shell
     property string gameTitle
     property bool editing: false
+    // Which page is open over the sheet: "kbm" (the keyboard-and-mouse
+    // mapping), "layout" (gyro, trackpads, paddles), "steam" (Steam layouts).
+    property string page: ""
     property bool saving: false
     readonly property var profile: shell.activeGamepadProfile
     readonly property bool blade: Theme.layout === "blades"
@@ -63,11 +66,6 @@ FocusScope {
             font.family: Theme.font
             font.pixelSize: Theme.textBody
         }
-        // NOTE: Steam Input layout backend code (daemon/mudosd/steam_layouts.py,
-        // gamepad.layouts, gamepad.applyLayout) is intentionally retained and
-        // tested, but no entry point is presented here until Steam Community
-        // controller-binding queries (filetype=15) work outside Aurelia or
-        // upstream Aurelia supports them.
         MenuList {
             id: menu
             x: title.x; y: root.blade ? 220 : 180
@@ -83,7 +81,13 @@ FocusScope {
                  action: () => {
                      if (!root.profile.id.startsWith("game:")) root.saveMode(root.profile.id)
                  }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
-                {text: qsTr("Edit this game's mapping"), enabled: !root.saving, action: () => root.editing = true},
+                {text: qsTr("Gyro, trackpads and paddles"), enabled: !root.saving,
+                 action: () => { root.page = "layout"; root.editing = true }},
+                {text: qsTr("Steam layouts"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
+                 subtitle: root.shell.runningId.startsWith("steam:") ? "" : qsTr("For Steam games"),
+                 action: () => { root.page = "steam"; root.editing = true }},
+                {text: qsTr("Edit this game's keyboard and mouse mapping"), enabled: !root.saving,
+                 action: () => { root.page = "kbm"; root.editing = true }},
                 {text: qsTr("Use the recommended mode"), enabled: !root.saving, action: () => root.saveMode("default")}
             ]
         }
@@ -121,12 +125,37 @@ FocusScope {
         anchors.fill: parent
         active: root.editing
         focus: active
-        sourceComponent: GamepadProfileEditor {
+        sourceComponent: root.page === "layout" ? layoutEditor : root.page === "steam" ? steamLayouts : kbmEditor
+    }
+    Component {
+        id: kbmEditor
+        GamepadProfileEditor {
             shell: root.shell
             gameId: root.shell.runningId
             gameTitle: root.gameTitle
             initialProfile: root.profile && root.profile.mode === "kbm" ? root.profile
                             : root.shell.gamepadProfiles.find(profile => profile.id === "kbm")
+            onSaved: result => root.shell.rememberGameControls(result)
+            onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
+        }
+    }
+    Component {
+        id: layoutEditor
+        GameLayoutEditor {
+            shell: root.shell
+            gameId: root.shell.runningId
+            gameTitle: root.gameTitle
+            initialProfile: root.profile
+            onSaved: result => root.shell.rememberGameControls(result)
+            onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
+        }
+    }
+    Component {
+        id: steamLayouts
+        GameLayoutsPage {
+            shell: root.shell
+            gameId: root.shell.runningId
+            gameTitle: root.gameTitle
             onSaved: result => root.shell.rememberGameControls(result)
             onClose: () => { root.editing = false; Qt.callLater(root.focusMenu) }
         }

@@ -197,6 +197,18 @@ class SteamProvider(Provider):
             raise ProviderError("Steam Workshop returned an invalid page cursor.")
         return response["items"], "" if next_cursor in (cursor, "*") else next_cursor
 
+    async def workshop_layouts(self, app_id: str) -> list[dict]:
+        """The Steam Community's controller layouts for a game, best rated
+        first: Workshop file type 15 of Steam's controller-configuration app,
+        tagged with the game (Mudos's Aurelia build: builds/common/aurelia)."""
+        if not app_id.isdecimal():
+            return []
+        response = await self.workshop("browse", "241100", "--count", "30", "--sort", "popular",
+                                       "--filetype", "15", f"--kv=app={app_id}")
+        if not isinstance(response, dict) or not isinstance(response.get("items"), list):
+            raise ProviderError("Steam Workshop returned an unexpected response.")
+        return [item for item in response["items"] if isinstance(item, dict)]
+
     async def available(self) -> tuple[bool, str]:
         if not self.exe:
             return False, "Aurelia is not installed"

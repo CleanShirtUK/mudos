@@ -4,22 +4,24 @@ Steam keeps a player's own layouts under
 userdata/<account>/241100/remote/controller_config/<appid>/*.vdf, and the
 community layouts it has downloaded as Workshop items of app 241100
 (steamapps/workshop/content/241100/<item>/*.vdf). A layout is read into the
-same keyboard-and-mouse profile the per-game editor makes: the buttons of the
-default action set's active groups, the sticks as mouse, WASD, arrows or
-scroll, and anything Mudos cannot do (gyro, trackpads, mode shifts, gamepad
-outputs) left out.
+profile. A layout of keys and mouse only becomes the keyboard-and-mouse
+profile the per-game editor makes (the shell plays it). Anything more (pad
+outputs, back paddles, trackpads, gyro, long and double presses, turbo,
+action layers) becomes a gamepad-mode profile whose `layout` the input engine
+plays (input_layouts.py, inputd/src/layout.rs); `unsupported` lists what was
+left out (radial and touch menus, mode shifts, action sets).
 
-NOTE: This module (and gamepad.layouts / gamepad.applyLayout) is intentionally
-retained and unit-tested for future use, but is NOT currently surfaced in
-GameControlsOverlay.qml because Steam rejects plain Workshop browse queries
-for app 241100 (InvalidParam) without controller-binding filetype=15 support
-in Aurelia or an alternate fetch path.
+Community layouts are found with PublishedFile.QueryFiles for file type 15
+(controller bindings) tagged with the game's app id, through Mudos's patched
+Aurelia (builds/common/aurelia).
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
+
+from . import input_layouts
 
 CONFIG_APP = "241100"   # Steam's app id for controller configurations
 MAX_LAYOUT_BYTES = 512 * 1024
@@ -165,6 +167,308 @@ def _stick_mode(group: object) -> str:
     return "none"
 
 
+# --- the full layout, for the input engine -----------------------------------
+
+_XINPUT = {
+    "A": "a", "B": "b", "X": "x", "Y": "y", "SHOULDER_LEFT": "lb", "SHOULDER_RIGHT": "rb",
+    "TRIGGER_LEFT": "lt", "TRIGGER_RIGHT": "rt", "JOYSTICK_LEFT": "l3", "JOYSTICK_RIGHT": "r3",
+    "START": "start", "SELECT": "select", "BACK": "select",
+    "DPAD_UP": "up", "DPAD_DOWN": "down", "DPAD_LEFT": "left", "DPAD_RIGHT": "right",
+}
+# Steam's input names in each group mode -> the engine's button names.
+_SWITCHES = {
+    "button_escape": "start", "button_menu": "select", "left_bumper": "lb", "right_bumper": "rb",
+    "button_back_left": "l4", "button_back_right": "r4",
+    "button_back_left_upper": "l5", "button_back_right_upper": "r5",
+}
+_FACE = {"button_a": "a", "button_b": "b", "button_x": "x", "button_y": "y"}
+_DPAD = {"dpad_north": "up", "dpad_south": "down", "dpad_west": "left", "dpad_east": "right"}
+_STICK_SOURCES = {"joystick": ("leftStick", "l3", "left"), "left_joystick": ("leftStick", "l3", "left"),
+                  "right_joystick": ("rightStick", "r3", "right")}
+_PAD_SOURCES = {"left_trackpad": ("leftPad", "lpad_click"), "right_trackpad": ("rightPad", "rpad_click"),
+                "center_trackpad": ("centerPad", "cpad_click")}
+_TRIGGER_SOURCES = {"left_trigger": ("leftTrigger", "left"), "right_trigger": ("rightTrigger", "right")}
+# Steam's gyro_button (what turns gyro on), as far as its layouts show it.
+_GYRO_BUTTON = {"0": "always", "1": "touch:rpad", "2": "touch:lpad", "3": "hold:rpad_click",
+                "4": "hold:lpad_click", "5": "hold:rb", "6": "hold:lb", "7": "hold:rt", "8": "hold:lt",
+                "9": "hold:a", "10": "hold:b", "11": "hold:x", "12": "hold:y", "13": "hold:r4", "14": "hold:l4",
+                "15": "hold:r5", "16": "hold:l5", "17": "touch:r3", "18": "touch:l3"}
+
+
+def _output(binding: str, layers: dict[str, str]) -> str:
+    """One Steam binding as an engine output, or "" (with `layers` naming
+    the layers it refers to)."""
+    parts = binding.replace(",", " ").split()
+    if len(parts) < 2:
+        return ""
+    kind = parts[0].lower()
+    if kind == "xinput_button":
+        return f"pad:{_XINPUT[parts[1].upper()]}" if parts[1].upper() in _XINPUT else ""
+    if kind == "controller_action" and len(parts) >= 3 and parts[2].isdecimal():
+        name = f"layer{parts[2]}"
+        verb = parts[1].lower()
+        if verb == "hold_layer":
+            layers[parts[2]] = name
+            return f"layer:{name}"
+        if verb in ("add_layer", "remove_layer"):
+            layers[parts[2]] = name
+            return f"toggle:{name}"
+        return ""
+    return _action(binding)
+
+
+def _activators(node: object, layers: dict[str, str], report: set[str]) -> object:
+    acts = _get(node, "activators")
+    if not isinstance(acts, list):
+        return None
+    out: dict = {}
+    for kind, act in acts:
+        outputs = [o for b in _all(_get(act, "bindings"), "binding") if isinstance(b, str) and (o := _output(b, layers))]
+        settings = _get(act, "settings")
+        key = {"full_press": "press", "long_press": "long", "double_press": "double", "release": "release"}.get(kind.lower())
+        if key is None:
+            report.add(f"{kind.replace('_', ' ').lower()} activators")
+            continue
+        if not outputs:
+            continue
+        # Several keys pressed together are one key output ("key:a+b").
+        keys = [o[4:] for o in outputs if o.startswith("key:")]
+        out[key] = outputs[0] if len(outputs) == 1 else (
+            "key:" + "+".join(dict.fromkeys(keys)) if len(keys) == len(outputs) else outputs[:4])
+        if key == "long" and str(_get(settings, "long_press_time") or "").isdecimal():
+            out["longMs"] = int(_get(settings, "long_press_time"))
+        if key == "press" and str(_get(settings, "repeat") or "0") == "1":
+            rate = str(_get(settings, "repeat_rate") or "")
+            out["turbo"] = int(rate) if rate.isdecimal() else 100
+    if set(out) == {"press"}:
+        return out["press"]
+    return out or None
+
+
+def _inputs(group: object, names: dict[str, str], buttons: dict, layers: dict, report: set[str]) -> None:
+    inputs = _get(group, "inputs")
+    for name, node in inputs if isinstance(inputs, list) else []:
+        button = names.get(name.lower())
+        if button and (act := _activators(node, layers, report)) is not None:
+            buttons[button] = act
+
+
+def _stick_layout(group: object, own: str, layers: dict, report: set[str]) -> tuple[dict, dict]:
+    mode = str(_get(group, "mode") or "").lower()
+    settings = _get(group, "settings")
+    if mode in ("joystick_move", "joystick_camera"):
+        # Its own stick, unless the group outputs the other (0 left, 1 right).
+        output = str(_get(settings, "output_joystick") or "")
+        target = {"0": "left", "1": "right"}.get(output, own)
+        return {"mode": "joystick", "target": target}, {}
+    if mode in ("joystick_mouse", "mouse_joystick", "absolute_mouse"):
+        return {"mode": "mouse"}, {}
+    if mode == "flickstick":
+        return {"mode": "flick"}, {}
+    if mode == "scrollwheel":
+        return {"mode": "scroll"}, {}
+    if mode == "dpad":
+        dirs: dict = {}
+        _inputs(group, _DPAD, dirs, layers, report)
+        return {"mode": "dpad", **{d: dirs.get(d) or [] for d in ("up", "down", "left", "right")}}, {}
+    if mode:
+        report.add(f"{mode.replace('_', ' ')} sticks")
+    return {}, {}
+
+
+def _pad_layout(group: object, layers: dict, report: set[str]) -> dict:
+    mode = str(_get(group, "mode") or "").lower()
+    if mode in ("absolute_mouse", "mouse_joystick", "joystick_mouse"):
+        return {"mode": "mouse"}
+    if mode == "scrollwheel":
+        return {"mode": "scroll"}
+    if mode in ("joystick_move", "joystick_camera"):
+        return {"mode": "joystick", "target": "left" if mode == "joystick_move" else "right"}
+    if mode in ("dpad", "four_buttons"):
+        dirs: dict = {}
+        names = _DPAD if mode == "dpad" else {"button_y": "up", "button_a": "down", "button_x": "left", "button_b": "right"}
+        _inputs(group, names, dirs, layers, report)
+        click = str(_get(_get(group, "settings"), "requires_click") or "1") != "0"
+        return {"mode": "dpad", "on": "click" if click else "touch", **{d: dirs.get(d) or [] for d in ("up", "down", "left", "right")}}
+    if mode:
+        report.add(f"{mode.replace('_', ' ')} trackpads")
+    return {}
+
+
+def _gyro_layout(group: object, report: set[str]) -> dict:
+    mode = str(_get(group, "mode") or "").lower()
+    settings = _get(group, "settings")
+    if mode in ("absolute_mouse", "gyro_to_mouse", "mouse_region"):
+        out = {"mode": "mouse"}
+    elif mode in ("joystick_camera", "mouse_joystick", "gyro_to_joystick", "joystick_move"):
+        out = {"mode": "joystick", "target": "left" if mode == "joystick_move" else "right"}
+    else:
+        if mode:
+            report.add(f"{mode.replace('_', ' ')} gyro")
+        return {}
+    button = str(_get(settings, "gyro_button") or "0")
+    enable = _GYRO_BUTTON.get(button)
+    if enable is None:
+        report.add("that gyro button")
+        enable = "always"
+    if enable != "always" and str(_get(settings, "gyro_button_invert") or "0") == "1":
+        enable = enable.replace("hold:", "off:") if enable.startswith("hold:") else enable
+    out["enable"] = enable
+    return out
+
+
+def _preset_layout(groups: dict, preset: object, layers: dict, report: set[str]) -> dict:
+    sources = _get(preset, "group_source_bindings")
+    out: dict = {}
+    buttons: dict = {}
+    for gid, value in sources if isinstance(sources, list) else []:
+        words = str(value).lower().split()
+        if len(words) < 2 or words[1] != "active" or gid not in groups:
+            continue
+        if "modeshift" in words:
+            report.add("mode shifts")
+            continue
+        source, group = words[0], groups[gid]
+        mode = str(_get(group, "mode") or "").lower()
+        expected = {"button_diamond": ("four_buttons",), "dpad": ("dpad", "four_buttons"), "switch": ("switches",)}
+        if source in expected and mode not in expected[source]:
+            report.add(f"{mode.replace('_', ' ')} on the {source.replace('_', ' ')}")
+            continue
+        if source == "button_diamond":
+            _inputs(group, _FACE, buttons, layers, report)
+        elif source == "dpad":
+            _inputs(group, _DPAD, buttons, layers, report)
+        elif source == "switch":
+            _inputs(group, _SWITCHES, buttons, layers, report)
+        elif source in _STICK_SOURCES:
+            key, click, own = _STICK_SOURCES[source]
+            stick, _ = _stick_layout(group, own, layers, report)
+            if stick:
+                out[key] = stick
+            _inputs(group, {"click": click}, buttons, layers, report)
+        elif source in _PAD_SOURCES:
+            key, click = _PAD_SOURCES[source]
+            if pad := _pad_layout(group, layers, report):
+                out[key] = pad
+            _inputs(group, {"click": click}, buttons, layers, report)
+        elif source in _TRIGGER_SOURCES:
+            key, own = _TRIGGER_SOURCES[source]
+            mode = str(_get(group, "mode") or "").lower()
+            full: dict = {}
+            _inputs(group, {"click": "full"}, full, layers, report)
+            trigger = {"mode": "trigger", "target": own}
+            if str(_get(_get(group, "settings"), "output_trigger") or "1") == "0":
+                trigger = {"mode": "button"}
+            if full.get("full"):
+                trigger["full"] = full["full"]
+            if mode == "trigger":
+                out[key] = trigger
+        elif source == "gyro":
+            if g := _gyro_layout(group, report):
+                out["gyro"] = g
+        else:
+            report.add(f"{source.replace('_', ' ')}")
+    if buttons:
+        out["buttons"] = buttons
+    return out
+
+
+def _drop_identity(layout: dict) -> None:
+    """Leave out what plays as the pad itself anyway (a button to the same
+    button, a stick or trigger to its own), so a gamepad layout is empty."""
+    buttons = layout.get("buttons") or {}
+    for name in [n for n, act in buttons.items() if act == f"pad:{n}"]:
+        del buttons[name]
+    if not buttons:
+        layout.pop("buttons", None)
+    for key, own in (("leftStick", "left"), ("rightStick", "right")):
+        if layout.get(key) == {"mode": "joystick", "target": own}:
+            del layout[key]
+    for key, own in (("leftTrigger", "left"), ("rightTrigger", "right")):
+        if layout.get(key) == {"mode": "trigger", "target": own}:
+            del layout[key]
+
+
+def translate(text: str) -> tuple[dict | None, list[str]]:
+    """A controller_mappings layout as an engine layout (input_layouts.py),
+    and what of it the engine does not play."""
+    root = _get(parse_vdf_pairs(text), "controller_mappings")
+    if not isinstance(root, list):
+        return None, []
+    groups = {str(_get(g, "id")): g for g in _all(root, "group") if isinstance(g, list)}
+    presets = [p for p in _all(root, "preset") if isinstance(p, list)]
+    if not groups or not presets:
+        return None, []
+    report: set[str] = set()
+    layers: dict[str, str] = {}
+    base_preset = next((p for p in presets if str(_get(p, "id")) == "0"), presets[0])
+    layout = _preset_layout(groups, base_preset, layers, report)
+    # Action layers: the presets a binding names (Steam numbers them from 1).
+    by_number = {str(int(str(_get(p, "id"))) + 1): p for p in presets if str(_get(p, "id")).isdecimal()}
+    named: dict = {}
+    for number, name in list(layers.items()):
+        if (preset := by_number.get(number)) is not None and preset is not base_preset:
+            named[name] = _preset_layout(groups, preset, {}, report)
+    if named:
+        layout["layers"] = named
+    if len(presets) > 1 + len(named):
+        report.add("action sets")
+    if _kind(layout) != "engine":
+        return None, sorted(report)
+    # In Steam an input the layout leaves unbound does nothing; in the engine
+    # it would play as itself.
+    buttons = layout.setdefault("buttons", {})
+    for name in _STANDARD:
+        buttons.setdefault(name, [])
+    for key in ("leftStick", "rightStick"):
+        layout.setdefault(key, {"mode": "none"})
+    for key in ("leftTrigger", "rightTrigger"):
+        layout.setdefault(key, {"mode": "none"})
+    _drop_identity(layout)
+    return input_layouts.sanitize(layout), sorted(report)
+
+
+_STANDARD = ("a", "b", "x", "y", "lb", "rb", "start", "select", "l3", "r3", "up", "down", "left", "right")
+
+
+def _flat(value: object) -> list[str]:
+    values = value.values() if isinstance(value, dict) else [value]
+    return [o for v in values for o in (v if isinstance(v, list) else [v]) if isinstance(o, str)]
+
+
+def _kind(layout: dict) -> str:
+    """"engine" for a layout only the input engine can play; "kbm" for keys
+    and the mouse only (the shell's keyboard-and-mouse mode plays those);
+    "identity" for the pad as it is."""
+    if any(k in layout for k in ("leftPad", "rightPad", "centerPad", "gyro", "layers")):
+        return "engine"
+    pad = other = False
+    for name, act in (layout.get("buttons") or {}).items():
+        if name not in _STANDARD or (isinstance(act, dict) and set(act) - {"press"}):
+            return "engine"          # back paddles, long and double presses, turbo
+        for o in _flat(act):
+            if o.startswith(("layer:", "toggle:")):
+                return "engine"
+            pad |= o.startswith("pad:")
+            other |= o.startswith(("key:", "mouse:"))
+    for key in ("leftStick", "rightStick"):
+        stick = layout.get(key) or {}
+        if stick.get("mode") in ("joystick", "flick"):
+            pad = True
+        elif stick:
+            other = True
+            pad |= any(o.startswith("pad:") for d in ("up", "down", "left", "right") for o in _flat(stick.get(d)))
+    for key in ("leftTrigger", "rightTrigger"):
+        trigger = layout.get(key) or {}
+        if trigger.get("full"):
+            other |= any(o.startswith(("key:", "mouse:")) for o in _flat(trigger["full"]))
+        elif trigger.get("mode") == "trigger":
+            pad = True
+    if pad and other:
+        return "engine"
+    return "kbm" if other else "identity"
+
+
 def parse_layout(text: str) -> dict | None:
     """A controller_mappings layout as a profile, or None if it is not one."""
     root = _get(parse_vdf_pairs(text), "controller_mappings")
@@ -192,19 +496,25 @@ def parse_layout(text: str) -> dict | None:
                 bindings[button] = _input_action(node)
     bindings = {b: a for b, a in bindings.items() if a}
     kbm = bool(bindings) or any(m != "none" for m in sticks.values())
+    layout, unsupported = translate(text)
+    engine = layout is not None
     title = str(_get(root, "title") or "").strip()
     if title.startswith("#"):           # a localization token, not a name
         title = ""
-    return {
+    profile = {
         "name": (title or "Steam layout")[:40],
         "description": str(_get(root, "description") or "").strip()[:140],
-        "mode": "kbm" if kbm else "gamepad",
+        "mode": "kbm" if kbm and not engine else "gamepad",
         "leftStick": sticks["leftStick"],
         "rightStick": sticks["rightStick"],
         "relativeMouse": True,
         "mouseSpeed": 1200,
         "bindings": bindings,
+        "unsupported": unsupported,
     }
+    if engine:
+        profile["layout"] = layout
+    return profile
 
 
 def read_layout(path: Path) -> dict | None:

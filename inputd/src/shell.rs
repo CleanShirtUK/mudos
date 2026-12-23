@@ -31,6 +31,8 @@ pub struct Server {
 #[derive(Debug, PartialEq)]
 pub enum Request {
     Mode(String),
+    /// The game's layout (layout.rs), or null for the pad itself.
+    Layout(Value),
     Rumble(u32),
     Haptic { side: u8, strong: bool },
 }
@@ -48,6 +50,11 @@ impl Server {
 
     pub fn fd(&self) -> RawFd {
         self.listener.as_raw_fd()
+    }
+
+    /// The socket's directory (/run/mudos-input).
+    pub fn dir(&self) -> Option<std::path::PathBuf> {
+        self.listener.local_addr().ok()?.as_pathname()?.parent().map(Path::to_path_buf)
     }
 
     /// Take new connections from the shell; refuse anyone else.
@@ -140,6 +147,7 @@ pub fn parse(line: &[u8]) -> Option<Request> {
     let v: Value = serde_json::from_slice(line).ok()?;
     match v.get("t")?.as_str()? {
         "mode" => Some(Request::Mode(v.get("mode")?.as_str()?.to_owned())),
+        "layout" => Some(Request::Layout(v.get("layout").cloned().unwrap_or(Value::Null))),
         "rumble" => Some(Request::Rumble(v.get("ms")?.as_u64()?.min(5000) as u32)),
         "haptic" => Some(Request::Haptic {
             side: match v.get("side").and_then(Value::as_str).unwrap_or("both") {

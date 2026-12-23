@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
 #include <QGuiApplication>
 #include <qpa/qwindowsysteminterface.h>
 #include <QKeyEvent>
@@ -170,6 +171,15 @@ public:
     // pads sit at rest and only the shell hears the controllers (the
     // keyboard, keyboard-and-mouse mode, the menus over a game).
     std::atomic_bool engineShell{true};
+
+    // The game's layout for the engine (the profile's "layout"), sent on
+    // every (re)connection.
+    void setLayout(const QJsonValue &layout) {
+        QMutexLocker lock(&layoutLock);
+        if (layout == currentLayout && !layoutDirty) return;
+        currentLayout = layout;
+        layoutDirty = true;
+    }
 
 signals:
     void button(int button, bool pressed, const QString &style);
@@ -539,6 +549,9 @@ private:
     quint64 engineConnectedAt = 0;
     QByteArray engineIn, engineOut;
     int engineModeSent = -1;    // 0 game, 1 shell, -1 not yet told
+    QMutex layoutLock;
+    QJsonValue currentLayout;
+    bool layoutDirty = true;
     struct EnginePad { QString style; int touchpads = 0; QSet<int> down; };
     QHash<int, EnginePad> enginePads;
 
@@ -582,6 +595,10 @@ private:
         engineIn.clear();
         engineOut.clear();
         engineModeSent = -1;
+        {
+            QMutexLocker lock(&layoutLock);
+            layoutDirty = true;
+        }
         emit controllers({});
     }
 
@@ -621,6 +638,13 @@ private:
             engineModeSent = mode;
         }
         if (int ms = rumbleMs.exchange(0); ms > 0) queue(QJsonObject{{"t", "rumble"}, {"ms", ms}});
+        {
+            QMutexLocker lock(&layoutLock);
+            if (layoutDirty) {
+                queue(QJsonObject{{"t", "layout"}, {"layout", currentLayout}});
+                layoutDirty = false;
+            }
+        }
         while (!engineOut.isEmpty()) {
             const ssize_t n = ::send(engineFd, engineOut.constData(), engineOut.size(), MSG_NOSIGNAL);
             if (n > 0) engineOut.remove(0, int(n));
@@ -839,6 +863,17 @@ void Gamepad::setMouseMode(bool v) {
     emit mouseModeChanged();
 }
 
+// The profile's layout to the input engine (inputd/src/layout.rs). A
+// keyboard-and-mouse profile is the shell's to play: the engine holds the
+// game's pad at rest then (shell mode), so it gets none.
+void Gamepad::sendLayout() {
+    if (!m_worker) return;
+    const bool kbm = m_profile.value(QStringLiteral("mode")).toString() == QStringLiteral("kbm");
+    const QVariant layout = m_profile.value(QStringLiteral("layout"));
+    static_cast<SdlWorker *>(m_worker)->setLayout(kbm || !layout.isValid() ? QJsonValue()
+                                                   : QJsonValue::fromVariant(layout));
+}
+
 void Gamepad::setProfile(const QVariantMap &p) {
     if (p == m_profile) return;
     if (m_quickPointer) {   // takes effect when Guide is let go
@@ -850,6 +885,7 @@ void Gamepad::setProfile(const QVariantMap &p) {
     releaseAllVirtual();
     m_profile = p;
     const bool kbm = p.value(QStringLiteral("mode")).toString() == QStringLiteral("kbm");
+    sendLayout();
     if (kbm != m_mouseMode) {
         m_mouseMode = kbm;
         emit mouseModeChanged();

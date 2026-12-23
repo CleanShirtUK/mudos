@@ -1,0 +1,131 @@
+From ae1f0775aa433bdabe66d946992a33378018cce9 Mon Sep 17 00:00:00 2001
+From: Josh <125589685+CleanShirtUK@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:02:20 +0000
+Subject: [PATCH] feat(workshop): browse by file type and key-value tags
+
+Steam finds a game's community controller layouts with QueryFiles on
+app 241100 for file type 15 (controller bindings) and the key-value tag
+app=<appid>; a plain browse of 241100 is refused (InvalidParam).
+---
+ src/app/cli/workshop.rs      |  8 ++++++++
+ src/app/commands/workshop.rs | 13 ++++++++++++-
+ src/app/run.rs               |  4 +++-
+ src/steam_client/workshop.rs | 27 +++++++++++++++++++++++++++
+ 4 files changed, 50 insertions(+), 2 deletions(-)
+
+diff --git a/src/app/cli/workshop.rs b/src/app/cli/workshop.rs
+index 6cf1f33..d0b2e15 100644
+--- a/src/app/cli/workshop.rs
++++ b/src/app/cli/workshop.rs
+@@ -24,6 +24,14 @@ pub(crate) enum WorkshopCommand {
+         /// Only items carrying this tag (repeatable).
+         #[arg(short = 't', long = "tag")]
+         tags: Vec<String>,
++        /// Only files of this `EPublishedFileInfoMatchingFileType` (e.g. 15 =
++        /// controller bindings, with app id 241100).
++        #[arg(long)]
++        filetype: Option<u32>,
++        /// Only items with this key-value tag, `KEY=VALUE` (repeatable; e.g.
++        /// `app=220` for a game's controller layouts).
++        #[arg(long = "kv")]
++        kv_tags: Vec<String>,
+     },
+     /// Everything for one item's page: description, media, requirements,
+     /// your vote, favourite state and recent change notes.
+diff --git a/src/app/commands/workshop.rs b/src/app/commands/workshop.rs
+index fac6c49..c113285 100644
+--- a/src/app/commands/workshop.rs
++++ b/src/app/commands/workshop.rs
+@@ -25,17 +25,28 @@ pub(crate) async fn cmd_workshop_browse(
+     count: u32,
+     cursor: String,
+     tags: Vec<String>,
++    filetype: Option<u32>,
++    kv_tags: Vec<String>,
+     json: bool,
+ ) -> Result<()> {
++    let mut kv = Vec::new();
++    for tag in &kv_tags {
++        let Some((key, value)) = tag.split_once('=') else {
++            bail!("--kv takes KEY=VALUE, not {tag:?}");
++        };
++        kv.push((key.to_string(), value.to_string()));
++    }
+     let client = authed_client().await?;
+     let mut page = client
+-        .query_workshop_files(
++        .query_workshop_files_filtered(
+             app_id,
+             search.as_deref(),
+             sort.query_type(),
+             &cursor,
+             count,
+             &tags,
++            filetype,
++            &kv,
+         )
+         .await?;
+     client.resolve_workshop_creators(&mut page.items).await;
+diff --git a/src/app/run.rs b/src/app/run.rs
+index a56cc81..dc35978 100644
+--- a/src/app/run.rs
++++ b/src/app/run.rs
+@@ -693,7 +693,9 @@ async fn run(mut cli: Cli) -> Result<()> {
+                 count,
+                 cursor,
+                 tags,
+-            } => cmd_workshop_browse(app_id, search, sort, count, cursor, tags, json).await,
++                filetype,
++                kv_tags,
++            } => cmd_workshop_browse(app_id, search, sort, count, cursor, tags, filetype, kv_tags, json).await,
+             WorkshopCommand::Info { ids } => cmd_workshop_info(ids, json).await,
+             WorkshopCommand::Show { id } => cmd_workshop_show(id, json).await,
+             WorkshopCommand::Changes { id, count, start } => {
+diff --git a/src/steam_client/workshop.rs b/src/steam_client/workshop.rs
+index 0f50888..6753685 100644
+--- a/src/steam_client/workshop.rs
++++ b/src/steam_client/workshop.rs
+@@ -535,6 +535,24 @@ impl SteamClient {
+         cursor: &str,
+         numperpage: u32,
+         required_tags: &[String],
++    ) -> Result<crate::core::models::WorkshopQueryPage> {
++        self.query_workshop_files_filtered(app_id, search_text, query_type, cursor, numperpage, required_tags, None, &[])
++            .await
++    }
++
++    /// `query_workshop_files`, also filtered by file type and key-value tags
++    /// (controller layouts: app 241100, file type 15, `app=<appid>`).
++    #[allow(clippy::too_many_arguments)]
++    pub async fn query_workshop_files_filtered(
++        &self,
++        app_id: u32,
++        search_text: Option<&str>,
++        query_type: u32,
++        cursor: &str,
++        numperpage: u32,
++        required_tags: &[String],
++        filetype: Option<u32>,
++        required_kv_tags: &[(String, String)],
+     ) -> Result<crate::core::models::WorkshopQueryPage> {
+         let connection = self.require_connection()?;
+ 
+@@ -549,6 +567,15 @@ impl SteamClient {
+         if !required_tags.is_empty() {
+             request.requiredtags = required_tags.to_vec();
+         }
++        if let Some(filetype) = filetype {
++            request.set_filetype(filetype);
++        }
++        for (key, value) in required_kv_tags {
++            let mut tag = steam_vent_proto::steammessages_publishedfile_steamclient::cpublished_file_query_files_request::KVTag::new();
++            tag.set_key(key.clone());
++            tag.set_value(value.clone());
++            request.required_kv_tags.push(tag);
++        }
+         // Ask for full per-item details (title/size/manifest/consumer app) and
+         // collection children so results map to complete `WorkshopItem`s.
+         request.set_return_details(true);
+-- 
+2.56.1
+

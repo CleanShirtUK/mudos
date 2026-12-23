@@ -24,7 +24,7 @@ import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import steam_layouts
+from . import input_layouts, steam_layouts
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -123,9 +123,10 @@ VALID_BUTTONS = {
 
 COMMUNITY_ID = re.compile(r"workshop:([1-9][0-9]{0,19})")
 # Steam answers a plain Workshop query for its controller configurations
-# (app 241100) with InvalidParam: they are found by a file type Aurelia cannot
-# ask for yet (checked against a console, 2026-12-20).
-COMMUNITY_REFUSED = re.compile(r"InvalidParam|unexpected response", re.IGNORECASE)
+# (app 241100) with InvalidParam: they are found by file type 15 and the
+# game's app tag, which only Mudos's Aurelia build can ask for (an upstream
+# release, or a query that fails the same way, says so).
+COMMUNITY_REFUSED = re.compile(r"InvalidParam|unexpected response|unexpected argument|--filetype", re.IGNORECASE)
 COMMUNITY_UNAVAILABLE = ("Steam does not answer community layout searches from this console yet. "
                          "Layouts saved to your Steam account are listed above.")
 
@@ -163,7 +164,7 @@ def _sanitize_profile(raw: dict, *, profile_id: str = "", default_name: str = "C
         val = str(raw_binds.get(btn, "") or "").strip()
         if not val or val.startswith(("key:", "mouse:")):
             bindings[btn] = val
-    return {
+    clean = {
         "id": pid,
         "name": name,
         "mode": mode,
@@ -175,6 +176,10 @@ def _sanitize_profile(raw: dict, *, profile_id: str = "", default_name: str = "C
         "mouseSpeed": speed,
         "bindings": bindings,
     }
+    # What the input engine plays (back paddles, trackpads, gyro): gamepad mode only.
+    if mode == "gamepad" and (layout := input_layouts.sanitize(raw.get("layout"))):
+        clean["layout"] = layout
+    return clean
 
 
 class GamepadProfiles:
@@ -354,12 +359,17 @@ class GamepadProfiles:
         own = await asyncio.to_thread(steam_layouts.own_layouts, self._steam_roots(), app_id)
         community: list[dict] = []
         error = ""
-        browse = getattr(self._steam(), "workshop_browse", None)
-        if browse is None:
+        steam = self._steam()
+        layouts = getattr(steam, "workshop_layouts", None)
+        browse = getattr(steam, "workshop_browse", None)
+        if layouts is None and browse is None:
             error = "Sign in to Steam to see the Steam Community's layouts."
         else:
             try:
-                items, _ = await browse(steam_layouts.CONFIG_APP, (query or game.get("title") or "").strip()[:80], "")
+                if layouts is not None and not query:
+                    items = await layouts(app_id)
+                else:
+                    items, _ = await browse(steam_layouts.CONFIG_APP, (query or game.get("title") or "").strip()[:80], "")
                 for item in items:
                     item_id = str(item.get("id") or "")
                     if not COMMUNITY_ID.fullmatch(f"workshop:{item_id}") or not item.get("title"):
@@ -398,7 +408,7 @@ class GamepadProfiles:
             profile = await asyncio.to_thread(steam_layouts.read_layout, path) if path else None
         if profile is None:
             raise RpcError("That layout could not be read.", code=404)
-        if profile["mode"] != "kbm":
+        if profile["mode"] != "kbm" and not profile.get("layout"):
             raise RpcError("That layout sends controller buttons; this game already gets them.", code=412)
         result = self.rpc_set_game(game_id, "custom", profile)
-        return {**result, "applied": profile["name"]}
+        return {**result, "applied": profile["name"], "unsupported": profile.get("unsupported") or []}

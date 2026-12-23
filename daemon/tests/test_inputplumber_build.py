@@ -105,5 +105,34 @@ class InputEngineTest(unittest.TestCase):
         self.assertIn("m mudos-input inputplumber", users)
 
 
+class DevSshPolicyTest(unittest.TestCase):
+    """Dev builds carry dev SSH until RC1; stable releases never do."""
+
+    def test_one_policy_for_images_and_releases(self):
+        policy = (ROOT / "builds/common/dev-ssh-policy").read_text()
+        self.assertRegex(policy, r"(?m)^DEV_SSH_ON_DEV_BUILDS=[01]$")
+        for script in ("builds/build-iso.sh", "builds/release.sh"):
+            self.assertIn("builds/common/dev-ssh-policy", (ROOT / script).read_text(), script)
+
+    def test_stable_releases_refuse_a_dev_ssh_image(self):
+        text = (ROOT / "builds/release.sh").read_text()
+        self.assertIn('[[ $STABLE == 1 || $DEV_SSH_ON_DEV_BUILDS != 1 ]]', text)
+        self.assertIn("--no-dev-ssh", (ROOT / "builds/build-iso.sh").read_text())
+
+
+class AureliaBuildTest(unittest.TestCase):
+    HERE = ROOT / "builds/common/aurelia"
+
+    def test_the_pin_the_patches_and_the_fallback_agree(self):
+        version = (self.HERE / "version").read_text().strip()
+        install = (ROOT / "install.sh").read_text()
+        self.assertIn(f"Aurelia/releases/download/{version}/", install)
+        self.assertTrue(sorted(self.HERE.glob("patches/*.patch")))
+        stamp = subprocess.run(["bash", str(self.HERE / "stamp")], capture_output=True, text=True, check=True).stdout
+        self.assertRegex(stamp, rf"^{re.escape(version)}\+[0-9a-f]{{12}}\n$")
+        # A patched build is kept, never fetched over.
+        self.assertIn('== "$aurelia_stamp" && -x $TOOLS_DIR/aurelia', install)
+
+
 if __name__ == "__main__":
     unittest.main()

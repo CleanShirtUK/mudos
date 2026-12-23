@@ -36,7 +36,7 @@ impl Mode {
 /// button open Mudos's menus, in every mode).
 const SHELL_ONLY: [Button; 3] = [Button::Guide, Button::Quick, Button::Quick2];
 
-/// Xbox 360 pad buttons for the engine's own (Phase A) default layout.
+/// The game's pad's buttons, in the order of `GamePad::buttons` (layout.rs's `PadOut::Button`).
 const GAME_BUTTONS: [(Button, u16); 10] = [
     (Button::South, uinput::BTN_SOUTH),
     (Button::East, uinput::BTN_EAST),
@@ -57,23 +57,6 @@ pub struct GamePad {
     pub hat: (i32, i32),
     pub sticks: [i32; 4],
     pub triggers: [i32; 2],
-}
-
-/// The game's view of a pad's state under the default layout.
-pub fn game_view(s: &State, suppressed: u64) -> GamePad {
-    let on = |b: Button| s.pressed(b) && suppressed & (1u64 << b as u8) == 0;
-    let mut out = GamePad::default();
-    for (i, (b, _)) in GAME_BUTTONS.iter().enumerate() {
-        out.buttons[i] = on(*b);
-    }
-    out.hat = (
-        on(Button::DpadRight) as i32 - on(Button::DpadLeft) as i32,
-        on(Button::DpadDown) as i32 - on(Button::DpadUp) as i32,
-    );
-    let axis = |v: f32| (v * 32767.0).round().clamp(-32768.0, 32767.0) as i32;
-    out.sticks = [axis(s.left_stick.0), axis(s.left_stick.1), axis(s.right_stick.0), axis(s.right_stick.1)];
-    out.triggers = [(s.left_trigger * 255.0).round() as i32, (s.right_trigger * 255.0).round() as i32];
-    out
 }
 
 /// Write the differences between two game views to the pad.
@@ -147,6 +130,8 @@ pub struct Player {
     pub composite: String,
     pub name: String,
     pub style: &'static str,
+    /// What SDL should call it (SDL_GAMECONTROLLERTYPE), if not an Xbox pad.
+    pub sdl_type: Option<&'static str>,
     pub dev: crate::ucis::Device,
     pub pad: uinput::Pad,
     pub state: State,
@@ -154,7 +139,14 @@ pub struct Player {
     pub suppressed: u64,
     pub rumble_until: Option<Instant>,
     pub opened: Instant,
-    pub keys_shown: [u64; 12],
+    /// The game's layout, played on every frame in game mode.
+    pub play: crate::layout::Player,
+    /// What the last frame held on the shared keyboard and mouse, and the
+    /// motion not yet sent.
+    pub keys: std::collections::HashSet<u16>,
+    pub mouse_buttons: u16,
+    pub mouse: (i32, i32),
+    pub wheel: i32,
 }
 
 impl Player {
@@ -173,25 +165,58 @@ impl Player {
     }
 
     /// A new state from the pad: tell the shell, and the game in game mode.
-    pub fn update(&mut self, state: State, mode: Mode) -> Vec<Value> {
+    pub fn update(&mut self, state: State, mode: Mode, now: Instant) -> Vec<Value> {
         let events = shell_events(self.id, &self.state, &state);
         self.state = state;
         // A suppressed button is free again once it is let go.
         self.suppressed &= state.buttons;
         if mode == Mode::Game {
-            self.show(game_view(&state, self.suppressed | shell_only_mask()));
+            self.play_frame(now);
         }
         events
     }
 
-    /// The game gets the pad (true) or loses it to the shell (false).
-    pub fn set_mode(&mut self, mode: Mode) {
+    /// Play the layout on the pad's state as it is now (also between
+    /// reports: a held stick keeps moving the mouse).
+    pub fn play_frame(&mut self, now: Instant) {
+        let mut s = self.state;
+        s.buttons &= !(self.suppressed | shell_only_mask());
+        let f = self.play.frame(&s, now);
+        self.show(f.pad);
+        self.mouse.0 += f.mouse.0;
+        self.mouse.1 += f.mouse.1;
+        self.wheel += f.wheel;
+        self.keys = f.keys;
+        self.mouse_buttons = f.mouse_buttons;
+        for (side, us) in f.haptics {
+            let _ = self.dev.pulse(side, us, 10000, 1);
+        }
+    }
+
+    /// The game gets the pad (game) or loses it to the shell (shell).
+    pub fn set_mode(&mut self, mode: Mode, now: Instant) {
         match mode {
-            Mode::Shell => self.show(GamePad::default()),
+            Mode::Shell => {
+                self.show(GamePad::default());
+                self.play.reset();
+                self.keys.clear();
+                self.mouse_buttons = 0;
+                self.mouse = (0, 0);
+                self.wheel = 0;
+            }
             Mode::Game => {
                 self.suppressed = self.state.buttons;
-                self.show(game_view(&self.state, self.suppressed | shell_only_mask()));
+                self.play_frame(now);
             }
+        }
+    }
+
+    pub fn set_layout(&mut self, layout: crate::layout::Layout, mode: Mode, now: Instant) {
+        self.play.set_layout(layout);
+        if mode == Mode::Game {
+            // Whatever is held now was pressed under the old layout.
+            self.suppressed = self.state.buttons;
+            self.play_frame(now);
         }
     }
 
@@ -249,34 +274,6 @@ mod tests {
             s.set(*b, true);
         }
         s
-    }
-
-    #[test]
-    fn the_game_sees_buttons_dpad_sticks_and_triggers() {
-        let mut s = pressed(&[Button::South, Button::DpadLeft, Button::DpadDown]);
-        s.left_stick = (1.0, -1.0);
-        s.right_trigger = 1.0;
-        let v = game_view(&s, 0);
-        assert!(v.buttons[0]);
-        assert_eq!(v.hat, (-1, 1));
-        assert_eq!(v.sticks[0], 32767);
-        assert_eq!(v.sticks[1], -32767);
-        assert_eq!(v.triggers, [0, 255]);
-    }
-
-    #[test]
-    fn a_button_held_when_the_game_gets_the_pad_back_stays_off_until_released() {
-        let s = pressed(&[Button::East]);
-        let v = game_view(&s, 1u64 << Button::East as u8);
-        assert!(!v.buttons[1]);
-        let v = game_view(&s, 0);
-        assert!(v.buttons[1]);
-    }
-
-    #[test]
-    fn the_guide_never_reaches_the_game() {
-        let s = pressed(&[Button::Guide, Button::Quick]);
-        assert_eq!(game_view(&s, shell_only_mask()), GamePad::default());
     }
 
     #[test]

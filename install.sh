@@ -218,10 +218,29 @@ fetch_tool() {  # name url sha256
 if [[ $TOOLS == 1 ]]; then
 # Aurelia: lightweight CLI/daemon Steam runtime for console mode (no Big Picture).
 # Don't overwrite a pacman-owned /usr/bin/aurelia package.
+# Mudos's build (builds/common/aurelia: the Steam Community's controller
+# layouts) when the image carries it or it can be compiled here, else the
+# upstream release (everything but those layouts).
 if ! pacman -Qo "$PREFIX/bin/aurelia" >/dev/null 2>&1; then
-    fetch_tool aurelia \
-        https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64 \
-        86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9
+    aurelia_stamp=$(bash "$SRC/builds/common/aurelia/stamp")
+    if [[ $(cat "$TOOLS_DIR/aurelia.version" 2>/dev/null) == "$aurelia_stamp" && -x $TOOLS_DIR/aurelia ]]; then
+        :   # already Mudos's build of this release
+    elif [[ $PREBUILT == 1 && $(cat "$SRC/prebuilt/aurelia.version" 2>/dev/null) == "$aurelia_stamp" ]]; then
+        install -Dm755 "$SRC/prebuilt/aurelia" "$TOOLS_DIR/aurelia"
+        install -Dm644 "$SRC/prebuilt/aurelia.version" "$TOOLS_DIR/aurelia.version"
+    elif [[ $BUILD == 1 ]] && command -v cargo >/dev/null &&
+         aurelia_out=$(sudo -u "${SUDO_USER:-root}" mktemp -d) &&
+         log "building Aurelia with Mudos's patches" &&
+         sudo -u "${SUDO_USER:-root}" bash "$SRC/builds/common/aurelia/build.sh" "$aurelia_out"; then
+        install -Dm755 "$aurelia_out/aurelia" "$TOOLS_DIR/aurelia"
+        install -Dm644 "$aurelia_out/aurelia.version" "$TOOLS_DIR/aurelia.version"
+        rm -rf "$aurelia_out"
+    else
+        rm -f "$TOOLS_DIR/aurelia.version"
+        fetch_tool aurelia \
+            https://github.com/Drackrath/Aurelia/releases/download/v0.5.8/aurelia_linux_x86_64 \
+            86fd987f57b95bd9ad3ca3edd4235074e29995483e8597de3e48a5ab6ab53ba9
+    fi
     ln -sf "$TOOLS_DIR/aurelia" "$PREFIX/bin/aurelia"
 fi
 fetch_tool legendary \

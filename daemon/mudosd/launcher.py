@@ -73,6 +73,25 @@ GAME_ENV = {
 }
 
 
+# What the input engine says each player's pad really is (mudos-inputd).
+INPUT_PADS = Path("/run/mudos-input/pads.json")
+
+
+def pad_type_env(path: Path = INPUT_PADS) -> dict[str, str]:
+    """Games see the input engine's virtual Xbox 360 pads; tell SDL what the
+    first player really holds, so a game shows its buttons (a DualSense's
+    shapes, a Switch pad's letters), as Steam does for its virtual pads."""
+    try:
+        pads = json.loads(path.read_text()).get("pads") or []
+    except (OSError, ValueError, AttributeError):
+        return {}
+    first = next((p for p in pads if isinstance(p, dict) and p.get("player") == 0), None)
+    kind = (first or {}).get("sdlType")
+    if kind not in ("PS4", "PS5", "SwitchPro"):
+        return {}
+    return {"SDL_GAMECONTROLLERTYPE": f"0x045E/0x028E={kind}"}
+
+
 FAILED_START_SECONDS = 15
 RETRY_SECONDS = 20         # a game flagged retry_quick_exit that ends sooner is started again
 
@@ -293,7 +312,7 @@ class Launcher:
         await self._end_leftovers(unit + ".scope")
         # A quit during that await must win over the start that follows.
         self._check_cancelled(game["id"])
-        env = {**GAME_ENV, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
+        env = {**GAME_ENV, **pad_type_env(), **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
         argv = ["systemd-run", "--user", "--scope", "--collect", f"--unit={unit}",
                 "--property=TimeoutStopSec=6s", "--property=KillMode=control-group",
                 # Lets mudos-game-wrapper move daemon-started games into this scope.

@@ -15,12 +15,14 @@ VERSION="v$(date -u +%Y.%m.%d)"
 OUT_DIR="$SRC/dist"
 WORK_DIR=""
 PREPARE_ONLY=0
-DEV_SSH=0
+DEV_SSH=""          # empty: the policy decides (builds/common/dev-ssh-policy)
 SSH_PUBKEY=""
 
 usage() {
     cat <<EOF
-Usage: $0 <pc|bc250|handheld> [--version vX.Y.Z] [--out DIR] [--work DIR] [--dev-ssh] [--ssh-key PUBKEY] [--prepare-only]
+Usage: $0 <pc|bc250|handheld> [--version vX.Y.Z] [--out DIR] [--work DIR] [--dev-ssh|--no-dev-ssh] [--ssh-key PUBKEY] [--prepare-only]
+A build from the dev branch (or a -dev tag) carries dev SSH while
+builds/common/dev-ssh-policy says so; any other build only with --dev-ssh.
 EOF
     exit 2
 }
@@ -39,6 +41,7 @@ while [[ $# -gt 0 ]]; do
         --out) OUT_DIR=${2:?}; shift 2 ;;
         --work) WORK_DIR=${2:?}; shift 2 ;;
         --dev-ssh) DEV_SSH=1; shift ;;
+        --no-dev-ssh) DEV_SSH=0; shift ;;
         --ssh-key) DEV_SSH=1; SSH_PUBKEY=${2:?}; shift 2 ;;
         --prepare-only) PREPARE_ONLY=1; shift ;;
         -h|--help) usage ;;
@@ -226,7 +229,19 @@ if [[ "$PROFILE" == "handheld" ]]; then
         "$STAGED/airootfs/etc/systemd/system/multi-user.target.wants/inputplumber.service"
 fi
 
-# Optional developer SSH debugging inside the live ISO (key-only root login, never enabled without --dev-ssh)
+# Developer SSH debugging inside the live ISO (key-only root login): dev
+# builds by default while the policy says so, others only with --dev-ssh.
+if [[ -z $DEV_SSH ]]; then
+    DEV_SSH=0
+    # shellcheck source=common/dev-ssh-policy
+    source "$SRC/builds/common/dev-ssh-policy"
+    gitq=(git -c safe.directory='*' -C "$SRC")
+    if [[ $DEV_SSH_ON_DEV_BUILDS == 1 ]] && { [[ $("${gitq[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null) == dev ]] ||
+            [[ $("${gitq[@]}" describe --tags --exact-match HEAD 2>/dev/null) == *-dev* ]]; }; then
+        DEV_SSH=1
+        log "dev build: dev SSH on (--no-dev-ssh to leave it out)"
+    fi
+fi
 if [[ $DEV_SSH -eq 1 ]]; then
     if [[ -z "$SSH_PUBKEY" ]]; then
         invoking_user=${SUDO_USER:-$USER}
@@ -378,6 +393,15 @@ prebuild() {
     cp "$STAGED/airootfs/opt/mudos-src/.mudos-release" "$out/source" 2>/dev/null || true
     prebuild_inputplumber "$user" "$home" "$out" ||
         echo "warning: no patched InputPlumber in this image: consoles will compile it" >&2
+    local stamp aurelia=$home/.cache/mudos/prebuilt/aurelia-
+    stamp=$(bash "$SRC/builds/common/aurelia/stamp")
+    aurelia+=$stamp
+    if [[ ! -x $aurelia/aurelia ]]; then
+        log "compiling Aurelia $stamp"
+        sudo -u "$user" bash "$SRC/builds/common/aurelia/build.sh" "$aurelia" "$home/.cache/mudos/aurelia-source" ||
+            echo "warning: no patched Aurelia in this image: no Steam Community layouts" >&2
+    fi
+    [[ -x $aurelia/aurelia ]] && cp -a "$aurelia/aurelia" "$aurelia/aurelia.version" "$out/"
     log "compiling the input engine"
     local inputd=$home/.cache/mudos/inputd-target
     sudo -u "$user" cargo build --quiet --release --locked --manifest-path "$SRC/inputd/Cargo.toml" \
