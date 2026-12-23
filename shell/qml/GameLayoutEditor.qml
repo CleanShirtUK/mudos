@@ -2,9 +2,10 @@ import QtQuick
 import Mudos
 
 // What the gyro, trackpads and back paddles do in the running game (the
-// input engine plays it: inputd/src/layout.rs). Saved as the game's Custom
-// controls in gamepad mode; whatever else the layout holds (a Steam
-// layout's bindings, say) is kept.
+// input engine plays it: inputd/src/layout.rs). Each change applies at once,
+// so it can be tried in the game straight away; saved as the game's own
+// controls in gamepad mode, whatever else the layout holds (a Steam
+// layout's bindings, say) kept.
 SubPage {
     id: page
     property string gameId: ""
@@ -14,11 +15,16 @@ SubPage {
     property var onClose: () => shell.pop()
 
     title: qsTr("Gyro, trackpads and paddles · %1").arg(gameTitle || qsTr("Game"))
-    hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
+    hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Done") }]
     onBack: function() { onClose(); return true }
 
     property var layout: ({})
     property bool saving: false
+    property bool loaded: false
+    property bool pending: false
+    // Applied a moment after each change (several quick ones are one save).
+    onLayoutChanged: if (loaded) applyTimer.restart()
+    Timer { id: applyTimer; interval: 250; onTriggered: page.save() }
 
     // What the connected pads have (the input engine tells; without it, all).
     readonly property var pads: Gamepad.controllers.slice()
@@ -30,6 +36,7 @@ SubPage {
     Component.onCompleted: {
         const src = initialProfile && initialProfile.mode === "gamepad" ? (initialProfile.layout || {}) : {}
         layout = JSON.parse(JSON.stringify(src))
+        loaded = true
         menu.forceActiveFocus()
     }
 
@@ -47,7 +54,43 @@ SubPage {
     }
     function label(choices, value) {
         const hit = choices.find(c => c.value === value)
-        return hit ? hit.text : qsTr("Custom")
+        if (hit) return hit.text
+        if (typeof value === "string" && value.startsWith("key:")) return keyText(value)
+        return qsTr("Custom")
+    }
+    // A key or combination ("key:Control_L+s") as the player reads it.
+    readonly property var keyNames: ({ Control_L: qsTr("Ctrl"), Shift_L: qsTr("Shift"), Alt_L: qsTr("Alt"),
+        Super_L: qsTr("Super"), space: qsTr("Space"), Return: qsTr("Enter"), Escape: qsTr("Esc"), Tab: qsTr("Tab"),
+        BackSpace: qsTr("Backspace"), Delete: qsTr("Delete"), Home: qsTr("Home"), End: qsTr("End"),
+        Prior: qsTr("Page Up"), Next: qsTr("Page Down"), Up: "↑", Down: "↓", Left: "←", Right: "→",
+        minus: "-", equal: "=", comma: ",", period: ".", slash: "/" })
+    function keyText(value) {
+        return value.slice(4).split("+").map(k => keyNames[k] || (k.length === 1 ? k.toUpperCase() : k)).join(" + ")
+    }
+    // A keyboard key for a button: a modifier first (or none), then the key.
+    readonly property var modifiers: [
+        { value: "", text: qsTr("No modifier") }, { value: "Control_L", text: qsTr("Ctrl") },
+        { value: "Shift_L", text: qsTr("Shift") }, { value: "Alt_L", text: qsTr("Alt") },
+        { value: "Control_L+Shift_L", text: qsTr("Ctrl + Shift") }, { value: "Control_L+Alt_L", text: qsTr("Ctrl + Alt") },
+    ]
+    readonly property var keys: {
+        const out = []
+        for (const k of ["space", "Return", "Escape", "Tab", "BackSpace", "Up", "Down", "Left", "Right",
+                         "Shift_L", "Control_L", "Alt_L"])
+            out.push({ value: k, text: keyNames[k] })
+        for (const c of "abcdefghijklmnopqrstuvwxyz") out.push({ value: c, text: c.toUpperCase() })
+        for (const d of "1234567890") out.push({ value: d, text: d })
+        for (let f = 1; f <= 12; ++f) out.push({ value: "F" + f, text: "F" + f })
+        for (const k of ["Delete", "Home", "End", "Prior", "Next", "minus", "equal", "comma", "period", "slash"])
+            out.push({ value: k, text: keyNames[k] })
+        return out
+    }
+    function pickKey(title, apply) {
+        pick(qsTr("%1: modifier").arg(title), "", modifiers, mod => Qt.callLater(() =>
+            pick(qsTr("%1: key").arg(title), "", keys, key => {
+                const parts = (mod ? mod.split("+") : []).filter(m => m !== key).concat([key])
+                apply("key:" + parts.join("+"))
+            })))
     }
     function pick(title, current, choices, apply) {
         picker.title = title
@@ -91,6 +134,8 @@ SubPage {
         { value: "pad:up", text: qsTr("D-pad up") }, { value: "pad:down", text: qsTr("D-pad down") },
         { value: "pad:left", text: qsTr("D-pad left") }, { value: "pad:right", text: qsTr("D-pad right") },
         { value: "pad:start", text: qsTr("Start") }, { value: "pad:select", text: qsTr("Select") },
+        { value: "mouse:1", text: qsTr("Left click") }, { value: "mouse:3", text: qsTr("Right click") },
+        { value: "key…", text: qsTr("Keyboard key or combination…") },
     ]
 
     readonly property var gyro: layout.gyro || ({ mode: "off" })
@@ -125,7 +170,7 @@ SubPage {
     }
 
     function save() {
-        if (saving) return
+        if (saving) { pending = true; return }
         saving = true
         // An edited Steam layout keeps its name.
         const named = initialProfile && initialProfile.mode === "gamepad" && initialProfile.id === "game:" + gameId
@@ -133,16 +178,15 @@ SubPage {
         Backend.call("gamepad.setGame", { gameId: gameId, mode: "custom", customProfile: profile }, (r, err) => {
             page.saving = false
             if (err) { shell.toast(err, "bad"); return }
-            shell.toast(qsTr("Saved the controls for %1").arg(gameTitle || qsTr("this game")), "good")
-            if (page.onSaved) page.onSaved(r)
-            page.onClose()
+            if (page.onSaved) page.onSaved(r)   // the game plays it from now
+            if (page.pending) { page.pending = false; page.save() }
         })
     }
 
     aside: ({
         title: qsTr("Gyro, trackpads and paddles"),
         about: qsTr("What the motion sensor, trackpads and back buttons do in this game. Aiming with the right stick works in every game; aiming like a mouse is finer, in games that take a mouse."),
-        note: page.engine ? qsTr("Everything else plays as the controller itself.")
+        note: page.engine ? qsTr("Each change applies at once: try it in the game. Everything else plays as the controller itself.")
                           : qsTr("These need the input engine, which is not running: they take effect once it is."),
     })
 
@@ -153,11 +197,7 @@ SubPage {
         clip: true
         focus: true
         items: {
-            const rows = [{
-                text: page.saving ? qsTr("Saving…") : qsTr("Save for this game"),
-                subtitle: qsTr("Apply and return"),
-                action: () => page.save(),
-            }]
+            const rows = []
             if (page.hasGyro) {
                 rows.push({ text: qsTr("Gyro"), detail: page.label(page.gyroModes, page.gyro.mode),
                             action: () => page.pick(qsTr("Gyro"), page.gyro.mode, page.gyroModes,
@@ -189,11 +229,14 @@ SubPage {
                 const current = (page.layout.buttons || {})[name]
                 const value = typeof current === "string" ? current : ""
                 rows.push({ text: name.toUpperCase(), detail: page.label(page.padButtons, value),
-                            action: () => page.pick(name.toUpperCase(), value, page.padButtons,
-                                                    v => page.setButton(name, v)) })
+                            action: () => page.pick(name.toUpperCase(), value, page.padButtons, v => {
+                                if (v === "key…") Qt.callLater(() => page.pickKey(name.toUpperCase(), k => page.setButton(name, k)))
+                                else page.setButton(name, v)
+                            }) })
             }
             rows.push({ text: qsTr("Start over"), subtitle: qsTr("The controller as it is"),
                         action: () => { page.layout = ({}) } })
+            rows.push({ text: qsTr("Done"), action: () => page.onClose() })
             return rows
         }
     }
