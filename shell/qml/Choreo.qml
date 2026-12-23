@@ -74,5 +74,12 @@ Item {
         function onSettled() { choreo.rest() }
         function onFullChanged() { if (!Motion.full) choreo.rest() }
     }
-    Component.onCompleted: if (Motion.inBeat()) Qt.callLater(() => choreo.play(Motion.sinceBeat()))
+    // Made on the beat: hidden at once and started a moment later (once it
+    // is placed). Made asynchronously (a Loader, a view's incubated cards), it
+    // can be drawn in between: it must not show at rest, then vanish to enter.
+    Component.onCompleted: {
+        if (!Motion.inBeat() || !kinds.includes(Motion.beat)) return
+        fade = 0
+        Qt.callLater(() => { choreo.play(Motion.sinceBeat()); if (!run.running) choreo.rest() })
+    }
 }

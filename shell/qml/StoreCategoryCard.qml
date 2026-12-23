@@ -143,16 +143,7 @@ Item {
             elide: Text.ElideRight
         }
     }
-    CardSheen {   // light across it as it is chosen (Liquid)
-        anchors.fill: parent
-        selected: card.selected
-        lensed: card.lensed
-        lean: card.lean
-    }
-    FocusRing {
-        anchors.fill: parent
-        visible: card.selected && !card.lensed
-    }
+    CardChosen { anchors.fill: parent; selected: card.selected; lensed: card.lensed; lean: card.lean }
     TapHandler {
         onTapped: {
             Ui.touchMode = true

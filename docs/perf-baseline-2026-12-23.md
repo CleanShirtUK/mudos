@@ -196,3 +196,18 @@ three bursts of `nav.sh` with the same idle gaps.
 - System's first visit is not its data (loaded while warming too, no
   change): it is what happens on its first focus, which warming does not
   give (the boot screen keeps focus for the recovery buttons).
+
+## A Store category page opening (2026-12-23, 17:40)
+
+- Its cards are made asynchronously (a Loader per cell), each showing its
+  placeholder until it is there; the sheen and focus ring of every card type
+  are made only on the chosen card (CardChosen). Opening Deals: 8–10 missed
+  frames, worst about 150 ms → 2 missed, worst about 55 ms. The cards come
+  about 0.3 s after the page, fading in from their placeholders.
+- A larger slice of each frame for asynchronous creation (a custom
+  incubation controller) was tried: 9 ms dropped every other frame while
+  cards were made (7 missed, 26–46 ms gaps); 6 ms was no better than Qt's
+  own (about 5 ms). Not kept.
+- Choreo: a card made on the beat is hidden at once, not only when its
+  entrance starts a moment later; made asynchronously, it was drawn once at
+  rest (its stand-in art) and then vanished to enter.

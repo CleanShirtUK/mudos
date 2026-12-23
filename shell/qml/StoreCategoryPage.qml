@@ -112,7 +112,7 @@ SubPage {
             cacheBuffer: 800
             CardLens { id: catGridLens; view: grid }
             delegate: Item {
-                readonly property Item lensTarget: catGridCard
+                readonly property Item lensTarget: made.item
                 id: cell
                 required property var modelData
                 required property int index
@@ -121,17 +121,25 @@ SubPage {
                 Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                 width: grid.cellWidth
                 height: grid.cellHeight
-                StoreCard {
-                    id: catGridCard
-                    lensed: catGridLens.wanted
-                    lean: catGridLens.velocity
-                    neighbour: Ui.besideChosen(grid, parent.index)
+                readonly property real cardH: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                // The page's cards are made over a few frames, not all in the
+                // one it opens in (a grid's worth held a frame for ~90 ms):
+                // each shows its empty shape until it is there (no pop-in).
+                Placeholder { anchors.centerIn: parent; shape: "card"; height: cell.cardH; width: height * 2 / 3; visible: !made.item }
+                Loader {
+                    id: made
                     anchors.centerIn: parent
-                    height: Math.max(1, Math.min(360, grid.cellHeight - 40))
+                    height: cell.cardH
                     width: height * 2 / 3
-                    game: cell.modelData
-                    selected: grid.activeFocus && cell.index === grid.currentIndex
-                    onActivated: { grid.currentIndex = cell.index; page.open(cell.modelData) }
+                    asynchronous: true
+                    sourceComponent: StoreCard {
+                        lensed: catGridLens.wanted
+                        lean: catGridLens.velocity
+                        neighbour: Ui.besideChosen(grid, cell.index)
+                        game: cell.modelData
+                        selected: grid.activeFocus && cell.index === grid.currentIndex
+                        onActivated: { grid.currentIndex = cell.index; page.open(cell.modelData) }
+                    }
                 }
             }
             Keys.onPressed: (event) => {
