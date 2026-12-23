@@ -498,8 +498,8 @@ class MembershipTests(unittest.TestCase):
                     "satisfiedByProductId": by, "sharingSource": "None", "special": False, "isPositron": False}
         report = {"schema": 1, "account": "a", "market": "GB", "checkedAt": "2027-01-15T00:00:00Z",
                   "skippedEntitlements": 0, "entitlements": [
-                      ent("9NESSENTIAL1", "CFQ7TTC0K6L8"), ent("9NPCPASS0001", "CFQ7TTC0KGQ8"),
-                      ent("9NCONSOLE001", "CFQ7TTC0K5DJ"), ent("9NEAPLAY0001", "CFQ7TTBZT8LN"),
+                      ent("9NESSENTIAL1", "CFQ7TTC0K5DJ"), ent("9NPCPASS0001", "CFQ7TTC0KGQ8"),
+                      ent("9NCONSOLE001", "CFQ7TTC0K6L8"), ent("9NEAPLAY0001", "CFQ7TTBZT8LN"),
                       ent("9NULTIMATE01", "CFQ7TTC0KHS0"),
                       ent("9NBOUGHT0001", "", "9999-12-31T23:59:59Z"),
                       ent("9NBUNDLED001", "9NQLBUNDLE01", "9999-12-31T23:59:59Z")]}
@@ -507,7 +507,7 @@ class MembershipTests(unittest.TestCase):
                          {"tier": "ultimate", "owned": ["9NBOUGHT0001", "9NBUNDLED001"]})
         # PC Game Pass alone: its titles and Essential's (it includes them).
         pc = dict(report, entitlements=[e for e in report["entitlements"]
-                                        if e["satisfiedByProductId"] not in ("CFQ7TTC0KHS0", "CFQ7TTC0K5DJ")])
+                                        if e["satisfiedByProductId"] not in ("CFQ7TTC0KHS0", "CFQ7TTC0K6L8")])
         self.assertEqual(parse_membership(json.dumps(pc), self.NOW)["tier"], "pc")
         # Lapsed: the granted titles' end dates have passed.
         lapsed = dict(report, entitlements=[ent("9NPCPASS0001", "CFQ7TTC0KGQ8", "2026-01-01T00:00:00Z"),
@@ -524,7 +524,7 @@ class MembershipTests(unittest.TestCase):
         inactive = json.dumps({"subscription": {"status": "inactive", "productIds": []}})
         self.assertEqual(parse_membership(inactive, self.NOW)["tier"], "none")
         self.assertEqual(parse_membership(json.dumps({"entitlements": [
-            {"productId": "CFQ7TTC0K6L8"}]}), self.NOW)["tier"], "essential")
+            {"productId": "CFQ7TTC0K5DJ"}]}), self.NOW)["tier"], "essential")
         # A partial read with no membership in it proves nothing.
         self.assertIsNone(parse_membership(json.dumps({"entitlements": [], "partial": True}), self.NOW))
         self.assertIsNone(parse_membership("error: not signed in", self.NOW))
@@ -588,15 +588,28 @@ class MembershipTests(unittest.TestCase):
             self.assertEqual(keys, ["9NEAPLAY0001", "9NGPGAME0001"])
 
     def test_no_pc_game_pass_lists_owned_games_only(self):
-        for membership in ((), ("CFQ7TTC0K6L8",), ("CFQ7TTC0P85B",), ("CFQ7TTC0K5DJ",)):
+        for membership in ((), ("CFQ7TTC0K6L8",)):
             with tempfile.TemporaryDirectory() as td:
                 prov = self._make_prov(Path(td))
                 keys, sigls, _ = self._catalogue(prov, self._library(*membership, "9NOWNED00001", "9NOWNEDDLC01"))
-                self.assertEqual(sigls, [], membership)                   # the Game Pass list is not even read
+                self.assertEqual(sigls, [], membership)                   # no Game Pass list is even read
                 self.assertEqual(keys, ["9NOWNED00001"], membership)      # owned game, not its add-on
                 self.assertEqual(prov._auth()["membership"]["tier"],
-                                 {(): "none", ("CFQ7TTC0K6L8",): "essential", ("CFQ7TTC0P85B",): "premium",
-                                  ("CFQ7TTC0K5DJ",): "console"}[membership])
+                                 {(): "none", ("CFQ7TTC0K6L8",): "console"}[membership])
+
+    def test_essential_and_premium_read_their_own_pc_lists(self):
+        for bigid, tier, sigl in (("CFQ7TTC0P85B", "premium", "09a72c0d-c466-426a-9580-b78955d8173a"),
+                                  ("CFQ7TTC0K5DJ", "essential", "34031711-5a70-4196-bab7-45757dc2294e")):
+            with tempfile.TemporaryDirectory() as td:
+                prov = self._make_prov(Path(td))
+                keys, sigls, _ = self._catalogue(prov, self._library(bigid, "9NOWNED00001"))
+                self.assertEqual(prov._auth()["membership"]["tier"], tier)
+                self.assertEqual(len(sigls), 1, tier)
+                self.assertIn(sigl, sigls[0])
+                self.assertIn("platformContext=pc", sigls[0])
+                self.assertIn("subscriptionContext=" + bigid.lower(), sigls[0])
+                # Their list, owned games; no EA Play or Ubisoft+ titles.
+                self.assertEqual(keys, ["9NGPGAME0001", "9NOWNED00001"], tier)
 
     def test_installed_games_stay_whatever_the_membership(self):
         with tempfile.TemporaryDirectory() as td:

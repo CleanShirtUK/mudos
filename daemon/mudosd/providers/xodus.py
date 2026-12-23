@@ -48,26 +48,39 @@ DISPLAY_CATALOG = (
     "https://displaycatalog.mp.microsoft.com/v7.0/products"
     "?bigIds={ids}&market={market}&languages=en-us&MS-CV=DGU1mcuYo0WMMp+F.1"
 )
+# Essential and Premium have their own, smaller PC lists: the ones xbox.com's
+# Game Pass games page reads (sigls v3, PC context, the plan as subscription
+# context; its xgpcatPopulate script, 2026-12-23).
+GAMEPASS_TIER_SIGL = (
+    "https://catalog.gamepass.com/sigls/v3"
+    "?id={sigl}&language=en-us&market={{market}}&platformContext=pc&subscriptionContext={bigid}"
+)
+GAMEPASS_PREMIUM_PC_SIGL = GAMEPASS_TIER_SIGL.format(sigl="09a72c0d-c466-426a-9580-b78955d8173a", bigid="cfq7ttc0p85b")
+GAMEPASS_ESSENTIAL_PC_SIGL = GAMEPASS_TIER_SIGL.format(sigl="34031711-5a70-4196-bab7-45757dc2294e", bigid="cfq7ttc0k5dj")
 # OBS-10: Game Pass memberships, by the Microsoft Store subscription product
-# ids xodus-cli's own subscription check knows, and what each reaches in the
-# PC catalogue: (PC Game Pass list, EA Play titles, Ubisoft+ Classics).
-# Essential and Premium have their own, smaller PC lists, which Mudos cannot
-# name yet: they get owned and installed games only, as does no membership.
+# ids (as xbox.com names them: Essential, once Live Gold then Core, is
+# CFQ7TTC0K5DJ; the old Game Pass for Console CFQ7TTC0K6L8), and what each
+# reaches in the PC catalogue: (its Game Pass lists, EA Play titles,
+# Ubisoft+ Classics).
 GAMEPASS_MEMBERSHIPS = {
     "CFQ7TTC0KHS0": "ultimate",
     "CFQ7TTC0KGQ8": "pc",
     "CFQ7TTC0P85B": "premium",
-    "CFQ7TTC0K6L8": "essential",
-    "CFQ7TTC0K5DJ": "console",
+    "CFQ7TTC0K5DJ": "essential",
+    "CFQ7TTC0K6L8": "console",
 }
 TIER_RANK = {"none": 0, "console": 1, "essential": 2, "premium": 3, "pc": 4, "ultimate": 5}
 TIER_ACCESS = {
     "ultimate": (True, True, True),
     "pc": (True, True, False),
-    "premium": (False, False, False),
-    "essential": (False, False, False),
+    "premium": (True, False, False),
+    "essential": (True, False, False),
     "console": (False, False, False),
     "none": (False, False, False),
+}
+TIER_SIGLS = {
+    "premium": (GAMEPASS_PREMIUM_PC_SIGL,),
+    "essential": (GAMEPASS_ESSENTIAL_PC_SIGL,),
 }
 MEMBERSHIP_TTL = 6 * 3600          # checked again after this
 MEMBERSHIP_STALE = 7 * 86400       # a failed check falls back to the last answer this young
@@ -586,7 +599,8 @@ class XodusProvider(Provider):
         quoted_market = urllib.parse.quote(market)
         sigl_ids: list[str] = []
         sigl_tries = sigl_errors = 0
-        for sigl_tpl in ((GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL) if gamepass else ()):
+        lists = TIER_SIGLS.get(tier or "", (GAMEPASS_PC_SIGL, GAMEPASS_PC_FALLBACK_SIGL))
+        for sigl_tpl in (lists if gamepass else ()):
             sigl_tries += 1
             try:
                 sigl = await asyncio.to_thread(_http_json, sigl_tpl.format(market=quoted_market), 12.0)
@@ -609,7 +623,7 @@ class XodusProvider(Provider):
         if not sigl_ids and gamepass:
             log.info("Game Pass PC catalog unavailable; showing installed/custom titles only")
         elif not gamepass:
-            log.info("Game Pass membership %s has no PC Game Pass list; showing owned/installed titles", tier)
+            log.info("Game Pass membership %s has no PC games list; showing owned/installed titles", tier)
         for pid in sigl_ids:
             owned_only.discard(pid)
         for pid in sigl_ids:
