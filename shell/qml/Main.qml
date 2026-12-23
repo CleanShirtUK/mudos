@@ -1806,6 +1806,7 @@ Window {
         }
         LaunchScreen {
             visible: (home.launchCover || home.stopCover) && !home.guideOpen && !home.overlayPowerOpen && !home.overlayGameLink && !home.overlayKeyboardOpen
+            sounds: false
             width: stage.width
             height: stage.height
             anchors.centerIn: parent

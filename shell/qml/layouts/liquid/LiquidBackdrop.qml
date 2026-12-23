@@ -24,12 +24,16 @@ Item {
         onTriggered: {
             const url = root.pendingHeroUrl
             if (!url) return
+            // The hidden slot may hold this art already (A, B, back to A): the
+            // source does not change, no status comes, so show it now.
             if (root.useSlotB) {
                 if (url === root.heroUrlB) return
                 root.heroUrlA = url
+                if (heroA.status === Image.Ready) root.useSlotB = false
             } else {
                 if (url === root.heroUrlA) return
                 root.heroUrlB = url
+                if (heroB.status === Image.Ready) root.useSlotB = true
             }
         }
     }

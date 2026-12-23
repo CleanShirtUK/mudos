@@ -11,6 +11,25 @@ Rectangle {
     property string detail: ""
     color: Theme.background
     PanelSurface { anchors.fill: parent }
+    // Liquid: it fades up over Home rather than cutting to it.
+    opacity: Math.min(1, enter * 3)
+
+    // Liquid: starting, the art settles in from a push and keeps drifting
+    // closer, the words rising after it; closing, it pulls back. Each stage
+    // rolls in over the last. Otherwise it is simply there.
+    property bool sounds: true   // one of the two covers (home, overlay) plays them
+    property real enter: 1
+    property real drift: 0
+    onVisibleChanged: {
+        if (!visible) { entering.stop(); drifting.stop(); enter = 1; drift = 0; return }
+        if (sounds) Sounds.play(mode === "stopping" ? "return" : "launch")
+        if (!Motion.full) return
+        enter = 0; drift = 0
+        entering.restart(); drifting.restart()
+    }
+    NumberAnimation { id: entering; target: root; property: "enter"; to: 1; duration: Motion.ms(760); easing.type: Easing.OutCubic }
+    NumberAnimation { id: drifting; target: root; property: "drift"; to: 1; duration: Motion.ms(30000); easing.type: Easing.OutSine }
+    readonly property real artScale: (mode === "stopping" ? 1.04 - 0.04 * (1 - enter) : 1 + 0.1 * (1 - enter)) + 0.06 * drift
 
     GameArt {
         id: art
@@ -21,7 +40,8 @@ Rectangle {
         title: ""
         provider: root.game.provider || ""
         kind: "hero"
-        opacity: liquid ? 1 : 0.35
+        opacity: (liquid ? 1 : 0.35) * Math.min(1, root.enter * 2)
+        scale: root.artScale
     }
     Rectangle {
         anchors.fill: parent
@@ -39,6 +59,8 @@ Rectangle {
     Column {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 132 }
         spacing: 20
+        opacity: Math.max(0, root.enter * 1.4 - 0.4)
+        transform: Translate { y: 60 * (1 - root.enter) }
         Text {
             width: parent.width
             text: root.game.title || ""
@@ -58,8 +80,19 @@ Rectangle {
             Column {
                 spacing: 6
                 anchors.verticalCenter: parent.verticalCenter
+                // A new stage rolls up in place of the last.
+                property real roll: 0
+                readonly property string said: root.stage || (root.mode === "stopping" ? qsTr("Closing…") : qsTr("Starting…"))
+                onSaidChanged: {
+                    if (!Motion.full || !root.visible) return
+                    if (root.sounds) Sounds.play("launch-stage")
+                    rolling.restart()
+                }
+                NumberAnimation on roll { id: rolling; running: false; from: 1; to: 0; duration: Motion.ms(360); easing.type: Easing.OutCubic }
                 Text {
-                    text: root.stage || (root.mode === "stopping" ? "Closing…" : "Starting…")
+                    opacity: 1 - parent.roll
+                    transform: Translate { y: 22 * parent.roll }
+                    text: parent.said
                     color: Qt.rgba(1, 1, 1, 0.92)
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
