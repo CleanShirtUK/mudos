@@ -19,6 +19,8 @@ Aurelia (builds/common/aurelia).
 from __future__ import annotations
 
 import re
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from . import input_layouts
@@ -539,6 +541,36 @@ def own_layouts(roots: list[Path], app_id: str) -> list[dict]:
             if (profile := read_layout(path)) is not None:
                 out.append({"id": f"file:{real}", "source": "own", "path": str(real), **profile})
     return out
+
+
+# Where Steam serves a community layout's file (a legacy Workshop file, its
+# file_url: SteamPipe, which Aurelia downloads through, answers 404).
+LAYOUT_HOSTS = ("cdn.steamusercontent.com", "steamusercontent-a.akamaihd.net", "ugc.steamcontent.com")
+
+
+def layout_url(url: object) -> str:
+    """`url` if it is a layout file on Steam's own file hosts, else ""."""
+    if not isinstance(url, str):
+        return ""
+    parts = urllib.parse.urlsplit(url)
+    return url if parts.scheme == "https" and parts.hostname in LAYOUT_HOSTS and not parts.username else ""
+
+
+def fetch_layout(url: str) -> dict | None:
+    """Download and read a community layout from its file_url."""
+    if not layout_url(url):
+        return None
+    request = urllib.request.Request(url, headers={"User-Agent": "Mudos"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:   # a fixed https host
+            if layout_url(response.geturl()) == "":
+                return None
+            data = response.read(MAX_LAYOUT_BYTES + 1)
+    except (OSError, ValueError):
+        return None
+    if len(data) > MAX_LAYOUT_BYTES:
+        return None
+    return parse_layout(data.decode(errors="replace"))
 
 
 def workshop_layout(roots: list[Path], item_id: str) -> Path | None:

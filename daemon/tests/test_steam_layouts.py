@@ -261,6 +261,32 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(args[args.index("--filetype") + 1], "15")
         self.assertIn("--kv=app=220", args)
 
+    def test_community_layouts_are_fetched_from_their_file_url(self):
+        # SteamPipe answers 404 for a controller layout (Deck, 2026-12-23):
+        # its file_url on Steam's file host is what serves it.
+        url = "https://cdn.steamusercontent.com/ugc/1/ABC/"
+        self.ctx.library.providers["steam"].workshop_layouts = AsyncMock(
+            return_value=[{"id": "4001", "title": "Gyro aim", "file_url": url}])
+        asyncio.run(self.pads.rpc_layouts("steam:220"))
+        workshop = AsyncMock()
+        self.ctx.library.providers["steam"].workshop = workshop
+        with patch("mudosd.steam_layouts.fetch_layout", return_value=parse_layout(LAYOUT)) as fetch:
+            out = asyncio.run(self.pads.rpc_apply_layout("steam:220", "workshop:4001"))
+        fetch.assert_called_once_with(url)
+        workshop.assert_not_awaited()
+        self.assertEqual(out["mode"], "custom")
+
+    def test_layout_files_only_from_steams_hosts(self):
+        from mudosd.steam_layouts import fetch_layout, layout_url
+        self.assertTrue(layout_url("https://cdn.steamusercontent.com/ugc/1/ABC/"))
+        for bad in ("http://cdn.steamusercontent.com/ugc/1/", "https://example.com/ugc/1/",
+                    "https://cdn.steamusercontent.com.example.com/x", "https://u@cdn.steamusercontent.com/x",
+                    "file:///etc/passwd", None, 7):
+            self.assertEqual(layout_url(bad), "", bad)
+        with patch("urllib.request.urlopen") as urlopen:
+            self.assertIsNone(fetch_layout("https://example.com/x"))
+        urlopen.assert_not_called()
+
     def test_community_errors_keep_own_layouts_and_non_steam_games_refused(self):
         self.browse.side_effect = RuntimeError("Steam is offline")
         out = asyncio.run(self.pads.rpc_layouts("steam:220"))

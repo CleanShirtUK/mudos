@@ -185,6 +185,8 @@ def _sanitize_profile(raw: dict, *, profile_id: str = "", default_name: str = "C
 class GamepadProfiles:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
+        # Community layouts' files, by Workshop id, from the last listing.
+        self._layout_files: dict[str, str] = {}
 
     def _custom_list(self) -> list[dict]:
         saved = self.ctx.db.setting("gamepad_profiles", []) or []
@@ -374,6 +376,8 @@ class GamepadProfiles:
                     item_id = str(item.get("id") or "")
                     if not COMMUNITY_ID.fullmatch(f"workshop:{item_id}") or not item.get("title"):
                         continue
+                    if url := steam_layouts.layout_url(item.get("file_url")):
+                        self._layout_files[item_id] = url
                     community.append({"id": f"workshop:{item_id}", "source": "community",
                                       "name": str(item["title"])[:60],
                                       "description": str(item.get("short_description") or item.get("description") or "")[:200],
@@ -399,13 +403,17 @@ class GamepadProfiles:
             profile = next((o for o in own if o["id"] == layout_id), None)
         elif match := COMMUNITY_ID.fullmatch(layout_id):
             path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
-            if path is None:
+            url = self._layout_files.get(match[1], "")
+            if path is None and url:
+                profile = await asyncio.to_thread(steam_layouts.fetch_layout, url)
+            if path is None and profile is None:
                 workshop = getattr(self._steam(), "workshop", None)
                 if workshop is None:
                     raise RpcError("Sign in to Steam to use the Steam Community's layouts.", code=412)
                 await workshop("install", "--no-recurse", match[1], timeout=300)
                 path = await asyncio.to_thread(steam_layouts.workshop_layout, roots, match[1])
-            profile = await asyncio.to_thread(steam_layouts.read_layout, path) if path else None
+            if path:
+                profile = await asyncio.to_thread(steam_layouts.read_layout, path)
         if profile is None:
             raise RpcError("That layout could not be read.", code=404)
         if profile["mode"] != "kbm" and not profile.get("layout"):
