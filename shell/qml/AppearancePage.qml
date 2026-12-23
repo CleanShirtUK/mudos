@@ -19,6 +19,7 @@ SubPage {
     readonly property int cardH: 160
 
     component Heading: Column {
+        width: parent ? parent.width : 0
         property alias text: head.text
         property alias note: sub.text
         spacing: 4
@@ -31,6 +32,8 @@ SubPage {
         }
         Text {
             id: sub
+            width: parent.width
+            wrapMode: Text.WordWrap
             visible: text.length > 0
             color: Theme.textDim
             font.family: Theme.font
@@ -67,7 +70,7 @@ SubPage {
             readonly property var focused: Themes.available[currentIndex] || ({})
             readonly property string focusedId: focused.id || ""
             Component.onCompleted: currentIndex = Math.max(0, Themes.available.findIndex(t => t.id === Themes.current))
-            KeyNavigation.down: swatches.visible ? swatches : null
+            KeyNavigation.down: swatches.visible ? swatches : feel
             Keys.onPressed: (event) => {
                 if (Buttons.is(event, Buttons.a) && themes.focusedId) {
                     Themes.current = themes.focusedId
@@ -258,67 +261,107 @@ SubPage {
             font.pixelSize: Theme.textSmall
         }
 
-        Heading {
-            visible: swatches.visible
-            text: "Colour"
-            note: "Tints highlights, outlines and the light behind everything. It changes as you move; B keeps it."
-        }
-
-        ListView {
-            id: swatches
-            visible: Theme.flavours.length > 1
-            readonly property int itemW: Math.min(220, Math.floor(parent.width / Math.max(1, Theme.flavours.length)))
-            readonly property int drop: Math.min(132, itemW - 28)
+        // Colour at the left, motion and sound beside it: all of it on one screen.
+        Row {
             width: parent.width
-            height: drop + 70
-            orientation: ListView.Horizontal
-            spacing: 0
-            interactive: false
-            keyNavigationEnabled: true
-            model: Theme.flavours
-            // Match by id: each read of Theme.flavours is a fresh copy, so
-            // indexOf never finds the current one (the highlight snapped back
-            // to the first colour while the colour itself had changed).
-            readonly property int chosen: Math.max(0, Theme.flavours.findIndex(f => f.id === Theme.currentFlavour.id))
-            currentIndex: chosen
-            onActiveFocusChanged: if (activeFocus) currentIndex = chosen
-            onCurrentIndexChanged: {
-                const f = Theme.flavours[currentIndex]
-                if (activeFocus && f && f.id !== Theme.currentFlavour.id) Theme.flavour = f.id
-            }
-            KeyNavigation.up: themes
+            spacing: 48
+            Column {
+                id: colourCol
+                width: swatches.visible ? Math.min(parent.width * 0.58, Theme.flavours.length * 170) : 0
+                visible: swatches.visible
+                spacing: 22
+                Heading {
+                    visible: swatches.visible
+                    text: "Colour"
+                    note: "Tints highlights, outlines and the light behind everything. It changes as you move; B keeps it."
+                }
 
-            delegate: Item {
-                id: sw
-                required property var modelData
-                required property int index
-                readonly property bool current: ListView.isCurrentItem && swatches.activeFocus
-                readonly property bool chosen: index === swatches.chosen
-                width: swatches.itemW
-                height: swatches.height
-                Gel {
-                    id: drop
-                    anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 8 }
-                    width: swatches.drop; height: swatches.drop
-                    tint: sw.modelData.color
-                    material: "gel"      // a colour swatch, whatever the theme's material
-                    chamfer: false
-                    FocusRing { anchors.fill: parent; radius: drop.radius; tint: sw.modelData.color; visible: sw.current }
-                }
-                Text {
-                    anchors { horizontalCenter: parent.horizontalCenter; top: drop.bottom; topMargin: 16 }
-                    text: (sw.chosen ? "✓ " : "") + sw.modelData.name
-                    color: sw.current || sw.chosen ? Theme.text : Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textBody
-                    font.weight: sw.current || sw.chosen ? Font.DemiBold : Font.Normal
-                }
-                TapHandler {
-                    onTapped: {
-                        Ui.touchMode = true
-                        swatches.forceActiveFocus()
-                        swatches.currentIndex = sw.index
+                ListView {
+                    id: swatches
+                    visible: Theme.flavours.length > 1
+                    readonly property int itemW: Math.min(220, Math.floor(parent.width / Math.max(1, Theme.flavours.length)))
+                    readonly property int drop: Math.min(132, itemW - 28)
+                    width: parent.width
+                    height: drop + 70
+                    orientation: ListView.Horizontal
+                    spacing: 0
+                    interactive: false
+                    keyNavigationEnabled: true
+                    model: Theme.flavours
+                    // Match by id: each read of Theme.flavours is a fresh copy, so
+                    // indexOf never finds the current one (the highlight snapped back
+                    // to the first colour while the colour itself had changed).
+                    readonly property int chosen: Math.max(0, Theme.flavours.findIndex(f => f.id === Theme.currentFlavour.id))
+                    currentIndex: chosen
+                    onActiveFocusChanged: if (activeFocus) currentIndex = chosen
+                    onCurrentIndexChanged: {
+                        const f = Theme.flavours[currentIndex]
+                        if (activeFocus && f && f.id !== Theme.currentFlavour.id) Theme.flavour = f.id
                     }
+                    KeyNavigation.up: themes
+                    KeyNavigation.down: feel
+
+                    delegate: Item {
+                        id: sw
+                        required property var modelData
+                        required property int index
+                        readonly property bool current: ListView.isCurrentItem && swatches.activeFocus
+                        readonly property bool chosen: index === swatches.chosen
+                        width: swatches.itemW
+                        height: swatches.height
+                        Gel {
+                            id: drop
+                            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 8 }
+                            width: swatches.drop; height: swatches.drop
+                            tint: sw.modelData.color
+                            material: "gel"      // a colour swatch, whatever the theme's material
+                            chamfer: false
+                            FocusRing { anchors.fill: parent; radius: drop.radius; tint: sw.modelData.color; visible: sw.current }
+                        }
+                        Text {
+                            anchors { horizontalCenter: parent.horizontalCenter; top: drop.bottom; topMargin: 16 }
+                            text: (sw.chosen ? "✓ " : "") + sw.modelData.name
+                            color: sw.current || sw.chosen ? Theme.text : Theme.textDim
+                            font.family: Theme.font
+                            font.pixelSize: Theme.textBody
+                            font.weight: sw.current || sw.chosen ? Font.DemiBold : Font.Normal
+                        }
+                        TapHandler {
+                            onTapped: {
+                                Ui.touchMode = true
+                                swatches.forceActiveFocus()
+                                swatches.currentIndex = sw.index
+                            }
+                        }
+                    }
+                }
+            }
+            Column {
+                width: parent.width - (colourCol.visible ? colourCol.width + parent.spacing : 0)
+                spacing: 22
+                Heading {
+                    text: qsTr("Motion and sound")
+                    note: qsTr("How much moves, and the small sounds as you go.")
+                }
+                MenuList {
+                    id: feel
+                    width: Math.min(parent.width, 900)
+                    height: rowHeight * items.length + spacing * (items.length - 1) + topMargin + bottomMargin
+                    backed: false
+                    KeyNavigation.up: swatches.visible ? swatches : themes
+                    readonly property var levels: [0.25, 0.4, 0.6, 0.8, 1.0]
+                    items: [
+                        { text: qsTr("Motion"), detail: Motion.reduced ? qsTr("Reduced") : qsTr("Full"),
+                          action: () => { Motion.reduced = !Motion.reduced } },
+                        { text: qsTr("Sounds"), detail: Sounds.enabled ? qsTr("On") : qsTr("Off"),
+                          action: () => { Sounds.enabled = !Sounds.enabled } },
+                        { text: qsTr("Sound level"), enabled: Sounds.enabled,
+                          detail: Format.number(Math.round(Sounds.level * 100)) + "%",
+                          action: () => {
+                              const i = feel.levels.findIndex(l => l >= Sounds.level - 0.001)
+                              Sounds.level = feel.levels[(i + 1) % feel.levels.length]
+                          } },
+                    ]
                 }
             }
         }
