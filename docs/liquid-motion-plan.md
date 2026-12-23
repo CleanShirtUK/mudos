@@ -107,6 +107,9 @@ and `squash` (how much it bulges perpendicular to the direction of travel while
 moving, so it keeps roughly constant volume, like a drop).
 
 `LiquidTabs` becomes its first user. Everything in 4.1 uses it.
+*Decided (2026-12-23):* `LiquidTabs` keeps its own lens. It is the reference
+the owner chose, `FlowLens` was modelled on it, and moving it over would only
+risk changing its feel. Everything else uses `FlowLens`.
 
 ### 3.4 Backdrop the player can push
 
