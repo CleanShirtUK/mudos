@@ -34,8 +34,8 @@ Item {
     readonly property bool hostsLenses: overStage || (liquid && !!lensOwner)
     readonly property Item liquidSurface: hostsLenses ? surface : null
     readonly property bool countedPanel: !!liquidSurface && visible
-    onCountedPanelChanged: Ui.liquidPanels += countedPanel ? 1 : -1
-    Component.onDestruction: if (countedPanel) Ui.liquidPanels -= 1
+    onCountedPanelChanged: { Ui.liquidPanels += countedPanel ? 1 : -1; Ui.panelShown(glass, countedPanel) }
+    Component.onDestruction: if (countedPanel) { Ui.liquidPanels -= 1; Ui.panelShown(glass, false) }
     function capture() {
         if (!overStage || !visible) return
         hider.sourceItem = covers

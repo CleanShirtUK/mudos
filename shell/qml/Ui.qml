@@ -30,6 +30,13 @@ QtObject {
     // backdrop that carries words (Store tiles) is darkened by this much.
     readonly property color liquidPanelShade: Qt.rgba(0.04, 0.05, 0.08, 0.55)
     property int liquidPanels: 0
+    // Those panels (Glass.countedPanel): a lens looks for its own among these
+    // (LiquidGlass.panel) instead of searching the items around it.
+    property var liquidPanelList: []
+    function panelShown(g, shown) {
+        const rest = liquidPanelList.filter(x => x !== g)
+        liquidPanelList = shown ? rest.concat([g]) : rest
+    }
     // Nothing is ever cut off except by the screen's edge (docs/themes/README.md,
     // "Never clip"): in a scrolling view an item shows only while all of it is
     // inside the view, and fades out as a whole once it is not. True when the

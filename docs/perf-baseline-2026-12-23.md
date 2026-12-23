@@ -236,3 +236,14 @@ monotonic stamps). The sequence: from All, right 7 chips, left 7.
 - GameArt's placeholder title (fitted to the card, several layouts each) is
   set only when there is no art or the art is slow (250 ms); a card's
   caption title only while the caption shows.
+
+## A space's first visit: lenses finding their panel (2026-12-23, 18:05)
+
+- Every Liquid lens found the panel it sits on by searching the items
+  around each of its parents, reading a panel's properties from items that
+  have none (QML's slowest property lookup). Any panel coming or going
+  (Ui.liquidPanels) re-ran this in every lens: most of System's first visit.
+  The panels shown are now listed (Ui.liquidPanelList), and a lens checks
+  only those against its parents.
+- The replay from a fresh start: moving to System 5–7 missed (about 90 ms)
+  → 2 (33 ms); the whole replay 49 missed this morning → 7.

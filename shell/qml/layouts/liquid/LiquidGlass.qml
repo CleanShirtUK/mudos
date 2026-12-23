@@ -31,17 +31,23 @@ Item {
 
     // The solid Glass this lens sits on: one beside it or beside one of its
     // parents (dialogs and sheets put the panel first, their rows after it).
+    // The nearest wins. Looked for among the panels shown (Ui.liquidPanelList),
+    // not among every item around it: a panel coming or going re-ran this in
+    // every lens, and reading a panel's properties on items without them was
+    // most of a space's first visit (~60 ms).
     readonly property Item panel: {
-        if (!seesPanel || Ui.liquidPanels <= 0) return null
-        let from = glass
-        for (let p = glass.parent; p; from = p, p = p.parent) {
-            const kids = p.children
-            for (let i = 0; i < kids.length; i++) {
-                const k = kids[i]
-                if (k !== from && k.liquidSurface && k.visible && (!k.lensOwner || k.lensOwner === from)) return k
+        const panels = Ui.liquidPanelList
+        if (!seesPanel || !panels.length) return null
+        let best = null, nearest = 1e9
+        for (const k of panels) {
+            let from = glass, depth = 0
+            for (let p = glass.parent; p && depth < nearest; from = p, p = p.parent, depth++) {
+                if (p !== k.parent) continue
+                if (k !== from && (!k.lensOwner || k.lensOwner === from)) { best = k; nearest = depth }
+                break
             }
         }
-        return null
+        return best
     }
     readonly property Item source: panel ? panel.liquidSurface : scene || Ui.liquidScene
     // What the source covers, when it is not the screen. The backdrop's scene
