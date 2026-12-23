@@ -1043,7 +1043,7 @@ Window {
     }
     Connections {
         target: Gamepad
-        function onAnyInput() { home.wake() }
+        function onAnyInput() { home.wake(); Motion.settle() }
     }
     // Focus never stays in a page below the top of the stack. A page's
     // delayed focus call (Qt.callLater, a Behavior) can land after another

@@ -19,6 +19,9 @@ Item {
 
     Choreo { id: enter; target: moves.card }
     readonly property real fade: enter.fade
+    // Where the entrance has it now, off its place (the lens follows it).
+    readonly property real dx: enter.dx
+    readonly property real dy: enter.dy
 
     readonly property var sp: Motion.springs.card
     // The scale, on a spring (Liquid) or eased (the rest): two values, so

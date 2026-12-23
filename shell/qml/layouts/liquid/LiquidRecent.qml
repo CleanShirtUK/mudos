@@ -25,6 +25,10 @@ FocusScope {
     Column {
         id: heroWords
         visible: !!tab.current
+        // At boot the title rises in after the bar, before the cards.
+        Choreo { id: wordsEnter; target: heroWords; kinds: ["boot"]; bootDelay: 760; distance: 50 }
+        transform: [wordsEnter.shift]
+        opacity: wordsEnter.fade
         x: Theme.margin; y: 210
         width: parent.width - 2 * Theme.margin
         spacing: 12
@@ -145,6 +149,10 @@ FocusScope {
     }
 
     HintBar {
+        id: homeHints
+        Choreo { id: hintsEnter; target: homeHints; kinds: ["boot"]; bootDelay: 1300; distance: 30 }
+        transform: [hintsEnter.shift]
+        opacity: hintsEnter.fade
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
         hints: !tab.current ? [{ button: "a", text: "Open Available" }]
              : tab.currentRunning ? [{ button: "a", text: qsTr("Details") }, { button: "x", text: qsTr("Resume") }, { button: "y", text: qsTr("Quit game") }]

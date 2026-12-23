@@ -18,8 +18,10 @@ FlowLens {
     readonly property bool wanted: Theme.surfaceStyle.material === "liquid"
     target: view ? view.currentItem : null
     sub: target && target.lensTarget ? target.lensTarget : null
+    shiftX: sub && sub.moveX !== undefined ? sub.moveX : 0
+    shiftY: sub && sub.moveY !== undefined ? sub.moveY : 0
     live: wanted && !!view && view.activeFocus && !!target && target.opacity > 0.5
-          && (!sub || sub.visible)
+          && (!sub || (sub.visible && sub.opacity > 0.5))
     z: 3
     grow: sub && sub.chosenScale ? sub.chosenScale : 1.06
     pad: 10

@@ -17,6 +17,7 @@ Item {
     property real distance: 110     // how far it travels in, px
     property real lift: 0.94        // the scale it grows from
     property real extraDelay: 0     // after its place on the front (a header before its cards)
+    property real bootDelay: 900    // at boot, after the bar and the title (Motion.cue("boot"))
     width: 0; height: 0
     visible: false
 
@@ -45,7 +46,7 @@ Item {
         else if (dir === "down") fy = 1
         else fx = 1
         const far = kind === "boot" ? distance * 1.6 : distance
-        const wait = Math.max(0, Motion.delayFor(t) + Motion.ms(extraDelay) - (elapsed || 0))
+        const wait = Math.max(0, Motion.delayFor(t) + Motion.ms(extraDelay + (kind === "boot" ? bootDelay : 0)) - (elapsed || 0))
         run.stop()
         dx = fx * far; dy = fy * far; sc = lift; fade = 0
         pause.duration = wait
@@ -65,6 +66,7 @@ Item {
     Connections {
         target: Motion
         function onCued() { choreo.play(0) }
+        function onSettled() { run.complete() }
         function onFullChanged() { if (!Motion.full) { run.stop(); choreo.dx = 0; choreo.dy = 0; choreo.sc = 1; choreo.fade = 1 } }
     }
     Component.onCompleted: if (Motion.inBeat()) Qt.callLater(() => choreo.play(Motion.sinceBeat()))

@@ -37,8 +37,11 @@ Item {
     property Item sub: null
     readonly property Item box: sub || target
     readonly property var sp: Motion.springs.lens
-    readonly property real bx: target ? target.x + (sub ? sub.x : 0) : 0
-    readonly property real by: target ? target.y + (sub ? sub.y : 0) : 0
+    // Extra offset of the box (a card still sliding in on its entrance).
+    property real shiftX: 0
+    property real shiftY: 0
+    readonly property real bx: target ? target.x + (sub ? sub.x : 0) + shiftX : 0
+    readonly property real by: target ? target.y + (sub ? sub.y : 0) + shiftY : 0
     readonly property real tx: box ? bx + box.width * (1 - grow) / 2 - pad : 0
     readonly property real ty: box ? by + box.height * (1 - grow) / 2 - pad : 0
     readonly property real tw: box ? box.width * grow + 2 * pad : 0

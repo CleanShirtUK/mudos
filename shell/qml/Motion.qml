@@ -58,6 +58,14 @@ QtObject {
             Sounds.play(id)
         }
     }
+    // ---- the boot -------------------------------------------------------------------
+    // While the splash waits (Liquid), home stays hidden behind it and the
+    // ribbons draw in as the stores settle; then cue("boot") plays the finale.
+    // Any button during it settles everything at once (settle()).
+    property bool booting: false
+    signal settled()
+    function settle() { if (beat === "boot" && sinceBeat() < 3000) settled() }
+
     // How long ago the last beat started, ms (for things made during it).
     function sinceBeat() { return Date.now() - beatAt }
     // Whether a thing just made belongs to the beat still sweeping across.
@@ -106,11 +114,17 @@ QtObject {
     property real hue: 0
     // The ribbons drawn in from the left, 0..1 (the boot; 1 the rest of the time).
     property real reveal: 1
+    // At boot the crest goes when the cards do (Choreo.bootDelay).
+    property Timer bootCrest: Timer {
+        interval: motion.ms(900)
+        onTriggered: { motion.frontDirection = "right"; motion.frontAt = Date.now() }
+    }
     function kick(amount) { surge = amount; surgeCount++ }
     function wavesKick(kind, info) {
         const dir = info.direction || "right"
         if (kind === "space") flow += (dir === "left" ? -1 : 1) * 0.9 * follow
-        if (["boot", "space", "regroup", "enter", "launch"].includes(kind)) {
+        if (kind === "boot") bootCrest.restart()
+        else if (["space", "regroup", "enter", "launch"].includes(kind)) {
             frontAt = Date.now()
             frontDirection = dir
         }

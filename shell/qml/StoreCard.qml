@@ -24,6 +24,8 @@ Item {
     property bool lensed: false
     readonly property real chosenScale: 1.06
     CardMotion { id: moves; selected: card.selected; neighbour: card.neighbour; lean: card.lean; chosenScale: card.chosenScale }
+    readonly property real moveX: moves.dx
+    readonly property real moveY: moves.dy
     scale: moves.scale
     transform: moves.transforms
     opacity: moves.fade

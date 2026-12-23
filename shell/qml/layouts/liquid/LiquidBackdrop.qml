@@ -72,6 +72,7 @@ Item {
             property real focusPull: Motion.focusPull * Motion.react
             Behavior on focusPull { NumberAnimation { duration: Motion.ms(600) } }
             property real reveal: Motion.reveal
+            Behavior on reveal { NumberAnimation { duration: Motion.ms(Motion.booting ? 1100 : 900); easing.type: Easing.InOutSine } }
             SequentialAnimation {
                 id: surging
                 NumberAnimation { target: lines; property: "surge"; to: Motion.surge; duration: Motion.ms(160); easing.type: Easing.OutQuad }
@@ -109,7 +110,7 @@ Item {
             anchors.fill: parent
             // Opaque: art never lets the lines show through it. A page with no
             // art of its own shows the lines; one with art covers it.
-            readonly property real targetOpacity: !Ui.liquidHero ? 0.0
+            readonly property real targetOpacity: !Ui.liquidHero || Motion.booting ? 0.0
                 : Ui.pagesOpen > 0 && !Ui.liquidPageArt ? 0.0 : 1.0
             opacity: targetOpacity
             Behavior on opacity { NumberAnimation { duration: 420; easing.type: Easing.InOutCubic } }

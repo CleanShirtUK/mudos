@@ -102,5 +102,13 @@ FocusScope {
         current: page.tab
         opacity: Ui.sheetsOpen > 0 ? 0 : 1
     }
-    StatusRow { id: status; anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 } }
+    StatusRow {
+        id: status
+        anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 }
+        Choreo { id: statusEnter; target: status; kinds: ["boot"]; bootDelay: 1250; distance: 40 }
+        transform: [statusEnter.shift]
+        opacity: statusEnter.fade
+    }
+    // Hidden behind the boot splash while it waits; the finish brings it in.
+    opacity: Motion.booting ? 0 : 1
 }

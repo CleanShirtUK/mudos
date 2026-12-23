@@ -11,8 +11,38 @@ Item {
     width: row.width + 40
     height: 92
 
+    // At boot it unrolls from the drop the logo became (BootSplash): the
+    // capsule widens from a circle, the spaces appear left to right, and the
+    // lens drops into place last.
+    property real unroll: 1
+    property real labelsIn: 100
+    property real lensDrop: 0
+    Connections {
+        target: Motion
+        function onCued(kind) { if (kind === "boot" && Motion.full) bootIn.restart() }
+        function onSettled() { if (bootIn.running) bootIn.complete() }
+    }
+    SequentialAnimation {
+        id: bootIn
+        ScriptAction { script: { bar.unroll = 0; bar.labelsIn = 0; bar.lensDrop = 1 } }
+        PauseAnimation { duration: Motion.ms(480) }
+        ParallelAnimation {
+            SpringAnimation { target: bar; property: "unroll"; to: 1; spring: Motion.spring(3.2); damping: Motion.damping(0.55); epsilon: 0.002 }
+            SequentialAnimation {
+                PauseAnimation { duration: Motion.ms(90) }
+                NumberAnimation { target: bar; property: "labelsIn"; to: bar.tabs.length + 1; duration: Motion.ms(420) }
+            }
+            SequentialAnimation {
+                PauseAnimation { duration: Motion.ms(300) }
+                SpringAnimation { target: bar; property: "lensDrop"; to: 0; spring: Motion.spring(3.4); damping: Motion.damping(0.24); epsilon: 0.002 }
+            }
+        }
+        PropertyAction { target: bar; property: "labelsIn"; value: 100 }
+    }
     LiquidGlass {
-        anchors.fill: parent
+        x: 0
+        width: Math.max(bar.height, bar.height + (bar.width - bar.height) * bar.unroll)
+        height: parent.height
         frost: 7
         tint: Qt.rgba(1, 1, 1, 0.07)
     }
@@ -32,7 +62,8 @@ Item {
     LiquidGlass {
         id: lens
         x: bar.leftEdge
-        y: 8
+        y: 8 - bar.lensDrop * 80
+        opacity: 1 - Math.min(1, bar.lensDrop * 1.4)
         width: Math.max(40, bar.rightEdge - bar.leftEdge)
         height: parent.height - 16
         refraction: 90
@@ -56,7 +87,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: modelData
                 color: "white"
-                opacity: index === bar.current ? 1 : 0.78
+                opacity: (index === bar.current ? 1 : 0.78) * Math.max(0, Math.min(1, bar.labelsIn - index))
                 font.family: Theme.displayFont
                 font.pixelSize: Theme.textLarge
                 font.weight: index === bar.current ? Font.Bold : Font.DemiBold

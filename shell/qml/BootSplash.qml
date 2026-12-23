@@ -63,6 +63,16 @@ FocusScope {
             splash.bootUnconfirmed = true
             console.warn("boot: splash done without console services; start not confirmed yet")
         }
+        if (liquid) {
+            playing = true
+            Motion.booting = false
+            Motion.reveal = 1
+            Motion.cue("boot", { direction: "right" })
+            // (An animation group reads its targets as it starts.)
+            const p = barSpot()
+            dropX.to = p.x; dropY.to = p.y
+            finale.start()
+        }
         finished()
     }
     property bool bootUnconfirmed: false
@@ -76,8 +86,50 @@ FocusScope {
             }
         }
     }
-    opacity: done ? 0 : 1
-    Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.InOutQuad } }
+    opacity: done && !playing ? 0 : 1
+    Behavior on opacity { NumberAnimation { duration: splash.liquid ? 150 : 450; easing.type: Easing.InOutQuad } }
+
+    // ---- Liquid: the wait shows the lines, the finish is the boot ------------------
+    // Plymouth's frame first, exactly; then the ground clears to show the lines
+    // drawing in as the stores settle (home is hidden until the finish). At
+    // the finish the logo melts into a drop of glass that flies to the top
+    // bar and becomes it (LiquidTabs), and home arrives (Motion.cue("boot")).
+    readonly property bool liquid: Motion.full && Theme.layout === "liquid" && !Boot.reason
+    property bool playing: false
+    Component.onCompleted: if (liquid) Motion.booting = true
+    readonly property bool waitShown: liquid && homeReady && elapsed > 900 && !done
+    readonly property real settledShare: providers.length ? 1 - busy.length / providers.length : 0
+    Binding {
+        target: Motion
+        property: "reveal"
+        when: Motion.booting
+        value: splash.waitShown ? 0.1 + 0.6 * splash.settledShare + (splash.settledOnline ? 0.15 : 0) : 0
+    }
+    // Where the top bar's capsule starts, in this item.
+    function barSpot() {
+        const st = Ui.liquidStage
+        if (!st) return Qt.point(width * 0.1, height * 0.08)
+        return st.mapToItem(splash, Theme.margin + 46, 40 + 46)
+    }
+    SequentialAnimation {
+        id: finale
+        ParallelAnimation {
+            NumberAnimation { target: ground; property: "opacity"; to: 0; duration: Motion.ms(380); easing.type: Easing.OutQuad }
+            NumberAnimation { target: logo; property: "opacity"; to: 0; duration: Motion.ms(260) }
+            NumberAnimation { target: drop; property: "size"; to: drop.rest * 1.35; duration: Motion.ms(220); easing.type: Easing.OutCubic }
+        }
+        ParallelAnimation {
+            NumberAnimation { id: dropX; target: drop; property: "cx"; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
+            NumberAnimation { id: dropY; target: drop; property: "cy"; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
+            NumberAnimation { target: drop; property: "size"; to: 92 * (splash.height / 1080) ; duration: Motion.ms(320); easing.type: Easing.InOutCubic }
+        }
+        NumberAnimation { target: drop; property: "opacity"; to: 0; duration: Motion.ms(160) }
+        PropertyAction { target: splash; property: "playing"; value: false }
+    }
+    Connections {
+        target: Motion
+        function onSettled() { if (finale.running) finale.complete() }
+    }
 
     // ---- View + Menu held: recovery ------------------------------------------------
     property var held: ({})
@@ -101,7 +153,42 @@ FocusScope {
     }
 
     // ---- what it looks like -------------------------------------------------------
-    Rectangle { anchors.fill: parent; color: "#0b0d12" }
+    Rectangle {
+        id: ground
+        anchors.fill: parent
+        color: "#0b0d12"
+        opacity: splash.waitShown ? 0 : 1
+        Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 1400; easing.type: Easing.InOutSine } }
+    }
+    // The drop the logo becomes (Liquid): it breathes while the console waits.
+    LiquidGlass {
+        id: drop
+        visible: splash.liquid && opacity > 0
+        readonly property real rest: logo.height * 2.1
+        property real size: rest
+        property real cx: splash.width / 2
+        property real cy: splash.height / 2
+        x: cx - width / 2
+        y: cy - height / 2
+        width: size * breath
+        height: size * breath
+        radius: width / 2
+        bevel: width / 2
+        refraction: 60
+        aberration: 1.2
+        frost: 3
+        shine: 1.4
+        tint: Theme.fade(Theme.accent, 0.18)
+        opacity: splash.waitShown || finale.running ? 1 : 0
+        Behavior on opacity { enabled: !finale.running; NumberAnimation { duration: 900 } }
+        property real breath: 1
+        SequentialAnimation on breath {
+            running: splash.waitShown
+            loops: Animation.Infinite
+            NumberAnimation { to: 1.05; duration: 1600; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 0.97; duration: 1600; easing.type: Easing.InOutSine }
+        }
+    }
     Image {
         id: logo
         source: "qrc:/qt/qml/Mudos/assets/boot-logo.png"
@@ -119,20 +206,27 @@ FocusScope {
         spacing: splash.height * 0.02
         opacity: splash.elapsed > 2500 && !splash.done && !splash.showRecovery ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 600 } }
-        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080 }
-        Text {
+        BusyDots { anchors.horizontalCenter: parent.horizontalCenter; scale: splash.height / 1080; visible: !splash.liquid }
+        Item {   // over the lines (Liquid), on a pill of glass: nothing on the bare wallpaper
             anchors.horizontalCenter: parent.horizontalCenter
-            text: {
-                if (!Backend.connected || !splash.homeReady) return "Starting…"
-                if (!Boot.online) return "Connecting to the network…"
-                const signing = splash.busy.filter(p => p.needsAccount).map(p => p.name)
-                if (signing.length) return "Signing in to " + signing.join(", ") + "…"
-                if (splash.busy.length) return "Reading " + splash.busy.map(p => p.name).join(", ") + "…"
-                return "Starting…"
+            width: waitText.implicitWidth + (splash.liquid ? 56 : 0)
+            height: waitText.implicitHeight + (splash.liquid ? 24 : 0)
+            LiquidGlass { anchors.fill: parent; visible: splash.liquid; frost: 8 }
+            Text {
+                id: waitText
+                anchors.centerIn: parent
+                text: {
+                    if (!Backend.connected || !splash.homeReady) return "Starting…"
+                    if (!Boot.online) return "Connecting to the network…"
+                    const signing = splash.busy.filter(p => p.needsAccount).map(p => p.name)
+                    if (signing.length) return "Signing in to " + signing.join(", ") + "…"
+                    if (splash.busy.length) return "Reading " + splash.busy.map(p => p.name).join(", ") + "…"
+                    return "Starting…"
+                }
+                color: splash.liquid ? "white" : "#8a93a3"
+                font.family: "Noto Sans"
+                font.pixelSize: Math.round(splash.height * 0.022)
             }
-            color: "#8a93a3"
-            font.family: "Noto Sans"
-            font.pixelSize: Math.round(splash.height * 0.022)
         }
     }
 }
