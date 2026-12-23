@@ -187,6 +187,13 @@ class CollectTest(unittest.TestCase):
         with mock.patch.object(sa, "keyring_lookup", side_effect=partial.get):
             got = sa.collect_accounts(sa.Roots.for_home(home), runtimes=False)["accounts"]
         self.assertNotIn("xodus", got)
+        # B29: and the USB creator is told why, to say so before writing.
+        with mock.patch.object(sa, "keyring_lookup", side_effect=partial.get):
+            self.assertIn("xodus", sa.uncarried(sa.Roots.for_home(home)))
+        full = dict.fromkeys(sa.XODUS_KEYRING_ITEMS, "v")
+        with mock.patch.object(sa, "keyring_lookup", side_effect=full.get):
+            self.assertEqual(sa.uncarried(sa.Roots.for_home(home)), {})
+        self.assertEqual(sa.uncarried(sa.Roots.for_home(Path(tempfile.mkdtemp()))), {}, "not signed in: nothing to say")
 
     def test_include_limits_accounts(self):
         home = Path(tempfile.mkdtemp())

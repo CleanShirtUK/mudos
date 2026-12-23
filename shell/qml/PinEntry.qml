@@ -13,7 +13,11 @@ FocusScope {
     property string message: ""
     property bool messageBad: false
     signal submitted(string pin)
-    implicitWidth: keypadRow.width
+    // P16: the boxes, the message and the keypad, one width, one column.
+    readonly property int boxWidth: 64
+    readonly property int boxSpacing: 14
+    readonly property int padWidth: length * boxWidth + (length - 1) * boxSpacing
+    implicitWidth: padWidth
     implicitHeight: column.implicitHeight
 
     readonly property var keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0", "ok"]
@@ -42,15 +46,15 @@ FocusScope {
 
     Column {
         id: column
-        spacing: 28
+        spacing: 18
 
         Row {
-            spacing: 14
+            spacing: root.boxSpacing
             Repeater {
                 model: root.length
                 Rectangle {
                     required property int index
-                    width: 64
+                    width: root.boxWidth
                     height: 80
                     radius: Theme.radius
                     color: Theme.surface
@@ -69,50 +73,47 @@ FocusScope {
             }
         }
 
-        Row {
-            id: keypadRow
-            spacing: 28
+        // What is happening (unlocking, a wrong PIN): a line kept for it, so
+        // the keypad does not jump when it shows.
+        Text {
+            width: root.padWidth
+            height: Math.max(implicitHeight, Theme.textBody * 1.4)
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            text: root.busy ? root.busyText : root.message
+            color: root.messageBad && !root.busy ? Theme.bad : Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
+        }
 
-            Grid {
-                id: pad
-                columns: 3
-                spacing: 12
-                Repeater {
-                    model: root.keys
-                    Rectangle {
-                        required property int index
-                        required property string modelData
-                        readonly property bool current: root.cursor === index && root.activeFocus
-                        width: 128
-                        height: 72
-                        radius: Theme.radius
-                        color: current ? Theme.accent : Theme.surface
-                        opacity: root.busy ? 0.5 : 1
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData === "back" ? "⌫" : modelData === "ok" ? qsTr("OK") : Format.number(Number(modelData))
-                            color: parent.current ? Theme.selectedText : Theme.text
-                            font.family: Theme.font
-                            font.pixelSize: Theme.textLarge
-                            font.weight: Font.DemiBold
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: { root.cursor = index; root.forceActiveFocus(); root.type(modelData) }
-                        }
+        Grid {
+            id: pad
+            columns: 3
+            spacing: 12
+            Repeater {
+                model: root.keys
+                Rectangle {
+                    required property int index
+                    required property string modelData
+                    readonly property bool current: root.cursor === index && root.activeFocus
+                    width: (root.padWidth - 2 * pad.spacing) / 3
+                    height: 72
+                    radius: Theme.radius
+                    color: current ? Theme.accent : Theme.surface
+                    opacity: root.busy ? 0.5 : 1
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData === "back" ? "⌫" : modelData === "ok" ? qsTr("OK") : Format.number(Number(modelData))
+                        color: parent.current ? Theme.selectedText : Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textLarge
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { root.cursor = index; root.forceActiveFocus(); root.type(modelData) }
                     }
                 }
-            }
-
-            // Beside the keypad: below it, it would reach the hint bar.
-            Text {
-                width: 300
-                wrapMode: Text.WordWrap
-                visible: text !== ""
-                text: root.busy ? root.busyText : root.message
-                color: root.messageBad && !root.busy ? Theme.bad : Theme.textDim
-                font.family: Theme.font
-                font.pixelSize: Theme.textBody
             }
         }
     }

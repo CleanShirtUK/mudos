@@ -233,11 +233,14 @@ class SeedService:
             if ra_tok:
                 existing_ra["token"] = ra_tok
             self._write_secret_json(cfg / "retroachievements.json", existing_ra)
-            if hasattr(self.ctx, "achievements") and hasattr(self.ctx.achievements, "_reload_retro"):
+            # P15: tell the shell (onboarding's and System's account rows),
+            # which otherwise reads it as not signed in until reopened.
+            achievements = getattr(self.ctx, "achievements", None)
+            if achievements is not None and hasattr(achievements, "rpc_retro_status"):
                 try:
-                    self.ctx.achievements._reload_retro()
-                except Exception:  # noqa: BLE001
-                    pass
+                    self.ctx.rpc.notify("achievements.retroChanged", achievements.rpc_retro_status())
+                except Exception as err:  # noqa: BLE001 - only a status
+                    log.info("RetroAchievements status after the seed: %s", err)
             applied.append("retroachievements")
 
         # 4. Home Saves host/user/folder metadata (passwordless SSH key setup still runs on-device if needed)

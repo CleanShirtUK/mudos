@@ -43,6 +43,14 @@ FocusScope {
     property string pinAfter: "welcome"
     property bool seedChecked: false
     property var seedStatus: ({})
+    function seedRows() {
+        const accounts = (page.seedStatus.accounts || []).filter(a => a.id !== "settings")
+        const rows = accounts.slice(0, accounts.length > 6 ? 5 : 6).map(a => ({ label: a.name, value: qsTr("On unlock") }))
+        if (accounts.length > 6) rows.push({ label: qsTr("And more"), value: qsTr("%1 accounts").arg(Format.number(accounts.length - 5)) })
+        if ((page.seedStatus.accounts || []).some(a => a.id === "settings"))
+            rows.push({ label: qsTr("Settings"), value: qsTr("On unlock") })
+        return rows
+    }
     property var unlocked: null
     property int pinWait: 0
     function refreshSeed() {
@@ -201,10 +209,11 @@ FocusScope {
     }
 
     readonly property var panels: ({
+        // P16: a row for each account the stick carries (six at most: more
+        // would run into the hint bar), and how many more.
         pin: { title: qsTr("From your USB stick"),
-          // One line of names: a row each would run into the hint bar.
-          about: (page.seedStatus.accounts || []).map(a => a.name).join(qsTr(", ")),
-          facts: [{ label: qsTr("Accounts"), value: Format.number((page.seedStatus.accounts || []).filter(a => a.id !== "settings").length) }],
+          about: qsTr("Unlocking signs the console in to:"),
+          facts: page.seedRows(),
           note: qsTr("Mudos Desktop showed this PIN when it made the USB stick.") },
         steam: { title: qsTr("Two Steam Guard approvals"),
           facts: [

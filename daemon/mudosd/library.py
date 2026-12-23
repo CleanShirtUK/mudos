@@ -802,6 +802,23 @@ class Library:
         await self.push_provider(p)
         self._notify_partner_changes()
         self.refresh(provider)
+        if provider == "xodus":
+            # P17: a store's Xbox link (EA's, Battle.net's) is worth checking
+            # again now, not at its next recheck.
+            self._xbox_recheck = asyncio.get_running_loop().create_task(self._recheck_xbox_links())
+
+    async def _recheck_xbox_links(self) -> None:
+        for other in list(self.providers.values()):
+            check = getattr(other, "xbox_link_status", None)
+            # Only a check that can be made to look again (EA's); the others
+            # read what their own sign-in saw.
+            if other.id == "xodus" or check is None or "refresh" not in inspect.signature(check).parameters:
+                continue
+            try:
+                await check(refresh=True)
+                await self.push_provider(other)
+            except Exception as err:  # noqa: BLE001 - only a status
+                log.info("%s: Xbox link recheck: %s", other.id, err)
 
     async def rpc_sign_in_message(self, provider: str, message: dict) -> None:
         try:

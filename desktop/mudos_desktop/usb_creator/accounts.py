@@ -270,6 +270,7 @@ class AccountsGroup(Adw.PreferencesGroup):
         if err or not isinstance(r, list):
             return
         self._providers = {p.get("id"): p for p in r if isinstance(p, dict)}
+        left_out = self._uncarried()
         for pid, _name in STORES:
             p = self._providers.get(pid) or {}
             row, btn = self._rows[pid]
@@ -281,7 +282,10 @@ class AccountsGroup(Adw.PreferencesGroup):
                 row.set_subtitle(GLib.markup_escape_text(str(p.get("reason") or "Not available on this PC")))
                 btn.set_sensitive(False)
             elif account:
-                row.set_subtitle(GLib.markup_escape_text(f"Signed in as {account.get('name') or 'you'} ✓"))
+                said = f"Signed in as {account.get('name') or 'you'} ✓"
+                if pid in left_out:
+                    said = f"Signed in as {account.get('name') or 'you'}. {left_out[pid]}"
+                row.set_subtitle(GLib.markup_escape_text(said))
                 btn.set_label("Sign Out")
                 btn.set_sensitive(True)
             else:
@@ -356,9 +360,23 @@ class AccountsGroup(Adw.PreferencesGroup):
             return
         open_social_signin_dialog(self.parent_win, client, "fluxer", self.on_toast, self.refresh)
 
+    def _uncarried(self) -> dict[str, str]:
+        """B29: accounts signed in here that the stick cannot carry (Xbox
+        without its full keyring set), with what to do instead."""
+        if not (self._providers.get("xodus") or {}).get("account"):
+            return {}
+        try:
+            sa = _seed_accounts()
+            return sa.uncarried(sa.Roots.for_home(self.staging.home))
+        except Exception:  # noqa: BLE001 - only a warning
+            return {}
+
     # ---- writing the stick ----------------------------------------------------
     def signed_in(self) -> list[str]:
-        names = [name for pid, name in STORES if (self._providers.get(pid) or {}).get("account")]
+        """What the stick carries (an account it cannot is left out, and its
+        row says so)."""
+        left_out = self._uncarried()
+        names = [name for pid, name in STORES if (self._providers.get(pid) or {}).get("account") and pid not in left_out]
         names += [name for nid, name in SOCIAL if social_row(self._social.get(nid))["signed_in"]]
         return names
 

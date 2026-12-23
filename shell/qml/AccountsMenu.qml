@@ -40,13 +40,17 @@ FocusScope {
                         tone: p.client.signedIn ? "good" : deferred ? "" : "warn",
                     })
                 }
+                // P17: "Not linked" only once a check has said so; until then
+                // it is being checked, or the check could not answer.
+                const linkKnown = !!(p.xboxLink && (p.xboxLink.linked || p.xboxLink.known !== false))
                 if (p.xboxLink && xboxSignedIn) {
                     facts.push({
                         label: qsTr("Xbox Game Pass"),
                         value: p.xboxLink.linked
                             ? (p.xboxLink.gamertag ? qsTr("Linked (%1)").arg(p.xboxLink.gamertag) : qsTr("Linked"))
-                            : qsTr("Not linked"),
-                        tone: p.xboxLink.linked ? "good" : "warn",
+                            : linkKnown ? qsTr("Not linked")
+                            : p.xboxLink.error ? qsTr("Couldn't check: %1").arg(p.xboxLink.error) : qsTr("Checking…"),
+                        tone: p.xboxLink.linked ? "good" : linkKnown ? "warn" : p.xboxLink.error ? "bad" : "",
                     })
                 }
                 facts.push(
@@ -69,7 +73,7 @@ FocusScope {
                                       qsTr("Sign out"), () => Backend.call("library.signOut", { provider: p.id }))
                         : root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p }),
                 })
-                if (p.account && p.xboxLink && xboxSignedIn && !p.xboxLink.linked) rows.push({
+                if (p.account && p.xboxLink && xboxSignedIn && !p.xboxLink.linked && linkKnown) rows.push({
                     text: qsTr("Link Xbox to %1").arg(p.name),
                     subtitle: qsTr("Connect %1 for Game Pass access").arg(xbox.account.name),
                     detail: qsTr("Link"),

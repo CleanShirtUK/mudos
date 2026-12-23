@@ -30,7 +30,7 @@ Item {
             id: menu
             required property string modelData
             readonly property var m: root.menus[modelData] || ({})
-            readonly property bool left: (m.source || "").startsWith("left")
+            readonly property bool leftSide: (m.source || "").startsWith("left")
             readonly property bool centre: m.source === "centerPad"
             readonly property int count: m.count || 0
             readonly property var labels: m.labels || []
@@ -41,7 +41,7 @@ Item {
             width: m.kind === "radial" ? 460 : Math.min(640, (m.cols || 1) * 150 + 24)
             height: m.kind === "radial" ? 460 : (m.rows || 1) * 110 + 24
             anchors.verticalCenter: parent.verticalCenter
-            x: centre ? (root.width - width) / 2 : left ? root.width * 0.08 : root.width * 0.92 - width
+            x: centre ? (root.width - width) / 2 : leftSide ? root.width * 0.08 : root.width * 0.92 - width
 
             // Radial: a ring of items clockwise from the top.
             Rectangle {

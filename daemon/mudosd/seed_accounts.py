@@ -303,6 +303,37 @@ def keyring_store(username: str, secret: str) -> bool:
 
 
 # ---- collecting (Mudos Desktop, from its staging home) -------------------------
+def _xodus_keyring() -> dict[str, str]:
+    items = {}
+    for name in XODUS_KEYRING_ITEMS:
+        try:
+            value = keyring_lookup(name)
+        except Exception:  # noqa: BLE001 - no keyring: the account stays out
+            value = None
+        if value:
+            items[name] = value
+    return items
+
+
+def uncarried(roots: Roots) -> dict[str, str]:
+    """B29: the accounts signed in here that a stick cannot carry, and why
+    (the USB creator says so before writing, rather than leave one off)."""
+    out: dict[str, str] = {}
+    root, rel = ACCOUNT_FILES["xodus"][0]
+    try:
+        signed_in = bool(roots.resolve(root, rel).read_bytes())
+    except OSError:
+        signed_in = False
+    if signed_in:
+        missing = [n for n in XODUS_KEYRING_ITEMS if n not in _xodus_keyring()]
+        if missing:
+            # Xbox signs in elsewhere only with all four keyring items; this
+            # PC's sign-in has not written them all (nexus-subscription-v2,
+            # seen on 2026-12-22).
+            out["xodus"] = "Xbox can't be carried on this stick: sign in to Xbox on the console"
+    return out
+
+
 def collect_accounts(roots: Roots, *, include: set[str] | None = None, runtimes: bool = True,
                      keyring: bool = True) -> dict[str, Any]:
     """Everything a console needs to be signed in to the stores ``roots`` is signed in to."""
@@ -326,16 +357,9 @@ def collect_accounts(roots: Roots, *, include: set[str] | None = None, runtimes:
             continue
         entry: dict[str, Any] = {"files": files}
         if aid == "xodus" and keyring:
-            items = {}
-            for name in XODUS_KEYRING_ITEMS:
-                try:
-                    value = keyring_lookup(name)
-                except Exception:  # noqa: BLE001 - no keyring: the account stays out
-                    value = None
-                if value:
-                    items[name] = value
+            items = _xodus_keyring()
             if set(items) != set(XODUS_KEYRING_ITEMS):
-                continue   # only the full set signs in on another machine
+                continue   # only the full set signs in on another machine (uncarried says so)
             entry["keyring"] = items
         accounts[aid] = entry
     if runtimes:
