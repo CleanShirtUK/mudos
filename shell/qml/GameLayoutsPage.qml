@@ -19,10 +19,11 @@ SubPage {
     property var community: []
     property string communityError: ""
     property bool applying: false
+    loading: !loaded
     onRetry: () => load()
 
     function load() {
-        loading = true
+        loadError = ""
         Backend.call("gamepad.layouts", { gameId: gameId }, (r, err) => {
             page.answered(err)
             if (err) return
