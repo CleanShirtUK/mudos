@@ -52,17 +52,11 @@ Item {
             property color accent3: Theme.paletteComplementary
             property color highlight: Theme.paletteHighlight
             property color baseTint: Theme.paletteDeep
-            property real t: 0
+            property real t: linesClock.value
             property real aspect: Math.max(0.5, width / Math.max(1, height))
             fragmentShader: "qrc:/shaders/liquidlines.frag.qsb"
-            NumberAnimation on t {
-                from: 0
-                to: Math.PI * 2
-                duration: 28000
-                loops: Animation.Infinite
-                running: !Gamescope.gameInFront
-                paused: running && !Ui.ambient
-            }
+            // One loop every 28 s; eases to a stop when idle, and back.
+            AmbientClock { id: linesClock; rate: Math.PI * 2 / 28; period: Math.PI * 2 }
         }
 
         // Double-buffered hero art: never flashes placeholder or snaps abruptly;

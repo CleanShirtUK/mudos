@@ -21,13 +21,9 @@ Rectangle {
     }
     ShaderEffect {
         anchors.fill: parent
-        property real time: 0
+        property real time: waveClock.value
         property real h: height
         fragmentShader: "qrc:/shaders/xmbwave.frag.qsb"
-        NumberAnimation on time {
-            running: !Gamescope.gameInFront
-            paused: running && !Ui.ambient
-            from: 0; to: 6283.185; duration: 6283185 / 6; loops: Animation.Infinite
-        }
+        AmbientClock { id: waveClock; rate: 6; period: 6283.185 }
     }
 }

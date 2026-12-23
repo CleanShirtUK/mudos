@@ -89,11 +89,16 @@ SubPage {
             horizontalAlignment: Text.AlignRight
         }
 
+        // The grid scrolls in a band under the chips: a card on its way out
+        // is cut at the band's edge, never drawn over the chips or the hints.
+        Item {
+            id: band
+            clip: true
+            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom; topMargin: 6 }
         GridView {
             id: grid
             focus: true
-            anchors { left: parent.left; right: parent.right; top: chips.bottom; bottom: parent.bottom
-                      topMargin: 22; leftMargin: Theme.margin - 20; rightMargin: Theme.margin - 20 }
+            anchors { fill: parent; topMargin: 16; leftMargin: Theme.margin - 20; rightMargin: Theme.margin - 20 }
             model: page.shown
             cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
             readonly property int rowsVisible: Math.max(1, Math.round(height / 400))
@@ -127,9 +132,10 @@ SubPage {
                 if (Buttons.is(event, Buttons.a)) { page.open(page.shown[currentIndex]); event.accepted = true }
             }
         }
+        }
         Notice {
             visible: page.shown.length === 0
-            anchors.centerIn: grid
+            anchors.centerIn: band
             text: page.store ? qsTr("Nothing from %1 here. Press Menu to show every store.").arg(page.label(page.stores, page.store))
                              : qsTr("Nothing here right now.")
         }

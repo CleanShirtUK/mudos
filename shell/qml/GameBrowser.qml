@@ -212,10 +212,14 @@ FocusScope {
         id: shelves
         visible: browser.grouped
         focus: browser.grouped
+        // Ends above the hints and clips there and under the chips: a shelf
+        // on its way out is cut at the edge, never drawn over them.
+        clip: true
+        footRoom: 0
         anchors {
             left: parent.left; leftMargin: browser.footer > 0 ? -28 : 0
             right: parent.right; rightMargin: browser.footer > 0 ? -28 : 0
-            bottom: parent.bottom; bottomMargin: browser.footer > 0 ? browser.footer + 4 : 0
+            bottom: browserHints.top; bottomMargin: 6
             top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
             topMargin: 20
         }
@@ -236,7 +240,7 @@ FocusScope {
     Notice {
         id: coverNotice
         visible: !!browser.cover
-        anchors.centerIn: grid
+        anchors.centerIn: gridBand
         maxWidth: Math.min(1000, parent.width - 2 * Theme.margin)
         text: browser.cover ? browser.cover.text || "" : ""
         detail: browser.cover ? browser.cover.detail || "" : ""
@@ -251,6 +255,21 @@ FocusScope {
             if (c && c.run && Buttons.is(event, Buttons.a)) { c.run(); event.accepted = true }
         }
     }
+    // The grids scroll inside a band from under the chips to above the hints:
+    // at rest every card in it is whole (Ui.fits hides the rest), with room
+    // for the chosen card's glow; on the move, a card leaving is cut at the
+    // band's edge rather than drawn over the chips or the hints.
+    Item {
+        id: gridBand
+        clip: true
+        anchors {
+            left: parent.left; right: parent.right
+            top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
+            bottom: browserHints.top
+            topMargin: 6; bottomMargin: 6
+            leftMargin: browser.footer > 0 ? -16 : 0
+            rightMargin: browser.footer > 0 ? -16 : 0
+        }
     GridView {   // a chip's own cards in the games' place (chipItems)
         id: itemGrid
         visible: !browser.grouped && !browser.cover && !!browser.items
@@ -294,12 +313,10 @@ FocusScope {
         visible: !browser.grouped && !browser.cover && !browser.items
         focus: !browser.grouped && !browser.cover && !browser.items
         anchors {
-            left: parent.left; right: parent.right
-            top: refinements.visible ? refinements.bottom : (chipBar.visible ? chipBar.bottom : countLabel.bottom)
-            bottom: browserHints.top; bottomMargin: 12
-            topMargin: 22
-            leftMargin: browser.footer > 0 ? -16 : Theme.margin - 20
-            rightMargin: browser.footer > 0 ? -16 : Theme.margin - 20
+            fill: parent
+            topMargin: 16; bottomMargin: 6
+            leftMargin: browser.footer > 0 ? 0 : Theme.margin - 20
+            rightMargin: browser.footer > 0 ? 0 : Theme.margin - 20
         }
         // As many columns as fit, spread to the full width (no ragged gap on the right).
         cellWidth: width / Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 268)))
@@ -358,6 +375,7 @@ FocusScope {
         }
     }
 
+    }
     Notice {
         visible: !browser.cover && !browser.items && games.count === 0 && (!browser.grouped || browser.search || browser.genre || browser.show !== "all")
         anchors.centerIn: parent

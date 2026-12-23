@@ -16,6 +16,8 @@ FocusScope {
     property string genre: ""
     property real topInset: 150
     property real footer: 0
+    // Kept clear at the foot: the hints' band, when they are drawn over the list.
+    property real footRoom: footer > 0 ? footer + 12 : 104
     property real sideMargin: Theme.margin
     property string provider: ""
     property string platform: ""
@@ -51,7 +53,7 @@ FocusScope {
         // title and row show while all of them is in view, above the hints,
         // and fade out whole when not (Ui.fits).
         function shows(shelf, item, inset) {
-            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - (view.footer > 0 ? view.footer + 12 : 104))
+            return Ui.fits(shelf.y + item.y + inset, item.height - 2 * inset, contentY, height - view.footRoom)
         }
         anchors { fill: parent; topMargin: view.topInset }
         model: view.groups
@@ -60,12 +62,12 @@ FocusScope {
         keyNavigationEnabled: true
         highlightRangeMode: ListView.NoHighlightRange
         // whole shelves at a time (Ui.wholeScroll), never one cut by the top
-        function reveal() { const y = Ui.wholeScroll(rows, height - (view.footer > 0 ? view.footer + 12 : 104)); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
+        function reveal() { const y = Ui.wholeScroll(rows, height - view.footRoom); if (Math.abs(y - contentY) > 0.5) { glide.to = y; glide.restart() } }
         onCurrentIndexChanged: Qt.callLater(reveal)
         onHeightChanged: Qt.callLater(reveal)
         NumberAnimation { id: glide; target: rows; property: "contentY"; duration: Theme.normal; easing.type: Easing.OutCubic }
         highlightMoveDuration: Theme.normal
-        bottomMargin: view.footer > 0 ? 116 : 140
+        bottomMargin: view.footRoom + 36
         cacheBuffer: 1200
         Connections {
             target: view

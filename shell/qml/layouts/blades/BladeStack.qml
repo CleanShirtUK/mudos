@@ -100,8 +100,8 @@ FocusScope {
         readonly property color tint: stack.face
         readonly property real w: width
         readonly property real h: height
-        property real time: 0
-        NumberAnimation on time { from: 0; to: 600; duration: 600000; loops: Animation.Infinite; running: !Gamescope.gameInFront; paused: running && !Ui.ambient }
+        property real time: faceClock.value
+        AmbientClock { id: faceClock; rate: 1; period: 600 }
         fragmentShader: stack.metal ? "qrc:/shaders/bladesmetal.frag.qsb" : "qrc:/shaders/bladesurface.frag.qsb"
     }
 

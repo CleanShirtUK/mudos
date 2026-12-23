@@ -316,13 +316,20 @@ FocusScope {
     }
 
     // ---- search results: a grid that fits the view -----------------------------
+    // Search results scroll in a band above the hints: a card on its way out
+    // is cut at the band's edge, never drawn over the tabs or the hints.
+    Item {
+        id: resultsBand
+        clip: true
+        anchors { fill: parent; bottomMargin: view.footRoom - 8 }
+        visible: view.searching
     GridView {
         id: grid
         anchors { fill: parent; leftMargin: Math.max(0, view.sideMargin - 16); rightMargin: Math.max(0, view.sideMargin - 16) }
         visible: view.searching
         focus: view.searching
         topMargin: 12
-        bottomMargin: view.bottomFade + 20
+        bottomMargin: 20
         model: view.results || []
         readonly property int columns: Math.max(1, Math.floor(width / (Theme.surfaceStyle.material === "liquid" ? 292 : 270)))
         cellWidth: Math.floor(width / columns)
@@ -358,7 +365,7 @@ FocusScope {
             required property var modelData
             required property int index
             // Never clipped (docs/themes/README.md): shown while all of it is in view.
-            opacity: Ui.fits(y, height, grid.contentY, grid.height - view.bottomFade) ? 1 : 0
+            opacity: Ui.fits(y, height, grid.contentY, grid.height) ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
             width: grid.cellWidth
             height: grid.cellHeight
@@ -371,6 +378,7 @@ FocusScope {
         Keys.onPressed: (event) => {
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
+    }
     }
 
     Notice {   // loading, failed, or nothing at all

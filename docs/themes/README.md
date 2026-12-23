@@ -111,11 +111,39 @@ keeps every screen readable from the sofa.
   - Text that scrolls (a game's About, a mod's description) moves a line at
     a time and is cut only between lines (`Ui.lineStops`, `Ui.cutAt`,
     `Ui.scrollStop`).
-  A `clip` is only for keeping a picture inside its own rounded frame, or
-  for a view sized to whole rows (the achievements overlay).
+  A `clip` is only for keeping a picture inside its own rounded frame, for
+  a view sized to whole rows (the achievements overlay), or as the band a
+  scrolling grid or list moves in (from under the chips to above the hints,
+  with room for the chosen card's glow): at rest nothing in it is cut, and
+  on the move a card leaving is cut at the band's edge instead of being
+  drawn over the chips or the hints.
   Where the screen cuts a row of chips or cards, its ends fade (`EdgeFade`)
   rather than stop hard; Liquid's lenses read their real place from inside
   the fade's layer.
+- **Rule: no pop-in; placeholders while content loads.** (User rule,
+  2026-12-23.) Every wait for content shows placeholders the shape and size of
+  the content they stand for, drawn in the theme's own material, in every
+  theme. Content then fills its placeholder in place. Nothing jumps into an
+  empty space, and nothing already on screen moves because something else
+  arrived. In practice:
+  - The screen's layout is decided before the data arrives: a section that
+    may come (the Store's spotlight, a shelf, a notice line) holds its space
+    as a placeholder, or is shown last, below everything that is already
+    settled. It never appears above content and pushes it down.
+  - Results that arrive in parts (`store.homeProgress`, a library refresh)
+    fill placeholders in place, or are added at the end. Cards already on
+    screen keep their size and place: grids do not re-divide their space as
+    the count grows, and a model is updated, not replaced, so delegates on
+    screen are not rebuilt.
+  - Art fades in over its placeholder tile (`GameArt`), never from nothing.
+  - The centred `Notice` with dots is for a wait with no shape to show yet
+    (connecting, signing in). Failed and empty states stay `Notice`
+    messages.
+  - Waits under 150 ms show no placeholders. Once shown, placeholders stay at
+    least 300 ms, so nothing flickers.
+  How a theme draws them: Liquid animates them (empty glass with a shimmer
+  that sweeps along the motion front, `docs/liquid-motion-plan.md` 4.11);
+  Blades and the others draw them still, in their own panel material.
 - Screens use `Theme.*` properties and the material components only: `Glass`
   (surfaces), `Gel` (selection), `FocusRing` (focus), `Backdrop` (background),
   `GameArt` (placeholder tiles), `Backing` and `Notice` (panels behind what is
