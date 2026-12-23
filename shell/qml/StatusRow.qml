@@ -23,7 +23,7 @@ Row {
         onTriggered: { row.now = new Date(); interval = 60000 }
     }
 
-    Text {
+    RollText {   // the time rolls over as the minute turns (Liquid)
         anchors.verticalCenter: parent.verticalCenter
         text: Format.time(row.now)
         color: Theme.text

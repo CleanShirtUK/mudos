@@ -18,6 +18,13 @@ Item {
     width: implicitWidth
     height: implicitHeight
     visible: hints.length > 0
+    // Keyed by button (Ui.syncKeys): a hint that stays stays still, a new
+    // label for its button rolls in, and only new buttons arrive.
+    ListModel { id: hintModel }
+    function hintFor(key) { return hints.find(h => h.button === key) || ({ button: key, text: "" }) }
+    onHintsChanged: Ui.syncKeys(hintModel, hints.map(h => h.button))
+    Component.onCompleted: Ui.syncKeys(hintModel, hints.map(h => h.button))
+    Behavior on width { enabled: Theme.surfaceStyle.material === "liquid" && Motion.full; NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
 
     Rectangle {
         visible: bar.pill
@@ -34,11 +41,11 @@ Item {
         anchors.centerIn: parent
         spacing: 28
         Repeater {
-            model: bar.hints
+            model: hintModel
             ButtonHint {
-                required property var modelData
-                button: modelData.button
-                text: modelData.text
+                required property string key
+                button: key
+                text: bar.hintFor(key).text
             }
         }
     }

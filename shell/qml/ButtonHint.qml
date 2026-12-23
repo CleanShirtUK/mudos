@@ -58,7 +58,7 @@ Row {
             }
         }
     }
-    Text {
+    RollText {   // a new label for the same button rolls in (Liquid)
         anchors.verticalCenter: parent.verticalCenter
         text: hint.text
         color: Theme.textDim
