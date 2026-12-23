@@ -7,6 +7,10 @@ import Mudos
 FocusScope {
     id: tab
     property var shell
+    // Its hints, for a bar shared between spaces (LiquidHome sets ownHints
+    // false and draws them itself: one bar that rolls, not two crossing).
+    property bool ownHints: true
+    readonly property var hints: homeHints.hints
     readonly property var currentEntry: row.currentIndex >= 0 && row.currentIndex < feed.items.length ? feed.items[row.currentIndex] : null
     readonly property var current: currentEntry ? currentEntry.game : null
     readonly property bool currentRunning: !!current && shell && shell.runningId === current.id
@@ -300,6 +304,7 @@ FocusScope {
 
     HintBar {
         id: homeHints
+        docked: !tab.ownHints
         Choreo { id: hintsEnter; target: homeHints; kinds: ["boot"]; bootDelay: 1300; distance: 30 }
         transform: [hintsEnter.shift]
         opacity: hintsEnter.fade

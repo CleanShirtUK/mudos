@@ -9,6 +9,10 @@ import Mudos
 // "See all" shows what can be installed.
 FocusScope {
     id: browser
+    // Its hints, for a bar shared between spaces (LiquidHome sets ownHints
+    // false and draws them itself: one bar that rolls, not two crossing).
+    property bool ownHints: true
+    readonly property var hints: browserHints.visible || browserHints.docked ? (keyboard.visible ? [] : browserHints.hints) : []
     property var shell
     // Source chips [{id, platform, name}]; none for a fixed scope.
     property var chips: []
@@ -434,7 +438,8 @@ FocusScope {
 
     HintBar {
         id: browserHints
-        visible: !keyboard.visible
+        docked: !browser.ownHints
+        visible: !keyboard.visible && !docked && hints.length > 0
         pill: browser.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
                   rightMargin: browser.footer > 0 ? 6 : Theme.margin; bottomMargin: browser.footer > 0 ? (browser.footer - height) / 2 : 48 }

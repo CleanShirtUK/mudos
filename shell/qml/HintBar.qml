@@ -11,20 +11,22 @@ Item {
     id: bar
     property var hints: []
     property bool pill: true
+    // Drawn by a bar its page shares between spaces (LiquidHome), not here:
+    // hidden, keeping its size for what is laid out against it.
+    property bool docked: false
     readonly property real padX: pill ? 20 : 0
     readonly property real padY: pill ? 10 : 0
     implicitWidth: row.width + 2 * padX
     implicitHeight: row.height + 2 * padY
     width: implicitWidth
     height: implicitHeight
-    visible: hints.length > 0
+    visible: hints.length > 0 && !docked
     // Keyed by button (Ui.syncKeys): a hint that stays stays still, a new
     // label for its button rolls in, and only new buttons arrive.
     ListModel { id: hintModel }
     function hintFor(key) { return hints.find(h => h.button === key) || ({ button: key, text: "" }) }
     onHintsChanged: Ui.syncKeys(hintModel, hints.map(h => h.button))
     Component.onCompleted: Ui.syncKeys(hintModel, hints.map(h => h.button))
-    Behavior on width { enabled: Theme.surfaceStyle.material === "liquid" && Motion.full; NumberAnimation { duration: Motion.ms(Theme.normal); easing.type: Easing.OutCubic } }
 
     Rectangle {
         visible: bar.pill

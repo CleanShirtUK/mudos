@@ -75,24 +75,35 @@ FocusScope {
     Item {
         id: content
         anchors.fill: parent
-        LiquidRecent { anchors.fill: parent; shell: page.shell; visible: page.shows(0); front: page.tab === 0
+        LiquidRecent { anchors.fill: parent; ownHints: false; shell: page.shell; visible: page.shows(0); front: page.tab === 0
             opacity: page.tab === 0 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 0 ? page.inX : page.outX } }
-        LibraryTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(1)
+        LibraryTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(1)
             opacity: page.tab === 1 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 1 ? page.inX : page.outX } }
-        AvailableTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(2)
+        AvailableTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(2)
             opacity: page.tab === 2 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 2 ? page.inX : page.outX } }
-        StoreTab { anchors.fill: parent; shell: page.shell; topInset: 170; visible: page.shows(3)
+        StoreTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 170; visible: page.shows(3)
             opacity: page.tab === 3 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 3 ? page.inX : page.outX } }
-        FriendsTab { anchors.fill: parent; shell: page.shell; topInset: 190; visible: page.shows(4)
+        FriendsTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 190; visible: page.shows(4)
             opacity: page.tab === 4 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 4 ? page.inX : page.outX } }
-        SystemTab { anchors.fill: parent; shell: page.shell; topInset: 190; showTitle: false; visible: page.shows(5)
+        SystemTab { anchors.fill: parent; ownHints: false; shell: page.shell; topInset: 190; showTitle: false; visible: page.shows(5)
             opacity: page.tab === 5 ? page.inFade : page.outFade
             transform: Translate { x: page.tab === 5 ? page.inX : page.outX } }
+    }
+    // One hint bar for every space: changing space, its labels roll to the
+    // new space's instead of two bars crossing as the spaces slide.
+    HintBar {
+        id: spaceHints
+        readonly property Item front: content.children[page.tab] || null
+        Choreo { id: spaceHintsEnter; target: spaceHints; kinds: ["boot"]; bootDelay: 1300; distance: 30 }
+        transform: [spaceHintsEnter.shift]
+        opacity: spaceHintsEnter.fade
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin; bottomMargin: 48 }
+        hints: front && front.hints ? front.hints : []
     }
     LiquidTabs {
         // Left-aligned with the page margin so Home/Library/Available tabs line
