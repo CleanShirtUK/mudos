@@ -3,7 +3,7 @@ import Mudos
 
 // How a card moves (every card: games, store games, View All, categories).
 // Chosen, it grows on a spring; with "full" choreography (Liquid) the cards
-// either side step aside, the row leans with the speed of the selection,
+// either side step aside (with no lean: every move is drawn as a vertical one is),
 // and the card enters on the beat (Choreo). Use its parts:
 //   CardMotion { id: moves; selected: card.selected; neighbour: card.neighbour; lean: card.lean }
 //   scale: moves.scale; transform: moves.transforms; opacity: moves.fade
@@ -35,7 +35,10 @@ Item {
 
     property real push: Motion.full ? neighbour * 14 : 0
     Behavior on push { SpringAnimation { spring: Motion.spring(moves.sp.spring); damping: Motion.damping(moves.sp.damping); epsilon: 0.1 } }
-    property real tilt: Motion.full ? Math.max(-6, Math.min(6, -lean * 0.003)) : 0
+    // No tilt: every move is drawn as a vertical one is (owner's call,
+    // 2026-12-23). Tilted with a sideways selection's speed, the cards' glass
+    // refracted the screen out of place: thin bands flying about.
+    property real tilt: 0
     Behavior on tilt { SpringAnimation { spring: Motion.spring(2.4); damping: Motion.damping(0.3); epsilon: 0.02 } }
     readonly property Translate pushed: Translate { x: moves.push }
     readonly property Rotation leaning: Rotation {

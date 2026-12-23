@@ -40,8 +40,10 @@ Item {
     // Extra offset of the box (a card still sliding in on its entrance).
     property real shiftX: 0
     property real shiftY: 0
-    readonly property real bx: target ? target.x + (sub ? sub.x : 0) + shiftX : 0
-    readonly property real by: target ? target.y + (sub ? sub.y : 0) + shiftY : 0
+    // The shift is not sprung: the lens rides a card's entrance exactly
+    // (sprung, it lagged half a card behind cards sliding in with their space).
+    readonly property real bx: target ? target.x + (sub ? sub.x : 0) : 0
+    readonly property real by: target ? target.y + (sub ? sub.y : 0) : 0
     readonly property real tx: box ? bx + box.width * (1 - grow) / 2 - pad : 0
     readonly property real ty: box ? by + box.height * (1 - grow) / 2 - pad : 0
     readonly property real tw: box ? box.width * grow + 2 * pad : 0
@@ -71,16 +73,26 @@ Item {
     Behavior on t { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.trail : lens.sp.lead); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
     Behavior on b { enabled: lens.flowing && !Motion.pouring; SpringAnimation { spring: Motion.spring(lens.goingDown ? lens.sp.lead : lens.sp.trail); damping: Motion.damping(lens.sp.damping); epsilon: 0.2 } }
 
+    // The edges as drawn: never narrower than 80% of the target's size (the
+    // trailing edge overshooting the leading one after a long flight folded
+    // the lens into a thin bar), widened about their middle.
+    readonly property real dw: Math.max(r - l, tw * 0.8)
+    readonly property real dh: Math.max(b - t, th * 0.8)
+    readonly property real dl: (l + r - dw) / 2
+    readonly property real dt: (t + b - dh) / 2
     // Stretched one way, a little thinner the other.
-    readonly property real stretchX: tw > 0 ? Math.max(1, (r - l) / tw) : 1
-    readonly property real stretchY: th > 0 ? Math.max(1, (b - t) / th) : 1
-    readonly property real thinX: (r - l) * (1 - 1 / stretchY) * squash / 2
-    readonly property real thinY: (b - t) * (1 - 1 / stretchX) * squash / 2
-    x: l + thinX
-    y: t + thinY
-    width: Math.max(0, r - l - 2 * thinX)
-    height: Math.max(0, b - t - 2 * thinY)
+    readonly property real stretchX: tw > 0 ? Math.max(1, dw / tw) : 1
+    readonly property real stretchY: th > 0 ? Math.max(1, dh / th) : 1
+    readonly property real thinX: dw * (1 - 1 / stretchY) * squash / 2
+    readonly property real thinY: dh * (1 - 1 / stretchX) * squash / 2
+    x: dl + thinX + shiftX
+    y: dt + thinY + shiftY
+    width: Math.max(0, dw - 2 * thinX)
+    height: Math.max(0, dh - 2 * thinY)
 
+    // Still on its way to the target (any edge not there yet).
+    readonly property bool moving: flowing && (Math.abs(l - tx) > 0.5 || Math.abs(r - tx - tw) > 0.5
+                                               || Math.abs(t - ty) > 0.5 || Math.abs(b - ty - th) > 0.5)
     // How fast it is going sideways (px/s, smoothed): cards lean with it.
     property real velocity: 0
     property real lastX: 0
@@ -110,7 +122,14 @@ Item {
             const p = parent.mapFromItem(null, Motion.lensRect.x, Motion.lensRect.y)
             const q = parent.mapFromItem(null, Motion.lensRect.x + Motion.lensRect.width,
                                          Motion.lensRect.y + Motion.lensRect.height)
-            l = p.x; r = q.x; t = p.y; b = q.y
+            l = p.x - shiftX; r = q.x - shiftX; t = p.y - shiftY; b = q.y - shiftY
+        } else if (Motion.full && parent && Motion.lensEntry !== 0 && Date.now() - Motion.lensEntryAt < 900
+                   && Window.window) {
+            // A space coming in: from just past the edge it comes from.
+            const edge = Motion.lensEntry > 0 ? Window.window.width + 40 : -40
+            const e = parent.mapFromItem(null, edge, 0).x
+            l = Motion.lensEntry > 0 ? e : e - tw; r = l + tw; t = ty; b = ty + th
+            Motion.lensEntry = 0
         } else {
             l = tx; r = tx + tw; t = ty; b = ty + th
         }

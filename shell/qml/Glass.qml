@@ -84,7 +84,7 @@ Item {
         radius: glass.radius
         frost: 9
         refraction: 30
-        tint: glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Qt.rgba(0.04, 0.05, 0.08, 0.55)   // dense enough to read on anywhere
+        tint: glass.solid ? Qt.rgba(0.04, 0.05, 0.08, 0.62) : Ui.liquidPanelShade   // dense enough to read on anywhere
         seesPanel: !glass.solid
         scene: glass.overStage ? beneath : null
         sceneItem: Ui.liquidStage

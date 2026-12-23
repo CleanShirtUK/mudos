@@ -26,6 +26,9 @@ QtObject {
     property Item liquidVeil: null
     // Home's Friends and System spaces: their shade, drawn in that scene.
     property bool liquidShade: false
+    // Liquid's panel shade: every panel's glass and every card on the
+    // backdrop that carries words (Store tiles) is darkened by this much.
+    readonly property color liquidPanelShade: Qt.rgba(0.04, 0.05, 0.08, 0.55)
     property int liquidPanels: 0
     // Nothing is ever cut off except by the screen's edge (docs/themes/README.md,
     // "Never clip"): in a scrolling view an item shows only while all of it is

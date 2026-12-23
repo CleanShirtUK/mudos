@@ -158,6 +158,67 @@ QtObject {
     // Set while the focus moves to another space (LiquidHome): a lens there
     // rides in with its space instead of taking over from this one's.
     property bool lensCut: false
+    // A space just came in from this side (1 right, -1 left, at lensEntryAt):
+    // its lens starts past that edge of the screen and flies to its card.
+    property int lensEntry: 0
+    property real lensEntryAt: 0
+    // The focused card lens is still on its way (CardLens): a card it has
+    // just left keeps its own bezel hidden until it has gone (CardGlass).
+    property bool lensMoving: false
+
+    // ---- the lines' light and pace ------------------------------------------------
+    // How bright the backdrop's lines are (0 dark .. 1) and how fast they run
+    // (a multiple of their own speed). Shaped as orbit-wallpaper-engine's
+    // login and logout (CleanShirtUK/orbit-wallpaper-engine, renderer.c):
+    //  - dark: static and black, as the splash before it (the boot screen);
+    //  - intro (the finish of boot, 4.5 s): light up over the first 22%; the
+    //    speed from nearly still to 34x by 5%, held to 8%, then decaying
+    //    (e^-10) back to 1;
+    //  - out (a page with art opens, 1 s): light falls to 0 while the speed
+    //    eases to 15%, then stops;
+    //  - in (back from it, 1 s): out reversed.
+    property real lineLight: 1
+    property real linePace: 1
+    property real lineAt: 1
+    property string lineCurve: ""
+    property real lineFrom: 1
+    property NumberAnimation lineRun: NumberAnimation {
+        target: motion; property: "lineAt"; from: 0; to: 1
+        onStopped: motion.lineSettle()
+    }
+    onLineAtChanged: if (lineRun.running) lineShape(lineAt)
+    function smooth(p) { return p * p * (3 - 2 * p) }
+    function lineShape(p) {
+        if (lineCurve === "intro") {
+            lineLight = Math.min(1, p / 0.22)
+            if (p < 0.05) linePace = 0.01 + (34 - 0.01) * smooth(p / 0.05)
+            else if (p < 0.08) linePace = 34
+            else {
+                const d = Math.exp(-10 * (p - 0.08) / 0.92), end = Math.exp(-10)
+                linePace = 1 + 33 * (d - end) / (1 - end)
+            }
+        } else if (lineCurve === "out") {
+            lineLight = lineFrom * (1 - p)
+            linePace = 1 - 0.85 * smooth(p)
+        } else if (lineCurve === "in") {
+            lineLight = lineFrom + (1 - lineFrom) * p
+            linePace = 0.15 + 0.85 * smooth(p)
+        }
+    }
+    function lineSettle() {
+        if (lineCurve === "out") { lineLight = 0; linePace = 0 }
+        else if (lineCurve !== "") { lineLight = 1; linePace = 1 }
+        lineCurve = ""
+    }
+    function lines(curve) {
+        lineRun.stop()
+        if (curve === "dark") { lineCurve = ""; lineLight = 0; linePace = 0; return }
+        lineCurve = curve
+        lineFrom = lineLight
+        if (!full) { lineSettle(); return }
+        lineRun.duration = ms(curve === "intro" ? 4500 : 1000)
+        lineRun.start()
+    }
     // The card the lens is on (CardLens): a page it opens grows out of it.
     property Item chosenCard: null
 }

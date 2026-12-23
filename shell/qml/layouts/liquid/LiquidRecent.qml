@@ -124,9 +124,9 @@ FocusScope {
 
     // What there is to know (4.14), in the room between the words and the
     // cards: the facts Blades shows (Format.gameFacts) down the left, what
-    // the game is in as many whole lines as fit on the right. Home is the one
-    // place text sits on the art without a panel (owner's call, 2026-12-23):
-    // a soft halo behind it keeps it readable instead.
+    // the game is in as many whole lines as fit on the right. The facts sit on
+    // the art with a soft halo; the description has a glass panel behind it
+    // (owner's call, 2026-12-23).
     readonly property var facts: Format.gameFacts(current)
     readonly property string about: current && current.description ? current.description.replace(/\s+/g, " ").trim() : ""
     readonly property real aboutTop: heroWords.y + heroWords.height + 30
@@ -141,7 +141,8 @@ FocusScope {
     readonly property int factsMost: Math.max(0, Math.min(5, Math.floor(aboutRoom / factHeight)))
     readonly property real aboutTextTop: heroWords.y + subheading.y
     readonly property real aboutTextBottom: aboutTop + factsMost * factHeight
-    readonly property int aboutLines: Math.max(0, Math.floor((aboutTextBottom - aboutTextTop) / lineHeight))
+    readonly property real aboutPad: 20   // the panel's room around the words, top and bottom (28 at the sides)
+    readonly property int aboutLines: Math.max(0, Math.floor((aboutTextBottom - aboutTextTop - 2 * aboutPad) / lineHeight))
     // Whole sentences only, as on the game's page (F22): as many as fit in
     // those lines. Only when the first alone is too long is it cut short.
     property string aboutShown: ""
@@ -222,7 +223,19 @@ FocusScope {
             lineHeightMode: Text.FixedHeight
             wrapMode: Text.WordWrap
         }
-        Halo { target: aboutText }
+        Glass {   // the description has a panel behind it (owner, 2026-12-23); the facts do not
+            visible: aboutText.visible && aboutText.text !== ""
+            x: aboutText.x + aboutText.width - aboutText.contentWidth - 28
+            y: aboutText.y - tab.aboutPad
+            width: aboutText.contentWidth + 56
+            height: aboutText.contentHeight + 2 * tab.aboutPad
+            radius: Theme.radiusLarge
+            opacity: aboutText.opacity
+            transform: Translate { x: tab.wordsShift * (1 - tab.wordIn(tab.factsShown + 3)) }
+            Behavior on height { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
+            Behavior on x { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
+            Behavior on width { enabled: Motion.full; NumberAnimation { duration: Motion.ms(220); easing.type: Easing.OutCubic } }
+        }
         Text {   // what it is: whole lines only (never clip)
             id: aboutText
             visible: tab.aboutLines > 0 && tab.about !== ""
@@ -230,9 +243,9 @@ FocusScope {
             // facts at the left.
             width: Math.min(820, parent.width - (tab.factsShown > 0 ? tab.factsWidth + 80 : 0))
             onWidthChanged: refit.restart()
-            x: parent.width - width
+            x: parent.width - width - 28   // inside its panel, which ends at the margin
             horizontalAlignment: Text.AlignRight
-            y: tab.aboutTextTop - tab.aboutTop
+            y: tab.aboutTextTop - tab.aboutTop + tab.aboutPad
             text: tab.aboutShown
             color: Qt.rgba(1, 1, 1, 0.9)
             font.family: Theme.font

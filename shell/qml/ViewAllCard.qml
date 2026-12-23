@@ -41,6 +41,11 @@ Item {
             visible: Theme.surfaceStyle.material !== "liquid"
             radius: Theme.radius
         }
+        Rectangle {   // Liquid: shaded as the panels are (Ui.liquidPanelShade)
+            anchors.fill: parent
+            visible: Theme.surfaceStyle.material === "liquid"
+            color: Ui.liquidPanelShade
+        }
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {

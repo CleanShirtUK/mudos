@@ -10,10 +10,20 @@ LiquidGlass {
     // own bezel gives way to it, quickly, and comes back slowly once the lens
     // has left, so the two never sit on each other.
     property bool lensed: false
-    readonly property bool givenWay: lensed && selected
+    // Gone before the lens reaches it (at once, as it is chosen), and on the
+    // card the lens leaves, kept gone until the lens has arrived (Motion.lensMoving):
+    // the two are never drawn over each other.
+    property bool held: false
+    onSelectedChanged: { held = !selected && lensed; if (held) release.restart() }
+    Connections {
+        target: Motion
+        enabled: bezel.held
+        function onLensMovingChanged() { if (!Motion.lensMoving) bezel.held = false }
+    }
+    Timer { id: release; interval: 1200; onTriggered: bezel.held = false }   // in case the lens never moved
+    readonly property bool givenWay: lensed && (selected || held)
     opacity: givenWay ? 0 : 1
-    Behavior on opacity { NumberAnimation { duration: Motion.ms(bezel.givenWay ? 110 : 520)
-                                            easing.type: bezel.givenWay ? Easing.OutQuad : Easing.InQuad } }
+    Behavior on opacity { enabled: !bezel.givenWay; NumberAnimation { duration: Motion.ms(320); easing.type: Easing.OutCubic } }
     visible: Theme.surfaceStyle.material === "liquid" && opacity > 0.01
     radius: Theme.radius + 8
     bevel: 18

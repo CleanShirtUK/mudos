@@ -11,10 +11,11 @@ Item {
     id: clock
     property real rate: 1        // units per second at full speed
     property real period: 0      // the value wraps back to 0 here (0: never)
+    property real pace: 1        // a multiple of the rate (Motion.linePace); 0 holds it still
     property real value: 0
     property int slowDown: 2400  // ms from full speed to standstill
     property int speedUp: 1600   // ms from standstill to full speed
-    readonly property bool wanted: Ui.ambient && !Gamescope.gameInFront
+    readonly property bool wanted: Ui.ambient && !Gamescope.gameInFront && clock.visible   // not for a hidden backdrop
     property real speed: wanted ? 1 : 0
     Behavior on speed {
         NumberAnimation {
@@ -23,9 +24,9 @@ Item {
         }
     }
     FrameAnimation {
-        running: clock.speed > 0
+        running: clock.speed > 0 && clock.pace > 0
         onTriggered: {
-            const v = clock.value + Math.min(frameTime, 0.1) * clock.rate * clock.speed
+            const v = clock.value + Math.min(frameTime, 0.1) * clock.rate * clock.speed * clock.pace
             clock.value = clock.period > 0 ? v % clock.period : v
         }
     }

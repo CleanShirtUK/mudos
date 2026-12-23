@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform buf {
     vec2 focusAt;    // where the selection is (0..1)
     float focusPull; // how much the ribbons lean towards it
     float reveal;    // 0..1: drawn in from the left (boot); 1 = all there
+    float light;     // 0..1: the whole field's luminance (Motion.lineLight)
 };
 
 float ribbon(vec2 uv, float baseY, float amp1, float freq1, float phase1, float speed1,
@@ -103,6 +104,7 @@ void main() {
     // Subtle vignette framing for crisp readability
     vec2 v = uv - 0.5;
     col *= 1.0 - dot(v, v) * 0.36;
+    col *= light;
 
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0) * qt_Opacity;
 }

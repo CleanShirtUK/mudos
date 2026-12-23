@@ -11,7 +11,9 @@ FocusScope {
     function showTab(i) {
         const was = tab
         tab = (i + tabs.length) % tabs.length
-        // A lens in the new space rides in with it, not across from this one.
+        // A lens in the new space flies in from the edge the space comes from,
+        // not across from this one's (Motion.lensEntry).
+        if (tab !== was) { Motion.lensEntry = i > was ? 1 : -1; Motion.lensEntryAt = Date.now() }
         Motion.lensCut = true
         content.children[tab].forceActiveFocus()
         Motion.lensCut = false

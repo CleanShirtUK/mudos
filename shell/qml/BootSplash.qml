@@ -66,7 +66,7 @@ FocusScope {
         if (liquid) {
             playing = true
             Motion.booting = false
-            Motion.reveal = 1
+            Motion.lines("intro")
             Motion.cue("boot", { direction: "right" })
             // (An animation group reads its targets as it starts.)
             const p = barSpot()
@@ -96,15 +96,11 @@ FocusScope {
     // bar and becomes it (LiquidTabs), and home arrives (Motion.cue("boot")).
     readonly property bool liquid: Motion.full && Theme.layout === "liquid" && !Boot.reason
     property bool playing: false
-    Component.onCompleted: if (liquid) Motion.booting = true
+    // The lines stay dark and still behind the boot screen, as the splash
+    // before it; at the finish they come up as orbit's login (Motion.lines).
+    Component.onCompleted: if (liquid) { Motion.booting = true; Motion.lines("dark") }
     readonly property bool waitShown: liquid && homeReady && elapsed > 900 && !done
     readonly property real settledShare: providers.length ? 1 - busy.length / providers.length : 0
-    Binding {
-        target: Motion
-        property: "reveal"
-        when: Motion.booting
-        value: splash.waitShown ? 0.1 + 0.6 * splash.settledShare + (splash.settledOnline ? 0.15 : 0) : 0
-    }
     // Where the top bar's capsule starts, in this item.
     function barSpot() {
         const st = Ui.liquidStage
