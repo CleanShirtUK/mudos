@@ -59,6 +59,14 @@ under 60 ms.
   - Load the owned games once per snapshot, keyed by the database's change
     count.
   - Move the remaining matching off the event loop (`asyncio.to_thread`).
+- **Fixed (2026-12-23):** the first three of those. `romm_match` remembers
+  each port's answer for as long as RomM's index is the same object, the
+  normalisers are `lru_cache`d, `best_match` skips candidates whose quick
+  ratios are already under 0.88 (same results), and `_owned()` is read once
+  per `store.home` call. Measured on the Deck: `store.home` went from 5.2 to
+  8.9 s to 0.35 to 0.4 s once warm, and 2.6 s for the first call after a
+  daemon restart (network included). The Store's tiles now fill in about
+  0.5 s instead of over 3 s. Moving work off the loop is not done yet.
 
 ### 3. Changing chip in Available drops frames (not fixed)
 

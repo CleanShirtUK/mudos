@@ -298,6 +298,20 @@ class PortsProvider(Provider):
         downloaded."""
         if setup.get("kind") in ("folder", "any"):
             return None                              # the player sends these
+        # Remembered for as long as RomM's index is the same (it is replaced
+        # whole on a refresh): matching by title against every ROM is the
+        # Store's slowest work, and its answer only changes with the index.
+        if len(index) <= 1:                          # one ROM checked on its own (a download)
+            return self._romm_match(entry, setup, index)
+        if index is not getattr(self, "_matches_for", None):
+            self._matches_for, self._matches = index, {}
+        key = (entry.get("slug"), setup.get("id"), tuple(g.get("title", "") for g in entry.get("games") or []),
+               tuple(entry.get("consoles") or []))
+        if key not in self._matches:
+            self._matches[key] = self._romm_match(entry, setup, index)
+        return self._matches[key]
+
+    def _romm_match(self, entry: dict, setup: dict, index: list[dict]) -> dict | None:
         sha1s = {d["value"].lower() for d in setup.get("accepted") or [] if d.get("algo") == "sha1"}
         crcs = {c["value"].lower().zfill(8) for c in setup.get("crc32") or []}
         for rom in index:

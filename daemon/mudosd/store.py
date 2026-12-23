@@ -141,7 +141,12 @@ class Store:
         return self._igdb
 
     def _owned(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-        """Store ids and loose titles the player already owns, per store."""
+        """Store ids and loose titles the player already owns, per store.
+
+        Read once while a Store home is being put together (_owned_holds):
+        it reads the whole library, and every shelf of every snapshot asks."""
+        if (memo := getattr(self, "_owned_memo", None)) is not None:
+            return memo
         ids: dict[str, set[str]] = {s: set() for s in STORES}
         titles: dict[str, set[str]] = {}
         for g in self.ctx.db.games():
@@ -149,6 +154,8 @@ class Store:
             if store in ids:
                 ids[store].add(str(g["key"]))
             titles.setdefault(norm_loose(g["title"]), set()).add(store)
+        if getattr(self, "_owned_holds", 0):
+            self._owned_memo = (ids, titles)
         return ids, titles
 
     def _mark_owned(self, items: list[dict]) -> list[dict]:
@@ -359,6 +366,7 @@ class Store:
             return {"sections": ports + [s for s in sections if s["items"]], "unavailable": sorted(unavailable)}
 
         tasks = [asyncio.create_task(fetch(key, *source)) for key, source in sources.items()]
+        self._owned_holds = getattr(self, "_owned_holds", 0) + 1
         try:
             for task in asyncio.as_completed(tasks):
                 key, value, error = await task
@@ -370,6 +378,9 @@ class Store:
                     self.ctx.rpc.notify("store.homeProgress", {"requestId": request_id, **snapshot()})
             return snapshot()
         finally:
+            self._owned_holds -= 1
+            if not self._owned_holds:
+                self._owned_memo = None          # read afresh next time
             for task in tasks:
                 if not task.done():
                     task.cancel()

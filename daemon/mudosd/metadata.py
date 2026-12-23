@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import functools
 import concurrent.futures
 import json
 import logging
@@ -73,6 +74,10 @@ def _lookup(game: dict) -> str:
     return game["extra"].get("lookup") or game["title"]
 
 
+# The title normalisers are pure and called for every candidate of every
+# match (the Store's ports shelf matches each port against every RomM ROM):
+# remembered, a title is worked out once.
+@functools.lru_cache(maxsize=16384)
 def clean_title(title: str) -> str:
     """'Legend of Zelda, The (USA) [!]' -> 'The Legend of Zelda'."""
     t = re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", title)
@@ -84,6 +89,7 @@ def clean_title(title: str) -> str:
     return t.strip()
 
 
+@functools.lru_cache(maxsize=16384)
 def norm(title: str) -> str:
     t = unicodedata.normalize("NFKD", clean_title(title)).encode("ascii", "ignore").decode().lower()
     t = re.sub(r"\b(the|a|an)\b", " ", t)
@@ -95,6 +101,7 @@ _EDITION = re.compile(r"\b(enhanced|definitive|remastered|complete|deluxe|ultima
                       r"director'?s cut|game of the year|goty)\b(\s+edition)?|\bedition\b", re.I)
 
 
+@functools.lru_cache(maxsize=16384)
 def norm_loose(title: str) -> str:
     """norm() without edition words: 'Among the Sleep - Enhanced Edition' ~ 'Among the Sleep'."""
     return norm(_EDITION.sub(" ", clean_title(title)))
@@ -120,7 +127,12 @@ def best_match(title: str, candidates: list[dict], key: str = "name") -> dict | 
         cand_nums = re.findall(r"\d+", clean_title(cand_name))
         if want_nums and cand_nums and want_nums != cand_nums:
             continue
-        scored.append((difflib.SequenceMatcher(None, want, norm(cand_name)).ratio(), c))
+        # The quick ratios are upper bounds of ratio(): a candidate they
+        # already put under the bar is passed over without the full count.
+        sm = difflib.SequenceMatcher(None, want, norm(cand_name))
+        if sm.real_quick_ratio() < 0.88 or sm.quick_ratio() < 0.88:
+            continue
+        scored.append((sm.ratio(), c))
     scored.sort(key=lambda s: s[0], reverse=True)
     return scored[0][1] if scored and scored[0][0] >= 0.88 else None
 
