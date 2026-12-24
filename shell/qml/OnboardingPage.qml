@@ -28,8 +28,10 @@ FocusScope {
             if (first) {
                 const current = page.at
                 page.askTime = !r.chosen
-                const index = page.ids.indexOf(current)
-                if (index >= 0) page.step = index
+                // Answered late, with the player already past it: back to it, or
+                // the console would keep whatever time zone it started with.
+                const at = page.ids.indexOf("time"), index = page.ids.indexOf(current)
+                if (index >= 0) page.step = at >= 0 && index > at ? at : index
             }
         })
     }
@@ -58,12 +60,8 @@ FocusScope {
             if (e || !r) return
             page.seedStatus = r
             if (r.retryIn > 0) page.pinWait = r.retryIn
-            if (!page.seedChecked) {
-                page.seedChecked = true
-                const current = page.at
-                page.askPin = !!r.pendingAccounts
-                const index = page.ids.indexOf(current)
-                if (index >= 0) page.step = index
+            if (!page.seedChecked && page.at === "welcome") {
+                page.askPin = !!r.pendingAccounts   // right after this step
             } else if (!page.askPin && r.pendingAccounts) {
                 // Arrived late: the PIN step goes in here, and is shown now.
                 const at = page.step
@@ -72,6 +70,7 @@ FocusScope {
                 page.step = Math.max(0, page.ids.indexOf("pin"))
                 Qt.callLater(() => pinEntry.forceActiveFocus())   // the same step number: no onStepChanged
             }
+            page.seedChecked = true
         })
     }
     Timer {
@@ -80,10 +79,11 @@ FocusScope {
         running: !page.askPin && page.at !== "ready" && Backend.connected
         onTriggered: page.refreshSeed()
     }
+    property bool unlocking: false
     function unlock(pin) {
-        pinEntry.busy = true
+        page.unlocking = true
         Backend.call("seed.unlockAccounts", { pin: pin }, (r, e) => {
-            pinEntry.busy = Qt.binding(() => page.pinWait > 0)
+            page.unlocking = false
             pinEntry.clear()
             if (e || !r) {
                 pinEntry.message = e || qsTr("The accounts could not be unlocked.")
@@ -92,7 +92,7 @@ FocusScope {
                 page.unlocked = r
                 const n = (r.applied || []).filter(a => a.indexOf(":") < 0 && !a.endsWith("-runtime")).length
                 page.shell.toast(n === 1 ? qsTr("Signed in to 1 account") : qsTr("Signed in to %1 accounts").arg(Format.number(n)), "good")
-                page.step++
+                page.past("pin")
             } else {
                 pinEntry.message = r.reason === "pin"
                     ? qsTr("That PIN does not match the one Mudos Desktop showed.")
@@ -151,14 +151,23 @@ FocusScope {
                         view: "formats", onChosen: () => { page.step++ } })
     }
 
+    // On to the next step when what a step was waiting for is done, if the
+    // player is still on it (Later or B may have been pressed meanwhile).
+    function past(id) { if (page.at === id) page.step++ }
+
+    property bool leaving: false
+    readonly property bool finishing: leaving || Busy.on("setup-finish")
     function finish() {
+        if (finishing) return
         const sh = shell
         const leave = err => {
+            page.leaving = true
             if (err) sh.toast(err, "bad")
-            sh.pop(page)
             // First setup only (not when setup is opened again from Settings):
-            // the one-time library build, on its own screen.
+            // the one-time library build, on its own screen. Asked before this
+            // page goes, or Home would take presses until the answer.
             Backend.call("system.onboarding", {}, (o, e) => {
+                sh.pop(page)
                 if (!e && o && !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
             })
         }
@@ -166,12 +175,14 @@ FocusScope {
     }
 
     Keys.onPressed: (event) => {
-        if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
+        if (page.finishing) event.accepted = true
+        else if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
         else if (Buttons.is(event, Buttons.start) && (at === "framegen" || at === "bc250" || at === "pin" || at === "steam")) { step++; event.accepted = true }   // skip
+        else if (event.key === Buttons.y && at === "pin" && (page.unlocking || Busy.on("seed-discard"))) event.accepted = true
         else if (event.key === Buttons.y && at === "pin") {
             confirm.ask(qsTr("Sign in on the console instead?"),
                         qsTr("Without the PIN, the accounts on the USB stick can't be used. They are deleted from this console and you sign in to each store yourself."),
-                        qsTr("Delete them"), () => Busy.run("seed-discard", qsTr("Deleting them…"), "seed.discardAccounts", {}, () => { page.step++ }))
+                        qsTr("Delete them"), () => Busy.run("seed-discard", qsTr("Deleting them…"), "seed.discardAccounts", {}, () => page.past("pin")))
             event.accepted = true
         }
         else if (event.key === Buttons.y && at === "accounts") {
@@ -294,6 +305,9 @@ FocusScope {
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textHero
                 font.weight: Font.Bold
+                width: parent.width
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Theme.textLarge
             }
             Text {
                 width: parent.width
@@ -339,9 +353,9 @@ FocusScope {
             anchors { left: column.left; top: column.bottom; topMargin: 48 }
             visible: page.at === "pin"
             focus: page.at === "pin"
-            busy: page.pinWait > 0
+            busy: page.unlocking || page.pinWait > 0 || Busy.on("seed-discard")
             busyText: page.pinWait > 0 ? qsTr("Too many tries. Try again in %1 seconds.").arg(Format.number(page.pinWait))
-                                       : qsTr("Unlocking…")
+                                       : Busy.text("seed-discard") || qsTr("Unlocking…")
             onSubmitted: (pin) => page.unlock(pin)
         }
 
@@ -372,7 +386,7 @@ FocusScope {
                     ? [{ text: qsTr("Use %1").arg(page.zoneLabel(page.tz.suggested)), detail: qsTr("Suggested"),
                          busy: Busy.text("timezone"),
                          action: () => Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: page.tz.suggested },
-                                                () => { page.refreshTime(); page.step++ }) },
+                                                () => { page.refreshTime(); page.past("time") }) },
                        { text: qsTr("Choose another"), action: () => page.openZones() }]
                     : [{ text: qsTr("Choose your time zone"), action: () => page.openZones() }])
                 : page.at === "region"
@@ -392,7 +406,7 @@ FocusScope {
                    { text: qsTr("Tune my BC-250"), detail: qsTr("About 15 min"),
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
-                : [{ text: qsTr("Start playing"), busy: Busy.text("setup-finish"), action: () => page.finish() }]
+                : [{ text: qsTr("Start playing"), busy: page.finishing ? qsTr("Finishing…") : "", action: () => page.finish() }]
         }
 
         DetailPanel {
