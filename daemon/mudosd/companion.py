@@ -43,6 +43,7 @@ log = logging.getLogger("mudosd.companion")
 
 PORT = 8090
 PAIR_TTL = 300.0
+BT_LINK_TTL = 900.0
 PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_PIN_MAX_ATTEMPTS = 5
 REQUEST_TTL = 1800.0
@@ -77,6 +78,7 @@ class Companion:
         # One-time controller pairing link token: (token, expires_monotonic)
         self._bt_token: str = ""
         self._bt_until: float = 0.0
+        self._bt_connecting = False
 
     # ---- lifecycle -------------------------------------------------------------
     async def start(self) -> None:
@@ -147,13 +149,15 @@ class Companion:
         return self.rpc_status()
 
     def rpc_controller_pair_link(self) -> dict:
-        """One-time phone URL for manual Bluetooth controller pairing when no controller is connected."""
+        """One-time phone URL for manual Bluetooth controller pairing when no controller is connected.
+        Asking again gives the same link with the time it has left, or a new
+        one in its last minute: showing it does not make it last longer."""
         if not self._server:
             return {"url": "", "expires": 0}
         now = time.monotonic()
         if not self._bt_token or now >= self._bt_until - 60:
             self._bt_token = secrets.token_urlsafe(10)
-        self._bt_until = now + 900.0
+            self._bt_until = now + BT_LINK_TTL
         return {
             "url": f"http://{_lan_address()}:{self.port}/controller/{self._bt_token}",
             "expires": int(self._bt_until - now),
@@ -183,6 +187,11 @@ class Companion:
             return
         if method == "POST" and sub == "connect":
             address = (query.get("address") or [""])[0]
+            if self._bt_connecting:
+                await _respond(writer, 409, "application/json", json.dumps(
+                    {"ok": False, "message": "A controller is being connected. Try again in a moment."}).encode())
+                return
+            self._bt_connecting = True
             try:
                 status = await self.ctx.system.rpc_bluetooth_connect(address)
                 # A controller is connected, which is all the link is for.
@@ -194,6 +203,8 @@ class Companion:
                 await _json(writer, {"ok": True, "used": used, "status": status})
             except RpcError as err:
                 await _respond(writer, 400, "application/json", json.dumps({"ok": False, "message": str(err)}).encode())
+            finally:
+                self._bt_connecting = False
             return
         await _respond(writer, 404, "text/plain", b"Not found")
 
@@ -493,9 +504,8 @@ class Companion:
                 form = urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"))
                 code = (form.get("code") or [""])[0]
                 pin = (form.get("pin") or [""])[0]
-        else:
+        else:       # the QR code. A PIN is typed into the page's form, never part of a link
             code = (query.get("code") or [""])[0]
-            pin = (query.get("pin") or [""])[0]
 
         active = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
         code_ok = bool(active and code and self._pair_code and _same(code, self._pair_code))
@@ -510,7 +520,7 @@ class Companion:
                     # anyone on the network could keep a phone from pairing.
                     self._pair_pin, self._pair_attempts = "", 0
                     self._push()
-            page = PAGE_UNPAIRED_ERROR if (method == "POST" or pin) else PAGE_EXPIRED
+            page = PAGE_UNPAIRED_ERROR if method == "POST" else PAGE_EXPIRED
             await _respond(writer, 403, "text/html; charset=utf-8", page.encode())
             return
 
@@ -843,12 +853,21 @@ def _same_origin(headers: dict[str, str]) -> bool:
     """Whether a request that changes something comes from the console's own
     page. Browsers name the page's origin on each one; a program that is not
     a browser (curl) has none, and no one else's cookie either."""
-    origin = headers.get("origin")
-    if origin is None:
-        return True
+    # Some browsers inside apps send no origin, or "null": the page's address
+    # answers then. With neither there is nothing to compare.
+    origin = headers.get("origin", "")
+    if origin in ("", "null"):
+        referer = headers.get("referer", "")
+        if not referer:
+            return not origin
+        origin = referer
+
+    def place(url: str) -> tuple[str, str | None, int]:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme.lower(), parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower(), 0)
     try:
-        return urllib.parse.urlsplit(origin).netloc.lower() == headers.get("host", "").lower() != ""
-    except ValueError:
+        return place(origin) == place("http://" + headers["host"])
+    except (KeyError, ValueError):
         return False
 
 
