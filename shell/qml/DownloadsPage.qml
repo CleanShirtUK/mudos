@@ -84,9 +84,10 @@ SubPage {
         Keys.onPressed: (event) => {
             const job = rows[currentIndex]
             if (Buttons.is(event, Buttons.a) && job && page.live(job)) {
-                Backend.call("jobs.cancel", { jobId: job.id }); event.accepted = true
+                Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }); event.accepted = true
             } else if (Buttons.is(event, Buttons.x) && job && page.pausable(job)) {
-                Backend.call(job.state === "paused" ? "jobs.resume" : "jobs.pause", { jobId: job.id })
+                const paused = job.state === "paused"
+                Busy.run("job:" + job.id, paused ? qsTr("Resuming…") : qsTr("Pausing…"), paused ? "jobs.resume" : "jobs.pause", { jobId: job.id })
                 event.accepted = true
             } else if (event.key === Buttons.start && job && page.orderChoices(job).length) {
                 sheet.title = job.title
@@ -94,9 +95,7 @@ SubPage {
                 sheet.show()
                 event.accepted = true
             } else if (Buttons.is(event, Buttons.a) && job && page.retryable(job)) {
-                Backend.call("library.install", { gameId: job.gameId }, (r, err) => {
-                    if (err) page.shell.toast(err, "bad"); else page.shell.toast("Trying " + job.title + " again", "info")
-                })
+                page.shell.sendInstall(job.gameId, {})
                 event.accepted = true
             } else if (event.key === Buttons.y) {
                 Backend.call("jobs.clearFinished", {}); event.accepted = true
@@ -109,6 +108,7 @@ SubPage {
             required property int index
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
+            readonly property string busy: Busy.text("job:" + modelData.id) || (page.retryable(modelData) ? Busy.text("install:" + modelData.gameId) : "")
             width: list.width
             height: 164
             radius: Theme.radius
@@ -128,14 +128,14 @@ SubPage {
                 }
                 Text {
                     width: parent.width
-                    text: modelData.state === "failed" ? qsTr("Failed: %1").arg(modelData.error)
+                    text: busy ? busy : modelData.state === "failed" ? qsTr("Failed: %1").arg(modelData.error)
                         : modelData.state === "queued" ? qsTr("Waiting")
                         : modelData.state === "paused" ? qsTr("Paused") + (modelData.progress > 0 && modelData.resumable !== false ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
                         : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
                                                           + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + qsTr("/s") : "")
                         : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed") : qsTr("Installed"))
                         : qsTr("Cancelled")
-                    color: modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
+                    color: busy ? Theme.textDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
                     elide: Text.ElideRight

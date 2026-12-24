@@ -1,0 +1,2 @@
+module Mudos
+singleton Backend 1.0 ../Backend.qml

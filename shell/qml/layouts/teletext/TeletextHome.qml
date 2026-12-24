@@ -275,7 +275,7 @@ FocusScope {
             TT { visible: !!home.game; col: 1; row: 5; fg: "#ffffff"; text: home.game ? Format.sourceName(home.game).slice(0, 28) : "" }
             TT {
                 visible: !!home.game; col: 1; row: 7; fg: "#00ffff"
-                text: !home.game ? "" : home.running ? "PAUSED" : home.game.lastPlayed ? ("Played " + Format.ago(home.game.lastPlayed)).slice(0, 28)
+                text: !home.game ? "" : Busy.text("install:" + home.game.id) ? Busy.text("install:" + home.game.id).slice(0, 28) : home.running ? "PAUSED" : home.game.lastPlayed ? ("Played " + Format.ago(home.game.lastPlayed)).slice(0, 28)
                     : home.game.installed ? "Not played yet" : "Not installed"
             }
             TT { visible: !!home.game && home.game.playtime >= 60; col: 1; row: 8; fg: "#00ffff"

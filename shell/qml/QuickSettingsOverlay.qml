@@ -25,8 +25,6 @@ FocusScope {
     property var bc250: null
     // Downloads waiting or under way (jobs.list), the running ones first.
     property var jobs: []
-    property bool busy: false
-    property string statusNote: ""
     // Inline Wi-Fi password entry
     property string pendingSsid: ""
     property string wifiPassword: ""
@@ -48,7 +46,6 @@ FocusScope {
         view = "main"
         pendingSsid = ""
         wifiPassword = ""
-        statusNote = ""
         refreshAll()
         Qt.callLater(root.focusMain)
     }
@@ -83,66 +80,98 @@ FocusScope {
     Connections {
         target: Backend
         enabled: root.visible
-        function onNotification(method, params) { if (method === "job.changed") root.refreshJobs() }
+        function onNotification(method, params) {
+            if (method === "job.changed") root.refreshJobs()
+            // Changed elsewhere (the Network page, a cable): the tile follows.
+            else if (method === "network.changed" && !Busy.on("wifi") && !Busy.on("wifi-join")) root.readWifi()
+        }
+    }
+    function took(r) { root.handheld = r; Ui.handheldStatus = r }
+    function sliderFailed(e) { root.shell.toast(e, "bad"); root.refreshLevels() }
+    function refreshLevels() {
+        Backend.call("system.audioStatus", {}, (r, e) => { if (!e && r) root.audio = r })
+        Backend.call("handheld.status", {}, (r, e) => { if (!e && r) root.took(r) })
+    }
+    Nudge {
+        id: volumeNudge
+        method: "system.setVolume"; param: "volume"
+        actual: root.audio.volume || 0
+        onAnswered: (r) => root.audio = r
+        onFailed: (e) => root.sliderFailed(e)
+    }
+    Nudge {
+        id: brightnessNudge
+        method: "handheld.setBrightness"; param: "percent"
+        actual: (root.handheld.brightness && root.handheld.brightness.percent) || 100
+        onAnswered: (r) => root.took(r)
+        onFailed: (e) => root.sliderFailed(e)
+    }
+    Nudge {
+        id: tdpNudge
+        method: "handheld.setTdp"; param: "watts"
+        actual: (root.handheld.tdp && root.handheld.tdp.watts) || 15
+        onAnswered: (r) => root.took(r)
+        onFailed: (e) => root.sliderFailed(e)
     }
     function stepBrightness(delta) {
         if (!handheld.brightness || !handheld.brightness.available) return
-        const next = Math.max(5, Math.min(100, (handheld.brightness.percent || 100) + delta))
-        Backend.call("handheld.setBrightness", { percent: next }, (r, e) => {
-            if (e) root.shell.toast(e, "bad")
-            else if (r) { root.handheld = r; Ui.handheldStatus = r }
-        })
+        brightnessNudge.set(Math.max(5, Math.min(100, brightnessNudge.value + delta)))
     }
     function stepTdp(delta) {
         const t = handheld.tdp || {}
-        const next = Math.max(t.minW || 3, Math.min(t.maxW || 15, (t.watts || 15) + delta))
-        Backend.call("handheld.setTdp", { watts: next }, (r, e) => {
-            if (e) root.shell.toast(e, "bad")
-            else if (r) { root.handheld = r; Ui.handheldStatus = r }
-        })
+        tdpNudge.set(Math.max(t.minW || 3, Math.min(t.maxW || 15, tdpNudge.value + delta)))
+    }
+    function stepVolume(delta) {
+        if (!audio.available) return
+        volumeNudge.set(Math.max(0, Math.min(100, volumeNudge.value + delta)))
+    }
+    // The radios. "wifi" and "bluetooth" are the same names on the Network
+    // page, so both say what is happening whichever was pressed.
+    function readWifi(then) { Backend.call("system.wifiStatus", {}, (r, e) => { if (!e && r) root.wifi = r; if (then) then(!e && r) }) }
+    function readBluetooth(then) { Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r; if (then) then(!e && r) }) }
+    function toggleWifi() {
+        if (Busy.on("wifi-join")) return
+        const on = !wifi.enabled
+        Busy.run("wifi", on ? qsTr("Turning Wi-Fi on…") : qsTr("Turning Wi-Fi off…"), "system.wifiSetEnabled", { enabled: on },
+                 r => { if (r) root.wifi = r }, { recheck: finish => root.readWifi(r => finish(!!r && r.enabled === on)) })
+    }
+    function toggleBluetooth() {
+        if (Busy.on("bluetooth-device")) return
+        const on = !bt.powered
+        Busy.run("bluetooth", on ? qsTr("Turning Bluetooth on…") : qsTr("Turning Bluetooth off…"), "system.bluetoothSetPowered", { powered: on },
+                 r => { if (r) root.bt = r }, { recheck: finish => root.readBluetooth(r => finish(!!r && r.powered === on)) })
+    }
+    function toggleStreaming() {
+        const on = !streaming.enabled
+        Busy.run("streaming", on ? qsTr("Turning streaming on…") : qsTr("Turning streaming off…"), "streaming.setEnabled", { enabled: on },
+                 r => { if (r) root.streaming = r })
     }
     function cycleRefresh() {
         const opts = (handheld.display && handheld.display.optionsHz) || [40, 45, 50, 60]
         const cur = (handheld.display && handheld.display.refreshHz) || 60
         const nxt = opts[(opts.indexOf(cur) + 1) % opts.length]
-        Backend.call("handheld.setRefreshRate", { hz: nxt }, (r, e) => {
-            if (e) root.shell.toast(e, "bad")
-            else if (r) { root.handheld = r; Ui.handheldStatus = r; root.shell.toast("Refresh target: " + nxt + " Hz", "info") }
-        })
+        Busy.run("refresh-rate", qsTr("Changing to %1 Hz…").arg(Format.number(nxt)), "handheld.setRefreshRate", { hz: nxt }, r => { if (r) root.took(r) })
     }
+    function fanName(p) { return p === "quiet" ? qsTr("Quiet") : p === "performance" ? qsTr("Performance") : qsTr("Balanced") }
     function cycleBc250Fan() {
         const order = ["quiet", "balanced", "performance"]
         const cur = (bc250 && bc250.fan && bc250.fan.preset) || "balanced"
         const nxt = order[(order.indexOf(cur) + 1) % order.length]
-        Backend.call("bc250.setFanPreset", { preset: nxt }, (r, e) => {
-            if (e) root.shell.toast(e, "bad")
-            else if (r) { root.bc250 = r; root.shell.toast("Fan: " + nxt.charAt(0).toUpperCase() + nxt.slice(1), "good") }
-        })
-    }
-    function stepVolume(delta) {
-        if (!audio.available) return
-        const next = Math.max(0, Math.min(100, (audio.volume || 0) + delta))
-        Backend.call("system.setVolume", { volume: next }, (r, e) => { if (!e && r) root.audio = r })
+        Busy.run("fan", qsTr("Changing to %1…").arg(fanName(nxt)), "bc250.setFanPreset", { preset: nxt }, r => { if (r) root.bc250 = r })
     }
     function cycleSink() {
         const sinks = audio.sinks || []
         if (sinks.length < 2) return
-        const idx = sinks.findIndex(s => s.active)
-        const next = sinks[(idx + 1) % sinks.length]
-        Backend.call("system.setAudioSink", { sinkId: next.id }, (r, e) => {
-            if (e) root.shell.toast(e, "bad")
-            else if (r) root.audio = r
-        })
+        const next = sinks[(sinks.findIndex(s => s.active) + 1) % sinks.length]
+        Busy.run("sound-output", qsTr("Switching to %1…").arg(next.name), "system.setAudioSink", { sinkId: next.id }, r => { if (r) root.audio = r })
     }
+    // Joining takes NetworkManager up to a minute (a saved password first,
+    // then the network afresh).
     function connectWifi(ssid, password) {
-        busy = true
-        statusNote = "Connecting to " + ssid + "…"
-        Backend.call("system.wifiConnect", { ssid: ssid, password: password || "" }, (r, e) => {
-            root.busy = false
-            root.statusNote = ""
-            if (e) root.shell.toast(e, "bad")
-            else if (r) { root.wifi = r; root.shell.toast("Connected to " + ssid, "good") }
-        })
+        Busy.run("wifi-join", qsTr("Connecting to %1…").arg(ssid), "system.wifiConnect", { ssid: ssid, password: password || "" }, r => {
+            if (r) root.wifi = r
+            root.shell.toast(qsTr("Connected to %1").arg(ssid), "good")
+        }, { about: ssid, limit: 70000, recheck: finish => root.readWifi(r => finish(!!r && r.connected === ssid)) })
     }
 
     Keys.onPressed: (event) => {
@@ -151,7 +180,6 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) {
             if (view !== "main") {
                 view = "main"
-                statusNote = ""
                 Qt.callLater(root.focusMain)
             } else {
                 closed()
@@ -168,31 +196,33 @@ FocusScope {
     // {label, value, kind: "slider"|"tile", span, percent?, on?, step?, action?, toggle?, enabled?}
     readonly property var tiles: [
         { label: "Volume", kind: "slider", span: 2, icon: "volume",
-          value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : audio.volume + "%",
-          percent: audio.muted ? 0 : Math.min(100, audio.volume || 0), enabled: audio.available,
+          value: !audio.available ? "Unavailable" : audio.muted ? "Muted" : qsTr("%1%").arg(Format.number(volumeNudge.value)),
+          percent: audio.muted ? 0 : Math.min(100, volumeNudge.value), enabled: audio.available, busy: Busy.text("mute"),
           step: (d) => root.stepVolume(d * 5), hint: audio.muted ? "Unmute" : "Mute",
-          action: () => Backend.call("system.setMuted", { muted: !audio.muted }, (r, e) => { if (!e && r) root.audio = r }) },
+          action: () => Busy.run("mute", audio.muted ? qsTr("Unmuting…") : qsTr("Muting…"), "system.setMuted", { muted: !audio.muted },
+                                 r => { if (r) root.audio = r }) },
         (handheld.supported && handheld.brightness && handheld.brightness.available)
             ? { label: "Brightness", kind: "slider", span: 2, icon: "sun",
-                value: handheld.brightness.percent + "%", percent: handheld.brightness.percent,
+                value: qsTr("%1%").arg(Format.number(brightnessNudge.value)), percent: brightnessNudge.value,
                 step: (d) => root.stepBrightness(d * 10), hint: "Brighter",
-                action: () => root.stepBrightness(handheld.brightness.percent >= 95 ? -75 : 15) } : null,
+                action: () => root.stepBrightness(brightnessNudge.value >= 95 ? -75 : 15) } : null,
         handheld.supported
             ? { label: "Power limit", kind: "slider", span: 2, icon: "bolt",
-                value: ((handheld.tdp && handheld.tdp.watts) || 15) + " W",
+                value: qsTr("%1 W").arg(Format.number(tdpNudge.value)),
                 percent: (() => { const t = handheld.tdp || {}, lo = t.minW || 3, hi = t.maxW || 15
-                                  return Math.round(100 * (((t.watts || 15) - lo) / Math.max(1, hi - lo))) })(),
+                                  return Math.round(100 * ((tdpNudge.value - lo) / Math.max(1, hi - lo))) })(),
                 step: (d) => root.stepTdp(d), hint: "More power",
                 action: () => root.stepTdp(1) } : null,
         { label: "Wi-Fi", kind: "tile", span: 1, icon: "wifi",
           on: wifi.available && wifi.enabled && !!wifi.connected,
           value: wifi.available === undefined ? "Checking…" : !wifi.available ? "Unavailable" : !wifi.enabled ? "Off" : wifi.connected || "Not connected",
           hint: "Networks",
-          toggle: wifi.available ? () => Backend.call("system.wifiSetEnabled", { enabled: !wifi.enabled }, (r, e) => { if (!e && r) root.wifi = r }) : null,
+          busy: Busy.text("wifi") || Busy.text("wifi-join"),
+          toggle: wifi.available ? () => root.toggleWifi() : null,
           toggleHint: wifi.enabled ? "Turn off" : "Turn on",
           action: () => {
               root.view = "wifi"
-              Backend.call("system.wifiStatus", {}, (r, e) => { if (!e && r) root.wifi = r })
+              if (!Busy.on("wifi")) root.readWifi()
               Qt.callLater(() => subList.forceActiveFocus())
           } },
         { label: "Bluetooth", kind: "tile", span: 1, icon: "bluetooth",
@@ -200,11 +230,12 @@ FocusScope {
           value: bt.available === undefined ? "Checking…" : !bt.available ? "Unavailable" : !bt.powered ? "Off"
                  : (bt.devices || []).filter(d => d.connected).length + " connected",
           hint: "Devices",
-          toggle: bt.available ? () => Backend.call("system.bluetoothSetPowered", { powered: !bt.powered }, (r, e) => { if (!e && r) root.bt = r }) : null,
+          busy: Busy.text("bluetooth") || Busy.text("bluetooth-device"),
+          toggle: bt.available ? () => root.toggleBluetooth() : null,
           toggleHint: bt.powered ? "Turn off" : "Turn on",
           action: () => {
               root.view = "bluetooth"
-              Backend.call("system.bluetoothStatus", {}, (r, e) => { if (!e && r) root.bt = r })
+              if (!Busy.on("bluetooth")) root.readBluetooth()
               Qt.callLater(() => subList.forceActiveFocus())
           } },
         { label: "Downloads", kind: "tile", span: 1, icon: "download",
@@ -223,43 +254,40 @@ FocusScope {
         streaming.installed
             ? { label: "Streaming", kind: "tile", span: 1, icon: "stream", on: !!streaming.enabled,
                 value: streaming.enabled ? "On" : "Off", hint: streaming.enabled ? "Turn off" : "Turn on",
-                action: () => Backend.call("streaming.setEnabled", { enabled: !streaming.enabled }, (r, e) => {
-                    if (e) root.shell.toast(e, "bad"); else if (r) root.streaming = r
-                }) } : null,
+                busy: Busy.text("streaming"), action: () => root.toggleStreaming() } : null,
         { label: "Performance overlay", kind: "tile", span: 1, icon: "sparkle",
           on: !!(root.shell && root.shell.perfLiveLevel > 0),
           value: root.shell ? root.shell.perfLevelName() : "Off", hint: "Change",
+          busy: Busy.text("overlay"),
           step: (d) => {
               const cur = root.shell ? root.shell.perfLiveLevel : 0
-              Backend.call("perfoverlay.set", { level: (cur + d + 5) % 5, liveOnly: !!(root.shell && root.shell.runningId) }, (r, e) => {
-                  if (!e && r && root.shell) root.shell.perfOverlay = r
-              })
+              Busy.run("overlay", qsTr("Changing…"), "perfoverlay.set", { level: (cur + d + 5) % 5, liveOnly: !!(root.shell && root.shell.runningId) },
+                       r => { if (r && root.shell) root.shell.perfOverlay = r })
           },
           action: () => { if (root.shell) root.shell.cyclePerfOverlay() } },
         bc250
             ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
-                value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))((bc250.fan && bc250.fan.preset) || "balanced")
+                busy: Busy.text("fan"),
+                value: root.fanName((bc250.fan && bc250.fan.preset) || "balanced")
                        + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + Format.temperature(bc250.sensors.cpuTempC) : ""),
                 hint: "Change", action: () => root.cycleBc250Fan() } : null,
         handheld.supported
             ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
                 value: ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
-                hint: "Change", action: () => root.cycleRefresh() } : null,
+                hint: "Change", busy: Busy.text("refresh-rate"), action: () => root.cycleRefresh() } : null,
         { label: "Gamepad mode", kind: "tile", span: 1, icon: "gamepad", on: true,
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
             ? { label: "Frame generation", kind: "tile", span: 1, icon: "sparkle", on: true,
-                value: root.frameGen.running.settings.multiplier + "×", hint: "Change",
+                value: root.frameGen.running.settings.multiplier + "×", hint: "Change", busy: Busy.text("framegen"),
                 action: () => {
                     const l = root.frameGen.multipliers, now = root.frameGen.running.settings.multiplier
-                    Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, e) => {
-                        if (e) root.shell.toast(e, "bad"); else root.frameGen = r
-                    })
+                    Busy.run("framegen", qsTr("Changing…"), "framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, r => root.frameGen = r)
                 } } : null,
         (audio.sinks || []).length > 1
             ? { label: "Sound output", kind: "tile", span: 1, icon: "volume", on: true,
-                value: audio.defaultSink || "Default", hint: "Change", action: () => root.cycleSink() } : null,
+                value: audio.defaultSink || "Default", hint: "Change", busy: Busy.text("sound-output"), action: () => root.cycleSink() } : null,
         (handheld.battery && handheld.battery.present)
             ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
                 value: handheld.battery.percent + "%"
@@ -284,17 +312,17 @@ FocusScope {
 
     readonly property var wifiItems: [
         { text: wifi.enabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
-          action: () => Backend.call("system.wifiSetEnabled", { enabled: !wifi.enabled }, (r, e) => { if (!e && r) root.wifi = r }) },
-        wifi.enabled ? { text: busy ? "Scanning…" : "Scan for networks", enabled: !busy,
-          action: () => {
-              root.busy = true; root.statusNote = "Scanning Wi-Fi…"
-              Backend.call("system.wifiScan", {}, (r, e) => { root.busy = false; root.statusNote = ""; if (!e && r) root.wifi = r })
-          } } : null,
+          busy: Busy.text("wifi"), enabled: !Busy.on("wifi-join"), action: () => root.toggleWifi() },
+        wifi.enabled ? { text: "Scan for networks", busy: Busy.text("wifi-scan"), enabled: !Busy.on("wifi"),
+          action: () => Busy.run("wifi-scan", qsTr("Scanning…"), "system.wifiScan", {}, r => { if (r) root.wifi = r }) } : null,
         wifi.connected ? { text: "Disconnect from " + wifi.connected, danger: true,
-          action: () => Backend.call("system.wifiDisconnect", {}, (r, e) => { if (!e && r) root.wifi = r }) } : null,
+          busy: Busy.text("wifi-leave"), enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
+          action: () => Busy.run("wifi-leave", qsTr("Disconnecting…"), "system.wifiDisconnect", {}, r => { if (r) root.wifi = r }) } : null,
     ].filter(x => x).concat(wifi.enabled ? (wifi.networks || []).map(n => ({
         text: n.ssid,
         subtitle: (n.active ? "Connected" : n.saved ? "Saved" : n.secured ? "Secured" : "Open") + " · " + n.signal + "%",
+        busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "",
+        enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
         action: () => {
             if (n.active) return
             if (n.saved || !n.secured) {
@@ -310,25 +338,22 @@ FocusScope {
 
     readonly property var btItems: [
         { text: bt.powered ? "Turn Bluetooth off" : "Turn Bluetooth on",
-          action: () => Backend.call("system.bluetoothSetPowered", { powered: !bt.powered }, (r, e) => { if (!e && r) root.bt = r }) },
-        bt.powered ? { text: busy ? "Scanning…" : "Scan for devices", enabled: !busy,
-          action: () => {
-              root.busy = true; root.statusNote = "Scanning for Bluetooth devices (6s)…"
-              Backend.call("system.bluetoothScan", { seconds: 6 }, (r, e) => { root.busy = false; root.statusNote = ""; if (!e && r) root.bt = r })
-          } } : null,
+          busy: Busy.text("bluetooth"), enabled: !Busy.on("bluetooth-device"), action: () => root.toggleBluetooth() },
+        bt.powered ? { text: "Scan for devices", busy: Busy.text("bluetooth-scan"), enabled: !Busy.on("bluetooth"),
+          action: () => Busy.run("bluetooth-scan", qsTr("Scanning…"), "system.bluetoothScan", { seconds: 6 }, r => { if (r) root.bt = r }) } : null,
     ].filter(x => x).concat(bt.powered ? (bt.devices || []).map(d => ({
         text: d.name || d.address,
         subtitle: (d.connected ? "Connected · A disconnects" : d.paired ? "Paired · A connects" : "Discovered · A pairs")
                   + (d.isController ? " · Controller" : ""),
+        busy: Busy.about("bluetooth-device") === d.address ? Busy.text("bluetooth-device") : "",
+        enabled: !Busy.on("bluetooth-device") && !Busy.on("bluetooth"),
         action: () => {
-            root.busy = true
-            root.statusNote = (d.connected ? "Disconnecting " : "Connecting ") + (d.name || d.address) + "…"
-            const rpc = d.connected ? "system.bluetoothDisconnect" : "system.bluetoothConnect"
-            Backend.call(rpc, { address: d.address }, (r, e) => {
-                root.busy = false; root.statusNote = ""
-                if (e) root.shell.toast(e, "bad")
-                else if (r) { root.bt = r; root.shell.toast((d.connected ? "Disconnected " : "Connected ") + (d.name || d.address), "good") }
-            })
+            const name = d.name || d.address, on = !d.connected     // pairing first takes up to 55 s
+            Busy.run("bluetooth-device", (on ? qsTr("Connecting to %1…") : qsTr("Disconnecting %1…")).arg(name),
+                     on ? "system.bluetoothConnect" : "system.bluetoothDisconnect", { address: d.address }, r => {
+                if (r) root.bt = r
+                root.shell.toast((on ? qsTr("Connected to %1") : qsTr("Disconnected %1")).arg(name), "good")
+            }, { about: d.address, limit: 70000, recheck: finish => root.readBluetooth(r => finish(!!r && (r.devices || []).some(x => x.address === d.address && !!x.connected === on))) })
         }
     })) : [])
 
@@ -366,13 +391,6 @@ FocusScope {
                 font.letterSpacing: Theme.displaySpacing
                 font.pixelSize: Theme.textTitle
                 font.weight: Font.DemiBold
-            }
-            Text {
-                visible: root.statusNote !== ""
-                text: root.statusNote
-                color: root.blade ? "white" : Theme.textDim
-                font.family: Theme.font
-                font.pixelSize: Theme.textSmall
             }
         }
 
@@ -464,7 +482,7 @@ FocusScope {
                         width: slider ? mainList.width : mainList.cellW
                         height: mainList.cellH
                         // Never clipped (docs/themes/README.md): shown while all of it is in view.
-                        opacity: (modelData.enabled === false && !current ? 0.7 : 1)
+                        opacity: (modelData.busy && !slider ? 0.6 : modelData.enabled === false && !current ? 0.7 : 1)
                                  * (Ui.fits(y, height, mainList.contentY, mainList.height) ? 1 : 0)
                         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
                         radius: Theme.radius
@@ -488,7 +506,7 @@ FocusScope {
                             // sliders: the value top-right; tiles: under the label
                             anchors { right: parent.right; rightMargin: 24; top: parent.top; topMargin: 18 }
                             visible: tileItem.slider
-                            text: tileItem.slider ? tileItem.modelData.value : ""
+                            text: tileItem.slider ? tileItem.modelData.busy || tileItem.modelData.value : ""
                             color: Theme.text
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall
@@ -497,7 +515,7 @@ FocusScope {
                         Text {
                             visible: !tileItem.slider
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24; bottomMargin: 18 }
-                            text: tileItem.modelData.value
+                            text: tileItem.modelData.busy || tileItem.modelData.value
                             color: Theme.text
                             font.family: Theme.font
                             font.pixelSize: Theme.textBody
@@ -505,6 +523,12 @@ FocusScope {
                             fontSizeMode: Text.HorizontalFit
                             minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                             elide: Text.ElideRight
+                        }
+                        BusyDots {
+                            visible: !!tileItem.modelData.busy && !tileItem.slider
+                            anchors { right: parent.right; rightMargin: 24; top: parent.top; topMargin: 22 }
+                            transformOrigin: Item.TopRight
+                            scale: 0.6
                         }
                         ProgressStrip {   // Liquid: the slider fills like liquid
                             visible: tileItem.slider && root.liquid
@@ -550,7 +574,7 @@ FocusScope {
                       topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
             items: root.tiles.map(t => ({
-                tile: t, text: t.label, detail: t.value, enabled: t.enabled,
+                tile: t, text: t.label, detail: t.value, enabled: t.enabled, busy: t.busy,
                 action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
             }))
         }

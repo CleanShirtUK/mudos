@@ -54,10 +54,10 @@ SubPage {
         })
     }
     function install() {
-        Backend.call("ports.install", { slug: page.port.slug }, (r, err) => {
-            if (err) page.shell.toast(err, "bad")
-            else page.shell.toast("Installing " + page.title, "info")
-        })
+        Busy.run("port:" + page.port.slug, qsTr("Starting the download…"), "ports.install", { slug: page.port.slug },
+                 () => page.shell.toast(qsTr("Added to downloads"), "info"),
+                 { recheck: finish => Backend.call("jobs.list", {}, (r, e) => finish(!e && !!r && r.some(j =>
+                       ["queued", "running"].includes(j.state) && page.playable.concat([page.game]).some(g => g && g.id === j.gameId)))) })
     }
     Component.onCompleted: load()
 
@@ -151,7 +151,7 @@ SubPage {
                                 action: () => page.shell.launch(g.id) })
                 if (!page.allInstalled)
                     list.push({ text: "Install the rest", subtitle: "Every game it plays that you own",
-                                action: () => page.install() })
+                                busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
                 list.push({ text: "Open in the Library", subtitle: "Artwork, uninstall and more",
                             action: () => page.shell.push(Qt.resolvedUrl("GameDetailPage.qml"), { shell: page.shell, gameId: page.playable[0].id }) })
             } else if (page.pc && !page.needs.some(n => n.state === "owned")) {
@@ -164,13 +164,14 @@ SubPage {
                             subtitle: "Scan the code beside this list, or open its link",
                             action: () => page.askPhone() })
                 if (!page.sendsFolder)
-                    list.push({ text: "Check again", subtitle: "After adding it to RomM",
-                                action: () => { Backend.call("library.refresh", { provider: "romm" }); page.shell.toast("Looking on your RomM server…") } })
+                    list.push({ text: "Check again", subtitle: "After adding it to RomM", busy: Busy.text("refresh:romm"),
+                                action: () => Busy.run("refresh:romm", qsTr("Looking on your RomM server…"), "library.refresh", { provider: "romm" },
+                                                       () => page.load(), { limit: 120000 }) })
             } else
                 list.push({ text: "Install", subtitle: page.pc ? "One download: your game from its store if it is not installed yet, then the native version"
                                                       : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"
                                                                                   : "Downloads the port and puts your game in place"),
-                            action: () => page.install() })
+                            busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
             return list
         }
     }

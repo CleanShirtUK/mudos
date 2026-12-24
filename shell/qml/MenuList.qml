@@ -3,7 +3,9 @@ import Mudos
 
 // A vertical list of actions navigated with the d-pad; A runs the selected one.
 // items: [{text, detail?, enabled?, danger?, action: function}], and
-// headings ({heading: "Console"}) the selection steps over.
+// headings ({heading: "Console"}) the selection steps over. busy: what the
+// row is doing since it was pressed ("Turning Wi-Fi off…", from Busy): shown
+// in place of its text, with dots, and presses do nothing until it is done.
 ListView {
     id: list
     property var items: []
@@ -185,6 +187,11 @@ ListView {
             return
         }
         const item = selected
+        if (item && item.busy && (Buttons.is(event, Buttons.a) || event.key === Buttons.x && item.alternate
+                                  || (event.key === Qt.Key_Left || event.key === Qt.Key_Right) && item.adjust)) {
+            event.accepted = true
+            return
+        }
         if (item && item.enabled !== false) {
             if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && item.adjust) {
                 item.adjust(event.key === Qt.Key_Left ? -1 : 1)
@@ -221,7 +228,7 @@ ListView {
         // Rows cascade in with a page that opens (Liquid).
         Choreo { id: rowEnter; target: row; kinds: ["enter"]; distance: 60 }
         transform: [rowEnter.shift]
-        opacity: (modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0) * rowEnter.fade
+        opacity: (modelData.busy ? 0.6 : modelData.enabled === false ? 0.45 : 1) * (shown ? 1 : 0) * rowEnter.fade
         // A heading shows only with the row under it (never alone at the foot).
         readonly property bool shown: Ui.fits(y, height + (heading && index < list.count - 1 ? list.spacing + list.rowHeight : 0),
                                               list.contentY + list.topMargin, list.band)
@@ -270,7 +277,7 @@ ListView {
                       right: detailText.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
             Text {
                 width: parent.width
-                text: row.modelData.text || ""
+                text: row.modelData.busy || row.modelData.text || ""
                 color: list.onBlade ? (row.modelData.danger ? "#86291e" : "#1a2024")
                                     : row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
                 style: row.current && !list.onBlade ? Text.Raised : Text.Normal
@@ -302,11 +309,17 @@ ListView {
             width: 72
             height: 12
         }
+        BusyDots {
+            visible: !!row.modelData.busy && !row.heading
+            anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+            transformOrigin: Item.Right
+            scale: 0.6
+        }
         Text {
             id: detailText
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
             width: Math.min(implicitWidth, parent.width * 0.45)
-            visible: !row.heading && !row.modelData.pending
+            visible: !row.heading && !row.modelData.pending && !row.modelData.busy
             text: row.modelData.detail || ""
             color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
@@ -322,7 +335,7 @@ ListView {
                 Ui.touchMode = true
                 list.currentIndex = row.index
                 list.forceActiveFocus()
-                if (row.modelData.enabled !== false && row.modelData.action) row.modelData.action()
+                if (!row.modelData.busy && row.modelData.enabled !== false && row.modelData.action) row.modelData.action()
             }
         }
     }

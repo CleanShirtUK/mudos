@@ -82,10 +82,12 @@ Item {
     // Status badge pill (top-left): "Installed", "New", "Playing", "Unplugged",
     // or "Unsupported" (its anti-cheat refuses Linux: said before a download).
     readonly property bool unsupported: !!(card.game && card.game.unsupported)
-    readonly property string effectiveBadge: card.badge !== "" ? card.badge
+    // Install pressed on the card itself (X): it says so at once.
+    readonly property string busy: card.game && card.game.id ? Busy.text("install:" + card.game.id) : ""
+    readonly property string effectiveBadge: card.busy !== "" ? card.busy : card.badge !== "" ? card.badge
         : (card.game && card.game.driveDisconnected ? qsTr("Drive unplugged")
            : card.unsupported ? qsTr("Unsupported") : "")
-    readonly property string effectiveBadgeTone: card.badge !== "" ? card.badgeTone
+    readonly property string effectiveBadgeTone: card.busy !== "" ? "accent" : card.badge !== "" ? card.badgeTone
         : (card.game && card.game.driveDisconnected ? "warn" : card.unsupported ? "bad" : "accent")
     // Played through a subscription rather than owned (a Game Pass title
     // under its publisher, Battle.net, Ubisoft or the EA app).

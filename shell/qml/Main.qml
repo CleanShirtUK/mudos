@@ -29,9 +29,8 @@ Window {
         Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) home.perfOverlay = r })
     }
     function cyclePerfOverlay() {
-        Backend.call("perfoverlay.cycle", {}, (r, err) => {
-            if (err) home.toast(err, "bad")
-            else if (r) { home.perfOverlay = r; home.toast("Performance overlay: " + home.perfLevelName(r.liveLevel), "info") }
+        Busy.run("overlay", qsTr("Changing…"), "perfoverlay.cycle", {}, r => {
+            if (r) { home.perfOverlay = r; home.toast("Performance overlay: " + home.perfLevelName(r.liveLevel), "info") }
         })
     }
     property var gamepadProfiles: [
@@ -330,13 +329,20 @@ Window {
     // A failure the player can act on: in full, until dismissed (not a toast that fades).
     function notice(title, body) { notices.show(title, body) }
     function reviewRemoteKey(request) { remoteKeys.open(request) }
+    Connections {
+        target: Busy
+        function onMessage(text, kind) { home.toast(text, kind) }
+    }
     function gameTitle(gameId) { const g = gameId ? Backend.games.get(gameId) : null; return g && g.title ? g.title : "The game" }
     // One of the top-level spaces (0 Home, 1 Library, 2 Available, 3 Store, 4 Friends, 5 System; see HomePage).
     function showTab(i) { stack.pop(null); if (homePage) homePage.showTab(i) }
 
     // Asked to start and not answered yet (saves coming down, a prefix made):
-    // a second press must not ask again.
+    // a second press must not ask again. The start screen is up from the press
+    // (startCover) until the game's own state takes it over, or it fails.
     property string startingId: ""
+    property bool startCover: false
+    readonly property var coverGame: { Backend.games.revision; return startCover && !runningId ? Backend.games.get(startingId) : runningGame }
     function launch(gameId) {
         const game = Backend.games.get(gameId)
         gameId = game.partnerGameId || gameId
@@ -345,16 +351,53 @@ Window {
         if (startingId) return
         startingId = gameId
         savesChoiceId = ""
+        startCover = true
+        startShield.forceActiveFocus()
+        startPatience.restart()
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
-            home.startingId = ""
+            if (home.startingId !== gameId) return    // given up on
+            home.endStart()
             if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
         })
+    }
+    function endStart() {
+        startPatience.stop()
+        startingId = ""
+        dropStartCover()
+    }
+    function dropStartCover() {
+        if (!startCover) return
+        startCover = false
+        if (!runningId) focusContent()
+    }
+    // No word at all after the press: ask whether it is starting before the
+    // cover comes down, so Play is not offered over a game on its way.
+    Timer {
+        id: startPatience
+        interval: Busy.patience
+        onTriggered: {
+            const id = home.startingId
+            if (!id || home.runningId) return
+            startGiveUp.restart()
+            Backend.call("library.running", {}, (r, e) => {
+                if (home.startingId !== id || home.runningId || r && r.gameId) return
+                startGiveUp.stop()
+                home.startFailed()
+            })
+        }
+    }
+    Timer { id: startGiveUp; interval: 10000; onTriggered: if (home.startingId && !home.runningId) home.startFailed() }
+    function startFailed() {
+        const title = gameTitle(startingId)
+        endStart()
+        notice(qsTr("%1 did not start").arg(title), qsTr("The console did not answer in time. Try again in a moment."))
     }
     // Saves changed here and on the server since the last sync, found as
     // the game was starting: which to keep is asked, then it starts.
     property string savesChoiceId: ""
     function chooseSaves(p) {
         savesChoiceId = p.gameId
+        endStart()      // the question, not the start screen; its own launch follows the answer
         installChoice.title = p.title + ": saves changed in two places"
         installChoice.returnFocus = home.activeFocusItem
         installChoice.choose({
@@ -419,12 +462,7 @@ Window {
             }
         }
     }
-    function startPartnerInstall(gameId) {
-        const g = Backend.games.get(gameId)
-        Backend.call("library.install", { gameId: gameId }, (result, error) => {
-            if (error) notice(qsTr("%1 cannot be installed").arg(g.title || ""), error)
-        })
-    }
+    function startPartnerInstall(gameId) { sendInstall(gameId, {}) }
     // B32: a game whose download needs its store's runtime (Battle.net)
     // continues by itself once that runtime is signed in (within 15 minutes).
     property var afterClientSignIn: null
@@ -460,16 +498,18 @@ Window {
             }],
             pick: () => {
                 home.afterClientSignIn = gameId ? { provider: providerObj.id, gameId: gameId, at: Date.now() } : null
-                Backend.call("library.clientSignIn", { provider: providerObj.id }, (r, err) => {
-                    if (err) {
+                Busy.run("client:" + providerObj.id, qsTr("Opening %1…").arg(providerObj.name),
+                         "library.clientSignIn", { provider: providerObj.id }, null, {
+                    recheck: finish => home.recheckRunning(finish),
+                    failed: err => {
                         home.afterClientSignIn = null
                         notice(qsTr("%1 setup failed").arg(providerObj.name), err)
-                    }
-                })
+                    } })
             }
         })
     }
     function installPartner(gameId, skipLinkCheck) {
+        if (installBusy(gameId) || jobFor(gameId)) return
         const g = Backend.games.get(gameId)
         if (g.partnerAccountFlow || g.partnerNativeInstall || g.partnerGuidedInstall) {
             const p = Backend.providers.find(x => x.id === g.partnerLauncher)
@@ -562,16 +602,42 @@ Window {
             }
         })
     }
+    // Installing, from the press: the game's row (or card) is busy under this
+    // name until its download shows, a question opens or it fails.
+    function installName(gameId) { return "install:" + gameId }
+    // What a game's Install says while it is busy; "" when it is not.
+    function installBusy(gameId) {
+        const g = gameId ? Backend.games.get(gameId) : null
+        if (!g || !g.id) return ""
+        return Busy.text(installName(gameId)) || Busy.text("client:" + (g.partnerLauncher || g.provider))
+    }
+    // No answer in time: whether it did start is asked before Install can be
+    // pressed again, so it is never started twice.
+    function recheckInstall(gameId, finish) {
+        Backend.call("library.installState", { gameId: gameId }, (r, e) => finish(!e && !!r && (r.installed || !!r.job || r.opening)))
+    }
+    function recheckRunning(finish) {
+        Backend.call("library.running", {}, (r, e) => finish(!e && !!r && !!r.gameId))
+    }
+    function beginInstall(gameId) {
+        return Busy.begin(installName(gameId), qsTr("Getting ready…"), { recheck: finish => recheckInstall(gameId, finish) })
+    }
     function install(gameId) {
+        if (installBusy(gameId) || jobFor(gameId)) return
         if (Backend.games.get(gameId).partnerLauncher) { installPartner(gameId); return }
         const own = Backend.providers.find(x => x.id === Backend.games.get(gameId).provider)
         if (own && own.client && own.client.neededToInstall && !own.client.signedIn) {
             promptNativePartnerClient(own, Backend.games.get(gameId).title, gameId)
             return
         }
-        Backend.call("ports.forGame", { gameId: gameId }, function (ports, error) {
-            if (!error && ports) ports = ports.filter(p => !p.noBuild)
-            if (error || !ports || !ports.length) { installOriginal(gameId); return }
+        const name = installName(gameId), id = beginInstall(gameId)
+        // Everything the questions need, asked at once.
+        Busy.gather([["ports.forGame", { gameId: gameId }], ["library.builds", { gameId: gameId }], ["storage.list", {}]], (r) => {
+            if (!Busy.holds(name, id)) return      // given up on: nothing was started
+            const known = { builds: r[1], storage: r[2] }
+            const ports = (r[0] || []).filter(p => !p.noBuild)
+            if (!ports.length) { installOriginal(gameId, known, id); return }
+            Busy.end(name, id)
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
             installChoice.title = g.title || ""
@@ -582,7 +648,7 @@ Window {
                             detail: Format.bytes(g.downloadSize) }]
                          .concat(ports.map(p => ({ value: p.slug, text: p.project + " (native version)",
                                                    detail: portKind(p, pc) }))),
-                pick: (slug) => { if (slug) installPort(gameId, slug); else installOriginal(gameId) }
+                pick: (slug) => { if (slug) installPort(gameId, slug); else installOriginal(gameId, known) }
             })
         })
     }
@@ -591,64 +657,75 @@ Window {
         return port.installed ? "Installed" : pc ? "Fetches the game too" : "Uses your copy"
     }
     // A game with a Linux and a Windows build (Steam) asks which, Linux
-    // first: it is what installs when nothing is picked.
-    function installOriginal(gameId) {
-        Backend.call("library.builds", { gameId: gameId }, function (r, error) {
-            if (error || !r || !r.builds || r.builds.length < 2) { installGame(gameId); return }
-            const g = Backend.games.get(gameId) || {}
-            const about = { linux: { text: "Linux version", detail: "Runs natively" },
-                            windows: { text: "Windows version", detail: "Runs through Proton" } }
-            installChoice.title = g.title || ""
-            installChoice.returnFocus = home.activeFocusItem
-            installChoice.choose({
-                label: "Install which version?", current: r.chosen || r.builds[0],
-                choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
-                                              text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
-                pick: (platform) => installGame(gameId, undefined, platform)
-            })
+    // first: it is what installs when nothing is picked. known: what install()
+    // has read already; held: its Busy id, if it is still busy.
+    function installOriginal(gameId, known, held) {
+        const r = known.builds
+        if (!r || !r.builds || r.builds.length < 2) { chooseDrive(gameId, known.storage, "", held); return }
+        Busy.end(installName(gameId), held)
+        const g = Backend.games.get(gameId) || {}
+        const about = { linux: { text: "Linux version", detail: "Runs natively" },
+                        windows: { text: "Windows version", detail: "Runs through Proton" } }
+        installChoice.title = g.title || ""
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose({
+            label: "Install which version?", current: r.chosen || r.builds[0],
+            choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
+                                          text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
+            pick: (platform) => chooseDrive(gameId, known.storage, platform)
         })
     }
-    function installGame(gameId, storageId, platform) {
+    // The game itself, with no question about versions.
+    function installGame(gameId) {
         const pg = Backend.games.get(gameId)
         if (pg.partnerLauncher && !pg.partnerAccountFlow && !pg.partnerNativeInstall && !pg.partnerGuidedInstall) {
             installPartner(gameId); return
         }
-        if (storageId !== undefined) {
-            const params = { gameId: gameId, storageId: storageId }
-            if (platform) params.platform = platform
-            Backend.call("library.install", params, function (result, error) {
-                if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-                else if (!pg.partnerGuidedInstall) toast("Added to downloads", "info", gameImage(gameId), "install-start")
-            })
-            return
-        }
-        Backend.call("storage.list", {}, function (st, err) {
-            const ready = (!err && st && st.drives) ? st.drives.filter(d => d.ready) : []
-            if (ready.length > 1 && st.alwaysAsk !== false) {
-                const g = Backend.games.get(gameId) || {}
-                installChoice.title = g.title || ""
-                installChoice.returnFocus = home.activeFocusItem
-                installChoice.choose({
-                    label: "Choose install drive",
-                    current: st.defaultId || "internal",
-                    choices: ready.map(d => ({
-                        value: d.id,
-                        text: d.name + (d.default ? " (Default)" : ""),
-                        detail: Format.bytes(d.free || 0) + " free"
-                    })),
-                    pick: (sid) => installGame(gameId, sid, platform)
-                })
-            } else {
-                installGame(gameId, (st && st.defaultId) || "internal", platform)
-            }
+        if (jobFor(gameId)) return
+        const name = installName(gameId), id = beginInstall(gameId)
+        if (!id) return
+        Busy.gather([["storage.list", {}]], (r) => { if (Busy.holds(name, id)) chooseDrive(gameId, r[0], "", id) })
+    }
+    function chooseDrive(gameId, st, platform, held) {
+        const ready = st && st.drives ? st.drives.filter(d => d.ready) : []
+        const send = (sid, id) => sendInstall(gameId, platform ? { storageId: sid, platform: platform } : { storageId: sid }, id)
+        if (ready.length < 2 || st.alwaysAsk === false) { send((st && st.defaultId) || "internal", held); return }
+        Busy.end(installName(gameId), held)
+        const g = Backend.games.get(gameId) || {}
+        installChoice.title = g.title || ""
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose({
+            label: "Choose install drive",
+            current: st.defaultId || "internal",
+            choices: ready.map(d => ({
+                value: d.id,
+                text: d.name + (d.default ? " (Default)" : ""),
+                detail: Format.bytes(d.free || 0) + " free"
+            })),
+            pick: (sid) => send(sid)
         })
+    }
+    // The last part: the daemon is asked to install it. A publisher's launcher
+    // opens for some Game Pass games; any other is a download.
+    function sendInstall(gameId, params, held) {
+        const g = Backend.games.get(gameId)
+        const launcher = g.partnerLauncher && !g.partnerNativeInstall ? Format.providerName(g.partnerLauncher) : ""
+        const name = installName(gameId), id = held || beginInstall(gameId)
+        if (!id) return
+        Busy.say(name, id, launcher ? qsTr("Opening %1…").arg(launcher) : qsTr("Starting the download…"))
+        Busy.call(name, id, "library.install", Object.assign({ gameId: gameId }, params), (r) => {
+            if (!launcher) toast(qsTr("Added to downloads"), "info", gameImage(gameId), "install-start")
+            else if (!r || !r.cancelled) toast(qsTr("%1 is open. Finish installing %2 there.").arg(launcher).arg(gameTitle(gameId)), "info", gameImage(gameId))
+        }, { failed: error => notice(qsTr("%1 cannot be installed").arg(gameTitle(gameId)), error) })
     }
     // A port to play the game with, built on its files; Play uses it from then on.
     function installPort(gameId, slug) {
-        Backend.call("ports.installFor", { gameId: gameId, slug: slug }, function (result, error) {
-            if (error) notice(gameTitle(gameId) + " cannot be installed", error)
-            else toast("Added to downloads", "info", gameImage(gameId), "install-start")
-        })
+        const name = installName(gameId), id = beginInstall(gameId)
+        if (!id) return
+        Busy.say(name, id, qsTr("Starting the download…"))
+        Busy.call(name, id, "ports.installFor", { gameId: gameId, slug: slug },
+                  () => toast(qsTr("Added to downloads"), "info", gameImage(gameId), "install-start"),
+                  { failed: error => notice(qsTr("%1 cannot be installed").arg(gameTitle(gameId)), error) })
     }
     function resumeGame() {
         if (!runningId) return
@@ -821,6 +898,7 @@ Window {
         focusContent()
     }
     function openGuide() {
+        if (startCover) return      // starting: nothing opens behind its screen
         if (runningId !== "") {
             refreshEmulatorSettings()
             closeHomeQuick()
@@ -904,11 +982,13 @@ Window {
             const prof = (running && running.gamepadProfile) ? running.gamepadProfile : gamepadProfiles[0]
             announcedProfileId = running.gamepadProfile ? prof.id : ""
             applyGamepadProfile(prof)
+            startCover = false      // launchCover has it from here
             if (running.pointer)
                 toast(qsTr("Left stick moves pointer · A clicks · Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
                 toast(qsTr("Gamepad mode: %1").arg(prof.name), "info")
         } else {
+            startCover = false
             closeGuide(true)
             quitting = false
             Gamepad.target = home   // back from the closing cover (B18)
@@ -1442,15 +1522,19 @@ Window {
             onActivated: { guidePreview.active = !guidePreview.active; if (!guidePreview.active) home.focusContent() }
         }
 
+        FocusScope {   // under the start screen, before the game has the controller: presses go nowhere
+            id: startShield
+            Keys.onPressed: (event) => { event.accepted = true }
+        }
         LaunchScreen {
             anchors.fill: parent
-            game: home.runningGame
+            game: home.coverGame
             mode: home.stopCover ? "stopping" : "starting"
             stage: home.running && home.running.stage ? home.running.stage : ""
             detail: home.running && home.running.detail ? home.running.detail : ""
             // The development Guide (F12, previews) sits under it: without
             // gamescope a game never settles, so the cover would hide it.
-            visible: (home.launchCover || home.stopCover) && !guidePreview.active
+            visible: (home.startCover || home.launchCover || home.stopCover) && !guidePreview.active
         }
 
         QuickSettingsOverlay {

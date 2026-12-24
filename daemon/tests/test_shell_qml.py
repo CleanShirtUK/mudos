@@ -14,10 +14,11 @@ class ShellQml(unittest.TestCase):
     def test_all(self):
         env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_FORCE_STDERR_LOGGING": "1"}
         env.pop("QT_QPA_PLATFORMTHEME", None)
-        run = subprocess.run([RUNNER, "-input", str(TESTS)], env=env, timeout=120,
+        run = subprocess.run([RUNNER, "-import", str(TESTS / "stub"), "-input", str(TESTS)], env=env, timeout=120,
                              capture_output=True, text=True, check=False)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("BatteryAlerts", run.stdout)
+        for name in ("BatteryAlerts", "Busy", "Nudge"):
+            self.assertIn(name, run.stdout)
 
 
 if __name__ == "__main__":

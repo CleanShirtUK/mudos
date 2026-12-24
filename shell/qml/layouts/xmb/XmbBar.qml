@@ -266,6 +266,8 @@ FocusScope {
                         if (e.subtitle !== undefined) return [e.subtitle, e.detail].filter(x => x).join("  ·  ")
                         const g = e.game
                         if (!g) return e.detail || ""
+                        const busy = Busy.text("install:" + g.id)
+                        if (busy) return busy
                         if (bar.runningId === g.id) return "Paused"
                         const parts = [Format.sourceName(g)]
                         if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))

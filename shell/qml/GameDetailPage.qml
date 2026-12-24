@@ -189,7 +189,8 @@ FocusScope {
         } else if (job) {
             items.push({ text: job.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel download"),
                          subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "",
-                         action: () => Backend.call("jobs.cancel", { jobId: job.id }) })
+                         busy: Busy.text("job:" + job.id),
+                         action: () => Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }) })
         } else if (g.unsupported) {
             items.push(grey(qsTr("Play"), qsTr("Cannot run on this console")))
         } else if (g.installed && page.rescued && !page.activeClient) {
@@ -225,9 +226,10 @@ FocusScope {
                                            : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
                                            : qsTr("Opens %1 to install").arg(launcher)),
                          detail: flow ? Format.bytes(g.downloadSize) : "",
-                         action: () => shell.installPartner(g.id) })
+                         busy: shell.installBusy(g.id), action: () => shell.installPartner(g.id) })
         } else {
-            items.push({ text: qsTr("Install"), detail: Format.bytes(g.downloadSize), action: () => shell.install(g.id) })
+            items.push({ text: qsTr("Install"), detail: Format.bytes(g.downloadSize), busy: shell.installBusy(g.id),
+                         action: () => shell.install(g.id) })
         }
 
         // 2. Other versions: native ports and community clients.
