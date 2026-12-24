@@ -51,7 +51,10 @@ class Reset(unittest.TestCase):
             con.close()
 
     def test_settings_keeps_data_and_clears_preferences(self):
+        copy = self.home / ".local/share/mudos/library.db.bak"
+        copy.touch()
         self.run_reset("settings")
+        self.assertFalse(copy.exists())
         self.assertEqual(self.keys(), ["accounts", "library_built", "saves:steam:400"])
         self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
         self.assertTrue((self.home / "Games/saves/x.sav").exists())

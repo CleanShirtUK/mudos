@@ -15,6 +15,7 @@ import sqlite3
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .db import damaged, set_aside
@@ -88,12 +89,22 @@ class CompatibilityService:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self._db_path = ctx.paths.data / "compat.db"
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self._db_path, isolation_level=None)
+        try:
+            self._db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._open(self._db_path)
+        except (OSError, sqlite3.Error) as err:     # only a cache: a full or read-only disk
+            log.warning("the compatibility cache can't be written: %s", err)
+            self._open(Path(":memory:"))
+        self._mem: dict[str, dict[str, Any]] = {}
+        self._load_cache()
+        self._task: asyncio.Task | None = None
+
+    def _open(self, path: Path) -> None:
+        self._conn = sqlite3.connect(path, isolation_level=None)
         if damaged(self._conn):      # only a cache: looked up again
             self._conn.close()
-            set_aside(self._db_path)
-            self._conn = sqlite3.connect(self._db_path, isolation_level=None)
+            set_aside(path)
+            self._conn = sqlite3.connect(path, isolation_level=None)
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS compat ("
             "  game_id TEXT PRIMARY KEY,"
@@ -101,9 +112,6 @@ class CompatibilityService:
             "  data TEXT NOT NULL"
             ")"
         )
-        self._mem: dict[str, dict[str, Any]] = {}
-        self._load_cache()
-        self._task: asyncio.Task | None = None
 
     def _load_cache(self) -> None:
         for gid, data in self._conn.execute("SELECT game_id, data FROM compat"):

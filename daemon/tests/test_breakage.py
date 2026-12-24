@@ -1,6 +1,8 @@
 """What impatient players, power cuts, bad networks and bad data did to a real
 daemon (breakage test, 24 December 2026), each kept from coming back."""
 import asyncio
+import contextlib
+import itertools
 import http.server
 import json
 import os
@@ -105,6 +107,84 @@ class DamagedFiles(unittest.TestCase):
                 db = Database(path)
             self.assertTrue(db.setting("onboarding_done"))
             db.conn.close()
+
+    def library(self, games=300):
+        path = self.dir / "library.db"
+        db = Database(path)
+        db.sync_provider("epic", [{"key": str(n), "title": f"Game {n}"} for n in range(games)])
+        db.set_setting("onboarding_done", True)
+        db.conn.close()
+        Database(path).conn.close()
+        return path
+
+    def games(self, path):
+        db = Database(path)
+        self.addCleanup(db.conn.close)
+        return len(db.games())
+
+    def test_recovery_cut_short_changes_nothing(self):
+        """Killed at any step, the next start still has every game."""
+        path = self.library()
+        for lost, step in itertools.product((False, True), ("_carry_over", "os.fsync", "os.link", "Path.replace")):
+            with self.subTest(step, lost=lost), self.assertLogs("mudosd.db", "WARNING"):
+                path.unlink() if lost else path.write_bytes(b"garbage" * 3000)
+                target = Database if step == "_carry_over" else Path if step == "Path.replace" else os
+                with mock.patch.object(target, step.rpartition(".")[2], side_effect=KeyboardInterrupt), \
+                        contextlib.suppress(KeyboardInterrupt):
+                    Database(path)
+                self.assertEqual(self.games(path), 300)
+                self.assertFalse((self.dir / "library.db.new").exists())
+
+    def test_recovery_without_room_works_in_memory(self):
+        path = self.library()
+        path.write_bytes(b"garbage" * 3000)
+        full = sqlite3.OperationalError("full")
+        full.sqlite_errorcode = sqlite3.SQLITE_FULL
+        with mock.patch.object(Database, "_recover", side_effect=full), self.assertLogs("mudosd.db", "WARNING"):
+            db = Database(path)
+        self.addCleanup(db.conn.close)
+        self.assertEqual((db.unsaved, len(db.games())), (True, 300))
+        self.assertEqual(path.read_bytes(), b"garbage" * 3000)
+
+    def test_missing_library_comes_from_the_copy(self):
+        path = self.library()
+        path.unlink()
+        with self.assertLogs("mudosd.db", "ERROR"):
+            self.assertEqual(self.games(path), 300)
+
+    def test_a_setting_that_does_not_read_comes_from_the_copy(self):
+        path = self.library()
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("UPDATE settings SET value = 'tr' WHERE key = 'onboarding_done'")
+            conn.commit()
+        with self.assertLogs("mudosd.db", "WARNING"):
+            db = Database(path)
+        self.addCleanup(db.conn.close)
+        self.assertIs(db.setting("onboarding_done"), True)
+
+    def test_good_copy_is_not_replaced_by_a_much_smaller_library(self):
+        path = self.library()
+        copy = path.with_name("library.db.bak")
+        before = copy.read_bytes()
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.execute("DELETE FROM games WHERE CAST(key AS INTEGER) > 20")
+            conn.commit()
+        with self.assertLogs("mudosd.db", "WARNING"):
+            self.games(path)
+        self.assertEqual(copy.read_bytes(), before)
+
+    def test_copy_never_takes_the_last_free_space(self):
+        path = self.library()
+        copy = path.with_name("library.db.bak")
+        before = copy.read_bytes()
+        with mock.patch("mudosd.db.shutil.disk_usage", return_value=SimpleNamespace(free=1 << 20)), \
+                self.assertLogs("mudosd.db", "WARNING"):
+            self.games(path)
+        with mock.patch.object(Path, "replace", side_effect=OSError(28, "full")), \
+                self.assertLogs("mudosd.db", "WARNING"):
+            self.games(path)
+        self.assertEqual(copy.read_bytes(), before)
+        self.assertFalse((self.dir / "library.db.bak.tmp").exists())
 
     def test_library_that_is_not_a_database(self):
         path = self.dir / "library.db"
@@ -555,6 +635,15 @@ class DiskThatCannotBeWritten(unittest.TestCase):
             self.assertTrue(db.setting("onboarding_done"))
             db.set_setting("x", 1)
             self.assertEqual(db.setting("x"), 1)
+
+    def test_unwritable_disk_with_nothing_there(self):
+        (self.dir / "file").touch()
+        data = self.dir / "file/mudos"
+        with self.assertLogs("mudosd", "WARNING"):
+            db = Database(data / "library.db")
+            self.addCleanup(db.conn.close)
+            CompatibilityService(SimpleNamespace(paths=SimpleNamespace(data=data))).close()
+        self.assertEqual((db.unsaved, db.games()), (True, []))
 
     def test_folders_that_cannot_be_made(self):
         (self.dir / "file").touch()
