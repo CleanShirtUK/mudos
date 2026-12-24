@@ -1057,13 +1057,16 @@ Window {
 
     // First start: the onboarding page, once the console service answers.
     property bool onboardingChecked: false
+    Timer { id: onboardingAgain; interval: 2000; onTriggered: home.checkOnboarding() }
     function checkOnboarding() {
         if (onboardingChecked || !Backend.connected || !bootSplash.done) return
         onboardingChecked = true
         Backend.call("system.onboarding", {}, (r, err) => {
-            if (!err && r && !r.done) push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
+            // No answer: ask again, or a new console is never set up.
+            if (err || !r) { home.onboardingChecked = false; onboardingAgain.restart(); return }
+            if (!r.done) push(Qt.resolvedUrl("OnboardingPage.qml"), { shell: home })
             // Restarted part-way through the first library build: back to it.
-            else if (!err && r && !r.libraryBuilt) push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: home })
+            else if (!r.libraryBuilt) push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: home })
         })
     }
     Connections {
