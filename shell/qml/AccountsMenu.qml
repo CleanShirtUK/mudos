@@ -30,6 +30,15 @@ FocusScope {
         focus: true
         items: {
             const rows = []
+            if (Backend.providersError) rows.push({
+                text: qsTr("Couldn't list your stores"),
+                subtitle: Backend.providersError,
+                detail: qsTr("Retry"),
+                busy: root.retrying ? qsTr("Trying again…") : "",
+                panel: { title: qsTr("Couldn't list your stores"), about: Backend.providersError,
+                         note: qsTr("If it keeps failing, restart the console.") },
+                action: () => { root.retrying = true; Backend.retryProviders() },
+            })
             const xbox = Backend.providers.find(x => x.id === "xodus")
             const xboxSignedIn = !!(xbox && xbox.account)
             for (const p of Backend.providers.filter(x => x.needsAccount)) {
@@ -191,6 +200,7 @@ FocusScope {
             return rows
         }
     }
+    property bool retrying: false   // the store list, asked for again by the player
     property var retro: ({})
     property var discordNet: null
     property var fluxerNet: null
@@ -208,6 +218,7 @@ FocusScope {
     Component.onCompleted: { loadRetro(); loadSocial() }
     Connections {
         target: Backend
+        function onProvidersErrorChanged() { root.retrying = false }
         function onNotification(method, params) {
             if (method === "achievements.retroChanged") root.retro = params
             else if (method === "social.changed") {

@@ -46,6 +46,16 @@ class NoController(unittest.TestCase):
         self.assertIn('qsTr("Step %1")', text)
         self.assertNotIn("Step %1 of", text)
 
+    def test_accounts_says_why_no_stores_are_listed(self):
+        # A failed library.providers left Accounts with only RetroAchievements
+        # and the chat apps, and no reason.
+        text = (QML / "AccountsMenu.qml").read_text()
+        self.assertIn("subtitle: Backend.providersError", text)
+        self.assertIn("Backend.retryProviders()", text)
+        backend = (QML.parent / "src" / "backend.cpp").read_text()
+        self.assertIn("setProvidersError(err)", backend)
+        self.assertIn("setProvidersError({})", backend)
+
 
 class SidePanels(unittest.TestCase):
     def test_a_panel_is_as_tall_as_what_it_says(self):

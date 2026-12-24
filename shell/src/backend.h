@@ -22,6 +22,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariant running READ running NOTIFY runningChanged)
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+    // Why the store list could not be read; empty once it has been.
+    Q_PROPERTY(QString providersError READ providersError NOTIFY providersErrorChanged)
 
 public:
     // No default argument: a default-constructible singleton would be
@@ -39,6 +41,8 @@ public:
     QVariant running() const { return m_running; }
     QVariantList jobs() const;
     QVariantList providers() const;
+    QString providersError() const { return m_providersError; }
+    Q_INVOKABLE void retryProviders();
 
     // call("library.launch", {gameId: id}, function(result, error) {...})
     // The preview shell only (MUDOS_READONLY): MUDOS_PREVIEW_<name>, e.g. a
@@ -67,6 +71,7 @@ signals:
     void runningChanged();
     void jobsChanged();
     void providersChanged();
+    void providersErrorChanged();   // after each failed try too, with the same words
     void notification(const QString &method, const QVariant &params);
     void error(const QString &message);
 
@@ -77,6 +82,7 @@ private:
     void handleNotification(const QString &method, const QJsonValue &params);
     void reloadAll();
     void reloadProviders(int attempt = 0);
+    void setProvidersError(const QString &error);
 
     QLocalSocket m_socket;
     QTimer m_reconnect;
@@ -96,4 +102,6 @@ private:
     QList<int> m_jobOrder;
     QHash<QString, QVariantMap> m_providers;
     QStringList m_providerOrder;
+    QString m_providersError;
+    int m_providersAsk = 0;          // the newest request: an older one's retries stop
 };
