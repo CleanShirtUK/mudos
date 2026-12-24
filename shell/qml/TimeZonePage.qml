@@ -5,19 +5,32 @@ import Mudos
 // now. From setup (onChosen carries setup on) and System › Time zone.
 SubPage {
     id: page
-    title: "Time zone"
+    title: qsTr("Time zone")
     property var info: ({ zones: [] })
     property string region: ""
     property var onChosen: null
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
-    Component.onCompleted: Backend.call("system.timezone", {}, (r, e) => { if (!e && r) page.info = r })
+    loading: !loaded
+    onRetry: refresh
+    function refresh() {
+        Backend.call("system.timezone", {}, (r, e) => {
+            if (page.answered(e || (r ? "" : qsTr("no answer")))) page.info = r
+        })
+    }
+    Component.onCompleted: refresh()
     readonly property var zones: info.zones || []
     readonly property var regions: zones.map(z => z.region).filter((r, i, all) => all.indexOf(r) === i)
     function zone(id) { return zones.find(z => z.id === id) || null }
     readonly property var current: zone(info.zone || "")
     readonly property var suggested: info.suggested && info.suggested !== info.zone ? zone(info.suggested) : null
-    function label(z) { return z ? (z.region === "Other" ? z.city : z.city + ", " + z.region) : "" }
+    function label(z) { return z ? (z.region === "Other" ? z.city : z.city + ", " + regionName(z.region)) : "" }
+
+    // The zone list's own names for the oceans are adjectives ("Indian").
+    function regionName(r) {
+        return r === "Indian" ? qsTr("Indian Ocean") : r === "Atlantic" ? qsTr("Atlantic Ocean")
+             : r === "Pacific" ? qsTr("Pacific Ocean") : r === "Arctic" ? qsTr("Arctic Ocean") : r
+    }
 
     onBack: function() {
         if (!page.region) return false
@@ -29,7 +42,7 @@ SubPage {
 
     function choose(id) {
         Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: id }, () => {
-            page.shell.toast("Time zone set: " + page.label(page.zone(id)), "good")
+            page.shell.toast(qsTr("Time zone set: %1").arg(page.label(page.zone(id))), "good")
             const next = page.onChosen
             page.shell.pop(page)
             if (next) next(id)
@@ -37,15 +50,9 @@ SubPage {
     }
 
     aside: ({
-        title: "Time zone",
-        about: "Sets the console's clock: the time on Home, in saves and in games. "
-             + "Choose the place nearest you in the same zone.",
-        facts: [
-            { label: "Now", value: page.current ? page.label(page.current) + " (" + page.current.offset + ")" : "Not set (UTC)",
-              tone: page.info.chosen ? "good" : "" },
-            { label: "Suggested", value: page.suggested ? page.label(page.suggested) : "—" },
-        ],
-        note: "Change it any time in System › Time zone." })
+        title: page.current ? page.label(page.current) : qsTr("Not set"),
+        about: qsTr("Sets the clock on Home, in saves and in games. Pick the place nearest you."),
+        facts: page.current ? [{ label: qsTr("Difference from UTC"), value: page.current.offset }] : [] })
 
     MenuList {
         id: list
@@ -57,10 +64,10 @@ SubPage {
                   text: z.city, detail: z.id === page.info.zone ? z.offset + "  ✓" : z.offset,
                   busy: Busy.about("timezone") === z.id ? Busy.text("timezone") : "",
                   action: () => page.choose(z.id) }))
-            : (page.suggested ? [{ text: "Use " + page.label(page.suggested), detail: "Suggested", busy: Busy.text("timezone"),
+            : (page.suggested ? [{ text: qsTr("Use %1").arg(page.suggested.city), detail: qsTr("Suggested"), busy: Busy.text("timezone"),
                                    action: () => page.choose(page.suggested.id) }] : [])
               .concat(page.regions.map(r => ({
-                  text: r, detail: page.current && page.current.region === r ? page.current.city : "",
+                  text: page.regionName(r), detail: page.current && page.current.region === r ? page.current.city : "",
                   action: () => { page.region = r
                                   const at = page.zones.filter(z => z.region === r).findIndex(z => z.id === page.info.zone)
                                   Qt.callLater(() => list.currentIndex = Math.max(0, at)) } })))

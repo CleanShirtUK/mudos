@@ -1,0 +1,45 @@
+"""The shell's settings pages, read as text: slips that leave a setting out of
+reach without any error."""
+import re
+import unittest
+from pathlib import Path
+
+QML = Path(__file__).resolve().parents[2] / "shell" / "qml"
+
+
+class SystemMenu(unittest.TestCase):
+    def test_every_setting_is_in_one_section(self):
+        # "Language and region" was in no section: Liquid and Blades never showed it.
+        text = (QML / "SystemTab.qml").read_text()
+        items, sections = text.split("readonly property var sections:", 1)
+        ids = re.findall(r'\{ id: "(\w+)"', items.split("readonly property var items:", 1)[1])
+        listed = re.findall(r'"(\w+)"', " ".join(re.findall(r"rows\(\[(.*?)\]\)", sections)))
+        self.assertGreater(len(ids), 15)
+        self.assertEqual(sorted(ids), sorted(listed))
+
+
+class NoController(unittest.TestCase):
+    def test_reads_what_the_daemon_answers(self):
+        # Without Bluetooth the daemon answers {active: false, error}; the
+        # screen looked for `available` and said it was still searching.
+        text = (QML / "NoControllerOverlay.qml").read_text()
+        self.assertIn("r.active !== false", text)
+        self.assertNotIn("r.available", text)
+
+
+    def test_a_failed_first_answer_is_shown(self):
+        # Time zone and About ignored an error: an empty list, or blank facts.
+        for page in ("TimeZonePage", "AboutPage"):
+            text = (QML / f"{page}.qml").read_text()
+            self.assertIn("page.answered(", text, page)
+            self.assertIn("onRetry:", text, page)
+
+    def test_setup_steps_start_on_their_first_row(self):
+        # "Skip for now" (the second row) left the second row selected on the
+        # next step too.
+        text = (QML / "OnboardingPage.qml").read_text()
+        self.assertIn("onStepChanged: Qt.callLater(() => { buttons.currentIndex = 0;", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,54 +23,42 @@ FocusScope {
 
     readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
     readonly property var finished: Backend.jobs.filter(j => j.state === "done" || j.state === "failed")
-    readonly property var fgSettings: frameGen.settings || {}
 
     readonly property var items: [
-        { text: "Frame generation", icon: "sparkle", subtitle: "Lossless Scaling",
-          detail: !frameGen.settings ? "" : frameGen.reason ? "Needs setting up" : "Per game",
+        { id: "framegen", text: qsTr("Frame generation"), icon: "sparkle",
+          detail: !frameGen.settings ? "" : frameGen.reason ? qsTr("Needs setting up") : "",
           action: () => tab.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: tab.shell }),
-          panel: { title: "Frame generation",
-                   about: "Smoother motion: extra frames generated between the ones a game draws. "
-                        + "Turned on for each game from its page, for games that cannot reach the screen's refresh rate.",
-                   facts: frameGen.reason ? [{ label: "Status", value: "Needs setting up", tone: "warn" }]
-                        : !frameGen.settings ? [] : [
-                       { label: "Status", value: "Ready", tone: "good" },
-                       { label: "Turned on", value: qsTr("Per game, from its page") },
-                       { label: "Multiplier", value: fgSettings.multiplier + "×" },
-                       { label: "Motion quality", value: Math.round(fgSettings.flowScale * 100) + "%" },
-                   ],
-                   note: frameGen.reason || "Each game's page can turn it on or off for that game." } },
-        { text: qsTr("Files from phone or computer"), icon: "phone", subtitle: qsTr("Inbox"),
-          detail: (companion.devices || []).length ? (companion.devices.length === 1 ? "1 device" : companion.devices.length + " devices") : "",
+          panel: { title: qsTr("Frame generation"),
+                   about: qsTr("Makes slow games look smoother by drawing extra frames between the real ones. Turn it on for a game from that game's page."),
+                   note: frameGen.reason || "" } },
+        { text: qsTr("Files from phone or computer"), icon: "phone",
+          detail: (companion.devices || []).length ? (companion.devices.length === 1 ? qsTr("1 device") : qsTr("%1 devices").arg(Format.number(companion.devices.length))) : "",
           action: () => tab.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: tab.shell }),
           panel: { title: qsTr("Files from phone or computer"),
-                   about: "Send ROMs, firmware and keys from a phone or laptop on the same network, "
-                        + "and type long keys there instead of here.",
+                   about: qsTr("Send game files to the console from a phone or computer on the same network, and type long passwords there instead of here."),
                    facts: companion.running ? [
-                       { label: "Address", value: (companion.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "") },
-                       { label: "Paired devices", value: String((companion.devices || []).length) },
-                   ] : [{ label: "Status", value: "Not running", tone: "bad" }],
+                       { label: qsTr("Address"), value: (companion.url || "").replace(/^https?:\/\//, "").replace(/\/$/, "") },
+                   ] : companion.running === false ? [{ label: qsTr("Status"), value: qsTr("Not running"), tone: "bad" }] : [],
                    qr: companion.running ? companion.url : "",
-                   qrCaption: qsTr("Scan with a phone, or open this tool for a computer pairing code.") } },
-        { text: "Downloads", icon: "download",
-          detail: active.length ? active.length + " active" : "",
+                   qrCaption: qsTr("Scan this with a phone. For a computer, open this page to get a code.") } },
+        { text: qsTr("Downloads"), icon: "download",
+          detail: active.length ? qsTr("%1 active").arg(Format.number(active.length)) : "",
           action: () => tab.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: tab.shell }),
-          panel: { title: "Downloads",
-                   about: active.length ? "Installing now, and waiting their turn." : "Nothing is installing.",
+          panel: { title: qsTr("Downloads"),
+                   about: active.length ? "" : qsTr("Nothing is installing."),
                    facts: active.map(j => ({ label: j.title,
-                                             value: j.state === "queued" ? "Waiting"
-                                                  : (j.progress >= 0 ? Math.round(j.progress * 100) + "%" : j.stage || "…") }))
+                                             value: j.state === "queued" ? qsTr("Waiting")
+                                                  : (j.progress >= 0 ? qsTr("%1%").arg(Format.number(j.progress * 100)) : j.stage || "…") }))
                           .concat(finished.slice(-4).reverse().map(j => ({
-                              label: j.title, value: j.state === "done" ? "Done" : "Failed",
-                              tone: j.state === "done" ? "good" : "bad" }))),
-                   note: active.length ? "" : "Games you install from Available show their progress here." } },
+                              label: j.title, value: j.state === "done" ? qsTr("Done") : qsTr("Failed"),
+                              tone: j.state === "done" ? "" : "bad" }))) } },
     ]
 
     Text {
         visible: tab.showTitle
         x: tab.side
         y: tab.topInset
-        text: "Tools"
+        text: qsTr("Tools")
         color: Theme.text
         font.family: Theme.displayFont
         font.capitalization: Theme.displayCaps
@@ -100,6 +88,6 @@ FocusScope {
         pill: tab.footer <= 0
         anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin
                   rightMargin: tab.footer > 0 ? 6 : Theme.margin; bottomMargin: tab.footer > 0 ? (tab.footer - height) / 2 : 48 }
-        hints: [{ button: "a", text: "Open" }]
+        hints: [{ button: "a", text: qsTr("Open") }]
     }
 }

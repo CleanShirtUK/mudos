@@ -72,230 +72,195 @@ FocusScope {
     readonly property var accounts: Backend.providers.filter(p => p.needsAccount)
     readonly property var themeName: ((Themes.available.find(t => t.id === Themes.current) || {}).name || "")
 
+    // `id` names the row for the sections below; every row must be in one
+    // (daemon/tests/test_shell_settings.py), or this menu never shows it.
     readonly property var items: [
-        { text: "Network & Wi-Fi", icon: "wifi",
+        { id: "network", text: qsTr("Network & Wi-Fi"), icon: "wifi",
           // Not answered yet (just after a start): not "Offline".
-          detail: netStatus.online === undefined ? "Checking…" : netStatus.online ? (netStatus.connection || "Online") : "Offline",
+          detail: netStatus.online === undefined ? qsTr("Checking…") : netStatus.online ? (netStatus.connection || qsTr("Online")) : qsTr("Offline"),
           pending: netStatus.online === undefined,
           action: () => tab.open("NetworkPage.qml"),
-          panel: { title: "Network & Wi-Fi",
-                   about: "Connect to Wi-Fi networks, check signal strength, or view your console's IP address.",
-                   facts: [
-                       { label: "Status", value: netStatus.online === undefined ? "Checking…" : netStatus.online ? "Online" : "Not connected",
-                         tone: netStatus.online === undefined ? "" : netStatus.online ? "good" : "warn" },
-                       { label: "Connection", value: netStatus.connection || "—" },
-                       { label: "IP address", value: netStatus.address || "—" },
-                   ] } },
-        { text: "Artwork & Game Info", icon: "picture",
-          detail: metadata.igdb && metadata.sgdb ? "Enhanced" : "",
+          panel: { title: qsTr("Network & Wi-Fi"),
+                   about: netStatus.online === false ? qsTr("Join a Wi-Fi network, or plug in a network cable.") : "",
+                   facts: netStatus.online ? [
+                       { label: qsTr("Connected to"), value: netStatus.connection || "—" },
+                       { label: qsTr("Address"), value: netStatus.address || "—" },
+                   ] : [] } },
+        { id: "artwork", text: qsTr("Artwork and game details"), icon: "picture",
           action: () => tab.open("MetadataPage.qml"),
-          panel: { title: "Artwork & Game Info",
-                   about: "Games get artwork from their stores without any setup. Optional: free IGDB and "
-                        + "SteamGridDB keys add richer descriptions, series and more artwork. Skip anytime.",
+          panel: { title: qsTr("Artwork and game details"),
+                   about: qsTr("Pictures and descriptions come from your stores by themselves. With two free website accounts, Mudos can fill in what is missing."),
                    facts: [
-                       { label: "IGDB (optional)", value: metadata.igdb ? "Key saved" : "Not used", tone: metadata.igdb ? "good" : "" },
-                       { label: "SteamGridDB (optional)", value: metadata.sgdb ? "Key saved" : "Not used", tone: metadata.sgdb ? "good" : "" },
-                       { label: "Lookups", value: metadata.running ? (metadata.total ? "Looking up " + metadata.done + " of " + metadata.total : "Looking up…")
-                                                : metadata.error ? metadata.error : "Up to date",
-                         tone: metadata.error ? "bad" : "" },
-                   ] } },
-        { text: "Accounts", icon: "key",
-          detail: accounts.filter(p => p.account).length + " of " + accounts.length + " signed in",
+                       { label: "IGDB", value: metadata.igdb ? qsTr("In use") : qsTr("Not used") },
+                       { label: "SteamGridDB", value: metadata.sgdb ? qsTr("In use") : qsTr("Not used") },
+                   ].concat(metadata.running ? [{ label: qsTr("Looking up"), value: metadata.total
+                                ? qsTr("%1 of %2").arg(Format.number(metadata.done)).arg(Format.number(metadata.total)) : "…" }]
+                          : metadata.error ? [{ label: qsTr("Last search"), value: metadata.error, tone: "bad" }] : []) } },
+        { id: "accounts", text: qsTr("Accounts"), icon: "key",
+          detail: qsTr("%1 of %2 signed in").arg(Format.number(accounts.filter(p => p.account).length)).arg(Format.number(accounts.length)),
           action: () => tab.open("AccountsPage.qml"),
-          panel: { title: "Accounts",
-                   about: "Each store is signed in to once, here; the console keeps you signed in.",
+          panel: { title: qsTr("Accounts"),
+                   about: qsTr("Sign in to a store to see and install the games you own there."),
                    facts: accounts.map(p => ({ label: p.name,
-                                               value: p.account ? p.account.name : "Not signed in",
-                                               tone: p.account ? "" : "warn" }))
-                          .concat(accounts.filter(p => p.client && p.account && !p.client.signedIn).map(p => ({
-                              label: p.name + " (some games)", value: "Needs signing in", tone: "warn" }))) } },
-        { text: "Appearance", icon: "palette",
+                                               value: !p.account ? qsTr("Not signed in")
+                                                    : p.client && !p.client.signedIn ? qsTr("One more sign-in needed") : p.account.name,
+                                               tone: p.account && p.client && !p.client.signedIn ? "warn" : "" })) } },
+        { id: "appearance", text: qsTr("Appearance"), icon: "palette",
           detail: themeName,
           action: () => tab.open("AppearancePage.qml"),
-          panel: { title: "Appearance",
-                   about: "The console's look: its theme, and the colour it is drawn in.",
-                   facts: [{ label: "Theme", value: themeName }, { label: "Colour", value: Theme.currentFlavour.name }] } },
-        { text: "Controllers", icon: "gamepad",
-          detail: Gamepad.controllers.length + " connected",
+          panel: { title: qsTr("Appearance"),
+                   about: qsTr("The console's theme and its colour."),
+                   facts: [{ label: qsTr("Theme"), value: themeName }, { label: qsTr("Colour"), value: Theme.currentFlavour.name }] } },
+        { id: "controllers", text: qsTr("Controllers"), icon: "gamepad",
+          detail: qsTr("%1 connected").arg(Format.number(Gamepad.controllers.length)),
           action: () => tab.open("ControllersPage.qml"),
-          panel: { title: "Controllers",
-                   about: Gamepad.controllers.length ? "Connected now. Open to see which is which: the one you pick rumbles."
-                                                     : "No controllers connected. Pair one over Bluetooth or plug one in.",
+          panel: { title: qsTr("Controllers"),
+                   about: Gamepad.controllers.length ? "" : qsTr("None connected. Plug one in, or open this page to pair one."),
                    facts: Gamepad.controllers.map(c => ({
-                       label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
-                       value: c.name + (c.wired ? ", wired" : c.battery >= 0 ? ", " + c.battery + "%" : ""),
+                       label: c.player >= 0 ? qsTr("Player %1").arg(Format.number(c.player + 1)) : qsTr("Not playing"),
+                       value: c.wired ? qsTr("%1, wired").arg(c.name)
+                              : c.battery >= 0 ? qsTr("%1, %2%").arg(c.name).arg(Format.number(c.battery)) : c.name,
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
-        { text: "Performance overlay", icon: "sparkle",
-          detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
+        { id: "perf", text: qsTr("Performance overlay"), icon: "sparkle",
+          detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : qsTr("Off"),
           pending: !tab.known.perf,
           action: () => tab.open("PerfOverlayPage.qml"),
-          panel: { title: "Performance overlay",
-                   about: "Frame rate, temperatures and more, shown in a corner while you play. "
-                        + "Choose how much here; the Guide menu changes it during a game.",
-                   facts: [
-                       { label: "Default", value: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
-                         tone: tab.perfOverlay.level > 0 ? "good" : "" },
-                       { label: "Overlay", value: tab.perfOverlay.installed ? "Ready" : "Not installed",
-                         tone: tab.perfOverlay.installed ? "good" : "warn" },
-                   ] } },
-        { text: "Streaming", icon: "stream",
-          detail: !streaming.installed ? "" : streaming.enabled ? "On" : "Off",
+          panel: { title: qsTr("Performance overlay"),
+                   about: qsTr("Shows how fast a game is running, and how hot the console is, in a corner while you play."),
+                   facts: tab.known.perf && !tab.perfOverlay.installed ? [
+                       { label: qsTr("Status"), value: qsTr("Not installed"), tone: "warn" },
+                   ] : [] } },
+        { id: "streaming", text: qsTr("Streaming"), icon: "stream",
+          detail: !streaming.installed ? "" : streaming.enabled ? qsTr("On") : qsTr("Off"),
           action: () => tab.open("StreamingPage.qml"),
-          panel: { title: "Streaming",
-                   about: "Play the console on a phone, tablet, TV or computer with Moonlight.",
-                   facts: [
-                       { label: "Status", value: !streaming.installed ? "Not installed" : streaming.enabled ? "On" : "Off",
-                         tone: streaming.enabled ? "good" : "" },
-                       { label: "Paired devices", value: String((streaming.devices || []).length) },
-                   ] } },
-        { text: "Storage", icon: "disk",
-          detail: storage.total ? Format.bytes(storage.free) + " free" : "",
+          panel: { title: qsTr("Streaming"),
+                   about: qsTr("Play this console's games on a phone, tablet, TV or computer, with the free Moonlight app."),
+                   facts: streaming.enabled ? [
+                       { label: qsTr("Paired devices"), value: Format.number((streaming.devices || []).length) },
+                   ] : [] } },
+        { id: "storage", text: qsTr("Storage"), icon: "disk",
+          detail: storage.total ? qsTr("%1 free").arg(Format.bytes(storage.free)) : "",
           pending: !tab.known.storage,
           action: () => tab.open("StoragePage.qml"),
-          panel: { title: "Storage",
-                   about: "Manage internal storage, microSD cards, USB drives, default install location, and move games between drives.",
+          panel: { title: qsTr("Storage"),
+                   about: qsTr("See what fills each drive, move or uninstall games, and set up a memory card or USB drive."),
                    facts: storage.total ? [
-                       { label: "Free", value: Format.bytes(storage.free), tone: storage.free < storage.total * 0.05 ? "warn" : "good" },
-                       { label: "Used", value: Format.bytes(storage.used) },
-                       { label: "Drive size", value: Format.bytes(storage.total) },
+                       { label: qsTr("Free"), value: Format.bytes(storage.free), tone: storage.free < storage.total * 0.05 ? "warn" : "" },
+                       { label: qsTr("Used"), value: Format.bytes(storage.used) },
                    ] : [] } },
-        { text: "Windows Game Compatibility Settings", icon: "tools",
-          detail: "",
+        { id: "runners", text: qsTr("Windows games"), icon: "tools",
           action: () => tab.open("RunnersPage.qml"),
-          panel: { title: "Windows Game Compatibility",
-                   about: "Windows games play here through Proton, a compatibility layer. Mudos picks a good "
-                        + "version for each game by itself; here you can choose your own default or get newer versions.",
-                   facts: [
-                       { label: "Default", value: tab.runnersInfo.defaultProton || "Automatic", tone: tab.runnersInfo.defaultProton ? "good" : "" },
-                       { label: "Installed builds", value: String((tab.runnersInfo.installed || []).length) },
-                   ] } },
-        { text: "Saves", icon: "folder",
+          panel: { title: qsTr("Windows games"),
+                   about: qsTr("Windows games run through a program called Proton. Mudos picks a version that works for each game; here you can choose another or get newer ones."),
+                   facts: [{ label: qsTr("Version used"), value: tab.runnersInfo.defaultProton || qsTr("Automatic") }] } },
+        { id: "saves", text: qsTr("Saves"), icon: "folder",
           // An address from setup whose key was never added: say it is
           // unfinished, not just off (B12).
-          detail: homeSaves.on ? "Home server" : homeSaves.host && !homeSaves.hostKey ? "Finish setting up" : "",
+          detail: homeSaves.on ? qsTr("Home computer") : homeSaves.host && !homeSaves.hostKey ? qsTr("Finish setting up") : "",
           action: () => tab.open("HomeSavesPage.qml"),
-          panel: { title: "Saves",
-                   about: "Store games sync with their store's cloud and emulated games with RomM. "
-                        + "Games no store keeps saves for can back up to a computer at home.",
-                   facts: [{ label: "Home server", value: homeSaves.on ? homeSaves.user + "@" + homeSaves.host
-                                                        : homeSaves.host && !homeSaves.hostKey ? "Not finished: needs your password once"
-                                                        : homeSaves.host ? "Off" : "Not set up",
-                             tone: homeSaves.on ? "good" : homeSaves.host && !homeSaves.hostKey ? "warn" : "" }] } },
+          panel: { title: qsTr("Saves"),
+                   about: qsTr("Most stores keep your saves online by themselves. For games that don't, Mudos can copy the saves to a computer at home."),
+                   facts: [{ label: qsTr("Home computer"), value: homeSaves.on ? homeSaves.host
+                                                        : homeSaves.host && !homeSaves.hostKey ? qsTr("Needs your password once")
+                                                        : homeSaves.host ? qsTr("Off") : qsTr("Not set up"),
+                             tone: !homeSaves.on && homeSaves.host && !homeSaves.hostKey ? "warn" : "" }] } },
         Ui.hardwareProfile === "bc250"
-            ? { text: "BC-250 Hardware", icon: "sparkle",
+            ? { id: "bc250", text: qsTr("BC-250 hardware"), icon: "sparkle",
                 detail: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "",
                 action: () => tab.open("Bc250TuningPage.qml"),
-                panel: { title: "BC-250 Hardware",
-                         about: "Unlock more graphics power, tune speeds and cooling, and choose how much memory games get for graphics. Every change is tested, and one reset puts it back.",
+                panel: { title: qsTr("BC-250 hardware"),
+                         about: qsTr("Unlock more graphics power, and set speeds, cooling and graphics memory. Every change is tested, and one reset puts it all back."),
                          facts: [
-                             { label: "Graphics cores", value: (bc250.cu ? bc250.cu.activeCus : 24) + " of 40" },
+                             { label: qsTr("Graphics cores"), value: qsTr("%1 of 40").arg(Format.number(bc250.cu ? bc250.cu.activeCus : 24)) },
                              { label: qsTr("Processor temperature"), value: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "—" },
-                             { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
-                                                    + (bc250.sensors && bc250.sensors.fanRpm != null ? ", " + bc250.sensors.fanRpm + " RPM" : "") },
+                             { label: qsTr("Fan"), value: bc250.sensors && bc250.sensors.fanRpm != null ? qsTr("%1 RPM").arg(Format.number(bc250.sensors.fanRpm)) : "—" },
                          ] } } : null,
-        { text: "Updates", icon: "download",
-          detail: Boot.bootedSnapshot >= 0 ? qsTr("Running from Snapshot #%1").arg(Format.number(Boot.bootedSnapshot))
-                  : (tab.updates.run || {}).state === "running" ? "Updating…"
-                  : tab.updates.restart ? "Restart to finish"
-                  : tab.updates.systemAvailable ? "Update available" : "",
+        { id: "updates", text: qsTr("Updates"), icon: "download",
+          detail: Boot.bootedSnapshot >= 0 ? qsTr("Earlier version running")
+                  : (tab.updates.run || {}).state === "running" ? qsTr("Updating…")
+                  : tab.updates.restart ? qsTr("Restart to finish")
+                  : tab.updates.systemAvailable ? qsTr("Update available") : "",
           action: () => tab.open("UpdatesPage.qml"),
-          panel: { title: "Updates",
+          panel: { title: qsTr("Updates"),
                    about: Boot.bootedSnapshot >= 0
-                        ? qsTr("Running from Snapshot #%1. Restore it permanently or return to the main system before updating.").arg(Format.number(Boot.bootedSnapshot))
-                        : "Games, ports, apps and Proton update by themselves when nothing is playing. "
-                        + "Updates to the system itself wait for you.",
+                        ? qsTr("The console started from an earlier version (number %1). Open this page to keep it, or to go back to the latest one.").arg(Format.number(Boot.bootedSnapshot))
+                        : qsTr("Games and apps update by themselves when nothing is playing. Mudos and the system wait for you."),
                    facts: [
                        { label: qsTr("Mudos"),
-                         value: tab.updates.release
-                                ? qsTr("%1 → %2").arg((tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—").arg(tab.updates.release.tag)
-                                : ((tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—"),
-                         tone: tab.updates.release ? "warn"
-                               : tab.updates.checked && !tab.updates.checking && !tab.updates.unavailable && !tab.updates.error ? "good" : "" },
+                         value: tab.updates.release ? qsTr("%1 is ready").arg(tab.updates.release.tag)
+                                : ((tab.updates.installed || {}).tag || ((tab.updates.installed || {}).commit || "").slice(0, 7) || "—") },
                        { label: qsTr("System"),
                          value: tab.updates.checking ? qsTr("Checking…")
                                 : tab.updates.packages
-                                  ? (tab.updates.packages === 1 ? qsTr("1 package") : qsTr("%1 packages").arg(Format.number(tab.updates.packages)))
+                                  ? (tab.updates.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(tab.updates.packages)))
                                   : tab.updates.error ? qsTr("Couldn’t check")
                                   : tab.updates.unavailable ? qsTr("Unavailable")
                                   : tab.updates.checked ? qsTr("Up to date") : qsTr("Not checked yet"),
-                         tone: tab.updates.packages ? "warn" : tab.updates.error ? "bad"
-                               : tab.updates.checked && !tab.updates.checking && !tab.updates.unavailable ? "good" : "" },
+                         tone: tab.updates.error && !tab.updates.packages ? "bad" : "" },
                    ] } },
-        { text: "Time zone", icon: "about",
+        { id: "timezone", text: qsTr("Time zone"), icon: "about",
           detail: tab.timezone.zone ? tab.timezone.zone.split("/").pop().replace(/_/g, " ") : "UTC",
           pending: !tab.known.timezone,
           action: () => tab.open("TimeZonePage.qml"),
-          panel: { title: "Time zone",
-                   about: "The console's clock follows it: the time on Home, in saves and in games.",
-                   facts: [{ label: "Now", value: tab.timezone.zone ? tab.timezone.zone.replace(/_/g, " ") : "Not set (UTC)",
-                             tone: tab.timezone.chosen ? "good" : "" }] } },
-        { text: qsTr("Language and region"), icon: "about",
+          panel: { title: qsTr("Time zone"),
+                   about: qsTr("Sets the clock on Home, in saves and in games.") } },
+        { id: "region", text: qsTr("Language and region"), icon: "about",
           detail: Regional.formatId ? Regional.formatLabel : qsTr("System default"),
           action: () => tab.open("RegionalPage.qml"),
           panel: { title: qsTr("Language and region"),
-                   about: qsTr("Choose how the console shows dates, times, numbers and temperatures.") } },
-        { text: "Reset", icon: "power",
+                   about: qsTr("How the console writes dates, times and numbers.") } },
+        { id: "reset", text: qsTr("Reset"), icon: "power",
           action: () => tab.open("ResetPage.qml"),
-          panel: { title: "Reset",
-                   about: "Reset Mudos (settings back to the start, setup again; games, saves and sign-ins stay), "
-                        + "or a factory restore (everything of yours erased)." } },
-        { text: "Remote access", icon: "tools",
-          detail: tab.remote.enabled ? "On" : "",
+          panel: { title: qsTr("Reset"),
+                   about: qsTr("Put the settings back to how they started and keep your games, or erase everything before you give the console away.") } },
+        { id: "remote", text: qsTr("Remote access"), icon: "tools",
+          detail: tab.remote.enabled ? qsTr("On") : qsTr("Off"),
           action: () => tab.open("RemoteAccessPage.qml"),
-          panel: { title: "Remote access",
-                   about: "Sign in to the console over SSH from a computer at home, and save its logs, "
-                        + "to look into a problem. Off until you turn it on.",
-                   facts: [{ label: "Status", value: tab.remote.enabled ? "On" : "Off", tone: tab.remote.enabled ? "good" : "" }] } },
-        { text: qsTr("Display & sleep"), icon: "moon",
+          panel: { title: qsTr("Remote access"),
+                   about: qsTr("For support and developers: control the console with typed commands from a computer at home, or save its logs. Leave it off if unsure.") } },
+        { id: "display", text: qsTr("Display & sleep"), icon: "moon",
           detail: tab.shell && tab.shell.idle ? (tab.shell.idle.offMinutes ? qsTr("Off after %1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Always on")) : "",
           action: () => tab.open("DisplaySleepPage.qml"),
           panel: { title: qsTr("Display & sleep"),
-                   about: qsTr("How long the console waits, with nothing pressed, before it dims the display, turns it off and sleeps."),
+                   about: qsTr("How long the console waits, with nothing pressed, before it saves power."),
                    facts: tab.shell && tab.shell.idle ? [
                        { label: qsTr("Dim"), value: tab.shell.idle.dimMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.dimMinutes)) : qsTr("Never") },
                        { label: qsTr("Display off"), value: tab.shell.idle.offMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.offMinutes)) : qsTr("Never") },
                        { label: qsTr("Sleep"), value: tab.shell.idle.sleepMinutes ? qsTr("%1 min").arg(Format.number(tab.shell.idle.sleepMinutes)) : qsTr("Never") },
                    ] : [] } },
-        { text: "Power", icon: "power",
+        { id: "quick", text: qsTr("Sound, Bluetooth and brightness"), icon: "sparkle",
+          action: () => tab.shell.openHomeQuick(),
+          panel: { title: qsTr("Sound, Bluetooth and brightness"),
+                   about: qsTr("Opens Quick settings. The Guide button opens it from anywhere, also during a game.") } },
+        { id: "power", text: qsTr("Power"), icon: "power",
           action: () => tab.shell.openPowerMenu(),
-          panel: { title: "Power", about: tab.shell && tab.shell.canSuspend ? "Sleep, restart or turn off the console."
-                                                                             : "Restart or turn off the console.",
-                   note: "Holding the Guide button opens this from anywhere, also during a game." } },
-        { text: "About this console", icon: "about",
+          panel: { title: qsTr("Power"), about: tab.shell && tab.shell.canSuspend ? qsTr("Sleep, restart or turn off the console.")
+                                                                             : qsTr("Restart or turn off the console."),
+                   note: qsTr("Hold the Guide button to open this from anywhere, also during a game.") } },
+        { id: "about", text: qsTr("About this console"), icon: "about",
           action: () => tab.open("AboutPage.qml"),
-          panel: { title: "About this console",
-                   facts: [
-                       { label: "Software", value: "Mudos " + Qt.application.version },
-                       { label: "Profile", value: Ui.hardwareProfile.toUpperCase() },
-                       { label: "Console service", value: Backend.connected ? "Running" : "Not running",
-                         tone: Backend.connected ? "good" : "bad" },
-                   ] } },
+          panel: { title: qsTr("About this console"),
+                   facts: [{ label: qsTr("Version"), value: "Mudos " + Qt.application.version }]
+                          .concat(Backend.connected ? [] : [{ label: qsTr("Mudos service"), value: qsTr("Not running"), tone: "bad" }]) } },
     ].filter(x => x)
 
-    // The menu has two levels: the sections (Console, Tools, Accounts &
-    // Cloud, Look, Advanced), and, opened with A, that section's settings;
-    // B goes back up. (`items` stays flat for the layouts that draw their
-    // own list.)
-    function row(text) { return tab.items.find(r => r.text === text) }
-    readonly property var advancedRows: ["Windows Game Compatibility Settings", "Artwork & Game Info", "BC-250 Hardware", "Remote access", "Reset"]
-                                        .map(t => row(t)).filter(x => x)
+    // The menu has two levels: the sections, and, opened with A, that
+    // section's settings; B goes back up. (`items` stays flat for the layouts
+    // that draw their own list.)
+    function rows(ids) { return ids.map(id => tab.items.find(r => r.id === id)).filter(x => x) }
     readonly property var sections: [
         { key: "console", text: qsTr("Console"), icon: "power",
-          about: qsTr("The network, controllers, storage, updates, the time, the screen and power."),
-          rows: [row("Network & Wi-Fi"), row("Controllers"), row("Storage"), row("Updates"), row("Time zone"), row(qsTr("Display & sleep")), row("Power"), row("About this console")] },
-        { key: "tools", text: qsTr("Tools"), icon: "tools",
-          about: qsTr("Frame generation, files from other devices, and downloads."),
-          rows: tab.toolItems },
-        { key: "accounts", text: qsTr("Accounts & Cloud"), icon: "key",
-          about: qsTr("The stores and services you sign in to, saves kept in the cloud, and streaming."),
-          rows: [row("Accounts"), row("Saves"), row("Streaming")] },
-        { key: "look", text: qsTr("Look"), icon: "palette",
-          about: qsTr("The theme, and what the performance overlay shows during play."),
-          rows: [row("Appearance"), row("Performance overlay")] },
+          rows: rows(["network", "controllers", "quick", "storage", "updates", "timezone", "region", "power", "about"]) },
+        { key: "tools", text: qsTr("Files and downloads"), icon: "folder",
+          rows: tab.toolItems.filter(r => r.id !== "framegen") },
+        { key: "accounts", text: qsTr("Accounts and saves"), icon: "key",
+          rows: rows(["accounts", "saves", "streaming"]) },
+        { key: "look", text: qsTr("Appearance and display"), icon: "palette",
+          rows: rows(["appearance", "display", "perf"]).concat(tab.toolItems.filter(r => r.id === "framegen")) },
         { key: "advanced", text: qsTr("Advanced"), icon: "tools",
-          about: qsTr("Settings most people never need: Mudos chooses well by itself."),
-          rows: tab.advancedRows },
-    ].map(g => Object.assign({}, g, { rows: (g.rows || []).filter(x => x) })).filter(g => g.rows.length > 0)
+          about: qsTr("Most people never need these: Mudos chooses well by itself."),
+          rows: rows(["runners", "artwork", "bc250", "remote", "reset"]) },
+    ].filter(g => (g.rows || []).length > 0)
     property string group: ""          // "" for the sections, else the open one's key
     property int groupAt: 0            // the section to come back to
     readonly property var openSection: sections.find(g => g.key === group) || null
@@ -320,14 +285,17 @@ FocusScope {
               text: g.text, icon: g.icon,
               subtitle: tab.firstRows(g.rows),
               action: () => tab.enter(i),
-              panel: { title: g.text, about: g.about,
-                       facts: g.rows.map(r => ({ label: r.text, value: r.detail || "", pending: !!r.pending })) } }))
+              // Only the rows that have something to say: the names are under the
+              // section's own already.
+              panel: { title: g.text, about: g.about || "",
+                       facts: g.rows.filter(r => r.detail || r.pending)
+                                    .map(r => ({ label: r.text, value: r.detail || "", pending: !!r.pending })) } }))
 
     Text {
         visible: tab.showTitle
         x: tab.side
         y: tab.topInset
-        text: "System"
+        text: qsTr("System")
         color: Theme.text
         font.family: Theme.displayFont
         font.capitalization: Theme.displayCaps
