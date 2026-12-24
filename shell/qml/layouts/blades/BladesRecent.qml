@@ -165,7 +165,7 @@ FocusScope {
                         readonly property bool label: index % 2 === 0
                         width: label ? Math.min(implicitWidth, facts.width * 0.3) : facts.width - facts.columnSpacing - labelWidth.width
                         text: facts.rows[Math.floor(index / 2)][label ? 0 : 1]
-                        color: label ? Qt.rgba(1, 1, 1, 0.62) : Qt.rgba(1, 1, 1, 0.92)
+                        color: label ? Qt.rgba(1, 1, 1, 0.8) : Qt.rgba(1, 1, 1, 0.92)
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
                         font.weight: label ? Font.DemiBold : Font.Normal

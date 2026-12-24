@@ -534,7 +534,7 @@ FocusScope {
             spacing: 28
             Text {
                 text: Format.sourceName(page.game)
-                color: Theme.accent
+                color: Theme.accentText
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold

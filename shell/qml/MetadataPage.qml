@@ -57,7 +57,7 @@ SubPage {
             width: parent.width
             wrapMode: Text.WordWrap
             text: page.progressText
-            color: page.status.error && !page.status.running ? Theme.warn : Theme.accent
+            color: page.status.error && !page.status.running ? Theme.warn : Theme.accentText
             font.family: Theme.font
             font.pixelSize: Theme.textBody
         }

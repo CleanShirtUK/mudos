@@ -36,6 +36,14 @@ QtObject {
     readonly property color paletteHighlight: Qt.hsla(_hue, Math.min(0.85, _sat * 0.72), 0.86, 1.0)
     readonly property color paletteDeep: Qt.hsla(_hue, Math.min(0.62, _sat * 0.55), 0.055, 1.0)
     readonly property color lineHighContrast: Qt.hsla(_hue, Math.min(0.90, _sat * 0.88), 0.78, 0.92)
+    // The accent as words. A theme whose panels are themselves strongly
+    // coloured names another colour: the accent cannot be read on them.
+    readonly property color accentText: c.accentText || accent
+    // Words on a fill of this colour (a badge): dark on a bright one.
+    function on(col) {
+        const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * lin(col.r) + 0.7152 * lin(col.g) + 0.0722 * lin(col.b) > 0.22 ? "#0d1216" : "#ffffff"
+    }
     // Secondary backdrop light harmonised with the chosen core colour.
     readonly property color accent2: paletteAnalogous
 

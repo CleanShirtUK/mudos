@@ -297,7 +297,7 @@ FocusScope {
                 spacing: 10
                 Text {
                     text: view.spot ? view.spot.kicker.toUpperCase() : ""
-                    color: Theme.accent
+                    color: Theme.accentText
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
                     font.weight: Font.Bold
@@ -332,7 +332,8 @@ FocusScope {
             }
         }
 
-        // The categories as a grid as wide as the spotlight, four across, its
+        // The categories as a grid as wide as the spotlight, four across (three
+        // where the page is narrow: Blades, between its edges), its
         // rows sharing the height left under it (no sideways scrolling).
         GridView {
             id: categories
@@ -343,7 +344,7 @@ FocusScope {
             y: spotlight.y + spotlight.height + (spotlight.visible ? 32 : 0) - gap / 2
             height: Math.max(0, parent.height - y - view.footRoom + gap / 2)
             readonly property real gap: 44   // room for the chosen tile's lens beside its neighbours' glass
-            readonly property int columns: 4
+            readonly property int columns: width / 4 - gap < 340 ? 3 : 4
             // Rows as many as last time (remembered): the cards keep their size
             // as the stores answer.
             readonly property int rows: Math.max(1, Math.ceil(Math.max(count, view.remembered.cards) / columns))

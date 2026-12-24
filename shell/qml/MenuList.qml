@@ -251,7 +251,7 @@ ListView {
             visible: row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift; bottom: parent.bottom; bottomMargin: 8 }
             text: row.modelData.heading || ""
-            color: list.onBlade ? "#444b51" : Theme.accent
+            color: list.onBlade ? "#444b51" : Theme.accentText
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold

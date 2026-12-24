@@ -108,7 +108,7 @@ Item {
                 id: badgeLabel
                 anchors.centerIn: parent
                 text: card.effectiveBadge
-                color: "white"
+                color: Theme.on(parent.color)
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 2
                 font.weight: Font.Bold

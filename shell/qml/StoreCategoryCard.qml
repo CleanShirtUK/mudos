@@ -58,8 +58,9 @@ Item {
     }
 
     // Three covers, fanned (the middle one in front) at the left; the words
-    // beside them. Sized from the card's height: the grid gives the room.
-    readonly property real coverH: Math.max(40, height - 56)
+    // beside them. Sized from the card's height, and never more than two
+    // fifths of a narrow card: the words need the rest.
+    readonly property real coverH: Math.max(40, Math.min(height - 56, width * 0.4 / 1.55 * 1.5))
     readonly property real coverW: coverH * 2 / 3
     Item {
         id: fan
@@ -112,7 +113,7 @@ Item {
                 width: 42; height: 11; radius: 5.5
                 rotation: 45
                 transformOrigin: Item.Left
-                color: card.selected ? Theme.accent : Theme.textDim
+                color: card.selected ? Theme.accentText : Theme.textDim
             }
         }
     }
@@ -134,7 +135,7 @@ Item {
         Text {
             width: parent.width
             text: card.line
-            color: card.selected ? Theme.accent : Theme.textDim
+            color: card.selected ? Theme.accentText : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold

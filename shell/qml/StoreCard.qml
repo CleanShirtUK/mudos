@@ -138,7 +138,7 @@ Item {
             id: system
             anchors.centerIn: parent
             text: card.port ? (card.port.designation || (card.port.consoles || []).join(", ") || "Port") : ""
-            color: "white"
+            color: Theme.on(parent.color)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold
@@ -159,7 +159,7 @@ Item {
             text: card.game.freeFrom ? qsTr("Free %1").arg(Format.date(new Date(card.game.freeFrom)))
                 : card.best.free && card.best.freeToKeep
                     ? qsTr("Free until %1").arg(Format.date(new Date(card.best.until))) : "−" + card.game.discount + "%"
-            color: "white"
+            color: Theme.on(parent.color)
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2
             font.weight: Font.Bold
