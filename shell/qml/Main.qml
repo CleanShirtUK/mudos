@@ -46,8 +46,8 @@ Window {
         if (!id) return
         const sleep = method === "system.sleep"
         toast(said, "info", "", sleep ? "sleep" : "power-off", sleep ? 1500 : 8000)
-        // Its sound ends before the console does.
-        powerSoon.interval = Sounds.lead(sleep ? "sleep" : "power-off", 750)
+        // Its sound is under way before the console goes, when there is one.
+        powerSoon.interval = Sounds.lead(sleep ? "sleep" : "power-off", 300)
         powerSoon.go = () => Busy.call("power", id, method, {}, null, { limit: Infinity })
         powerSoon.restart()
     }
@@ -1401,10 +1401,10 @@ Window {
         built = true
         console.info("boot: first frame")   // the splash, continuing Plymouth's
         Qt.callLater(buildHome)
+        Qt.callLater(Sounds.begin)
     }
 
     Component.onCompleted: {
-        if (!Sounds.enabled) console.info("sounds: off")   // makes Sounds now: its files are ready before the boot sound
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown

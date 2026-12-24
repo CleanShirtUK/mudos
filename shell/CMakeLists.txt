@@ -10,6 +10,7 @@ find_package(SDL3 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-xtest xcb-keysyms)
 pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
@@ -23,6 +24,7 @@ qt_add_executable(mudos-shell
     src/qrprovider.cpp src/qrprovider.h
     src/regional.cpp src/regional.h
     src/requestheaders.cpp src/requestheaders.h
+    src/soundplayer.cpp src/soundplayer.h
     src/themes.cpp src/themes.h
 )
 
@@ -66,7 +68,7 @@ qt_add_shaders(mudos-shell "mudos_shaders"
 
 target_link_libraries(mudos-shell PRIVATE
     Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Network Qt6::Quick Qt6::QuickControls2 Qt6::Svg
-    Qt6::WebEngineCore Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE)
+    Qt6::WebEngineCore Qt6::WebEngineQuick SDL3::SDL3 PkgConfig::XCB PkgConfig::QRENCODE PkgConfig::PULSE)
 
 target_compile_definitions(mudos-shell PRIVATE MUDOS_VERSION="${PROJECT_VERSION}")
 

@@ -1,7 +1,6 @@
 pragma Singleton
 import QtQuick
 import QtCore
-import QtMultimedia
 import Mudos
 
 // The console's own sounds (docs/ui-sounds.md). A theme carries
@@ -9,7 +8,8 @@ import Mudos
 // theme has the defaults, for an id the theme has no file of its own for (its
 // files and the base's are never mixed). An id with no file plays nothing, so
 // sounds can arrive one at a time. Motion.cue() plays a beat's sound; anything else
-// calls play(id). All are loaded up front, so the first press is not late.
+// calls play(id). All are loaded up front, so the first press is not late. A
+// sound that cannot be heard at once is not played (SoundPlayer).
 QtObject {
     id: sounds
 
@@ -19,8 +19,7 @@ QtObject {
         property real soundLevel: 0.6
     }
     property bool enabled: store.sounds
-    onEnabledChanged: if (made) { store.sounds = enabled; load() }
-    property bool made: false
+    onEnabledChanged: { store.sounds = enabled; load() }
     property real level: store.soundLevel
     onLevelChanged: store.soundLevel = level
 
@@ -45,35 +44,32 @@ QtObject {
                                    "key": 110, "key-delete": 110,
                                    "space-left": 180, "space-right": 180, "edge": 200 })
     property var playedAt: ({})
-    property var last: null
-    // id (and id-short) -> the SoundEffects to choose from
+    property url last
+    // id (and id-short) -> the files to choose from
     property var effects: ({})
-    property Component maker: Component { SoundEffect {} }
+    property bool begun: false
+    // Once the first picture is on the screen (Main.qml): nothing about sound
+    // comes before that. The rest happens on SoundPlayer's own thread.
+    function begin() { if (!begun) { begun = true; load() } }
     function load() {
-        for (const k in effects) for (const e of effects[k]) e.destroy()
-        const out = {}
-        // Off loads nothing: where no sound server answers, each load holds the
-        // whole interface up for seconds, and this is the way out of that.
-        if (!enabled) { effects = out; last = null; return }
+        if (!begun) return
+        const out = {}, all = []
         const files = name => [name, name + "-1", name + "-2", name + "-3"].map(v => "sounds/" + v + ".wav")
-        for (const id of ids) {
+        for (const id of enabled ? ids : []) {
             const own = [...files(id), ...files(id + "-short")].some(f => Themes.asset(f).toString() !== "")
             for (const name of [id, id + "-short"]) {
                 const urls = files(name).map(f => own ? Themes.asset(f) : Themes.assetOrBase(f)).filter(u => u.toString() !== "")
-                if (urls.length) out[name] = urls.map(u => maker.createObject(sounds, {
-                    source: u, loops: id === "boot-wait" ? SoundEffect.Infinite : 1 }))
+                if (urls.length) { out[name] = urls; all.push(...urls) }
             }
         }
         effects = out
-        last = null
+        last = ""
+        SoundPlayer.load(all)
     }
     property Connections watch: Connections {
         target: Themes
         function onChanged() { sounds.load() }
     }
-    // The saved choice arrives after this object is made: read it first, or
-    // every sound is loaded only to be thrown away.
-    Component.onCompleted: { enabled = String(store.value("sounds", true)) !== "false"; made = true; load() }
 
     // `short`: the shorter version, when there is one (reduced motion, or the
     // same event again in quick succession).
@@ -90,15 +86,15 @@ QtObject {
         const rank = lesser.includes(id) ? 0 : id.endsWith("-close") ? 1 : 2
         if (turn) {
             if (rank <= turn.rank) return
-            turn.effect.stop()
+            SoundPlayer.stop(turn.effect)
         } else Qt.callLater(endTurn)
         playedAt[id] = now
         // Another variant each time.
-        const others = list.length > 1 ? list.filter(e => e !== last) : list
-        const e = last = others[Math.floor(Math.random() * others.length)]
+        const others = list.length > 1 ? list.filter(e => e.toString() !== last.toString()) : list
+        const e = others[Math.floor(Math.random() * others.length)]
+        last = e
         turn = { rank: rank, effect: e }
-        e.volume = level
-        e.play()
+        SoundPlayer.play(e, level, id === "boot-wait")
     }
     readonly property var lesser: ["move", "move-shelf", "edge", "wrap", "slider", "confirm", "back"]
     property var turn: null     // what has played since the last press or event
@@ -116,12 +112,12 @@ QtObject {
             else if (!held) play("edge")
         })
     }
-    // How long a sound needs before the console goes quiet: 0 when it won't be
-    // heard (off, silent, no file, a file that did not load).
+    // How long to leave a sound before the console goes quiet: 0 when it won't
+    // be heard (off, silent, no file, no sound server).
     function lead(id, ms) {
         return enabled && level > 0 && !Gamescope.gameInFront
-               && (effects[id] || []).some(e => e.status === SoundEffect.Ready) ? ms : 0
+               && (effects[id] || []).some(e => SoundPlayer.ready(e)) ? ms : 0
     }
     // Only boot-wait goes on until it is stopped.
-    function stop(id) { for (const e of effects[id] || []) e.stop() }
+    function stop(id) { for (const e of effects[id] || []) SoundPlayer.stop(e) }
 }
