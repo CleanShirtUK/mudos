@@ -85,8 +85,8 @@ Item {
                     color: Qt.rgba(1, 1, 1, 0.78)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall - 4
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                 }
             }

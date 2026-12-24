@@ -38,13 +38,18 @@ Item {
         const same = keysOf(hints).join("|") === keysOf(shownHints).join("|")
         const animated = Theme.surfaceStyle.material === "liquid" && Motion.full && visible && shownHints.length > 0
         if (same || !animated) { if (!swap.running) show(); return }
+        // One on its way shows whatever the hints are by then. Starting it over
+        // each time would leave the pill empty while they keep changing.
+        if (swap.running && !swapped) return
+        swapped = false
         swap.restart()
     }
+    property bool swapped: true
     Component.onCompleted: show()
     SequentialAnimation {
         id: swap
         NumberAnimation { target: row; property: "opacity"; to: 0; duration: Motion.ms(90); easing.type: Easing.InQuad }
-        ScriptAction { script: bar.show() }
+        ScriptAction { script: { bar.swapped = true; bar.show() } }
         PauseAnimation { duration: Motion.ms(60) }
         NumberAnimation { target: row; property: "opacity"; to: 1; duration: Motion.ms(200); easing.type: Easing.OutCubic }
     }

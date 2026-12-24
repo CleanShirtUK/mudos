@@ -63,11 +63,22 @@ ListView {
     }
     // Its panel goes in its parent, or beside it when that is a positioner
     // (Column, Row: it would be laid out as one of their items).
-    readonly property Item backingHost: parent && typeof parent.forceLayout === "function" ? parent.parent : parent
+    // One inside another (a Column in a Row) goes beside the outermost.
+    readonly property Item backingHost: {
+        let host = parent
+        while (host && typeof host.forceLayout === "function") host = host.parent
+        return host
+    }
+    // Where its own parent sits in that one: read step by step, so the panel
+    // follows when any of them moves.
+    readonly property point backingOffset: {
+        let x = 0, y = 0
+        for (let p = parent; p && p !== backingHost; p = p.parent) { x += p.x; y += p.y }
+        return Qt.point(x, y)
+    }
     Backing {
         parent: list.backingHost
-        offset: list.backingHost && list.parent && list.backingHost !== list.parent
-                ? Qt.point(list.parent.x, list.parent.y) : Qt.point(0, 0)
+        offset: list.backingOffset
         target: list
         lensOwner: list
         wanted: list.ownPanel

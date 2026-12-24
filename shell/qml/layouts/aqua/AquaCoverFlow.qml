@@ -152,7 +152,7 @@ FocusScope {
                 if (!g) return "Install what you own from Available."
                 const busy = Busy.text("install:" + g.id)
                 if (busy) return busy
-                if (flow.currentRunning) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
+                if (flow.currentRunning && !flow.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
                 if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
                 return Format.spaced(parts)

@@ -6,9 +6,9 @@ Text {
     id: clock
     property date now: new Date()
     Timer {
-        interval: (60 - new Date().getSeconds()) * 1000
+        interval: Format.toNextMinute()
         running: true; repeat: true
-        onTriggered: { clock.now = new Date(); interval = 60000 }
+        onTriggered: { clock.now = new Date(); interval = Format.toNextMinute() }
     }
     text: Format.time(now)
     color: Theme.t.blades ? Theme.t.blades.ink : "#2a3138"

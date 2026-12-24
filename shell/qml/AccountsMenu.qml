@@ -140,9 +140,9 @@ FocusScope {
                     rows.push({
                         text: p.name, busy: Busy.text("client:" + p.id),
                         subtitle: !p.available ? p.reason
-                                  : installed && signedIn ? qsTr("Signed in, %n installed game(s)", "", p.games || 0)
+                                  : installed && signedIn ? qsTr("Signed in, %1 installed").arg(Format.games(p.games || 0))
                                   : installed && xboxSignedIn ? qsTr("Installed. Sign in with Xbox for Game Pass")
-                                  : installed ? qsTr("%n installed game(s)", "", p.games || 0)
+                                  : installed ? qsTr("%1 installed").arg(Format.games(p.games || 0))
                                   : xboxSignedIn ? qsTr("Set up automatically on install. Link Xbox for Game Pass")
                                   : qsTr("Setup required"),
                         detail: p.available ? action : "",

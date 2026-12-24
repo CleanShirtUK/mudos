@@ -165,7 +165,7 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
+                if (tab.currentRunning && !tab.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
                 if (!g.installed) parts.push(qsTr("Recently added, available to install"))
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")

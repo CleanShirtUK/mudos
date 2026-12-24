@@ -134,6 +134,10 @@ Item {
 
     // Compact compatibility badge pill (bottom-right when caption isn't covering it)
     readonly property var compatInfo: (card.game && card.game.compat && card.game.compat.label) ? card.game.compat : null
+    // No room for both pills' words (Mega Drive, Dreamcast): the rating is only
+    // its colour, so that the system is never cut short.
+    readonly property bool pillsTight: sourcePill.visible
+        && sourceText.implicitWidth + 18 + compatWords.implicitWidth + 32 + 24 > frame.width
     Rectangle {
         id: compatPill
         visible: !!card.compatInfo && !(card.caption && card.selected) && card.progress < -1
@@ -155,7 +159,9 @@ Item {
                 color: tone === "good" ? Theme.good : tone === "warn" ? Theme.warn : tone === "bad" ? Theme.bad : Theme.accent
             }
             Text {
+                id: compatWords
                 anchors.verticalCenter: parent.verticalCenter
+                visible: !card.pillsTight
                 // The plain answer (Runs great…); the exact rating is on the game's page.
                 text: card.compatInfo ? (card.compatInfo.plain || card.compatInfo.label) : ""
                 color: "white"
@@ -188,7 +194,7 @@ Item {
         id: sourcePill
         visible: card.showSource && card.sourceLabel !== "" && !(card.caption && card.selected) && card.progress < -1
         anchors { left: frame.left; bottom: frame.bottom; margins: 10 }
-        width: Math.min(sourceText.implicitWidth + 18, frame.width - (compatPill.visible ? compatPill.width + 30 : 20))
+        width: Math.min(sourceText.implicitWidth + 18, frame.width - (compatPill.visible ? compatPill.width + 24 : 20))
         height: 26
         radius: 13
         color: Theme.fade(Theme.background, 0.84)

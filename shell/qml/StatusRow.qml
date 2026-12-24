@@ -17,10 +17,10 @@ Row {
 
     property date now: new Date()
     Timer {   // align ticks to the minute; one wake-up a minute
-        interval: (60 - new Date().getSeconds()) * 1000
+        interval: Format.toNextMinute()
         running: true
         repeat: true
-        onTriggered: { row.now = new Date(); interval = 60000 }
+        onTriggered: { row.now = new Date(); interval = Format.toNextMinute() }
     }
 
     RollText {   // the time rolls over as the minute turns (Liquid)
@@ -75,7 +75,7 @@ Row {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {   // the power it draws, quieter
-            visible: batRow.bat.watts > 0
+            visible: batRow.bat.watts >= 0.5   // less would read "0 W"
             leftPadding: 4
             text: qsTr("%1 W").arg(Format.number(batRow.bat.watts || 0))
             color: Theme.textDim

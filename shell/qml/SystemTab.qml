@@ -308,11 +308,17 @@ FocusScope {
         group = ""
         Qt.callLater(() => { menu.currentIndex = groupAt })
     }
+    // The first few of a section's settings, as many whole names as fit its row.
+    function firstRows(rows) {
+        let words = rows[0].text, i = 1
+        while (i < Math.min(3, rows.length) && (words + rows[i].text).length < 57) words += ", " + rows[i++].text
+        return words + (i < rows.length ? "…" : "")
+    }
     readonly property var grouped: openSection
         ? [{ heading: openSection.text }].concat(openSection.rows)
         : sections.map((g, i) => ({
               text: g.text, icon: g.icon,
-              subtitle: g.rows.slice(0, 3).map(r => r.text).join(", ") + (g.rows.length > 3 ? "…" : ""),
+              subtitle: tab.firstRows(g.rows),
               action: () => tab.enter(i),
               panel: { title: g.text, about: g.about,
                        facts: g.rows.map(r => ({ label: r.text, value: r.detail || "", pending: !!r.pending })) } }))
@@ -348,7 +354,8 @@ FocusScope {
         id: panel
         anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
         // As tall as what it says, at least as tall as the list, never past the hints.
-        height: Math.min(parent.height - menu.y - 150, Math.max(implicitHeight, menu.contentHeight))
+        maxHeight: parent.height - menu.y - 150
+        height: Math.min(maxHeight, Math.max(implicitHeight, menu.contentHeight))
         detail: (tab.grouped[menu.currentIndex] || {}).panel || {}
     }
     HintBar {

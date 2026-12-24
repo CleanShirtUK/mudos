@@ -89,11 +89,11 @@ FocusScope {
                 {text: qsTr("Steam layouts"), enabled: !root.saving && root.shell.runningId.startsWith("steam:"),
                  subtitle: root.shell.runningId.startsWith("steam:") ? "" : qsTr("For Steam games"),
                  action: () => { root.page = "steam"; root.editing = true }},
-                {text: qsTr("Edit this game's keyboard and mouse mapping"), enabled: !root.saving,
+                {text: qsTr("Edit keyboard and mouse mapping"), enabled: !root.saving,
                  action: () => { root.page = "kbm"; root.editing = true }},
                 {text: qsTr("Use the recommended mode"), enabled: !root.saving,
                  busy: root.saving && root.savingMode === "default" ? qsTr("Saving…") : "", action: () => root.saveMode("default")},
-                {text: qsTr("Controllers"), subtitle: qsTr("Buttons by name or position, profiles, players (System › Controllers)"),
+                {text: qsTr("Controllers"), subtitle: qsTr("Button names, profiles and players"),
                  enabled: !root.saving, action: () => { root.page = "controllers"; root.editing = true }}
             ]
         }

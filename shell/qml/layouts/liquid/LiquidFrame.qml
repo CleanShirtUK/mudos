@@ -8,7 +8,8 @@ import Mudos
 Item {
     id: frame
     property var page
-    readonly property rect area: Qt.rect(Theme.margin, 184, width - 2 * Theme.margin, height - 184 - 96)
+    // It ends clear above the button hints (48 up, about 60 tall).
+    readonly property rect area: Qt.rect(Theme.margin, 184, width - 2 * Theme.margin, height - 184 - 124)
 
     // Subtle dark veil so lists & grids stay legible over the warm glowing
     // backdrop. The backdrop draws it (Ui.liquidVeil) while the page is on

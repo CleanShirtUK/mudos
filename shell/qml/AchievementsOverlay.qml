@@ -200,7 +200,7 @@ FocusScope {
                         elide: Text.ElideRight
                     }
                     Text {
-                        width: parent.width
+                        width: parent.width + 16 + status.width   // the status is only beside the name
                         visible: text !== ""
                         text: hiddenOne ? (current ? "Keep playing to find out what it is." : "") : (modelData.description || "")
                         color: root.secondaryText

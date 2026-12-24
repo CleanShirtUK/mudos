@@ -120,7 +120,7 @@ FocusScope {
                 Text {
                     text: modelData.state === "reading" ? "Reading…"
                         : modelData.state === "error" ? "Will try again later"
-                        : qsTr("%n game(s)", "", modelData.games)
+                        : Format.games(modelData.games)
                     color: modelData.state === "error" ? Theme.textDim : Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody

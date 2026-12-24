@@ -50,7 +50,7 @@ BUILTIN_KBM: dict = {
     "name": "KB/M Emulation",
     "mode": "kbm",
     "builtin": True,
-    "description": "Standard WASD + Mouse scheme (LS move, RS look/cursor, RT/LT click, A Space, Y E, X R, B Ctrl, Start Esc).",
+    "description": "Left stick is WASD, right stick is the mouse.",
     "leftStick": "wasd",
     "rightStick": "mouse",
     "relativeMouse": True,

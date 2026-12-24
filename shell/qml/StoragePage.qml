@@ -71,7 +71,10 @@ SubPage {
         }
         return list.sort((a, b) => (b.installSize || 0) - (a.installSize || 0))
     }
-    onDriveGamesChanged: refresh()
+    // Space is asked for again when what is on the drive changes, not each time
+    // the list is worked out: the answer makes new drives, which work it out again.
+    readonly property string holding: driveGames.map(g => g.id + ":" + (g.installSize || 0)).join("|")
+    onHoldingChanged: refresh()
     readonly property real gamesTotal: driveGames.reduce((n, g) => n + (g.installSize || 0), 0)
 
     function kindLabel(k) {
@@ -115,7 +118,7 @@ SubPage {
             { label: "Status", value: d.default ? "Default install drive" : (d.ready ? "Ready" : "Not mounted"),
               tone: d.default ? "good" : (d.ready ? "good" : "warn") },
             { label: "Installed games", value: !page.driveGames.length ? "None yet"
-                  : qsTr("%n game(s)", "", page.driveGames.length)
+                  : Format.games(page.driveGames.length)
                     + (page.gamesTotal ? ", " + Format.bytes(page.gamesTotal) : "") },
         ]
         if (d.fstype) facts.push({ label: "Filesystem", value: d.fstype })

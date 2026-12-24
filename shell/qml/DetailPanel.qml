@@ -116,7 +116,7 @@ Glass {
                     Text {
                         id: label
                         anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                        width: parent.width * 0.42
+                        width: parent.width * (modelData.value === "" && !modelData.pending ? 1 : 0.42)   // alone on its line, it may use all of it
                         text: modelData.label
                         color: Theme.textDim
                         font.family: Theme.font

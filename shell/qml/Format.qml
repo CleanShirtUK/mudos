@@ -12,6 +12,9 @@ QtObject {
     function date(value, style = Locale.ShortFormat, locale = region) {
         return value.toLocaleDateString(locale, style)
     }
+    // Until just after the next minute turns. A clock asks each time: a minute
+    // timer may be seconds out, and the error would stay.
+    function toNextMinute() { return 60050 - Date.now() % 60000 }
     function time(value, locale = region) {
         return value.toLocaleTimeString(locale, Locale.ShortFormat)
     }
@@ -81,6 +84,7 @@ QtObject {
             out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join(", ")])
         return out
     }
+    function games(n) { return n === 1 ? qsTr("1 game") : qsTr("%1 games").arg(number(n)) }
     function bytes(n) {
         if (!n || n <= 0) return ""
         const units = ["B", "KB", "MB", "GB", "TB"]
