@@ -74,6 +74,18 @@ def write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
+def plain_export(payload: dict[str, Any], *, wifi_password: bool) -> dict[str, Any]:
+    """The seed as "Save mudos-seed.json" writes it: a readable file, so no
+    keys, tokens or passwords and no SSH key made for it, as on a stick
+    without a PIN. The Wi-Fi password only when the player chose it."""
+    from mudosd.seed import strip_secrets
+    out = strip_secrets(payload)
+    if not wifi_password and (out.get("wifi") or {}).get("psk"):
+        # The name alone would only make the installer try and fail to join.
+        out["wifi"] = {"ssid": "", "psk": ""}
+    return out
+
+
 class UsbCreatorView(Gtk.ScrolledWindow):
     def __init__(
         self,
@@ -221,7 +233,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
 
         export_row = Adw.ActionRow(
             title="Export Seed File Only",
-            subtitle="Save mudos-seed.json to disk (for testing or manual copying onto a MUDOS-SEED USB partition)",
+            subtitle="Save mudos-seed.json to disk (for testing or manual copying onto a MUDOS-SEED USB partition). "
+                     "Anyone can read this file, so keys, tokens and sign-ins are left out",
         )
         exp_btn = Gtk.Button(label="Save mudos-seed.json…", valign=Gtk.Align.CENTER)
         exp_btn.connect("clicked", lambda *_: self._save_seed_only())
@@ -505,6 +518,22 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         return got["result"]
 
     def _save_seed_only(self) -> None:
+        if not self.e_wifi_psk.get_text():
+            self._choose_seed_file(False)
+            return
+        dlg = Adw.AlertDialog(
+            heading="Include the Wi-Fi password?",
+            body="Anyone who opens the file can read it. Without it, you choose your Wi-Fi during setup.")
+        dlg.add_response("cancel", "Cancel")
+        dlg.add_response("include", "Include Password")
+        dlg.add_response("without", "Leave It Out")
+        dlg.set_default_response("without")
+        dlg.set_close_response("cancel")
+        dlg.connect("response", lambda _d, resp: resp in ("include", "without")
+                    and self._choose_seed_file(resp == "include"))
+        dlg.present(self.parent_win)
+
+    def _choose_seed_file(self, wifi_password: bool) -> None:
         dlg = Gtk.FileDialog(title="Save mudos-seed.json", initial_name="mudos-seed.json")
 
         def done(d, res) -> None:
@@ -515,21 +544,12 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             if not gf or not gf.get_path():
                 return
             dst = Path(gf.get_path())
-            payload = self.build_seed()
-            host = str((payload.get("homesaves") or {}).get("host") or "")
-
-            def write() -> None:
-                try:
-                    if key := self._console_key(host):
-                        payload["homesaves"]["consoleKey"] = key
-                    write_private(dst, json.dumps(payload, indent=2))
-                except Exception as err:  # noqa: BLE001 - told, not lost in the thread
-                    message = f"Could not save {dst.name}: {err}"
-                else:
-                    message = f"Saved seed config to {dst.name}"
-                GLib.idle_add(lambda: self.on_toast(message) and False)
-
-            threading.Thread(target=write, daemon=True).start()
+            try:
+                write_private(dst, json.dumps(plain_export(self.build_seed(), wifi_password=wifi_password), indent=2))
+            except Exception as err:  # noqa: BLE001 - told, not lost
+                self.on_toast(f"Could not save {dst.name}: {err}")
+            else:
+                self.on_toast(f"Saved {dst.name} without keys, tokens or sign-ins")
 
         dlg.save(self.parent_win, None, done)
 
