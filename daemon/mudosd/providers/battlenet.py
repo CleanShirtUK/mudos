@@ -65,6 +65,7 @@ _MAIN_WINDOW_RE = re.compile(
     r"Attempting to show main window\..*?isExpectingLogin=(true|false)",
     re.IGNORECASE,
 )
+_LOGGED_IN = b"Logged into Battle.net successfully"
 _OFFLINE_RE = re.compile(r"Offline mode changed \(isOffline=(true|false)\)", re.IGNORECASE)
 _XBOX_DL_RE = re.compile(
     r"InstallState \((?P<uid>[A-Za-z0-9_.-]+)/[^)]+\):[^\n]*dlProgress=progBytes=(?P<done>\d+)\s+playableBytes=\d+\s+totalBytes=(?P<total>\d+)\s+bps=(?P<bps>\d+)",
@@ -852,11 +853,11 @@ class BattleNetProvider(ManagedLauncher):
     def client_ready(self) -> bool:
         return self.client_installed() and self.client_signed_in()
 
-    def client_login_seen(self, since: float) -> bool:
-        """Battle.net has saved an account name since ``since`` (a sign-in
-        started without a token clears stale names first): it signed in,
-        seconds after its login window closed, while its token waits for
-        wineserver's 30 s registry save (P11, UAT 2026-12-22: 34 s)."""
+    def client_login_signs(self, since: float) -> tuple[bool, bool]:
+        """(an account name was saved, the client logged itself in) since
+        ``since``. Neither says the sign-in was saved: its token waits for
+        wineserver's 30 s registry save (P11, B39)."""
+        name = False
         for cfg in self._config_files():
             try:
                 if cfg.stat().st_mtime < since:
@@ -864,9 +865,16 @@ class BattleNetProvider(ManagedLauncher):
                 data = json.loads(cfg.read_text(encoding="utf-8", errors="replace"))
             except (OSError, ValueError):
                 continue
-            if str(((data.get("Client") or {}).get("SavedAccountNames")) or "").strip():
-                return True
-        return False
+            client = data.get("Client") if isinstance(data, dict) else None
+            if isinstance(client, dict) and str(client.get("SavedAccountNames") or "").strip():
+                name = True
+        for path in self.auth_log_files():
+            try:
+                if path.stat().st_mtime >= since and _LOGGED_IN in path.read_bytes():
+                    return name, True
+            except OSError:
+                continue
+        return name, False
 
     async def client(self) -> dict[str, Any] | None:
         if not await self.account():

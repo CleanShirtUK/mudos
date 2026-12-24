@@ -269,51 +269,103 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_login_seen_from_its_config_written_since_the_sign_in_began(self):
+    def test_login_signs_are_only_those_since_the_sign_in_began(self):
         import os as _os
         import time as _time
         self._make_runtime_ready(with_token=False)
-        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
-        since = _time.time()
-        _os.utime(cfg, (since - 60, since - 60))
-        self.assertFalse(self.bnet.client_login_seen(since))      # a name from before this sign-in
+        user = self.bnet.wine_root / "drive_c/users/steamuser/AppData"
+        cfg = user / "Roaming/Battle.net/Battle.net.config"
+        log_file = user / "Local/Battle.net/Logs/battle.net-1.log"
+        log_file.parent.mkdir(parents=True)
+        log_file.write_text("I [BNLogin] {Main} Logged into Battle.net successfully. |x\n")
+        since = _time.time() - 5
+        for old in (cfg, log_file):
+            _os.utime(old, (since - 60, since - 60))
+        self.assertEqual(self.bnet.client_login_signs(since), (False, False))   # from before this sign-in
         cfg.write_text('{"Client": {"SavedAccountNames": ""}}')
-        self.assertFalse(self.bnet.client_login_seen(since))      # written, but no login yet
+        self.assertEqual(self.bnet.client_login_signs(since), (False, False))   # written, but no login yet
         cfg.write_text('{"Client": {"SavedAccountNames": "player@example.com"}}')
-        self.assertTrue(self.bnet.client_login_seen(since))
+        self.assertEqual(self.bnet.client_login_signs(since), (True, False))
+        log_file.touch()
+        self.assertEqual(self.bnet.client_login_signs(since), (True, True))
 
-    async def test_sign_in_closes_once_its_login_is_seen_not_after_the_registry_save(self):
-        # P11: the token reaches user.reg ~30 s late (wineserver's save timer);
-        # closing Battle.net makes wineserver save it.
+    async def _watch_sign_in(self, *, name_at=None, logged_in_at=None, token_at=None, token_on_quit=False,
+                             closed_at=None):
+        """Run a sign-in on a made-up clock: when it was closed (None: by
+        itself), and the notices shown."""
         self._make_runtime_ready(with_token=False)
-        cfg = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
         reg = self.bnet.wine_root / "user.reg"
         game_id = "system:battlenet-client"
         launcher = self.ctx.launcher
         launcher.current = {"gameId": game_id}
-        polls = {"n": 0}
+        clock = {"now": 1000.0}
+        quits = []
 
-        async def no_sleep(_s):
-            polls["n"] += 1
-            if polls["n"] == 2:     # Battle.net saves its account name after its login
-                cfg.write_text('{"Client": {"SavedAccountNames": "player@example.com"}}')
+        def past(at):
+            return at is not None and clock["now"] - 1000 >= at
+
+        def save():
+            reg.write_text('[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1\n"token"=hex:01\n')
+
+        async def sleep(seconds):
+            clock["now"] += seconds
+            if past(token_at):
+                save()
+            if past(closed_at):
+                launcher.current = None
+            self.assertLess(clock["now"], 3000, "the sign-in was never closed")
 
         async def quit_():
-            # SIGTERM: wineserver flushes the registry as it exits.
-            reg.write_text('[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth] 1\n'
-                           '"token"=hex:01\n')
+            quits.append(clock["now"] - 1000)
+            if token_on_quit:
+                save()
             launcher.current = None
         launcher.quit = AsyncMock(side_effect=quit_)
         with patch.object(self.bnet, "account", AsyncMock(return_value={"name": "x"})), \
                 patch.object(self.bnet, "client_close", AsyncMock()) as close, \
-                patch("mudosd.library.asyncio.sleep", no_sleep):
+                patch.object(self.bnet, "client_login_signs",
+                             side_effect=lambda _since: (past(name_at), past(logged_in_at))), \
+                patch("mudosd.library.asyncio.sleep", sleep), \
+                patch("mudosd.library.time", SimpleNamespace(time=lambda: 0.0, monotonic=lambda: clock["now"])):
             await self.library._watch_client(self.bnet, game_id)
-        close.assert_awaited_once()
-        launcher.quit.assert_awaited_once()
-        self.assertLessEqual(polls["n"], 4)
-        notices = [c for c in self.ctx.rpc.notify.call_args_list if c.args and c.args[0] == "notice"]
+        self.assertEqual(close.await_count, len(quits))
+        notices = [c.args[1] for c in self.ctx.rpc.notify.call_args_list if c.args and c.args[0] == "notice"]
+        return (quits[0] if quits else None), notices
+
+    async def test_sign_in_waits_for_its_saved_token(self):
+        """B39: it closed 3 s after the account name, before the token was saved."""
+        closed, notices = await self._watch_sign_in(name_at=20, logged_in_at=24, token_at=52)
+        self.assertGreaterEqual(closed, 52)
+        self.assertLess(closed, 62)
         self.assertEqual(notices, [])
-        self.assertTrue(self.bnet.client_ready())
+
+    async def test_logged_in_is_not_proof_that_it_was_saved(self):
+        from mudosd import library
+        closed, notices = await self._watch_sign_in(name_at=20, logged_in_at=24)
+        self.assertGreaterEqual(closed, 24 + library.LOGIN_SAVE_WAIT)
+        self.assertLess(closed, 24 + library.LOGIN_SAVE_WAIT + 10)
+        self.assertEqual([n["text"] for n in notices], ["Its sign-in wasn't saved. Try again in System › Accounts."])
+
+    async def test_a_token_saved_as_it_closes_counts(self):
+        closed, notices = await self._watch_sign_in(name_at=20, logged_in_at=24, token_on_quit=True)
+        self.assertIsNotNone(closed)
+        self.assertEqual(notices, [])
+
+    async def test_a_saved_name_alone_leaves_time_to_finish_signing_in(self):
+        """A seeded client writes its name with the login page still open."""
+        closed, notices = await self._watch_sign_in(name_at=3, logged_in_at=200, token_at=225)
+        self.assertGreaterEqual(closed, 225)
+        self.assertEqual(notices, [])
+        self.ctx.rpc.notify.reset_mock()
+        from mudosd import library
+        closed, notices = await self._watch_sign_in(name_at=3)
+        self.assertGreaterEqual(closed, library.LOGIN_NAME_WAIT)
+        self.assertEqual(len(notices), 1)
+
+    async def test_closed_by_the_player_while_it_waits(self):
+        closed, notices = await self._watch_sign_in(name_at=20, logged_in_at=24, closed_at=30)
+        self.assertIsNone(closed)
+        self.assertEqual(len(notices), 1)
 
     async def test_runtime_is_marked_needed_and_a_seeded_sign_in_shown(self):
         """B32: Install asks for the runtime first, saying the stick's sign-in is used."""

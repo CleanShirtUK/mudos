@@ -231,6 +231,13 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
 RETRY_DELAYS = (15, 45, 120, 480)   # seconds before retrying a failed catalogue refresh
 QUIET_TRIES = 2                      # unreachable this many times (~1 min) before it shows as an error
 
+# How long a client's sign-in may take to be saved before it is closed: from the
+# client saying it is logged in (two of wineserver's 30 s saves), or from its
+# account name alone, which it can also write with its login page still open.
+LOGIN_SAVE_WAIT = 75.0
+LOGIN_NAME_WAIT = 300.0
+
+
 class Library:
     def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
@@ -918,28 +925,38 @@ class Library:
 
     async def _watch_client(self, provider: Provider, game_id: str) -> None:
         started = time.time()
+        seen_at = logged_in_at = 0.0
         while (self.ctx.launcher.current or {}).get("gameId") == game_id:
             await asyncio.sleep(3)
             client = await provider.client()
             signed_in = bool(client and client.get("signedIn"))
-            # P11: Battle.net's token reaches user.reg only on wineserver's
-            # 30 s save; its own files show the login within seconds. Closing
-            # it then makes wineserver save (it flushes the registry on
-            # SIGTERM), and the token is checked once it has.
-            seen = (not signed_in and hasattr(provider, "client_login_seen")
-                    and await asyncio.to_thread(provider.client_login_seen, started))
-            if signed_in or seen:
-                log.info("%s client %s", provider.id, "signed in" if signed_in else "login seen")
+            timed_out = False
+            # B39: Battle.net's token reaches user.reg only on wineserver's
+            # 30 s save. The signs of a login that come before it start the
+            # clock; only the token itself says it was saved.
+            if not signed_in and hasattr(provider, "client_login_signs"):
+                name, logged_in = await asyncio.to_thread(provider.client_login_signs, started)
+                now = time.monotonic()
+                if (name or logged_in) and not seen_at:
+                    seen_at = now
+                    log.info("%s client login seen; waiting for it to be saved", provider.id)
+                if logged_in and not logged_in_at:
+                    logged_in_at = now
+                timed_out = bool(now - logged_in_at >= LOGIN_SAVE_WAIT if logged_in_at
+                                 else seen_at and now - seen_at >= LOGIN_NAME_WAIT)
+            if signed_in or timed_out:
+                log.info("%s client %s", provider.id, "signed in" if signed_in else "login not saved in time")
                 await asyncio.sleep(3)   # let it write its login before it stops
                 await provider.client_close()
                 await self.ctx.launcher.quit()
-                if seen:
+                if timed_out:
+                    # Closing makes wineserver save the registry once more.
                     client = await provider.client()
                     if client and not client.get("signedIn"):
                         log.warning("%s login seen, but no sign-in was saved", provider.id)
                         self.ctx.rpc.notify("notice", {
                             "title": f"{client.get('name') or provider.name} is not signed in",
-                            "text": "It closed before its sign-in was saved. Try again in System › Accounts."})
+                            "text": "Its sign-in wasn't saved. Try again in System › Accounts."})
                 break
         else:
             # Its window closed by itself. Signed in (a login it already had,
@@ -1352,6 +1369,17 @@ class Library:
             self.refresh(provider.id)
 
         return self.ctx.jobs.submit(game_id, game["title"], "update", work).public()
+
+    def rpc_install_state(self, game_id: str) -> dict:
+        """Whether an install the shell heard nothing back about did start: the
+        game is there, has a job, or its publisher's launcher is open for it."""
+        game = self.game(game_id)
+        job = next((j for j in self.ctx.jobs.active()
+                    if j["gameId"] == game_id and j["state"] in ("queued", "running", "paused")), None)
+        client = game["extra"].get("partnerLauncher")
+        current = (self.ctx.launcher.current or {}).get("gameId") or ""
+        return {"installed": bool(game["installed"]), "job": job,
+                "opening": bool(client) and current.startswith(f"system:{client}")}
 
     def rpc_uninstall(self, game_id: str) -> dict:
         game = self.game(game_id)
