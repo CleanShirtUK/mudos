@@ -194,7 +194,62 @@ class Server(unittest.IsolatedAsyncioTestCase):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         self.assertEqual(status, 403)
+        # The QR code a phone may be scanning still works, also once the
+        # console's page has asked for a new PIN.
+        self.assertEqual(self.c.rpc_status()["pairUrl"], fresh["pairUrl"])
+        again = self.c.rpc_start_pairing()
+        self.assertEqual(again["pairUrl"], fresh["pairUrl"])
+        self.assertNotIn(again["pairPin"], ("", fresh_pin))
+        status, _, _ = await request(self.port, "GET", "/pair?code=" + fresh["pairUrl"].split("code=")[1])
+        self.assertEqual(status, 303)
+        self.assertNotEqual(self.c.rpc_start_pairing()["pairUrl"], fresh["pairUrl"])    # used: a new one
 
+    async def test_other_sites_cannot_change_anything(self):
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+        rom = self.paths.roms / "a.sfc"
+        rom.write_bytes(b"m")
+        self.c.request_file(key="k", title="", ask="", note="", extensions=[], accept=lambda p: "x")
+        link = "/send/" + next(iter(self.c._requests))
+        for origin in ("http://evil.example", "null", "http://x.evil.example", "http://x:81", "http://[bad", ""):
+            for method, path in (("POST", "/api/delete?area=roms&path=a.sfc"), ("PUT", "/api/upload/b.sfc"),
+                                 ("POST", "/pair"), ("PUT", link + "?name=a"), ("POST", "/controller/t/scan")):
+                status, _, _ = await request(self.port, method, path, body=b"z", headers={**cookie, "Origin": origin})
+                self.assertEqual(status, 403, (origin, method, path))
+        self.assertTrue(rom.exists())
+        self.assertFalse((self.paths.inbox / "b.sfc").exists())
+        # The console's own page (the tests' Host is "x") and programs with no origin.
+        for headers in ({"Origin": "http://x"}, {}):
+            rom.write_bytes(b"m")
+            status, _, _ = await request(self.port, "POST", "/api/delete?area=roms&path=a.sfc",
+                                         headers={**cookie, **headers})
+            self.assertEqual(status, 200)
+
+    async def test_no_page_can_be_framed(self):
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = hdrs["Set-Cookie"].split(";")[0]
+        for headers in ({}, {"Cookie": cookie}):
+            _, hdrs, _ = await request(self.port, "GET", "/", headers=headers)
+            self.assertEqual(hdrs["Content-Security-Policy"], "frame-ancestors 'none'")
+
+    async def test_controller_link_is_used_up_by_a_controller(self):
+        devices = [{"address": "AA:BB:CC:00:00:01", "name": "Headphones", "connected": True, "isController": False},
+                   {"address": "AA:BB:CC:00:00:02", "name": "Pad", "connected": True, "isController": True}]
+        connect = mock.AsyncMock(return_value={"available": True, "devices": devices})
+        self.c.ctx.system = SimpleNamespace(rpc_bluetooth_connect=connect, rpc_bluetooth_status=connect)
+        link = "/controller/" + self.c.rpc_controller_pair_link()["url"].rsplit("/", 1)[1]
+        status, _, _ = await request(self.port, "POST", link + "/connect?address=AA:BB:CC:00:00:01")
+        self.assertEqual(status, 200)
+        status, _, body = await request(self.port, "POST", link + "/connect?address=aa:bb:cc:00:00:02")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"used": true', body)
+        for method, sub in (("POST", "/connect?address=AA:BB:CC:00:00:01"), ("GET", "/devices"), ("GET", "")):
+            status, _, _ = await request(self.port, method, link + sub)
+            self.assertEqual(status, 404)
+        self.assertEqual(connect.await_count, 2)
+        self.assertNotIn(link, self.c.rpc_controller_pair_link()["url"])
 
     async def test_public_peer_is_refused_before_any_route(self):
         with mock.patch.object(companion_mod, "lan_peer", return_value=False):

@@ -128,10 +128,13 @@ class Companion:
     def rpc_start_pairing(self) -> dict:
         if not self._server:
             raise RpcError("the companion page is not running")
-        self._pair_code = secrets.token_urlsafe(9)
+        # Only the PIN was used up (see _pair): a new one beside the same QR
+        # code, which a phone may be scanning right now.
+        if not (self._pair_code and not self._pair_pin and time.monotonic() < self._pair_until):
+            self._pair_code = secrets.token_urlsafe(9)
+            self._pair_until = time.monotonic() + PAIR_TTL
         self._pair_pin = _new_pair_pin()
         self._pair_attempts = 0
-        self._pair_until = time.monotonic() + PAIR_TTL
         return self.rpc_status()
 
     def rpc_controller_pair_link(self) -> dict:
@@ -173,7 +176,13 @@ class Companion:
             address = (query.get("address") or [""])[0]
             try:
                 status = await self.ctx.system.rpc_bluetooth_connect(address)
-                await _json(writer, {"ok": True, "status": status})
+                # A controller is connected, which is all the link is for.
+                # Something else (headphones picked by mistake) leaves it good.
+                used = any(d.get("address", "").lower() == address.lower() and d.get("connected")
+                           and d.get("isController") for d in status.get("devices") or [])
+                if used:
+                    self._bt_token, self._bt_until = "", 0.0
+                await _json(writer, {"ok": True, "used": used, "status": status})
             except RpcError as err:
                 await _respond(writer, 400, "application/json", json.dumps({"ok": False, "message": str(err)}).encode())
             return
@@ -345,6 +354,9 @@ class Companion:
             writer.close()
 
     async def _route(self, method, path, query, headers, reader, writer) -> None:
+        if method not in ("GET", "HEAD") and not _same_origin(headers):
+            await _respond(writer, 403, "text/plain; charset=utf-8", b"Open the console's own page to do this.")
+            return
         if path == "/pair" and method in ("GET", "POST"):
             await self._pair(method, query, headers, reader, writer)
             return
@@ -473,7 +485,9 @@ class Companion:
             if pin and active:
                 self._pair_attempts += 1
                 if self._pair_attempts >= PAIR_PIN_MAX_ATTEMPTS:
-                    self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
+                    # Only the PIN can be guessed: the QR code stays good, or
+                    # anyone on the network could keep a phone from pairing.
+                    self._pair_pin, self._pair_attempts = "", 0
                     self._push()
             page = PAGE_UNPAIRED_ERROR if (method == "POST" or pin) else PAGE_EXPIRED
             await _respond(writer, 403, "text/html; charset=utf-8", page.encode())
@@ -804,6 +818,19 @@ def _same(a: str, b: str) -> bool:
     return secrets.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
+def _same_origin(headers: dict[str, str]) -> bool:
+    """Whether a request that changes something comes from the console's own
+    page. Browsers name the page's origin on each one; a program that is not
+    a browser (curl) has none, and no one else's cookie either."""
+    origin = headers.get("origin")
+    if origin is None:
+        return True
+    try:
+        return urllib.parse.urlsplit(origin).netloc.lower() == headers.get("host", "").lower() != ""
+    except ValueError:
+        return False
+
+
 def _length(headers: dict[str, str]) -> int:
     length = int(headers.get("content-length", ""))
     if length < 0:
@@ -912,7 +939,12 @@ async def _respond(writer, status: int, content_type: str, body: bytes,
                507: "Insufficient Storage"}
     head = [f"HTTP/1.1 {status} {reasons.get(status, 'OK')}", f"Content-Type: {content_type}",
             f"Content-Length: {len(body)}", "Connection: close", "Cache-Control: no-store",
-            "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer"]
+            "X-Content-Type-Options: nosniff",
+            # Not "no-referrer": browsers then send the PIN form with
+            # "Origin: null", which _same_origin has to refuse.
+            "Referrer-Policy: same-origin",
+            # Never inside another site's page, where a tap could be tricked.
+            "Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"]
     head += [f"{k}: {v}" for k, v in (extra or {}).items()]
     try:
         writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + body)
@@ -991,7 +1023,13 @@ function render(st) {{
       btn.disabled = true; btn.textContent = "Connecting…"; msg.className = ""; msg.textContent = "Pairing " + d.name + "…";
       const r = await fetch(base + "/connect?address=" + encodeURIComponent(d.address), {{ method: "POST" }});
       const j = await r.json().catch(() => ({{}}));
-      if (r.ok && j.ok) {{ msg.className = "ok"; msg.textContent = d.name + " connected!"; render(j.status); }}
+      if (r.ok && j.ok) {{
+        render(j.status); msg.className = "ok"; msg.textContent = d.name + " connected!";
+        if (j.used) {{
+          clearInterval(polling); msg.textContent += " You can close this page.";
+          document.querySelectorAll("button").forEach(b => b.disabled = true);
+        }}
+      }}
       else {{ msg.className = "err"; msg.textContent = j.message || "Could not connect."; btn.disabled = false; btn.textContent = "Pair & Connect"; }}
     }};
     li.append(info, btn); list.append(li);
@@ -1009,7 +1047,7 @@ scan.onclick = async () => {{
   scan.disabled = false;
 }};
 load();
-setInterval(load, 4000);
+const polling = setInterval(load, 4000);
 </script>"""
 
 PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}
