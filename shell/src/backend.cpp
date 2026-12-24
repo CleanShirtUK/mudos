@@ -63,6 +63,9 @@ void Backend::connectToDaemon() {
 
 void Backend::onConnected() {
     qCInfo(lcBackend) << "connected to" << m_socket.serverName();
+    // What the last connection left half sent: in front of the first answer it
+    // made that unreadable, and the shell waited for the service for good.
+    m_buffer.clear();
     // A preview shell (MUDOS_READONLY) must not hand over its own display:
     // games would open there, not on the console.
     const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");

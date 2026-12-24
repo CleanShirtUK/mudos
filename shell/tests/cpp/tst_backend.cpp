@@ -1,0 +1,76 @@
+// The connection to the console service (src/backend.cpp), against a fake one.
+#include "backend.h"
+#include "gamemodel.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class Service : public QObject {
+public:
+    QLocalServer server;
+    QLocalSocket *client = nullptr;
+    QHash<QString, int> asked;
+    QHash<QString, int> refuse;      // how many times each method still fails
+    QString path;
+
+    explicit Service(const QString &p) : path(p) {
+        connect(&server, &QLocalServer::newConnection, this, [this] {
+            client = server.nextPendingConnection();
+            connect(client, &QLocalSocket::readyRead, this, [this, c = client] {
+                while (c->canReadLine()) answer(c, QJsonDocument::fromJson(c->readLine()).object());
+            });
+        });
+        up();
+    }
+    void up() { QVERIFY(server.listen(path)); }
+    void down() {
+        server.close();
+        client->flush();
+        client->disconnectFromServer();
+    }
+    void answer(QLocalSocket *c, const QJsonObject &m) {
+        const QString method = m.value("method").toString();
+        ++asked[method];
+        QJsonObject reply{{"jsonrpc", "2.0"}, {"id", m.value("id")}};
+        if (refuse.value(method) > 0) {
+            --refuse[method];
+            reply["error"] = QJsonObject{{"code", -32000}, {"message", "busy"}};
+        } else if (method == "library.list") {
+            reply["result"] = QJsonArray{QJsonObject{{"id", "steam:1"}, {"title", "One"}}};
+        } else if (method == "library.providers") {
+            reply["result"] = QJsonArray{};
+        } else {
+            reply["result"] = QJsonObject{};
+        }
+        c->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+    }
+};
+
+class TestBackend : public QObject {
+    Q_OBJECT
+    QTemporaryDir dir;
+private slots:
+    void initTestCase() { qputenv("MUDOS_SOCKET", (dir.path() + "/s").toUtf8()); }
+
+    // Restarted while an answer was on its way: the half line it left must not
+    // spoil the first answer of the next connection.
+    void halfAnAnswerThenARestart() {
+        Service service(dir.path() + "/s");
+        Backend backend(nullptr);
+        QTRY_VERIFY(backend.connected());
+        QTRY_COMPARE(backend.games()->rowCount(), 1);
+        service.client->write("{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":[{\"id\":\"steam:1\",\"title\":\"Half a li");
+        service.down();
+        QTRY_VERIFY(!backend.connected());
+        service.up();
+        QTRY_VERIFY(backend.connected());
+        QTRY_COMPARE(service.asked.value("library.list"), 2);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestBackend)
+#include "tst_backend.moc"
