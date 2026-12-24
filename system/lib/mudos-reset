@@ -17,6 +17,7 @@
                            other disks) and the games on them are kept. The
                            console starts as it did after the installer, at setup.
                            Only after the player was asked for exactly that.
+    mudos-reset resume     At start-up: finish an erase the power cut off.
     mudos-reset factory    What shells before "reinstall" ask for: "reinstall" where
                            an installer was kept, "erase" where none ever was.
 
@@ -43,6 +44,11 @@ USER = "mudos"
 # Settings that are the player's data, not preferences: kept by Reset.
 KEEP = {"library_built", "accounts", "playWith", "romm.device", "install_platform", "timezone_seed"}
 KEEP_PREFIXES = ("saves:",)
+
+
+# There while everything is being erased; the power can go at any point of it.
+STARTED = "var/lib/mudos/erase-started"
+FLATHUB = "/usr/share/flatpak/remotes.d/flathub.flatpakrepo"
 
 
 def log(msg: str) -> None:
@@ -145,21 +151,45 @@ def bc250_stock() -> None:
     run([helper, "bc250-safe-defaults"])
 
 
-def factory(h: Path) -> None:
-    # The session first, so nothing writes into the home as it goes.
-    run(["systemctl", "stop", "mudos-session.service"])
-    run(["loginctl", "terminate-user", USER])
+def mark_started() -> None:
+    """On the disk before anything goes. While it is there the console does
+    not start as if nothing had happened: mudos-reset-resume.service finishes
+    the erase first, and if that fails mudos-session shows recovery."""
+    mark = ROOT / STARTED
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    with mark.open("w") as out:
+        out.write("erase\n")
+        out.flush()
+        os.fsync(out.fileno())
+    folder = os.open(mark.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def factory(h: Path, resuming: bool = False) -> None:
+    """Raises when anything of the player's is left."""
+    mark_started()
+    # The session first, so nothing writes into the home as it goes. At start
+    # up neither is there yet, and the session waits for this.
+    if not resuming:
+        run(["systemctl", "stop", "mudos-session.service"])
+        run(["loginctl", "terminate-user", USER])
     if h.is_dir():
         for item in h.iterdir():
             shutil.rmtree(item, ignore_errors=True) if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
+        if left := [item.name for item in h.iterdir()]:
+            raise OSError(f"not everything could be erased: {', '.join(left[:5])}")
         skel = ROOT / "etc/skel"
         if skel.is_dir():
             shutil.copytree(skel, h, dirs_exist_ok=True, symlinks=True)
         if REAL:
             shutil.chown(h, USER, USER)
             run(["chown", "-R", f"{USER}:{USER}", str(h)])
+            # From the package's own copy: there may be no network now.
             run(["runuser", "-u", USER, "--", "flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
-                 "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+                 FLATHUB if Path(FLATHUB).is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"])
         log("console user's home emptied")
     for d in (ROOT / "etc/NetworkManager/system-connections", ROOT / "var/lib/iwd"):
         if d.is_dir():
@@ -217,7 +247,7 @@ def start_installer() -> int:
 
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    if mode not in ("settings", "factory", "reinstall", "erase", "settings-as-user"):
+    if mode not in ("settings", "factory", "reinstall", "erase", "resume", "settings-as-user"):
         print(__doc__, file=sys.stderr)
         return 2
     # An older shell, still running after an update too, sends "factory" where
@@ -229,6 +259,8 @@ def main() -> int:
         # The settings part, run by the console user itself.
         reset_settings(home())
         return 0
+    if mode == "resume" and not (ROOT / STARTED).is_file():
+        return 0
     h = home()
     if mode == "settings":
         if REAL and os.geteuid() == 0:
@@ -237,8 +269,24 @@ def main() -> int:
         else:
             reset_settings(h)
     else:
-        factory(h)
+        erased = False
+        try:
+            factory(h, resuming=mode == "resume")
+            erased = True
+        except OSError as err:
+            log(f"the erase did not finish: {err}")
+            if mode == "resume":
+                return 1        # no restart, it would only end up here again: the session says so
     bc250_stock()
+    if mode != "settings" and erased:
+        try:
+            os.sync()           # what was erased first, then the mark
+            (ROOT / STARTED).unlink(missing_ok=True)
+            os.sync()
+        except OSError as err:
+            log(f"the erase could not be marked as finished: {err}")
+            if mode == "resume":
+                return 1
     if REAL and os.environ.get("MUDOS_NO_REBOOT") != "1":
         run(["systemctl", "reboot"])
     return 0

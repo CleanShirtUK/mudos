@@ -1,4 +1,5 @@
 """F23: mudos-reset, on a stand-in root."""
+import contextlib
 import json
 import os
 import sqlite3
@@ -168,6 +169,90 @@ class Reset(unittest.TestCase):
         (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
         self.run_reset("erase")
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
+
+    def load(self):
+        import importlib.machinery
+        import importlib.util
+        from unittest.mock import patch
+        loader = importlib.machinery.SourceFileLoader("mudos_reset_cut", str(SCRIPT))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("mudos_reset_cut", loader))
+        with patch.dict(os.environ, {"ROOT": str(self.root)}):
+            loader.exec_module(mod)
+        return mod
+
+    def test_an_erase_cut_off_anywhere_is_finished_at_the_next_start(self):
+        """The power went partway: the console started with half a home, the
+        Wi-Fi password and the pairings still on it."""
+        import shutil
+        from unittest.mock import patch
+        mod = self.load()
+
+        class PowerCut(BaseException):
+            pass
+        whole = Path(self.tmp.name + "-whole")
+        shutil.copytree(self.root, whole, symlinks=True)
+        self.addCleanup(shutil.rmtree, whole)
+        mark = self.root / "var/lib/mudos/erase-started"
+        real = {(shutil, "rmtree"): shutil.rmtree, (shutil, "copytree"): shutil.copytree,
+                (Path, "unlink"): Path.unlink, (Path, "symlink_to"): Path.symlink_to}
+        cut = 0
+        while True:
+            real[shutil, "rmtree"](self.root)
+            real[shutil, "copytree"](whole, self.root, symlinks=True)
+            done = [0]
+
+            def step(fn):
+                def call(*a, **k):
+                    if done[0] == cut:
+                        raise PowerCut
+                    done[0] += 1
+                    return fn(*a, **k)
+                return call
+            with contextlib.ExitStack() as patches:
+                patches.enter_context(patch.object(mod.sys, "argv", ["mudos-reset", "erase"]))
+                patches.enter_context(patch.object(mod, "run", lambda *_a: None))
+                for (owner, name), fn in real.items():
+                    patches.enter_context(patch.object(owner, name, step(fn)))
+                try:
+                    mod.main()
+                    break
+                except PowerCut:
+                    pass
+            self.assertTrue(mark.exists(), cut)
+            self.run_reset("resume")
+            cut += 1
+            self.assertFalse(mark.exists())
+            self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"], cut)
+            self.assertEqual(list((self.root / "etc/NetworkManager/system-connections").iterdir()), [])
+            self.assertEqual(os.readlink(self.root / "etc/localtime"), "../usr/share/zoneinfo/UTC")
+        self.assertGreater(cut, 5)
+        self.assertFalse(mark.exists())
+
+    def test_an_erase_that_cannot_finish_says_so_at_every_start(self):
+        from unittest.mock import patch
+        mod = self.load()
+        for mode, rc in (("erase", 0), ("resume", 1)):      # the first one restarts, the second stays
+            with patch.object(mod.sys, "argv", ["mudos-reset", mode]), patch.object(mod, "run", lambda *_a: None), \
+                    patch.object(mod.shutil, "rmtree", lambda *_a, **_k: None):
+                self.assertEqual(mod.main(), rc)
+            self.assertTrue((self.root / "var/lib/mudos/erase-started").exists())
+        session = SCRIPT.with_name("mudos-session").read_text()
+        self.assertRegex(session, r"if \[ -e /var/lib/mudos/erase-started \]; then\n(?:\s+#.*\n)+\s+MUDOS_RECOVERY=erase\n")
+        menu = (SCRIPT.parents[2] / "shell/qml/RecoveryMenu.qml").read_text()
+        self.assertIn("erase: qsTr(", menu)
+
+    def test_an_ordinary_start_erases_nothing(self):
+        before = self.snapshot()
+        self.run_reset("resume")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_session_waits_for_an_unfinished_erase(self):
+        units = SCRIPT.parents[1] / "systemd/system"
+        session = (units / "mudos-session.service").read_text()
+        self.assertRegex(session, r"(?m)^Wants=mudos-reset-resume\.service$")
+        self.assertRegex(session, r"(?m)^After=.*mudos-reset-resume\.service")
+        self.assertIn("ConditionPathExists=/var/lib/mudos/erase-started\n",
+                      (units / "mudos-reset-resume.service").read_text())
 
     def test_the_helper_takes_every_mode(self):
         helper = SCRIPT.with_name("mudos-helper").read_text()

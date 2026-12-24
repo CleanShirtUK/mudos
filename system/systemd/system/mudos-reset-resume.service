@@ -1,0 +1,13 @@
+[Unit]
+Description=Finish erasing this console after the power went
+Documentation=file:///usr/lib/mudos/mudos-reset
+# Started by mudos-session.service (Wants=), so it needs no enabling. Before
+# anyone is signed in: nothing may write into the home as it goes.
+ConditionPathExists=/var/lib/mudos/erase-started
+After=local-fs.target
+Before=systemd-user-sessions.service mudos-session.service mudos-seed-apply.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/mudos-reset resume
+TimeoutStartSec=20min
