@@ -839,6 +839,12 @@ def validate_args(args: argparse.Namespace) -> str:
     return ""
 
 
+def check_layout(info: dualboot.DiskInfo, args: argparse.Namespace) -> None:
+    if args.expect_layout and args.expect_layout != dualboot.layout_id(info):
+        raise dualboot.PlanError("the partitions on the drive changed after this was shown. "
+                                 "Nothing was changed: choose the drive again.")
+
+
 def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dualboot.Plan | None:
     """None for the on-disk reinstall, which keeps its own layout."""
     if recovery.recovery_source():
@@ -846,6 +852,8 @@ def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dual
             raise dualboot.PlanError("The on-disk installer only reinstalls Mudos in place.")
         return None
     info = dualboot.inspect(target, sh)
+    check_layout(info, args)
+    args.expect_layout = dualboot.layout_id(info)       # for --plan's answer
     if args.mode == "erase":
         return dualboot.plan_erase(info)
     return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink, resume=args.resume)
@@ -853,10 +861,11 @@ def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dual
 
 def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> int:
     info = dualboot.inspect(target, sh)
+    check_layout(info, args)
     found = dualboot.the_unfinished(info, sh)
     gone = [p.describe() for p in found.owned]
     if args.plan:
-        print(json.dumps({"disk": target, "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
+        print(json.dumps({"disk": target, "layout": dualboot.layout_id(info), "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
                           "keep": [p.describe() for p in info.partitions if p.partuuid not in found.guids]}))
         return 0
     if not args.yes:
@@ -906,6 +915,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="refuse unless the target has this serial number ('' = none)")
     parser.add_argument("--expect-diskseq", default="",
                         help="refuse unless the kernel still has the disk confirmed in the UI at that name")
+    parser.add_argument("--expect-layout", default="",
+                        help="refuse unless the partitions are still those --plan was shown for (its \"layout\")")
     parser.add_argument("--inspect", action="store_true",
                         help="Print what the target drive allows (JSON) without making changes")
     parser.add_argument("--plan", action="store_true",
@@ -986,7 +997,7 @@ def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot
         print(f"Cannot install this way: {err}", file=sys.stderr)
         return 1
     if args.plan:
-        print(json.dumps(plan.summary() if plan else {"mode": "reinstall"}))
+        print(json.dumps({**plan.summary(), "layout": args.expect_layout} if plan else {"mode": "reinstall"}))
         return 0
     if plan is not None and plan.mode == "erase":
         plan.serial = chosen.get("serial", "")

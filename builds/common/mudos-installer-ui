@@ -1398,6 +1398,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             lines.append("")
             lines.extend("ⓘ " + note for note in plan["notes"])
         self.confirm_body.set_text("\n".join(lines))
+        if plan.get("layout"):      # what is agreed to is this plan, for these partitions
+            self.install_args = [*self.install_args, "--expect-layout", plan["layout"]]
         self._set_confirm_go(True)
         self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
         return False

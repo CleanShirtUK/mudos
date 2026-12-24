@@ -825,6 +825,26 @@ class InstallerCli(unittest.TestCase):
             self.mod.partition_and_format("/dev/vda", plan=dualboot.Plan("/dev/vda", "erase", "erase"))
         apply.assert_not_called()
 
+    def test_what_was_agreed_to_is_the_plan_that_was_shown(self):
+        """Between the plan and Install, a partition got another system."""
+        mod = self.mod
+        for changed in (False, True):
+            sh = cachyos(free_gib=100)
+            shown = io.StringIO()
+            with patch.object(mod.recovery, "recovery_source", return_value=None):
+                args = self.args(mode="alongside", plan=True)
+                with contextlib.redirect_stdout(shown):
+                    self.assertEqual(mod.install_to(DISK, {}, args, sh), 0)
+                layout = json.loads(shown.getvalue())["layout"]
+                if changed:
+                    sh.parts[1].uuid = "99999999-1111-2222-3333-444444444444"
+                args = self.args(mode="alongside", expect_layout=layout)
+                if changed:
+                    with self.assertRaisesRegex(dualboot.PlanError, "changed after this was shown"):
+                        mod.make_plan(DISK, args, sh)
+                else:
+                    mod.make_plan(DISK, args, sh)
+
     def test_the_file_systems_get_the_ids_that_were_written_down(self):
         sh = cachyos(free_gib=100)
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
