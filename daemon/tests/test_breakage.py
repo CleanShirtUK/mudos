@@ -6,6 +6,7 @@ import json
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -16,6 +17,7 @@ from mudosd.db import Database
 from mudosd.homesaves import HomeSaves
 from mudosd.jobs import JobQueue
 from mudosd.library import Library
+from mudosd.mods import Mods
 from mudosd.providers import emulation
 from mudosd.providers.base import ProviderError
 from mudosd.providers.romm import RommProvider
@@ -425,6 +427,58 @@ class CompanionInput(unittest.TestCase):
     def test_negative_length_is_refused(self):
         with self.assertRaises(ValueError):
             companion._length({"content-length": "-5"})
+
+
+class ModsKeepTheGamePlayable(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.game = {"id": "epic:A", "title": "A", "provider": "epic", "platform": "windows", "installed": True,
+                     "install_path": str(self.dir), "extra": {}}
+        self.jobs = []
+
+        def submit(_id, _title, _kind, _work):
+            self.jobs.append(SimpleNamespace(state="running", update=lambda **_k: None, public=lambda: {}))
+            return self.jobs[-1]
+        self.mods = Mods(SimpleNamespace(
+            paths=SimpleNamespace(games=self.dir, inbox=self.dir / "Inbox", data=self.dir), mode="console",
+            library=SimpleNamespace(game=lambda _i: self.game), launcher=SimpleNamespace(current=None),
+            jobs=SimpleNamespace(submit=submit)))
+        self.profile = self.mods._dir("epic:A") / "profile.json"
+        self.profile.parent.mkdir(parents=True)
+
+    def test_damaged_list_of_mods(self):
+        for text in ("", "{", '{"a": 1}', "null"):
+            self.profile.write_text(text)
+            with self.assertLogs("mudosd.mods", "WARNING"):
+                self.mods.prepare(self.game, SimpleNamespace(argv=[], env={}))
+            self.assertTrue(self.profile.with_name("profile.json.damaged").is_file())
+            self.assertEqual(self.mods.rpc_status("epic:A")["mods"], [])
+        self.profile.write_text('[1, {"id": "x"}, {"id": "..", "enabled": true}, {"id": "a1", "enabled": false}]')
+        self.assertEqual([m["id"] for m in self.mods._profile("epic:A")], ["a1"])
+
+    def test_damaged_archive_says_so(self):
+        inbox = self.dir / "Inbox/Mods"
+        inbox.mkdir(parents=True)
+        with zipfile.ZipFile(inbox / "a.zip", "w", zipfile.ZIP_DEFLATED) as out:
+            out.writestr("a", bytes(range(256)) * 50)
+        data = bytearray((inbox / "a.zip").read_bytes())
+        data[31:71] = b"\xff" * 40
+        (inbox / "a.zip").write_bytes(data)
+        with self.assertRaisesRegex(RpcError, "damaged. Download it again"):
+            asyncio.run(self.mods.rpc_import("epic:A", "a.zip"))
+
+    def test_second_mod_while_one_installs_is_refused_not_dropped(self):
+        async def run():
+            with mock.patch("mudosd.mods.thunderstore.community_for", return_value="a"):
+                await self.mods.rpc_install_package("epic:A", "Some-One")
+                await self.mods.rpc_install_package("epic:A", "Some-One")
+                with self.assertRaisesRegex(RpcError, "still installing"):
+                    await self.mods.rpc_install_package("epic:A", "Some-Two")
+                self.jobs[-1].state = "done"
+                await self.mods.rpc_install_package("epic:A", "Some-Two")
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

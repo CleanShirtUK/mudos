@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -14,6 +15,7 @@ import stat
 import tempfile
 import uuid
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from threading import Event
 
@@ -99,6 +101,7 @@ class Mods:
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self._importing: set[str] = set()
+        self._fetching: dict[str, tuple[Job, str, str]] = {}    # game: its mod download, and which mod
         self.store = thunderstore.Thunderstore(ctx.paths.data / "thunderstore")
         self.gamebanana = gamebanana.GameBanana()
 
@@ -125,11 +128,24 @@ class Mods:
     def _profile(self, game_id: str) -> list[dict]:
         path = self._dir(game_id) / "profile.json"
         try:
-            return json.loads(path.read_text())
+            mods = json.loads(path.read_text())
+            if not isinstance(mods, list):
+                raise ValueError("not a list")  # noqa: TRY004 - handled with the unreadable ones
         except FileNotFoundError:
             return []
-        except (OSError, ValueError) as err:
+        except ValueError as err:
+            # Damaged: without its mods the game still plays, and they can
+            # be added again. The file is kept beside it.
+            log.warning("mod profile of %s set aside: %s", game_id, err)
+            try:
+                path.replace(path.with_name("profile.json.damaged"))
+            except OSError as failed:
+                raise RpcError("Could not read this game's mod profile.") from failed
+            return []
+        except OSError as err:
             raise RpcError("Could not read this game's mod profile.") from err
+        return [mod for mod in mods if isinstance(mod, dict) and isinstance(mod.get("id"), str)
+                and re.fullmatch(r"\w[\w:-]*", mod["id"]) and "enabled" in mod]
 
     def _save(self, game_id: str, mods: list[dict]) -> None:
         folder = self._dir(game_id)
@@ -179,8 +195,8 @@ class Mods:
                 staged = Path(pending) / "files"
                 try:
                     details = await _stage_in_thread(_stage_payload, game, source, staged)
-                except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
-                    raise RpcError(f"Could not import this mod: {err}", code=412) from err
+                except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError, zlib.error, EOFError) as err:
+                    raise RpcError(f"Could not import this mod: {_why(err)}", code=412) from err
                 self._publish(game_id, staged, {"name": source.stem, "enabled": False, **details})
         finally:
             self._importing.discard(game_id)
@@ -412,7 +428,12 @@ class Mods:
                 await self._install_package(game_id, package, job)
 
         name = "Mods" if from_gamebanana or from_workshop else package.partition("-")[2].replace("_", " ")
+        busy = self._fetching.get(game_id)
+        if busy and busy[0].state in ("queued", "running", "paused") and busy[1:] != (package, file_id):
+            # One at a time: the second was dropped without a word.
+            raise RpcError("Another mod for this game is still installing. Wait for it to finish.", code=409)
         job = self.ctx.jobs.submit(f"mods:{game_id}", f"{name}, {game['title']}", "mod", install)
+        self._fetching[game_id] = (job, package, file_id)
         job.update(resumable=False, force=True)
         return job.public()
 
@@ -480,8 +501,8 @@ class Mods:
                 details = await _stage_in_thread(_stage_payload, game, source, staged)
                 self._publish(game_id, staged, {"name": name, "source": package, "fileId": file_id,
                                               "version": file["version"], "enabled": True, **details})
-        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
-            raise RpcError(f"Could not install this mod: {err}", code=412) from err
+        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError, zlib.error, EOFError) as err:
+            raise RpcError(f"Could not install this mod: {_why(err)}", code=412) from err
         finally:
             self._importing.discard(game_id)
 
@@ -533,8 +554,8 @@ class Mods:
                     raise
             for mod_id in replacements:
                 shutil.rmtree(folder / mod_id, ignore_errors=True)
-        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError, sqlite3.Error) as err:
-            raise RpcError(f"Could not install this mod: {err}", code=412) from err
+        except (OSError, NotImplementedError, ValueError, zipfile.BadZipFile, RuntimeError, sqlite3.Error, zlib.error, EOFError) as err:
+            raise RpcError(f"Could not install this mod: {_why(err)}", code=412) from err
         finally:
             self._importing.discard(game_id)
 
@@ -656,6 +677,17 @@ def _stage_payload(game: dict, source: Path, dest: Path, check) -> dict:
                     staged.write(chunk)
         title_id = emulator_mods.title_id_for(system, Path(game["install_path"])) if system in emulator_mods.CONTENT_ROOTS else ""
         return emulator_mods.stage_payload(raw, dest, system, check, title_id)
+
+
+def _why(err: Exception) -> str:
+    """What is wrong with a mod's archive, in words, without the console's paths."""
+    if isinstance(err, zipfile.BadZipFile | zlib.error | EOFError):
+        return "the file is damaged. Download it again."
+    if isinstance(err, OSError) and err.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "the console's storage is full."
+    if isinstance(err, OSError) and err.filename:
+        return "one of its files could not be written."
+    return str(err)
 
 
 async def _stage_in_thread(stage, *args):
