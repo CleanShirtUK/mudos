@@ -1217,7 +1217,7 @@ Window {
         // Nor behind Quick settings or the install questions: a pad that
         // dropped out and came back, or a notice closed over them, left them
         // on screen for good with the controller on the page behind.
-        const over = runningId || topModal(home) || noController.visible || bootSplash.showRecovery ? null
+        const over = runningId || homeKeyboardOpen || topModal(home) || noController.visible || bootSplash.showRecovery ? null
                    : installChoice.visible ? installChoice : quickOpen ? homeQuick : null
         if (over) {
             for (let it = home.activeFocusItem; it; it = it.parent) if (it === over) return
@@ -1432,6 +1432,8 @@ Window {
             } else if (home.runningId !== "") {
                 if (home.overlayKeyboardOpen) home.closeOverlayKeyboard()
                 else home.openOverlayKeyboard()
+            } else if (topModal(home) || remoteKeys.visible || installChoice.visible || home.quickOpen) {
+                return      // what is in front has the controller: no keyboard for the page behind
             } else if (stack.currentItem && typeof stack.currentItem.toggleKeyboard === "function") {
                 stack.currentItem.toggleKeyboard()
             } else {

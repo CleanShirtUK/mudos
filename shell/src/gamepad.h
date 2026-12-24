@@ -28,7 +28,8 @@ class Gamepad : public QObject {
     Q_PROPERTY(bool passthrough READ passthrough WRITE setPassthrough NOTIFY passthroughChanged)
     Q_PROPERTY(QQuickWindow *target READ target WRITE setTarget NOTIFY targetChanged)
     // When set and visible, sees every press before the focus chain (used by
-    // the sign-in web view and the on-screen keyboard to claim buttons).
+    // the sign-in web view and the on-screen keyboard to claim buttons), unless
+    // a dialog over its page (the item it is in) has the focus.
     Q_PROPERTY(QQuickItem *interceptor READ interceptor WRITE setInterceptor NOTIFY interceptorChanged)
     Q_PROPERTY(QString style READ style NOTIFY styleChanged)  // xbox | playstation | nintendo
     Q_PROPERTY(QVariantList controllers READ controllers NOTIFY controllersChanged)
@@ -148,12 +149,15 @@ private:
     void updatePointerTimer();
     bool itemPointer() const;
     QQuickItem *activeKeyboard() const;
+    bool covered(const QQuickItem *page) const;
+    bool webCovered() const;        // the interceptor's page (a web sign-in)
     void sendMouse(QEvent::Type type, Qt::MouseButtons state, Qt::MouseButton button);
 
     QThread m_thread;
     QObject *m_worker = nullptr;
     bool m_passthrough = false;
     QPointer<QQuickWindow> m_target;
+    QMetaObject::Connection m_focusWatch;
     QPointer<QQuickItem> m_interceptor;
     QList<QPointer<QQuickItem>> m_keyboards;
     QString m_style = QStringLiteral("xbox");

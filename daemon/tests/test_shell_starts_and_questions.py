@@ -35,5 +35,12 @@ class Starts(unittest.TestCase):
         self.assertNotIn("startPatience.stop()", function("chooseSaves"))
 
 
+class DialogsOverKeyboards(unittest.TestCase):
+    def test_the_question_has_the_controller(self):
+        self.assertIn("Gamepad.closeKeyboards()", function("askChoice"))
+        self.assertIn("Gamepad.closeKeyboards()", (QML / "RemoteKeyDialog.qml").read_text())
+        self.assertIn("topModal(home) || remoteKeys.visible || installChoice.visible || home.quickOpen", MAIN)
+
+
 if __name__ == "__main__":
     unittest.main()

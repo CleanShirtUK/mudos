@@ -990,13 +990,25 @@ QQuickItem *Gamepad::activeKeyboard() const {
     if (!window || !window->isVisible()) return nullptr;
     for (int i = m_keyboards.size() - 1; i >= 0; --i) {
         QQuickItem *kb = m_keyboards.at(i);
-        if (kb && kb->isVisible() && kb->window() == window) return kb;
+        if (!kb || !kb->isVisible() || kb->window() != window) continue;
+        // The web page's own, opened late behind a dialog.
+        if (webCovered() && m_interceptor->parentItem()->isAncestorOf(kb)) continue;
+        return kb;
     }
     return nullptr;
 }
 
+// A dialog over the page has the controller: the focus is neither in the page
+// nor on something the page is in.
+bool Gamepad::covered(const QQuickItem *page) const {
+    const QQuickItem *focus = page && page->window() ? page->window()->activeFocusItem() : nullptr;
+    return focus && focus->isVisible() && focus != page && !page->isAncestorOf(focus) && !focus->isAncestorOf(page);
+}
+
+bool Gamepad::webCovered() const { return m_interceptor && covered(m_interceptor->parentItem()); }
+
 bool Gamepad::itemPointer() const {
-    return m_pointerItem && !m_passthrough && !activeKeyboard() && m_pointerItem->window();
+    return m_pointerItem && !m_passthrough && !webCovered() && !activeKeyboard() && m_pointerItem->window();
 }
 
 void Gamepad::setPointerItem(QQuickItem *item) {
@@ -1182,6 +1194,9 @@ void Gamepad::setTarget(QQuickWindow *w) {
     if (w != m_target) {
         if (m_repeatKey) release(m_repeatKey);
         m_target = w;
+        // A dialog over a web page stops its pointer, and gives it back.
+        disconnect(m_focusWatch);
+        if (w) m_focusWatch = connect(w, &QQuickWindow::activeFocusItemChanged, this, &Gamepad::updatePointerTimer);
         emit targetChanged();
     }
     focusTarget();
@@ -1267,7 +1282,7 @@ void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
         }
         return;
     }
-    if (activeKeyboard()) return;
+    if (activeKeyboard() || webCovered()) return;
     if (kind == 0) {
         emit touchpadPointerUsed();
         if (itemPointer()) {
@@ -1443,7 +1458,7 @@ void Gamepad::sendKey(int key, bool pressed, bool autoRepeat) {
         return;
     }
 
-    if (m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window) {
+    if (m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window && !webCovered()) {
         QKeyEvent event(type, key, Qt::NoModifier, QString(), autoRepeat);
         QCoreApplication::sendEvent(m_interceptor, &event);
         if (event.isAccepted()) return;

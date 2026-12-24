@@ -85,6 +85,53 @@ private slots:
         pad.setPointerItem(nullptr);
     }
 
+    // A dialog over a web sign-in has the controller: neither the page's own
+    // handling of the buttons nor its pointer acts behind it.
+    void aDialogOverAWebPage() {
+        Window window;
+        window.resize(400, 300);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem page(window.contentItem()), dialog(window.contentItem());
+        for (QQuickItem *scope : {&page, &dialog}) {
+            scope->setFlag(QQuickItem::ItemIsFocusScope);
+            scope->setSize({400, 300});
+        }
+        Taker web(&page), buttons(&page), keyboard(&page), question(&dialog);
+        web.setSize({400, 300});
+        keyboard.setVisible(false);
+        Gamepad pad(nullptr);
+        pad.setTarget(&window);
+        pad.registerKeyboard(&keyboard);
+        web.forceActiveFocus();
+        pad.setInterceptor(&buttons);
+        pad.setPointerItem(&web);
+        button(pad, 1, true); button(pad, 1, false);              // B
+        QCOMPARE(buttons.keys, QList<int>{Gamepad::KeyB});
+        button(pad, kStickDown, true); button(pad, kStickDown, false);   // the pointer's
+        QCOMPARE(web.keys.size(), 0);
+
+        question.forceActiveFocus();
+        button(pad, 1, true); button(pad, 1, false);
+        button(pad, kStickDown, true); button(pad, kStickDown, false);
+        QCOMPARE(buttons.keys.size(), 1);
+        QCOMPARE(question.keys, (QList<int>{Gamepad::KeyB, Qt::Key_Down}));
+        QSignalSpy clicked(&pad, &Gamepad::touchpadClicked);
+        QMetaObject::invokeMethod(&pad, "onTouchpad", Q_ARG(int, 0), Q_ARG(int, 1), Q_ARG(float, 0), Q_ARG(float, 0));
+        QCOMPARE(clicked.count(), 0);
+        keyboard.setVisible(true);                                // opened late, by the page's own answer
+        button(pad, 0, true); button(pad, 0, false);
+        QCOMPARE(keyboard.keys.size(), 0);
+        keyboard.setVisible(false);
+
+        web.forceActiveFocus();                                   // answered: the page has it back
+        button(pad, 1, true); button(pad, 1, false);
+        QCOMPARE(buttons.keys.size(), 2);
+        pad.setPointerItem(nullptr);
+        pad.setInterceptor(nullptr);
+        pad.unregisterKeyboard(&keyboard);
+    }
+
     // A controller, or the whole input engine, gone with a stick and Guide
     // held: the pointer stops, and nobody pressed Guide.
     void goneWhileHeld_data() {
