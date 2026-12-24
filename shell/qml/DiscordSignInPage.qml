@@ -14,9 +14,15 @@ SubPage {
     title: "Discord"
     hints: [{ button: "b", text: qsTr("Back") }]
 
+    property int attempt: 0
+    function fail(why) { url = ""; code = ""; error = why }   // a dead code is not shown
     function start() {
+        const mine = ++attempt
         error = ""
+        url = ""
+        code = ""
         Backend.call("social.signIn", { network: "discord" }, (r, err) => {
+            if (mine !== page.attempt) return
             if (err) { page.error = err; return }
             page.url = r.url || ""
             page.code = r.code || ""
@@ -27,7 +33,7 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "signin.update" && params.provider === "discord") page.url = params.url
-            else if (method === "signin.failed" && params.provider === "discord") page.error = params.message || qsTr("Discord refused the sign-in.")
+            else if (method === "signin.failed" && params.provider === "discord") page.fail(params.message || qsTr("Discord refused the sign-in."))
             else if (method === "social.changed") {
                 const d = (params.networks || []).find(n => n.id === "discord")
                 if (d && d.state === "ready") { page.shell.toast(qsTr("Signed in to Discord"), "good"); page.shell.pop() }

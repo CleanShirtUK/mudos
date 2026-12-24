@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 // Manage Proton & Wine compatibility tools: inspect installed builds, set the
@@ -52,6 +53,7 @@ SubPage {
         }
     }
 
+    property int lookup: 0   // the newest search for versions still wanted
     function openDownloader() {
         const famChoices = page.families.map(f => ({
             value: f.id, text: f.name,
@@ -63,7 +65,11 @@ SubPage {
         sheet.choose({ label: qsTr("Kind"), current: "",
               choices: famChoices,
               pick: (fam) => {
+                  const mine = ++page.lookup
                   Busy.run("runners", qsTr("Looking for new versions…"), "runners.available", { family: fam }, r => {
+                      // The player is doing something else by now: not over that.
+                      if (mine !== page.lookup || sheet.visible || confirm.visible
+                          || page.StackView.status !== StackView.Active) return
                       if (!r || !r.length) {
                           page.shell.toast(qsTr("No versions found. Is the console online?"), "warn")
                           return
@@ -85,7 +91,7 @@ SubPage {
     aside: ({
         title: qsTr("Windows games"),
         about: qsTr("Windows games run through a program called Proton. Mudos picks a version that works for each game. If one does not start or runs badly, try another version."),
-        note: qsTr("To change one game only, open its page, then More, Launch options.")
+        note: qsTr("A game with a version of its own keeps it. To choose one, open the game's page, then More, Launch options.")
     })
 
     readonly property var menuItems: {
@@ -98,21 +104,22 @@ SubPage {
                 text: r.name,
                 subtitle: r.source === "custom" || r.source === "system" || r.source === "steam" ? page.sourceName(r.source) : "",
                 busy: Busy.text("runner:" + r.id),
-                detail: r.default ? qsTr("Used for every game") : "",
+                detail: r.default ? qsTr("Default") : "",
                 action: () => {
+                    page.lookup++
                     const rows = []
                     if (!r.default) {
                         rows.push({
-                            label: qsTr("Use for every Windows game"),
+                            label: qsTr("Make this the default"),
                             action: () => Busy.run("runner:" + r.id, qsTr("Changing…"), "runners.setDefault", { runnerId: r.id },
-                                                   () => page.shell.toast(qsTr("%1 is now used for every Windows game").arg(r.name), "good"))
+                                                   () => page.shell.toast(qsTr("%1 is now the default for Windows games").arg(r.name), "good"))
                         })
                     }
                     if (r.removable) {
                         rows.push({
                             label: qsTr("Remove"),
                             action: () => confirm.ask(qsTr("Remove %1?").arg(r.name),
-                                qsTr("Games set to use it go back to the version used for every game."), qsTr("Remove"),
+                                qsTr("Games set to use it go back to the default."), qsTr("Remove"),
                                 () => Busy.run("runner:" + r.id, qsTr("Removing %1…").arg(r.name), "runners.remove", { runnerId: r.id },
                                                () => page.shell.toast(qsTr("Removed %1").arg(r.name), "good"), { limit: 120000 }))
                         })
@@ -121,7 +128,7 @@ SubPage {
                         sheet.title = r.name
                         sheet.rows = rows
                         sheet.show()
-                    } else page.shell.toast(qsTr("%1 is already used for every Windows game").arg(r.name), "info")
+                    } else page.shell.toast(qsTr("%1 is already the default for Windows games").arg(r.name), "info")
                 }
             })
         }

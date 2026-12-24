@@ -83,6 +83,7 @@ SubPage {
         }
         BusyDots { visible: page.busy && !page.signedIn }
         MenuList {
+            id: menu
             width: parent.width
             backed: false
             focus: visible
@@ -91,5 +92,5 @@ SubPage {
                 qsTr("Your other Fluxer devices stay signed in."), qsTr("Sign out"), () => Busy.run("account:fluxer", qsTr("Signing out…"), "social.signOut", { network: "fluxer" }, () => page.shell.pop(page))) }] : [{ text: qsTr("Try again"), action: () => page.start() }]
         }
     }
-    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

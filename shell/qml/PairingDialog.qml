@@ -18,7 +18,9 @@ FocusScope {
     visible: false
     z: 150
 
+    property int opening: 0          // an answer to an earlier opening is not this one's
     function open(request) {
+        const mine = ++opening
         if (!visible) {
             Gamepad.closeKeyboards()   // the PIN needs the controller (P2-29)
             returnFocus = root.Window.activeFocusItem
@@ -31,7 +33,7 @@ FocusScope {
         visible = true
         if (isTop()) forceActiveFocus()
         Backend.call("streaming.status", {}, (r, e) => {
-            if (e) return
+            if (e || !r || mine !== root.opening) return
             root.status = r
             if (!root.request && (r.pending || []).length) root.request = r.pending[0]
         })
@@ -41,6 +43,7 @@ FocusScope {
     Component.onCompleted: if (shell && shell.registerModal) shell.registerModal(root)
     function close(cancel) {
         if (cancel && request) Backend.call("streaming.cancelPairing", { pairingId: request.id })
+        opening++
         visible = false
         request = null
         if (shell && shell.focusTopModal && shell.focusTopModal(root)) return
@@ -55,11 +58,14 @@ FocusScope {
     }
     function pair() {
         busy = true
-        Backend.call("streaming.pair", { pin: digits.join(""), pairingId: request.id }, (r, e) => {
-            busy = false
-            if (e) { error = e; return }
-            shell.toast(qsTr("%1 is paired. Pick Console in Moonlight to play.").arg(request.name || qsTr("Your device")), "good")
-            close(false)
+        const asked = request, mine = opening
+        Backend.call("streaming.pair", { pin: digits.join(""), pairingId: asked.id }, (r, e) => {
+            // B may have been pressed since, and another device be asking.
+            const open = mine === root.opening
+            if (open) busy = false
+            if (e) { if (open) error = e; return }
+            shell.toast(qsTr("%1 is paired. Pick Console in Moonlight to play.").arg(asked.name || qsTr("Your device")), "good")
+            if (open) close(false)
         })
     }
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) forceActiveFocus() })
