@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,6 +35,9 @@ THEMES = [
     # Archived for now: Aqua (aqua-glass), Crossbar (crossbar), Metalheart
     # (metalheart), Teletext (teletext).
 ]
+
+
+ADDRESS_CLEANED = "The sign-in inside the server address was left out"
 
 
 def _find_iso_builder() -> Path | None:
@@ -74,16 +78,36 @@ def write_private(path: Path, text: str) -> None:
             os.close(fd)
 
 
-def plain_export(payload: dict[str, Any], *, wifi_password: bool) -> dict[str, Any]:
+def plain_address(address: str) -> str:
+    """A server's address without the name and password (user:pass@) or the
+    query (?token=) that some people keep in it. Up to the last "@", as a
+    password can have a "/" in it."""
+    found = re.match(r"(?s)(\s*(?:[A-Za-z][A-Za-z0-9+.-]*://)?)(.*)", address)
+    return found[1] + re.split(r"[?#]", found[2].rpartition("@")[2], maxsplit=1)[0]
+
+
+def without_address_sign_ins(plain: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """A readable seed with its servers' addresses cleaned, and whether there
+    was a sign-in in one."""
+    out, found = dict(plain), False
+    for section, field in (("romm", "url"), ("homesaves", "host")):
+        old = str((out.get(section) or {}).get(field) or "")
+        if old and (new := plain_address(old)) != old:
+            out[section], found = {**out[section], field: new}, True
+    return out, found
+
+
+def plain_export(payload: dict[str, Any], *, wifi_password: bool) -> tuple[dict[str, Any], bool]:
     """The seed as "Save mudos-seed.json" writes it: a readable file, so no
     keys, tokens or passwords and no SSH key made for it, as on a stick
-    without a PIN. The Wi-Fi password only when the player chose it."""
+    without a PIN. The Wi-Fi password only when the player chose it. Also
+    whether a server's address had a sign-in in it, which is taken out."""
     from mudosd.seed import strip_secrets
     out = strip_secrets(payload)
     if not wifi_password and (out.get("wifi") or {}).get("psk"):
         # The name alone would only make the installer try and fail to join.
         out["wifi"] = {"ssid": "", "psk": ""}
-    return out
+    return without_address_sign_ins(out)
 
 
 class UsbCreatorView(Gtk.ScrolledWindow):
@@ -545,11 +569,13 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 return
             dst = Path(gf.get_path())
             try:
-                write_private(dst, json.dumps(plain_export(self.build_seed(), wifi_password=wifi_password), indent=2))
+                seed, cleaned = plain_export(self.build_seed(), wifi_password=wifi_password)
+                write_private(dst, json.dumps(seed, indent=2))
             except Exception as err:  # noqa: BLE001 - told, not lost
                 self.on_toast(f"Could not save {dst.name}: {err}")
             else:
-                self.on_toast(f"Saved {dst.name} without keys, tokens or sign-ins")
+                self.on_toast(f"Saved {dst.name}. " + ADDRESS_CLEANED if cleaned
+                              else f"Saved {dst.name} without keys, tokens or sign-ins")
 
         dlg.save(self.parent_win, None, done)
 
@@ -830,7 +856,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     # Nothing encrypted: keys, tokens, passwords and SSH keys
                     # stay on this PC; the console asks for them (P1-2).
                     from mudosd.seed import strip_secrets
-                    seed_out = strip_secrets(seed_payload)
+                    seed_out, cleaned = without_address_sign_ins(strip_secrets(seed_payload))
+                    if cleaned:
+                        GLib.idle_add(lambda: self.on_toast(ADDRESS_CLEANED) and False)
                 fd, tmp_name = tempfile.mkstemp(prefix="mudos-seed-", suffix=".json")
                 seed_file = Path(tmp_name)
                 os.fchmod(fd, 0o600)

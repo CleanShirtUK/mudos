@@ -134,6 +134,24 @@ class SeedExportHasNoSecrets(unittest.TestCase):
         self.assertNotIn("consoleKey", text)
         self.assertIn("https://romm.example", text)
 
+    def test_a_sign_in_inside_a_server_address_is_left_out(self):
+        for address, left in (("https://player:fake-pw@romm.example:8080/r", "https://romm.example:8080/r"),
+                              ("player:fake-p/w@d@romm.example", "romm.example"),
+                              ("https://romm.example/?token=fake-t#fake", "https://romm.example/"),
+                              ("http://192.168.0.10:8080", "http://192.168.0.10:8080"), ("nas.local", "nas.local")):
+            self.assertEqual(view.plain_address(address), left)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mudos-seed.json"
+            v, dialog = self._view(out)
+            seed = v.build_seed()
+            seed["romm"]["url"], seed["homesaves"]["host"] = "https://player:fake-pw@romm.example", "player:fake-pw@nas"
+            v.build_seed = lambda: seed
+            with patch.object(view.Gtk, "FileDialog", dialog):
+                v._choose_seed_file(False)
+            self.assertNotIn("fake-", out.read_text())
+            self.assertIn('"https://romm.example"', out.read_text())
+            self.assertIn("server address was left out", v.on_toast.call_args.args[0])
+
     def test_wifi_password_only_when_chosen(self):
         text = self._save(True)
         self.assertIn("fake-wifi-pass", text)
