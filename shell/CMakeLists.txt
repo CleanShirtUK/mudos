@@ -13,8 +13,18 @@ pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
 
 qt_standard_project_setup(REQUIRES 6.8)
 
+# For daemon/tests/test_shell_load.py: the same shell, but it loads each QML
+# file in turn, says what is wrong and ends. Never for a console.
+option(MUDOS_LOAD_TEST "Build the QML load test instead of the shell" OFF)
+set(MUDOS_MAIN src/main.cpp)
+set(MUDOS_QML_CACHE)
+if(MUDOS_LOAD_TEST)
+    set(MUDOS_MAIN tests/cpp/tst_load.cpp)
+    set(MUDOS_QML_CACHE NO_CACHEGEN)      # quicker to build
+endif()
+
 qt_add_executable(mudos-shell
-    src/main.cpp
+    ${MUDOS_MAIN}
     src/backend.cpp src/backend.h
     src/boot.cpp src/boot.h
     src/gamemodel.cpp src/gamemodel.h
@@ -43,6 +53,7 @@ set_source_files_properties(qml/Placeholders.qml PROPERTIES QT_QML_SINGLETON_TYP
 qt_add_qml_module(mudos-shell
     URI Mudos
     VERSION 1.0
+    ${MUDOS_QML_CACHE}
     QML_FILES ${QML_FILES}
     RESOURCES ${ASSET_FILES}
 )
