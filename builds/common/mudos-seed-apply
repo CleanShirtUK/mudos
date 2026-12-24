@@ -9,11 +9,17 @@ A MUDOS-SEED stick is only read during the console's first boot (P2-1): an
 unseeded console that has started once can't be re-seeded by a planted stick.
 The stick is mounted ro,nosuid,nodev,noexec,nosymfollow and its files are
 opened without following links, as regular files of a bounded size.
+
+Both of its files are copied to /etc/mudos first (root only), in one go; all
+the rest works from those copies. Each goes only once what it held is stored,
+so a power cut or an error at any point means another try, now or at the next
+start, never a sign-in that is lost.
 """
 
 from __future__ import annotations
 
 import configparser
+import errno
 import json
 import logging
 import os
@@ -35,8 +41,10 @@ ACCOUNTS_STAMP = Path("/var/lib/mudos/seed-accounts-handed-over")
 RUNTIME_DIR = Path("/run/mudos-seed-apply")
 SEED_WINDOW = Path("/var/lib/mudos/seed-window")
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
-# The theme and Wi-Fi were set by an earlier try: never again, or a seed the
-# daemon keeps refusing undid the player's own choices every 30 seconds.
+# The stick's files are being copied: the window stays open after a power cut.
+STAGING = Path("/var/lib/mudos/seed-staging")
+# Which of "theme" and "wifi" an earlier try has set: never again, or a seed
+# the daemon keeps refusing undid the player's own choices every 30 seconds.
 PREPARED_STAMP = Path("/var/lib/mudos/seed-prepared")
 TRIES = Path("/run/mudos-seed-tries")      # failed tries since this start
 MAX_TRIES = 20
@@ -62,6 +70,31 @@ def target_user() -> pwd.struct_passwd:
         return pwd.getpwnam("mudos")
 
 
+def sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_root_file(path: Path, data: bytes) -> None:
+    """Replace path whole, readable by root alone from its first moment, and
+    on the disk when this returns."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    sync_directory(path.parent)
+
+
 def stick_window_open() -> bool:
     """Whether a MUDOS-SEED stick may be read: only during the first boot.
     The first run records its boot id; any later boot has another one."""
@@ -69,6 +102,8 @@ def stick_window_open() -> bool:
         boot = BOOT_ID.read_text(encoding="ascii").strip()
     except OSError:
         return False
+    if STAGING.exists():
+        return True
     try:
         first = SEED_WINDOW.read_text(encoding="ascii").strip()
     except FileNotFoundError:
@@ -91,18 +126,27 @@ def close_stick_window() -> None:
         pass
 
 
+class Unusable(OSError):
+    """Not a file the USB Creator writes: trying again changes nothing."""
+
+
 def read_regular(path: Path, limit: int) -> bytes:
     """Read a regular file without following a link, refusing more than limit bytes."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as err:
+        if err.errno == errno.ELOOP:
+            raise Unusable(f"{path.name} is a link") from err
+        raise
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
-            raise OSError(f"{path.name} is not a regular file")
+            raise Unusable(f"{path.name} is not a regular file")
         if info.st_size > limit:
-            raise OSError(f"{path.name} is too large")
+            raise Unusable(f"{path.name} is too large")
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise OSError(f"{path.name} is too large")
+        raise Unusable(f"{path.name} is too large")
     return data
 
 
@@ -114,7 +158,7 @@ def mount_stick() -> Path | None:
                        capture_output=True, check=False)
     if r.returncode:
         mnt.rmdir()
-        return None
+        raise OSError("the USB stick could not be read")
     return mnt
 
 
@@ -126,18 +170,39 @@ def unmount_stick(mnt: Path) -> None:
         pass
 
 
-def find_seed_file(window_open: bool = True) -> tuple[Path | None, Path | None]:
-    if LOCAL_SEED.is_file():
-        return LOCAL_SEED, None
-    if not window_open:
-        return None, None
+def stage_from_stick(window_open: bool) -> None:
+    """Copy what the stick brings, and /etc/mudos does not have yet, there.
+    Raises when something is on it that could not be read or stored."""
+    wanted = [(name, dst, limit) for name, dst, limit, done in (
+        ("mudos-accounts.enc", ETC_ACCOUNTS, MAX_ACCOUNTS_BYTES, ACCOUNTS_STAMP),
+        ("mudos-seed.json", LOCAL_SEED, MAX_SEED_BYTES, APPLIED_STAMP)) if not dst.is_file() and not done.exists()]
+    if not window_open or not wanted:
+        if STAGING.exists():                # cut off right after both were copied
+            close_stick_window()
+            STAGING.unlink()
+        return
     mnt = mount_stick()
-    if mnt is not None:
-        src = mnt / "mudos-seed.json"
-        if src.is_file() and not src.is_symlink():
-            return src, mnt
+    if mnt is None:
+        STAGING.unlink(missing_ok=True)
+        return
+    try:
+        found = {}
+        for name, dst, limit in wanted:
+            try:
+                found[dst] = read_regular(mnt / name, limit)
+            except FileNotFoundError:
+                continue
+            except Unusable as err:
+                log.error("%s; it was not used.", err)
+    finally:
         unmount_stick(mnt)
-    return None, None
+    if found:
+        write_root_file(STAGING, b"")
+        for dst, data in found.items():
+            write_root_file(dst, data)
+    if STAGING.exists():
+        close_stick_window()
+        STAGING.unlink()
 
 
 _KEYFILE_ESCAPES = {"\\": "\\\\", " ": "\\s", "\n": "\\n", "\t": "\\t", "\r": "\\r"}
@@ -160,13 +225,13 @@ def wifi_keyfile(ssid: str, psk: str, conn_uuid: str) -> str:
     return "\n".join(lines)
 
 
-def apply_wifi(wifi: dict) -> None:
-    """Add the seeded network as a root-only NetworkManager keyfile and bring
-    it up by uuid: the passphrase never appears on a command line (P2-1)."""
-    ssid = str(wifi.get("ssid") or "").strip()
+def store_wifi(wifi: dict) -> str:
+    """Add the seeded network as a root-only NetworkManager keyfile. Its uuid,
+    or "" without one. A name may start or end with a space."""
+    ssid = str(wifi.get("ssid") or "")
     psk = str(wifi.get("psk") or "")
-    if not ssid or len(ssid.encode("utf-8")) > 32:
-        return
+    if not ssid.strip() or len(ssid.encode("utf-8")) > 32:
+        return ""
     conn_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "mudos-seed-wifi:" + ssid))
     name = f"mudos-seed-{conn_uuid}.nmconnection"
     NM_CONNECTIONS.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -185,8 +250,15 @@ def apply_wifi(wifi: dict) -> None:
                 os.unlink(tmp, dir_fd=directory_fd)
             except FileNotFoundError:
                 pass
+        os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
+    return conn_uuid
+
+
+def connect_wifi(conn_uuid: str) -> None:
+    """Bring it up by uuid: the passphrase never appears on a command line
+    (P2-1). NetworkManager connects by itself later if this does not."""
     subprocess.run(["nmcli", "connection", "reload"], check=False, timeout=15)
     subprocess.run(["nmcli", "dev", "wifi", "rescan"], check=False, timeout=15)
     time.sleep(2.0)
@@ -247,8 +319,10 @@ def write_appearance(directory_fd: int, theme: str, flavour: str, user: pwd.stru
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            config.write(stream, space_around_delimiters=False)
             os.fchown(stream.fileno(), user.pw_uid, user.pw_gid)
+            config.write(stream, space_around_delimiters=False)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(tmp, filename, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
     finally:
         try:
@@ -274,14 +348,13 @@ def private_seed_copy(data: dict, user: pwd.struct_passwd):
     finally:
         os.close(directory_fd)
 
-    # mkstemp creates with mode 0600 and O_EXCL. Give the console group read
-    # access before writing the payload, with no world access at any point.
+    # mkstemp creates with mode 0600 and O_EXCL; it is the console user's
+    # before the payload goes in, and nobody else can read it at any point.
     fd, name = tempfile.mkstemp(prefix="seed-", suffix=".json", dir=RUNTIME_DIR)
     path = Path(name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            os.fchown(stream.fileno(), 0, user.pw_gid)
-            os.fchmod(stream.fileno(), 0o640)
+            os.fchown(stream.fileno(), user.pw_uid, user.pw_gid)
             json.dump(data, stream)
         yield path
     finally:
@@ -305,7 +378,9 @@ def _reply_to(stream, request_id: int, limit: int = 1000) -> dict | None:
     return None
 
 
-def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> bool:
+def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> dict | None:
+    """The daemon's answer once it has stored the seed ("failed" names the
+    sections it could not), else None."""
     sock_path = Path(f"/run/user/{user.pw_uid}/mudos.sock")
     deadline = time.monotonic() + SOCKET_WAIT
     while time.monotonic() < deadline:
@@ -324,13 +399,13 @@ def call_mudosd_apply(seed_copy: Path, user: pwd.struct_passwd) -> bool:
                     reply = _reply_to(rf, 1)
                 result = reply.get("result") if isinstance(reply, dict) else None
                 if isinstance(result, dict) and result.get("ok") is True:
-                    return True
+                    return result
                 log.error("The daemon did not confirm seed application.")
             except (OSError, ValueError):
                 log.error("The daemon did not reply to seed application.")
-            return False
+            return None
     log.error("The daemon socket was unavailable after %.0f seconds.", SOCKET_WAIT)
-    return False
+    return None
 
 
 def write_user_file(directory_fd: int, filename: str, data: bytes, user: pwd.struct_passwd) -> None:
@@ -338,9 +413,12 @@ def write_user_file(directory_fd: int, filename: str, data: bytes, user: pwd.str
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
             os.fchown(stream.fileno(), user.pw_uid, user.pw_gid)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(tmp, filename, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        os.fsync(directory_fd)
     finally:
         try:
             os.unlink(tmp, dir_fd=directory_fd)
@@ -348,53 +426,32 @@ def write_user_file(directory_fd: int, filename: str, data: bytes, user: pwd.str
             pass
 
 
-def hand_over_accounts(user: pwd.struct_passwd, window_open: bool = True) -> None:
+def hand_over_accounts(user: pwd.struct_passwd) -> None:
     """Give the PIN-encrypted accounts (mudos-accounts.enc) to the console
     user's config, where the daemon asks for the PIN and deletes them once
     unlocked. The daemon cannot delete root's /etc/mudos copy itself."""
     if ACCOUNTS_STAMP.exists():
         ETC_ACCOUNTS.unlink(missing_ok=True)
         return
-    mnt = None
-    src = ETC_ACCOUNTS if ETC_ACCOUNTS.is_file() else None
     try:
-        if src is None:
-            if not window_open:
-                return
-            mnt = mount_stick()
-            if mnt is None:
-                return
-            src = mnt / "mudos-accounts.enc"
-            if not src.is_file() or src.is_symlink():
-                return
-        data = read_regular(src, MAX_ACCOUNTS_BYTES)
-        home_fd = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            with owned_directory(home_fd, ".config", user) as config_fd, \
-                    owned_directory(config_fd, "mudos", user) as mudos_fd, \
-                    owned_directory(mudos_fd, "seed", user) as seed_fd:
-                write_user_file(seed_fd, "accounts.enc", data, user)
-        finally:
-            os.close(home_fd)
-        # Once only: a stick left plugged in is not handed over again after
-        # the console has unlocked (and deleted) its copy.
-        ACCOUNTS_STAMP.parent.mkdir(parents=True, exist_ok=True)
-        ACCOUNTS_STAMP.write_text("handed over\n", encoding="utf-8")
-        ETC_ACCOUNTS.unlink(missing_ok=True)
-        log.info("Seeded accounts are waiting for their PIN.")
+        data = read_regular(ETC_ACCOUNTS, MAX_ACCOUNTS_BYTES)
+    except FileNotFoundError:
+        return
+    home_fd = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with owned_directory(home_fd, ".config", user) as config_fd, \
+                owned_directory(config_fd, "mudos", user) as mudos_fd, \
+                owned_directory(mudos_fd, "seed", user) as seed_fd:
+            write_user_file(seed_fd, "accounts.enc", data, user)
+            for fd in (mudos_fd, config_fd, home_fd):
+                os.fsync(fd)
     finally:
-        if mnt:
-            unmount_stick(mnt)
-
-
-def retain_locally(data: dict) -> None:
-    """Keep a stick's seed root-only in /etc for the next attempt: the stick
-    is not read again after this boot."""
-    LOCAL_SEED.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(LOCAL_SEED, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        json.dump(data, stream)
+        os.close(home_fd)
+    # Once only: a stick left plugged in is not handed over again after
+    # the console has unlocked (and deleted) its copy.
+    write_root_file(ACCOUNTS_STAMP, b"handed over\n")
+    ETC_ACCOUNTS.unlink(missing_ok=True)
+    log.info("Seeded accounts are waiting for their PIN.")
 
 
 def section(data: dict, name: str) -> dict:
@@ -415,72 +472,107 @@ def give_up_for_now() -> bool:
     return count + 1 >= MAX_TRIES
 
 
-def drop_unusable(seed_file: Path) -> int:
-    """A damaged seed never gets better: it is not tried again. A stick that
-    is still in during the first start is read once instead of the copy."""
-    log.error("The seed file is damaged and was not used. Set the console up by hand.")
-    if seed_file == LOCAL_SEED:
-        LOCAL_SEED.unlink(missing_ok=True)
-        return 1
-    close_stick_window()
-    return 0
+def prepare(data: dict, user: pwd.struct_passwd) -> bool:
+    """The theme and the Wi-Fi network, once each. False when one of them
+    could not be stored and needs another try."""
+    try:
+        done = set(PREPARED_STAMP.read_text(encoding="utf-8").split())
+    except OSError:
+        done = set()
+    if "done" in done:                      # written by an earlier release
+        return True
+    whole = True
+    conn_uuid = ""
+    for name in ("theme", "wifi"):
+        if name in done:
+            continue
+        try:
+            if name == "theme":
+                apply_appearance(section(data, "appearance"), user)
+            else:
+                conn_uuid = store_wifi(section(data, "wifi"))
+        except (configparser.Error, UnicodeError):
+            log.warning("The theme was not set; continuing with the other seed settings.")
+        except OSError as err:
+            log.error("The %s could not be stored (%s); another attempt will be made.", name, type(err).__name__)
+            whole = False
+            continue
+        done.add(name)
+        write_root_file(PREPARED_STAMP, ("\n".join(sorted(done)) + "\n").encode())
+    if conn_uuid:
+        try:
+            connect_wifi(conn_uuid)
+        except (OSError, subprocess.SubprocessError):
+            log.warning("The Wi-Fi network was added but is not connected yet.")
+    return whole
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(levelname)s: %(message)s")
     window_open = stick_window_open()
+    whole = True
     try:
-        hand_over_accounts(target_user(), window_open)
-    except (OSError, KeyError, subprocess.SubprocessError) as err:
+        stage_from_stick(window_open)
+    except (OSError, subprocess.SubprocessError) as err:
+        log.error("The USB stick's setup was not copied (%s); another attempt will be made.", type(err).__name__)
+        whole = False
+    try:
+        if ETC_ACCOUNTS.exists():
+            hand_over_accounts(target_user())
+    except (OSError, KeyError) as err:
         log.error("Seeded accounts not handed over (%s); another attempt will be made.", type(err).__name__)
+        whole = False
+    try:
+        whole = apply_seed(window_open) and whole
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
+        # Error text may contain seed values; only report the error class.
+        log.error("Seed application failed (%s); another attempt will be made.", type(err).__name__)
+        whole = False
+    return 0 if whole or give_up_for_now() else 1
+
+
+def apply_seed(window_open: bool) -> bool:
+    """Work through /etc/mudos/seed.json. True when nothing of it is left to do."""
     if APPLIED_STAMP.exists():
         # Recover a crash between recording success and removing the seed.
         LOCAL_SEED.unlink(missing_ok=True)
         close_stick_window()
-        return 0
-    seed_file, mount_dir = find_seed_file(window_open)
-    if not seed_file:
-        return 0
+        return True
     try:
-        user = target_user()
-        raw = read_regular(seed_file, MAX_SEED_BYTES)
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            return drop_unusable(seed_file)
-        if not PREPARED_STAMP.exists():
-            try:
-                apply_appearance(section(data, "appearance"), user)
-            except configparser.Error:
-                log.warning("The theme was not set; continuing with the other seed settings.")
-            try:
-                apply_wifi(section(data, "wifi"))
-            except (OSError, subprocess.SubprocessError):
-                # TimeoutExpired contains the command and its Wi-Fi password.
-                log.warning("Wi-Fi setup did not complete; continuing with the other seed settings.")
-            PREPARED_STAMP.parent.mkdir(parents=True, exist_ok=True)
-            PREPARED_STAMP.write_text("done\n", encoding="utf-8")
-        with private_seed_copy(data, user) as seed_copy:
-            if not call_mudosd_apply(seed_copy, user):
-                if seed_file != LOCAL_SEED:
-                    retain_locally(data)
-                log.error("Seed retained for another attempt.")
-                return 0 if give_up_for_now() else 1
-        APPLIED_STAMP.parent.mkdir(parents=True, exist_ok=True)
-        APPLIED_STAMP.write_text("applied\n", encoding="utf-8")
+        raw = read_regular(LOCAL_SEED, MAX_SEED_BYTES)
+    except FileNotFoundError:
+        return True
+    user = target_user()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        # A damaged seed never gets better. While a stick that is still in may
+        # be read, that is tried once more instead.
+        log.error("The seed file is damaged and was not used. Set the console up by hand.")
         LOCAL_SEED.unlink(missing_ok=True)
-        close_stick_window()
-        log.info("Seed applied successfully.")
-        return 0
-    except (OSError, ValueError, KeyError, configparser.Error, subprocess.SubprocessError) as err:
-        # Error text may contain seed values; only report the error class.
-        log.error("Seed application failed (%s); another attempt will be made.", type(err).__name__)
-        return 0 if give_up_for_now() else 1
-    finally:
-        if mount_dir:
-            unmount_stick(mount_dir)
+        return not (window_open and stick_window_open())
+    whole = prepare(data, user)
+    with private_seed_copy(data, user) as seed_copy:
+        reply = call_mudosd_apply(seed_copy, user)
+    if not reply:
+        log.error("Seed retained for another attempt.")
+        return False
+    os.sync()                               # what the daemon stored, before the seed goes
+    left = {name: data[name] for name in (reply.get("failed") or [] if isinstance(reply, dict) else []) if name in data}
+    if not whole:
+        left.update({name: data[name] for name in ("appearance", "wifi") if name in data})
+    if left:
+        # Only that again: the rest may have been changed by the player since.
+        write_root_file(LOCAL_SEED, json.dumps(left).encode())
+        log.error("Some of the setup could not be stored; another attempt will be made.")
+        return False
+    write_root_file(APPLIED_STAMP, b"applied\n")
+    LOCAL_SEED.unlink(missing_ok=True)
+    close_stick_window()
+    log.info("Seed applied successfully.")
+    return True
 
 
 if __name__ == "__main__":

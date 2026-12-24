@@ -46,6 +46,7 @@ class SeedApplyTests(unittest.TestCase):
         self.enterContext(patch.object(seed, "SEED_WINDOW", self.window))
         self.enterContext(patch.object(seed, "BOOT_ID", self.boot_id))
         self.enterContext(patch.object(seed, "PREPARED_STAMP", self.root / "state" / "seed-prepared"))
+        self.enterContext(patch.object(seed, "STAGING", self.root / "state" / "seed-staging"))
         self.enterContext(patch.object(seed, "TRIES", self.root / "tries"))
         self.enterContext(patch.object(seed, "SEED_LABEL", self.root / "no-such-label"))
         self.nm = self.root / "system-connections"
@@ -98,9 +99,9 @@ class SeedApplyTests(unittest.TestCase):
 
         def checked_dump(data, stream):
             fd = stream.fileno()
-            self.assertEqual(stat.S_IMODE(os.fstat(fd).st_mode), 0o640)
+            self.assertEqual(stat.S_IMODE(os.fstat(fd).st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(self.runtime.stat().st_mode), 0o750)
-            self.assertIn((Path(os.readlink(f"/proc/self/fd/{fd}")), 0, self.user.pw_gid), self.ownership)
+            self.assertIn((Path(os.readlink(f"/proc/self/fd/{fd}")), self.user.pw_uid, self.user.pw_gid), self.ownership)
             self.assertIn((self.runtime, 0, self.user.pw_gid), self.ownership)
             dump(data, stream)
 
@@ -141,12 +142,12 @@ class SeedApplyTests(unittest.TestCase):
         self.local.chmod(0o600)
 
         def fail(copy, user):
-            self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o640)
+            self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
             self.assertIs(user, self.user)
             return False
 
         with patch.object(seed, "target_user", return_value=self.user), \
-             patch.object(seed, "apply_wifi"), patch.object(seed, "apply_appearance"), \
+             patch.object(seed, "store_wifi", return_value=""), patch.object(seed, "apply_appearance"), \
              patch.object(seed, "call_mudosd_apply", side_effect=fail), self.assertLogs(seed.log, "ERROR"):
             self.assertEqual(seed.main(), 1)
         self.assertTrue(self.local.exists())
@@ -154,7 +155,7 @@ class SeedApplyTests(unittest.TestCase):
         self.assertEqual(list(self.runtime.iterdir()), [])
         self.runtime.rmdir()  # systemd removes the runtime directory on a failed run
         with patch.object(seed, "target_user", return_value=self.user), \
-             patch.object(seed, "apply_wifi"), patch.object(seed, "apply_appearance"), \
+             patch.object(seed, "store_wifi", return_value=""), patch.object(seed, "apply_appearance"), \
              patch.object(seed, "call_mudosd_apply", return_value=True):
             self.assertEqual(seed.main(), 0)
         self.assertTrue(self.stamp.exists())
@@ -169,7 +170,7 @@ class SeedApplyTests(unittest.TestCase):
         self.local.write_text(json.dumps({"appearance": {"theme": "blades"}, "wifi": {"ssid": "Home"}}))
         conf = self.home / ".config/mudos/mudos-shell.conf"
         with patch.object(seed, "target_user", return_value=self.user), \
-             patch.object(seed, "apply_wifi") as wifi, \
+             patch.object(seed, "store_wifi", return_value="") as wifi, \
              patch.object(seed, "call_mudosd_apply", return_value=False), self.assertLogs(seed.log, "ERROR"):
             self.assertEqual(seed.main(), 1)
             self.assertIn("theme=blades", conf.read_text())
@@ -249,8 +250,7 @@ class SeedStickHardeningTests(SeedApplyTests):
         label = self.root / "label"
         label.touch()
         with patch.object(seed, "SEED_LABEL", label), patch.object(seed.subprocess, "run") as run:
-            self.assertEqual(seed.find_seed_file(window_open=False), (None, None))
-            seed.hand_over_accounts(self.user, window_open=False)
+            seed.stage_from_stick(window_open=False)
         run.assert_not_called()
 
     def test_stick_is_mounted_without_links_devices_or_programs(self):
@@ -280,7 +280,7 @@ class SeedStickHardeningTests(SeedApplyTests):
 
     def test_wifi_passphrase_goes_to_a_private_keyfile_not_argv(self):
         with patch.object(seed.subprocess, "run") as run, patch.object(seed.time, "sleep"):
-            seed.apply_wifi({"ssid": "Home; Net", "psk": "fixture password\\"})
+            seed.connect_wifi(seed.store_wifi({"ssid": "Home; Net", "psk": "fixture password\\"}))
         files = list(self.nm.iterdir())
         self.assertEqual(len(files), 1)
         self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
@@ -291,17 +291,138 @@ class SeedStickHardeningTests(SeedApplyTests):
             self.assertFalse(any("fixture" in str(arg) for arg in call.args[0]))
         # Applying again replaces the same connection.
         with patch.object(seed.subprocess, "run"), patch.object(seed.time, "sleep"):
-            seed.apply_wifi({"ssid": "Home; Net", "psk": "other"})
+            seed.store_wifi({"ssid": "Home; Net", "psk": "other"})
         self.assertEqual(len(list(self.nm.iterdir())), 1)
 
-    def test_failed_stick_seed_is_kept_root_only_for_the_next_boot(self):
-        stick = self.root / "stick"
-        stick.mkdir()
-        (stick / "mudos-seed.json").write_text(json.dumps(self.data))
-        with patch.object(seed, "find_seed_file", return_value=(stick / "mudos-seed.json", None)), \
-             patch.object(seed, "target_user", return_value=self.user), \
-             patch.object(seed, "apply_wifi"), patch.object(seed, "apply_appearance"), \
-             patch.object(seed, "call_mudosd_apply", return_value=False), self.assertLogs(seed.log, "ERROR"):
-            self.assertEqual(seed.main(), 1)
+    def stick(self, **files):
+        """A MUDOS-SEED stick that is in: its files, by their stem."""
+        folder = Path(tempfile.mkdtemp(dir=self.root))
+        for name, data in {"mudos-seed.json": files.get("seed"), "mudos-accounts.enc": files.get("accounts")}.items():
+            if data is not None:
+                (folder / name).write_bytes(data)
+        self.mounts = 0
+
+        def mount():
+            self.mounts += 1
+            return folder
+        self.enterContext(patch.object(seed, "mount_stick", mount))
+        self.enterContext(patch.object(seed, "unmount_stick", lambda _mnt: None))
+        self.enterContext(patch.object(seed, "target_user", return_value=self.user))
+        return folder
+
+    def run_main(self, daemon=True):
+        if self.runtime.exists():
+            self.runtime.rmdir()            # as systemd does after each run
+        with patch.object(seed, "call_mudosd_apply", side_effect=lambda copy, _user:
+                          (self.given.append(json.loads(copy.read_text())), daemon)[1]), \
+             patch.object(seed.subprocess, "run"), patch.object(seed.time, "sleep"):
+            return seed.main()
+
+    given = ()
+
+    def test_both_files_come_from_one_look_at_the_stick(self):
+        self.given = []
+        self.stick(seed=json.dumps(self.data).encode(), accounts=b"bundle")
+        self.assertEqual(self.run_main(daemon=False), 1)
+        self.assertEqual(self.mounts, 1)
         self.assertEqual(json.loads(self.local.read_text()), self.data)
         self.assertEqual(stat.S_IMODE(self.local.stat().st_mode), 0o600)
+        self.assertEqual((self.home / ".config/mudos/seed/accounts.enc").read_bytes(), b"bundle")
+        self.boot_id.write_text("boot-two\n")                 # and from then on without it
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual((self.mounts, self.given), (1, [self.data, self.data]))
+        self.assertFalse(self.local.exists())
+
+    def test_a_stick_that_can_not_be_read_is_not_an_empty_one(self):
+        self.given = []
+        self.stick(seed=json.dumps(self.data).encode())
+        with patch.object(seed, "read_regular", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(self.run_main(), 1)
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.given, [self.data])
+
+    def test_a_stick_that_does_not_mount_is_tried_again(self):
+        label = self.root / "label"
+        label.touch()
+        with patch.object(seed, "SEED_LABEL", label), patch.object(seed, "target_user", return_value=self.user), \
+             patch.object(seed.subprocess, "run", return_value=SimpleNamespace(returncode=32)):
+            self.assertEqual(seed.main(), 1)
+
+    def test_a_cut_anywhere_loses_nothing_of_the_stick(self):
+        """The power goes at the n-th replace, unlink or sync; the console
+        starts again, as often as it takes."""
+        class Cut(BaseException):
+            pass
+        data = {**self.data, "wifi": {"ssid": " Home ", "psk": "x"}}
+        accounts = self.home / ".config/mudos/seed/accounts.enc"
+        for n in range(1, 60):
+            with self.subTest(n=n):
+                for f in (self.local, self.stamp, self.etc_accounts, self.accounts_stamp, self.window, seed.STAGING,
+                          seed.PREPARED_STAMP, accounts, *(self.nm.iterdir() if self.nm.exists() else ())):
+                    f.unlink(missing_ok=True)
+                self.boot_id.write_text("boot-one\n")
+                self.given = []
+                self.stick(seed=json.dumps(data).encode(), accounts=b"bundle")
+                left = [n]
+
+                def cutting(real):
+                    def call(*args, **kw):
+                        left[0] -= 1
+                        if left[0] == 0:
+                            raise Cut
+                        return real(*args, **kw)
+                    return call
+                try:
+                    with patch.object(seed.os, "replace", cutting(os.replace)), patch.object(seed.os, "fsync", cutting(os.fsync)), \
+                         patch.object(seed.os, "sync", cutting(lambda: None)):
+                        self.run_main()
+                except Cut:
+                    pass
+                staged = seed.STAGING.exists() or self.local.exists() or self.stamp.exists()
+                self.boot_id.write_text("boot-two\n" if staged else "boot-one\n")
+                self.assertEqual(self.run_main(), 0)
+                self.assertEqual(self.given[-1], data)
+                self.assertEqual(accounts.read_bytes(), b"bundle")
+                self.assertEqual(len([f for f in self.nm.iterdir() if f.suffix == ".nmconnection"]), 1)
+                self.assertFalse(self.local.exists() or self.etc_accounts.exists() or seed.STAGING.exists())
+            if left[0] > 0:
+                break
+        self.assertGreater(n, 15)
+
+    def test_wifi_that_could_not_be_stored_is_tried_again(self):
+        self.given = []
+        self.stick(seed=json.dumps({"wifi": {"ssid": "Home", "psk": "x"}, "appearance": {"theme": "blades"}, "romm": {"url": "u"}}).encode())
+        with patch.object(seed, "store_wifi", side_effect=OSError("disk full")):
+            self.assertEqual(self.run_main(), 1)
+        self.assertEqual(sorted(json.loads(self.local.read_text())), ["appearance", "wifi"])
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(len(list(self.nm.iterdir())), 1)
+        self.assertFalse(self.local.exists())
+
+    def test_wifi_that_does_not_connect_is_stored_all_the_same(self):
+        self.local.write_text(json.dumps({"wifi": {"ssid": "Home", "psk": "x"}}))
+        with patch.object(seed, "target_user", return_value=self.user), patch.object(seed.time, "sleep"), \
+             patch.object(seed.subprocess, "run", side_effect=seed.subprocess.TimeoutExpired("nmcli", 1)), \
+             patch.object(seed, "call_mudosd_apply", return_value={"ok": True}):
+            self.assertEqual(seed.main(), 0)
+        self.assertEqual(len(list(self.nm.iterdir())), 1)
+
+    def test_only_what_the_daemon_could_not_store_is_kept(self):
+        self.given = []
+        self.stick(seed=json.dumps({"romm": {"url": "u"}, "metadata": {"sgdbKey": "k"}}).encode())
+        self.assertEqual(self.run_main(daemon={"ok": True, "failed": ["romm"]}), 1)
+        self.assertEqual(json.loads(self.local.read_text()), {"romm": {"url": "u"}})
+        self.assertFalse(self.stamp.exists())
+
+    def test_accounts_that_could_not_be_handed_over_are_tried_again(self):
+        self.stick(accounts=b"bundle")
+        with patch.object(seed, "write_user_file", side_effect=OSError("disk full")):
+            self.assertEqual(seed.main(), 1)
+        self.assertTrue(self.etc_accounts.exists())
+        self.boot_id.write_text("boot-two\n")
+        self.assertEqual(seed.main(), 0)
+        self.assertEqual((self.home / ".config/mudos/seed/accounts.enc").read_bytes(), b"bundle")
+
+    def test_a_network_name_keeps_its_spaces(self):
+        seed.store_wifi({"ssid": " Home ", "psk": ""})
+        self.assertIn("ssid=32;72;111;109;101;32;\n", next(self.nm.iterdir()).read_text())
