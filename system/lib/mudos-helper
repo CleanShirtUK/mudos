@@ -597,9 +597,16 @@ storage_eject:*|storage-eject:*)
     done <<< "${mounts//\\x0a/$'\n'}"
     ;;
 # ---- Updates (System › Updates): the release channel --------------------------
-mudos-reset:settings|mudos-reset:factory)
-    # System › Reset and the recovery menu (F23): both end in a restart.
-    exec /usr/lib/mudos/mudos-reset "${action#mudos-reset:}"
+mudos-reset:settings|mudos-reset:factory|mudos-reset:reinstall|mudos-reset:erase)
+    # System › Reset and the recovery menu (F23): all end in a restart.
+    mode=${action#mudos-reset:}
+    # An older shell asks for "factory" after promising that the installer will
+    # ask again. By this name an older mudos-reset, left by an update that was
+    # cut off, refuses instead of erasing.
+    if [[ $mode == factory && ( -e /usr/lib/mudos/recovery-installed || -L /usr/lib/mudos/recovery-installed ) ]]; then
+        mode=reinstall
+    fi
+    exec /usr/lib/mudos/mudos-reset "$mode"
     ;;
 timezone:*)
     # Onboarding / System › Date & time (B23). Only a zone tzdata has.

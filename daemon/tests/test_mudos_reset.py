@@ -137,6 +137,55 @@ class Reset(unittest.TestCase):
         self.run_reset("factory")
         self.assertEqual([p.name for p in (self.root / "etc/mudos").iterdir()], ["profile"])
 
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None
+                for p in self.root.rglob("*")}
+
+    def test_what_promises_the_installer_never_erases(self):
+        """"Reinstall Mudos" asked once, said the installer would ask again,
+        and the home was erased where that installer is an old one."""
+        marks = self.root / "usr/lib/mudos"
+        marks.mkdir(parents=True)
+        for installed in (False, True):
+            for safe in (False, True):
+                for name, there in (("recovery-installed", installed), ("recovery-boot-safe", safe)):
+                    (marks / name).write_text("x\n") if there else (marks / name).unlink(missing_ok=True)
+                before = self.snapshot()
+                # "factory" with an installer kept: an older shell, after that one question.
+                for mode in ("reinstall", *(["factory"] if installed else [])):
+                    r = subprocess.run([sys.executable, str(SCRIPT), mode], env={**os.environ, "ROOT": str(self.root)},
+                                       capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0 if installed and safe else 3, (mode, installed, safe, r.stderr))
+                    self.assertEqual("would start the on-disk installer" in r.stdout, installed and safe)
+                    self.assertEqual(self.snapshot(), before, (mode, installed, safe))
+
+    def test_erase_is_asked_for_by_name(self):
+        """Older installs too: the shell asked twice, for exactly this."""
+        (self.root / "usr/lib/mudos").mkdir(parents=True)
+        (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
+        self.run_reset("erase")
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
+
+    def test_the_helper_takes_every_mode(self):
+        helper = SCRIPT.with_name("mudos-helper").read_text()
+        for mode in ("settings", "factory", "reinstall", "erase"):
+            self.assertRegex(helper, rf"(?m)^mudos-reset:\S*(?<=mudos-reset:){mode}[|)]|^mudos-reset:\S*\|mudos-reset:{mode}[|)]")
+
+    def test_the_helper_never_passes_on_factory_where_an_installer_was_kept(self):
+        """A mudos-reset from before this, after an update that was cut off,
+        would erase on "factory"."""
+        lib = self.root / "lib"
+        lib.mkdir()
+        (lib / "mudos-reset").write_text('#!/bin/sh\necho "mode $1"\n')
+        (lib / "mudos-reset").chmod(0o755)
+        helper = lib / "helper"
+        helper.write_text(SCRIPT.with_name("mudos-helper").read_text().replace("/usr/lib/mudos/", f"{lib}/"))
+        ask = lambda mode: subprocess.run(["bash", str(helper), f"mudos-reset:{mode}"], capture_output=True, text=True).stdout
+        self.assertEqual([ask(m) for m in ("factory", "erase")], ["mode factory\n", "mode erase\n"])
+        (lib / "recovery-installed").write_text("x\n")
+        self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],
+                         ["mode reinstall\n", "mode reinstall\n", "mode erase\n", "mode settings\n"])
+
     def test_unknown_mode_refused(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "everything"], env={**os.environ, "ROOT": str(self.root)},
                            capture_output=True, text=True)
@@ -161,7 +210,7 @@ class OnDiskInstallerGateTest(unittest.TestCase):
     def test_no_installer(self):
         self.assertFalse(self.mod.use_on_disk_installer(self.root))
 
-    def test_old_installer_erases_in_place(self):
+    def test_old_installer_is_not_used(self):
         (self.root / "usr/lib/mudos/recovery-installed").write_text("x\n")
         self.assertFalse(self.mod.use_on_disk_installer(self.root))
 
