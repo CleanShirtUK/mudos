@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from mudosd import storage
+from mudosd import companion, storage
 from mudosd.compat import CompatibilityService
 from mudosd.db import Database
 from mudosd.homesaves import HomeSaves
@@ -408,6 +408,23 @@ class SavesKept(unittest.TestCase):
         asyncio.run(run())
         self.state["saves:romm:1"] = {"state": "syncing"}       # the power went during one
         self.assertEqual(CloudSaves._public(self.saves, "romm:1")["state"], "error")
+
+
+class CompanionInput(unittest.TestCase):
+    def test_any_text_can_be_compared(self):
+        self.assertFalse(companion._same("\u00e9\u00e9", "ABC123"))
+        self.assertTrue(companion._same("ABC123", "ABC123"))
+
+    def test_long_names_fit_the_disk_and_keep_their_extension(self):
+        for name in ("\u65e5\u672c\u8a9e" * 60 + ".sfc", "x" * 300 + ".sfc"):
+            short = companion.safe_filename(name)
+            self.assertLessEqual(len(short.encode()), 200)
+            self.assertTrue(short.endswith(".sfc"))
+        self.assertEqual(companion.safe_filename("Dr. Mario (v1.2).sfc"), "Dr. Mario (v1.2).sfc")
+
+    def test_negative_length_is_refused(self):
+        with self.assertRaises(ValueError):
+            companion._length({"content-length": "-5"})
 
 
 if __name__ == "__main__":

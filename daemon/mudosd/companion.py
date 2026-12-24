@@ -50,6 +50,7 @@ COOKIE = "mudos_device"
 MAX_HEADER = 16 * 1024
 # Folder hints a player may pick for files the console cannot identify itself.
 SAFE_NAME = re.compile(r"[^\w .,()\[\]+&!'#@-]", re.UNICODE)
+MAX_NAME = 200        # bytes; the disk takes 255, and a copy in progress has a longer name
 
 
 def _new_pair_pin() -> str:
@@ -106,7 +107,7 @@ class Companion:
         if not token:
             return None
         for device_id, device in self._devices().items():
-            if secrets.compare_digest(device.get("token", ""), token):
+            if _same(device.get("token", ""), token):
                 return device_id
         return None
 
@@ -148,7 +149,7 @@ class Companion:
 
     def _bt_valid(self, token: str) -> bool:
         return bool(self._bt_token and time.monotonic() < self._bt_until
-                    and secrets.compare_digest(token, self._bt_token))
+                    and _same(token, self._bt_token))
 
     async def _controller_route(self, method: str, rest: str, query, writer) -> None:
         parts = rest.split("/", 1)
@@ -268,7 +269,7 @@ class Companion:
     async def _receive(self, folder: Path, name: str, headers, reader, writer) -> Path | None:
         """Stream a request body into ``folder/name``; None after answering an error."""
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return None
@@ -464,10 +465,10 @@ class Companion:
             pin = (query.get("pin") or [""])[0]
 
         active = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
-        code_ok = bool(active and code and self._pair_code and secrets.compare_digest(code, self._pair_code))
+        code_ok = bool(active and code and self._pair_code and _same(code, self._pair_code))
         norm_in = _normalise_pin(pin)
         norm_want = _normalise_pin(self._pair_pin)
-        pin_ok = bool(active and norm_in and norm_want and secrets.compare_digest(norm_in, norm_want))
+        pin_ok = bool(active and norm_in and norm_want and _same(norm_in, norm_want))
         if not (code_ok or pin_ok):
             if pin and active:
                 self._pair_attempts += 1
@@ -509,7 +510,7 @@ class Companion:
         if not name:
             raise ValueError("bad file name")
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return
@@ -614,7 +615,7 @@ class Companion:
         if target == session_dir or any(p.startswith(".") for p in Path(rel.replace("\\", "/")).parts):
             raise ValueError("bad file name")
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return
@@ -780,7 +781,27 @@ def safe_filename(name: str) -> str:
     """A plain file name: no directories, no hidden files, no odd characters."""
     name = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
     name = SAFE_NAME.sub("_", name).lstrip(".").strip()
-    return name[:200]
+    if len(name.encode("utf-8", "replace")) <= MAX_NAME:
+        return name
+    # Shortened by bytes, as the disk counts them, and with its extension.
+    stem, dot, ext = name.rpartition(".")
+    ext = dot + ext if stem and len(ext.encode("utf-8", "replace")) <= 16 else ""
+    stem = name[:len(name) - len(ext)] if ext else name
+    room = MAX_NAME - len(ext.encode("utf-8", "replace"))
+    return stem.encode("utf-8", "replace")[:room].decode("utf-8", "ignore").rstrip() + ext
+
+
+def _same(a: str, b: str) -> bool:
+    """Secrets compared in constant time; anything can be typed or sent, and
+    compare_digest refuses text that is not plain ASCII."""
+    return secrets.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+def _length(headers: dict[str, str]) -> int:
+    length = int(headers.get("content-length", ""))
+    if length < 0:
+        raise ValueError("bad Content-Length")
+    return length
 
 
 def safe_folder(folder: str) -> str:
