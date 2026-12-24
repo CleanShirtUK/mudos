@@ -159,6 +159,47 @@ esac
             self.log.unlink()
             shutil.rmtree(target)
 
+    def old_system(self, mark=None):
+        """A drive with an old Linux on it; `mark`: what Mudos's marker holds."""
+        target = self.base / "GAMES"
+        shutil.rmtree(target, ignore_errors=True)
+        self.log.unlink(missing_ok=True)
+        (target / "etc").mkdir(parents=True)
+        (target / "etc/os-release").touch()
+        if mark is not None:
+            (target / "MudosLibrary").mkdir()
+            (target / "MudosLibrary/.mudos-storage.json").write_text(mark)
+        return target
+
+    def test_a_drive_mudos_already_uses_stays_usable(self):
+        self.old_system('{"managedBy":"mudos","label":"GAMES"}\n')
+        result = self.call("storage-mount:sdb1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("chown", self.log.read_text())
+        for other in ("", "{}", '{"managedBy":"someone","label":"GAMES"}', "mudos"):
+            self.old_system(other)
+            self.assertNotEqual(self.call("storage-mount:sdb1").returncode, 0, other)
+            self.assertNotIn("chown", self.log.read_text())
+        target = self.old_system()
+        (self.root / "real.json").write_text('{"managedBy":"mudos","label":"GAMES"}\n')
+        (target / "MudosLibrary").mkdir()
+        (target / "MudosLibrary/.mudos-storage.json").symlink_to(self.root / "real.json")
+        self.assertNotEqual(self.call("storage-mount:sdb1").returncode, 0)
+
+    def test_a_drive_is_looked_at_read_only_first(self):
+        for fstype, option in (("ext4", "noload"), ("btrfs", "rescue=nologreplay"), ("xfs", "norecovery")):
+            self.old_system()
+            self.assertNotEqual(self.call("storage-mount:sdb1", FSTYPES=fstype).returncode, 0)
+            mounts = [ln for ln in self.log.read_text().splitlines() if ln.startswith("mount ")]
+            self.assertEqual(len(mounts), 1)
+            self.assertIn(f"mount -o ro,nosuid,nodev,noexec,{option} ", mounts[0])
+
+    def test_a_drive_already_mounted_is_looked_at_too(self):
+        target = self.old_system()
+        result = self.call("storage-mount:sdb1", MOUNTS=str(target), EXISTING=str(target))
+        self.assertIn("another operating system", result.stderr)
+        self.assertFalse(self.log.exists(), "it was changed or unmounted")
+
     def test_existing_mount_is_remounted_safely(self):
         target = self.base / "GAMES"
         target.mkdir()

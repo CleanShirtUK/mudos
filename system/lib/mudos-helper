@@ -99,12 +99,20 @@ storage_check_disk() {
 
 # A partition another Linux system lives on is never taken for games: making
 # its top folder the console user's breaks that system (sshd, sudo, polkit
-# refuse to run). Called with it mounted by this script; unmounts and refuses.
+# refuse to run). Unless Mudos keeps games there already: then that was done
+# long ago, and refusing would only take the games away.
+storage_is_ours() {
+    local lib=$mnt/MudosLibrary mark=$mnt/MudosLibrary/.mudos-storage.json
+    [[ -d "$lib" && ! -L "$lib" && -f "$mark" && ! -L "$mark" ]] &&
+        head -c 512 -- "$mark" | tr -d '\0' | grep -qxE '\{"managedBy":"mudos","label":"[A-Za-z0-9_-]*"\}'
+}
+
 storage_refuse_other_system() {
     local at
+    ! storage_is_ours || return 0
     for at in "$mnt" "$mnt"/@ "$mnt"/root; do
         if [[ -e "$at/etc/os-release" || -L "$at/etc/os-release" || -e "$at/usr/lib/os-release" || -e "$at/etc/fstab" ]]; then
-            umount -- "$mnt" || true
+            [[ -z "$2" ]] || umount -- "$mnt" || true
             storage_error "refusing a partition with another operating system: $1"
         fi
     done
@@ -137,19 +145,29 @@ storage_check_target() {
 }
 
 storage_mount_library() {
-    local partpath=$1 label=$2 existing=$3
+    local partpath=$1 label=$2 existing=$3 look=
     storage_base
     storage_check_target
     if [[ -n "$existing" ]]; then
         mountpoint -q -- "$mnt" || storage_error "not a mountpoint: $mnt"
+        storage_refuse_other_system "$partpath" ""
         mount -o remount,nosuid,nodev,noatime,exec "$partpath" "$mnt"
     else
         mkdir -p -- "$mnt"
         if mountpoint -q -- "$mnt"; then
             storage_error "storage mountpoint already occupied: $mnt"
         fi
+        # Looked at without a single write first, not even the journal's: the
+        # system on it may only be asleep (hibernated).
+        case "$(lsblk -dnr -o FSTYPE "$partpath")" in
+            ext4) look=,noload ;;
+            btrfs) look=,rescue=nologreplay ;;
+            xfs) look=,norecovery ;;
+        esac
+        mount -o "ro,nosuid,nodev,noexec${look:-}" "$partpath" "$mnt"
+        storage_refuse_other_system "$partpath" unmount
+        umount -- "$mnt"
         mount -o nosuid,nodev,noatime,exec "$partpath" "$mnt"
-        storage_refuse_other_system "$partpath"
     fi
     storage_check_target
     findmnt -rn -M "$mnt" -S "$partpath" >/dev/null ||

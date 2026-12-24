@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -76,6 +76,34 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(ctx.storage.default_id(), sd_id)
                 self.assertEqual(ctx.storage.install_root_for("fake"), sd.resolve() / "fake")
                 self.assertEqual(ctx.storage.storage_id_for_path(sd.resolve() / "fake" / "g1"), sd_id)
+
+    def test_a_refused_drive_is_not_tried_again_until_it_changes(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx, _ = self._make_ctx(Path(td))
+            ctx.mode = "console"
+            drive = {"id": "uuid:1", "name": "MUDOS-ROOT", "needsMount": True, "partName": "sdb1", "fstype": "btrfs",
+                     "total": 100}
+            st = ctx.storage
+            helper = AsyncMock(side_effect=RpcError("Storage action failed: refusing a partition with another "
+                                                    "operating system: /dev/sdb1"))
+
+            def scans(*drives, n=3):
+                async def go():
+                    for _ in range(n):
+                        st._drives_cache = list(drives) or [{"id": "internal", "name": "Internal"}]
+                        await st._auto_mount_known()
+                helper.reset_mock()
+                asyncio.run(go())
+                return helper.await_count
+            with patch.object(st, "_run_helper", helper):
+                self.assertEqual(scans(drive), 1)
+                self.assertEqual(scans(drive), 0)
+                self.assertEqual(scans({**drive, "total": 90}), 1)      # partitioned anew
+                scans()                                                 # pulled out
+                self.assertEqual(scans({**drive, "total": 90}), 1)
+                helper.side_effect = RpcError("Storage action failed: timed out")
+                scans()
+                self.assertEqual(scans(drive), 3)                       # not a refusal: tried again
 
     def test_disconnected_drive_preserves_installed_game(self):
         with tempfile.TemporaryDirectory() as td:
