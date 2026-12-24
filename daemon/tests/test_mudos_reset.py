@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 SCRIPT = Path(__file__).resolve().parents[2] / "system/lib/mudos-reset"
 
 
@@ -180,7 +183,8 @@ class Reset(unittest.TestCase):
         (lib / "mudos-reset").chmod(0o755)
         helper = lib / "helper"
         helper.write_text(SCRIPT.with_name("mudos-helper").read_text().replace("/usr/lib/mudos/", f"{lib}/"))
-        ask = lambda mode: subprocess.run(["bash", str(helper), f"mudos-reset:{mode}"], capture_output=True, text=True).stdout
+        ask = lambda mode: subprocess.run(["bash", str(helper), f"mudos-reset:{mode}"], capture_output=True, text=True,
+                                          env={"PATH": disk_guard.safe_path(lib)}).stdout
         self.assertEqual([ask(m) for m in ("factory", "erase")], ["mode factory\n", "mode erase\n"])
         (lib / "recovery-installed").write_text("x\n")
         self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],

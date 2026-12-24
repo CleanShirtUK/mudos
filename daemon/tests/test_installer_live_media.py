@@ -11,6 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "builds/common"))
 
@@ -95,7 +98,7 @@ class LiveMediaFromRam(unittest.TestCase):
         with patch.object(recovery, "Path", side_effect=self._path), \
                 patch.object(recovery, "LIVE_MOUNT", self.tmp / "bootmnt-gone"), \
                 patch.object(recovery, "COPYTORAM", self.ram), \
-                patch.object(recovery, "live_iso_device", return_value=self.real_path("/dev/sdx")), \
+                patch.object(recovery, "live_iso_device", return_value=self.real_path("/dev/sdzzx")), \
                 patch.object(recovery.subprocess, "run", side_effect=run), \
                 recovery.live_payload() as (version, linux, initrd, live_fs, options):
             self.assertEqual(version, "v2026.12.22-dev.9")
@@ -119,7 +122,7 @@ class LiveMediaFromRam(unittest.TestCase):
         cmdline.write_text("archisobasedir=arch archisosearchuuid=2026-12-22-12-35-12-00 copytoram=y\n")
         by_uuid = self.tmp / "by-uuid"
         by_uuid.mkdir()
-        dev = self.tmp / "sdc1"
+        dev = self.tmp / "sdzzc1"
         dev.write_text("")
         (by_uuid / "2026-12-22-12-35-12-00").symlink_to(dev)
 

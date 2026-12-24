@@ -32,7 +32,7 @@ def stick(path, serial):
 @unittest.skipUnless(view, "requires GTK 4 and libadwaita")
 class ChosenStick(unittest.TestCase):
     def setUp(self):
-        self.a, self.b, self.c = stick("/dev/sdx", "A"), stick("/dev/sdy", "B"), stick("/dev/sdz", "C")
+        self.a, self.b, self.c = stick("/dev/sdzzx", "A"), stick("/dev/sdzzy", "B"), stick("/dev/sdzzz", "C")
         self.at = 1
         row = SimpleNamespace(get_selected=lambda: self.at,
                               set_selected=lambda n: setattr(self, "at", n))
@@ -61,12 +61,12 @@ class ChosenStick(unittest.TestCase):
         self.assertEqual(self.show(self.a, self.b), self.b)     # the same one is back
 
     def test_a_stick_without_a_serial_put_back_is_chosen_again_by_hand(self):
-        one = replace(stick("/dev/sdx", ""), diskseq="4")
+        one = replace(stick("/dev/sdzzx", ""), diskseq="4")
         self.assertEqual(view.same_as(one, [one]), 0)
         self.assertIsNone(view.same_as(one, [replace(one, diskseq="5")]))
 
     def test_another_stick_under_the_same_name_is_not_the_choice(self):
-        self.assertIsNone(self.show(self.a, stick("/dev/sdy", "OTHER")))
+        self.assertIsNone(self.show(self.a, stick("/dev/sdzzy", "OTHER")))
 
 
 @unittest.skipUnless(view, "requires GTK 4 and libadwaita")

@@ -20,6 +20,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "builds/common"))
 import mudos_dualboot as dualboot
@@ -27,7 +30,7 @@ import mudos_recovery_media as recovery
 
 GiB, MiB = dualboot.GiB, dualboot.MiB
 SECTOR = 512
-DISK = "/dev/nvme0n1"
+DISK = "/dev/mudostest0"
 
 
 def load_script(name: str, path: Path):
@@ -113,7 +116,7 @@ class FakeDisk(dualboot.Shell):
             children = [{"name": Path(p.path).name, "path": p.path, "type": "part", "start": p.start // 512,
                          "size": p.size, "partn": p.number, "mountpoints": ["/x"] if p.mounted else [None]}
                         for p in self.parts]
-            return json.dumps({"blockdevices": [{"name": "nvme0n1", "path": DISK, "type": "disk",
+            return json.dumps({"blockdevices": [{"name": "mudostest0", "path": DISK, "type": "disk",
                                                  "size": self.size, "children": children}]})
         if cmd == "blkid":
             p = self.part(argv[-1])
@@ -207,7 +210,7 @@ def cachyos(free_gib=0, root_gib=None, fstype="btrfs", used_gib=30, **kw):
 
 class DiskParsing(unittest.TestCase):
     def test_parted_free_and_table(self):
-        text = ("BYT;\n/dev/sda:1000204886016B:scsi:512:4096:gpt:Samsung:;\n"
+        text = ("BYT;\n/dev/mudostest1:1000204886016B:scsi:512:4096:gpt:Samsung:;\n"
                 "1:17408B:1048575B:1031168B:free;\n1:1048576B:2148532223B:2147483648B:fat32:EFI:boot, esp;\n"
                 "1:2148532224B:1000204869119B:998056336896B:free;\n")
         table, sector, free = dualboot.parse_parted(text)
@@ -815,15 +818,15 @@ class RecoveryLookups(unittest.TestCase):
     """Recovery finds MUDOS-* partitions by name and PARTUUID, not number."""
 
     LSBLK = json.dumps({"blockdevices": [{"path": DISK, "type": "disk", "pkname": None, "children": [
-        {"path": f"{DISK}p1", "type": "part", "pkname": "nvme0n1", "partuuid": "AAAAAAAA-0000-0000-0000-000000000001",
+        {"path": f"{DISK}p1", "type": "part", "pkname": "mudostest0", "partuuid": "AAAAAAAA-0000-0000-0000-000000000001",
          "partlabel": "EFI system partition"},
-        {"path": f"{DISK}p2", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000002",
+        {"path": f"{DISK}p2", "type": "part", "pkname": "mudostest0", "partuuid": "aaaaaaaa-0000-0000-0000-000000000002",
          "partlabel": "CachyOS"},
-        {"path": f"{DISK}p5", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000005",
+        {"path": f"{DISK}p5", "type": "part", "pkname": "mudostest0", "partuuid": "aaaaaaaa-0000-0000-0000-000000000005",
          "partlabel": "MUDOS-ESP"},
-        {"path": f"{DISK}p6", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000006",
+        {"path": f"{DISK}p6", "type": "part", "pkname": "mudostest0", "partuuid": "aaaaaaaa-0000-0000-0000-000000000006",
          "partlabel": "MUDOS-ROOT"},
-        {"path": f"{DISK}p7", "type": "part", "pkname": "nvme0n1", "partuuid": "aaaaaaaa-0000-0000-0000-000000000007",
+        {"path": f"{DISK}p7", "type": "part", "pkname": "mudostest0", "partuuid": "aaaaaaaa-0000-0000-0000-000000000007",
          "partlabel": "MUDOS-RECOVERY"},
     ]}]})
 
@@ -833,7 +836,7 @@ class RecoveryLookups(unittest.TestCase):
         if argv[:2] == ("lsblk", "-dnro"):
             name, dev = argv[2], argv[3]
             if name == "PKNAME":
-                return "nvme0n1"
+                return "mudostest0"
             if name == "MOUNTPOINTS":
                 return ""
             part = next(p for p in json.loads(self.LSBLK)["blockdevices"][0]["children"] if p["path"] == dev)

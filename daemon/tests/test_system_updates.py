@@ -12,6 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "daemon"))
 
@@ -752,18 +755,18 @@ if __name__ == "__main__":
     unittest.main()
 
 
-MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@\n"
+MAIN_MOUNTINFO = "29 1 0:26 /@ / rw,noatime shared:1 - btrfs /dev/nvme90n1p2 rw,subvol=/@\n"
 SNAP_MOUNTINFO = ("22 29 0:21 / /proc rw shared:5 - proc proc rw\n"
-                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme0n1p2 "
+                  "29 1 0:26 /@/.snapshots/12/snapshot / ro,noatime shared:1 - btrfs /dev/nvme90n1p2 "
                   "ro,subvol=/@/.snapshots/12/snapshot\n"
-                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme0n1p2 rw,subvol=/@home\n")
+                  "30 29 0:26 /@home /home rw shared:2 - btrfs /dev/nvme90n1p2 rw,subvol=/@home\n")
 
 
 class BootedSnapshot(unittest.TestCase):
     def test_tool_reads_findmnt_source_then_cmdline(self):
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2[/@/.snapshots/12/snapshot]", ""), 12)
-        self.assertIsNone(tool.booted_snapshot("/dev/nvme0n1p2[/@]", "rootflags=subvol=/@ quiet"))
-        self.assertEqual(tool.booted_snapshot("/dev/nvme0n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", ""), 12)
+        self.assertIsNone(tool.booted_snapshot("/dev/nvme90n1p2[/@]", "rootflags=subvol=/@ quiet"))
+        self.assertEqual(tool.booted_snapshot("/dev/nvme90n1p2", "quiet rootflags=subvol=/@/.snapshots/7/snapshot rw"), 7)
         self.assertIsNone(tool.booted_snapshot("", "rootflags=subvol=/@/.snapshots/x/snapshot"))
 
     def test_daemon_reads_mountinfo(self):
@@ -811,24 +814,24 @@ class HelperRestoreSnapshot(unittest.TestCase):
             }.items():
                 (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            env = {"PATH": disk_guard.safe_path(bin_dir)}
             proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False)
             calls = log.read_text().splitlines() if log.exists() else []
             answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
             return proc.returncode, proc.stderr, calls, answers
 
     def test_restores_the_running_snapshot_then_restarts(self):
-        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]")
+        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
         self.assertEqual(code, 0)
         self.assertEqual(calls, ["restore", "systemctl reboot"])
         self.assertTrue(answers.startswith("r\n"))         # [r] restore, then no to every question
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
-        for action, source in [("restore-snapshot:11", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12;reboot", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:../12", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:", "/dev/nvme0n1p2[/@/.snapshots/12/snapshot]"),
-                               ("restore-snapshot:12", "/dev/nvme0n1p2[/@]")]:
+        for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12;reboot", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:../12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
+                               ("restore-snapshot:12", "/dev/nvme90n1p2[/@]")]:
             with self.subTest(action=action, source=source):
                 code, _, calls, _ = self.run_helper(action, source)
                 self.assertEqual(code, 2)
