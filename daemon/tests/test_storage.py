@@ -81,11 +81,11 @@ class StorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ctx, _ = self._make_ctx(Path(td))
             ctx.mode = "console"
-            drive = {"id": "uuid:1", "name": "MUDOS-ROOT", "needsMount": True, "partName": "sdb1", "fstype": "btrfs",
+            drive = {"id": "uuid:1", "name": "MUDOS-ROOT", "needsMount": True, "partName": "sdzzb1", "fstype": "btrfs",
                      "total": 100}
             st = ctx.storage
             helper = AsyncMock(side_effect=RpcError("Storage action failed: refusing a partition with another "
-                                                    "operating system: /dev/sdb1"))
+                                                    "operating system: /dev/sdzzb1"))
 
             def scans(*drives, n=3):
                 async def go():
@@ -160,7 +160,7 @@ class StorageTests(unittest.TestCase):
                 "children": [],
             }]
             with patch("mudosd.storage._lsblk", return_value=fake_lsblk), \
-                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                 patch("mudosd.storage._root_disk_name", return_value="nvme90n1"):
                 out = ctx.storage.rpc_list()
                 sd = next(d for d in out["drives"] if d["id"] == "disk:mmcblk0")
                 self.assertEqual(sd["kind"], "sdcard")
@@ -174,23 +174,23 @@ class StorageTests(unittest.TestCase):
                     "fstype": None, "mountpoint": None, "label": None, "uuid": None, "model": "SSD",
                     "rm": rm, "tran": tran, "hotplug": rm, "pkname": None, "children": children}
         win = [
-            {"name": "nvme1n1p1", "size": 100 << 20, "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
-            {"name": "nvme1n1p2", "size": 16 << 20, "fstype": None, "parttype": "e3c9e316-0b5c-4db8-817d-f92df00215ae"},
-            {"name": "nvme1n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
+            {"name": "nvme91n1p1", "size": 100 << 20, "fstype": "vfat", "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+            {"name": "nvme91n1p2", "size": 16 << 20, "fstype": None, "parttype": "e3c9e316-0b5c-4db8-817d-f92df00215ae"},
+            {"name": "nvme91n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
              "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"},
         ]
-        usb_ntfs = [{"name": "sdb1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
+        usb_ntfs = [{"name": "sdzzb1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
         with tempfile.TemporaryDirectory() as td:
             ctx, _ = self._make_ctx(Path(td))
-            fake = [disk("nvme1n1", False, win), disk("sdb", True, usb_ntfs, tran="usb")]
+            fake = [disk("nvme91n1", False, win), disk("sdzzb", True, usb_ntfs, tran="usb")]
             with patch("mudosd.storage._lsblk", return_value=fake), \
-                 patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+                 patch("mudosd.storage._root_disk_name", return_value="nvme90n1"):
                 out = ctx.storage.rpc_list()
-                nv = next(d for d in out["drives"] if d["id"] == "disk:nvme1n1")
+                nv = next(d for d in out["drives"] if d["id"] == "disk:nvme91n1")
                 self.assertFalse(nv["needsFormat"])
                 self.assertEqual(nv["osDisk"], "Windows")
                 self.assertEqual([c["fstype"] for c in nv["contents"]], ["vfat", "", "ntfs"])
-                usb = next(d for d in out["drives"] if d["id"] == "disk:sdb")
+                usb = next(d for d in out["drives"] if d["id"] == "disk:sdzzb")
                 self.assertTrue(usb["needsFormat"])          # removable: the player's to wipe
                 self.assertEqual(usb["osDisk"], "")
                 helper_calls = []
@@ -199,7 +199,7 @@ class StorageTests(unittest.TestCase):
                     helper_calls.append(action)
                 ctx.storage._run_helper = helper
                 with self.assertRaises(RpcError) as err:
-                    asyncio.run(ctx.storage.rpc_format("nvme1n1"))
+                    asyncio.run(ctx.storage.rpc_format("nvme91n1"))
                 self.assertIn("Windows", str(err.exception))
                 self.assertEqual(helper_calls, [])
 
@@ -360,9 +360,9 @@ class StorageTests(unittest.TestCase):
                 ctx, _ = self._make_ctx(tmp)
                 self.addCleanup(ctx.db.conn.close)
                 manager = ctx.storage
-                disk = {"name": "sdb", "path": "/dev/sdb", "type": "disk", "tran": "usb",
+                disk = {"name": "sdzzb", "path": "/dev/sdzzb", "type": "disk", "tran": "usb",
                         "size": 2_000_000_000, "children": [
-                            {"name": "sdb1", "type": "part", "fstype": "ext4", "label": "MUDOS_GAMES",
+                            {"name": "sdzzb1", "type": "part", "fstype": "ext4", "label": "MUDOS_GAMES",
                              "uuid": "hotplug", "size": 2_000_000_000, "mountpoint": None}]}
                 devices = []
                 calls = []
@@ -375,7 +375,7 @@ class StorageTests(unittest.TestCase):
                     disk["children"][0]["mountpoint"] = str(mountpoint)
 
                 with patch("mudosd.storage._lsblk", side_effect=lambda: list(devices)), \
-                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme90n1"), \
                      patch("mudosd.storage.WATCH_INTERVAL", 0.01), \
                      patch.object(manager, "_run_helper", side_effect=mount), \
                      patch.object(ctx.rpc, "notify", side_effect=lambda method, params: notifications.append(method)), \
@@ -392,7 +392,7 @@ class StorageTests(unittest.TestCase):
                             if "storage.changed" in notifications:
                                 break
                             await asyncio.sleep(0.01)
-                        self.assertEqual(calls, ["storage_mount:sdb1"])
+                        self.assertEqual(calls, ["storage_mount:sdzzb1"])
                         self.assertIn("storage.changed", notifications)
                         self.assertTrue(manager.drive("uuid:hotplug")["ready"])
                         self.assertEqual(ctx.db.setting("storage", {})["knownDrives"]["uuid:hotplug"]["mountPoint"],
@@ -421,7 +421,7 @@ class StorageTests(unittest.TestCase):
 
                 with patch.object(manager, "_scan_drives", side_effect=unstable), \
                      patch("mudosd.storage._lsblk", return_value=[]), \
-                     patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                     patch("mudosd.storage._root_disk_name", return_value="nvme90n1"), \
                      self.assertLogs("mudosd.storage", level="ERROR") as logs:
                     manager.start()
                     try:

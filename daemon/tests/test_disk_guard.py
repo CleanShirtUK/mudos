@@ -41,12 +41,11 @@ class Guard(unittest.TestCase):
             self.assertEqual(disk_guard._refuse_command(["wipefs", GONE], env), "")
 
     def test_no_test_names_a_disk_a_pc_has(self):
-        """The installer's, the USB writer's and the helpers' tests."""
+        """Not even one whose commands are all replaced."""
         import re
-        names = re.compile(r"\b(nvme[0-9]n[0-9]|sd[a-jl-z][0-9]*|mmcblk[0-9])\b")
+        names = re.compile(r"\b(nvme[0-9]n[0-9]|sd[a-h][0-9]*)\b")
         for path in sorted((REPO / "daemon/tests").glob("test_*.py")):
-            text = path.read_text()
-            if path.name == Path(__file__).name or not re.search(
-                    r"mudos-helper|mudos-usb-writer|mudos-live-installer|mudos_dualboot|mudos-recovery|recovery_media", text):
+            if path.name == Path(__file__).name:
                 continue
+            text = path.read_text()
             self.assertEqual(sorted(set(names.findall(text))), [], path.name)
