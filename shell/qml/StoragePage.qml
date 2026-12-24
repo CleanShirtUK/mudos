@@ -34,6 +34,26 @@ SubPage {
             if (page.driveIndex >= page.drives.length) page.driveIndex = 0
         })
     }
+    // The drive an open question is about: gone or another one in its place
+    // (both can be called sdb), the question goes too.
+    property var asked: null
+    function same(a, b) { return !!a && !!b && a.devName === b.devName && page.formatId(a) === page.formatId(b) && a.total === b.total }
+    // The service's own mark for exactly this drive, sent back as it came;
+    // storage.format refuses a drive it doesn't fit.
+    function formatId(d) { return d.formatId || "" }
+    onDrivesChanged: {
+        if (!page.asked || page.drives.some(d => page.same(d, page.asked))) return
+        page.asked = null
+        if (!confirm.visible) return
+        confirm.close()
+        page.gone()
+    }
+    function gone() { page.shell.notice(qsTr("Nothing was erased"), qsTr("That drive was taken out or changed. Choose it again.")) }
+    // What tells it from another of the same name and size.
+    function whichDrive(d) {
+        const serial = String(d.serial || "").trim()
+        return !serial ? (d.devName || "") : qsTr("%1, serial number ends in %2").arg(d.devName).arg(serial.slice(-4))
+    }
     Component.onCompleted: refresh()
     // At the top for each drive, and once the first answer fills the list.
     onLoadedChanged: Qt.callLater(() => menu.currentIndex = 0)
@@ -51,12 +71,13 @@ SubPage {
         }
     }
 
+    function turn(by) { page.driveIndex = (page.driveIndex + by + page.drives.length) % page.drives.length }
     Keys.onPressed: (event) => {
         if (event.key === Buttons.lt && page.drives.length > 1) {
-            page.driveIndex = (page.driveIndex - 1 + page.drives.length) % page.drives.length
+            page.turn(-1)
             event.accepted = true
         } else if (event.key === Buttons.rt && page.drives.length > 1) {
-            page.driveIndex = (page.driveIndex + 1) % page.drives.length
+            page.turn(1)
             event.accepted = true
         }
     }
@@ -98,6 +119,7 @@ SubPage {
                 facts: [
                     { label: qsTr("Type"), value: page.kindLabel(d.kind) },
                     { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
+                    { label: qsTr("Device"), value: page.whichDrive(d) },
                 ]
             })
         }
@@ -108,6 +130,7 @@ SubPage {
                 facts: [
                     { label: qsTr("Type"), value: page.kindLabel(d.kind) },
                     { label: qsTr("Size"), value: Format.bytes(d.total || 0) },
+                    { label: qsTr("Device"), value: page.whichDrive(d) },
                 ]
             })
         }
@@ -117,7 +140,7 @@ SubPage {
             { label: qsTr("Games"), value: !page.driveGames.length ? qsTr("None yet")
                   : Format.games(page.driveGames.length)
                     + (page.gamesTotal ? ", " + Format.bytes(page.gamesTotal) : "") },
-        ]
+        ].concat(d.devName ? [{ label: qsTr("Device"), value: page.whichDrive(d) }] : [])
         return ({
             title: d.total ? qsTr("%1 free of %2").arg(Format.bytes(d.free)).arg(Format.bytes(d.total)) : d.name,
             facts: facts,
@@ -147,7 +170,7 @@ SubPage {
             spacing: 14
             Item {
                 width: parent.width
-                height: Math.max(driveName.height, place.height)
+                height: Math.max(driveName.height, place.height, page.drives.length > 1 ? 56 : 0)
                 Text {
                     id: driveName
                     anchors { left: parent.left; right: place.left; rightMargin: 24; verticalCenter: parent.verticalCenter }
@@ -159,13 +182,42 @@ SubPage {
                     font.pixelSize: Theme.textLarge
                     font.weight: Font.DemiBold
                 }
-                Text {
+                Row {   // LT / RT, and the same for a finger or a mouse
                     id: place
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                    text: page.drives.length > 1 ? qsTr("Drive %1 of %2").arg(Format.number(page.driveIndex + 1)).arg(Format.number(page.drives.length)) : ""
-                    color: Theme.textDim
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
+                    Text {
+                        visible: page.drives.length > 1
+                        width: 56; height: 56
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "‹"
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textTitle
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Previous drive")
+                        TapHandler { onTapped: page.turn(-1) }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: page.drives.length > 1 ? qsTr("Drive %1 of %2").arg(Format.number(page.driveIndex + 1)).arg(Format.number(page.drives.length)) : ""
+                        color: Theme.textDim
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                    }
+                    Text {
+                        visible: page.drives.length > 1
+                        width: 56; height: 56
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "›"
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textTitle
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("Next drive")
+                        TapHandler { onTapped: page.turn(1) }
+                    }
                 }
             }
             Rectangle {
@@ -239,14 +291,17 @@ SubPage {
             items.push({
                 text: qsTr("Erase and use for games"), danger: true, busy: Busy.text("format:" + d.devName),
                 action: () => {
+                    page.asked = d
                     confirm.ask(
                         qsTr("Erase %1?").arg(d.name),
-                        qsTr("Everything on this drive (%1) is erased and cannot be brought back.").arg(Format.bytes(d.total || 0))
+                        qsTr("Everything on this drive (%1, %2) is erased and cannot be brought back.").arg(Format.bytes(d.total || 0)).arg(page.whichDrive(d))
                         + page.contentsText(d),
                         qsTr("Erase the drive"),
                         () => {
+                            page.asked = null
+                            if (!page.drives.some(x => page.same(x, d))) { page.gone(); return }
                             // A big, slow drive takes many minutes; what it did is read again if so.
-                            Busy.run("format:" + d.devName, qsTr("Erasing %1…").arg(d.name), "storage.format", { device: d.devName, label: "MUDOS_GAMES" }, () => {
+                            Busy.run("format:" + d.devName, qsTr("Erasing %1…").arg(d.name), "storage.format", { device: d.devName, id: page.formatId(d), total: d.total, label: "MUDOS_GAMES" }, () => {
                                 page.shell.toast(qsTr("%1 is ready for games").arg(d.name), "good")
                                 page.refresh()
                             }, { limit: 1200000, failed: err => page.shell.notice(qsTr("The drive could not be prepared"), err),
@@ -261,7 +316,7 @@ SubPage {
             items.push({
                 text: qsTr("Use this drive"),
                 busy: Busy.text("mount:" + d.partName),
-                action: () => Busy.run("mount:" + d.partName, qsTr("Opening %1…").arg(d.name), "storage.mount", { device: d.partName }, () => {
+                action: () => Busy.run("mount:" + d.partName, qsTr("Opening %1…").arg(d.name), "storage.mount", { device: d.partName, id: d.id }, () => {
                     page.shell.toast(qsTr("%1 is ready").arg(d.name), "good")
                     page.refresh()
                 }, { limit: 90000 })
@@ -317,6 +372,6 @@ SubPage {
         backed: page.menuItems.length > 0
     }
 
-    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu; onVisibleChanged: if (!visible) Qt.callLater(() => { if (!confirm.visible) page.asked = null }) }
     OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: menu }
 }
