@@ -890,6 +890,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             wrap=True, justify=Gtk.Justification.CENTER,
         )
         sub.add_css_class("mudos-hero-sub")
+        self.done_sub = sub
         panel.append(icon)
         panel.append(title)
         panel.append(sub)
@@ -1472,6 +1473,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.inst_stage.set_text(str(st))
         if det := ev.get("detail"):
             self.inst_detail.set_text(str(det))
+        if ev.get("notice"):
+            self.done_sub.set_text(str(ev["notice"]))
         if "progress" in ev:
             f = max(0.0, min(1.0, float(ev["progress"])))
             self.inst_bar.set_fraction(f)

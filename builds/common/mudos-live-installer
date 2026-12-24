@@ -74,10 +74,11 @@ def _log_line(line: str) -> None:
         pass
 
 
-def emit(stage: str, progress: float, detail: str = "") -> None:
+def emit(stage: str, progress: float, detail: str = "", notice: str = "") -> None:
     _log_line(f"[{int(progress * 100):3d}%] {stage} {detail}".strip())
     if JSON_PROGRESS:
-        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail}), flush=True)
+        print(json.dumps({"stage": stage, "progress": round(progress, 4), "detail": detail,
+                          **({"notice": notice} if notice else {})}), flush=True)
     else:
         print(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""), flush=True)
 
@@ -336,83 +337,66 @@ def stage_seed() -> None:
             pass
 
 
-def _write_staged_seed() -> bool:
-    """The stick went away during the install: write what was read at its start."""
+def copy_seed_if_present() -> bool:
+    """The setup file and sign-ins read at the start of the install, whatever
+    stick is in by now; a stick that was not there yet is read now."""
+    global _ONE_TIME
+    _ONE_TIME = None
+    if _STAGED_SEED is None:
+        stage_seed()
     seed_data, accounts_data = _STAGED_SEED or (None, None)
     if seed_data is None and accounts_data is None:
         return False
     (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
     if seed_data is not None:
         _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
-        print("==> Copied mudos-seed.json, read before the USB stick was disconnected.", flush=True)
+        print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
     if accounts_data is not None:
+        # Store and social sign-ins, encrypted with the PIN Mudos Desktop
+        # showed; the console asks for it once, on first start.
         _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
-        print("==> Copied mudos-accounts.enc, read before the USB stick was disconnected. "
-              "It could not be removed from the stick.", flush=True)
+        print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
+        if _is_one_time(seed_data):
+            _ONE_TIME = accounts_data       # taken off the stick at the very end
     return True
 
 
-def copy_seed_if_present() -> bool:
-    global _ONE_TIME
-    _ONE_TIME = None
-    dev = Path("/dev/disk/by-label/MUDOS-SEED")
-    if not dev.exists():
-        return _write_staged_seed()
-    mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
+def _is_one_time(seed: bytes | None) -> bool:
     try:
-        r = subprocess.run(["mount", "-o", SEED_MOUNT_OPTIONS, str(dev), str(mnt)], capture_output=True)
-        if r.returncode != 0:
-            return _write_staged_seed()
-        accounts = mnt / "mudos-accounts.enc"
-        seed_data = _read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)
-        accounts_data = _read_seed_file(accounts, MAX_ACCOUNTS_BYTES)
-        if seed_data is None and accounts_data is None:
-            return False
-        (MOUNT_ROOT / "etc/mudos").mkdir(parents=True, exist_ok=True)
-        one_time = False
-        if seed_data is not None:
-            _write_private(MOUNT_ROOT / "etc/mudos/seed.json", seed_data)
-            try:
-                one_time = json.loads(seed_data.decode("utf-8")).get("accountsOneTime") is True
-            except (ValueError, AttributeError):
-                one_time = False
-            print("==> Copied MUDOS-SEED/mudos-seed.json for first-boot auto-setup!", flush=True)
-        if accounts_data is not None:
-            # Store and social sign-ins, encrypted with the PIN Mudos Desktop
-            # showed; the console asks for it once, on first start.
-            _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
-            print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
-            if one_time:
-                _ONE_TIME = accounts_data       # taken off the stick at the very end
-        return True
-    finally:
-        subprocess.run(["umount", str(mnt)], check=False)
-        try:
-            mnt.rmdir()
-        except OSError:
-            pass
+        return json.loads((seed or b"{}").decode("utf-8")).get("accountsOneTime") is True
+    except (ValueError, AttributeError):
+        return False
 
 
-def clear_one_time_accounts() -> None:
+SIGN_INS_LEFT = ("Your sign-ins could not be taken off the USB stick. "
+                 "Delete mudos-accounts.enc from it, or make a new stick, before you lend it to anyone.")
+
+
+def clear_one_time_accounts() -> str:
     """Asked for in Mudos Desktop: the stick keeps no sign-ins once used. Only
     after the install is finished and on the disk: until then the stick holds
-    the only copy a second try could use."""
+    the only copy a second try could use. Returns what to tell the player."""
+    if _ONE_TIME is None:
+        return ""
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
-    if _ONE_TIME is None or not dev.exists():
-        return
+    if not dev.exists():
+        return SIGN_INS_LEFT
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
     try:
         options = SEED_MOUNT_OPTIONS.replace("ro,", "rw,", 1)
         if subprocess.run(["mount", "-o", options, str(dev), str(mnt)], capture_output=True, check=False).returncode:
-            return
+            return SIGN_INS_LEFT
         accounts = mnt / "mudos-accounts.enc"
-        if _read_seed_file(accounts, MAX_ACCOUNTS_BYTES) == _ONE_TIME:      # not another stick's
-            # FAT keeps an unlinked file's clusters: overwrite them first so
-            # the bundle can't be undeleted (P1-2).
-            _shred(accounts)
-            print("==> Removed the accounts from the USB stick (one-time).", flush=True)
+        if _read_seed_file(accounts, MAX_ACCOUNTS_BYTES) != _ONE_TIME or \
+                not _is_one_time(_read_seed_file(mnt / "mudos-seed.json", MAX_SEED_BYTES)):
+            return SIGN_INS_LEFT        # another stick
+        # FAT keeps an unlinked file's clusters: overwrite them first so
+        # the bundle can't be undeleted (P1-2).
+        _shred(accounts)
+        print("==> Removed the accounts from the USB stick (one-time).", flush=True)
+        return ""
     except OSError:
-        pass
+        return SIGN_INS_LEFT
     finally:
         subprocess.run(["umount", str(mnt)], check=False)
         try:
@@ -808,14 +792,15 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         except (OSError, ValueError, subprocess.SubprocessError) as err:
             _log_line(f"boot entry: {err}")
             raise ValueError("Mudos is installed, but this PC did not take it into its boot menu. "
-                             "Restart and choose this drive in the PC's boot menu, or try the install again.") from err
+                             "Restart and choose this drive in the PC's boot menu, or try the install again."
+                             + (" Your sign-ins are still on the USB stick." if _ONE_TIME else "")) from err
         try:
             dualboot.finish(plan, sh)
         except (OSError, ValueError, subprocess.SubprocessError) as err:
             _log_line(f"the install marker stayed: {err}")      # Mudos works with it
-    clear_one_time_accounts()
+    left = clear_one_time_accounts()
     run(["sync"], check=False)
-    emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
+    emit("Installation complete!", 1.0, left or "Remove USB stick and restart into Mudos OS", notice=left)
 
 
 def validate_args(args: argparse.Namespace) -> str:
