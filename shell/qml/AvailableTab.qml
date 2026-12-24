@@ -43,7 +43,7 @@ GameBrowser {
         Backend.providers
         const list = Sources.availableChips()
         if (tab.readyPorts.length)
-            list.splice(1, 0, { key: "ports", id: "", platform: "", name: qsTr("Recomps & Ports"), ports: true })
+            list.splice(1, 0, { key: "ports", id: "", platform: "", name: qsTr("Remade classics"), ports: true })
         return list
     }
 
@@ -54,7 +54,20 @@ GameBrowser {
 
     chipState: (chip, count) => {
         const p = chip.provider
-        if (!p) return null
+        if (!p) {   // every source at once: nothing owned is known yet
+            if (count > 0 || chip.ports || tab.narrowed || !tab.shell) return null
+            if (tab.shell.signedOut)
+                return { text: tab.shell.firstStepLine, detail: qsTr("The games you own then show here, ready to install."),
+                         action: tab.shell.firstStep, run: () => tab.shell.takeFirstStep() }
+            const mine = Backend.providers.filter(s => s.available && s.needsAccount && s.account)
+            if (mine.some(s => s.refreshing)) return { text: qsTr("Looking for your games…"), busy: true }
+            const failed = mine.filter(s => s.error)
+            if (failed.length && failed.length === mine.length)
+                return { text: qsTr("Could not get your games"), detail: failed[0].error, action: qsTr("Retry"),
+                         run: () => failed.forEach(s => Busy.run("refresh:" + s.id, "", "library.refresh", { provider: s.id })) }
+            // Signed in, and the stores answered: is it all installed, or is there nothing?
+            return Backend.games.count === 0 ? { text: qsTr("No games found in your stores yet.") } : null
+        }
         if (!p.available)
             return { text: qsTr("%1 is not available on this console yet").arg(p.name), detail: p.reason || "" }
         const signedOut = p.needsAccount && !p.account

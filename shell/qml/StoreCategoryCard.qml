@@ -102,6 +102,7 @@ Item {
         Item {
             anchors.centerIn: parent
             width: 104; height: 104
+            scale: Math.min(1, card.coverH / 120)
             Rectangle {
                 width: 72; height: 72; radius: 36
                 color: "transparent"

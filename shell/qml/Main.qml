@@ -212,6 +212,31 @@ Window {
         const overGame = runningId !== "" && Gamescope.available && (Gamescope.gameInFront || guideOpen)
         ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork, sound, hold)
     }
+    // Stopping a download for good is always asked first (`dialog`: the
+    // page's ConfirmDialog). Pause, which keeps what arrived, is offered beside it.
+    function cancelDownload(dialog, job) {
+        dialog.ask(qsTr("Cancel this download?"),
+                   qsTr("%1 may have to download again from the start. Pause keeps what has already arrived.").arg(job.title),
+                   qsTr("Cancel download"),
+                   () => Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }), true, qsTr("Keep downloading"))
+    }
+    function pauseDownload(job) {
+        const paused = job.state === "paused"
+        Busy.run("job:" + job.id, paused ? qsTr("Resuming…") : qsTr("Pausing…"), paused ? "jobs.resume" : "jobs.pause", { jobId: job.id })
+    }
+    // Nobody signed in to any store: there is nothing to install yet, so an
+    // empty screen points at the sign-in instead of at Ready to install.
+    readonly property bool signedOut: {
+        const stores = Backend.providers.filter(p => p.available && p.needsAccount)
+        return stores.length > 0 && !stores.some(p => p.account)
+    }
+    readonly property string firstStep: signedOut ? qsTr("Sign in") : qsTr("Ready to install")
+    readonly property string firstStepLine: signedOut ? qsTr("Sign in to a store to see your games.")
+                                                      : qsTr("Games you own are in Ready to install.")
+    function takeFirstStep() {
+        if (signedOut) push(Qt.resolvedUrl("AccountsPage.qml"), { shell: home })
+        else showTab(2)
+    }
     function gameImage(id) {
         const g = id && Backend.games.get(id)
         return g && g.art && (g.art.cover || g.art.landscape || g.art.hero)
@@ -1328,7 +1353,8 @@ Window {
             if (step.keys) {
                 const names = { Up: Qt.Key_Up, Down: Qt.Key_Down, Left: Qt.Key_Left, Right: Qt.Key_Right,
                                 A: Qt.Key_Return, B: Qt.Key_Escape, X: Buttons.x, Y: Buttons.y,
-                                LT: Buttons.lt, RT: Buttons.rt, Start: Buttons.start }
+                                LT: Buttons.lt, RT: Buttons.rt, LB: Buttons.lb, RB: Buttons.rb,
+                                Start: Buttons.start, Select: Buttons.select }
                 step.keys.forEach((k, i) => previewKeys.createObject(home, { key: names[k] || k, interval: 600 + 300 * i }))
             }
             console.info("preview: step", home.previewStep)

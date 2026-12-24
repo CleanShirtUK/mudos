@@ -54,10 +54,12 @@ ListView {
     // where something beside the list (not under it) already backs it.
     property bool backed: true
     readonly property bool onPanel: {
+        if (!backed) return true   // it was told so: nothing to look up
         for (let p = parent; p; p = p.parent) {
             if (p.backsContent) return true
             const kids = p.parent ? p.parent.children : []
-            for (let i = 0; i < kids.length; i++) if (kids[i].backs === p) return true
+            // (Not its own panel: that asks this very question.)
+            for (let i = 0; i < kids.length; i++) if (kids[i] !== ownBacking && kids[i].backs === p) return true
         }
         return false
     }
@@ -77,6 +79,7 @@ ListView {
         return Qt.point(x, y)
     }
     Backing {
+        id: ownBacking
         parent: list.backingHost
         offset: list.backingOffset
         target: list

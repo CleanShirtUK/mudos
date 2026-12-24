@@ -7,7 +7,7 @@ import Mudos
 FocusScope {
     id: sheet
     property var rows: []
-    property string title: "Options"
+    property string title: qsTr("Options")
     property var returnFocus: null
     property int open: -1          // row whose choices are shown, or -1
     visible: false
@@ -15,10 +15,14 @@ FocusScope {
     // The top bar (drawn above every tab) steps back while a sheet is open.
     onVisibleChanged: {
         Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen + (visible ? 1 : -1))
+        Ui.modalShown(sheet, visible)
         // Shown again (its tab or page coming back): it has the controller.
         if (visible) Qt.callLater(() => { if (sheet.visible && !sheet.activeFocus) list.forceActiveFocus() })
     }
-    Component.onDestruction: if (visible) Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen - 1)
+    Component.onDestruction: {
+        if (visible) Ui.sheetsOpen = Math.max(0, Ui.sheetsOpen - 1)
+        Ui.modalShown(sheet, false)
+    }
 
     property bool single: false    // opened straight at one row's choices: B closes
     // Opens on the first row that can be used (a greyed one says why, but is
@@ -74,7 +78,15 @@ FocusScope {
     // It pours from the top right corner, where it sits.
     Pour { id: pour; shown: sheet.visible; card: pourCard; originX: pourCard.width; originY: 0; sound: "sheet" }
     Rectangle {
-        anchors.fill: parent
+        // The whole window, whatever part of it the page has (Blades' page
+        // sits between its edges).
+        readonly property Item whole: sheet.Window.window ? sheet.Window.window.contentItem : null
+        readonly property point from: whole && sheet.visible ? sheet.mapFromItem(whole, 0, 0) : Qt.point(0, 0)
+        readonly property point to: whole && sheet.visible ? sheet.mapFromItem(whole, whole.width, whole.height) : Qt.point(sheet.width, sheet.height)
+        x: from.x
+        y: from.y
+        width: to.x - from.x
+        height: to.y - from.y
         color: Theme.scrim
         opacity: pour.dim
         TapHandler {
@@ -130,13 +142,22 @@ FocusScope {
             anchors { left: parent.left; right: parent.right; top: noteText.visible ? noteText.bottom : heading.bottom; bottom: hints.top
                       leftMargin: 40; rightMargin: 40; topMargin: 36; bottomMargin: 24 }
             interactive: true
+            backed: false   // the card is its panel
             focus: true
             items: sheet.items
+        }
+        Text {   // the list goes on below
+            visible: list.contentHeight > list.height + 4 && !list.atYEnd
+            anchors { horizontalCenter: list.horizontalCenter; top: list.bottom; topMargin: -6 }
+            text: "\u25BE"
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textBody
         }
         HintBar {
             id: hints
             anchors { right: parent.right; bottom: parent.bottom; margins: 56 }
-            hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+            hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }
 }

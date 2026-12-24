@@ -25,7 +25,7 @@ FocusScope {
     readonly property var entries: [
         { name: "Play", detail: home.lastGame ? home.lastGame.title : "", tab: 0 },
         { name: "Library", detail: "", tab: 1 },
-        { name: "Available", detail: "", tab: 2 },
+        { name: qsTr("Ready to install"), detail: "", tab: 2 },
         { name: "Store", detail: "", tab: 3 },
         { name: "Friends", detail: home.shell && home.shell.social.unread ? home.shell.social.unread + " new"
                                  : home.shell && home.shell.friendsOnline ? home.shell.friendsOnline + " online" : "", tab: 4 },

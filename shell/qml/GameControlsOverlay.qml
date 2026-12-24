@@ -43,9 +43,12 @@ FocusScope {
     PanelSurface {
         id: panel
         // Flush with the screen's top, left and foot like every guide sheet
-        // (FB-02); the gap stays only on the right, beside the game.
+        // (FB-02); the gap stays only on the right, beside the game. Liquid's
+        // sheets float (SideSheet): the same gap all round.
+        readonly property bool floats: Theme.surfaceStyle.material === "liquid"
         anchors.fill: parent
-        anchors.rightMargin: root.blade ? 30 : 40
+        anchors.margins: floats ? 24 : 0
+        anchors.rightMargin: floats ? 24 : root.blade ? 30 : 40
         visible: !root.editing
         bladeForm: "guide"
         bladeLabel: "Controls"

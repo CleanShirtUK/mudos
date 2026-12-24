@@ -37,8 +37,6 @@ Item {
         visible: sheet.drawFrame
         x: sheet.margin; y: sheet.margin
         width: sheet.panelWidth; height: sheet.height - 2 * sheet.margin
-        // Denser than a page's panels: it sits over busy art and holds a lot.
-        Rectangle { anchors.fill: parent; radius: Theme.radiusLarge; color: Qt.rgba(0, 0, 0, 0.5) }
     }
 
     Item {

@@ -10,6 +10,8 @@ FocusScope {
     // Its own download, or a native version's being installed for it (that
     // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
+    // Its paused download: Play's row resumes it.
+    readonly property var pausedJob: job ? null : Backend.jobs.find(j => j.gameId === gameId && j.state === "paused") || null
                                || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j)
                                || clients.map(c => shell.jobFor("client:" + c.id + ":" + gameId)).find(j => !!j) || null
     // Community clients for it (ReSkate, Northstar): [{id, name, summary,
@@ -186,10 +188,15 @@ FocusScope {
         if (running) {
             items.push({ text: qsTr("Resume"), action: () => shell.resumeGame() })
         } else if (job) {
-            items.push({ text: job.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel download"),
-                         subtitle: job.stage, detail: job.progress >= 0 ? Math.round(job.progress * 100) + "%" : "",
-                         busy: Busy.text("job:" + job.id),
-                         action: () => Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }) })
+            const part = job.progress >= 0 ? qsTr("%1%").arg(Format.number(job.progress * 100)) : ""
+            items.push(job.kind === "install"
+                       ? { text: qsTr("Pause download"), subtitle: Format.timeLeft(job) || job.stage, detail: part,
+                           busy: Busy.text("job:" + job.id), action: () => shell.pauseDownload(job) }
+                       : { text: job.stage || qsTr("Working…"), detail: part, enabled: false })
+        } else if (page.pausedJob) {
+            items.push({ text: qsTr("Resume download"),
+                         subtitle: pausedJob.downloaded > 0 && pausedJob.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(pausedJob.downloaded)) : "",
+                         busy: Busy.text("job:" + pausedJob.id), action: () => shell.pauseDownload(pausedJob) })
         } else if (g.unsupported) {
             items.push(grey(qsTr("Play"), qsTr("Cannot run on this console")))
         } else if (g.installed && page.rescued && !page.activeClient) {
@@ -238,8 +245,8 @@ FocusScope {
                    ? { text: qsTr("Other versions"),
                        subtitle: page.versionsLine(), busy: Busy.text("version:" + g.id),
                        action: () => page.openVersions() }
-                   : grey(qsTr("Other versions"), running || job ? qsTr("Not while it is busy")
-                                                  : qsTr("No native port or community client")))
+                   : grey(qsTr("Other versions"), running || job ? running ? qsTr("Quit the game first") : qsTr("Once the download has finished")
+                                                  : qsTr("There is only one version of this game")))
 
         // 3. Achievements.
         const a = page.achievements
@@ -250,7 +257,7 @@ FocusScope {
                                  : qsTr("%1 of %2 unlocked").arg(a.unlocked).arg(a.total) + ", " + a.sourceName,
                        detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
                        action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) }
-                   : grey(qsTr("Achievements"), qsTr("None for this game")))
+                   : grey(qsTr("Achievements"), qsTr("This game has none")))
 
         // 4. Cloud saves.
         const sv = page.saves
@@ -260,13 +267,13 @@ FocusScope {
                        detail: sv.state === "conflict" ? qsTr("Choose") : "", busy: Busy.text("saves:" + g.id),
                        action: () => page.openSaves() }
                    : grey(qsTr("Cloud saves"), sv && sv.supported ? qsTr("Once it is installed")
-                                               : qsTr("Not synced for this game")))
+                                               : qsTr("This game does not back up its saves")))
 
         // 5. Mods.
         items.push(g.supportsMods && !running && !g.unsupported
                    ? { text: qsTr("Mods"), action: () => shell.push(Qt.resolvedUrl("ModsPage.qml"), {
                          shell: shell, gameId: g.id, gameTitle: g.title }) }
-                   : grey(qsTr("Mods"), g.supportsMods ? qsTr("Not while it is running") : qsTr("No mod support for this game")))
+                   : grey(qsTr("Mods"), g.supportsMods ? (running ? qsTr("Quit the game first") : qsTr("This game cannot run here")) : qsTr("No mods can be found for this game")))
 
         // 6. About this game.
         const more = page.shortText.length < page.fullText.length
@@ -276,20 +283,27 @@ FocusScope {
                                   page.trailer ? qsTr("Trailer") : "",
                                   page.shots.length === 1 ? qsTr("1 screenshot") : page.shots.length ? qsTr("%1 screenshots").arg(page.shots.length) : ""].filter(x => x).join(", "),
                        action: () => page.openAbout() }
-                   : grey(qsTr("About this game"), qsTr("Nothing more than above")))
+                   : grey(qsTr("About this game"), qsTr("It is all shown here already")))
 
-        // 7. Uninstall (Quit game while it runs).
+        // 7. Uninstall (Quit game while it runs, Cancel while it downloads).
         if (running)
             items.push({ text: qsTr("Quit game"), danger: true, action: () => shell.quitGame() })
-        else if (g.installed && !job && page.hasOwnInstall && !g.managedInstall)
+        else if (job || page.pausedJob) {
+            const waiting = job || page.pausedJob
+            items.push(waiting.kind === "install"
+                       ? { text: qsTr("Cancel download"), danger: true, busy: Busy.text("job:" + waiting.id),
+                           action: () => shell.cancelDownload(confirm, waiting) }
+                       : { text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
+                           action: () => Busy.run("job:" + waiting.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: waiting.id }) })
+        }
+        else if (g.installed && page.hasOwnInstall && !g.managedInstall)
             items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true, busy: Busy.text("uninstall:" + g.id),
                          action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
                                                    qsTr("Your saves stay on the console."), qsTr("Uninstall"),
                                                    () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id })) })
         else
-            items.push(grey(qsTr("Uninstall"), job ? qsTr("Not while it is busy")
-                                              : g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
-                                              : g.installed ? qsTr("Installed through a native version: see Other versions")
+            items.push(grey(qsTr("Uninstall"), g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
+                                              : g.installed ? qsTr("See Other versions")
                                               : qsTr("Not installed")))
 
         // 8. Everything else.
@@ -378,7 +392,7 @@ FocusScope {
                   else change(qsTr("Changing the version…"), "library.setPlayWith", { via: v })
               } }
             : { label: qsTr("Game version"), value: qsTr("Original game"), enabled: false,
-                subtitle: qsTr("No native version installed") }]
+                subtitle: qsTr("There is only one version of this game") }]
             const readyDrives = ((page.storageInfo || {}).drives || []).filter(d => d.ready)
             const movable = g.installed && page.hasOwnInstall && !!g.installPath && !g.driveDisconnected && !g.managedInstall
             const otherDrives = movable ? readyDrives.filter(d => d.id !== (g.storageId || "internal")) : []
@@ -393,23 +407,23 @@ FocusScope {
                                       () => shell.toast(qsTr("Moving %1…").arg(g.title), "info"))
             } : { label: qsTr("Move to another drive"), enabled: false,
                   subtitle: !g.installed ? qsTr("Not installed")
-                            : !movable ? qsTr("Its store keeps it where it is")
+                            : !movable ? qsTr("Its store decides where it is kept")
                             : qsTr("No other drive connected") }]
-            more.rows = portRows.concat(moveRows).concat([
-            { label: g.favourite ? "Remove from favourites" : "Add to favourites",
+            more.rows = [
+            { label: g.favourite ? qsTr("Remove from favourites") : qsTr("Add to favourites"),
               action: () => change(g.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),
                                    "library.setFavourite", { favourite: !g.favourite }, () => {
                   shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
               }) },
-            { label: "Launch options",
-              value: "How it starts",
+            { label: qsTr("Launch options"),
+              subtitle: qsTr("If it won't start, or for extra settings"),
               action: () => shell.push(Qt.resolvedUrl("GameLaunchOptionsPage.qml"), {
                   shell: shell, gameId: g.id, gameTitle: g.title || "",
                   provider: g.provider || "", platform: g.platform || ""
               }) },
-            { label: "Change artwork",
+            { label: qsTr("Change artwork"),
               action: () => shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id }) },
-            { label: "Look up game info again",
+            { label: qsTr("Refresh pictures and description"),
               action: () => change(qsTr("Asking for its info…"), "metadata.refresh", {}, () => shell.toast("Looking up " + g.title + "…", "info")) },
             page.frameGen && page.frameGen.reason
             ? { label: "Frame generation", value: "Not set up",   // the Tools page says what is missing
@@ -433,7 +447,7 @@ FocusScope {
                        : shell.perfLevelName(page.perfGame.level),
               current: page.perfGame ? String(page.perfGame.level) : "default",
               choices: [
-                  { value: "default", text: "Use console default", detail: "System › Performance overlay" },
+                  { value: "default", text: "Use console default", detail: qsTr("Set in System, Performance overlay") },
                   { value: "0", text: "Off" },
                   { value: "1", text: "FPS" },
                   { value: "2", text: "Compact" },
@@ -443,7 +457,7 @@ FocusScope {
               pick: (v) => change(qsTr("Changing…"), "perfoverlay.setGame", { level: v === "default" ? "default" : parseInt(v) }, r => {
                   page.perfGame = r; shell.toast("Overlay for " + g.title + ": " + shell.perfLevelName(r.effective), "good")
               }) },
-            { label: "Gamepad mode",
+            { label: qsTr("Controller type"),
               value: !page.gamepadGame ? "Gamepad (default)"
                      : page.gamepadGame.mode === "default" ? "Recommended (" + page.gamepadGame.profile.name + ")"
                      : page.gamepadGame.mode === "custom" ? "Custom (remapped)"
@@ -475,11 +489,11 @@ FocusScope {
                       shell.toast("Gamepad mode for " + g.title + ": " + (r.profile ? r.profile.name : v), "good")
                   })
               } },
-            { label: g.hidden ? "Show in the library again" : "Hide from the library",
+            { label: g.hidden ? qsTr("Show in the library again") : qsTr("Hide from the library"),
               action: () => change(g.hidden ? qsTr("Showing it again…") : qsTr("Hiding it…"), "library.setHidden", { hidden: !g.hidden }, () => {
                   shell.toast(g.hidden ? g.title + " is back in the library"
                                             : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
-              }) }])
+              }) }].concat(portRows, moveRows)
         more.show()
     }
 
@@ -573,12 +587,11 @@ FocusScope {
                 ink: Theme.textDim
                 items: {
                     const g = page.game, c = g.compat && g.compat.label ? g.compat : null
-                    // The plain answer, then the exact rating it comes from.
-                    const exact = !c ? "" : c.upstream && !["emulator", "rpcs3", "kyty"].includes(c.source) ? c.upstream : c.deckLabel || ""
+                    // The plain answer; the rating it comes from is in Launch options.
                     return [g.rating ? qsTr("Rated %1").arg(Format.number(g.rating)) : "",
                             // Which build is on the console (Steam has both for some games).
-                            g.provider !== "steam" || !g.installed ? "" : g.platform === "windows" ? qsTr("Windows version, through Proton") : qsTr("Linux version"),
-                            !c ? "" : exact ? qsTr("%1 (%2)").arg(c.plain || c.label).arg(exact) : c.plain || c.label]
+                            g.provider !== "steam" || !g.installed ? "" : g.platform === "windows" ? qsTr("Windows version") : qsTr("Linux version"),
+                            c ? c.plain || c.label : ""]
                 }
             }
         }
@@ -683,9 +696,9 @@ FocusScope {
                 id: unsupportedText
                 anchors { fill: parent; margins: 20 }
                 text: (page.game.unsupported
-                       ? qsTr("Unsupported on this console. %1").arg(page.game.unsupported) : "")
+                       ? qsTr("This game cannot run here. %1").arg(page.game.unsupported) : "")
                       || page.game.warning
-                      || (page.game.driveDisconnected ? "Storage drive disconnected — reconnect " + (page.game.storageName || "the drive") + " to play." : "")
+                      || (page.game.driveDisconnected ? qsTr("Its drive is not connected. Connect %1 to play.").arg(page.game.storageName || qsTr("the drive")) : "")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -697,7 +710,7 @@ FocusScope {
             width: parent.width
             spacing: 10
             Text {
-                text: page.job ? page.job.stage + (page.job.progress >= 0 ? "\u00a0\u00a0\u00a0 " + Math.round(page.job.progress * 100) + "%" : "")
+                text: page.job ? page.job.stage + (page.job.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(page.job.progress * 100)) : "")
                                  + (page.job.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(page.job.rate) + "/s" : "") : ""
                 color: Theme.text
                 font.family: Theme.font

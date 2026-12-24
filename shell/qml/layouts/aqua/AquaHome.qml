@@ -10,7 +10,7 @@ FocusScope {
     property var shell
     property int open: -1             // the space in the window, -1 for none
     property int last: 0
-    readonly property var titles: ["Games", "Library", "Available", "Store", "Friends", "System"]
+    readonly property var titles: [qsTr("Games"), qsTr("Library"), qsTr("Ready to install"), qsTr("Store"), qsTr("Friends"), qsTr("System")]
     readonly property var materials: ["metal", "metal", "pinstripe", "pinstripe", "pinstripe", "pinstripe"]
 
     function showTab(i) { openSpace(i) }

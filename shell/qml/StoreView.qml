@@ -55,7 +55,7 @@ FocusScope {
         const all = r.sections || []
         const ports = all.filter(x => String(x.id).startsWith("ports"))
         const rest = all.filter(x => !String(x.id).startsWith("ports"))
-        const merged = ports.length ? [{ id: "ports", title: qsTr("Recomps & Ports"),
+        const merged = ports.length ? [{ id: "ports", title: qsTr("Remade classics"),
                                          items: [].concat(...ports.map(x => x.items || [])) }] : []
         sections = merged.concat(rest)
         unavailable = r.unavailable || []
@@ -496,7 +496,7 @@ FocusScope {
         visible: !view.searching && view.sections.length === 0 && !view.homeLoading
         text: view.error ? qsTr("Could not load the Store. Press X to retry.")
                 : view.unavailable.length ? qsTr("Unavailable: %1. Press X to retry.").arg(view.unavailable.join(", "))
-                : qsTr("Find new games or native versions here. No offers available right now.")
+                : qsTr("No offers right now. Press Y to search every store.")
     }
     BusyDots {   // a search on its way, over what is shown
         anchors { right: parent.right; rightMargin: view.sideMargin; top: parent.top }
@@ -516,7 +516,7 @@ FocusScope {
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: view.typed ? view.typed + "▏" : "Search Steam, Epic, GOG and native versions"
+            text: view.typed ? view.typed + "▏" : qsTr("Search every store")
             color: view.typed ? Theme.text : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textLarge

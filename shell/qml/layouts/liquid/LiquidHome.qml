@@ -7,7 +7,7 @@ FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "System"]
+    readonly property var tabs: [qsTr("Home"), qsTr("Library"), qsTr("Ready to install"), qsTr("Store"), qsTr("Friends"), qsTr("System")]
     function showTab(i) {
         const was = tab
         tab = (i + tabs.length) % tabs.length
@@ -127,6 +127,7 @@ FocusScope {
         anchors { top: parent.top; topMargin: 40; left: parent.left; leftMargin: Theme.margin }
         tabs: page.tabs
         current: page.tab
+        room: status.x - Theme.margin - 40
         opacity: Ui.sheetsOpen > 0 ? 0 : 1
     }
     StatusRow {
@@ -134,7 +135,7 @@ FocusScope {
         anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 70 }
         Choreo { id: statusEnter; target: status; kinds: ["boot"]; bootDelay: 1250; distance: 40 }
         transform: [statusEnter.shift]
-        opacity: statusEnter.fade
+        opacity: Ui.sheetsOpen > 0 ? 0 : statusEnter.fade
     }
     // Hidden behind the boot splash while it waits; the finish brings it in.
     // While a space warms (above) it is drawn, at an opacity nobody can see

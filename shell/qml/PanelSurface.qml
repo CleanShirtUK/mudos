@@ -100,11 +100,11 @@ Item {
                     label: panel.bladeLabel
                 }
                 Rectangle {
-                    visible: !panel.guideBlade
+                    visible: panel.bladeNotice
                     anchors.right: parent.right
                     height: parent.height
-                    width: panel.bladeNotice ? 10 : 5
-                    color: panel.bladeNotice ? "#c6cdd2" : Theme.accent
+                    width: 10
+                    color: "#c6cdd2"
                 }
             }
         }

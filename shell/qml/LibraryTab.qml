@@ -9,4 +9,7 @@ GameBrowser {
     id: tab
     settingsKey: "library"
     chips: Sources.library()
+    chipState: (chip, count) => count > 0 || tab.narrowed || !tab.shell ? null
+        : { text: qsTr("No games installed yet"), detail: tab.shell.firstStepLine,
+            action: tab.shell.firstStep, run: () => tab.shell.takeFirstStep() }
 }

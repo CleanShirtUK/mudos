@@ -1,7 +1,7 @@
 import QtQuick
 import Mudos
 
-// The top level as blades: Home, Library, Available, Store, Friends, System (with Tools), flipped
+// The top level as blades: Home, Library, Ready to install, Store, Friends, System (with Tools), flipped
 // with the bumpers.
 FocusScope {
     id: home
@@ -22,23 +22,23 @@ FocusScope {
         anchors.fill: parent
         headerRight: Component { BladesBrand {} }
         blades: [
-            { name: "Home", title: "Recently played", color: home.colors[0], component: homeBlade },
-            { name: "Library", title: "Your games", color: home.colors[1], component: libraryBlade },
-            { name: "Available", title: "Get games", color: home.colors[2], component: availableBlade },
-            { name: "Store", title: "Shop every store", color: home.colors[3], component: storeBlade },
-            { name: "Friends", title: "Your friends", color: home.colors[4], component: friendsBlade },
-            { name: "System", color: home.colors[6], component: systemBlade },
+            { name: qsTr("Home"), color: home.colors[0], component: homeBlade },
+            { name: qsTr("Library"), color: home.colors[1], component: libraryBlade },
+            { name: qsTr("Ready to install"), color: home.colors[2], component: availableBlade },
+            { name: qsTr("Store"), color: home.colors[3], component: storeBlade },
+            { name: qsTr("Friends"), color: home.colors[4], component: friendsBlade },
+            { name: qsTr("System"), color: home.colors[6], component: systemBlade },
         ]
     }
     Row {   // flipping, at the left of the footer
         z: 400
-        visible: !blades.sweeping
+        visible: !blades.sweeping && Ui.modals.length === 0
         opacity: blades.reveal
         x: blades.page.x + 36
         y: blades.page.y + blades.page.height - 10 - blades.footer / 2 - height / 2
         spacing: 12
         ButtonHint { button: "lb" }
-        ButtonHint { button: "rb" }
+        ButtonHint { button: "rb"; text: qsTr("Change tab") }
     }
     Component { id: homeBlade; BladesRecent { shell: home.shell } }
     Component { id: libraryBlade; LibraryTab { shell: home.shell; topInset: 0; footer: blades.footer } }

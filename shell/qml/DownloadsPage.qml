@@ -3,19 +3,20 @@ import Mudos
 
 SubPage {
     id: page
-    title: "Downloads"
-    // Only what applies: Cancel and Pause for a job still going, its order
+    title: qsTr("Downloads")
+    // Only what applies: Pause and Cancel for a job still going, its order
     // (Menu), Clear for finished ones.
     hints: {
         const jobs = Backend.jobs, job = list.rows[list.currentIndex], h = []
-        if (job && page.live(job)) h.push({ button: "a", text: "Cancel" })
-        else if (job && page.retryable(job)) h.push({ button: "a", text: "Try again" })
+        if (confirm.visible || sheet.visible) return []
         if (job && page.pausable(job))
-            h.push({ button: "x", text: job.state === "paused" ? "Resume"
-                                       : job.state === "running" && job.resumable === false ? "Pause (starts over)" : "Pause" })
-        if (job && page.orderChoices(job).length) h.push({ button: "start", text: "Order" })
-        if (jobs.some(j => !page.live(j))) h.push({ button: "y", text: "Clear finished" })
-        h.push({ button: "b", text: "Back" })
+            h.push({ button: "a", text: job.state === "paused" ? qsTr("Resume")
+                                       : job.state === "running" && job.resumable === false ? qsTr("Pause (starts over)") : qsTr("Pause") })
+        else if (job && page.retryable(job)) h.push({ button: "a", text: qsTr("Try again") })
+        if (job && page.live(job)) h.push({ button: "x", text: qsTr("Cancel") })
+        if (job && page.orderChoices(job).length) h.push({ button: "start", text: qsTr("Order") })
+        if (jobs.some(j => !page.live(j))) h.push({ button: "y", text: qsTr("Clear finished") })
+        h.push({ button: "b", text: qsTr("Back") })
         return h
     }
 
@@ -27,16 +28,16 @@ SubPage {
         const running = Backend.jobs.find(j => j.state === "running" && j.id !== job.id
                                                  && j.gameId.split(":")[0] === job.gameId.split(":")[0])
         if (job.state !== "running" && job.kind === "install")
-            c.push({ label: "Download now",
+            c.push({ label: qsTr("Download now"),
                      // Short: it shares the row with the label.
-                     value: !running ? "" : running.resumable === false ? "After the current one"
-                                                                        : "Pauses the current one",
+                     value: !running ? "" : running.resumable === false ? qsTr("After the current one")
+                                                                        : qsTr("Pauses the current one"),
                      action: () => page.order("jobs.prioritise", { jobId: job.id },
-                                              running && running.resumable === false ? job.title + " is next"
-                                                                                     : job.title + " is downloading now") })
+                                              running && running.resumable === false ? qsTr("%1 is next").arg(job.title)
+                                                                                     : qsTr("%1 is downloading now").arg(job.title)) })
         if (job.state === "queued" || job.state === "paused") {
-            c.push({ label: "Move to front", action: () => page.order("jobs.move", { jobId: job.id, to: "front" }) })
-            c.push({ label: "Move to back", action: () => page.order("jobs.move", { jobId: job.id, to: "back" }) })
+            c.push({ label: qsTr("Move to front"), action: () => page.order("jobs.move", { jobId: job.id, to: "front" }) })
+            c.push({ label: qsTr("Move to back"), action: () => page.order("jobs.move", { jobId: job.id, to: "back" }) })
         }
         return c
     }
@@ -81,11 +82,12 @@ SubPage {
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
             const job = rows[currentIndex]
-            if (Buttons.is(event, Buttons.a) && job && page.live(job)) {
-                Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }); event.accepted = true
-            } else if (Buttons.is(event, Buttons.x) && job && page.pausable(job)) {
-                const paused = job.state === "paused"
-                Busy.run("job:" + job.id, paused ? qsTr("Resuming…") : qsTr("Pausing…"), paused ? "jobs.resume" : "jobs.pause", { jobId: job.id })
+            if (Buttons.is(event, Buttons.a) && job && page.pausable(job)) {
+                page.shell.pauseDownload(job); event.accepted = true
+            } else if (event.key === Buttons.x && job && page.live(job)) {
+                // A download is asked about; anything else just stops.
+                if (job.kind === "install") page.shell.cancelDownload(confirm, job)
+                else Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id })
                 event.accepted = true
             } else if (event.key === Buttons.start && job && page.orderChoices(job).length) {
                 sheet.title = job.title
@@ -131,6 +133,7 @@ SubPage {
                         : modelData.state === "paused" ? qsTr("Paused") + (modelData.progress > 0 && modelData.resumable !== false ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
                         : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
                                                           + (modelData.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(modelData.rate) + qsTr("/s") : "")
+                                                          + (Format.timeLeft(modelData) ? "\u00a0\u00a0\u00a0 " + Format.timeLeft(modelData) : "")
                         : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed") : qsTr("Installed"))
                         : qsTr("Cancelled")
                     color: busy ? Theme.textDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
@@ -145,12 +148,12 @@ SubPage {
                         const source = ({ steam: "Steam", epic: "Epic Games", gog: "GOG", romm: "RomM",
                                           flatpak: "Flathub", ports: "Port", local: qsTr("Your games") })[(j.gameId || "").split(":")[0]] || ""
                         const size = j.state === "running" && j.downloaded > 0 && j.total > 0
-                            ? Format.bytes(j.downloaded) + " of " + Format.bytes(j.total)
+                            ? qsTr("%1 of %2").arg(Format.bytes(j.downloaded)).arg(Format.bytes(j.total))
                             : j.total > 0 ? Format.bytes(j.total) : ""
                         const queued = Backend.jobs.filter(x => x.state === "queued")
                         const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
-                        const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? Format.bytes(j.downloaded) + " kept" : ""
-                        return Format.spaced([source, [size, kept].filter(x => x).join(", "), place === 1 ? "next" : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""])
+                        const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(j.downloaded)) : ""
+                        return Format.spaced([source, [size, kept].filter(x => x).join(", "), place === 1 ? qsTr("Next") : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""])
                     }
                     color: Theme.textDim
                     font.family: Theme.font
@@ -173,8 +176,9 @@ SubPage {
         anchors.centerIn: parent
         emphasis: true
         text: qsTr("Nothing downloading")
-        detail: qsTr("Games you install show their progress here. Install from a game's page, or from Available.")
+        detail: qsTr("Games you install show their progress here.")
     }
 
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: list }
     OptionsSheet { id: sheet; parent: page; anchors.fill: parent; returnFocus: list }
 }

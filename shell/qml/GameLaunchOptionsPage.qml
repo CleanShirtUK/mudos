@@ -10,7 +10,7 @@ SubPage {
     property string gameTitle: ""
     property string provider: ""
     property string platform: ""
-    title: (gameTitle ? gameTitle + " — " : "") + "Launch options"
+    title: qsTr("Launch options")
 
     property var opts: ({ proton: "", effectiveProton: null, launchArgs: "", env: ({}), toggles: ({}), installed: [] })
     property var tuning: null
@@ -18,7 +18,7 @@ SubPage {
     property string typed: ""
 
     readonly property bool isPcGame: !["romm", "emulation", "kyty_ps5"].includes(provider)
-    hints: keyboard.visible ? [] : [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
+    hints: keyboard.visible ? [] : [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
 
     property bool tuningLoaded: false
     loading: !loaded || !tuningLoaded   // P8: dots until both first answers arrive
@@ -54,19 +54,19 @@ SubPage {
         keyboard.visible = false
         menu.forceActiveFocus()
         if (page.editingField === "args") {
-            savePatch({ launchArgs: text }, text ? "Launch arguments saved" : "Launch arguments cleared")
+            savePatch({ launchArgs: text }, text ? qsTr("Launch arguments saved") : qsTr("Launch arguments cleared"))
         } else if (page.editingField === "env") {
             if (!text) return
             const eq = text.indexOf("=")
             if (eq <= 0) {
-                page.shell.toast("Use KEY=VALUE format (e.g. PROTON_ENABLE_WAYLAND=1)", "warn")
+                page.shell.toast(qsTr("Write it as NAME=value, for example PROTON_ENABLE_WAYLAND=1"), "warn")
                 return
             }
             const k = text.slice(0, eq).trim()
             const v = text.slice(eq + 1).trim()
             const env = Object.assign({}, page.opts.env || {})
             env[k] = v
-            savePatch({ env: env }, "Added " + k + "=" + v)
+            savePatch({ env: env }, qsTr("Added %1").arg(k))
         }
     }
 
@@ -90,18 +90,19 @@ SubPage {
         const eff = page.opts.effectiveProton
         const facts = []
         if (page.isPcGame)
-            facts.push({ label: "Proton", value: page.opts.proton || (eff ? "Default (" + eff.name + ")" : "Automatic") })
-        facts.push({ label: "Launch arguments", value: page.opts.launchArgs || "None" })
+            facts.push({ label: qsTr("Proton"), value: page.opts.proton || (eff ? eff.name : qsTr("Automatic")) })
+        facts.push({ label: qsTr("Launch arguments"), value: page.opts.launchArgs || qsTr("None") })
         const envKeys = Object.keys(page.opts.env || {})
-        facts.push({ label: "Settings for the game", value: envKeys.length ? envKeys.length + " set" : "None" })
+        facts.push({ label: qsTr("Extra settings"), value: envKeys.length ? envKeys.join(", ") : qsTr("None") })
         if (page.tuning && page.tuning.umuId)
-            facts.push({ label: "Community fix", value: (page.tuning.hasFix ? "Used, " : "None yet, ") + page.tuning.umuId,
+            facts.push({ label: qsTr("Known fix for this game"), value: page.tuning.hasFix ? qsTr("Used") : qsTr("None"),
                          tone: page.tuning.hasFix ? "good" : "" })
         return ({
-            title: "How it starts",
-            about: "Custom launch arguments support plain flags (e.g. -dx11 --fullscreen) or Steam-style wrappers (MANGOHUD=1 %command% --windowed).",
+            title: page.gameTitle,
+            about: page.isPcGame ? qsTr("Most games need nothing here. If this one won't start, try another Proton version first. Proton is what runs Windows games on this console.")
+                                 : qsTr("Most games need nothing here."),
             facts: facts,
-            note: "Changes apply after a restart."
+            note: qsTr("A change counts from the next time you start the game.")
                   + (page.tuning && page.tuning.summary ? "\n" + page.tuning.summary : "")
         })
     }
@@ -114,11 +115,11 @@ SubPage {
         // 1. Recommended community preset (F3)
         if (t && t.recommended && t.recommended.label) {
             items.push({
-                key: "recommended", text: "Use the recommended settings",
+                key: "recommended", text: qsTr("Use the recommended settings"),
                 subtitle: t.recommended.label,
-                detail: "Preset",
+                detail: "",
                 action: () => Busy.run("launch-options", qsTr("Saving…"), "tuning.applyRecommended", { gameId: page.gameId }, () => {
-                    page.refresh(); page.shell.toast("Preset saved. Applies after a restart.", "good")
+                    page.refresh(); page.shell.toast(qsTr("Saved for the next time you start it."), "good")
                 }, { about: "recommended" })
             })
         }
@@ -127,21 +128,22 @@ SubPage {
         if (page.isPcGame) {
             const eff = page.opts.effectiveProton
             items.push({
-                key: "proton", text: "Proton version",
-                subtitle: page.opts.proton ? "Chosen for this game" : "The default" + (eff ? " (" + eff.name + ")" : ""),
-                detail: page.opts.proton || "Default",
+                key: "proton", text: qsTr("Proton version"),
+                subtitle: qsTr("If it won't start, try another"),
+                detail: page.opts.proton || (eff ? eff.name : qsTr("Automatic")),
                 action: () => {
-                    const choices = [{ value: "", text: "The default", detail: eff ? eff.name : "Automatic" }]
+                    const choices = [{ value: "", text: qsTr("Chosen by Mudos"), detail: eff ? eff.name : qsTr("Automatic") }]
                     for (const r of (page.opts.installed || []))
                         choices.push({ value: r.id, text: r.name, detail: r.source })
-                    sheet.title = "Select Proton Version"
+                    sheet.title = qsTr("Proton version")
                     sheet.rows = [{
-                        label: "Proton version",
+                        label: qsTr("Proton version"),
+                        value: page.opts.proton || (eff ? eff.name : qsTr("Automatic")),
                         current: page.opts.proton || "",
                         choices: choices,
-                        pick: (v) => page.savePatch({ proton: v }, v ? "Proton set to " + v : "Using global default Proton")
+                        pick: (v) => page.savePatch({ proton: v }, qsTr("Saved for the next time you start it."))
                     }, {
-                        label: "Get a newer Proton…",
+                        label: qsTr("Get another version…"),
                         action: () => page.shell.push(Qt.resolvedUrl("RunnersPage.qml"), { shell: page.shell })
                     }]
                     sheet.show()
@@ -151,9 +153,9 @@ SubPage {
 
         // 3. Custom Launch Arguments (F4 — ALL games)
         items.push({
-            key: "launchArgs", text: "Launch arguments",
-            subtitle: page.opts.launchArgs || "For advanced fixes a game's community suggests (e.g. -dx11)",
-            detail: page.opts.launchArgs ? "Edit" : "None",
+            key: "launchArgs", text: qsTr("Launch arguments"),
+            subtitle: page.opts.launchArgs || qsTr("Words a fix guide asks you to add, such as -dx11"),
+            detail: page.opts.launchArgs ? qsTr("Edit") : qsTr("None"),
             action: () => page.openOsk("args", page.opts.launchArgs || "")
         })
 
@@ -161,20 +163,20 @@ SubPage {
         const envObj = page.opts.env || {}
         const envKeys = Object.keys(envObj)
         items.push({
-            key: "env", text: "Add a setting (advanced)",
-            subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join(", ") : "An environment variable, as NAME=value, a fix guide may ask for",
-            detail: envKeys.length ? String(envKeys.length) : "Add",
+            key: "env", text: qsTr("Add an extra setting"),
+            subtitle: qsTr("NAME=value, when a fix guide asks for it"),
+            detail: qsTr("Add"),
             action: () => page.openOsk("env", "")
         })
         for (const k of envKeys) {
             items.push({
                 text: k + "=" + envObj[k],
-                key: "env:" + k, subtitle: "Press A to remove it",
-                detail: "Remove",
+                key: "env:" + k, subtitle: "",
+                detail: qsTr("Remove"),
                 action: () => {
                     const copy = Object.assign({}, page.opts.env || {})
                     delete copy[k]
-                    page.savePatch({ env: copy }, "Removed " + k, "env:" + k)
+                    page.savePatch({ env: copy }, qsTr("Removed %1").arg(k), "env:" + k)
                 }
             })
         }
@@ -182,28 +184,28 @@ SubPage {
         // 5. Common Runner Options (F3)
         if (page.isPcGame) {
             items.push(
-                { key: "wayland", text: "Wayland window", subtitle: "Can look sharper and run smoother; not every game likes it",
-                  detail: toggles.wayland ? "On" : "Off", action: () => page.toggleOption("wayland") },
-                { key: "hdr", text: "HDR", subtitle: "Brighter highlights on an HDR TV, for games that support it",
-                  detail: toggles.hdr ? "On" : "Off", action: () => page.toggleOption("hdr") },
-                { key: "sync", text: "Threading", subtitle: "Automatic is best; change it only if the game stutters or hangs",
+                { key: "wayland", text: qsTr("Wayland window"), subtitle: qsTr("Can look sharper and run smoother; not every game likes it"),
+                  detail: toggles.wayland ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wayland") },
+                { key: "hdr", text: qsTr("HDR"), subtitle: qsTr("Brighter highlights on an HDR TV, for games that support it"),
+                  detail: toggles.hdr ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("hdr") },
+                { key: "sync", text: qsTr("Processor sharing"), subtitle: "Automatic is best; change it only if the game stutters or hangs",
                   detail: toggles.sync || "Auto", action: () => page.toggleOption("sync", ["auto", "ntsync", "fsync", "esync", "none"]) },
-                { key: "wined3d", text: "Old-games mode", subtitle: "Try it for an older game that shows a black screen or crashes",
-                  detail: toggles.wined3d ? "On" : "Off", action: () => page.toggleOption("wined3d") },
-                { key: "gamemode", text: "Game mode", subtitle: "Asks the system to put this game first",
-                  detail: toggles.gamemode ? "On" : "Off", action: () => page.toggleOption("gamemode") },
-                { key: "protonLog", text: "Problem log", subtitle: "Writes a detailed log while it plays, for reporting a problem",
-                  detail: toggles.protonLog ? "On" : "Off", action: () => page.toggleOption("protonLog") }
+                { key: "wined3d", text: qsTr("Old-games mode"), subtitle: qsTr("Try it for an older game that shows a black screen or crashes"),
+                  detail: toggles.wined3d ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wined3d") },
+                { key: "gamemode", text: qsTr("Game mode"), subtitle: qsTr("Asks the system to put this game first"),
+                  detail: toggles.gamemode ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("gamemode") },
+                { key: "protonLog", text: qsTr("Problem log"), subtitle: qsTr("Writes a detailed log while it plays, for reporting a problem"),
+                  detail: toggles.protonLog ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("protonLog") }
             )
         } else if (["romm", "emulation"].includes(page.provider)) {
             items.push(
-                { key: "emuScale", text: "Sharpness", subtitle: "Draws 3D games at a higher resolution: sharper, but harder work",
+                { key: "emuScale", text: qsTr("Sharpness"), subtitle: qsTr("Draws 3D games at a higher resolution: sharper, but harder work"),
                   detail: toggles.emuScale || "Auto", action: () => page.toggleOption("emuScale", ["auto", "1x", "2x", "3x", "4x"]) },
-                { key: "emuBackend", text: "Graphics mode", subtitle: "Automatic is best; try the other if the picture is wrong",
+                { key: "emuBackend", text: qsTr("Graphics mode"), subtitle: qsTr("Automatic is best; try the other if the picture is wrong"),
                   detail: toggles.emuBackend || "Auto", action: () => page.toggleOption("emuBackend", ["auto", "vulkan", "opengl"]) },
-                { key: "widescreen", text: "Widescreen", subtitle: "Fills a modern TV, in games that allow it",
-                  detail: toggles.widescreen ? "On" : "Off", action: () => page.toggleOption("widescreen") },
-                { key: "shader", text: "Screen look", subtitle: "Make it look like an old TV (CRT) or handheld screen (LCD)",
+                { key: "widescreen", text: qsTr("Widescreen"), subtitle: qsTr("Fills a modern TV, in games that allow it"),
+                  detail: toggles.widescreen ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("widescreen") },
+                { key: "shader", text: qsTr("Screen look"), subtitle: qsTr("Make it look like an old TV (CRT) or handheld screen (LCD)"),
                   detail: toggles.shader || "Off", action: () => page.toggleOption("shader", ["auto", "crt", "lcd", "sharp"]) }
             )
         }

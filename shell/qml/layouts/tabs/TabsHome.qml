@@ -7,7 +7,7 @@ FocusScope {
     id: page
     property var shell
     property int tab: 0
-    readonly property var tabs: ["Home", "Library", "Available", "Store", "Friends", "System"]
+    readonly property var tabs: [qsTr("Home"), qsTr("Library"), qsTr("Ready to install"), qsTr("Store"), qsTr("Friends"), qsTr("System")]
 
     function showTab(i) {
         tab = (i + tabs.length) % tabs.length
@@ -40,6 +40,9 @@ FocusScope {
             id: tabRow
             anchors { left: parent.left; leftMargin: Theme.margin; verticalCenter: parent.verticalCenter }
             spacing: 44
+            // Set smaller as a whole when longer words (a translation) would not fit.
+            transformOrigin: Item.Left
+            scale: Math.min(1, (tabStatus.x - Theme.margin - 60) / width)
             ButtonHint { button: "lb"; anchors.verticalCenter: parent.verticalCenter }
             Repeater {
                 model: page.tabs
@@ -66,6 +69,7 @@ FocusScope {
             ButtonHint { button: "rb"; anchors.verticalCenter: parent.verticalCenter }
         }
         StatusRow {
+            id: tabStatus
             anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: parent.verticalCenter }
         }
     }

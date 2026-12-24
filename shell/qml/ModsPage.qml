@@ -28,7 +28,7 @@ SubPage {
         return true
     }
     StackView.onActivated: menu.forceActiveFocus()
-    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
+    hints: keyboard.visible ? [] : [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: (level === "list" && (menu.items[menu.currentIndex] || {}).panel) || ({
         title: page.gameTitle,
         about: level === "manage" ? qsTr("Put a compatible mod file in Inbox/Mods. Enable an imported mod to use it on the next launch.") : "",
@@ -163,7 +163,7 @@ SubPage {
                             } })
                 if (page.download) rows.push({ key: "cancel", text: qsTr("Cancel download"), subtitle: page.download.stage,
                     busy: Busy.text("job:" + page.download.id),
-                    action: () => Busy.run("job:" + page.download.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: page.download.id }) })
+                    action: () => page.shell.cancelDownload(confirm, page.download) })
                 if (page.categories.length) rows.push({ heading: qsTr("Mod types") })
                 for (const cat of page.categories) {
                     rows.push({ key: cat.id, text: cat.name, subtitle: page.sourceName(cat.source),
@@ -271,10 +271,18 @@ SubPage {
             return rows
         }
     }
-    Rectangle {
+    Rectangle {   // over the whole page, its side panel too
+        parent: page
         visible: keyboard.visible
-        z: 5
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top }
+        z: 89
+        anchors.fill: parent
+        color: Theme.scrim
+    }
+    Rectangle {
+        parent: page
+        visible: keyboard.visible
+        z: 90
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: keyboard.top; bottomMargin: 20 - keyboard.height * (1 - keyboard.scale) }
         width: Math.min(parent.width, 1100)
         height: 70
         radius: Theme.pill(70)
@@ -292,9 +300,10 @@ SubPage {
     }
     OnScreenKeyboard {
         id: keyboard
+        parent: page
         visible: false
-        z: 5
-        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
+        z: 90
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 40 }
         scale: Math.min(1, page.width / width)
         transformOrigin: Item.Bottom
         function close() { visible = false; menu.forceActiveFocus() }

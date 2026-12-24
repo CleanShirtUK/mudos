@@ -21,8 +21,8 @@ FocusScope {
 
     // Claim modal gamepad priority globally whenever effectively visible.
     Component.onCompleted: Gamepad.registerKeyboard(kb)
-    Component.onDestruction: Gamepad.unregisterKeyboard(kb)
-    onVisibleChanged: Gamepad.syncKeyboard()
+    Component.onDestruction: { Gamepad.unregisterKeyboard(kb); Ui.modalShown(kb, false) }
+    onVisibleChanged: { Gamepad.syncKeyboard(); Ui.modalShown(kb, visible) }
 
     readonly property var letters: [
         ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -87,7 +87,7 @@ FocusScope {
 
     // Compact height so the active input field and page stay clearly visible.
     width: 1120
-    height: 332
+    height: 356   // the hints clear the last row of keys
     readonly property real visualHeight: height * scale
     z: 20
 

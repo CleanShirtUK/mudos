@@ -21,6 +21,9 @@ Item {
     property bool showSource: true
     property bool storeShown: false
     property bool systemShown: false
+    // Dimmed, with an arrow, when it is not installed: for where installed
+    // games are listed with it.
+    property bool markMissing: true
     signal activated()
 
     // 2:3, the shape of SteamGridDB's portrait grids (600×900): covers fit uncropped.
@@ -61,7 +64,7 @@ Item {
         }
         Rectangle {   // not installed: subtle dim, with a download badge
             anchors.fill: parent
-            visible: card.game.installed === false && card.progress < -1
+            visible: card.markMissing && card.game.installed === false && card.progress < -1
             color: Theme.dim
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 12 }
@@ -134,13 +137,14 @@ Item {
 
     // Compact compatibility badge pill (bottom-right when caption isn't covering it)
     readonly property var compatInfo: (card.game && card.game.compat && card.game.compat.label) ? card.game.compat : null
-    // No room for both pills' words (Mega Drive, Dreamcast): the rating is only
-    // its colour, so that the system is never cut short.
-    readonly property bool pillsTight: sourcePill.visible
+    // Only a warning is worth a place on the cover: most games run well.
+    readonly property string compatTone: !compatInfo ? "" : (compatInfo.plainTone || compatInfo.tone || "")
+    // No room for both pills' words: the warning matters more than the store.
+    readonly property bool pillsTight: compatPill.visible
         && sourceText.implicitWidth + 18 + compatWords.implicitWidth + 32 + 24 > frame.width
     Rectangle {
         id: compatPill
-        visible: !!card.compatInfo && !(card.caption && card.selected) && card.progress < -1
+        visible: (card.compatTone === "warn" || card.compatTone === "bad") && !(card.caption && card.selected) && card.progress < -1
         anchors { right: frame.right; bottom: frame.bottom; margins: 10 }
         width: compatRow.implicitWidth + 18
         height: 26
@@ -155,13 +159,11 @@ Item {
             Rectangle {
                 width: 8; height: 8; radius: 4
                 anchors.verticalCenter: parent.verticalCenter
-                readonly property string tone: !card.compatInfo ? "" : (card.compatInfo.plainTone || card.compatInfo.tone)
-                color: tone === "good" ? Theme.good : tone === "warn" ? Theme.warn : tone === "bad" ? Theme.bad : Theme.accent
+                color: card.compatTone === "bad" ? Theme.bad : Theme.warn
             }
             Text {
                 id: compatWords
                 anchors.verticalCenter: parent.verticalCenter
-                visible: !card.pillsTight
                 // The plain answer (Runs great…); the exact rating is on the game's page.
                 text: card.compatInfo ? (card.compatInfo.plain || card.compatInfo.label) : ""
                 color: "white"
@@ -192,7 +194,7 @@ Item {
     }
     Rectangle {
         id: sourcePill
-        visible: card.showSource && card.sourceLabel !== "" && !(card.caption && card.selected) && card.progress < -1
+        visible: card.showSource && card.sourceLabel !== "" && !card.pillsTight && !(card.caption && card.selected) && card.progress < -1
         anchors { left: frame.left; bottom: frame.bottom; margins: 10 }
         width: Math.min(sourceText.implicitWidth + 18, frame.width - (compatPill.visible ? compatPill.width + 24 : 20))
         height: 26

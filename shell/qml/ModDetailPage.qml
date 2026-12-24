@@ -272,7 +272,7 @@ SubPage {
                 if (page.loadError) rows.push({ text: qsTr("Retry mod details"), subtitle: page.loadError, action: () => page.load() })
                 if (page.download) rows.push({ text: qsTr("Cancel download"), subtitle: page.download.stage,
                     busy: Busy.text("job:" + page.download.id),
-                    action: () => Busy.run("job:" + page.download.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: page.download.id }) })
+                    action: () => page.shell.cancelDownload(confirm, page.download) })
                 if (page.compatible && (!page.installed || page.detail.chooseFile || page.detail.source === "Steam Workshop"
                         || (page.detail.version && page.detail.version !== page.installed.version))) {
                     rows.push({ text: page.detail.chooseFile ? qsTr("Choose file") : page.installed ? qsTr("Update") : qsTr("Install"),

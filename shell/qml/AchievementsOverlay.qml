@@ -26,7 +26,7 @@ FocusScope {
     function load(refresh) {
         if (!gameId) return
         Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {
-            if (!err) root.info = r
+            root.info = err ? { error: qsTr("Could not get the achievements. Press Y to try again.") } : r
             console.info("guide: achievements for", gameId + ":", err ? err : r.unlocked + " of " + r.total)
         })
     }

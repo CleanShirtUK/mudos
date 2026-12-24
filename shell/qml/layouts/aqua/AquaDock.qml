@@ -16,7 +16,7 @@ FocusScope {
     readonly property var spaces: [
         { name: "Games", icon: "gamepad", color: "#2f7fe0", space: 0 },
         { name: "Library", icon: "library", color: "#b8762a", space: 1 },
-        { name: "Available", icon: "bag", color: "#3fa63a", space: 2 },
+        { name: qsTr("Ready to install"), icon: "bag", color: "#3fa63a", space: 2 },
         { name: "Store", icon: "cart", color: "#d0453a", space: 3 },
         { name: "Friends", icon: "people", color: "#2aa3a0", space: 4 },
         { name: "System", icon: "gear", color: "#8c949c", space: 5 },

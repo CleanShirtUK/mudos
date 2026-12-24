@@ -68,7 +68,7 @@ FocusScope {
         if (p.kind === "index") return [
             { text: "Recently played", num: 101, open: { num: 101, kind: "recent" } },
             { text: "Library", num: 200, open: { num: 200, kind: "sources" } },
-            { text: "Available to install", num: 300, open: { num: 300, kind: "stores" } },
+            { text: qsTr("Ready to install"), num: 300, open: { num: 300, kind: "stores" } },
             { text: "Store", num: 400, open: { num: 400, kind: "shop" } },
             { text: "Friends", num: 500, detail: home.friendsDetail, open: { num: 500, kind: "friends" } },
             { text: "Tools", num: 600, open: { num: 600, kind: "tools" } },

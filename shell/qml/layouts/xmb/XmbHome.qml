@@ -115,7 +115,7 @@ FocusScope {
             { name: "Settings", icon: "gear", model: system.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Tools", icon: "tools", model: tools.items.map(x => Object.assign({ title: x.text }, x)) },
             { name: "Game", icon: "gamepad", model: home.gameEntries },
-            { name: "Available", icon: "bag", model: home.storeEntries },
+            { name: qsTr("Ready to install"), icon: "bag", model: home.storeEntries },
             { name: "Store", icon: "cart", model: home.shopEntries },
             { name: "Friends", icon: "people", model: home.friendEntries },
         ]

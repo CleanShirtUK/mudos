@@ -63,7 +63,7 @@ FocusScope {
                           .concat(finished.slice(-4).reverse().map(j => ({
                               label: j.title, value: j.state === "done" ? "Done" : "Failed",
                               tone: j.state === "done" ? "good" : "bad" }))),
-                   note: active.length ? "" : "Games you install from Available show their progress here." } },
+                   note: active.length ? "" : qsTr("Games you install show their progress here.") } },
     ]
 
     Text {

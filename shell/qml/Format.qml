@@ -52,7 +52,7 @@ QtObject {
     function sourceName(game) {
         if (game && game.partnerLauncher)
             return qsTr("Xbox / Game Pass, %1").arg(providerName(game.partnerLauncher))
-        if (game && game.gamePass)
+        if (game && game.gamePass && game.provider !== "xodus")
             return qsTr("%1, Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
@@ -106,7 +106,14 @@ QtObject {
     function duration(seconds) {
         if (!seconds || seconds < 60) return ""
         const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60)
+        if (h > 0 && m === 0) return qsTr("%1 h").arg(number(h))
         return h > 0 ? qsTr("%1 h %2 min").arg(number(h)).arg(number(m)) : qsTr("%1 min").arg(number(m))
+    }
+    // How long a download still needs, roughly; "" while that is not known.
+    function timeLeft(job) {
+        if (!job || job.state !== "running" || !(job.rate > 0) || !(job.total > job.downloaded)) return ""
+        const minutes = Math.ceil((job.total - job.downloaded) / job.rate / 60)
+        return minutes <= 1 ? qsTr("Less than a minute left") : qsTr("About %1 left").arg(duration(minutes * 60))
     }
     // Lower case: it always follows "Played".
     function ago(epoch) {

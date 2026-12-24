@@ -139,7 +139,7 @@ FocusScope {
         spacing: 8
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: flow.current ? flow.current.title : "No games installed yet"
+            text: flow.current ? flow.current.title : qsTr("No games installed yet")
             color: "white"
             font.family: Theme.font
             font.pixelSize: Theme.textLarge
@@ -149,7 +149,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             text: {
                 const g = flow.current
-                if (!g) return "Install what you own from Available."
+                if (!g) return flow.shell ? flow.shell.firstStepLine : ""
                 const busy = Busy.text("install:" + g.id)
                 if (busy) return busy
                 if (flow.currentRunning && !flow.shell.launchCover) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])

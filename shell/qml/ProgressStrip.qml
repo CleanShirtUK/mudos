@@ -26,6 +26,11 @@ Item {
         from: 0; to: 1; duration: 900; loops: Animation.Infinite
     }
 
+    Rectangle {   // the whole way, so what is left shows too
+        anchors.fill: parent
+        radius: height / 2
+        color: Theme.fade(Theme.text, 0.2)
+    }
     Rectangle {
         id: fill
         visible: !strip.indeterminate
