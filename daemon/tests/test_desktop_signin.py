@@ -355,7 +355,7 @@ class DesktopStoresTests(unittest.TestCase):
         busy = {"gameId": "system:ubisoft-client", "title": "Ubisoft sign-in",
                 "stage": "Installing Ubisoft Connect…", "detail": "One-time silent setup"}
         ubi = sl.runtime_row_state({"id": "ubisoft", "account": {"name": "x"}, "client": {}}, busy)
-        self.assertEqual(ubi["subtitle"], "Installing Ubisoft Connect… · One-time silent setup")
+        self.assertEqual(ubi["subtitle"], "Installing Ubisoft Connect… One-time silent setup")
         self.assertFalse(ubi["sensitive"])
         bnet = sl.runtime_row_state({"id": "battlenet", "account": {"name": "x"}, "client": {}}, busy)
         self.assertEqual(bnet["subtitle"], "Waiting for Ubisoft sign-in to finish…")
