@@ -736,6 +736,15 @@ class InstallerCli(unittest.TestCase):
                                          "dualboot.finish(", "clear_one_time_accounts()")]
         self.assertEqual(steps, sorted(steps))
 
+    def test_a_failed_pacstrap_says_what_went_wrong(self):
+        for said, told in (("error: failed retrieving file 'mesa.pkg' from mirror", "internet"),
+                           ("error: Partition /mnt too full\nerror: not enough free disk space", "filled up"),
+                           ("error: mesa: signature from \"X\" is invalid", "damaged"),
+                           ("error: could not find or read package", "mudos-install.log")):
+            def stop(*_a, said=said):
+                raise self.mod.subprocess.CalledProcessError(1, ["pacstrap", "/mnt"], output=said)
+            self.assertIn(told, self.run_failing(stop)[2])
+
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod
         with patch.object(mod.recovery, "recovery_source", return_value=None), \

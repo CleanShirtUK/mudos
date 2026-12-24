@@ -85,14 +85,29 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) ->
         return subprocess.run(cmd, check=check, text=True, input=input_text)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     assert proc.stdout is not None
+    tail: list[str] = []
     for line in proc.stdout:
         s = line.rstrip("\n")
+        tail = [*tail[-39:], s]
         print(s, flush=True)
         _log_line(s)
     rc = proc.wait()
     if check and rc != 0:
-        raise subprocess.CalledProcessError(rc, cmd)
+        raise subprocess.CalledProcessError(rc, cmd, output="\n".join(tail))
     return subprocess.CompletedProcess(cmd, rc)
+
+
+def pacstrap_failure(said: str) -> str:
+    """Why the system's packages did not go on, from pacman's last lines."""
+    said = said.lower()
+    if "no space left" in said or "not enough free disk space" in said:
+        return "The drive filled up while Mudos was being installed. Give it more space, then try again."
+    if "corrupted" in said or "invalid or" in said or "signature" in said:
+        return "A download arrived damaged. Try again; if it happens again, make a new Mudos USB stick."
+    if any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
+                               "too slow", "failed to retrieve", "download library error", "connection")):
+        return "The download stopped before it was finished. Check the internet connection, then try again."
+    return "The system could not be installed. Try again; the reason is in /tmp/mudos-install.log."
 
 
 def iso_profile() -> str:
@@ -957,7 +972,7 @@ def main(argv: list[str] | None = None) -> int:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
         if err.cmd[0] == "pacstrap":
             _log_line(msg)
-            msg = "The download stopped before it was finished. Check the internet connection, then try again."
+            msg = pacstrap_failure(str(err.output or ""))
         print(msg, file=sys.stderr, flush=True)
         _log_line(msg)
         return 1
