@@ -267,7 +267,7 @@ SubPage {
                     text: "Delete profile", busy: Busy.text("profile:" + page.profId),
                     danger: true,
                     action: () => confirm.ask("Delete " + page.profName + "?",
-                                              "Games using this profile will return to default Gamepad mode.",
+                                              "Games using this profile will go back to the default controller type.",
                                               "Delete", () => {
                         Busy.run("profile:" + page.profId, qsTr("Deleting…"), "gamepad.deleteProfile", { id: page.profId },
                                  () => { shell.toast("Profile deleted", "good"); shell.pop(page) })

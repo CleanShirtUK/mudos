@@ -72,6 +72,7 @@ SubPage {
             Component.onCompleted: currentIndex = Math.max(0, Themes.available.findIndex(t => t.id === Themes.current))
             KeyNavigation.down: swatches.visible ? swatches : feel
             Keys.onPressed: (event) => {
+                Sounds.step(themes, event, "across")
                 if (Buttons.is(event, Buttons.a) && themes.focusedId) {
                     Themes.current = themes.focusedId
                     event.accepted = true
@@ -300,6 +301,7 @@ SubPage {
                     }
                     KeyNavigation.up: themes
                     KeyNavigation.down: feel
+                    Keys.onPressed: (event) => Sounds.step(swatches, event, "across")
 
                     delegate: Item {
                         id: sw

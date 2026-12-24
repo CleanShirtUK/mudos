@@ -102,8 +102,8 @@ QtObject {
     // Called as a direction is pressed on a view that moves itself (a grid):
     // sounds the step it then takes, or the edge. A selection that moves for
     // another reason (new games, a filter) stays silent.
-    function step(view, event, list) {   // list: a plain one, up and down only
-        if (!(list ? [] : [Qt.Key_Left, Qt.Key_Right]).concat([Qt.Key_Up, Qt.Key_Down]).includes(event.key)) return
+    function step(view, event, list) {   // list: a plain one, up and down only; "across": left and right only
+        if (!(list === true ? [] : [Qt.Key_Left, Qt.Key_Right]).concat(list === "across" ? [] : [Qt.Key_Up, Qt.Key_Down]).includes(event.key)) return
         const from = view.currentIndex, held = event.isAutoRepeat
         Qt.callLater(() => {
             if (!view || !view.activeFocus) return

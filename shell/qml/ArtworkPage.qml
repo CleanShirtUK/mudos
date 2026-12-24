@@ -35,8 +35,8 @@ SubPage {
     Component.onCompleted: load()
 
     Keys.onPressed: (event) => {
-        if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; event.accepted = true }
-        else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; event.accepted = true }
+        if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; Sounds.play("chip"); event.accepted = true }
+        else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; Sounds.play("chip"); event.accepted = true }
         else if (event.key === Buttons.y) {
             if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: "" },
                          () => page.shell.toast(qsTr("The original picture is back"), "good"), { limit: 60000 }))
@@ -171,6 +171,7 @@ SubPage {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             if (!Buttons.is(event, Buttons.a)) return
             const o = page.options[currentIndex]
             if (!o) return

@@ -4,7 +4,7 @@ import Mudos
 // Quick settings, from the Guide (in a game) or Guide at Home: a grid of
 // tiles two across — volume, brightness and power limit as sliders, then
 // Wi-Fi, Bluetooth, Downloads, Streaming, the performance overlay, fan,
-// refresh rate, gamepad mode, frame generation, sound output and battery.
+// refresh rate, controller type, frame generation, sound output and battery.
 FocusScope {
     id: root
     property var shell
@@ -278,7 +278,7 @@ FocusScope {
             ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
                 value: ((handheld.display && handheld.display.refreshHz) || 60) + " Hz",
                 hint: "Change", busy: Busy.text("refresh-rate"), action: () => root.cycleRefresh() } : null,
-        { label: "Gamepad mode", kind: "tile", span: 1, icon: "gamepad", on: true,
+        { label: qsTr("Controller type"), kind: "tile", span: 1, icon: "gamepad", on: true,
           value: root.shell ? root.shell.gamepadModeName() : "Gamepad",
           hint: "Change", action: () => { if (root.shell) root.shell.cycleGamepadMode() } },
         root.frameGen
