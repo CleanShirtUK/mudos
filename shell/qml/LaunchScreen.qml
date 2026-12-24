@@ -78,6 +78,7 @@ Rectangle {
             spacing: 24
             BusyDots { anchors.verticalCenter: parent.verticalCenter }
             Column {
+                id: words
                 spacing: 6
                 anchors.verticalCenter: parent.verticalCenter
                 // A new stage rolls up in place of the last.
@@ -90,9 +91,11 @@ Rectangle {
                 }
                 NumberAnimation on roll { id: rolling; running: false; from: 1; to: 0; duration: Motion.ms(360); easing.type: Easing.OutCubic }
                 Text {
-                    opacity: 1 - parent.roll
-                    transform: Translate { y: 22 * parent.roll }
-                    text: parent.said
+                    opacity: 1 - words.roll
+                    // By id: in a Translate, "parent" is the launch screen's own,
+                    // and a NaN offset hid this line altogether.
+                    transform: Translate { y: 22 * words.roll }
+                    text: words.said
                     color: Qt.rgba(1, 1, 1, 0.92)
                     font.family: Theme.font
                     font.pixelSize: Theme.textLarge
