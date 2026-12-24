@@ -28,7 +28,7 @@ SubPage {
     }
     readonly property bool installed: playable.length > 0
     readonly property bool allInstalled: playable.length >= needs.filter(n => n.state === "owned").length
-    title: game.title || "Native Port"
+    title: game.title || ""
     subtitle: (page.port && page.port.subheading) || game.subheading || ""
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
@@ -89,13 +89,13 @@ SubPage {
     } : page.missing.length ? {
         title: page.sendsFolder ? "Send the game's files" : "Send your copy",
         about: page.sendsFolder
-               ? "Scan with your phone, or open the link on a computer on the same network: dumps are large. "
+               ? "Scan with your phone, or open the link on a computer on the same network: the files are big. "
                  + "Choose the game's folder, its image, or a zip. The console checks it before it is used."
                : "Scan with your phone's camera and choose the file. Zipped is fine. "
-                 + "The console checks it is a copy this port takes before it is used.",
+                 + "The console checks it is a copy this game can use before it is used.",
         facts: page.missing.map(n => ({ label: "Needs", value: n.label }))
                .concat(page.missing[0].versions.length ? [{ label: "Versions", value: page.missing[0].versions.join(", ") }] : [])
-               .concat([{ label: "Or", value: page.info.rommSignedIn ? "Add it to your RomM server" : "Sign in to RomM" }]),
+               .concat(page.info.rommSignedIn ? [{ label: qsTr("Or"), value: qsTr("Add it to your RomM server") }] : []),
         qr: page.request ? page.request.url : "",
         qrCaption: !page.request ? ""
                    : page.sendsFolder ? "On a computer, open " + page.request.url + ". It works for 30 minutes, for this game only."
@@ -156,18 +156,18 @@ SubPage {
                 list.push({ text: "Not in your libraries", subtitle: "It plays " + page.needs.map(n => n.label).join(" or ")
                                   + " from Steam, GOG or Epic", action: () => {} })
             } else if (page.info.noBuild) {
-                list.push({ text: "No Linux build yet", subtitle: page.info.noBuild, action: () => {} })
+                list.push({ text: "Not ready for this console yet", subtitle: page.info.noBuild, action: () => {} })
             } else if (page.missing.length) {
                 list.push({ text: page.sendsFolder ? "Send it from a phone or computer" : "Send it from your phone",
                             subtitle: "Scan the code beside this list, or open its link",
                             busy: Busy.text("port-link:" + page.port.slug), action: () => page.askPhone() })
-                if (!page.sendsFolder)
+                if (!page.sendsFolder && page.info.rommSignedIn)
                     list.push({ text: "Check again", subtitle: "After adding it to RomM", busy: page.asking ? qsTr("Looking on your RomM server…") : "",
                                 action: () => Busy.run("refresh:romm", "", "library.refresh", { provider: "romm" }) })
             } else
                 list.push({ text: "Install", subtitle: page.pc ? "One download: your game from its store if it is not installed yet, then the native version"
-                                                      : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"
-                                                                                  : "Downloads the port and puts your game in place"),
+                                                      : (page.info.how === "pick" ? "Downloads it; it asks for your game when it starts"
+                                                                                  : "Downloads it and adds your copy of the game"),
                             busy: Busy.text("port:" + page.port.slug), action: () => page.install() })
             return list
         }

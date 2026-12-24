@@ -31,9 +31,10 @@ SubPage {
     hints: keyboard.visible ? [] : [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: (level === "list" && (menu.items[menu.currentIndex] || {}).panel) || ({
         title: page.gameTitle,
-        about: level === "manage" ? qsTr("Put a compatible mod file in Inbox/Mods. Enable an imported mod to use it on the next launch.") : "",
-        note: !page.profile.canApply ? qsTr("Bubblewrap is required to apply mods.")
-              : level === "manage" ? qsTr("When mods replace the same file, the one lower in the list takes priority.") : ""
+        about: level === "manage" ? qsTr("A mod that is on is used the next time you play. To add a mod file of your own, put it in Games, Inbox, Mods.")
+             : qsTr("Mods are extras made by players: new looks, maps, sounds and fixes."),
+        note: !page.profile.canApply ? qsTr("Mods can't be used: bubblewrap, which Mudos needs for them, is missing.")
+              : level === "manage" ? qsTr("When two mods change the same thing, the lower one wins.") : ""
     })
     asideMinHeight: menu.contentHeight
 
@@ -183,9 +184,9 @@ SubPage {
                         const ready = current && (mod.chooseFile || !mod.version || mod.version === current.version)
                         const incompatible = mod.compatibility === "incompatible"
                         const unknown = mod.compatibility === "unknown"
-                        const status = incompatible ? qsTr("No compatible downloads")
-                                     : unknown ? qsTr("Download compatibility unknown")
-                                     : ready ? (current.enabled ? qsTr("Installed") : qsTr("Installed, disabled"))
+                        const status = incompatible ? qsTr("Can't be used here")
+                                     : unknown ? qsTr("May not work")
+                                     : ready ? (current.enabled ? qsTr("Installed") : qsTr("Installed, off"))
                                      : current ? qsTr("Update available")
                                      : mod.chooseFile ? qsTr("Choose file") : qsTr("Install")
                         const facts = [
@@ -204,8 +205,8 @@ SubPage {
                                     }) })
                     }
                     if (catalogue.state === "unavailable") {
-                        rows.push({ text: qsTr("%1 unavailable").arg(catalogue.name),
-                                    subtitle: catalogue.message || qsTr("Select to retry"),
+                        rows.push({ text: qsTr("%1 is not answering").arg(catalogue.name),
+                                    subtitle: catalogue.message || qsTr("Try again"),
                                     enabled: !page.busy,
                                     action: () => page.loadCatalogue(catalogue.id, catalogue.retryCursor || "") })
                     } else if (catalogue.nextCursor) {
@@ -217,33 +218,33 @@ SubPage {
                 if (page.busy && !page.catalogues.length)
                     rows.push({ text: qsTr("Looking for mods…"), enabled: false })
                 else if (page.catalogueError)
-                    rows.push({ text: qsTr("Retry catalogue"), subtitle: page.catalogueError,
+                    rows.push({ text: qsTr("Try again"), subtitle: page.catalogueError,
                                 action: () => page.find(page.search, page.category) })
                 else if (page.catalogues.length && page.catalogues.every(catalogue => catalogue.state === "unmapped"))
-                    rows.push({ text: qsTr("No supported catalogue for this game"), enabled: false })
+                    rows.push({ text: qsTr("No mods can be found for this game"), enabled: false })
                 else if (page.catalogues.length && !hasItems
                          && !page.catalogues.some(catalogue => catalogue.nextCursor || catalogue.state === "unavailable"))
-                    rows.push({ text: page.search ? qsTr("No results") : qsTr("No catalogue mods found for this game"),
+                    rows.push({ text: page.search ? qsTr("No results") : qsTr("No mods found for this game"),
                                 enabled: false })
                 return rows
             }
-            rows.push({ text: qsTr("Mod store"), enabled: !page.busy,
+            rows.push({ text: qsTr("Find more mods"), enabled: !page.busy,
                         action: () => page.returnHome() })
             for (let i = 0; i < page.profile.mods.length; ++i) {
                 const mod = page.profile.mods[i]
                 rows.push({
                     text: mod.name,
-                    detail: mod.enabled ? qsTr("Enabled") : qsTr("Disabled"), busy: page.changing === mod.id ? page.changeText : "",
+                    detail: mod.enabled ? qsTr("On") : qsTr("Off"), busy: page.changing === mod.id ? page.changeText : "",
                     enabled: !page.busy,
                     action: () => {
                         if (mod.kind === "workshop") {
-                            confirm.ask(qsTr("Remove %1?").arg(mod.name), qsTr("Unsubscribes and removes the Workshop download."),
+                            confirm.ask(qsTr("Remove %1?").arg(mod.name), qsTr("It is also removed from your Steam Workshop subscriptions."),
                                 qsTr("Remove"), () => page.call("removeWorkshop", { modId: mod.id }))
                             return
                         }
                         options.title = mod.name
                         options.rows = [{
-                            label: mod.enabled ? qsTr("Disable") : qsTr("Enable"),
+                            label: mod.enabled ? qsTr("Turn off") : qsTr("Turn on"),
                             action: () => page.edit(mod.id, "toggle")
                         }].concat(i > 0 ? [{
                             label: qsTr("Move up"), action: () => page.edit(mod.id, "earlier")
@@ -259,10 +260,10 @@ SubPage {
                     }
                 })
             }
-            if (page.profile.archives.length) rows.push({ text: qsTr("Import from Inbox"), enabled: false })
+            if (page.profile.archives.length) rows.push({ heading: qsTr("Files you added") })
             for (const archive of page.profile.archives) {
                 rows.push({
-                    text: archive, detail: qsTr("Import"), busy: page.changing === archive ? qsTr("Importing…") : "", enabled: !page.busy,
+                    text: archive, detail: qsTr("Install"), busy: page.changing === archive ? qsTr("Installing…") : "", enabled: !page.busy,
                     action: () => page.call("import", { archive: archive })
                 })
             }

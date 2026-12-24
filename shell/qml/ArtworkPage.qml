@@ -8,15 +8,15 @@ SubPage {
     property string gameId: ""
     readonly property var game: { Backend.games.revision; return Backend.games.get(gameId) }
     property int kindIndex: 0
-    readonly property var kinds: [{ id: "cover", name: "Cover" }, { id: "hero", name: "Background" },
-                                  { id: "logo", name: "Logo" }]
+    readonly property var kinds: [{ id: "cover", name: qsTr("Cover") }, { id: "hero", name: qsTr("Background") },
+                                  { id: "logo", name: qsTr("Logo") }]
     readonly property string kind: kinds[kindIndex].id
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
     title: qsTr("Artwork: %1").arg(game.title || "")
-    hints: [{ button: "lt", text: "" }, { button: "rt", text: "Cover / background / logo" },
-            { button: "a", text: "Use" }, { button: "y", text: "Default" }, { button: "b", text: "Back" }]
+    hints: [{ button: "lt", text: "" }, { button: "rt", text: qsTr("Cover, background or logo") },
+            { button: "a", text: qsTr("Use") }, { button: "y", text: qsTr("Original picture") }, { button: "b", text: qsTr("Back") }]
 
     function load() {
         fetching = true
@@ -38,9 +38,8 @@ SubPage {
         if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; event.accepted = true }
         else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; event.accepted = true }
         else if (event.key === Buttons.y) {
-            const what = kinds[kindIndex].name.toLowerCase()
             if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: "" },
-                         () => page.shell.toast("Back to the default " + what, "good"), { limit: 60000 }))
+                         () => page.shell.toast(qsTr("The original picture is back"), "good"), { limit: 60000 }))
                 page.shell.toast(qsTr("Changing the artwork…"), "info")
             event.accepted = true
         }
@@ -95,7 +94,7 @@ SubPage {
         anchors.centerIn: parent
         visible: !page.fetching && (!!page.error || page.options.length === 0)
         maxWidth: 1100
-        text: page.error ? page.error : "No " + page.kinds[page.kindIndex].name.toLowerCase() + " artwork found for this game."
+        text: page.error ? page.error : qsTr("No pictures found for this game.")
         color: page.error ? Theme.warn : Theme.textDim
     }
 
@@ -154,16 +153,20 @@ SubPage {
                         sourceSize: Qt.size(width, height)
                     }
                 }
-                Text {
+                Rectangle {   // a dark pill, readable on any picture
                     visible: parent.parent.inUse
                     anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
-                    text: "In use"
-                    color: Theme.good
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textSmall
-                    font.weight: Font.DemiBold
-                    style: Text.Outline
-                    styleColor: Theme.emboss
+                    width: useText.implicitWidth + 28; height: 40; radius: 20
+                    color: Theme.fade(Theme.background, 0.86)
+                    Text {
+                        id: useText
+                        anchors.centerIn: parent
+                        text: qsTr("In use")
+                        color: "white"
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textSmall
+                        font.weight: Font.DemiBold
+                    }
                 }
             }
         }
@@ -172,7 +175,7 @@ SubPage {
             const o = page.options[currentIndex]
             if (!o) return
             if (Busy.run("art:" + page.gameId, "", "library.setArt", { gameId: page.gameId, kind: page.kind, url: o.url },
-                         () => page.shell.toast("Artwork changed", "good"), { limit: 60000 }))
+                         () => page.shell.toast(qsTr("Artwork changed"), "good"), { limit: 60000 }))
                 page.shell.toast(qsTr("Changing the artwork…"), "info")
             event.accepted = true
         }
