@@ -107,15 +107,56 @@ storage_is_ours() {
         head -c 512 -- "$mark" | tr -d '\0' | grep -qxE '\{"managedBy":"mudos","label":"[A-Za-z0-9_-]*"\}'
 }
 
-storage_refuse_other_system() {
+# An installed system has its os-release and its programs at the top, or in one
+# of the subvolumes distributions use. A folder of copies ("root/etc/fstab") is
+# not one: on Btrfs a subvolume's own number is always 256.
+storage_has_system() {
     local at
-    ! storage_is_ours || return 0
-    for at in "$mnt" "$mnt"/@ "$mnt"/root; do
-        if [[ -e "$at/etc/os-release" || -L "$at/etc/os-release" || -e "$at/usr/lib/os-release" || -e "$at/etc/fstab" ]]; then
-            [[ -z "$2" ]] || umount -- "$mnt" || true
-            storage_error "refusing a partition with another operating system: $1"
-        fi
+    for at in "$1" "$1"/@ "$1"/@rootfs "$1"/root; do
+        [[ -d "$at" && ! -L "$at" ]] || continue
+        [[ "$at" == "$1" || $(stat -c %i -- "$at") == 256 ]] || continue
+        [[ -e "$at/etc/os-release" || -L "$at/etc/os-release" || -e "$at/usr/lib/os-release" ]] || continue
+        [[ -e "$at/bin" || -L "$at/bin" || -d "$at/usr/bin" ]] && return 0
     done
+    return 1
+}
+
+storage_refuse_other_system() {
+    ! storage_is_ours || return 0
+    if storage_has_system "$mnt"; then
+        [[ -z "$2" ]] || umount -- "$mnt" || true
+        storage_error "refusing a partition with another operating system: $1"
+    fi
+}
+
+# From udev, or read off the partition itself where udev has not looked yet.
+storage_fstype() {
+    local fstype
+    fstype=$(lsblk -dnr -o FSTYPE "$1")
+    [[ -n "$fstype" ]] || fstype=$(blkid -p -s TYPE -o value "$1" 2>/dev/null) || true
+    echo "$fstype"
+}
+
+# Mount options for looking at a file system without a single write, not even
+# the journal's: a system on it may only be asleep (hibernated).
+storage_look_options() {
+    local look=
+    case "$(storage_fstype "$1")" in
+        ext4) look=,noload ;;
+        btrfs) look=,rescue=nologreplay ;;
+        xfs) look=,norecovery ;;
+    esac
+    echo "ro,nosuid,nodev,noexec$look"
+}
+
+# The kernel numbers every disk it meets and never reuses a number: this one
+# tells whether the disk now called sdb is still the one the player confirmed.
+storage_disk_seq() {
+    cat "/sys/block/${1#/dev/}/diskseq" 2>/dev/null || true
+}
+storage_same_disk() {
+    [[ -n "$2" && "$(storage_disk_seq "$1")" == "$2" ]] ||
+        storage_error "$1 is not the drive you chose any more: choose the drive again"
 }
 
 # A fixed disk that holds another operating system (an EFI system, Microsoft
@@ -123,17 +164,45 @@ storage_refuse_other_system() {
 # formatted (v1 review P1-9). Removable drives (SD cards, USB) are the
 # player's to wipe after the console's confirmation.
 storage_check_format_disk() {
-    local disk=$1 removable parttypes fstypes
+    local disk=$1 removable parttypes parts part fstype fstypes= at on found
     removable=$(lsblk -dnr -o RM,HOTPLUG "$disk" | tr -d ' \n')
     [[ "$removable" == *1* ]] && return 0
     parttypes=$(lsblk -nr -o PARTTYPE "$disk" | tr 'A-Z' 'a-z')
-    fstypes=$(lsblk -nr -o FSTYPE "$disk" | tr 'A-Z' 'a-z')
+    parts=$(lsblk -nr -o PATH "$disk")
+    for part in $parts; do
+        fstypes+=$(storage_fstype "$part" | tr 'A-Z' 'a-z')$'\n'
+    done
     if grep -qxE 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b|e3c9e316-0b5c-4db8-817d-f92df00215ae|de94bba4-06d1-4d40-a16a-bfd50179d6ac|0xef|0x27' <<< "$parttypes"; then
         storage_error "refusing disk with another operating system's partitions: $disk"
     fi
-    if grep -qxE 'ntfs|bitlocker|apfs|hfsplus' <<< "$fstypes"; then
+    if grep -qxE 'ntfs|bitlocker|apfs|hfsplus|crypto_luks|lvm2_member|linux_raid_member|zfs_member' <<< "$fstypes"; then
         storage_error "refusing disk with another operating system's file system: $disk"
     fi
+    # A Linux system leaves no such sign: each file system is looked into.
+    at=$(mktemp -d /run/mudos-look.XXXXXX)
+    for part in $parts; do
+        fstype=$(storage_fstype "$part")
+        [[ "$fstype" =~ ^(ext[234]|btrfs|xfs|f2fs)$ ]] || continue
+        found=
+        # In use as a game drive already: looked at where it is mounted.
+        on=$(lsblk -dnro MOUNTPOINTS "$part")
+        if [[ -n "$on" ]]; then
+            storage_has_system "${on%%\\x0a*}" || continue
+            rmdir -- "$at" || true
+            storage_error "refusing disk with another operating system: $part"
+        fi
+        if ! mount -o "$(storage_look_options "$part")" "$part" "$at"; then
+            rmdir -- "$at" || true
+            storage_error "refusing disk that could not be checked for another operating system: $part"
+        fi
+        ! storage_has_system "$at" || found=1
+        umount -- "$at"
+        if [[ -n "$found" ]]; then
+            rmdir -- "$at" || true
+            storage_error "refusing disk with another operating system: $part"
+        fi
+    done
+    rmdir -- "$at" || true
 }
 
 storage_check_target() {
@@ -145,7 +214,7 @@ storage_check_target() {
 }
 
 storage_mount_library() {
-    local partpath=$1 label=$2 existing=$3 look=
+    local partpath=$1 label=$2 existing=$3 disk=$4 seq=$5
     storage_base
     storage_check_target
     if [[ -n "$existing" ]]; then
@@ -157,21 +226,16 @@ storage_mount_library() {
         if mountpoint -q -- "$mnt"; then
             storage_error "storage mountpoint already occupied: $mnt"
         fi
-        # Looked at without a single write first, not even the journal's: the
-        # system on it may only be asleep (hibernated).
-        case "$(lsblk -dnr -o FSTYPE "$partpath")" in
-            ext4) look=,noload ;;
-            btrfs) look=,rescue=nologreplay ;;
-            xfs) look=,norecovery ;;
-        esac
-        mount -o "ro,nosuid,nodev,noexec${look:-}" "$partpath" "$mnt"
+        mount -o "$(storage_look_options "$partpath")" "$partpath" "$mnt"
         storage_refuse_other_system "$partpath" unmount
         umount -- "$mnt"
+        storage_same_disk "$disk" "$seq"
         mount -o nosuid,nodev,noatime,exec "$partpath" "$mnt"
     fi
     storage_check_target
     findmnt -rn -M "$mnt" -S "$partpath" >/dev/null ||
         storage_error "partition is not mounted at $mnt"
+    storage_same_disk "$disk" "$seq"
     chown -h mudos:mudos -- "$mnt"
     # All operations inside the drive run without root privilege, including
     # existing trees that can contain arbitrary links and files.
@@ -183,7 +247,7 @@ storage_mount_library() {
             set -o noclobber
             printf "{\"managedBy\":\"mudos\",\"label\":\"%s\"}\n" "$2" > "$lib/.mudos-storage.json"
         fi
-    ' storage-library "$mnt" "$label"
+    ' storage-library "$mnt" "$label" 8<&- 9>&-
 }
 
 case "$action" in
@@ -433,16 +497,18 @@ handheld-tdp:*)
     ;;
 # ---- Multi-storage / microSD / USB drive actions -----------------------------
 storage_format:*|storage-format:*)
-    spec=${action#*:}
-    dev=${spec%%:*}
-    label=${spec#*:}
-    [[ "$label" == "$spec" || -z "$label" ]] && label="MUDOS_GAMES"
+    # <disk>:<label>:<the disk's number when the player confirmed it>
+    IFS=: read -r dev label seq <<< "${action#*:}"
+    label=${label:-MUDOS_GAMES}
     [[ "$dev" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || { echo "invalid block device: $dev" >&2; exit 2; }
     [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || { echo "block device not found: $devpath" >&2; exit 2; }
     exec 9>/run/lock/mudos-storage.lock
     flock 9
+    storage_same_disk "$devpath" "${seq:-}"
+    # Held open to the end: its name cannot pass to another disk meanwhile.
+    exec 8< "$devpath"
     storage_check_disk "$devpath"
     storage_check_format_disk "$devpath"
     storage_base
@@ -462,7 +528,9 @@ storage_format:*|storage-format:*)
     if mountpoint -q -- "$mnt"; then
         storage_error "storage mountpoint already occupied: $mnt"
     fi
+    storage_same_disk "$devpath" "$seq"
     wipefs -af "$devpath"
+    storage_same_disk "$devpath" "$seq"
     if command -v sfdisk >/dev/null 2>&1; then
         printf 'label: gpt\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk --wipe always "$devpath"
     else
@@ -476,11 +544,13 @@ storage_format:*|storage-format:*)
     fi
     [[ -b "$part" ]] || { sleep 2; partprobe "$devpath" 2>/dev/null || true; udevadm settle --timeout=10 || true; }
     [[ -b "$part" ]] || { echo "partition not created: $part" >&2; exit 2; }
+    [[ "$(lsblk -dnro PKNAME "$part")" == "$dev" ]] || storage_error "$part is not on $devpath"
+    storage_same_disk "$devpath" "$seq"
     if ! mkfs.ext4 -F -O casefold -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part" 2>/dev/null; then
         mkfs.ext4 -F -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part"
     fi
     udevadm settle --timeout=10 || sleep 1
-    storage_mount_library "$part" "$label" ""
+    storage_mount_library "$part" "$label" "" "$devpath" "$seq"
     ;;
 storage_mount:*|storage-mount:*)
     part=${action#*:}
@@ -492,12 +562,14 @@ storage_mount:*|storage-mount:*)
     parent=$(lsblk -dnro PKNAME "$partpath")
     [[ "$parent" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] ||
         storage_error "cannot identify parent disk: $partpath"
+    seq=$(storage_disk_seq "/dev/$parent")
+    exec 8< "/dev/$parent"
     storage_check_disk "/dev/$parent"
     existing=$(lsblk -dnro MOUNTPOINTS "$partpath")
     lbl=$(lsblk -dnro LABEL "$partpath" | tr -cd 'A-Za-z0-9_-')
     [[ -n "$lbl" ]] || lbl="$part"
     mnt=${existing:-/run/media/mudos/$lbl}
-    storage_mount_library "$partpath" "$lbl" "$existing"
+    storage_mount_library "$partpath" "$lbl" "$existing" "/dev/$parent" "$seq"
     ;;
 storage_eject:*|storage-eject:*)
     dev=${action#*:}

@@ -245,7 +245,7 @@ SubPage {
                         "Format Drive",
                         () => {
                             // A big, slow drive takes many minutes; what it did is read again if so.
-                            Busy.run("format:" + d.devName, qsTr("Formatting %1…").arg(d.name), "storage.format", { device: d.devName, label: "MUDOS_GAMES" }, () => {
+                            Busy.run("format:" + d.devName, qsTr("Formatting %1…").arg(d.name), "storage.format", { device: d.devName, label: "MUDOS_GAMES", diskseq: d.diskseq || "" }, () => {
                                 page.shell.toast(qsTr("%1 is formatted and ready").arg(d.name), "good")
                                 page.refresh()
                             }, { limit: 1200000, failed: err => page.shell.notice("Format failed", err),

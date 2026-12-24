@@ -32,8 +32,13 @@ class StorageHelperTests(unittest.TestCase):
                                .replace("/run/media", str(self.base.parent))
                                .replace("/dev/", str(self.dev) + "/")
                                .replace("/run/lock/mudos-storage.lock", str(self.root / "lock"))
+                               .replace("/run/mudos-look.", str(self.root / "look."))
+                               .replace("/sys/block/", str(self.root) + "/seq/")
                                .replace("[[ -b ", "[[ -f "))
-        self.command("stat", '[[ $2 == %u ]] && echo 0 || echo 755')
+        self.seq = self.root / "seq/sdb/diskseq"
+        self.seq.parent.mkdir(parents=True)
+        self.seq.write_text("7\n")
+        self.command("stat", 'case $2 in %u) echo 0;; %i) echo "${INODE:-256}";; *) echo 755;; esac')
         self.command("lsblk", '''
 case "$*" in
     *RM,HOTPLUG*) echo "${RMHP:-0 0}";;
@@ -66,6 +71,9 @@ esac
         path.chmod(0o755)
 
     def call(self, action, **env):
+        if action.startswith("storage-format:"):        # as the daemon asks: <disk>:<label>:<number>
+            dev, _, label = action.removeprefix("storage-format:").partition(":")
+            action = f"storage-format:{dev}:{label or 'MUDOS_GAMES'}:{env.pop('SEQ', '7')}"
         return subprocess.run(["bash", str(self.script), action],
                               env=dict(self.env, **env), capture_output=True, text=True, check=False)
 
@@ -148,7 +156,7 @@ esac
         for at in (".", "@", "root"):
             target = self.base / "GAMES"
             release = target / at / "etc/os-release"
-            self.command("mount", f'printf "mount %s\\n" "$*" >> "$LOG"; mkdir -p "{release.parent}"; '
+            self.command("mount", f'printf "mount %s\\n" "$*" >> "$LOG"; mkdir -p "{release.parent}" "{release.parent.parent}/usr/bin"; '
                                   f'ln -sf ../usr/lib/os-release "{release}"')
             result = self.call("storage-mount:sdb1")
             self.assertNotEqual(result.returncode, 0, at)
@@ -159,12 +167,84 @@ esac
             self.log.unlink()
             shutil.rmtree(target)
 
+    def test_a_backup_folder_is_not_a_system(self):
+        """Copies of /root or /etc, or a plain folder that only has the name
+        of a system's subvolume."""
+        for made, inode in (("root/etc/fstab", "256"), ("etc/fstab", "256"), ("etc/os-release", "256"),
+                            ("root/etc/os-release root/usr/bin/ls", "4711")):
+            target = self.base / "GAMES"
+            for name in made.split():
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                (target / name).touch()
+            result = self.call("storage-mount:sdb1", INODE=inode)
+            self.assertEqual(result.returncode, 0, f"{made}: {result.stderr}")
+            shutil.rmtree(target)
+
+    def test_a_fixed_disk_with_linux_is_never_formatted(self):
+        """It was wiped first and looked at afterwards."""
+        look = {"FSTYPES": "btrfs\\n"}
+        for at, mark in (("", False), ("/@", False), ("/root", False), ("", True)):
+            self.command("mount", f"""printf 'mount %s\\n' "$*" >> "$LOG"
+at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release"
+{'mkdir "$at/MudosLibrary"; echo \'{"managedBy":"mudos","label":"X"}\' > "$at/MudosLibrary/.mudos-storage.json"'
+ if mark else ''}""")
+            result = self.call("storage-format:sdb:GAMES", **look)
+            self.assertNotEqual(result.returncode, 0, at)
+            self.assertIn("another operating system", result.stderr)
+            log = self.log.read_text().splitlines()
+            self.assertEqual([ln.split()[0] for ln in log], ["mount", "umount"], at)
+            self.assertIn("mount -o ro,", log[0])
+            self.log.unlink()
+        # Not readable: not known to be empty, so not wiped.
+        self.command("mount", 'printf "mount %s\\n" "$*" >> "$LOG"; exit 32')
+        self.assertIn("could not be checked", self.call("storage-format:sdb:GAMES", **look).stderr)
+        self.assertNotIn("wipefs", self.log.read_text())
+        for fstype in ("crypto_LUKS", "LVM2_member"):
+            self.assertIn("another operating", self.call("storage-format:sdb:GAMES", FSTYPES=fstype + "\\n").stderr)
+
+    def test_a_mounted_game_drive_can_be_formatted_again(self):
+        """It cannot be mounted a second time read-only: looked at in place."""
+        target = self.base / "GAMES"
+        target.mkdir()
+        self.command("mount", """printf 'mount %s\\n' "$*" >> "$LOG"; [[ "$*" != *" ro,"* ]]""")
+        env = {"FSTYPES": "ext4\\n", "EXISTING": str(target)}
+        # (the fake unmount leaves it mounted, so it stops after the look)
+        self.assertIn("already occupied", self.call("storage-format:sdb:GAMES", **env).stderr)
+        self.old_system()
+        self.assertIn("another operating system", self.call("storage-format:sdb:GAMES", **env).stderr)
+
+    def test_a_swapped_disk_is_never_formatted(self):
+        for asked in ("6", "", "x"):
+            self.refused("storage-format:sdb:GAMES", "not the drive you chose", SEQ=asked)
+        # Swapped at any point after that: the next step that writes does not run.
+        for step, never in (("umount", "wipefs"), ("wipefs", "sfdisk"), ("sfdisk", "mkfs.ext4"),
+                            ("mkfs.ext4", "chown")):
+            self.command(step, f'printf "%s %s\\n" "${{0##*/}}" "$*" >> "$LOG"; echo 8 > "{self.seq}"')
+            env = {"RMHP": "1 1"}
+            if step == "umount":
+                self.command("findmnt", f"""case "$*" in
+    *"-o SOURCE"*) echo "$DEV/${{ROOT_DISK}}1";;
+    *"-S $DEV/sdb1"*) [[ ! -f "$LOG" ]];;
+    *"-M"*) grep -q '^mount ' "$LOG";;
+    *) exit 1;;
+esac""")
+            result = self.call("storage-format:sdb:GAMES", **env)
+            self.assertNotEqual(result.returncode, 0, step)
+            self.assertIn("not the drive you chose", result.stderr)
+            log = self.log.read_text()
+            self.assertIn(step, log)
+            self.assertNotIn(never, log)
+            self.command(step, 'printf "%s %s\\n" "${0##*/}" "$*" >> "$LOG"')
+            self.seq.write_text("7\n")
+            self.log.unlink()
+
     def old_system(self, mark=None):
         """A drive with an old Linux on it; `mark`: what Mudos's marker holds."""
         target = self.base / "GAMES"
         shutil.rmtree(target, ignore_errors=True)
         self.log.unlink(missing_ok=True)
         (target / "etc").mkdir(parents=True)
+        (target / "usr/bin").mkdir(parents=True)
         (target / "etc/os-release").touch()
         if mark is not None:
             (target / "MudosLibrary").mkdir()
