@@ -83,6 +83,10 @@ class RemoteAccessDisabled(RpcError):
     """SSH is unavailable, so no key may be requested or approved."""
 
 
+class KeysUnreadable(RpcError):
+    """The keys file is there but cannot be read: never the same as no keys."""
+
+
 class RemoteAccess:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -103,15 +107,19 @@ class RemoteAccess:
     # ---- keys -----------------------------------------------------------------
     def _lines(self) -> list[str]:
         try:
-            return self._keys_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+            # surrogateescape: what is not UTF-8 is written back as it was.
+            return self._keys_file.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        except FileNotFoundError:
             return []
+        except OSError as err:
+            raise KeysUnreadable(f"The console's SSH keys could not be read: {err.strerror or err}.") from err
 
     def _write(self, lines: list[str]) -> None:
         ssh = self._keys_file.parent
         ssh.mkdir(mode=0o700, exist_ok=True)
         ssh.chmod(0o700)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=ssh, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="surrogateescape", dir=ssh,
+                                         delete=False) as stream:
             tmp = Path(stream.name)
             try:
                 stream.write("".join(line + "\n" for line in lines))
@@ -133,7 +141,8 @@ class RemoteAccess:
                 fp = fingerprint(parts[idx + 1])
             except ValueError:
                 continue
-            out.append({"id": fp, "type": parts[idx], "name": " ".join(parts[idx + 2:]) or "Unnamed key"})
+            out.append({"id": fp, "type": parts[idx], 
+                        "name": " ".join(parts[idx + 2:]).encode("utf-8", "replace").decode() or "Unnamed key"})
         return out
 
     # Which paired device sent each key, so that removing the device can offer
@@ -149,7 +158,7 @@ class RemoteAccess:
     def device_keys(self, device_id: str) -> list[dict]:
         """The SSH keys a paired device sent that still open this console."""
         devices = self._key_devices()
-        return [k for k in self.keys() if devices.get(k["id"]) == device_id] if device_id in devices.values() else []
+        return [k for k in self.keys() if devices.get(k["id"]) == device_id]
 
     @staticmethod
     def _public(request: dict) -> dict:
@@ -287,7 +296,11 @@ class RemoteAccess:
         self._expire_pending()
         address = _lan_address()
         user = self.ctx.paths.home.name or "mudos"
-        return {"enabled": enabled, "keys": self.keys(), "address": address, "user": user,
+        try:
+            keys, trouble = self.keys(), ""
+        except KeysUnreadable as err:       # the page still opens, and says so
+            keys, trouble = [], str(err)
+        return {"enabled": enabled, "keys": keys, "keysError": trouble, "address": address, "user": user,
                 "command": f"ssh {user}@{address}" if address else "",
                 "logs": self._bundles(), "pending": [self._public(r) for r in self._pending.values()]}
 

@@ -173,6 +173,41 @@ class Keys(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listed(), {})
         self.assertEqual([k["name"] for k in self.r.keys()], ["three", "old"])
 
+    async def test_an_unreadable_keys_file_is_not_an_empty_one(self):
+        page = Companion(self.ctx, port=0)
+        self.ctx.remote = self.r
+        page._save_devices({d: {"token": "fake-" + d, "name": d} for d in ("a", "b")})
+        pub, fp = make_key("laptop")
+        await self.r.rpc_approve_key((await self.r.request_key(pub, "a", "a"))["requestId"])
+        f = self.r._keys_file
+        with open(f, "ab") as out:
+            out.write(b"# caf\xe9, by hand\n")           # not UTF-8: kept as it is
+        before = f.read_bytes()
+        real = Path.read_text
+
+        def denied(path, *args, **kwargs):
+            if path == f:
+                raise PermissionError(13, "Permission denied")
+            return real(path, *args, **kwargs)
+        with mock.patch.object(Path, "read_text", denied):
+            for remove_keys in (False, True):
+                with self.assertRaisesRegex(RpcError, "could not be read.*still paired"):
+                    page.rpc_remove_device("a", remove_keys=remove_keys)
+            with self.assertRaisesRegex(RpcError, "could not be read"):
+                await self.r.rpc_remove_key(fp)
+            other, _ = make_key("other")
+            with self.assertRaisesRegex(RpcError, "could not be read"):
+                await self.r.request_key(other, "b", "b")
+            # The pages still open, and can say it.
+            status = {d["id"]: d for d in page.rpc_status()["devices"]}
+            self.assertIn("could not be read", status["a"]["sshKeysError"])
+            self.assertIn("could not be read", (await self.r.rpc_status())["keysError"])
+        self.assertEqual(f.read_bytes(), before)
+        self.assertEqual(list(page._devices()), ["a", "b"])
+        self.assertEqual([k["name"] for k in page.rpc_status()["devices"][0]["sshKeys"]], ["laptop"])
+        page.rpc_remove_device("a", remove_keys=True)
+        self.assertEqual(f.read_bytes(), b"# caf\xe9, by hand\n")
+
     async def test_remove_device_discards_requests(self):
         pub, _ = make_key()
         request = await self.r.request_key(pub, "device", "One")
