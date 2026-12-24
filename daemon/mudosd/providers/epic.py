@@ -38,6 +38,24 @@ EXCHANGE_API = "https://account-public-service-prod03.ol.epicgames.com/account/a
 WEB_EXCHANGE = "https://www.epicgames.com/id/exchange?exchangeCode={code}&redirectUrl={url}"
 
 
+EXPIRED = "Epic sign-in has expired; sign in again."
+UNREACHABLE = "Can't reach Epic Games. Check the internet connection, then try again. You are still signed in."
+UNCHECKED = "Epic's sign-in could not be checked. Try again in a moment."
+
+
+def login_problem(output: str) -> str:
+    """Why legendary could not sign in, "" if that was not it. Its last line
+    ("Login failed, cannot continue!") is the same for a network that is down
+    and an account Epic refused; the line before says which. Only the refusal
+    is final: legendary deletes its saved sign-in then, so it cannot be asked
+    twice, as gogdl can."""
+    if "Stored credentials are no longer valid" in output:
+        return EXPIRED
+    if "HTTP request for login failed" in output:
+        return UNREACHABLE
+    return UNCHECKED if re.search(r"\bERROR: Log ?in failed!?", output) else ""
+
+
 class EpicProvider(Provider):
     id = "epic"
     name = "Epic Games"
@@ -73,7 +91,17 @@ class EpicProvider(Provider):
             return await procutil.run([self.exe, *args], env={**self._env(), **(env or {})},
                                       input=input, timeout=timeout)
         except procutil.CommandError as err:
-            raise ProviderError(_last_error(err.output) or str(err)) from err
+            problem = login_problem(err.output) if args[0] != "auth" else ""
+            raise ProviderError(problem or _last_error(err.output) or str(err)) from err
+
+    async def _stream(self, *args: str, on_line) -> None:
+        """An install or update, its progress line by line."""
+        try:
+            await procutil.stream([self.exe, *args], on_line, env=self._env())
+        except procutil.CommandError as err:
+            if problem := login_problem(err.output):
+                raise ProviderError(problem) from err
+            raise
 
     async def _json(self, *args: str, timeout: float = 300) -> Any:
         out = await self._run(*args, timeout=timeout)
@@ -103,6 +131,7 @@ class EpicProvider(Provider):
         return account
 
     def has_credentials(self) -> bool:
+        # legendary deletes it when Epic refuses the sign-in in it, never offline.
         return (self.ctx.paths.provider_config(self.id) / "user.json").is_file()
 
     # ---- sign in -----------------------------------------------------------
@@ -178,8 +207,8 @@ class EpicProvider(Provider):
             if fields := windows.parse_progress(line):
                 job.update(**fields)
 
-        await procutil.stream([self.exe, "-y", "install", app, "--base-path", str(base),
-                               "--platform", "Windows", "--skip-sdl"], on_line, env=self._env())
+        await self._stream("-y", "install", app, "--base-path", str(base),
+                           "--platform", "Windows", "--skip-sdl", on_line=on_line)
 
     async def uninstall(self, game: dict) -> None:
         # The Wine prefix (saves are in it) is the saves' to clear: see
@@ -214,8 +243,7 @@ class EpicProvider(Provider):
             if fields := windows.parse_progress(line):
                 job.update(**fields)
 
-        await procutil.stream([self.exe, "-y", "update", game["extra"]["appName"], "--skip-sdl"],
-                              on_line, env=self._env())
+        await self._stream("-y", "update", game["extra"]["appName"], "--skip-sdl", on_line=on_line)
 
     async def launch(self, game: dict) -> LaunchSpec:
         if not windows.umu_run():
@@ -225,7 +253,11 @@ class EpicProvider(Provider):
         env = {**self._env(), **await windows.umu_env("egs", app, prefix)}
         await windows.prepare_prefix(self.ctx.paths.home, prefix, env)
         return LaunchSpec(argv=[self.exe, "launch", app, "--wine", windows.umu_run(),
-                                "--wine-prefix", str(prefix)], env=env)
+                                "--wine-prefix", str(prefix)], env=env,
+                          explain_failure=self._explain_launch)
+
+    async def _explain_launch(self, log_tail: list[str]) -> str:
+        return login_problem("\n".join(log_tail))
 
     # ---- links a running game opens -----------------------------------------
     async def web_url(self, url: str) -> str | None:

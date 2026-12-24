@@ -219,6 +219,11 @@ class Provider:
         raise ProviderError(f"{self.name} has no managed launcher")
 
     # ---- the console's display ----------------------------------------------
+    def refused(self) -> str:
+        """What to say when the store itself refused the saved sign-in, ""
+        when it has not (or nobody could ask it)."""
+        return ""
+
     async def session_changed(self) -> None:
         """The shell's display environment is now known (or changed) and is in
         the user manager's environment: restart anything long-running that

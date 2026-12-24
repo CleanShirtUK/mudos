@@ -1,5 +1,5 @@
 """Out of reach is not signed out: "signed out" and "expired" need the store's
-own refusal. Steam (Valve's client, Aurelia) and GOG; EA's are in test_ea."""
+own refusal. Steam (Valve's client, Aurelia), GOG and Epic; EA's are in test_ea."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from mudosd.context import Context
 from mudosd.db import Database
 from mudosd.library import Library
 from mudosd.paths import Paths
-from mudosd.providers import gog, steam
+from mudosd.providers import epic, gog, steam
 from mudosd.providers.base import ProviderError
 from mudosd.rpc import RpcServer
 
@@ -256,6 +256,100 @@ class GogOutOfReach(unittest.IsolatedAsyncioTestCase):
         (self.state / "down").touch()
         await library.refresh_now("gog")
         self.assertEqual([g["title"] for g in self.ctx.db.games("gog")], ["Game"])
+
+
+    async def test_a_refusal_is_what_the_library_says(self) -> None:
+        library = Library(self.ctx, [self.p])
+        (self.state / "refused").touch()
+        for _ in range(3):
+            await library.refresh_now("gog")
+        self.assertIn("expired", (await library.provider_state(self.p))["error"])
+
+
+# legendary 0.21.1: its own words, checked against the shipped binary without a
+# network; a refusal deletes user.json (LockedJSONData.clear).
+LEGENDARY = r"""#!{python}
+import json, sys
+from pathlib import Path
+state = Path({state!r})
+user = state / "home/.config/mudos/epic/user.json"
+say = lambda t: print(t, file=sys.stderr)
+if "--offline" in sys.argv:
+    print(json.dumps({{"account": "me" if user.exists() else "<not logged in>"}}))
+    raise SystemExit
+if "list-installed" in sys.argv:
+    print("[]")
+    raise SystemExit
+say("[cli] INFO: Logging in...")
+if (state / "down").exists():
+    say("[Core] ERROR: HTTP request for login failed: ConnectionError(MaxRetryError(...)), please try again later.")
+elif (state / "refused").exists():
+    say("[EPCAPI] ERROR: Login to EGS API failed with errorCode: errors.com.epicgames.account.auth_token.invalid_refresh_token")
+    say("[Core] ERROR: Stored credentials are no longer valid! Please login again.")
+    user.unlink(missing_ok=True)
+else:
+    print("[]" if "list" in sys.argv else "")
+    raise SystemExit
+say("[cli] ERROR: Login failed" + ("! Cannot continue with download process." if "install" in sys.argv else ", cannot continue!"))
+raise SystemExit(1)
+"""
+
+
+class EpicOutOfReach(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        paths = Paths(home=self.state / "home", runtime=self.state / "run")
+        paths.ensure()
+        self.ctx = Context(paths=paths, db=Database(paths.database), rpc=RpcServer(paths.socket))
+        self.p = epic.EpicProvider(self.ctx)
+        self.p._env()
+        user = paths.provider_config("epic") / "user.json"
+        user.write_text('{"access_token": "x"}')
+        self.p.exe = str(self.state / "legendary")
+        text = LEGENDARY.format(python=sys.executable, state=str(self.state))
+        Path(self.p.exe).write_text(text.replace("home/.config/mudos/epic", str(user.parent.relative_to(self.state))))
+        Path(self.p.exe).chmod(0o755)
+        self.library = Library(self.ctx, [self.p])
+        self.ctx.db.sync_provider("epic", [{"key": "a", "title": "Game", "platform": "windows"}])
+
+    async def refresh(self) -> dict:
+        for _ in range(3):
+            self.p.recheck_account()
+            await self.library.refresh_now("epic")
+        return await self.library.provider_state(self.p)
+
+    async def test_offline_keeps_the_games_and_the_sign_in(self) -> None:
+        (self.state / "down").touch()
+        state = await self.refresh()
+        self.assertEqual(state["error"], epic.UNREACHABLE)
+        self.assertTrue(state["account"])
+        self.assertEqual([g["title"] for g in self.ctx.db.games("epic")], ["Game"])
+        (self.state / "down").unlink()
+        self.assertEqual((await self.refresh())["error"], "")
+
+    async def test_a_refusal_signs_out(self) -> None:
+        (self.state / "refused").touch()
+        with self.assertRaises(ProviderError) as err:
+            await self.p.catalogue()
+        self.assertEqual(str(err.exception), epic.EXPIRED)
+        self.assertIsNone((await self.refresh())["account"])
+
+    async def test_an_install(self) -> None:
+        for flag, want in (("down", epic.UNREACHABLE), ("refused", epic.EXPIRED)):
+            (self.state / flag).touch()
+            with self.subTest(flag), self.assertRaises(ProviderError) as err:
+                await self.p.install({"id": "epic:a", "extra": {"appName": "a"}}, mock.MagicMock(), self.state / "games")
+            self.assertEqual(str(err.exception), want)
+            (self.state / flag).unlink()
+
+    async def test_a_launch_that_could_not_sign_in(self) -> None:
+        lines = ["[cli] INFO: Logging in...", "[Core] ERROR: HTTP request for login failed: ConnectionError(...)",
+                 "[cli] ERROR: Login failed, cannot continue!"]
+        self.assertEqual(await self.p._explain_launch(lines), epic.UNREACHABLE)
+        self.assertEqual(await self.p._explain_launch(lines[::2]), epic.UNCHECKED)
+        self.assertEqual(await self.p._explain_launch(["[cli] INFO: Launching a...", "err: login failed in the game"]), "")
 
 
 class GogAnswers(unittest.TestCase):

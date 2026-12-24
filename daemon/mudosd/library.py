@@ -351,7 +351,7 @@ class Library:
                 if account and not verified:
                     # Keep its games; the retry asks the provider afresh.
                     provider.recheck_account()
-                    raise ProviderError(f"Could not reach {provider.name} yet")
+                    raise ProviderError(provider.refused() or f"Could not reach {provider.name} yet")
             else:
                 account = None
             if not provider.needs_account or account:

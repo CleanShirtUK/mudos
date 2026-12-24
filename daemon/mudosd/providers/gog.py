@@ -76,6 +76,10 @@ class GogProvider(Provider):
         super().__init__(ctx)
         self._exe_override: str | None = None
         self._account: tuple[float, dict | None] = (NEVER, None)
+        self._refused = ""      # what GOG's last refusal to renew the sign-in says
+
+    def refused(self) -> str:
+        return self._refused
 
     @property
     def exe(self) -> str:
@@ -135,6 +139,7 @@ class GogProvider(Provider):
             # No token: GOG refused to renew it, or could not be asked. gogdl
             # prints null for both. Only a second no, with GOG answering
             # before and after it, is a refusal.
+            self._refused = ""
             if not await asyncio.to_thread(_gog_answers):
                 raise ProviderError(UNREACHABLE)
             try:
@@ -144,7 +149,9 @@ class GogProvider(Provider):
             if not _has_token(creds):
                 if not await asyncio.to_thread(_gog_answers):
                     raise ProviderError(UNREACHABLE)
-                raise ProviderError("GOG sign-in has expired; sign in again.")
+                self._refused = "GOG sign-in has expired; sign in again."
+                raise ProviderError(self._refused)
+        self._refused = ""
         token = str(creds["access_token"])
         try:
             life = float(creds.get("expires_in") or 0)
@@ -225,9 +232,11 @@ class GogProvider(Provider):
         if not isinstance(result, dict) or result.get("error"):
             raise ProviderError("GOG sign-in failed. Please try again.")
         self._account = (NEVER, None)
+        self._refused = ""
 
     async def sign_out(self) -> None:
         self.auth_file.unlink(missing_ok=True)
+        self._refused = ""
         self._account = (NEVER, None)
 
     # ---- catalogue ---------------------------------------------------------
