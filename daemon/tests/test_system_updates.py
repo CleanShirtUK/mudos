@@ -965,6 +965,25 @@ class Finish(unittest.TestCase):
         self.assertIn("pacman -Syu", self.calls.read_text())
         self.assertFalse(self.pending.exists())
 
+    def test_a_repair_that_is_cut_or_fails_forgets_no_package(self):
+        """The half-written entry is gone by then: only the mark still names it."""
+        for stop in ("[[ $1 == -Slq ]]", "[[ $1 == -Slq ]] || kill -9 0"):
+            for kind in (("packages", "rust"), ("cached", "/c/mesa-1.pkg")):
+                with self.subTest(stop=stop, kind=kind):
+                    self.setUp()
+                    self.assertEqual(self.finish("during", *kind, "--", "bash", "-c", "kill -9 0").returncode, -9)
+                    (self.local / "mesa-1:2-1").mkdir()
+                    self.fake("unshare", 'shift; exec "$@"')
+                    self.fake("pacman", '[[ $1 != -Slq ]] || echo mesa\n' + stop)
+                    self.finish("boot")
+                    self.assertFalse((self.local / "mesa-1:2-1").exists())
+                    self.assertTrue(self.pending.exists())
+                    self.calls.write_text("")
+                    self.fake("pacman", '[[ $1 != -Slq ]] || echo mesa')
+                    self.assertEqual(self.finish("boot").returncode, 0)
+                    self.assertRegex(self.calls.read_text(), r"pacman -Su .* mesa rust\n" if kind[0] == "packages" else r"pacman -U .*mesa-1.pkg\n")
+                    self.assertFalse(self.pending.exists())
+
     def test_a_cut_before_pacman_changed_anything_needs_no_repair(self):
         self.cut_during_packages(changed=())
         self.assertEqual(self.finish("boot").returncode, 0)

@@ -296,7 +296,7 @@ def check() -> dict:
         result["packages"] = pending_packages()
     except Exception as err:
         errors.append(f"Could not check packages: {err}")
-    if not result["packages"] and PENDING.exists() and PENDING.read_text().startswith(("packages", "cached")):
+    if not result["packages"] and PENDING.exists() and not PENDING.read_text().startswith("files"):
         # Cut off, and the console could not repair it by itself: still on offer.
         result["packages"] = [{"name": "unfinished update", "old": "", "new": ""}]
     result["error"] = "\n".join(errors)

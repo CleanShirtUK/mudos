@@ -10,6 +10,7 @@
 #   files                the new files are complete: swap them
 #   packages [NAME...]   pacman was installing (these new ones)
 #   cached FILE...       pacman was putting these cached packages back
+#   repair packages|cached ...   the same, and its repair has begun
 # It goes once that is whole again. Without it nothing half done is left.
 #
 #   mudos-update-finish                 do what STATE/pending says (online)
@@ -181,11 +182,12 @@ changed_packages() {      # those pacman wrote to since STATE/pending
 # before it changes anything, so this needs no network at start-up, and is kept
 # off it: nothing long may hold up a start.
 repair_packages() {
-    local kind=$1 entry names=() known offline=() sync_=-Syu
+    local kind=$1 entry names=() broken=() known offline=() sync_=-Syu begun=0
     shift
+    if [[ $kind == repair ]]; then begun=1 kind=$1; shift; fi
     clear_lock || { echo "another program is installing packages" >&2; return 1; }
     mapfile -t changed < <(changed_packages)
-    if ((${#changed[@]} == 0)); then
+    if ((${#changed[@]} == 0 && begun == 0)); then
         say "The last update was cut off. Start it again."
         whole
         return 0
@@ -195,15 +197,21 @@ repair_packages() {
     known=$'\n'$(pacman -Slq 2>/dev/null)$'\n'
     for entry in "${changed[@]}"; do
         # Half written: pacman would stop at it. It is installed anew below.
-        [[ -s $PACMAN_LOCAL/$entry/desc && -s $PACMAN_LOCAL/$entry/files ]] || rm -rf -- "${PACMAN_LOCAL:?}/$entry"
+        [[ -s $PACMAN_LOCAL/$entry/desc && -s $PACMAN_LOCAL/$entry/files ]] || broken+=("${PACMAN_LOCAL:?}/$entry")
         entry=${entry%-*}
         entry=${entry%-*}
         [[ $known != *$'\n'"$entry"$'\n'* ]] || names+=("$entry")
     done
+    if [[ $kind == packages ]]; then
+        mapfile -t names < <(printf '%s\n' "${names[@]}" "$@" | sed '/^$/d' | sort -u)
+        set -- "${names[@]}"
+    fi
+    pending repair "$kind" "$@"          # what is dropped next is named nowhere else
+    ((${#broken[@]} == 0)) || rm -rf -- "${broken[@]}"
     if [[ $kind == cached ]]; then
         "${offline[@]}" pacman -U --noconfirm --overwrite '*' "$@"
     else
-        "${offline[@]}" pacman $sync_ --noconfirm --overwrite '*' "${names[@]}" "$@"
+        "${offline[@]}" pacman $sync_ --noconfirm --overwrite '*' "$@"
     fi || {
         sync
         say "The last update was cut off and could not be repaired. Connect to the internet and start the update again."
@@ -255,7 +263,7 @@ if [[ -f $STATE/pending ]]; then
     read -r -a pending < "$STATE/pending"
     case ${pending[0]:-} in
         files) swap_files || rc=1 ;;
-        packages|cached)
+        packages|cached|repair)
             repair_packages "${pending[@]}" || rc=1
             # A new kernel's drivers are not the running one's.
             if ((rc == 0)) && [[ $MODE == boot && ! -d /usr/lib/modules/$(uname -r) ]]; then systemctl reboot; fi
