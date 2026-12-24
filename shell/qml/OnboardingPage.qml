@@ -22,7 +22,7 @@ FocusScope {
     property var tz: ({})
     function refreshTime() {
         Backend.call("system.timezone", {}, (r, e) => {
-            if (e || !r) return
+            if (e || !r || page.finishing) return      // the last step was answered: it stays
             const first = !page.tz.zones
             page.tz = r
             if (first) {
@@ -57,7 +57,7 @@ FocusScope {
     property int pinWait: 0
     function refreshSeed() {
         Backend.call("seed.status", {}, (r, e) => {
-            if (e || !r) return
+            if (e || !r || page.finishing) return
             page.seedStatus = r
             if (r.retryIn > 0) page.pinWait = r.retryIn
             if (!page.seedChecked && page.at === "welcome") {
@@ -175,7 +175,12 @@ FocusScope {
         }
         Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, leave,
                  // Still here: this call starts the library too. Pressed again, it is tried again.
-                 { failed: err => { page.finishError = err; sh.toast(err, "bad") } })
+                 { failed: err => { page.finishError = err
+                     sh.toast(err, "bad")
+                     // An answer that came meanwhile was not used.
+                     page.refreshTime()
+                     page.refreshSeed()
+                 } })
     }
 
     Keys.onPressed: (event) => {
