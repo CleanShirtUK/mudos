@@ -856,6 +856,7 @@ Window {
     }
     function restartWithFrameGen(fg) {
         if (fg && fg.reason) { toast(fg.reason, "bad"); return }
+        const id = runningId
         quitting = true
         overlayPowerOpen = false
         closeGuide(false)
@@ -863,7 +864,7 @@ Window {
         Gamepad.passthrough = false
         toast("Restarting " + (runningGame && runningGame.title ? runningGame.title : "the game") + " with frame generation")
         Backend.call("framegen.turnOnAndRestart", {}, (r, err) => {
-            if (err) { quitting = false; toast(err, "bad") }
+            if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
         })
     }
     function restartGame() {
@@ -882,6 +883,7 @@ Window {
         })
     }
     function quitGame() {
+        const id = runningId
         quitting = true
         overlayPowerOpen = false
         overlayKeyboardOpen = false
@@ -891,7 +893,10 @@ Window {
         // passed on, and the cover is in front.
         Gamepad.target = overlay
         Gamepad.passthrough = false
-        Backend.call("library.quit", {}, (r, err) => { if (err) { quitting = false; toast(err, "bad") } })
+        Backend.call("library.quit", {}, (r, err) => {
+            // Refused: the game goes on, and has the controller back.
+            if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
+        })
     }
     // Guide at Home (no game running): Quick Settings over Home, nothing about
     // a game. Guide again, or B, closes it.
