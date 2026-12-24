@@ -35,6 +35,8 @@ SMALL_DOWNLOAD = 512 << 20
 SIDE_BY_SIDE = {"romm", "ports"}
 SIDE_SLOT = "+small"
 
+CANT_SAVE = "Mudos can't save changes right now. Free some space, restart, then try again."
+
 # Why something else cannot be done to a game yet, by what is being done to it.
 BUSY = {"install": "{} is still in Downloads. Cancel it there first.",
         "update": "{} is being updated. Wait for it to finish, or cancel the update first.",
@@ -146,15 +148,19 @@ class JobQueue:
         pending = [{"gameId": j.game_id, **({"paused": True} if j.state == "paused" else {}),
                     **({"storageId": j.storage_id} if j.storage_id else {})}
                    if j.state == "paused" or j.storage_id else j.game_id for j in todo]
-        if pending == self._saved:
+        if pending == self._saved or self._unsaved():
             return
-        self._saved = pending
         try:
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(pending))
             tmp.replace(self._state_file)
+            self._saved = pending
         except OSError as err:
             log.warning("could not save the install queue: %s", err)
+
+    def _unsaved(self) -> bool:
+        """The disk cannot be written (Database.unsaved)."""
+        return getattr(getattr(self.ctx, "db", None), "unsaved", False) is True
 
     def saved_installs(self) -> list[tuple[str, bool]]:
         """(game id, paused) for each install still to do, in queue order
@@ -176,6 +182,8 @@ class JobQueue:
 
     def submit(self, game_id: str, title: str, kind: str,
                work: Callable[[Job], Awaitable[None]]) -> Job:
+        if kind in ("install", "update", "move") and self._unsaved():
+            raise RpcError(CANT_SAVE, code=507)     # where the game is could not be written down
         for job in self.jobs:
             if job.game_id != game_id or job.state not in ("queued", "running", "paused") or job.cancelling:
                 continue            # one still stopping after a cancel: this is a new one, after it
@@ -361,10 +369,12 @@ class JobQueue:
             await asyncio.gather(*busy.values(), return_exceptions=True)
 
     async def _execute(self, job: Job, lane: str, busy: dict) -> None:
-        job._run += 1
-        job.update(state="running", stage="Preparing", progress=-1, force=True)
-        job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
         try:
+            if job.state != "queued" or job._stop:      # cancelled just before its turn
+                return
+            job._run += 1
+            job.update(state="running", stage="Preparing", progress=-1, force=True)
+            job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
             await job._task
             job.update(state="done", stage="Ready to play" if job.kind == "install" else "Done", progress=1.0, rate=0.0, force=True)
         except asyncio.CancelledError:

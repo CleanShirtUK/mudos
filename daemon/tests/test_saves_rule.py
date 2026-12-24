@@ -191,6 +191,14 @@ class HomeServer(Case):
         with self.assertRaisesRegex(RpcError, "Quit the game"):
             asyncio.run(self.saves.rpc_resolve("epic:1", "cloud"))
 
+    def test_no_sync_when_it_cannot_be_written_down(self):
+        self.here("5h")
+        self.saves.ctx.db.unsaved = True
+        self.saves.service = lambda _g: "home"
+        asyncio.run(self.saves._run(self.game, "up"))
+        self.assertIsNone(self.server)
+        self.assertIn("Free some space", self.state["saves:epic:1"]["message"])
+
     def test_uninstall_does_not_go_on_over_a_sync(self):
         async def go():
             async with self.saves._locks.setdefault("epic:1", asyncio.Lock()):

@@ -64,6 +64,55 @@ class FilesInUse(unittest.TestCase):
             self.lib.rpc_uninstall("epic:1")
 
 
+    def test_no_uninstall_of_a_port_while_its_game_gets_ready(self):
+        self.lib._launching, self.lib._launching_via = "romm:9", "epic:1"
+        with self.assertRaisesRegex(RpcError, "Quit it first"):
+            self.lib.rpc_uninstall("epic:1")
+
+    def test_no_update_of_the_port_playing_it(self):
+        self.lib.providers["epic"].update = mock.AsyncMock()
+        self.ctx.launcher.current = {"gameId": "romm:9", "via": "epic:1", "state": "running"}
+        self.lib.rpc_update("epic:1")
+        with self.assertRaisesRegex(RpcError, "updates after you quit"):
+            asyncio.run(self.ctx.jobs.jobs[0].work(mock.Mock()))
+
+    def test_no_install_over_a_running_game(self):
+        self.ctx.launcher.current = {"gameId": "epic:1", "state": "running"}
+        with self.assertRaisesRegex(RpcError, "Quit it first"):
+            self.lib.queue_install("epic:1")
+
+    def test_nothing_is_installed_or_moved_when_it_cannot_be_written_down(self):
+        left = self.ctx.jobs._state_file
+        left.write_text('["epic:2"]')
+        self.ctx.db.unsaved = True
+        for kind in ("install", "move", "update"):
+            with self.assertRaisesRegex(RpcError, "Free some space"):
+                self.ctx.jobs.submit("epic:1", "x", kind, None)
+        self.lib.rpc_uninstall("epic:1")            # the way out
+        self.assertEqual(left.read_text(), '["epic:2"]')
+
+    def test_an_install_waits_for_its_drive_after_a_restart(self):
+        there = iter((False, False, True))
+        self.ctx.storage = SimpleNamespace(is_mounted=lambda _s: next(there, False), drive_name=lambda _s: "Card")
+        job = SimpleNamespace(update=mock.Mock(), id=1)
+        with mock.patch("mudosd.library.asyncio.sleep", mock.AsyncMock()):
+            asyncio.run(self.lib._wait_for_drive(job, "uuid:1"))
+            self.ctx.jobs.pause = mock.Mock()
+            with self.assertRaisesRegex(RpcError, "Reconnect Card"):
+                asyncio.run(self.lib._wait_for_drive(job, "uuid:1"))
+        self.ctx.jobs.pause.assert_called_once_with(1)
+
+    def test_cancelled_just_before_its_turn(self):
+        async def go():
+            work = mock.AsyncMock()
+            job = self.ctx.jobs.submit("epic:1", "x", "install", work)
+            busy = {"epic": asyncio.create_task(self.ctx.jobs._execute(job, "epic", busy := {}))}
+            self.ctx.jobs.cancel(job.id)
+            await busy["epic"]
+            self.assertEqual(job.state, "cancelled")
+            work.assert_not_called()
+        asyncio.run(go())
+
 
 class DamagedFiles(unittest.TestCase):
     """A file cut short or overwritten never stops the console from starting."""
@@ -815,6 +864,16 @@ class DiskThatCannotBeWritten(unittest.TestCase):
             self.addCleanup(db.conn.close)
             CompatibilityService(SimpleNamespace(paths=SimpleNamespace(data=data))).close()
         self.assertEqual((db.unsaved, db.games()), (True, []))
+
+    def test_a_disk_filled_by_a_game_does_not_keep_it_from_ending(self):
+        db = Database(self.dir / "library.db")
+        self.addCleanup(db.conn.close)
+        db.conn.execute("PRAGMA query_only=ON")
+        with self.assertLogs("mudosd", "WARNING") as logs:
+            db.record_play("epic:1", 1, 2)
+            CloudSaves(SimpleNamespace(db=db, rpc=mock.Mock(), paths=SimpleNamespace(games=self.dir, config=self.dir))
+                       )._set_state("epic:1", state="syncing")
+        self.assertEqual(len(logs.output), 2)
 
     def test_folders_that_cannot_be_made(self):
         (self.dir / "file").touch()

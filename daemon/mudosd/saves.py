@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -48,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import emulator_settings, procutil, profile_sync
 from .homesaves import HomeSaves
+from .jobs import CANT_SAVE
 from .providers import windows
 from .providers.base import ProviderError
 from .rpc import RpcError
@@ -229,7 +231,10 @@ class CloudSaves:
 
     def _set_state(self, game_id: str, **fields: Any) -> dict:
         state = {**self._state(game_id), **fields}
-        self.ctx.db.set_setting(f"saves:{game_id}", state)
+        try:
+            self.ctx.db.set_setting(f"saves:{game_id}", state)
+        except sqlite3.OperationalError as err:     # a full disk: the game must still start and end
+            log.warning("%s: its save sync could not be written down: %s", game_id, err)
         self.ctx.rpc.notify("saves.changed", {"gameId": game_id, **self._public(game_id, state)})
         return state
 
@@ -511,6 +516,10 @@ class CloudSaves:
             raise RpcError("Its saves are still syncing. Try again in a moment.", code=409) from None
 
     async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
+        if self.service(game) and getattr(getattr(self.ctx, "db", None), "unsaved", False) is True:
+            # What both sides agreed on could not be written down.
+            self._set_state(game["id"], state="error", message=CANT_SAVE)
+            return
         lock = self._locks.setdefault(game["id"], asyncio.Lock())
         async with lock:
             # Twice at most: a store that turns out to have no cloud saves for

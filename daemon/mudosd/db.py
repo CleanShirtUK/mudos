@@ -507,8 +507,11 @@ class Database:
         self.conn.execute(f"UPDATE games SET {assignments} WHERE id = ?", (*values, game_id))
 
     def record_play(self, game_id: str, started: float, ended: float) -> None:
-        self.conn.execute("UPDATE games SET last_played = ?, playtime = playtime + ? WHERE id = ?",
-                          (started, max(0.0, ended - started), game_id))
+        try:
+            self.conn.execute("UPDATE games SET last_played = ?, playtime = playtime + ? WHERE id = ?",
+                              (started, max(0.0, ended - started), game_id))
+        except sqlite3.OperationalError as err:     # a disk the game filled must not keep it "closing" for ever
+            log.warning("the play time of %s could not be written down: %s", game_id, err)
 
     # ---- settings ----------------------------------------------------------
     def setting(self, key: str, default: Any = None) -> Any:
