@@ -73,6 +73,17 @@ class Server(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.c.close()
 
+    async def test_phone_can_search_for_controllers(self):
+        # The page's "Scan for devices" passed an argument the scan doesn't
+        # have, so it never searched. The real signature, not a loose mock.
+        from mudosd.system import System
+        self.c.ctx.system = mock.create_autospec(System, instance=True)
+        self.c.ctx.system.rpc_bluetooth_scan.return_value = {"available": True, "devices": []}
+        path = "/controller/" + self.c.rpc_controller_pair_link()["url"].rsplit("/", 1)[1]
+        status, _, body = await request(self.port, "POST", path + "/scan")
+        self.assertEqual((status, b"devices" in body), (200, True))
+        self.c.ctx.system.rpc_bluetooth_scan.assert_awaited_once_with(seconds=6)
+
     async def test_flow(self):
         status, _, _ = await request(self.port, "GET", "/")
         self.assertEqual(status, 403)                       # not paired
