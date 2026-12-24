@@ -174,6 +174,17 @@ def _drive_c(prefix: Path) -> Path:
     return (prefix / "pfx" if (prefix / "pfx").is_dir() else prefix) / "drive_c"
 
 
+def _newest(files: list[Path]) -> list[int]:
+    """When these files were written, to tell whether they were since."""
+    times = []
+    for path in files:
+        try:
+            times.append(path.stat().st_mtime_ns)
+        except OSError:
+            continue
+    return sorted(times)
+
+
 class CloudSaves:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -723,6 +734,12 @@ class CloudSaves:
         answers = [check(out) for out in await home.checks(*look)]
         live = answers[0].get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
+        # Played since that download failed (the game starts with what is
+        # here): this console has new progress too, and it is not thrown away.
+        seen = state.get("homeRestoreSeen")
+        played = bool(owed and seen is not None and seen != await asyncio.to_thread(_newest, files))
+        if played and not force:
+            raise SyncConflict("Saves changed both on this console and on your home server.")
         if force:
             action = "pull" if direction == "down" else "push"
         elif owed:
@@ -742,11 +759,15 @@ class CloudSaves:
             log.info("home saves of %s: changed here %s, there %s, upload owed %s: %s",
                      game["id"], here, there, pending, action or "nothing to do")
         if action == "pull":
-            if not owed:
+            if not owed or played:
                 await asyncio.to_thread(self.snapshot, game["id"], files)
-            self._set_state(game["id"], homeRestoreOwed=True, homeRestoreTarget=target)
-            check(await home.api("cloud", "download", "--force", name))
-            out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
+            self._set_state(game["id"], homeRestoreOwed=True, homeRestoreTarget=target, homeRestoreSeen=None)
+            try:
+                check(await home.api("cloud", "download", "--force", name))
+                out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
+            except Exception:
+                self._set_state(game["id"], homeRestoreSeen=await asyncio.to_thread(_newest, files))
+                raise
             files = [Path(f) for f in ((out.get("games") or {}).get(name) or {}).get("files") or {}] or files
             self._set_state(game["id"], homePending=False, homeRestoreOwed=False)
         elif action == "push":
