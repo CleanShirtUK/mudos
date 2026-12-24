@@ -244,6 +244,7 @@ Item {
             Text {
                 width: parent.width
                 text: captionBand.visible ? card.game.title || "" : ""
+                textFormat: Text.PlainText
                 color: "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

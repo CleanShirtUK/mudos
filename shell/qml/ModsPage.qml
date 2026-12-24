@@ -52,6 +52,7 @@ SubPage {
 
     function loadCategories() {
         Backend.call("mods.categories", { gameId: gameId }, (result, error) => {
+            if (typeof page === "undefined" || !page) return   // left meanwhile
             loadingCategories = false
             categories = result || []
             if (initialBrowse && level === "home" && categories.length <= 1 && !busy) {

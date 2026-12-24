@@ -54,7 +54,7 @@ Glass {
             id: titleText
             width: parent.width
             text: panel.detail.title || ""
-            textFormat: panel.compact ? Text.PlainText : Text.AutoText
+            textFormat: Text.PlainText
             visible: text !== ""
             color: Theme.text
             font.family: Theme.font

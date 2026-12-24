@@ -53,6 +53,7 @@ Item {
         width: Math.min(implicitWidth, frame.width - 616)
         verticalAlignment: Text.AlignVCenter
         text: frame.page ? frame.page.title : ""
+        textFormat: Text.PlainText
         color: "white"
         fontSizeMode: Text.Fit
         minimumPixelSize: Theme.textSmall

@@ -68,6 +68,7 @@ Rectangle {
         Text {
             width: parent.width
             text: root.game.title || ""
+            textFormat: Text.PlainText
             color: "white"
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps

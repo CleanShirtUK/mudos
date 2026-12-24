@@ -112,6 +112,7 @@ FocusScope {
             id: heading
             x: 56; y: 96
             text: sheet.open >= 0 ? sheet.rows[sheet.open].label : sheet.title
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps

@@ -70,13 +70,14 @@ FocusScope {
                 id: thumb
                 x: 8; anchors.verticalCenter: parent.verticalCenter
                 width: 48; height: 70
-                art: row.game.art; title: ""; provider: row.game.provider
+                art: row.game.art; title: ""; provider: row.game.provider || ""
             }
             Column {
                 anchors { left: thumb.right; leftMargin: 20; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 Text {
                     width: parent.width
-                    text: row.game.title
+                    text: row.game.title || ""
+                    textFormat: Text.PlainText
                     color: row.chosen ? "#1d2328" : "white"
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
@@ -145,6 +146,7 @@ FocusScope {
             Text {
                 width: parent.width
                 text: preview.g.title || ""
+                textFormat: Text.PlainText
                 color: "white"
                 font.family: Theme.displayFont
                 font.pixelSize: Theme.textTitle

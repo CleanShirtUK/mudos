@@ -223,6 +223,7 @@ FocusScope {
             maximumLineCount: 2
             elide: Text.ElideRight
             text: stack.blades[stack.current] ? (stack.blades[stack.current].title || stack.blades[stack.current].name) : ""
+            textFormat: Text.PlainText
             color: "white"
             font.family: Theme.displayFont
             font.pixelSize: stack.header * 0.38

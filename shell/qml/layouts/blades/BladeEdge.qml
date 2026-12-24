@@ -62,6 +62,7 @@ Item {
         rotation: 90
         transformOrigin: Item.TopLeft
         text: edge.label.toLowerCase()
+        textFormat: Text.PlainText
         color: edge.coloured ? Qt.darker(edge.tint, 1.9) : "#5b6368"
         font.family: Theme.displayFont
         font.pixelSize: edge.labelSize

@@ -347,7 +347,7 @@ FocusScope {
             readonly property int columns: width / 4 - gap < 340 ? 3 : 4
             // Rows as many as last time (remembered): the cards keep their size
             // as the stores answer.
-            readonly property int rows: Math.max(1, Math.ceil(Math.max(count, view.remembered.cards) / columns))
+            readonly property int rows: Math.max(1, Math.ceil(Math.max(cardModel.count, view.remembered.cards) / columns))
             cellWidth: width / columns
             cellHeight: Math.min(260, height / rows)
             model: cardModel

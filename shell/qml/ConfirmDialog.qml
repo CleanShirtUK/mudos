@@ -54,6 +54,7 @@ FocusScope {
             Text {
                 width: parent.width
                 text: dialog.title
+                textFormat: Text.PlainText
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -64,6 +65,7 @@ FocusScope {
                 width: parent.width
                 visible: !!dialog.body
                 text: dialog.body
+                textFormat: Text.PlainText
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

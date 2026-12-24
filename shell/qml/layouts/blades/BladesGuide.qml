@@ -154,6 +154,7 @@ FocusScope {
             maximumLineCount: 2
             elide: Text.ElideRight
             text: root.blades[root.current].title
+            textFormat: Text.PlainText
             color: "white"
             font.family: Theme.displayFont
             font.pixelSize: 40

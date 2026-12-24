@@ -68,6 +68,7 @@ Item {
                 Text {
                     width: parent.width
                     text: card.game.title || ""
+                    textFormat: Text.PlainText
                     color: "white"
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall

@@ -227,7 +227,7 @@ FocusScope {
                     Text {
                         anchors.centerIn: parent
                         visible: pic.status !== Image.Ready
-                        text: row.f ? row.f.name.slice(0, 1).toUpperCase() : "+"
+                        text: row.f ? (row.f.name || "?").slice(0, 1).toUpperCase() : "+"
                         color: "white"
                         font.family: Theme.font
                         font.pixelSize: 30
@@ -236,7 +236,7 @@ FocusScope {
                     Image {
                         id: pic
                         anchors.fill: parent
-                        source: row.f ? row.f.avatar : ""
+                        source: row.f ? row.f.avatar || "" : ""
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         visible: status === Image.Ready
@@ -256,7 +256,8 @@ FocusScope {
                     spacing: 4
                     Text {
                         width: parent.width
-                        text: row.f ? row.f.name : view.networkName(row.modelData.network.id)
+                        textFormat: Text.PlainText
+                        text: row.f ? row.f.name || "" : view.networkName(row.modelData.network.id)
                         color: view.onBlade ? "#1a2024" : row.current ? Theme.selectedText : Theme.text
                         fontSizeMode: Text.HorizontalFit
                         minimumPixelSize: Math.round(Theme.textSmall * 0.8)

@@ -69,6 +69,7 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18
                       bottomMargin: 18 + root.footReserve }
             text: root.titled ? root.title : ""
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: root.kind === "hero" ? Theme.textTitle : Theme.textBody
