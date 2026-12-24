@@ -1113,6 +1113,8 @@ class Library:
                     await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
                 except TimeoutError:
                     log.warning("saves of %s took too long to come down; starting anyway", game_id)
+                    if self.ctx.saves.busy(game_id):    # another sync of them, still going
+                        raise RpcError("Its saves are still syncing. Try again in a moment.", code=409) from None
                 if self.ctx.saves.in_conflict(game_id):
                     # Not started over saves the player may not want: the
                     # shell asks which to keep, then starts it.

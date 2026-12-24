@@ -1,0 +1,353 @@
+"""When it is not certain which save is newer, neither is overwritten: the
+player is asked. Every route, against in-memory stand-ins for Ludusavi with a
+home server, legendary with Epic's cloud, and RomM."""
+import asyncio
+import os
+import tempfile
+import threading
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from mudosd.providers.base import ProviderError
+from mudosd.rpc import RpcError
+from mudosd.saves import CloudSaves, SyncConflict
+
+
+class Case(unittest.TestCase):
+    provider = "epic"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.state = {}
+        self.game = {"id": f"{self.provider}:1", "key": "1", "title": "G", "provider": self.provider, "installed": True,
+                     "install_path": "/g", "extra": {"appName": "1", "rom_id": 1}}
+        self.library = SimpleNamespace(providers={}, _check_not_changing=lambda _g: None)
+        self.running = None
+        self.saves = CloudSaves(SimpleNamespace(
+            paths=SimpleNamespace(games=self.dir / "Games", config=self.dir / "config"), rpc=mock.Mock(),
+            launcher=SimpleNamespace(state=lambda: self.running), library=self.library,
+            db=SimpleNamespace(setting=lambda k, d=None: self.state.get(k, d), set_setting=self.state.__setitem__,
+                               game=lambda _i: self.game)))
+        self.save = self.dir / "live/slot1"
+        self.save.parent.mkdir()
+
+    def here(self, text=None):
+        if text is not None:
+            self.save.write_text(text)
+        return self.save.read_text() if self.save.exists() else None
+
+    def copies(self):
+        return [p.read_text() for p in (self.dir / "Games/saves/snapshots").rglob("*slot1")]
+
+
+class HomeServer(Case):
+    """Ludusavi: a local backup beside the live saves, and the server's copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.server, self.fails = None, ""
+        self.saves.home = SimpleNamespace(api=self.api, checks=self.checks, local=self.dir / "Games/saves/home")
+        self.saves._home_name = mock.AsyncMock(return_value="G")
+        self.saves._home_prefix = lambda _g: []
+
+    def backup(self, text=None):
+        path = self.saves.home.local / "G/slot1"
+        if text is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            (path.parent / "mapping.yaml").write_text("name: G\n")
+            path.write_text(text)
+        return path.read_text() if path.exists() else None
+
+    async def api(self, *args):
+        what = args[1] if args[0] == "cloud" else args[0]
+        if "--preview" not in args and self.fails.startswith(what):
+            if what == "restore":
+                self.here("half")
+            if self.fails.endswith("slow"):
+                await asyncio.sleep(60)
+            return {"errors": {"cloudSyncFailed": {}}}
+        if args[:3] == ("cloud", "upload", "--preview"):
+            return {"cloud": {"slot1": {}} if self.server not in (None, self.backup()) else {}}
+        if what == "upload":
+            self.server = self.backup()
+        elif what == "download":
+            self.backup(self.server)
+        elif what == "restore":
+            self.here(self.backup())
+        elif "--preview" not in args:
+            self.backup(self.here())
+        if self.here() is None:
+            return {"games": {}}
+        change = "Same" if self.here() == self.backup() else "New" if self.backup() is None else "Different"
+        return {"games": {"G": {"change": change, "files": {str(self.save): {}}}}}
+
+    async def checks(self, *commands):
+        return [await self.api(*c) for c in commands]
+
+    def sync(self, direction="up", force=False, timeout=None):
+        async def go():
+            await asyncio.wait_for(self.saves._home(self.game, direction, force), timeout)
+        asyncio.run(go())
+
+    def assert_asked(self, here, server):
+        for direction in ("down", "up"):
+            with self.assertRaises(SyncConflict):
+                self.sync(direction)
+            self.assertEqual((self.here(), self.server), (here, server))
+
+    def agreed(self):
+        self.here("1h")
+        self.sync()
+        self.assertEqual(self.server, "1h")
+
+    def test_one_side_changed(self):
+        self.agreed()
+        self.here("2h")
+        self.sync()
+        self.assertEqual(self.server, "2h")
+        self.server = "3h"
+        self.sync("down")
+        self.assertEqual(self.here(), "3h")
+        self.assertEqual(self.copies(), ["2h"])
+
+    def test_download_failed_or_too_slow_then_played(self):
+        for fails, error in (("download", ProviderError), ("download slow", TimeoutError),
+                             ("restore", ProviderError), ("restore slow", TimeoutError)):
+            with self.subTest(fails):
+                self.agreed()
+                self.server, self.fails = "2h there", fails
+                with self.assertRaises(error):
+                    self.sync("down", timeout=0.2)
+                self.assertEqual((self.here(), self.backup()), ("1h", "1h"))
+                self.fails = ""
+                self.here("9h here")
+                self.assert_asked("9h here", "2h there")
+                self.sync("down", force=True)
+                self.assertEqual(self.here(), "2h there")
+                self.assertIn("9h here", self.copies())
+                self.server = None
+                self.save.unlink()
+                self.backup("")
+
+    def test_upload_failed_then_another_console_played(self):
+        self.agreed()
+        self.here("5h here")
+        self.fails = "upload"
+        with self.assertRaises(ProviderError):
+            self.sync()
+        self.fails, self.server = "", "8h there"
+        self.assert_asked("5h here", "8h there")
+
+    def test_upload_failed_and_nobody_else_played(self):
+        self.agreed()
+        self.here("5h here")
+        self.fails = "upload"
+        with self.assertRaises(ProviderError):
+            self.sync()
+        self.fails = ""
+        self.sync()
+        self.assertEqual(self.server, "5h here")
+
+    def test_nothing_to_tell_by(self):
+        self.here("5h here")
+        self.server = "8h there"
+        self.assert_asked("5h here", "8h there")
+
+    def test_new_console_or_saves_gone(self):
+        self.server = "8h there"
+        self.sync("down")
+        self.assertEqual(self.here(), "8h there")
+        self.save.unlink()
+        self.sync("down")
+        self.assertEqual(self.here(), "8h there")
+
+    def test_state_left_by_an_older_release(self):
+        self.here("9h here")
+        self.backup("2h there")
+        self.server = "2h there"
+        self.state["saves:epic:1"] = {"homeRestoreOwed": True}
+        self.assert_asked("9h here", "2h there")
+        self.backup("9h here")
+        self.state["saves:epic:1"] = {"homePending": True}
+        self.assert_asked("9h here", "2h there")
+
+    def test_power_cut_during_a_download(self):
+        self.agreed()
+        self.saves._keep_agreed("G")
+        self.backup(None)
+        self.backup("half")
+        self.server = "2h there"
+        self.sync("down")
+        self.assertEqual((self.here(), self.backup()), ("2h there", "2h there"))
+        self.assertFalse(self.saves._agreed_copy("G").exists())
+
+    def test_resolving_waits_for_the_game_to_end(self):
+        self.running = {"gameId": "epic:1"}
+        with self.assertRaisesRegex(RpcError, "Quit the game"):
+            asyncio.run(self.saves.rpc_resolve("epic:1", "cloud"))
+
+    def test_uninstall_does_not_go_on_over_a_sync(self):
+        async def go():
+            async with self.saves._locks.setdefault("epic:1", asyncio.Lock()):
+                with self.assertRaisesRegex(RpcError, "still syncing"):
+                    await self.saves.wait_pending("epic:1", timeout=0.01)
+        asyncio.run(go())
+
+    def test_prefix_saves_are_moved_whatever_their_size_or_not_at_all(self):
+        prefix = self.dir / "Games/prefixes/local-1"
+        save = prefix / "drive_c/users/steamuser/slot1"
+        save.parent.mkdir(parents=True)
+        save.write_text("80h")
+        with mock.patch("mudosd.saves.shutil.move", side_effect=OSError(28, "full")), \
+                self.assertLogs("mudosd.saves", "WARNING"):
+            self.assertFalse(self.saves.keep_prefix_saves("local:1", prefix))
+        self.assertTrue(save.is_file())
+        self.assertTrue(self.saves.keep_prefix_saves("local:1", prefix))
+        self.assertEqual(self.copies(), ["80h"])
+
+
+class EpicCloud(Case):
+    """legendary as 0.20.34 behaves: dates only, told in its log."""
+
+    def setUp(self):
+        super().setUp()
+        self.cloud, self.stop = None, False
+        self.library.providers["epic"] = SimpleNamespace(
+            _json=mock.AsyncMock(return_value={"game": {"cloud_save_folder": "x"}}),
+            session=mock.AsyncMock(return_value={}), _run=self.legendary)
+        patch = mock.patch("mudosd.saves.epic_save_path", return_value=self.save.parent)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def here(self, text=None, at=None):
+        if text is not None:
+            super().here(text)
+            os.utime(self.save, (at, at))
+        return super().here()
+
+    async def legendary(self, *args, timeout, said):
+        here = self.save.stat().st_mtime if self.save.exists() else 0
+        date = lambda t: datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%d %H:%M:%S")
+        if "--force-download" in args:
+            self.save.unlink(missing_ok=True)
+            if self.stop:
+                raise ProviderError("gone")
+            self.here(*self.cloud)
+        elif "--force-upload" in args:
+            self.cloud = (self.here(), here)
+        elif self.cloud and here and abs(here - self.cloud[1]) < 60:
+            said.append("Save game is up to date, skipping...")
+        elif self.cloud or here:
+            said.append(f"- Cloud save date: {date(self.cloud[1]) if self.cloud else 'N/A'}\n")
+
+    def sync(self, direction="up", force=False):
+        asyncio.run(self.saves._epic(self.game, direction, force))
+
+    def test_one_side_changed(self):
+        self.here("1h", 1000)
+        self.sync()
+        self.cloud = ("2h", 5000)
+        self.sync("up")
+        self.assertEqual(self.here(), "1h")
+        self.sync("down")
+        self.assertEqual(self.here(), "2h")
+        self.here("2h01", 5030)             # within legendary's minute
+        self.sync("up")
+        self.assertEqual(self.cloud[0], "2h01")
+
+    def test_both_changed_whichever_is_newer(self):
+        for at in (4000, 9000):
+            self.here("1h", 1000)
+            self.sync("up", force=True)
+            self.here("3h here", at)
+            self.cloud = ("6h there", 6000)
+            for direction in ("down", "up"):
+                with self.assertRaises(SyncConflict):
+                    self.sync(direction)
+            self.assertEqual((self.here(), self.cloud[0]), ("3h here", "6h there"))
+
+    def test_nothing_to_tell_by(self):
+        self.here("5h here", 1000)
+        self.cloud = ("8h there", 9000)
+        with self.assertRaises(SyncConflict):
+            self.sync("down")
+        self.cloud = ("5h here", 1000)      # the same on both sides: that is the start
+        self.sync("down")
+        self.assertTrue(self.state["saves:epic:1"]["epicAgreed"])
+
+    def test_failed_download_puts_the_saves_back(self):
+        self.here("1h", 1000)
+        self.sync()
+        self.cloud, self.stop = ("2h", 5000), True
+        with self.assertRaises(ProviderError):
+            self.sync("down")
+        self.assertEqual(self.here(), "1h")
+
+
+class GogCloud(Case):
+    provider = "gog"
+
+    def test_conflict_is_only_in_its_log(self):
+        self.game["extra"] = {"gogId": "1"}
+        self.saves._gog_cache["1"] = [{"name": "a", "location": "x"}]
+        self.library.providers["gog"] = SimpleNamespace(_cli=lambda *a: list(a))
+
+        async def run(_argv, timeout, said):
+            said.append("[SAVES] WARNING: Files in conflict force downloading or uploading of files")
+            return "1700000000.5"
+        with mock.patch("mudosd.saves.gog_save_path", return_value=self.save.parent), \
+                mock.patch("mudosd.saves.procutil.run", run), self.assertRaises(SyncConflict):
+            asyncio.run(self.saves._gog(self.game, "up", False))
+        self.assertNotIn("gogTs", self.state.get("saves:gog:1", {}))
+
+
+class RomM(Case):
+    provider = "romm"
+
+    def test_two_different_saves_for_one_slot(self):
+        roms, where = self.dir / "Games/romm/snes/7", self.dir / "Games/saves/7"
+        roms.mkdir(parents=True)
+        where.mkdir(parents=True)
+        (roms / "Game.sfc").write_bytes(b"rom")
+        (where / "Game.sav").write_text("one")
+        (where / "Game.srm").write_text("one")
+        game = {**self.game, "install_path": str(roms)}
+        self.assertEqual(list(self.saves._retro_files(game)[1]), ["autosave"])
+        (where / "Game.srm").write_text("two")
+        with self.assertRaisesRegex(ProviderError, "Game.sav and Game.srm"):
+            self.saves._retro_files(game)
+
+    def test_a_download_stopped_at_launch_writes_nothing_later(self):
+        release, fetching = threading.Event(), threading.Event()
+
+        def call(_method, path, *_a, raw=False, **_k):
+            if raw:
+                fetching.set()
+                release.wait(5)
+                return b"cloud"
+            return {"session_id": 1, "operations": [
+                {"action": "download", "save_id": 1, "file_name": "x.srm", "slot": "autosave"}]}
+        self.saves._device = mock.AsyncMock(return_value="d")
+        self.saves._romm_call = call
+        self.saves._retro_files = lambda _g: (self.dir / "live/Game", {"autosave": self.save})
+        self.here("mine")
+
+        async def go():
+            work = asyncio.create_task(self.saves._romm(self.game, "down", False))
+            await asyncio.to_thread(fetching.wait, 5)
+            work.cancel()
+            await asyncio.sleep(0.05)
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await work
+        asyncio.run(go())
+        self.assertEqual(self.here(), "mine")
+
+
+if __name__ == "__main__":
+    unittest.main()

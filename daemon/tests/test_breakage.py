@@ -25,7 +25,7 @@ from mudosd.providers import emulation, romm
 from mudosd.providers.base import ProviderError
 from mudosd.providers.local import LocalGameProvider
 from mudosd.providers.romm import RommProvider
-from mudosd.saves import CloudSaves, SyncConflict
+from mudosd.saves import CloudSaves
 from mudosd.rpc import RpcError, RpcServer
 
 
@@ -411,36 +411,6 @@ class SavesKept(unittest.TestCase):
         with self.assertLogs("mudosd.saves", "WARNING"):
             answer = asyncio.run(self.saves.rpc_sync("romm:1"))
         self.assertEqual((answer["state"], answer["message"]), ("error", "RomM error 500."))
-
-    def test_home_saves_never_throw_away_play_after_a_failed_download(self):
-        save = self.dir / "slot1"
-        save.write_text("old")
-        down = [True]
-
-        async def api(*args):
-            if args[0] == "cloud" and args[1] == "download" and down[0]:
-                return {"errors": {"cloudSyncFailed": {}}}
-            if args[0] == "restore":
-                save.write_text("server")
-            return {"games": {"G": {"change": "Different", "files": {str(save): {}}}}}
-
-        async def checks(*commands):
-            return [await api(*c) for c in commands]
-        self.saves.home = SimpleNamespace(api=api, checks=checks, target="nas")
-        self.saves._home_name = mock.AsyncMock(return_value="G")
-        self.saves._home_prefix = lambda _g: []
-        with self.assertRaises(ProviderError):
-            asyncio.run(self.saves._home(self.game, "down", True))
-        down[0] = False
-        save.write_text("3 hours more")
-        os.utime(save, (1, 1))
-        for direction in ("up", "down"):
-            with self.assertRaises(SyncConflict):
-                asyncio.run(self.saves._home(self.game, direction, False))
-            self.assertEqual(save.read_text(), "3 hours more")
-        asyncio.run(self.saves._home(self.game, "down", True))      # the player keeps the server's
-        self.assertEqual(save.read_text(), "server")
-        self.assertIn("3 hours more", [p.read_text() for p in (self.dir / "Games/saves/snapshots").rglob("*slot1")])
 
     def test_never_left_syncing(self):
         async def run():

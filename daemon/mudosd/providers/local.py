@@ -276,10 +276,12 @@ class LocalGameProvider(Provider):
             m = {}
         if m.get("exeRoot") == "prefix":
             # Installed into its prefix: the prefix is the game. Its user
-            # folders (saves) are copied aside first, then it goes too.
+            # folders (saves) are moved aside first, then it goes too.
             prefix = self.prefix(key)
-            if prefix.is_dir() and hasattr(self.ctx, "saves"):
-                await asyncio.to_thread(self.ctx.saves._snapshot_prefix_users, game["id"], prefix)
+            if (prefix.is_dir() and hasattr(self.ctx, "saves")
+                    and not await asyncio.to_thread(self.ctx.saves.keep_prefix_saves, game["id"], prefix)):
+                raise ProviderError("Its saves could not be moved somewhere safe, so it was not uninstalled. "
+                                    "Free some space, then try again.")
             await asyncio.to_thread(shutil.rmtree, prefix, True)
         await asyncio.to_thread(shutil.rmtree, folder)
 

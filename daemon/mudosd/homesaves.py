@@ -14,12 +14,14 @@ The local backups are in Games/saves/home.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import tempfile
 import time
@@ -748,12 +750,17 @@ class HomeSaves:
         bin_path = self._ludusavi_bin()
         proc = await asyncio.create_subprocess_exec(
             bin_path, "--config", str(self.config), update, *args, "--api",
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            start_new_session=True)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout)
-        except TimeoutError:
-            proc.kill()
+        except (TimeoutError, asyncio.CancelledError) as stopped:
+            # With the rclone it started: neither writes a save after this.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
             await proc.wait()
+            if isinstance(stopped, asyncio.CancelledError):
+                raise
             raise procutil.CommandError([bin_path, *args], -1, "timed out") from None
         def json_in(data: bytes) -> str:
             text = data.decode(errors="replace")

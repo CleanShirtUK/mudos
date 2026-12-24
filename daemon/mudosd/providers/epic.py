@@ -86,10 +86,10 @@ class EpicProvider(Provider):
         return {"LEGENDARY_CONFIG_PATH": str(config)}
 
     async def _run(self, *args: str, timeout: float = 300, input: bytes | None = None,
-                   env: dict[str, str] | None = None) -> str:
+                   env: dict[str, str] | None = None, said: list[str] | None = None) -> str:
         try:
             return await procutil.run([self.exe, *args], env={**self._env(), **(env or {})},
-                                      input=input, timeout=timeout)
+                                      input=input, timeout=timeout, said=said)
         except procutil.CommandError as err:
             problem = login_problem(err.output) if args[0] != "auth" else ""
             raise ProviderError(problem or _last_error(err.output) or str(err)) from err
