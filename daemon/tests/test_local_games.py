@@ -268,7 +268,10 @@ class LocalProvider(ProviderTestCase):
         self.assertEqual(folder.parent, self.ctx.paths.games / "local")
         m = json.loads((folder / MANIFEST).read_text())
         self.assertEqual((m["exe"], m["platform"], m["source"]), ("hollow.x86_64", "linux", "folder"))
+        self.assertEqual((folder / MANIFEST).stat().st_mode & 0o777, 0o600)     # its arguments can hold a password
+        (folder / MANIFEST).chmod(0o644)            # an earlier version's
         cat = asyncio.run(self.p.catalogue())
+        self.assertEqual((folder / MANIFEST).stat().st_mode & 0o777, 0o600)
         self.assertEqual([(e["key"], e["installed"]) for e in cat], [(key, True)])
         spec = asyncio.run(self.p.launch(self.game(key)))
         self.assertEqual(spec.argv, [str((folder / "hollow.x86_64").resolve())])

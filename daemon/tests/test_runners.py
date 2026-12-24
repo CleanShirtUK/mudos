@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import os
+import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -216,6 +219,48 @@ class RunnersTests(unittest.TestCase):
                     asyncio.run(submit.call_args.args[3](Mock()))
             download.assert_not_called()
             extract.assert_not_called()
+
+    def test_two_installs_of_one_proton_do_not_share_a_download(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            root = ctx.paths.data / "tmp-runners"
+            root.mkdir(parents=True)
+            left, going = root / "GE-Proton1.tar.gz", root / "going"
+            left.write_bytes(b"cut off")
+            os.utime(left, (1, 1))
+            going.mkdir()
+            rel = {"tag": "GE-Proton9-99", "familyName": "GE-Proton", "assetName": "GE-Proton9-99.tar.gz",
+                   "url": "u", "shaUrl": "s", "size": 1}
+            ctx.runners._fetch_family = AsyncMock(return_value=[rel])
+            both = threading.Barrier(2, timeout=5)
+            seen = []
+
+            def download(_url, archive, _job):
+                archive.write_bytes(str(archive).encode())
+                both.wait()                 # both are downloaded before either is unpacked
+
+            def extract(archive, _dest):
+                seen.append((archive, archive.read_bytes() == str(archive).encode()))
+
+            async def install():
+                with patch.object(ctx.jobs, "submit") as submit:
+                    await ctx.runners.rpc_install("GE-Proton9-99")
+                await asyncio.gather(ctx.runners.ensure_family("ge-proton"), submit.call_args.args[3](Mock()))
+            with patch.object(runners, "_download_file", download), patch.object(runners, "_verify_checksum"), \
+                 patch.object(runners, "_extract_archive", extract):
+                asyncio.run(install())
+            self.assertEqual([whole for _, whole in seen], [True, True])
+            self.assertNotEqual(seen[0][0], seen[1][0])
+            self.assertEqual({a.name for a, _ in seen}, {"GE-Proton9-99.tar.gz"})
+            self.assertEqual(list(root.iterdir()), [going])       # nothing left, nor touched
+
+    def test_launch_arguments_script_is_private(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            script = ctx.runners._write_aurelia_arg_script("steam:1", ["-login", "fake pass"])
+            self.assertEqual(script.stat().st_mode & 0o777, 0o700)
+            out = subprocess.run([script, "printf", "%s|"], capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, "-login|fake pass|")
 
 
 class Checksums(unittest.TestCase):

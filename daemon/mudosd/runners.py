@@ -10,6 +10,7 @@ all providers (Steam, Epic, GOG, Xodus, Flatpak, Emulators, Ports, PS5).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -309,11 +311,10 @@ class RunnerManager:
     def _write_aurelia_arg_script(self, game_id: str, args: list[str]) -> Path:
         safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
         scripts_dir = self.ctx.paths.runtime / "mudos" / "launch-scripts"
-        scripts_dir.mkdir(parents=True, exist_ok=True)
         path = scripts_dir / f"{safe}.sh"
         quoted = " ".join(shlex.quote(a) for a in args)
-        path.write_text(f"#!/bin/sh\nexec \"$@\" {quoted}\n")
-        path.chmod(0o755)
+        # The player's arguments can hold a password: for the console's user only.
+        write_private(path, f"#!/bin/sh\nexec \"$@\" {quoted}\n".encode(), 0o700)
         return path
 
     # ---- GitHub release catalogue & downloader -----------------------------
@@ -417,6 +418,17 @@ class RunnerManager:
         self.ctx.rpc.notify("runners.changed", out)
         return out
 
+    def _download_folder(self) -> Path:
+        """A folder of its own for one download: the same Proton can be asked
+        for twice at once, and what was checked must be what is unpacked."""
+        root = self.ctx.paths.data / "tmp-runners"
+        root.mkdir(parents=True, exist_ok=True)
+        for left in root.iterdir():         # by a power cut, a day ago or more
+            with contextlib.suppress(OSError):
+                if time.time() - left.stat().st_mtime > 86400:
+                    shutil.rmtree(left) if left.is_dir() else left.unlink()
+        return Path(tempfile.mkdtemp(dir=root))
+
     async def ensure_family(self, family: str, job: "Job | None" = None) -> dict[str, Any] | None:
         """Return an installed runner for ``family``, downloading the latest release if absent."""
         existing = next((r for r in self.discover() if r["source"] == family), None)
@@ -428,9 +440,7 @@ class RunnerManager:
         rel = releases[0]
         dest_root = self.user_compat_dir
         dest_root.mkdir(parents=True, exist_ok=True)
-        tmp_dir = self.ctx.paths.data / "tmp-runners"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        archive = tmp_dir / rel["assetName"]
+        archive = self._download_folder() / rel["assetName"]
         if job:
             job.update(stage=f"Downloading {rel['familyName']} ({rel['tag']})", progress=0.0, total=rel["size"], force=True)
         try:
@@ -444,7 +454,7 @@ class RunnerManager:
                 job.update(stage=f"Extracting {rel['familyName']}", progress=-1, force=True)
             await asyncio.to_thread(_extract_archive, archive, dest_root)
         finally:
-            archive.unlink(missing_ok=True)
+            shutil.rmtree(archive.parent, ignore_errors=True)
         self.ctx.rpc.notify("runners.changed", self.rpc_list())
         return next((r for r in self.discover() if r["source"] == family), None)
 
@@ -467,9 +477,7 @@ class RunnerManager:
                 return
             dest_root = self.user_compat_dir
             dest_root.mkdir(parents=True, exist_ok=True)
-            tmp_dir = self.ctx.paths.data / "tmp-runners"
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            archive = tmp_dir / rel["assetName"]
+            archive = self._download_folder() / rel["assetName"]
             job.update(stage=f"Downloading {rel['tag']}", progress=0.0, total=rel["size"], force=True)
             try:
                 if not rel["shaUrl"]:
@@ -480,7 +488,7 @@ class RunnerManager:
                 job.update(stage="Extracting Proton", progress=-1, force=True)
                 await asyncio.to_thread(_extract_archive, archive, dest_root)
             finally:
-                archive.unlink(missing_ok=True)
+                shutil.rmtree(archive.parent, ignore_errors=True)
             self.ctx.rpc.notify("runners.changed", self.rpc_list())
 
         return self.ctx.jobs.submit(f"runner:{family}:{rel['tag']}", rel["tag"], "runner", work).public()
@@ -608,6 +616,10 @@ def _extract_archive(archive: Path, dest_root: Path) -> None:
             if target.exists():
                 log.info("skipping extraction for already-installed runner directory: %s", target.name)
                 continue
-            entry.replace(target)
+            try:
+                entry.replace(target)
+            except OSError:
+                if not target.is_dir():
+                    raise       # else another install put it there just now
     finally:
         shutil.rmtree(staging, ignore_errors=True)
