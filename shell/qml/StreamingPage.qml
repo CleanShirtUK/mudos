@@ -6,7 +6,6 @@ SubPage {
     title: qsTr("Streaming")
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: streaming.currentPanel
-    asideMinHeight: streaming.listHeight
     loading: !streaming.loaded   // P8
     onRetry: () => { streaming.loadError = ""; streaming.refresh() }
     Connections {

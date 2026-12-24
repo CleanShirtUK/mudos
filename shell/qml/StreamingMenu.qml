@@ -10,7 +10,6 @@ FocusScope {
     property Item dialogParent: parent
     property var status: ({})
     readonly property var currentPanel: (menu.items[menu.currentIndex] || {}).panel || null
-    readonly property real listHeight: menu.contentHeight
     implicitHeight: menu.implicitHeight
 
     // P8: the page around this menu waits for the first answer (StreamingPage).

@@ -321,9 +321,9 @@ FocusScope {
     DetailPanel {
         id: panel
         anchors { left: menu.right; leftMargin: 48; right: parent.right; rightMargin: tab.side; top: menu.top }
-        // As tall as what it says, at least as tall as the list, never past the hints.
+        // As tall as what it says, never past the hints.
         maxHeight: parent.height - menu.y - 150
-        height: Math.min(maxHeight, Math.max(implicitHeight, menu.contentHeight))
+        height: Math.min(maxHeight, implicitHeight)
         detail: (tab.grouped[menu.currentIndex] || {}).panel || {}
     }
     HintBar {

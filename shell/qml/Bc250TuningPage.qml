@@ -11,7 +11,6 @@ SubPage {
         { button: "a", text: qsTr("Change") },
         { button: "b", text: qsTr("Back") },
     ]
-    asideMinHeight: menu.contentHeight
 
     property var hw: ({
         sensors: {},

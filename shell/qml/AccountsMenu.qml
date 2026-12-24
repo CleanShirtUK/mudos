@@ -19,7 +19,6 @@ FocusScope {
     property alias currentIndex: menu.currentIndex
     // The selected row's state, for a DetailPanel beside the list.
     readonly property var currentPanel: (menu.items[menu.currentIndex] || {}).panel || null
-    readonly property real listHeight: menu.contentHeight
     implicitHeight: menu.implicitHeight
 
     MenuList {

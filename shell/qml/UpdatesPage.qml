@@ -112,7 +112,6 @@ SubPage {
         ]).concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
         note: page.inSnapshot ? "" : page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
               : page.status.error || (page.release && page.release.notes ? page.release.notes.split("\n")[0] : "") })
-    asideMinHeight: 560
 
     MenuList {
         id: menu

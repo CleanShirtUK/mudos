@@ -41,5 +41,13 @@ class NoController(unittest.TestCase):
         self.assertIn("onStepChanged: Qt.callLater(() => { buttons.currentIndex = 0;", text)
 
 
+class SidePanels(unittest.TestCase):
+    def test_a_panel_is_as_tall_as_what_it_says(self):
+        # Two facts in a panel as tall as the list beside it: mostly empty.
+        for page in ("AccountsPage", "StreamingPage", "UpdatesPage", "Bc250TuningPage", "ControllersPage"):
+            self.assertNotIn("asideMinHeight", (QML / f"{page}.qml").read_text(), page)
+        self.assertNotIn("implicitHeight, menu.contentHeight", (QML / "SystemTab.qml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

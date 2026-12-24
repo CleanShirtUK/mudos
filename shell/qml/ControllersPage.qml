@@ -110,7 +110,6 @@ SubPage {
     }
 
     readonly property var selectedRow: allRows[list.currentIndex] || null
-    asideMinHeight: Math.min(list.contentHeight, page.height - 200)
     aside: {
         const r = selectedRow
         if (!r) return null

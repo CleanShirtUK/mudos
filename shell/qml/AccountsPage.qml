@@ -6,7 +6,6 @@ SubPage {
     title: qsTr("Accounts")
     hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: accounts.currentPanel
-    asideMinHeight: accounts.listHeight
 
     AccountsMenu {
         id: accounts
