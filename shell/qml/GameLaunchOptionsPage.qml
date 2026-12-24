@@ -94,6 +94,9 @@ SubPage {
         facts.push({ label: qsTr("Launch arguments"), value: page.opts.launchArgs || qsTr("None") })
         const envKeys = Object.keys(page.opts.env || {})
         facts.push({ label: qsTr("Extra settings"), value: envKeys.length ? envKeys.join(", ") : qsTr("None") })
+        // Where "Runs well" on the game's page comes from.
+        const compat = (Backend.games.get(page.gameId) || {}).compat
+        if (compat && compat.upstream) facts.push({ label: qsTr("How others rate it"), value: compat.upstream })
         if (page.tuning && page.tuning.umuId)
             facts.push({ label: qsTr("Known fix for this game"), value: page.tuning.hasFix ? qsTr("Used") : qsTr("None"),
                          tone: page.tuning.hasFix ? "good" : "" })
