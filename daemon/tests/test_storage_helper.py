@@ -221,6 +221,18 @@ at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release
         self.old_system()
         self.assertIn("another operating system", self.call("storage-format:sdzzb:GAMES", **env).stderr)
 
+    def test_a_second_drive_of_the_same_name_gets_its_own_folder(self):
+        """Every drive is offered the name MUDOS_GAMES; with one in, the
+        second was refused."""
+        self.command("mountpoint", f'[[ "${{@: -1}}" == "{self.base}/GAMES" ]]')
+        self.command("blkid", 'case "$*" in *UUID*) echo 1a2b3c4d-5e6f-7081;; *) exit 2;; esac')
+        for action in ("storage-format:sdzzb:GAMES", "storage-mount:sdzzb1"):
+            result = self.call(action)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mounts = [ln.split()[-1] for ln in self.log.read_text().splitlines() if ln.startswith("mount ")]
+            self.assertEqual(set(mounts), {f"{self.base}/GAMES-1a2b3c4d"}, action)
+            self.log.unlink()
+
     def test_a_swapped_disk_is_never_formatted(self):
         for asked in ("6", "", "x"):
             self.refused("storage-format:sdzzb:GAMES", "not the drive you chose", SEQ=asked)

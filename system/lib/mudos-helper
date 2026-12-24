@@ -215,6 +215,19 @@ storage_check_target() {
     [[ ! -e "$mnt" || -d "$mnt" ]] || storage_error "invalid storage directory: $mnt"
 }
 
+# Two drives can have the same name ("MUDOS_GAMES" is what each is offered):
+# the second one gets a folder of its own, by its file system's id.
+# <partition> <name>, sets mnt.
+storage_free_target() {
+    local id
+    mnt="/run/media/mudos/$2"
+    if mountpoint -q -- "$mnt" && ! findmnt -rn -M "$mnt" -S "$1" >/dev/null; then
+        id=$(blkid -p -s UUID -o value -- "$1" | tr -cd 'A-Za-z0-9') || true
+        [[ -n "$id" ]] || return 0
+        mnt+="-${id:0:8}"
+    fi
+}
+
 storage_mount_library() {
     local partpath=$1 label=$2 existing=$3 disk=$4 seq=$5
     storage_base
@@ -530,9 +543,6 @@ storage_format:*|storage-format:*)
     fi
     [[ -z $(lsblk -nr -o MOUNTPOINTS "$devpath" | tr -d '[:space:]') ]] ||
         storage_error "disk is still mounted: $devpath"
-    if mountpoint -q -- "$mnt"; then
-        storage_error "storage mountpoint already occupied: $mnt"
-    fi
     storage_same_disk "$devpath" "$seq" "$size"
     wipefs -af "$devpath"
     storage_same_disk "$devpath" "$seq" "$size"
@@ -556,6 +566,7 @@ storage_format:*|storage-format:*)
         mkfs.ext4 -F -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part"
     fi
     udevadm settle --timeout=10 || sleep 1
+    storage_free_target "$part" "$label"
     storage_mount_library "$part" "$label" "" "$devpath" "$seq"
     ;;
 storage_mount:*|storage-mount:*)
@@ -574,7 +585,8 @@ storage_mount:*|storage-mount:*)
     existing=$(lsblk -dnro MOUNTPOINTS "$partpath")
     lbl=$(lsblk -dnro LABEL "$partpath" | tr -cd 'A-Za-z0-9_-')
     [[ -n "$lbl" ]] || lbl="$part"
-    mnt=${existing:-/run/media/mudos/$lbl}
+    storage_free_target "$partpath" "$lbl"
+    mnt=${existing:-$mnt}
     storage_mount_library "$partpath" "$lbl" "$existing" "/dev/$parent" "$seq"
     ;;
 storage_eject:*|storage-eject:*)
