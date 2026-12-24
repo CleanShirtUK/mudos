@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from mudosd.jobs import JobQueue, file_lock
+from mudosd.rpc import RpcError
 
 
 class Harness:
@@ -54,6 +55,62 @@ class ControlTest(unittest.TestCase):
                 self.assertTrue(h.q.move(c.id, "back"))
                 self.assertEqual([j.game_id for j in h.q.jobs], ["romm:1", "romm:2", "romm:3"])
                 self.assertIn(("jobs.order", [a.id, b.id, c.id]), h.sent)
+        self.run_async(go())
+
+    def test_presses_while_a_download_is_still_stopping(self):
+        """Pause, cancel and resume take a moment to land; the last press wins."""
+        async def one(*presses):
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                h.q.start()
+                job = h.submit("epic:1")
+                await settle()
+                for press in presses:
+                    self.assertTrue(getattr(h.q, press)(job.id), press)
+                await settle()
+                h.q._runner.cancel()
+                return job.state
+        self.assertEqual(self.run_async(one("pause", "cancel")), "cancelled")
+        self.assertEqual(self.run_async(one("pause", "resume")), "running")
+
+    def test_cancel_wins_over_being_moved_aside(self):
+        async def go():
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                h.q.start()
+                a, b = h.submit("epic:1"), h.submit("epic:2")
+                await settle()
+                h.q.prioritise(b.id)
+                h.q.cancel(a.id)
+                await settle()
+                self.assertEqual((a.state, b.state), ("cancelled", "running"))
+                h.q._runner.cancel()
+        self.run_async(go())
+
+    def test_install_straight_after_cancel_is_a_new_download(self):
+        async def go():
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                h.q.start()
+                a = h.submit("epic:1")
+                await settle()
+                h.q.cancel(a.id)
+                b = h.submit("epic:1")
+                self.assertIsNot(a, b)
+                await settle()
+                self.assertEqual((a.state, b.state), ("cancelled", "running"))
+                h.q._runner.cancel()
+        self.run_async(go())
+
+    def test_uninstall_never_stands_for_a_download(self):
+        async def go():
+            with tempfile.TemporaryDirectory() as tmp:
+                h = Harness(tmp)
+                job = h.submit("epic:1")
+                h.q.pause(job.id)
+                with self.assertRaisesRegex(RpcError, "still downloading"):
+                    h.q.submit("epic:1", "Hades", "uninstall", h.work("epic:1"))
+                self.assertEqual(job.state, "paused")
         self.run_async(go())
 
     def test_running_job_cannot_be_moved(self):

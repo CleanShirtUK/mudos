@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Awaitable, Callable
 
+from .rpc import RpcError
+
 if TYPE_CHECKING:
     from .context import Context
 
@@ -31,6 +33,13 @@ _file_locks_guard = threading.Lock()
 SMALL_DOWNLOAD = 512 << 20
 SIDE_BY_SIDE = {"romm", "ports"}
 SIDE_SLOT = "+small"
+
+# Why something else cannot be done to a game yet, by what is being done to it.
+BUSY = {"install": "{} is still downloading. Cancel the download first.",
+        "update": "{} is being updated. Wait for it to finish, or cancel the update first.",
+        "uninstall": "{} is being uninstalled. Wait for it to finish.",
+        "move": "{} is being moved. Wait for it to finish."}
+
 
 def file_lock(path) -> threading.Lock:
     """One download thread per file at a time: a resumed download waits until
@@ -73,6 +82,11 @@ class Job:
                 "state": self.state, "stage": self.stage, "progress": self.progress,
                 "downloaded": self.downloaded, "total": self.total, "rate": self.rate,
                 "error": self.error, "resumable": self.resumable}
+
+    @property
+    def cancelling(self) -> bool:
+        """Cancelled by the player, its work not stopped yet."""
+        return self.state == "running" and getattr(self, "cancelled_by_player", False)
 
     def run_token(self) -> int:
         """Which run of the job this is: a download thread takes it when it
@@ -155,11 +169,14 @@ class JobQueue:
     def submit(self, game_id: str, title: str, kind: str,
                work: Callable[[Job], Awaitable[None]]) -> Job:
         for job in self.jobs:
-            if job.game_id == game_id and job.state in ("queued", "running"):
-                return job
-            if job.game_id == game_id and job.state == "paused":
-                self.resume(job.id)      # installing it again carries on
-                return job
+            if job.game_id != game_id or job.state not in ("queued", "running", "paused") or job.cancelling:
+                continue            # one still stopping after a cancel: this is a new one, after it
+            if job.kind != kind:
+                # Never the other job in its place (Uninstall on a paused
+                # download used to start the download again).
+                raise RpcError(BUSY.get(job.kind, "{} is busy. Wait for it to finish.").format(title), code=409)
+            self.resume(job.id)     # paused (or about to be): installing it again carries on
+            return job
         job = Job(game_id=game_id, title=title, kind=kind, _notify=self._push)
         job.work = work  # type: ignore[attr-defined]
         self.jobs.append(job)
@@ -176,6 +193,7 @@ class JobQueue:
                 return True
             if job.state == "running" and job._task:
                 job.cancelled_by_player = True   # type: ignore[attr-defined]
+                job._stop = ""       # a pause still on its way must not win over the cancel
                 # Cancelling the task leaves a download thread running (and
                 # holding its file lock) until the whole file arrived: halt
                 # this run so it stops at its next piece (v1 review P1-11).
@@ -208,13 +226,16 @@ class JobQueue:
         if job.state == "queued":
             job.update(state="paused", stage="Paused", rate=0.0, force=True)
             return True
-        if job.state == "running":
+        if job.state == "running" and not job.cancelling:
             self._interrupt(job, "pause")
             return True
         return False
 
     def resume(self, job_id: int) -> bool:
         job = self._job(job_id)
+        if job and job.state == "running" and job._stop == "pause":
+            job._stop = "requeue"        # still stopping: it goes back in the queue instead
+            return True
         if not job or job.state != "paused":
             return False
         job.update(state="queued", stage="", force=True)
@@ -245,7 +266,8 @@ class JobQueue:
             return True
         lane = self._lane(job)
         # One that would start over is not interrupted: this goes after it.
-        running = [j for j in self.jobs if j.state == "running" and self._lane(j) == lane and j.resumable]
+        running = [j for j in self.jobs if j.state == "running" and self._lane(j) == lane and j.resumable
+                   and not j.cancelling]
         self.jobs.remove(job)
         self.jobs.insert(0, job)
         for other in running:            # straight after the prioritised one
@@ -288,7 +310,7 @@ class JobQueue:
         beside the big download running there when it is small (a 30 MB GBA
         game is not stuck behind a 6 GB disc). "" when it must wait."""
         lane = self._lane(job)
-        if lane in self._held:
+        if lane in self._held or any(j.state == "running" and j.game_id == job.game_id for j in self.jobs):
             return ""
         if lane not in self._busy:
             return lane
