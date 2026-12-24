@@ -323,9 +323,11 @@ class RommProvider(Provider):
             return []
         if self._index is None:
             try:
-                self._index = json.loads(self._index_file.read_text())
+                kept = json.loads(self._index_file.read_text())
             except (OSError, ValueError):
-                self._index = []
+                kept = []
+            self._index = [r for r in kept if isinstance(r, dict) and _plain(r.get("file"))] \
+                if isinstance(kept, list) else []       # one from before names were checked
         return self._index
 
     async def fetch_rom(self, rom: dict, folder: Path, job, unpack: bool = True) -> list[Path]:
@@ -426,6 +428,8 @@ class RommProvider(Provider):
             rom = self._get_json(f"/api/roms/{extra['rom_id']}")
         except ProviderError:
             return None
+        if not isinstance(rom, dict) or not _plain(rom.get("fs_name")):
+            return None
         files = rom.get("files") or []
         if not 1 <= len(files) <= PER_FILE_MAX:
             return None
@@ -458,7 +462,7 @@ class RommProvider(Provider):
         if served and served != first:
             log.info("%s: RomM sends %s for one file; as one zip", game["title"], served)
             return None
-        return {"files": plan, "m3u": f"{rom.get('fs_name') or game['title']}.m3u"}
+        return {"files": plan, "m3u": f"{rom['fs_name']}.m3u"}
 
     def _download_files(self, rom_id, plan: dict, folder: Path, job) -> Path:
         """Each file of the plan into the game folder, skipping those already
@@ -569,7 +573,7 @@ class RommProvider(Provider):
                                    "later to carry on where it stopped.") from err
             part.unlink(missing_ok=True)
             if err.code == 416 and have:   # what was kept is no use: from the start
-                return self._download(path, dest, job, sha1)
+                return self._download_locked(path, dest, job, sha1, token)
             raise ProviderError(f"RomM could not send the game (error {err.code}).") from err
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as err:
             # What arrived stays: installing again carries on from it.
@@ -985,8 +989,12 @@ def _usable(rom: Any) -> bool:
     if not isinstance(rom, dict) or not isinstance(rom.get("id"), int):
         return False
     name = rom.get("fs_name")
-    return name is None and bool(rom.get("missing_from_fs")) or (
-        isinstance(name, str) and name not in ("", ".", "..") and not re.search(r"[/\0]", name))
+    return name is None and bool(rom.get("missing_from_fs")) or _plain(name)
+
+
+def _plain(name: Any) -> bool:
+    """A file name, with no folder in it."""
+    return isinstance(name, str) and name not in ("", ".", "..") and not re.search(r"[/\0]", name)
 
 
 def _unzip(archive: Path, folder: Path) -> None:

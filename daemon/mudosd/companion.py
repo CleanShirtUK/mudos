@@ -681,6 +681,13 @@ class Companion:
             raise PermissionError(rel)
         return target
 
+    def _entry(self, area: str, rel: str) -> Path:
+        """What to delete or rename: a link itself, never what it points to."""
+        folder, _, name = rel.replace("\\", "/").rstrip("/").rpartition("/")
+        path = self._resolve(area, rel)
+        entry = self._resolve(area, folder) / name if name not in ("", ".") else path
+        return entry if entry.is_symlink() else path
+
     def _list(self, area: str, rel: str) -> dict:
         folder = self._resolve(area, rel)
         if not folder.is_dir():
@@ -714,10 +721,10 @@ class Companion:
                 await writer.drain()
 
     async def _delete(self, area: str, rel: str) -> None:
-        path = self._resolve(area, rel)
+        path = self._entry(area, rel)
         if path in [r.resolve() for _, r in self._areas().values()]:
             raise PermissionError(rel)          # never a whole area
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
             raise FileNotFoundError(rel)
         if path.is_dir() and not path.is_symlink():
             await asyncio.to_thread(shutil.rmtree, path)
@@ -727,7 +734,7 @@ class Companion:
         self._changed(area)
 
     def _rename(self, area: str, rel: str, to: str) -> str:
-        path = self._resolve(area, rel)
+        path = self._entry(area, rel)
         name = safe_filename(to)
         if not name or path in [r.resolve() for _, r in self._areas().values()]:
             raise ValueError("That name cannot be used.")
@@ -780,7 +787,7 @@ def lan_peer(address: str) -> bool:
 def safe_filename(name: str) -> str:
     """A plain file name: no directories, no hidden files, no odd characters."""
     name = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
-    name = SAFE_NAME.sub("_", name).lstrip(".").strip()
+    name = SAFE_NAME.sub("_", name).lstrip(". ").strip()
     if len(name.encode("utf-8", "replace")) <= MAX_NAME:
         return name
     # Shortened by bytes, as the disk counts them, and with its extension.

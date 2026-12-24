@@ -329,8 +329,18 @@ class EmulationProvider(Provider):
             if not group:
                 continue
             dest_dir, members = group
-            for member in members:
-                target = dest_dir / member.name
+            places = {m: dest_dir / m.name for m in members}
+            if path in members and len(members) > 1:
+                # A disc sheet and its files keep their places beside each
+                # other, and go together or not at all; the sheet last.
+                if any(path.parent not in m.parents for m in members):
+                    log.info("inbox: %r stays: it uses files of another folder", path.name)
+                    continue
+                places = {m: dest_dir / m.relative_to(path.parent) for m in [*members[1:], path]}
+                if any(t.exists() for t in places.values()):
+                    log.info("inbox: %r stays: some of its files are there already", path.name)
+                    continue
+            for member, target in places.items():
                 if target.exists():
                     continue
                 try:

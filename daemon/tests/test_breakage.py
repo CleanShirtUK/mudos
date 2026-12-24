@@ -11,6 +11,8 @@ import shutil
 import tempfile
 import threading
 import unittest
+import urllib.request
+import urllib.error
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +62,7 @@ class FilesInUse(unittest.TestCase):
         self.ctx.launcher.current = {"gameId": "romm:9", "via": "epic:1", "state": "running"}
         with self.assertRaisesRegex(RpcError, "Quit it first"):
             self.lib.rpc_uninstall("epic:1")
+
 
 
 class DamagedFiles(unittest.TestCase):
@@ -308,6 +311,33 @@ class RommOnABadNetwork(unittest.TestCase):
                     {**good, "fs_name": "/etc/x"}, {**good, "fs_name": ".."}, {**good, "fs_name": "a\0"}):
             self.assertFalse(romm._usable(bad), bad)
 
+    def test_part_the_server_will_not_carry_on_starts_over(self):
+        """HTTP 416 used to wait for its own lock for ever."""
+        self.part.write_bytes(b"R" * 1000)
+        self.part.with_name("Mario.sfc.part.tag").write_text('"one"')
+        RommServer.mode = "ok"
+        real, asked = urllib.request.urlopen, []
+
+        def urlopen(request, **kw):
+            asked.append(request.get_header("Range"))
+            if asked[-1]:
+                raise urllib.error.HTTPError(request.full_url, 416, "", {}, None)
+            return real(request, **kw)
+        with mock.patch("mudosd.providers.romm.urllib.request.urlopen", urlopen):
+            thread = threading.Thread(target=self.romm._download, daemon=True, args=(
+                "/api/roms/1/content/Mario.sfc", self.dir / "Mario.sfc", self.job()))
+            thread.start()
+            thread.join(5)
+        self.assertEqual((self.dir / "Mario.sfc").read_bytes(), RommServer.body)
+        self.assertEqual(asked, ["bytes=1000-", None])
+
+    def test_names_kept_from_before_they_were_checked(self):
+        rows = [{"id": 1, "file": "a.sfc"}, {"id": 2, "file": "../../x"}, {"id": 3, "file": "/etc/x"}, 5]
+        self.romm._index_file.write_text(json.dumps(rows))
+        self.assertEqual([r["id"] for r in self.romm.rom_index()], [1])
+        self.romm._get_json = lambda _p: {"fs_name": "../../evil", "files": [{"id": 1, "file_name": "a"}]}
+        self.assertIsNone(self.romm._file_plan({"title": "x", "extra": {"rom_id": 1}}))
+
     def test_downloaded_game_stays_when_the_server_drops_it(self):
         folder = self.dir / "Games/romm/snes/1"
         folder.mkdir(parents=True)
@@ -475,6 +505,20 @@ class OddFiles(unittest.TestCase):
         self.emulation.ctx = ctx
         self.emulation.systems = emulation.load_systems()
 
+    def test_a_disc_keeps_its_tracks_beside_it_or_stays_in_the_inbox(self):
+        folder = self.inbox / "psx"
+        (folder / "tracks").mkdir(parents=True)
+        (folder / "Game.cue").write_text('FILE "tracks/1.bin" BINARY\n')
+        (folder / "tracks/1.bin").write_text("mine")
+        (self.roms / "tracks").mkdir()
+        other = self.roms / "tracks/1.bin"
+        other.write_text("another game's")
+        self.emulation.sort_inbox()
+        self.assertEqual((other.read_text(), (folder / "Game.cue").exists()), ("another game's", True))
+        other.unlink()
+        self.emulation.sort_inbox()
+        self.assertEqual((other.read_text(), (self.roms / "Game.cue").exists()), ("mine", True))
+
     def test_a_disc_sheet_only_takes_its_own_files_with_it(self):
         text = f'FILE "../../saves/hero.srm" BINARY\nFILE "{self.save}" BINARY\nFILE "game.bin" BINARY\n'
         cue = self.roms / "game.cue"
@@ -603,6 +647,31 @@ class CompanionInput(unittest.TestCase):
             self.assertTrue(short.endswith(".sfc"))
         self.assertEqual(companion.safe_filename("Dr. Mario (v1.2).sfc"), "Dr. Mario (v1.2).sfc")
 
+    def test_names_that_read_as_the_folder_above(self):
+        for name in (". ..", ".. .", " . . ", "a/. .."):
+            self.assertEqual(companion._safe_relpath(name), "", name)
+        self.assertEqual(companion._safe_relpath("a/. .b"), "a/b")
+
+    def test_a_link_goes_not_what_it_points_to(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roms, inbox = Path(tmp) / "roms", Path(tmp) / "inbox"
+            roms.mkdir()
+            inbox.mkdir()
+            (roms / "game").mkdir()
+            (roms / "game/rom").touch()
+            service = companion.Companion.__new__(companion.Companion)
+            service._areas = lambda: {"roms": ("ROMs", roms), "inbox": ("Inbox", inbox)}
+            service._changed = lambda _a: None
+            for name, to in (("folder", roms / "game"), ("file", roms / "game/rom")):
+                (inbox / name).symlink_to(to)
+                self.assertEqual(service._rename("inbox", name, "x"), "x")
+                asyncio.run(service._delete("inbox", "x"))
+                self.assertEqual((list(inbox.iterdir()), (roms / "game/rom").is_file()), ([], True))
+            with self.assertRaises(PermissionError):
+                asyncio.run(service._delete("inbox", ""))
+            asyncio.run(service._delete("roms", "game/"))
+            self.assertEqual(list(roms.iterdir()), [])
+
     def test_negative_length_is_refused(self):
         with self.assertRaises(ValueError):
             companion._length({"content-length": "-5"})
@@ -636,6 +705,20 @@ class ModsKeepTheGamePlayable(unittest.TestCase):
             self.assertEqual(self.mods.rpc_status("epic:A")["mods"], [])
         self.profile.write_text('[1, {"id": "x"}, {"id": "..", "enabled": true}, {"id": "a1", "enabled": false}]')
         self.assertEqual([m["id"] for m in self.mods._profile("epic:A")], ["a1"])
+
+    def test_a_patch_outside_the_mods_folder(self):
+        folder = self.profile.parent / "a1"
+        folder.mkdir()
+        (folder / "patch.ips").touch()
+        (self.dir / "x.ips").touch()
+        mod = {"id": "a1", "enabled": True, "kind": "patch"}
+        for file, found in (("patch.ips", True), (str(self.dir / "x.ips"), False), ("../../x.ips", False), (None, False)):
+            self.profile.write_text(json.dumps([{**mod, "file": file}]))
+            if found:
+                self.assertEqual(self.mods.emulator_profile("epic:A")[0], folder / "patch.ips")
+            else:
+                with self.assertRaisesRegex(RpcError, "missing its patch file"):
+                    self.mods.emulator_profile("epic:A")
 
     def test_damaged_archive_says_so(self):
         inbox = self.dir / "Inbox/Mods"

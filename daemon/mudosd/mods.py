@@ -638,7 +638,10 @@ class Mods:
                 continue
             directory = folder / mod["id"]
             if mod.get("kind") == "patch":
-                patch = directory / mod["file"]
+                patch = directory / Path(str(mod.get("file"))).name
+                if not patch.is_file():
+                    raise RpcError(f"{mod.get('name') or 'A mod'} is missing its patch file. Remove it on the "
+                                   "game's Mods page, then add it again.", code=412)
             elif mod.get("kind") in {"textures", "content"}:
                 overlays.append(directory)
         return patch, overlays
