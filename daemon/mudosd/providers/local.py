@@ -141,6 +141,11 @@ class LocalGameProvider(Provider):
         return entries
 
     def _sweep_staging(self) -> None:
+        # Half-unpacked games an import cut short by a power cut left: hidden,
+        # as big as the game, and nothing carries on from them.
+        for d in self.root.glob(".import-*"):
+            if d.name.removeprefix(".import-") not in self._keys_taken:
+                shutil.rmtree(d, ignore_errors=True)
         if not self.staging.is_dir():
             return
         now = time.time()

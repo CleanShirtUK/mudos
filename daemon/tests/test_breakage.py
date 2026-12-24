@@ -20,6 +20,7 @@ from mudosd.library import Library
 from mudosd.mods import Mods
 from mudosd.providers import emulation
 from mudosd.providers.base import ProviderError
+from mudosd.providers.local import LocalGameProvider
 from mudosd.providers.romm import RommProvider
 from mudosd.saves import CloudSaves
 from mudosd.rpc import RpcError
@@ -496,6 +497,21 @@ class InstallsAfterARestart(unittest.TestCase):
         after = JobQueue(ctx)
         self.assertEqual(sorted(after.saved_installs()), [("epic:1", True), ("epic:2", False)])
         self.assertEqual(after.saved_storage, {"epic:1": "uuid:CARD"})
+
+
+class ImportCutShort(unittest.TestCase):
+    def test_what_it_left_is_removed_but_not_one_under_way(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name) / "local"
+        for name in (".import-left", ".import-busy", "game"):
+            (root / name).mkdir(parents=True)
+        local = LocalGameProvider(SimpleNamespace(paths=SimpleNamespace(install_root=lambda p: Path(tmp.name) / p,
+                                                                    games=Path(tmp.name)), rpc=mock.Mock()))
+        self.assertEqual(local.root, root)
+        local._keys_taken.add("busy")
+        local._sweep_staging()
+        self.assertEqual(sorted(p.name for p in root.iterdir()), [".import-busy", "game"])
 
 
 if __name__ == "__main__":
