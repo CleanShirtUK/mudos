@@ -596,6 +596,12 @@ class OddFiles(unittest.TestCase):
                 self.emulation.sort_inbox()
         self.assertEqual(move.call_count, 2)
 
+    def test_big_library_lists_on_a_full_disk(self):
+        db = Database(self.games / "library.db")
+        self.addCleanup(db.conn.close)
+        # Its default sorts in /var/tmp, on the console's own disk.
+        self.assertEqual(db.conn.execute("PRAGMA temp_store").fetchone()[0], 2)
+
     def test_name_that_is_not_text_leaves_only_itself_out(self):
         db = Database(self.games / "library.db")
         self.addCleanup(db.conn.close)
