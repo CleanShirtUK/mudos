@@ -224,7 +224,10 @@ void Backend::onReadyRead() {
             continue;
         }
         const auto pending = m_pending.take(msg.value("id").toInt());
-        const QString err = msg.value("error").toObject().value("message").toString();
+        QString err = msg.value("error").toObject().value("message").toString();
+        // An error without words (a bare timeout) is still one: taken for a
+        // success, a failed install said "Added to downloads".
+        if (err.isEmpty() && msg.contains("error")) err = QStringLiteral("The console service had a problem");
         const QJsonValue result = msg.value("result");
         // Development: MUDOS_SLOW_REPLIES=<ms> holds every reply that long, to
         // see each screen's loading state (docs/pop-in-inventory.md, "Check").

@@ -15,6 +15,7 @@ public:
     QLocalSocket *client = nullptr;
     QHash<QString, int> asked;
     QHash<QString, int> refuse;      // how many times each method still fails
+    QString says = "busy";           // its words for that
     QString path;
 
     explicit Service(const QString &p) : path(p) {
@@ -38,7 +39,7 @@ public:
         QJsonObject reply{{"jsonrpc", "2.0"}, {"id", m.value("id")}};
         if (refuse.value(method) > 0) {
             --refuse[method];
-            reply["error"] = QJsonObject{{"code", -32000}, {"message", "busy"}};
+            reply["error"] = QJsonObject{{"code", -32000}, {"message", says}};
         } else if (method == "library.list") {
             reply["result"] = QJsonArray{QJsonObject{{"id", "steam:1"}, {"title", "One"}}};
         } else if (method == "library.providers") {
@@ -80,6 +81,20 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(backend.games()->rowCount(), 1, 10000);
         QCOMPARE(service.asked.value("session.hello"), 2);
         QCOMPARE(service.asked.value("library.list"), 3);
+    }
+
+    // An error with no words is not a success.
+    void anErrorWithoutWords() {
+        Service service(dir.path() + "/s");
+        Backend backend(nullptr);
+        QTRY_VERIFY(backend.connected());
+        service.says = "";
+        service.refuse["library.install"] = 1;
+        QString said;
+        bool answered = false;
+        backend.callNative("library.install", {}, [&](const QJsonValue &, const QString &err) { answered = true; said = err; });
+        QTRY_VERIFY(answered);
+        QVERIFY(!said.isEmpty());
     }
 };
 
