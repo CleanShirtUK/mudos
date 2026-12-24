@@ -363,7 +363,7 @@ class RunnerManager:
                 tar_stem = re.sub(r"\.tar\.(gz|xz|zst)$", "", tar_name)
                 shas = [a for a in assets if str(a.get("name") or "").endswith((".sha512sum", ".sha256sum", ".sha256"))]
                 sha_asset = next(
-                    (a for a in shas if str(a.get("name") or "").startswith(tar_stem)),
+                    (a for a in shas if str(a.get("name") or "").startswith((tar_stem + ".", tar_name + "."))),
                     next((a for a in shas if "aarch64" not in str(a.get("name") or "").lower() and "arm64" not in str(a.get("name") or "").lower()), None),
                 )
                 out.append({
@@ -434,11 +434,12 @@ class RunnerManager:
         if job:
             job.update(stage=f"Downloading {rel['familyName']} ({rel['tag']})", progress=0.0, total=rel["size"], force=True)
         try:
+            if not rel["shaUrl"]:
+                raise _unchecked(rel["assetName"], "no checksum is published for it")
             await asyncio.to_thread(_download_file, rel["url"], archive, job)
-            if rel["shaUrl"]:
-                if job:
-                    job.update(stage=f"Verifying {rel['familyName']}", progress=-1, force=True)
-                await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
+            if job:
+                job.update(stage=f"Verifying {rel['familyName']}", progress=-1, force=True)
+            await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
             if job:
                 job.update(stage=f"Extracting {rel['familyName']}", progress=-1, force=True)
             await asyncio.to_thread(_extract_archive, archive, dest_root)
@@ -471,10 +472,11 @@ class RunnerManager:
             archive = tmp_dir / rel["assetName"]
             job.update(stage=f"Downloading {rel['tag']}", progress=0.0, total=rel["size"], force=True)
             try:
+                if not rel["shaUrl"]:
+                    raise _unchecked(rel["assetName"], "no checksum is published for it")
                 await asyncio.to_thread(_download_file, rel["url"], archive, job)
-                if rel["shaUrl"]:
-                    job.update(stage="Verifying checksum", progress=-1, force=True)
-                    await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
+                job.update(stage="Verifying checksum", progress=-1, force=True)
+                await asyncio.to_thread(_verify_checksum, archive, rel["shaUrl"])
                 job.update(stage="Extracting Proton", progress=-1, force=True)
                 await asyncio.to_thread(_extract_archive, archive, dest_root)
             finally:
@@ -542,21 +544,33 @@ def _download_file(url: str, dest: Path, job: "Job") -> None:
                 job.update(downloaded=done, total=total, progress=done / total if total else -1)
 
 
+def _unchecked(name: str, why: str) -> RpcError:
+    return RpcError(f"{name} could not be checked, so it was not installed: {why}. Try another version.")
+
+
+def _expected_digest(text: str, name: str) -> str:
+    """The digest a checksum file gives for ``name``: its own line, or a file
+    that is one bare digest. "" when there is none."""
+    rows = [line.split() for line in text.splitlines() if line.strip()]
+    for parts in rows:
+        # "digest  name", or "digest *name" for a file read as binary.
+        if len(parts) == 2 and parts[1].removeprefix("*").rsplit("/", 1)[-1] == name:
+            return parts[0].lower()
+    return rows[0][0].lower() if len(rows) == 1 and len(rows[0]) == 1 else ""
+
+
 def _verify_checksum(archive: Path, sha_url: str) -> None:
+    """Every source Mudos offers publishes a SHA-512 beside each download
+    (checked 24 Dec 2026), so one that is missing or unknown stops here."""
     req = urllib.request.Request(sha_url, headers={"User-Agent": "mudos"})
     with urllib.request.urlopen(req, timeout=20) as resp:
-        text = resp.read().decode(errors="replace")
-    expected = ""
-    for line in text.splitlines():
-        parts = line.strip().split()
-        if parts and (len(parts) == 1 or archive.name in line):
-            expected = parts[0].lower()
-            break
+        text = resp.read(1 << 20).decode(errors="replace")
+    expected = _expected_digest(text, archive.name)
     if not expected:
-        return
-    algo = "sha512" if len(expected) == 128 else "sha256" if len(expected) == 64 else ""
-    if not algo:
-        return
+        raise _unchecked(archive.name, "its checksum file does not name it")
+    algo = {128: "sha512", 64: "sha256"}.get(len(expected), "")
+    if not algo or not re.fullmatch(r"[0-9a-f]+", expected):
+        raise _unchecked(archive.name, "its checksum is of a kind Mudos does not know")
     h = hashlib.new(algo)
     with open(archive, "rb") as f:
         while chunk := f.read(1 << 20):
