@@ -365,6 +365,8 @@ Window {
     // (startCover) until the game's own state takes it over, or it fails.
     property string startingId: ""
     property bool startCover: false
+    property int startAttempt: 0           // an answer or a timer counts only for the start it belongs to
+    property bool startSyncing: false      // its saves are on their way first, which can take minutes
     readonly property var coverGame: { Backend.games.revision; return startCover && !runningId ? Backend.games.get(startingId) : runningGame }
     function launch(gameId) {
         const game = Backend.games.get(gameId)
@@ -374,13 +376,16 @@ Window {
         if (startingId) return
         savesChoiceId = ""
         coverStart(gameId)
+        const attempt = startAttempt
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
-            if (home.startingId !== gameId) return    // given up on
+            if (home.startAttempt !== attempt || home.startingId !== gameId) return    // given up on
             home.endStart()
             if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
         })
     }
-    function coverStart(gameId) {
+    function coverStart(gameId, syncing) {
+        ++startAttempt
+        startSyncing = !!syncing
         startingId = gameId
         startCover = true
         startShield.forceActiveFocus()
@@ -388,6 +393,7 @@ Window {
     }
     function endStart() {
         startPatience.stop()
+        startGiveUp.stop()
         startingId = ""
         dropStartCover()
     }
@@ -402,13 +408,14 @@ Window {
         id: startPatience
         interval: Busy.patience
         onTriggered: {
-            const id = home.startingId
-            if (!id || home.runningId) return
+            const attempt = home.startAttempt
+            if (!home.startingId || home.runningId) return
             startGiveUp.restart()
             Backend.call("library.running", {}, (r, e) => {
-                if (home.startingId !== id || home.runningId || r && r.gameId) return
+                if (home.startAttempt !== attempt || !home.startingId || home.runningId || r && r.gameId) return
                 startGiveUp.stop()
-                home.startFailed()
+                if (home.startSyncing) startPatience.restart()      // it answers, so the saves are still coming
+                else home.startFailed()
             })
         }
     }
@@ -431,9 +438,10 @@ Window {
             pick: (keep) => {
                 // The start screen again, over the sync that comes first.
                 const again = () => { home.startingId = ""; home.savesChoiceId = ""; launch(p.gameId) }
-                home.coverStart(p.gameId)
-                startPatience.stop()        // a sync may take minutes, and is answered
+                home.coverStart(p.gameId, true)
+                const attempt = home.startAttempt
                 Backend.call("saves.resolve", { gameId: p.gameId, keep: keep }, (r, err) => {
+                    if (home.startAttempt !== attempt || !home.startingId) return    // given up on
                     if (!err) { again(); return }
                     home.savesChoiceId = ""
                     home.endStart()

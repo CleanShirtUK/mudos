@@ -25,5 +25,15 @@ class InstallQuestions(unittest.TestCase):
         self.assertIn("Qt.callLater(home.nextChoice)", MAIN)
 
 
+class Starts(unittest.TestCase):
+    def test_an_old_start_never_ends_a_new_one(self):
+        self.assertIn("startGiveUp.stop()", function("endStart"))
+        self.assertIn("home.startAttempt !== attempt", function("launch"))
+        self.assertIn("home.startAttempt !== attempt", function("chooseSaves"))
+
+    def test_saves_that_never_answer_are_given_up_on(self):
+        self.assertNotIn("startPatience.stop()", function("chooseSaves"))
+
+
 if __name__ == "__main__":
     unittest.main()
