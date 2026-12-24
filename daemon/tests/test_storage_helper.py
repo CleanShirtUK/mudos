@@ -1,6 +1,7 @@
 """Exercise the root helper with fake block devices and harmless commands."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -142,6 +143,21 @@ esac
             self.assertNotIn("chown -R", log)
             self.assertIn("runuser -u mudos -- bash", log)
             self.log.unlink()
+
+    def test_another_linux_system_is_never_taken_over(self):
+        for at in (".", "@", "root"):
+            target = self.base / "GAMES"
+            release = target / at / "etc/os-release"
+            self.command("mount", f'printf "mount %s\\n" "$*" >> "$LOG"; mkdir -p "{release.parent}"; '
+                                  f'ln -sf ../usr/lib/os-release "{release}"')
+            result = self.call("storage-mount:sdb1")
+            self.assertNotEqual(result.returncode, 0, at)
+            self.assertIn("another operating system", result.stderr)
+            log = self.log.read_text()
+            self.assertIn("umount", log)
+            self.assertNotIn("chown", log)
+            self.log.unlink()
+            shutil.rmtree(target)
 
     def test_existing_mount_is_remounted_safely(self):
         target = self.base / "GAMES"

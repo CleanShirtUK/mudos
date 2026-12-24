@@ -97,6 +97,19 @@ storage_check_disk() {
     done <<< "${mounts//\\x0a/$'\n'}"
 }
 
+# A partition another Linux system lives on is never taken for games: making
+# its top folder the console user's breaks that system (sshd, sudo, polkit
+# refuse to run). Called with it mounted by this script; unmounts and refuses.
+storage_refuse_other_system() {
+    local at
+    for at in "$mnt" "$mnt"/@ "$mnt"/root; do
+        if [[ -e "$at/etc/os-release" || -L "$at/etc/os-release" || -e "$at/usr/lib/os-release" || -e "$at/etc/fstab" ]]; then
+            umount -- "$mnt" || true
+            storage_error "refusing a partition with another operating system: $1"
+        fi
+    done
+}
+
 # A fixed disk that holds another operating system (an EFI system, Microsoft
 # reserved or recovery partition, NTFS, BitLocker, APFS/HFS+) is never
 # formatted (v1 review P1-9). Removable drives (SD cards, USB) are the
@@ -136,6 +149,7 @@ storage_mount_library() {
             storage_error "storage mountpoint already occupied: $mnt"
         fi
         mount -o nosuid,nodev,noatime,exec "$partpath" "$mnt"
+        storage_refuse_other_system "$partpath"
     fi
     storage_check_target
     findmnt -rn -M "$mnt" -S "$partpath" >/dev/null ||
