@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <utility>
 #include <cerrno>
 #include <cmath>
 #include <fcntl.h>
@@ -183,6 +184,7 @@ public:
 
 signals:
     void button(int button, bool pressed, const QString &style);
+    void guideLost();
     // kind: 0 = move, 1 = tap/click, 2 = scroll
     void touchpad(int touchpad, int kind, float dx, float dy);
     void volumeKey(const QString &key, bool down);
@@ -337,12 +339,20 @@ private:
         }
     }
 
+    // A button nobody let go of: its pad went, or changed hands. Guide acts on
+    // being let go, so it is given up instead: a pad that dropped out with it
+    // held opened the menu by itself.
+    void letGo(int b, const QString &style) {
+        if (b == kGuide) emit guideLost();
+        else emit button(b, false, style);
+    }
+
     // Let go of whatever a grabbed pad holds: its buttons and the keys its
     // sticks press. A pad unplugged mid-grab left WASD or the mouse button
     // held, and the on-screen keyboard repeating a key (P2-25).
     void releaseHeld(SDL_JoystickID id, Grabbed &g) {
         for (auto [b, isDown] : g.down.asKeyValueRange())
-            if (isDown) emit button(b, false, style(id));
+            if (isDown) letGo(b, style(id));
         g.down.clear();
         for (int a : g.axes) axis(id, a, 0);
     }
@@ -353,6 +363,9 @@ private:
         for (auto [vbutton, isDown] : held.asKeyValueRange())
             if (isDown) emit button(vbutton, false, style(id));
         axisDown.remove(id);
+        // Nor does its stick go on moving the pointer.
+        for (int i = 0; i < 4; ++i)
+            if (stickFrom[i] == id) s_stick[i] = 0;
     }
 
     void releaseGrabs(bool reopen = true) {
@@ -614,7 +627,7 @@ private:
         ::close(engineFd);
         engineFd = -1;
         for (auto [id, pad] : enginePads.asKeyValueRange()) {
-            for (int b : pad.down) emit button(b, false, pad.style);
+            for (int b : pad.down) letGo(b, pad.style);
             releaseAxes(id);
         }
         enginePads.clear();
@@ -731,7 +744,7 @@ private:
             }
             for (auto [pid, pad] : enginePads.asKeyValueRange()) {
                 if (now.contains(pid)) continue;
-                for (int b : pad.down) emit button(b, false, pad.style);
+                for (int b : pad.down) letGo(b, pad.style);
                 releaseAxes(pid);
             }
             enginePads = now;
@@ -740,7 +753,10 @@ private:
         }
     }
 
+    SDL_JoystickID stickFrom[4] = {};    // whose value each of s_stick is
+
     void axis(SDL_JoystickID id, int axis, int value) {
+        if (axis >= SDL_GAMEPAD_AXIS_LEFTX && axis <= SDL_GAMEPAD_AXIS_RIGHTY) stickFrom[axis] = id;
         auto &held = axisDown[id];
         auto set = [&](int vbutton, bool down) {
             if (held.value(vbutton) == down) return;
@@ -832,6 +848,7 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent) {
     connect(&m_thread, &QThread::started, worker, &SdlWorker::run);
     connect(&m_thread, &QThread::finished, worker, &QObject::deleteLater);
     connect(worker, &SdlWorker::button, this, &Gamepad::onButton, Qt::QueuedConnection);
+    connect(worker, &SdlWorker::guideLost, this, &Gamepad::onGuideLost, Qt::QueuedConnection);
     connect(worker, &SdlWorker::touchpad, this, &Gamepad::onTouchpad, Qt::QueuedConnection);
     connect(worker, &SdlWorker::volumeKey, this, &Gamepad::volumeKey, Qt::QueuedConnection);
     connect(worker, &SdlWorker::engineMenu, this, &Gamepad::engineMenu, Qt::QueuedConnection);
@@ -973,13 +990,25 @@ QQuickItem *Gamepad::activeKeyboard() const {
     if (!window || !window->isVisible()) return nullptr;
     for (int i = m_keyboards.size() - 1; i >= 0; --i) {
         QQuickItem *kb = m_keyboards.at(i);
-        if (kb && kb->isVisible() && kb->window() == window) return kb;
+        if (!kb || !kb->isVisible() || kb->window() != window) continue;
+        // The web page's own, opened late behind a dialog.
+        if (webCovered() && m_interceptor->parentItem()->isAncestorOf(kb)) continue;
+        return kb;
     }
     return nullptr;
 }
 
+// A dialog over the page has the controller: the focus is neither in the page
+// nor on something the page is in.
+bool Gamepad::covered(const QQuickItem *page) const {
+    const QQuickItem *focus = page && page->window() ? page->window()->activeFocusItem() : nullptr;
+    return focus && focus->isVisible() && focus != page && !page->isAncestorOf(focus) && !focus->isAncestorOf(page);
+}
+
+bool Gamepad::webCovered() const { return m_interceptor && covered(m_interceptor->parentItem()); }
+
 bool Gamepad::itemPointer() const {
-    return m_pointerItem && !m_passthrough && !activeKeyboard() && m_pointerItem->window();
+    return m_pointerItem && !m_passthrough && !webCovered() && !activeKeyboard() && m_pointerItem->window();
 }
 
 void Gamepad::setPointerItem(QQuickItem *item) {
@@ -1165,6 +1194,9 @@ void Gamepad::setTarget(QQuickWindow *w) {
     if (w != m_target) {
         if (m_repeatKey) release(m_repeatKey);
         m_target = w;
+        // A dialog over a web page stops its pointer, and gives it back.
+        disconnect(m_focusWatch);
+        if (w) m_focusWatch = connect(w, &QQuickWindow::activeFocusItemChanged, this, &Gamepad::updatePointerTimer);
         emit targetChanged();
     }
     focusTarget();
@@ -1250,7 +1282,7 @@ void Gamepad::onTouchpad(int /*touchpad*/, int kind, float dx, float dy) {
         }
         return;
     }
-    if (activeKeyboard()) return;
+    if (activeKeyboard() || webCovered()) return;
     if (kind == 0) {
         emit touchpadPointerUsed();
         if (itemPointer()) {
@@ -1285,10 +1317,11 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     if (pressed && wasBlanked) { m_wakePresses.insert(button); return; }
     if (!pressed && m_wakePresses.remove(button)) return;
     if (button == kGuide) {
-        m_guideDown = pressed;
+        const bool wasDown = std::exchange(m_guideDown, pressed);
         if (pressed) {
             m_guideHeldFired = false;
             m_guideHold.start();
+        } else if (!wasDown) {      // given up already (onGuideLost)
         } else if (m_quickPointer) {
             endQuickPointer();      // neither the guide nor the power menu
         } else if (m_guideHold.isActive() || !m_guideHeldFired) {
@@ -1348,6 +1381,14 @@ void Gamepad::onButton(int button, bool pressed, const QString &style) {
     default: return;
     }
     pressed ? press(key) : release(key);
+}
+
+// Guide's controller went while it was held: neither the guide nor the power menu.
+void Gamepad::onGuideLost() {
+    if (m_wakePresses.remove(kGuide) || !m_guideDown) return;
+    m_guideDown = false;
+    m_guideHold.stop();
+    if (m_quickPointer) endQuickPointer();
 }
 
 void Gamepad::startQuickPointer() {
@@ -1417,7 +1458,7 @@ void Gamepad::sendKey(int key, bool pressed, bool autoRepeat) {
         return;
     }
 
-    if (m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window) {
+    if (m_interceptor && m_interceptor->isVisible() && m_interceptor->window() == window && !webCovered()) {
         QKeyEvent event(type, key, Qt::NoModifier, QString(), autoRepeat);
         QCoreApplication::sendEvent(m_interceptor, &event);
         if (event.isAccepted()) return;

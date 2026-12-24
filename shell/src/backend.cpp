@@ -10,6 +10,8 @@
 #include <QQmlEngine>
 #include <QTimer>
 
+#include <utility>
+
 Q_LOGGING_CATEGORY(lcBackend, "mudos.backend")
 
 namespace {
@@ -33,6 +35,11 @@ Backend::Backend(QObject *parent) : QObject(parent), m_games(new GameModel(this)
     m_reconnect.setInterval(1000);
     m_reconnect.setSingleShot(true);
     connect(&m_reconnect, &QTimer::timeout, this, &Backend::connectToDaemon);
+    m_greetAgain.setSingleShot(true);
+    connect(&m_greetAgain, &QTimer::timeout, this, &Backend::greet);
+    for (Reading *what : {&m_gamesRead, &m_providersRead}) what->retry.setSingleShot(true);
+    connect(&m_gamesRead.retry, &QTimer::timeout, this, &Backend::reloadGames);
+    connect(&m_providersRead.retry, &QTimer::timeout, this, &Backend::reloadProviders);
     connect(&m_socket, &QLocalSocket::connected, this, &Backend::onConnected);
     connect(&m_socket, &QLocalSocket::readyRead, this, &Backend::onReadyRead);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
@@ -44,6 +51,12 @@ Backend::Backend(QObject *parent) : QObject(parent), m_games(new GameModel(this)
             if (p.native) p.native({}, QStringLiteral("Lost connection to the console service"));
             if (p.callback.isCallable())
                 p.callback.call({QJSValue(), QJSValue(QStringLiteral("Lost connection to the console service"))});
+        }
+        // What was to be asked again was this connection's: the next asks afresh.
+        m_greetAgain.stop();
+        for (Reading *what : {&m_gamesRead, &m_providersRead}) {
+            what->retry.stop();
+            what->tries = 0;
         }
         emit connectedChanged();
         m_reconnect.start();
@@ -66,16 +79,7 @@ void Backend::onConnected() {
     // What the last connection left half sent: in front of the first answer it
     // made that unreadable, and the shell waited for the service for good.
     m_buffer.clear();
-    ++m_connection;
     greet();
-}
-
-// Run again a little later, unless the connection has changed by then (the
-// next one asks everything afresh).
-void Backend::askAgain(const std::function<void()> &ask) {
-    QTimer::singleShot(2000, this, [this, ask, connection = m_connection] {
-        if (connection == m_connection && m_socket.state() == QLocalSocket::ConnectedState) ask();
-    });
 }
 
 void Backend::greet() {
@@ -94,7 +98,7 @@ void Backend::greet() {
                [this](const QJsonValue &result, const QString &err) {
                    if (!err.isEmpty()) {
                        qCWarning(lcBackend) << "greeting refused:" << err;
-                       askAgain([this] { greet(); });
+                       if (m_socket.state() == QLocalSocket::ConnectedState) m_greetAgain.start(2000);
                        return;
                    }
                    s_greeted = true;
@@ -119,32 +123,42 @@ void Backend::reloadAll() {
     reloadProviders();
 }
 
-// Refused (the service still busy starting), it is asked again: without that
-// the library stayed empty until the next restart.
-void Backend::reloadGames() {
-    callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
+// Read a whole list. One read at a time and one retry: told to again while one
+// is out, it is read once more after it. Refused (the service still busy
+// starting, or a console's first boot), it is asked again: without that the
+// library, or the setup's stores, stayed empty until the next restart.
+void Backend::read(Reading &what, const QString &method,
+                   const std::function<void(const QJsonValue &, const QString &)> &done) {
+    if (what.asked) {
+        what.again = true;
+        return;
+    }
+    what.retry.stop();
+    what.asked = true;
+    callNative(method, {}, [this, &what, method, done](const QJsonValue &result, const QString &err) {
+        what.asked = false;
+        const bool again = std::exchange(what.again, false);
+        done(result, err);
+        if (what.asked || m_socket.state() != QLocalSocket::ConnectedState) return;
         if (err.isEmpty()) {
-            m_games->reset(result.toArray());
+            what.tries = 0;
+            if (again) read(what, method, done);
             return;
         }
-        qCWarning(lcBackend) << "library not ready:" << err;
-        askAgain([this] { reloadGames(); });
+        qCWarning(lcBackend) << method << "refused:" << err << "(attempt" << ++what.tries << ")";
+        what.retry.start(what.tries < 5 ? 2000 : 10000);
     });
 }
 
-// The store list. On a console's first boot the daemon can be busy setting
-// itself up and answer this with an error; without a retry the setup's
-// Accounts step showed no stores at all. Retried for about a minute.
-void Backend::reloadProviders(int attempt) {
-    const int ask = ++m_providersAsk;
-    callNative("library.providers", {}, [this, attempt, ask](const QJsonValue &result, const QString &err) {
-        if (ask != m_providersAsk) return;   // asked again since
-        if (!err.isEmpty()) {
-            setProvidersError(err);
-            qCWarning(lcBackend) << "store list not ready:" << err << "(attempt" << attempt + 1 << ")";
-            if (attempt < 30) QTimer::singleShot(2000, this, [this, attempt, ask] { if (ask == m_providersAsk) reloadProviders(attempt + 1); });
-            return;
-        }
+void Backend::reloadGames() {
+    read(m_gamesRead, "library.list", [this](const QJsonValue &result, const QString &err) {
+        if (err.isEmpty()) m_games->reset(result.toArray());
+    });
+}
+
+void Backend::reloadProviders() {
+    read(m_providersRead, "library.providers", [this](const QJsonValue &result, const QString &err) {
+        if (!err.isEmpty()) { setProvidersError(err); return; }
         m_providers.clear();
         m_providerOrder.clear();
         for (const auto &p : result.toArray()) {
@@ -220,6 +234,10 @@ void Backend::call(const QString &method, const QVariantMap &params, const QJSVa
 
 void Backend::callNative(const QString &method, const QVariantMap &params,
                          std::function<void(const QJsonValue &, const QString &)> done) {
+    if (m_socket.state() != QLocalSocket::ConnectedState) {
+        if (done) done({}, QStringLiteral("The console service is not running"));
+        return;
+    }
     const int id = m_nextId++;
     m_pending.insert(id, {QJSValue(), std::move(done), method});
     const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method},
@@ -240,7 +258,7 @@ void Backend::onReadyRead() {
             handleNotification(msg.value("method").toString(), msg.value("params"));
             continue;
         }
-        const auto pending = m_pending.take(msg.value("id").toInt());
+        const int id = msg.value("id").toInt();
         QString err = msg.value("error").toObject().value("message").toString();
         // An error without words (a bare timeout) is still one: taken for a
         // success, a failed install said "Added to downloads".
@@ -250,10 +268,13 @@ void Backend::onReadyRead() {
         // see each screen's loading state (docs/pop-in-inventory.md, "Check").
         static const int slow = qEnvironmentVariableIntValue("MUDOS_SLOW_REPLIES");
         if (slow > 0) {
-            QTimer::singleShot(slow, this, [this, pending, err, result] { deliver(pending, result, err); });
+            // Still waited for until then, so a connection lost meanwhile fails it.
+            QTimer::singleShot(slow, this, [this, id, err, result] {
+                if (m_pending.contains(id)) deliver(m_pending.take(id), result, err);
+            });
             continue;
         }
-        deliver(pending, result, err);
+        deliver(m_pending.take(id), result, err);
     }
 }
 

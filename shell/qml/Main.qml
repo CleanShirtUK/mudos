@@ -388,6 +388,8 @@ Window {
     // (startCover) until the game's own state takes it over, or it fails.
     property string startingId: ""
     property bool startCover: false
+    property int startAttempt: 0           // an answer or a timer counts only for the start it belongs to
+    property bool startSyncing: false      // its saves are on their way first, which can take minutes
     readonly property var coverGame: { Backend.games.revision; return startCover && !runningId ? Backend.games.get(startingId) : runningGame }
     function launch(gameId) {
         const game = Backend.games.get(gameId)
@@ -397,13 +399,16 @@ Window {
         if (startingId) return
         savesChoiceId = ""
         coverStart(gameId)
+        const attempt = startAttempt
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
-            if (home.startingId !== gameId) return    // given up on
+            if (home.startAttempt !== attempt || home.startingId !== gameId) return    // given up on
             home.endStart()
             if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
         })
     }
-    function coverStart(gameId) {
+    function coverStart(gameId, syncing) {
+        ++startAttempt
+        startSyncing = !!syncing
         startingId = gameId
         startCover = true
         startShield.forceActiveFocus()
@@ -411,6 +416,7 @@ Window {
     }
     function endStart() {
         startPatience.stop()
+        startGiveUp.stop()
         startingId = ""
         dropStartCover()
     }
@@ -425,13 +431,14 @@ Window {
         id: startPatience
         interval: Busy.patience
         onTriggered: {
-            const id = home.startingId
-            if (!id || home.runningId) return
+            const attempt = home.startAttempt
+            if (!home.startingId || home.runningId) return
             startGiveUp.restart()
             Backend.call("library.running", {}, (r, e) => {
-                if (home.startingId !== id || home.runningId || r && r.gameId) return
+                if (home.startAttempt !== attempt || !home.startingId || home.runningId || r && r.gameId) return
                 startGiveUp.stop()
-                home.startFailed()
+                if (home.startSyncing) startPatience.restart()      // it answers, so the saves are still coming
+                else home.startFailed()
             })
         }
     }
@@ -447,18 +454,17 @@ Window {
     function chooseSaves(p) {
         savesChoiceId = p.gameId
         endStart()      // the question, not the start screen; its own launch follows the answer
-        installChoice.title = p.title + ": saves changed in two places"
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(p.title + ": saves changed in two places", {
             label: "Which saves should " + p.title + " start with?", current: "",
             choices: [{ value: "cloud", text: "Use " + p.service + "'s saves", detail: "This console's are kept aside" },
                       { value: "local", text: "Keep this console's saves", detail: "Replaces " + p.service + "'s" }],
             pick: (keep) => {
                 // The start screen again, over the sync that comes first.
                 const again = () => { home.startingId = ""; home.savesChoiceId = ""; launch(p.gameId) }
-                home.coverStart(p.gameId)
-                startPatience.stop()        // a sync may take minutes, and is answered
+                home.coverStart(p.gameId, true)
+                const attempt = home.startAttempt
                 Backend.call("saves.resolve", { gameId: p.gameId, keep: keep }, (r, err) => {
+                    if (home.startAttempt !== attempt || !home.startingId) return    // given up on
                     if (!err) { again(); return }
                     home.savesChoiceId = ""
                     home.endStart()
@@ -536,10 +542,8 @@ Window {
         }
     }
     function promptNativePartnerClient(providerObj, title, gameId) {
-        installChoice.title = title || ""
-        installChoice.returnFocus = home.activeFocusItem
         const seeded = !!(providerObj.client && providerObj.client.seeded)
-        installChoice.choose({
+        askChoice(title || "", {
             label: qsTr("Finish %1 setup").arg(providerObj.name),
             note: seeded
                   ? qsTr("%1's runtime is set up once on this console. Your sign-in from the USB stick is used: it opens, signs in and closes by itself, then the download starts.").arg(providerObj.name)
@@ -587,9 +591,7 @@ Window {
                 const note = tag
                     ? qsTr("Your %1 account is signed in, but %2 is not linked yet. %3").arg(p.name).arg(tag).arg(guide)
                     : qsTr("Your %1 account is signed in, but your Xbox account is not linked yet. %2").arg(p.name).arg(guide)
-                installChoice.title = g.title || ""
-                installChoice.returnFocus = home.activeFocusItem
-                installChoice.choose({
+                askChoice(g.title || "", {
                     label: qsTr("Link Xbox to %1").arg(p.name),
                     note: note.trim(),
                     current: "link",
@@ -643,9 +645,7 @@ Window {
                 subtitle: qsTr("Connect Xbox to %1 in the console browser, then continue").arg(launcher),
             })
         }
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: qsTr("Install with %1").arg(launcher),
             note: note,
             current: "install",
@@ -660,6 +660,24 @@ Window {
     }
     // Installing, from the press: the game's row (or card) is busy under this
     // name until its download shows, a question opens or it fails.
+    // One question at a time: another game's answer coming in while one is open
+    // waits its turn (it replaced the first one, whose game was then never installed).
+    property var choicesWaiting: []
+    function askChoice(title, row) {
+        if (installChoice.visible) { choicesWaiting = choicesWaiting.concat([[title, row]]); return }
+        Gamepad.closeKeyboards()       // the question needs the controller
+        installChoice.title = title
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose(row)
+    }
+    function nextChoice() {
+        if (installChoice.visible) return      // the same game's next question came first
+        if (choicesWaiting.length) {
+            const next = choicesWaiting[0]
+            choicesWaiting = choicesWaiting.slice(1)
+            askChoice(next[0], next[1])
+        } else if (!home.activeFocusItem) focusContent()       // what asked is gone
+    }
     function installName(gameId) { return "install:" + gameId }
     // What a game's Install says while it is busy; "" when it is not.
     function installBusy(gameId) {
@@ -696,9 +714,7 @@ Window {
             Busy.end(name, id)
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
-            installChoice.title = g.title || ""
-            installChoice.returnFocus = home.activeFocusItem
-            installChoice.choose({
+            askChoice(g.title || "", {
                 label: "Install", current: "",
                 choices: [{ value: "", text: pc ? "The original game" : "The original, in its emulator",
                             detail: Format.bytes(g.downloadSize) }]
@@ -722,9 +738,7 @@ Window {
         const g = Backend.games.get(gameId) || {}
         const about = { linux: { text: "Linux version", detail: "Runs natively" },
                         windows: { text: "Windows version", detail: "Runs through Proton" } }
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: "Install which version?", current: r.chosen || r.builds[0],
             choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
                                           text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
@@ -748,9 +762,7 @@ Window {
         if (ready.length < 2 || st.alwaysAsk === false) { send((st && st.defaultId) || "internal", held); return }
         Busy.end(installName(gameId), held)
         const g = Backend.games.get(gameId) || {}
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: "Choose install drive",
             current: st.defaultId || "internal",
             choices: ready.map(d => ({
@@ -879,6 +891,7 @@ Window {
     }
     function restartWithFrameGen(fg) {
         if (fg && fg.reason) { toast(fg.reason, "bad"); return }
+        const id = runningId
         quitting = true
         overlayPowerOpen = false
         closeGuide(false)
@@ -886,7 +899,7 @@ Window {
         Gamepad.passthrough = false
         toast("Restarting " + (runningGame && runningGame.title ? runningGame.title : "the game") + " with frame generation")
         Backend.call("framegen.turnOnAndRestart", {}, (r, err) => {
-            if (err) { quitting = false; toast(err, "bad") }
+            if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
         })
     }
     function restartGame() {
@@ -905,6 +918,7 @@ Window {
         })
     }
     function quitGame() {
+        const id = runningId
         quitting = true
         overlayPowerOpen = false
         overlayKeyboardOpen = false
@@ -914,7 +928,10 @@ Window {
         // passed on, and the cover is in front.
         Gamepad.target = overlay
         Gamepad.passthrough = false
-        Backend.call("library.quit", {}, (r, err) => { if (err) { quitting = false; toast(err, "bad") } })
+        Backend.call("library.quit", {}, (r, err) => {
+            // Refused: the game goes on, and has the controller back.
+            if (err) { quitting = false; toast(err, "bad"); if (runningId === id) resumeGame() }
+        })
     }
     // Guide at Home (no game running): Quick Settings over Home, nothing about
     // a game. Guide again, or B, closes it.
@@ -1226,7 +1243,7 @@ Window {
         // Nor behind Quick settings or the install questions: a pad that
         // dropped out and came back, or a notice closed over them, left them
         // on screen for good with the controller on the page behind.
-        const over = runningId || topModal(home) || noController.visible || bootSplash.showRecovery ? null
+        const over = runningId || homeKeyboardOpen || topModal(home) || noController.visible || bootSplash.showRecovery ? null
                    : installChoice.visible ? installChoice : quickOpen ? homeQuick : null
         if (over) {
             for (let it = home.activeFocusItem; it; it = it.parent) if (it === over) return
@@ -1443,6 +1460,8 @@ Window {
             } else if (home.runningId !== "") {
                 if (home.overlayKeyboardOpen) home.closeOverlayKeyboard()
                 else home.openOverlayKeyboard()
+            } else if (topModal(home) || remoteKeys.visible || installChoice.visible || home.quickOpen) {
+                return      // what is in front has the controller: no keyboard for the page behind
             } else if (stack.currentItem && typeof stack.currentItem.toggleKeyboard === "function") {
                 stack.currentItem.toggleKeyboard()
             } else {
@@ -1624,7 +1643,7 @@ Window {
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
-        OptionsSheet { id: installChoice; anchors.fill: parent }
+        OptionsSheet { id: installChoice; anchors.fill: parent; onVisibleChanged: if (!visible) Qt.callLater(home.nextChoice) }
         RemoteKeyDialog {
             id: remoteKeys
             anchors.fill: parent

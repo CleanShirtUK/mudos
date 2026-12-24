@@ -17,7 +17,10 @@ FocusScope {
 
     function open(req) {
         if (!readyToShow || busy || !req) return
-        if (!visible) returnFocus = dialog.Window.activeFocusItem
+        if (!visible) {
+            Gamepad.closeKeyboards()       // the question needs the controller
+            returnFocus = dialog.Window.activeFocusItem
+        }
         request = req
         visible = true
         actions.currentIndex = 0
