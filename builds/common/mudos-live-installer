@@ -198,6 +198,10 @@ class InstallerShell(dualboot.Shell):
         super().write_bytes(path, offset, data)
 
 
+# Whether this run has mounted the new system: only then is it let go of.
+MOUNTED = False
+
+
 def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "",
                          plan: dualboot.Plan | None = None) -> tuple[str, str, str | None]:
     """Set up the system volumes while preserving recovery on reinstall.
@@ -206,7 +210,10 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
     and PARTLABEL, never by number. In alongside mode nothing outside the
     plan's new partitions (and the one partition it shrinks) is written.
     """
-    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    global MOUNTED
+    if os.path.ismount(MOUNT_ROOT):
+        raise ValueError(f"Something is already mounted at {MOUNT_ROOT}, so nothing on the drive was changed. "
+                         "Restart from the USB stick, then try again.")
     recovery_part: str | None
     if reinstalling:
         efi_part, root_part = recovery.check_reinstall_target(disk, boot)
@@ -235,6 +242,7 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
     run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", root_part])
 
     MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
+    MOUNTED = True
     run(["mount", root_part, str(MOUNT_ROOT)])
     for sub in ("@", "@home", "@log", "@cache", "@tmp", "@swap"):
         run(["btrfs", "subvolume", "create", str(MOUNT_ROOT / sub)])
@@ -584,8 +592,11 @@ def check_downloads(pkgs: list[str]) -> None:
 def release_target() -> None:
     """Let go of the drive after a failed install: still mounted, it was no
     longer offered ("No eligible drive detected") until a restart."""
-    subprocess.run(["swapoff", "-a"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    global MOUNTED
+    if not MOUNTED:
+        return
     subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    MOUNTED = os.path.ismount(MOUNT_ROOT)
 
 
 def undo_alongside(plan: dualboot.Plan | None) -> None:

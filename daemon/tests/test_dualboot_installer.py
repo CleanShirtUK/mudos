@@ -719,10 +719,22 @@ class InstallerCli(unittest.TestCase):
     def test_a_failed_erase_install_lets_go_of_the_drive(self):
         """Still mounted at /mnt, the drive was not offered for a second try."""
         def stop(*_a):
+            self.mod.MOUNTED = True
             raise self.mod.subprocess.CalledProcessError(1, ["pacstrap", "/mnt"])
         rc, ran, _err = self.run_failing(stop)
         self.assertEqual(rc, 1)
-        self.assertIn(["umount", "-R", "/mnt"], ran)
+        self.assertEqual(ran, [["umount", "-R", "/mnt"]])       # swap and mounts of others stay
+
+        def before_mounting(*_a):
+            raise ValueError("no internet")
+        self.assertEqual(self.run_failing(before_mounting)[1], [])
+
+    def test_another_mount_at_mnt_is_not_taken_away(self):
+        with patch.object(self.mod.os.path, "ismount", return_value=True), \
+                patch.object(self.mod.dualboot, "apply") as apply, \
+                self.assertRaisesRegex(ValueError, "nothing on the drive was changed"):
+            self.mod.partition_and_format("/dev/vda", plan=dualboot.Plan("/dev/vda", "erase", "erase"))
+        apply.assert_not_called()
 
     def test_a_drive_swapped_after_it_was_chosen_is_never_changed(self):
         """Another disk takes the name (same size, no serial): the next
