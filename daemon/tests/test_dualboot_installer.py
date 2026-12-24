@@ -551,6 +551,41 @@ class InstallerCli(unittest.TestCase):
             plan.assert_not_called()
             self.assertIn("not the drive you chose", err.getvalue())
 
+    def run_failing(self, install, **patches):
+        """main() on an erase install whose install_system step is replaced."""
+        disk = {"path": "/dev/vda", "size": 500 * GiB, "serial": "S1", "size_gb": 500.0, "model": "D", "tran": "virt"}
+        ran: list[list[str]] = []
+        done = self.mod.subprocess.CompletedProcess([], 0)
+        with patch.object(self.mod, "list_install_disks", return_value=[disk]), \
+                patch.object(self.mod, "make_plan", return_value=dualboot.Plan("/dev/vda", "erase", "erase")), \
+                patch.object(self.mod.recovery, "needs_charger", return_value=False), \
+                patch.object(self.mod.subprocess, "run", side_effect=lambda cmd, **_k: ran.append(cmd) or done), \
+                patch.object(self.mod, "_log_line"), \
+                patch.object(self.mod, "install_system", install), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = self.mod.main(["--target", "/dev/vda", "--yes"])
+        return rc, ran, err.getvalue()
+
+    def test_a_failed_erase_install_lets_go_of_the_drive(self):
+        """Still mounted at /mnt, the drive was not offered for a second try."""
+        def stop(*_a):
+            raise self.mod.subprocess.CalledProcessError(1, ["pacstrap", "/mnt"])
+        rc, ran, _err = self.run_failing(stop)
+        self.assertEqual(rc, 1)
+        self.assertIn(["umount", "-R", "/mnt"], ran)
+
+    def test_no_internet_is_found_before_the_drive_is_touched(self):
+        mod = self.mod
+        with patch.object(mod.recovery, "recovery_source", return_value=None), \
+                patch.object(mod.recovery, "live_payload", contextlib.nullcontext), \
+                patch.object(mod, "emit"), patch.object(mod, "stage_seed"), patch.object(mod, "ensure_pacman_ready"), \
+                patch.object(mod, "run", return_value=mod.subprocess.CompletedProcess([], 1)) as ran, \
+                patch.object(mod, "partition_and_format") as partition, \
+                self.assertRaisesRegex(ValueError, "nothing on the drive was changed"):
+            mod.install_system("/dev/vda", "pc", "mudos", dualboot.Plan("/dev/vda", "erase", "erase"))
+        partition.assert_not_called()
+        self.assertEqual(ran.call_args[0][0][:2], ["pacman", "-Sy"])
+
     def test_alongside_install_never_wipes_the_drive(self):
         sh = cachyos(free_gib=100)
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)

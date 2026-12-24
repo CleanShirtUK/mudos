@@ -524,8 +524,9 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
         return "Installing alongside another system needs a GPT drive; this one uses " + (
             "an MBR (DOS) partition table." if info.table == "msdos" else f"'{info.table}'.")
     if any(p.partlabel in MUDOS_LABELS for p in info.partitions):
-        return ("This drive already has Mudos partitions. Erase the drive, "
-                "or remove the old Mudos partitions from the other system first.")
+        return ("This drive already has Mudos partitions, perhaps from an install that stopped partway. "
+                "To keep the other system, start it, delete the partitions named MUDOS in its disk tool, "
+                "and try again. Erasing the drive deletes the other system too.")
     if any(p.mounted for p in info.partitions):
         return "A partition on this drive is in use."
     return ""

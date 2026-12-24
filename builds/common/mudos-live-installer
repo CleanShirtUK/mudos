@@ -513,13 +513,31 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
 
 
+def check_downloads() -> None:
+    """Fetch the package lists into a scratch folder, before the drive is
+    touched: "connected" can be a router with no internet or a login page,
+    and the erased drive was then left with nothing on it."""
+    with tempfile.TemporaryDirectory(prefix="mudos-net-") as folder:
+        os.chmod(folder, 0o755)         # pacman downloads as its own user
+        got = run(["pacman", "-Sy", "--config", "/etc/pacman.conf", "--dbpath", folder, "--logfile", "/dev/null"],
+                  check=False)
+    if got.returncode != 0:
+        raise ValueError("Mudos could not reach its download servers, so nothing on the drive was changed. "
+                         "Check the internet connection, then try again.")
+
+
+def release_target() -> None:
+    """Let go of the drive after a failed install: still mounted, it was no
+    longer offered ("No eligible drive detected") until a restart."""
+    subprocess.run(["swapoff", "-a"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def undo_alongside(plan: dualboot.Plan | None) -> None:
     """A failed install alongside another system takes its new partitions
     back out, so it can simply be tried again (P1-10)."""
     if plan is None or plan.mode != "alongside" or not plan.created:
         return
-    subprocess.run(["swapoff", "-a"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["umount", "-R", str(MOUNT_ROOT)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         removed = dualboot.remove_created(plan, InstallerShell())
     except Exception as err:  # noqa: BLE001 - the install's own error is the one to show
@@ -548,6 +566,7 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     if profile == "bc250":
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
         run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
+    check_downloads()
 
     if alongside and plan.shrink:
         emit("Making room for Mudos…", 0.08, f"Shrinking {plan.shrink.partition.path}; this can take a while")
@@ -855,6 +874,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             install_system(target, profile, hostname, plan)
         except BaseException:
+            release_target()
             undo_alongside(plan)
             raise
     except (OSError, ValueError) as err:  # dualboot.PlanError is a ValueError
@@ -863,6 +883,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except subprocess.CalledProcessError as err:
         msg = f"Command failed (exit {err.returncode}): {' '.join(err.cmd[:4])} — see /tmp/mudos-install.log"
+        if err.cmd[0] == "pacstrap":
+            _log_line(msg)
+            msg = "The download stopped before it was finished. Check the internet connection, then try again."
         print(msg, file=sys.stderr, flush=True)
         _log_line(msg)
         return 1
