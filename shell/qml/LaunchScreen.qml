@@ -10,7 +10,9 @@ Rectangle {
     property string stage: ""
     property string detail: ""
     color: Theme.background
-    PanelSurface { anchors.fill: parent }
+    // Not in Liquid: its glass takes a picture of the whole screen as it opens,
+    // in the first frame after Play, and the art then hides it (W2).
+    Loader { anchors.fill: parent; active: !art.liquid; sourceComponent: Component { PanelSurface {} } }
     // Liquid: it fades up over Home rather than cutting to it.
     opacity: Math.min(1, enter * 3)
 
@@ -73,7 +75,7 @@ Rectangle {
             font.pixelSize: Theme.textHero
             font.weight: Font.Bold
             fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+            minimumPixelSize: Theme.textLarge
             elide: Text.ElideRight
         }
         Row {
