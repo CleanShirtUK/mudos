@@ -7,9 +7,9 @@ import Mudos
 // first before asking for a restart when needed.
 SubPage {
     id: page
-    title: "Updates"
+    title: qsTr("Updates")
     property var status: ({})
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     // Started from a Snapper snapshot (the boot menu's Snapshots, or
     // Recovery › Start an earlier version): updates wait, and the page offers
@@ -20,9 +20,9 @@ SubPage {
     readonly property bool inSnapshot: page.snapshot >= 0
     property bool restoring: false
     function restoreSnapshot() {
-        confirm.ask(qsTr("Restore Snapshot #%1 permanently?").arg(Format.number(page.snapshot)),
-                    qsTr("The system as it is in this snapshot becomes the main system, replacing the one the console normally starts. The console restarts when it is done. Your games, saves and settings in your home folder are not touched."),
-                    qsTr("Restore and restart"), () => {
+        confirm.ask(qsTr("Keep earlier version %1?").arg(Format.number(page.snapshot)),
+                    qsTr("The version running now replaces the one the console normally starts, and the console restarts. Your games, saves and settings are not touched."),
+                    qsTr("Keep and restart"), () => {
                         page.restoring = true
                         Backend.call("updates.restoreSnapshot", { id: page.snapshot }, (r, e) => {
                             page.restoring = false
@@ -31,8 +31,8 @@ SubPage {
                     })
     }
     function returnToMain() {
-        confirm.ask(qsTr("Return to the main system?"),
-                    qsTr("The console restarts into its main system. Snapshot #%1 stays available in Recovery › Start an earlier version.").arg(Format.number(page.snapshot)),
+        confirm.ask(qsTr("Go back to the latest version?"),
+                    qsTr("The console restarts. Earlier version %1 stays available from the recovery menu.").arg(Format.number(page.snapshot)),
                     qsTr("Restart"), () => Busy.run("updates.returnToMain", qsTr("Restarting…"), "updates.returnToMain", {}, null, { limit: 120000 }), false)
     }
 
@@ -47,14 +47,14 @@ SubPage {
         : qsTr("Updating…")
     readonly property string mudosFact: page.running && page.run.scope === "mudos"
         ? (page.run.progress >= 0 ? qsTr("%1%").arg(Format.number(page.run.progress * 100)) : qsTr("Updating"))
-        : page.release ? qsTr("%1 → %2").arg(page.version(page.status.installed)).arg(page.release.tag)
+        : page.release ? qsTr("%1 is ready").arg(page.release.tag)
         : page.version(page.status.installed)
     readonly property string packagesFact: page.running && page.run.scope === "system"
         ? (page.run.progress >= 0 ? qsTr("%1%").arg(Format.number(page.run.progress * 100)) : qsTr("Updating"))
         : page.status.checking ? qsTr("Checking…")
         : page.packagesAvailable
-            ? (page.status.packages === 1 ? qsTr("1 package available")
-               : qsTr("%1 packages available").arg(Format.number(page.status.packages)))
+            ? (page.status.packages === 1 ? qsTr("1 update")
+               : qsTr("%1 updates").arg(Format.number(page.status.packages)))
         : page.status.error ? qsTr("Couldn’t check")
         : page.status.unavailable ? qsTr("Unavailable")
         : page.status.checked ? qsTr("Up to date") : qsTr("Not checked yet")
@@ -94,23 +94,20 @@ SubPage {
     }
 
     aside: ({
-        title: qsTr("System details"),
+        title: page.inSnapshot ? qsTr("Earlier version running") : qsTr("Updates"),
         about: page.inSnapshot
-               ? qsTr("This console is running from Snapshot #%1, a read-only copy of the system from before a change. Updates wait until you either restore this snapshot permanently or return to the main system.").arg(Format.number(page.snapshot))
+               ? qsTr("Mudos keeps a copy of the system before each update, and the console started from one of them. Updates wait until you keep this version or go back to the latest one.")
                : page.running
                ? qsTr("The console stays usable while updating. Keep it powered on.")
                : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
                : page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
                : (page.mudosAvailable || page.packagesAvailable)
-                 ? qsTr("Mudos updates and system updates run independently. A snapshot is taken before either installs so you can recover the previous version.")
-               : qsTr("Games, ports, apps and Proton update by themselves when nothing is playing; you'll see them in Downloads. Mudos and system updates ask first."),
-        facts: (page.inSnapshot ? [{ label: qsTr("Running from"), value: qsTr("Snapshot #%1").arg(Format.number(page.snapshot)), tone: "warn" }] : []).concat([
-            { label: qsTr("Mudos"), value: page.mudosFact,
-              tone: page.mudosAvailable ? "warn"
-                    : (page.status.checked && !page.status.checking && !page.status.unavailable && !page.status.error ? "good" : "") },
-            { label: qsTr("System packages"), value: page.packagesFact,
-              tone: page.packagesAvailable ? "warn" : page.status.error ? "bad"
-                    : (page.status.checked && !page.status.checking && !page.status.unavailable ? "good" : "") },
+                 ? qsTr("The version you have now is kept, so you can go back to it if something goes wrong.")
+               : qsTr("Games and apps update by themselves when nothing is playing. Mudos and the system wait for you."),
+        facts: (page.inSnapshot ? [{ label: qsTr("Earlier version"), value: Format.number(page.snapshot) }] : []).concat([
+            { label: qsTr("Mudos"), value: page.mudosFact },
+            { label: qsTr("System"), value: page.packagesFact,
+              tone: page.status.error && !page.packagesAvailable ? "bad" : "" },
             { label: qsTr("Last checked"), value: page.status.checking ? qsTr("Checking…") : page.when(page.status.checked) },
         ]).concat(page.status.gamesWaiting ? [{ label: qsTr("Games"), value: qsTr("Update after you quit") }] : []),
         note: page.inSnapshot ? "" : page.running && page.run.log && page.run.log.length ? page.run.log[page.run.log.length - 1]
@@ -123,17 +120,14 @@ SubPage {
         rowHeight: 96
         focus: true
         items: page.inSnapshot ? [
-            { heading: qsTr("Running from Snapshot #%1").arg(Format.number(page.snapshot)) },
-            { text: qsTr("Restore this snapshot permanently"), busy: page.restoring ? qsTr("Restoring…") : "",
-              subtitle: qsTr("Makes Snapshot #%1 the main system, then restarts").arg(Format.number(page.snapshot)),
+            { text: qsTr("Keep this version"), busy: page.restoring ? qsTr("Working…") : "",
+              subtitle: page.status.playing ? qsTr("Quit the game first") : qsTr("Restarts the console"),
               enabled: !page.restoring && !page.status.playing,
               action: () => page.restoreSnapshot() },
-            { text: qsTr("Return to main system"), busy: Busy.text("updates.returnToMain"),
-              subtitle: qsTr("Restarts into the system the console normally starts"),
+            { text: qsTr("Go back to the latest version"), busy: Busy.text("updates.returnToMain"),
+              subtitle: qsTr("Restarts the console"),
               enabled: !page.restoring,
               action: () => page.returnToMain() },
-            { text: qsTr("Update Mudos"), subtitle: qsTr("Waits until the console runs its main system"), enabled: false },
-            { text: qsTr("Update system"), subtitle: qsTr("Waits until the console runs its main system"), enabled: false },
         ] : [].concat(
             page.running ? [{ text: page.runningLabel, detail: page.run.stage || "", enabled: false, action: () => {} }] : [],
             !page.running && page.status.restart
@@ -143,15 +137,15 @@ SubPage {
             [{ text: qsTr("Update Mudos"),
                detail: page.release ? page.release.tag
                        : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
-               subtitle: qsTr("Console shell, services and store tools"),
+               subtitle: page.mudosAvailable && page.status.playing ? qsTr("Quit the game first") : "",
                enabled: !page.running && page.mudosAvailable && !page.status.playing,
                busy: Busy.text("updates.installMudos"),
                action: () => page.call("updates.installMudos", qsTr("Starting the update…")) },
              { text: qsTr("Update system"),
                detail: page.packagesAvailable
-                       ? (page.status.packages === 1 ? qsTr("1 package") : qsTr("%1 packages").arg(Format.number(page.status.packages)))
+                       ? (page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages)))
                        : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
-               subtitle: qsTr("Operating system, drivers and system apps"),
+               subtitle: page.packagesAvailable && page.status.playing ? qsTr("Quit the game first") : qsTr("Drivers and the software under Mudos"),
                enabled: !page.running && page.packagesAvailable && !page.status.playing,
                busy: Busy.text("updates.installSystem"),
                action: () => page.call("updates.installSystem", qsTr("Starting the update…")) },
@@ -159,13 +153,12 @@ SubPage {
                busy: page.status.checking ? qsTr("Checking…") : Busy.text("updates.check"),
                enabled: !page.running,
                action: () => page.call("updates.check", qsTr("Checking…")) }],
-            [{ heading: qsTr("Advanced") }],
-            [{ text: qsTr("Release channel"), detail: page.dev ? qsTr("Dev") : qsTr("Stable"), enabled: !page.running,
-               subtitle: page.dev ? qsTr("Published prereleases and stable releases") : qsTr("Published stable releases"),
+            [{ text: qsTr("Get early versions"), detail: page.dev ? qsTr("On") : qsTr("Off"), enabled: !page.running,
+               subtitle: qsTr("New features sooner, with more faults"),
                busy: Busy.text("updates.setChannel"),
                action: () => page.call("updates.setChannel", qsTr("Changing…"), { channel: page.dev ? "main" : "dev" },
-                                       r => page.shell.toast(page.dev ? qsTr("Following pre-releases (Dev): newer, less tested")
-                                                                      : qsTr("Following full releases (Stable)"), "info")) }])
+                                       r => page.shell.toast(page.dev ? qsTr("You now get early versions of Mudos")
+                                                                      : qsTr("You now get finished versions of Mudos only"), "info")) }])
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 }

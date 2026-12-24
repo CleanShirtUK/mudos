@@ -88,7 +88,7 @@ FocusScope {
             spacing: 20
             Text {
                 width: parent.width
-                text: qsTr("Approve SSH key?")
+                text: qsTr("Let this computer in?")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -97,7 +97,7 @@ FocusScope {
             }
             Text {
                 width: parent.width
-                text: qsTr("This key will allow the requesting computer to sign in to your console. Compare its fingerprint before approving.")
+                text: qsTr("It could then control this console over your home network. Approve only if you asked for this, and the fingerprint below matches the one on the computer.")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
@@ -105,7 +105,7 @@ FocusScope {
             }
             Text {
                 width: parent.width
-                text: qsTr("Requesting device: %1").arg(dialog.request ? dialog.request.deviceName : "")
+                text: qsTr("Computer: %1").arg(dialog.request ? dialog.request.deviceName : "")
                 textFormat: Text.PlainText
                 color: Theme.text
                 font.family: Theme.font
