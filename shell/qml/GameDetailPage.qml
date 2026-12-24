@@ -10,10 +10,10 @@ FocusScope {
     // Its own download, or a native version's being installed for it (that
     // job also fetches the game: one download, shown here as the game's).
     readonly property var job: shell.jobFor(gameId)
-    // Its paused download: Play's row resumes it.
-    readonly property var pausedJob: job ? null : Backend.jobs.find(j => j.gameId === gameId && j.state === "paused") || null
                                || ports.map(p => shell.jobFor(p.gameId)).find(j => !!j)
                                || clients.map(c => shell.jobFor("client:" + c.id + ":" + gameId)).find(j => !!j) || null
+    // Its paused download: Play's row resumes it.
+    readonly property var pausedJob: job ? null : Backend.jobs.find(j => j.gameId === gameId && j.state === "paused") || null
     // Community clients for it (ReSkate, Northstar): [{id, name, summary,
     // installed, enabled, replacesVanilla, layout, notes, version}].
     readonly property var clients: (game && game.communityClients) || []
@@ -191,12 +191,12 @@ FocusScope {
             const part = job.progress >= 0 ? qsTr("%1%").arg(Format.number(job.progress * 100)) : ""
             items.push(job.kind === "install"
                        ? { text: qsTr("Pause download"), subtitle: Format.timeLeft(job) || job.stage, detail: part,
-                           busy: Busy.text("job:" + job.id), action: () => shell.pauseDownload(job) }
+                           busy: Busy.text("job:" + job.id), action: () => shell.pauseDownload(confirm, job) }
                        : { text: job.stage || qsTr("Working…"), detail: part, enabled: false })
         } else if (page.pausedJob) {
             items.push({ text: qsTr("Resume download"),
                          subtitle: pausedJob.downloaded > 0 && pausedJob.resumable !== false ? qsTr("%1 kept").arg(Format.bytes(pausedJob.downloaded)) : "",
-                         busy: Busy.text("job:" + pausedJob.id), action: () => shell.pauseDownload(pausedJob) })
+                         busy: Busy.text("job:" + pausedJob.id), action: () => shell.pauseDownload(confirm, pausedJob) })
         } else if (g.unsupported) {
             items.push(grey(qsTr("Play"), qsTr("Cannot run on this console")))
         } else if (g.installed && page.rescued && !page.activeClient) {
@@ -486,7 +486,7 @@ FocusScope {
                   }
                   change(qsTr("Changing…"), "gamepad.setGame", { mode: v }, r => {
                       page.gamepadGame = r
-                      shell.toast("Gamepad mode for " + g.title + ": " + (r.profile ? r.profile.name : v), "good")
+                      shell.toast(qsTr("Controller type for %1: %2").arg(g.title).arg(r.profile ? r.profile.name : v), "good")
                   })
               } },
             { label: g.hidden ? qsTr("Show in the library again") : qsTr("Hide from the library"),
