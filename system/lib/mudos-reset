@@ -18,8 +18,8 @@
                            console starts as it did after the installer, at setup.
                            Only after the player was asked for exactly that.
     mudos-reset resume     At start-up: finish an erase the power cut off.
-    mudos-reset factory    What shells before "reinstall" ask for: "reinstall" where
-                           an installer was kept, "erase" where none ever was.
+    mudos-reset factory    What shells before "reinstall" and "erase" ask for, after
+                           either question: which one is not known here. Refused.
 
 Run as root by mudos-helper (System › Reset, and the recovery menu); both end
 in a restart. Root never opens the console user's database: the settings are
@@ -285,10 +285,10 @@ def main() -> int:
     if mode not in ("settings", "factory", "reinstall", "erase", "resume", "settings-as-user"):
         print(__doc__, file=sys.stderr)
         return 2
-    # An older shell, still running after an update too, sends "factory" where
-    # an installer was kept after one question, saying that the installer will
-    # ask again. Whether that installer can be used it does not look at.
-    if mode == "reinstall" or (mode == "factory" and os.path.lexists(ROOT / "usr/lib/mudos/recovery-installed")):
+    if mode == "factory":
+        log("not known what the player was asked: nothing was changed. Restart the console, then ask again")
+        return 3
+    if mode == "reinstall":
         return start_installer()
     if mode == "settings-as-user":
         # The settings part, run by the console user itself.

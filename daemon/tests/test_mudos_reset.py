@@ -127,7 +127,7 @@ class Reset(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
 
     def test_factory_leaves_a_fresh_console(self):
-        self.run_reset("factory")
+        self.run_reset("erase")
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
         self.assertEqual(list((self.root / "etc/NetworkManager/system-connections").iterdir()), [])
         adapter = self.root / "var/lib/bluetooth/AA:AA:AA:AA:AA:AA"
@@ -138,7 +138,7 @@ class Reset(unittest.TestCase):
         (self.root / "etc/mudos").mkdir()
         for name in ("seed.json", "accounts.enc", "profile"):
             (self.root / "etc/mudos" / name).write_text("x")
-        self.run_reset("factory")
+        self.run_reset("erase")
         self.assertEqual([p.name for p in (self.root / "etc/mudos").iterdir()], ["profile"])
 
     def snapshot(self):
@@ -155,12 +155,13 @@ class Reset(unittest.TestCase):
                 for name, there in (("recovery-installed", installed), ("recovery-boot-safe", safe)):
                     (marks / name).write_text("x\n") if there else (marks / name).unlink(missing_ok=True)
                 before = self.snapshot()
-                # "factory" with an installer kept: an older shell, after that one question.
-                for mode in ("reinstall", *(["factory"] if installed else [])):
+                # "factory": an older shell, after that question or after the two for erasing.
+                for mode in ("reinstall", "factory"):
                     r = subprocess.run([sys.executable, str(SCRIPT), mode], env={**os.environ, "ROOT": str(self.root)},
                                        capture_output=True, text=True)
-                    self.assertEqual(r.returncode, 0 if installed and safe else 3, (mode, installed, safe, r.stderr))
-                    self.assertEqual("would start the on-disk installer" in r.stdout, installed and safe)
+                    starts = installed and safe and mode == "reinstall"
+                    self.assertEqual(r.returncode, 0 if starts else 3, (mode, installed, safe, r.stderr))
+                    self.assertEqual("would start the on-disk installer" in r.stdout, starts)
                     self.assertEqual(self.snapshot(), before, (mode, installed, safe))
 
     def test_erase_is_asked_for_by_name(self):
@@ -259,7 +260,7 @@ class Reset(unittest.TestCase):
         for mode in ("settings", "factory", "reinstall", "erase"):
             self.assertRegex(helper, rf"(?m)^mudos-reset:\S*(?<=mudos-reset:){mode}[|)]|^mudos-reset:\S*\|mudos-reset:{mode}[|)]")
 
-    def test_the_helper_never_passes_on_factory_where_an_installer_was_kept(self):
+    def test_the_helper_never_passes_on_factory(self):
         """A mudos-reset from before this, after an update that was cut off,
         would erase on "factory"."""
         lib = self.root / "lib"
@@ -270,10 +271,11 @@ class Reset(unittest.TestCase):
         helper.write_text(SCRIPT.with_name("mudos-helper").read_text().replace("/usr/lib/mudos/", f"{lib}/"))
         ask = lambda mode: subprocess.run(["bash", str(helper), f"mudos-reset:{mode}"], capture_output=True, text=True,
                                           env={"PATH": disk_guard.safe_path(lib)}).stdout
-        self.assertEqual([ask(m) for m in ("factory", "erase")], ["mode factory\n", "mode erase\n"])
-        (lib / "recovery-installed").write_text("x\n")
-        self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],
-                         ["mode reinstall\n", "mode reinstall\n", "mode erase\n", "mode settings\n"])
+        for installed in (False, True):
+            if installed:
+                (lib / "recovery-installed").write_text("x\n")
+            self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],
+                             ["", "mode reinstall\n", "mode erase\n", "mode settings\n"])
 
     def test_what_is_mounted_inside_the_home_is_kept(self):
         """The erase went through a game drive mounted in there."""

@@ -606,11 +606,12 @@ storage_eject:*|storage-eject:*)
 mudos-reset:settings|mudos-reset:factory|mudos-reset:reinstall|mudos-reset:erase)
     # System › Reset and the recovery menu (F23): all end in a restart.
     mode=${action#mudos-reset:}
-    # An older shell asks for "factory" after promising that the installer will
-    # ask again. By this name an older mudos-reset, left by an update that was
-    # cut off, refuses instead of erasing.
-    if [[ $mode == factory && ( -e /usr/lib/mudos/recovery-installed || -L /usr/lib/mudos/recovery-installed ) ]]; then
-        mode=reinstall
+    # An older shell, still running after an update, asks for "factory" after
+    # one question ("restart into the installer") as after two ("erase").
+    # Never passed on: an older mudos-reset would erase.
+    if [[ $mode == factory ]]; then
+        echo "mudos-reset: not known what was asked, nothing was changed: restart the console first" >&2
+        exit 3
     fi
     exec /usr/lib/mudos/mudos-reset "$mode"
     ;;
