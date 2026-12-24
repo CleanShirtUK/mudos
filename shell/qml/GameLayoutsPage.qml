@@ -11,7 +11,7 @@ SubPage {
     property var onSaved: null
     property var onClose: () => shell.pop()
 
-    title: qsTr("Steam layouts: %1").arg(gameTitle || qsTr("Game"))
+    title: qsTr("Shared controls")
     hints: [{ button: "a", text: qsTr("Use") }, { button: "b", text: qsTr("Back") }]
     onBack: function() { onClose(); return true }
 
@@ -85,7 +85,7 @@ SubPage {
                             layout: c, busy: page.applyingId === c.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(c) })
             }
             if (!rows.length)
-                rows.push({ text: page.loading ? qsTr("Looking…") : qsTr("No layouts for this game yet"), enabled: false })
+                rows.push({ text: page.loading ? qsTr("Looking…") : qsTr("Nobody has shared any for this game yet"), enabled: false })
             return rows
         }
     }
@@ -130,7 +130,7 @@ SubPage {
         Text {
             anchors.centerIn: parent
             visible: !!page.highlighted && !page.preview
-            text: qsTr("Reading the layout…")
+            text: qsTr("Loading…")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody

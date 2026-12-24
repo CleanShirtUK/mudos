@@ -128,7 +128,7 @@ FocusScope {
     Backing {   // its rows are a menu: never on the bare wallpaper
         target: list
         padding: 12
-        wanted: !view.onBlade
+        wanted: !view.onBlade && !view.compact   // in the Guide, the sheet is its panel
         targetHeight: Math.min(list.height, list.contentHeight)
     }
     ListView {

@@ -58,7 +58,7 @@ Window {
     }
     property var gamepadProfiles: [
         { id: "gamepad", name: "Gamepad", mode: "gamepad", builtin: true, leftStick: "none", rightStick: "none", relativeMouse: false, mouseSpeed: 1200, bindings: {} },
-        { id: "kbm", name: "KB/M Emulation", mode: "kbm", builtin: true, leftStick: "wasd", rightStick: "mouse", relativeMouse: true, mouseSpeed: 1200,
+        { id: "kbm", name: qsTr("Keyboard and mouse"), mode: "kbm", builtin: true, leftStick: "wasd", rightStick: "mouse", relativeMouse: true, mouseSpeed: 1200,
           bindings: { a: "key:space", b: "key:Control_L", x: "key:r", y: "key:e", lb: "key:Shift_L", rb: "key:Tab", lt: "mouse:3", rt: "mouse:1",
                       l3: "key:Shift_L", r3: "mouse:2", start: "key:Escape", select: "key:m", up: "key:Up", down: "key:Down", left: "key:Left", right: "key:Right" } },
     ]
@@ -94,7 +94,7 @@ Window {
     }
     function gamepadModeName() {
         if (home.activeGamepadProfile && home.activeGamepadProfile.name) return home.activeGamepadProfile.name
-        return Gamepad.mouseMode ? "KB/M Emulation" : "Gamepad"
+        return Gamepad.mouseMode ? qsTr("Keyboard and mouse") : qsTr("Gamepad")
     }
     function cycleGamepadMode() {
         if (managedLauncherRunning) return
@@ -863,11 +863,11 @@ Window {
     // starts the game again (it is set up at launch, never mid-game).
     function frameGenActive(fg) { return !!(fg && fg.running && fg.running.active) }
     function frameGenText(fg) {
-        return "Frame generation: " + (Busy.on("framegen") ? Busy.text("framegen") : frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
+        return qsTr("Frame generation") + ": " + (Busy.on("framegen") ? Busy.text("framegen") : frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
     }
     function frameGenHint(fg) {
-        if (frameGenActive(fg)) return "A changes it, live"
-        return fg && fg.reason ? fg.reason : "A turns it on and restarts the game"
+        if (frameGenActive(fg)) return qsTr("A changes it")
+        return fg && fg.reason ? fg.reason : qsTr("Restarts the game to turn it on")
     }
     function restartWithFrameGen(fg) {
         if (fg && fg.reason) { toast(fg.reason, "bad"); return }

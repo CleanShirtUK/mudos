@@ -341,7 +341,7 @@ FocusScope {
           action: () => Busy.run("bluetooth-scan", qsTr("Scanning…"), "system.bluetoothScan", { seconds: 6 }, r => { if (r) root.bt = r }) } : null,
     ].filter(x => x).concat(bt.powered ? (bt.devices || []).map(d => ({
         text: d.name || d.address,
-        subtitle: (d.connected ? "Connected, A disconnects" : d.paired ? "Paired, A connects" : "Discovered, A pairs")
+        subtitle: (d.connected ? qsTr("Connected") : d.paired ? qsTr("Not connected") : qsTr("New device"))
                   + (d.isController ? ", controller" : ""),
         busy: Busy.about("bluetooth-device") === d.address ? Busy.text("bluetooth-device") : "",
         enabled: !Busy.on("bluetooth-device") && !Busy.on("bluetooth"),
@@ -358,10 +358,10 @@ FocusScope {
     // At Home the full Downloads page is a press away; over a game only this
     // list (a game never shows the full Home).
     readonly property var downloadItems: (root.atHome && root.shell ? [{
-        text: "Open Downloads", subtitle: "Cancel, retry and finished downloads",
+        text: qsTr("Open Downloads"), subtitle: qsTr("Pause or cancel, and what has finished"),
         action: () => { root.closed(); root.shell.push(Qt.resolvedUrl("DownloadsPage.qml"), { shell: root.shell }) } }] : [])
         .concat(root.jobs.length ? root.jobs.map(j => ({ text: j.title, subtitle: root.jobLine(j) }))
-                                 : [{ text: "Nothing downloading", enabled: false }])
+                                 : [{ text: qsTr("Nothing downloading"), enabled: false }])
 
     Rectangle { anchors.fill: parent; color: Theme.scrim; visible: !root.liquid }
     // At Home it draws the sheet; in a game the Guide's sheet is under it.
@@ -563,6 +563,7 @@ FocusScope {
             }
         }
 
+        MoreBelow { view: mainList }
         MenuList {
             id: bladeList
             visible: root.blade && root.view === "main"
@@ -574,7 +575,8 @@ FocusScope {
                       topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
             items: root.tiles.map(t => ({
-                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.enabled, busy: t.busy,
+                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.action || t.step ? t.enabled : undefined, busy: t.busy,   // the battery only tells: not greyed
+                level: t.kind === "slider" ? (t.percent || 0) / 100 : undefined,
                 action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
             }))
         }
@@ -602,8 +604,8 @@ FocusScope {
                    ? [{ button: "lr", text: "Adjust" }] : [])
                   .concat(root.activeTile && root.activeTile.action && root.activeTile.enabled !== false ? [{ button: "a", text: root.activeTile.hint || "Select" }] : [])
                   .concat(root.activeTile && root.activeTile.toggle ? [{ button: "x", text: root.activeTile.toggleHint }] : [])
-                  .concat([{ button: "b", text: root.atHome ? "Close" : "Back to Guide" }])
-                : [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+                  .concat([{ button: "b", text: root.atHome ? qsTr("Close") : qsTr("Back to Guide") }])
+                : [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
         }
     }
 
@@ -614,12 +616,12 @@ FocusScope {
         width: kb.width; height: 84
         radius: Theme.pill(height)
         color: "transparent"
-        PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1 }
+        PanelSurface { anchors.fill: parent; radius: parent.radius; z: -1; solid: true }
         border.color: Theme.accent; border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: "Password for " + root.pendingSsid + ": " + "•".repeat(root.wifiPassword.length) + "▏"
+            text: qsTr("Password for %1").arg(root.pendingSsid) + ": " + (kb.revealed ? root.wifiPassword : "•".repeat(root.wifiPassword.length)) + "▏"
             color: Theme.text
             font.family: Theme.font; font.pixelSize: Theme.textBody
             elide: Text.ElideLeft
@@ -628,6 +630,7 @@ FocusScope {
     OnScreenKeyboard {
         id: kb
         visible: false
+        password: true
         z: 10
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 32 }
         onTyped: (t) => root.wifiPassword += t
