@@ -51,13 +51,18 @@ LOG_FILE = Path("/tmp/mudos-install.log")
 JSON_PROGRESS = False
 
 
-def swap_gib() -> int:
-    """Swap file size: the machine's memory, 4 to 16 GiB."""
+SYSTEM_GIB = 16     # what the system partition keeps for Mudos itself, beside the swap file
+
+
+def swap_gib(root_gib: int) -> int:
+    """Swap file size: the machine's memory, 4 to 16 GiB, and less on a small
+    drive. 16 GiB of it on a 48 GiB one left 4 for the system, and the
+    install stopped with the drive full, already erased."""
     try:
         kb = int(next(ln.split()[1] for ln in open("/proc/meminfo") if ln.startswith("MemTotal:")))
     except (OSError, StopIteration, ValueError):
-        return 8
-    return max(4, min(16, round(kb / 1048576)))
+        kb = 8 * 1048576
+    return max(4, min(16, round(kb / 1048576), root_gib - SYSTEM_GIB))
 
 def _log_line(line: str) -> None:
     try:
@@ -244,7 +249,8 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
     # Swap: without any, running out of memory freezes the console outright
     # (the BC-250 lets the GPU take up to 14 GiB of its 16). Its own subvolume,
     # so snapshots of @ never hold it; mkswapfile makes it NOCOW and uncompressed.
-    run(["btrfs", "filesystem", "mkswapfile", "--size", f"{swap_gib()}g", str(MOUNT_ROOT / "swap/swapfile")])
+    size = shutil.disk_usage(MOUNT_ROOT).total // 1024**3
+    run(["btrfs", "filesystem", "mkswapfile", "--size", f"{swap_gib(size)}g", str(MOUNT_ROOT / "swap/swapfile")])
 
     boot_dir = MOUNT_ROOT / "boot"
     boot_dir.mkdir(parents=True, exist_ok=True)
@@ -570,17 +576,25 @@ def reinstall(disk: str, profile: str, source: tuple[str, str, Path]) -> None:
     emit("Reinstall complete", 1.0, "Restart to set up Mudos")
 
 
-def check_downloads() -> None:
+def check_downloads(pkgs: list[str]) -> None:
     """Fetch the package lists into a scratch folder, before the drive is
     touched: "connected" can be a router with no internet or a login page,
-    and the erased drive was then left with nothing on it."""
+    and the erased drive was then left with nothing on it. The same for a
+    package that is missing from them, or whose own needs are."""
     with tempfile.TemporaryDirectory(prefix="mudos-net-") as folder:
         os.chmod(folder, 0o755)         # pacman downloads as its own user
         got = run(["pacman", "-Sy", "--config", "/etc/pacman.conf", "--dbpath", folder, "--logfile", "/dev/null"],
                   check=False)
+        found = got if got.returncode else subprocess.run(
+            ["pacman", "-Sp", "--noconfirm", "--config", "/etc/pacman.conf", "--dbpath", folder,
+             "--logfile", "/dev/null", "--print-format", "%n", *pkgs], capture_output=True, text=True, check=False)
     if got.returncode != 0:
         raise ValueError("Mudos could not reach its download servers, so nothing on the drive was changed. "
                          "Check the internet connection, then try again.")
+    if found.returncode != 0:
+        _log_line(found.stderr.strip())
+        raise ValueError("The download servers do not have everything Mudos needs right now, so nothing on the drive "
+                         "was changed. Try again in a few hours.")
 
 
 def release_target() -> None:
@@ -623,7 +637,8 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     if profile == "bc250":
         configure_repo = BUNDLED_SRC / "builds/bc250/pkgs/configure-signed-repo.sh"
         run([str(configure_repo), "/etc/pacman.conf", "/etc/pacman.d/gnupg"])
-    check_downloads()
+    pkgs = read_profile_packages(profile)
+    check_downloads(pkgs)
 
     if alongside and plan.shrink:
         emit("Making room for Mudos…", 0.08, f"Shrinking {plan.shrink.partition.path}; this can take a while")
@@ -632,7 +647,6 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
              f"{disk}: {'new Mudos partitions in free space' if alongside else 'GPT + Btrfs subvolumes'}")
     efi_part, root_part, recovery_part = partition_and_format(disk, plan=plan)
 
-    pkgs = read_profile_packages(profile)
     emit("Installing CachyOS base & drivers…", 0.22, f"{len(pkgs)} packages via pacstrap")
     # Note: omit -K so pacstrap copies our initialized & populated (archlinux + cachyos)
     # live keyring into /mnt instead of creating an empty unpopulated keyring!

@@ -793,6 +793,30 @@ class InstallerCli(unittest.TestCase):
         partition.assert_not_called()
         self.assertEqual(ran.call_args[0][0][:2], ["pacman", "-Sy"])
 
+    def test_a_package_the_servers_do_not_have_is_found_before_the_drive_is_touched(self):
+        mod = self.mod
+        with patch.object(mod.recovery, "recovery_source", return_value=None), \
+                patch.object(mod.recovery, "live_payload", contextlib.nullcontext), \
+                patch.object(mod, "emit"), patch.object(mod, "stage_seed"), patch.object(mod, "ensure_pacman_ready"), \
+                patch.object(mod, "run", return_value=mod.subprocess.CompletedProcess([], 0)), \
+                patch.object(mod, "_log_line") as logged, \
+                patch.object(mod.subprocess, "run", return_value=mod.subprocess.CompletedProcess(
+                    [], 1, "", "error: target not found: limine")) as asked, \
+                patch.object(mod, "partition_and_format") as partition, \
+                self.assertRaisesRegex(ValueError, "nothing on the drive was changed"):
+            mod.install_system("/dev/vda", "pc", "mudos", dualboot.Plan("/dev/vda", "erase", "erase"))
+        partition.assert_not_called()
+        self.assertIn("limine", asked.call_args[0][0])
+        self.assertIn("target not found", logged.call_args[0][0])
+
+    def test_the_swap_file_leaves_room_for_the_system(self):
+        """The smallest drives offered: 48 GiB erased, 48 GiB alongside."""
+        smallest = recovery.MIN_DISK_GIB - dualboot.ERASE_ESP_GIB - dualboot.RECOVERY_GIB
+        for memory, root, swap in ((16, smallest, 4), (64, smallest, 4), (16, 46, 16), (16, 400, 16), (8, 400, 8), (2, 400, 4)):
+            with patch("builtins.open", return_value=io.StringIO(f"MemTotal: {memory * 1048576} kB\n")):
+                self.assertEqual(self.mod.swap_gib(root), swap)
+        self.assertGreaterEqual(smallest - 4, self.mod.SYSTEM_GIB)
+
     def test_alongside_install_never_wipes_the_drive(self):
         sh = cachyos(free_gib=100)
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
@@ -807,6 +831,7 @@ class InstallerCli(unittest.TestCase):
                     "MUDOS-ESP": f"{DISK}p3", "MUDOS-ROOT": f"{DISK}p4", "MUDOS-RECOVERY": f"{DISK}p5"}), \
                 patch.object(self.mod.subprocess, "run"), \
                 patch.object(self.mod, "MOUNT_ROOT", Path("/nonexistent-mudos-test")), \
+                patch.object(self.mod.shutil, "disk_usage", return_value=SimpleNamespace(total=74 * GiB)), \
                 patch.object(Path, "mkdir"):
             self.mod.partition_and_format(DISK, plan=plan)
         wipes = [c for c in ran if c[0] == "wipefs"]
