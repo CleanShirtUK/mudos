@@ -95,7 +95,7 @@ class Engine(threading.Thread):
     """A fake input engine (mudos-inputd's shell socket): the controllers."""
     def __init__(self, sock):
         super().__init__(daemon=True)
-        self.path, self.conn, self.held = sock, None, set()
+        self.path, self.conn, self.held, self.mode = sock, None, set(), ""
         self.s = socket.socket(socket.AF_UNIX); self.s.bind(sock); self.s.listen(1)
         self.pads = [dict(id=1, name="Wireless Controller", style="xbox", touchpads=0, battery=80, wired=False, player=0)]
         self.up = threading.Event()
@@ -104,10 +104,11 @@ class Engine(threading.Thread):
             try: c, _ = self.s.accept()
             except OSError: return
             self.conn = c; self.set_pads(self.pads); self.up.set()
-            while True:
-                try:
-                    if not c.recv(4096): break
-                except OSError: break
+            try:
+                for line in c.makefile():
+                    m = json.loads(line)
+                    if m.get("t") == "mode": self.mode = m["mode"]      # "shell" or "game": who has the controllers
+            except (OSError, ValueError): pass
     def send(self, **o):
         try: self.conn.sendall((json.dumps(o) + "\n").encode())
         except (OSError, AttributeError): pass
@@ -303,14 +304,37 @@ def in_front(rig, stop):
 
 def settle(rig): time.sleep(.45)
 
-MODALS = {"powerMenu": "PowerMenu", "notice": "NoticeDialog", "installChoice": "OptionsSheet", "guideOpen": "QuickSettingsOverlay|GuideMenu"}
+# Added to the copy's Main.qml: what is in front, and whether the controller is on it.
+PROBE = """
+    function fuzzFocus(f) {
+        const within = (it, top) => { for (; it; it = it.parent) if (it === top) return true; return false }
+        const name = it => String(it).split("(")[0].replace(/_QML(TYPE)?_\\d+$/, "")
+        const wrong = (what, it) => !it ? what + ": the controller is on nothing"
+                                  : !it.visible ? what + ": the controller is on something hidden" : ""
+        if (!bootSplash.done || startCover || launchCover || stopCover || quitting) return ""
+        if (runningId) return !(guideOpen || overlayPowerOpen || overlayKeyboardOpen || overlayGameLink) ? ""
+                            : wrong("over the game", overlay.activeFocusItem)
+        const open = [["the no-controller screen", noController], ["the key question", remoteKeys], ["pairing", pairing], ["the notice", notices],
+                      ["the power menu", powerMenu], ["the install question", installChoice]].filter(o => o[1].visible).sort((x, y) => y[1].z - x[1].z)
+        if (!open.length && quickOpen) open.push(["Quick settings", homeQuick])
+        if (!open.length && homeKeyboardOpen) open.push(["the keyboard", homeKeyboardLoader])
+        if (!open.length && stack.currentItem) {
+            open.push(["the page", stack.currentItem])
+            const look = (it, deep) => { for (const c of it.children) if (c.visible) {      // its own sheet or dialog
+                if (/^(OptionsSheet|ConfirmDialog)$/.test(name(c))) open.unshift([name(c) + " on the page", c])
+                else if (deep) look(c, deep - 1) } }
+            look(stack.currentItem, 4)
+        }
+        if (!open.length) return ""
+        return wrong(open[0][0], f) || (within(f, open[0][1]) ? "" : open[0][0] + " is in front, but the controller is elsewhere")
+    }
+"""
+
 
 def astray(rig):
-    """A dialog is up and the controller drives what is behind it."""
+    """The controller drives nothing, or something behind what is in front."""
     s = rig.state()
-    up = [m for m in MODALS if s.get(m)]
-    if not up or not s.get("focus") or rig.daemon.r.RUN[0]: return None
-    return None if re.search("|".join(MODALS.values()), s["focus"]) else f"{'+'.join(up)} is open, but the controller is on {s['focus']}"
+    return f"{s['astray']} ({s.get('focus')})" if s.get("astray") else None
 
 
 def way_out(rig):
@@ -399,7 +423,11 @@ def build(src):
     if text.count(old) != 1: sys.exit("backend.cpp has changed: update the read-only line in fuzz.py")
     f.write_text(text.replace(old, "if (false && !readsGameSettings)"))
     f = dst / "qml/Main.qml"; text = f.read_text()    # the whole way from the focused item up
-    f.write_text(text.replace("it && parts.length < 5;", "it && parts.length < 40;"))
+    for was, now in (("it && parts.length < 5;", "it && parts.length < 40;"), ("    function describeItem(item) {", PROBE + "    function describeItem(item) {"),
+                     ("focusInWindow: !!f", "astray: home.fuzzFocus(f), focusInWindow: !!f")):
+        if text.count(was) != 1: sys.exit(f"Main.qml has changed: update {was!r} in fuzz.py")
+        text = text.replace(was, now)
+    f.write_text(text)
     subprocess.run(["cmake", "-S", dst, "-B", dst / "build", "-G", "Ninja"], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["ninja", "-C", dst / "build"], check=True, stdout=subprocess.DEVNULL); print(dst / "build/mudos-shell")
 
