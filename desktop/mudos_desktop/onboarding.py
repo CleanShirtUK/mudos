@@ -42,6 +42,7 @@ from .dialogs import (
     open_provider_signin_dialog,
     open_social_signin_dialog,
 )
+from .feedback import Setting, press
 from .guides import KEY_GUIDES, make_link_button, open_url
 from .signin_logic import (
     DESKTOP_STORES,
@@ -176,7 +177,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             self.refresh_all()
 
     def toast(self, text: str) -> None:
-        self.toast_overlay.add_toast(Adw.Toast(title=text, timeout=4))
+        self.toast_overlay.add_toast(Adw.Toast(title=str(text), timeout=4, use_markup=False))
 
     def _active_steps(self) -> list[tuple[str, str]]:
         steps: list[tuple[str, str]] = [("select", "Choose Stores & Services")]
@@ -565,10 +566,10 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self.steam_key_row.connect("changed", lambda *_: self._mark_dirty("steam_key"))
         clear_steam_btn = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
                                      tooltip_text="Clear saved Steam Web API key")
-        clear_steam_btn.connect("clicked", lambda *_: self._clear_steam_key())
+        clear_steam_btn.connect("clicked", lambda b: self._clear_steam_key(b))
         save_steam_btn = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
         save_steam_btn.add_css_class("suggested-action")
-        save_steam_btn.connect("clicked", lambda *_: self._save_steam())
+        save_steam_btn.connect("clicked", lambda b: self._save_steam(b))
         self.steam_key_row.add_suffix(clear_steam_btn)
         self.steam_key_row.add_suffix(save_steam_btn)
         self.steam_grp.add(self.steam_key_row)
@@ -759,11 +760,11 @@ class OnboardingWindow(Adw.ApplicationWindow):
         # No "for all games" (B34): it is turned on per game, from the game's page.
 
         self.fg_mult = Adw.ComboRow(title="Default multiplier", model=Gtk.StringList.new(["2×", "3×", "4×"]))
-        self.fg_mult.connect("notify::selected", self._on_fg_change)
+        self._fg_mult = Setting(self.fg_mult, "selected", self._send_fg)
         self.fg_grp.add(self.fg_mult)
 
         self.fg_perf = Adw.SwitchRow(title="Performance mode", subtitle="Lower GPU overhead (recommended)")
-        self.fg_perf.connect("notify::active", self._on_fg_change)
+        self._fg_perf = Setting(self.fg_perf, "active", self._send_fg)
         self.fg_grp.add(self.fg_perf)
         page.add(self.fg_grp)
 
@@ -772,7 +773,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             description="Choose the default FPS/telemetry HUD shown when launching games (always toggleable per game).",
         )
         self.po_combo = Adw.ComboRow(title="Default overlay detail", model=Gtk.StringList.new(PERF_NAMES))
-        self.po_combo.connect("notify::selected", self._on_po_change)
+        self._po = Setting(self.po_combo, "selected", self._send_po)
         self.po_grp.add(self.po_combo)
         page.add(self.po_grp)
 
@@ -934,7 +935,8 @@ class OnboardingWindow(Adw.ApplicationWindow):
         closes by itself once the daemon reports the network signed in."""
         if network == "fluxer" and social_row_state(self._social, "fluxer")["signed_in"]:
             self.daemon.call("social.signOut", {"network": "fluxer"},
-                             lambda *_: self.daemon.call("social.overview", {}, self._on_social_status))
+                             lambda _r, err: (self.toast(err) if err else None,
+                                              self.daemon.call("social.overview", {}, self._on_social_status)))
             return
         open_social_signin_dialog(
             self, self.daemon, network, self.toast,
@@ -948,7 +950,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
 
         def done(_r, err) -> None:
             if err:
-                self.toast(_esc(str(err)))
+                self.toast(str(err))
             self.daemon.call("library.providers", {}, self._on_providers)
 
         self.daemon.call("library.clientSignIn", {"provider": provider}, done)
@@ -995,31 +997,35 @@ class OnboardingWindow(Adw.ApplicationWindow):
                 btn.set_sensitive(st["sensitive"])
         self.social_grp.set_visible(any_shown)
 
-    def _clear_steam_key(self) -> None:
-        self._dirty_keys.discard("steam_key")
-        self._guard = True
-        self.steam_key_row.set_text("")
-        self._guard = False
-        self.daemon.call(
-            "steamDesktop.configure",
-            {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()},
-            lambda r, err: (self.toast(err or "Cleared Steam Web API key"), self._on_steam_status(r, err)),
-        )
+    def _clear_steam_key(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Clearing…")
 
-    def _save_steam(self) -> None:
+        def done(r, err) -> None:
+            back()
+            self.toast(err or "Cleared Steam Web API key")
+            if err:      # still saved
+                return
+            self._dirty_keys.discard("steam_key")
+            self._guard = True
+            self.steam_key_row.set_text("")
+            self._guard = False
+            self._on_steam_status(r, None)
+        self.daemon.call("steamDesktop.configure", {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()}, done)
+
+    def _save_steam(self, btn: Gtk.Button) -> None:
         raw_key = self.steam_key_row.get_text().strip()
         params: dict[str, str] = {"steamId": self.steam_id_row.get_text().strip()}
         if raw_key != MASK_SENTINEL:
             params["apiKey"] = raw_key
-        self._dirty_keys.discard("steam_key")
-        self.daemon.call(
-            "steamDesktop.configure",
-            params,
-            lambda r, err: (
-                self.toast(err or "Desktop Steam settings saved"),
-                self._on_steam_status(r, err),
-            ),
-        )
+        back = press(btn, "Saving…")
+
+        def done(r, err) -> None:
+            back()
+            self.toast(err or "Desktop Steam settings saved")
+            if not err:      # else what was typed stays typed
+                self._dirty_keys.discard("steam_key")
+                self._on_steam_status(r, None)
+        self.daemon.call("steamDesktop.configure", params, done)
 
     def _save_metadata(self) -> None:
         params: dict[str, str] = {}
@@ -1162,45 +1168,36 @@ class OnboardingWindow(Adw.ApplicationWindow):
         if err or not isinstance(r, dict):
             return
         self._fg_info = r
-        self._guard = True
         s = r.get("settings") or {}
         self.fg_status_row.set_subtitle(_esc(r.get("reason") or "Ready (lsfg-vk layer + lsfg-vk.dll detected)"))
         mult = int(s.get("multiplier") or 2)
-        self.fg_mult.set_selected({2: 0, 3: 1, 4: 2}.get(mult, 0))
-        self.fg_perf.set_active(bool(s.get("performance", True)))
-        self._guard = False
+        self._fg_mult.show({2: 0, 3: 1, 4: 2}.get(mult, 0))
+        self._fg_perf.show(bool(s.get("performance", True)))
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 
-    def _on_fg_change(self, *_args) -> None:
-        if self._guard:
-            return
+    def _send_fg(self, _value, answered) -> None:
         mult = (2, 3, 4)[self.fg_mult.get_selected()]
         self.daemon.call(
             "framegen.set",
             {"multiplier": mult, "performance": self.fg_perf.get_active()},
-            lambda r, err: (self.toast(err or f"Frame generation updated ({mult}×)"), self._on_fg_status(r, err)),
+            lambda r, err: (answered(err), self.toast(err or f"Frame generation updated ({mult}×)"), self._on_fg_status(r, err)),
         )
 
     def _on_po_status(self, r, err) -> None:
         if err or not isinstance(r, dict):
             return
         self._po_info = r
-        self._guard = True
-        lvl = max(0, min(4, int(r.get("level") or 0)))
-        self.po_combo.set_selected(lvl)
-        self._guard = False
+        self._po.show(max(0, min(4, int(r.get("level") or 0))))
         if self._active_steps()[self._step_idx][0] == "finish":
             self._refresh_summary()
 
-    def _on_po_change(self, row, _pspec) -> None:
-        if self._guard:
-            return
-        lvl = row.get_selected()
+    def _send_po(self, lvl: int, answered) -> None:
         self.daemon.call(
             "perfoverlay.set",
             {"level": lvl, "liveOnly": False},
             lambda r, err: (
+                answered(err),
                 self.toast(err or f"Performance overlay default: {PERF_NAMES[lvl]}"),
                 self._on_po_status(r, err),
             ),

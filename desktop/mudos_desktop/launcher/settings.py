@@ -8,6 +8,7 @@ from typing import Any
 from gi.repository import Adw, GLib, Gtk
 
 from ..daemon import DaemonClient
+from ..feedback import Setting, press
 from ..dialogs import (
     open_homesaves_dialog,
     open_provider_signin_dialog,
@@ -43,6 +44,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self.on_toast = on_toast
         self._on_run_onboarding = on_run_onboarding
         self._guard = False
+        self._opening: set[str] = set()      # launchers being prepared
         self._ra_user = ""
         self._hs_info: dict[str, Any] = {}
         self._saved_flags = {"steam_key": False, "sgdb": False, "igdb": False}
@@ -91,10 +93,10 @@ class SettingsView(Gtk.ScrolledWindow):
         self.steam_key_row.connect("changed", lambda *_: self._mark_dirty("steam_key"))
         clear_steam = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER,
                                  tooltip_text="Clear saved Steam Web API key")
-        clear_steam.connect("clicked", lambda *_: self._clear_steam_key())
+        clear_steam.connect("clicked", lambda b: self._clear_steam_key(b))
         save_steam = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
         save_steam.add_css_class("suggested-action")
-        save_steam.connect("clicked", lambda *_: self._save_steam())
+        save_steam.connect("clicked", lambda b: self._save_steam(b))
         self.steam_key_row.add_suffix(clear_steam)
         self.steam_key_row.add_suffix(save_steam)
         steam_grp.add(self.steam_key_row)
@@ -195,11 +197,11 @@ class SettingsView(Gtk.ScrolledWindow):
         # No "for all games" (B34): it is turned on per game, from the game's page.
 
         self.fg_mult = Adw.ComboRow(title="Multiplier", model=Gtk.StringList.new(["2×", "3×", "4×"]))
-        self.fg_mult.connect("notify::selected", self._on_fg_change)
+        self._fg_mult = Setting(self.fg_mult, "selected", self._send_fg)
         fg_grp.add(self.fg_mult)
 
         self.fg_perf = Adw.SwitchRow(title="Performance mode", subtitle="Lower GPU overhead (recommended)")
-        self.fg_perf.connect("notify::active", self._on_fg_change)
+        self._fg_perf = Setting(self.fg_perf, "active", self._send_fg)
         fg_grp.add(self.fg_perf)
         self.page.add(fg_grp)
 
@@ -209,7 +211,7 @@ class SettingsView(Gtk.ScrolledWindow):
             description="Default overlay detail view for launched games.",
         )
         self.po_combo = Adw.ComboRow(title="Default detail view", model=Gtk.StringList.new(PERF_NAMES))
-        self.po_combo.connect("notify::selected", self._on_po_change)
+        self._po = Setting(self.po_combo, "selected", self._send_po)
         po_grp.add(self.po_combo)
         self.page.add(po_grp)
 
@@ -243,7 +245,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self.meta_status_row = save_meta_row
         save_meta_btn = Gtk.Button(label="Verify & Save Keys", valign=Gtk.Align.CENTER)
         save_meta_btn.add_css_class("suggested-action")
-        save_meta_btn.connect("clicked", lambda *_: self._save_metadata())
+        save_meta_btn.connect("clicked", lambda b: self._save_metadata(b))
         save_meta_row.add_suffix(save_meta_btn)
         meta_grp.add(save_meta_row)
         self.page.add(meta_grp)
@@ -274,8 +276,7 @@ class SettingsView(Gtk.ScrolledWindow):
             title="Ask where to install games",
             subtitle="Prompt for a target drive when more than one storage location is available",
         )
-        self._storage_guard = False
-        self.always_ask_row.connect("notify::active", self._on_always_ask_toggled)
+        self._always_ask = Setting(self.always_ask_row, "active", self._send_always_ask)
         self.storage_grp.add(self.always_ask_row)
 
         add_folder_row = Adw.ActionRow(
@@ -294,14 +295,13 @@ class SettingsView(Gtk.ScrolledWindow):
             title="Proton &amp; Compatibility Tools",
             description="Choose the default Proton version for PC games or download latest GE-Proton / Proton-CachyOS / Proton-XO builds.",
         )
-        self._runner_settings_guard = True
         self._runner_settings_ids: list[str] = [""]
         self.default_proton_row = Adw.ComboRow(
             title="Global Default Proton",
             subtitle="Used for Epic, GOG, Xodus, and Steam games unless overridden per game",
             model=Gtk.StringList.new(["Auto"]),
         )
-        self.default_proton_row.connect("notify::selected", self._on_default_proton_changed)
+        self._default_proton = Setting(self.default_proton_row, "selected", self._send_default_proton)
         self.runners_grp.add(self.default_proton_row)
 
         dl_proton_row = Adw.ActionRow(
@@ -311,7 +311,7 @@ class SettingsView(Gtk.ScrolledWindow):
         dl_box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         for fam, lbl in (("ge-proton", "GE-Proton"), ("proton-cachyos", "CachyOS"), ("proton-xo", "Proton-XO")):
             b = Gtk.Button(label=lbl)
-            b.connect("clicked", lambda *_, f=fam, n=lbl: self._install_latest_runner(f, n))
+            b.connect("clicked", lambda btn, f=fam, n=lbl: self._install_latest_runner(btn, f, n))
             dl_box.append(b)
         dl_proton_row.add_suffix(dl_box)
         self.runners_grp.add(dl_proton_row)
@@ -356,16 +356,18 @@ class SettingsView(Gtk.ScrolledWindow):
             self.daemon.call("social.overview", {}, self._on_social)
 
         if network == "fluxer" and social_row_state(self._social, "fluxer")["signed_in"]:
-            self.daemon.call("social.signOut", {"network": "fluxer"}, lambda *_: refresh())
+            self.daemon.call("social.signOut", {"network": "fluxer"},
+                             lambda _r, err: (self.on_toast(err) if err else None, refresh()))
             return
         open_social_signin_dialog(self.parent_win, self.daemon, network, self.on_toast, on_done=refresh)
 
     def _client_sign_in(self, provider: str) -> None:
         _row, btn = self._runtime_rows[provider]
-        btn.set_sensitive(False)
+        back = press(btn, "Opening…")
         self.on_toast("Opening the launcher's sign-in window… It closes by itself once you are signed in.")
 
         def done(_r, err) -> None:
+            back()
             if err:
                 self.on_toast(str(err))
             self.daemon.call("library.providers", {}, self._on_providers)
@@ -408,31 +410,35 @@ class SettingsView(Gtk.ScrolledWindow):
             self.steam_id_row.set_text(str(r["steamId"]))
         self._set_masked_if_saved(self.steam_key_row, has_key, "steam_key", "Steam Web API Key (optional)")
 
-    def _clear_steam_key(self) -> None:
-        self._dirty_keys.discard("steam_key")
-        self._guard = True
-        self.steam_key_row.set_text("")
-        self._guard = False
-        self.daemon.call(
-            "steamDesktop.configure",
-            {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()},
-            lambda r, err: (self.on_toast(err or "Cleared Steam Web API key"), self._on_steam_status(r, err)),
-        )
+    def _clear_steam_key(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Clearing…")
 
-    def _save_steam(self) -> None:
+        def done(r, err) -> None:
+            back()
+            self.on_toast(err or "Cleared Steam Web API key")
+            if err:      # still saved
+                return
+            self._dirty_keys.discard("steam_key")
+            self._guard = True
+            self.steam_key_row.set_text("")
+            self._guard = False
+            self._on_steam_status(r, None)
+        self.daemon.call("steamDesktop.configure", {"apiKey": "", "steamId": self.steam_id_row.get_text().strip()}, done)
+
+    def _save_steam(self, btn: Gtk.Button) -> None:
         raw_key = self.steam_key_row.get_text().strip()
         params: dict[str, str] = {"steamId": self.steam_id_row.get_text().strip()}
         if raw_key != MASK_SENTINEL:
             params["apiKey"] = raw_key
-        self._dirty_keys.discard("steam_key")
-        self.daemon.call(
-            "steamDesktop.configure",
-            params,
-            lambda r, err: (
-                self.on_toast(err or "Desktop Steam settings saved — refreshing library"),
-                self._on_steam_status(r, err),
-            ),
-        )
+        back = press(btn, "Saving…")
+
+        def done(r, err) -> None:
+            back()
+            self.on_toast(err or "Desktop Steam settings saved — refreshing library")
+            if not err:      # else what was typed stays typed
+                self._dirty_keys.discard("steam_key")
+                self._on_steam_status(r, None)
+        self.daemon.call("steamDesktop.configure", params, done)
 
     def _on_providers(self, r, err) -> None:
         if err or not isinstance(r, list):
@@ -471,19 +477,23 @@ class SettingsView(Gtk.ScrolledWindow):
         count = int(provider.get("games") or 0)
         subtitle = f"{count} installed {'game' if count == 1 else 'games'}" if installed else "Setup required"
         row.set_subtitle(subtitle if available else str(provider.get("reason") or "Unavailable"))
+        if pid in self._opening:        # its own button says so until it is done
+            return
         button.set_label("Open" if installed else "Install")
         button.set_sensitive(bool(available))
 
     def _open_launcher(self, provider: str) -> None:
-        row, button = self._launcher_rows[provider]
-        button.set_sensitive(False)
+        _row, button = self._launcher_rows[provider]
+        back = press(button, "Preparing…")
+        self._opening.add(provider)
 
         def finished(_result, error) -> None:
+            self._opening.discard(provider)
+            back()
             if error:
                 self.on_toast(error)
             self.daemon.call("library.providers", {}, self._on_providers)
 
-        self.on_toast(f"Preparing {row.get_title()}…")
         self.daemon.call("library.openLauncher", {"provider": provider}, finished)
 
     def _on_ra_status(self, r, err) -> None:
@@ -496,40 +506,30 @@ class SettingsView(Gtk.ScrolledWindow):
     def _on_fg_status(self, r, err) -> None:
         if err or not r:
             return
-        self._guard = True
         s = r.get("settings") or {}
         self.fg_status.set_subtitle(r.get("reason") or "Ready (lsfg-vk layer + lsfg-vk.dll detected)")
         mult = int(s.get("multiplier") or 2)
-        self.fg_mult.set_selected({2: 0, 3: 1, 4: 2}.get(mult, 0))
-        self.fg_perf.set_active(bool(s.get("performance", True)))
-        self._guard = False
+        self._fg_mult.show({2: 0, 3: 1, 4: 2}.get(mult, 0))
+        self._fg_perf.show(bool(s.get("performance", True)))
 
-    def _on_fg_change(self, *_args) -> None:
-        if self._guard:
-            return
+    def _send_fg(self, _value, answered) -> None:
         mult = (2, 3, 4)[self.fg_mult.get_selected()]
         self.daemon.call(
             "framegen.set",
             {"multiplier": mult, "performance": self.fg_perf.get_active()},
-            lambda r, err: self.on_toast(err or f"Frame generation updated ({mult}×)"),
+            lambda r, err: (answered(err), self.on_toast(err or f"Frame generation updated ({mult}×)")),
         )
 
     def _on_po_status(self, r, err) -> None:
         if err or not r:
             return
-        self._guard = True
-        lvl = max(0, min(4, int(r.get("level") or 0)))
-        self.po_combo.set_selected(lvl)
-        self._guard = False
+        self._po.show(max(0, min(4, int(r.get("level") or 0))))
 
-    def _on_po_change(self, row, _pspec) -> None:
-        if self._guard:
-            return
-        lvl = row.get_selected()
+    def _send_po(self, lvl: int, answered) -> None:
         self.daemon.call(
             "perfoverlay.set",
             {"level": lvl, "liveOnly": False},
-            lambda r, err: self.on_toast(err or f"Performance overlay default: {PERF_NAMES[lvl]}"),
+            lambda r, err: (answered(err), self.on_toast(err or f"Performance overlay default: {PERF_NAMES[lvl]}")),
         )
 
     def _on_meta_status(self, r, err) -> None:
@@ -546,7 +546,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self._set_masked_if_saved(self.igdb_id, has_igdb, "igdb_id", "IGDB Client ID")
         self._set_masked_if_saved(self.igdb_secret, has_igdb, "igdb_secret", "IGDB Client Secret")
 
-    def _save_metadata(self) -> None:
+    def _save_metadata(self, btn: Gtk.Button) -> None:
         params = {}
         v_id = self.igdb_id.get_text().strip()
         v_sec = self.igdb_secret.get_text().strip()
@@ -560,15 +560,15 @@ class SettingsView(Gtk.ScrolledWindow):
         if not params:
             self.on_toast("Saved keys are already up to date (edit a field to replace it)")
             return
-        self._dirty_keys.difference_update({"sgdb", "igdb_id", "igdb_secret"})
-        self.daemon.call(
-            "metadata.setKeys",
-            params,
-            lambda r, err: (
-                self.on_toast(err or "Metadata keys verified and saved"),
-                self._on_meta_status(r, err),
-            ),
-        )
+        back = press(btn, "Verifying…")
+
+        def done(r, err) -> None:
+            back()
+            self.on_toast(err or "Metadata keys verified and saved")
+            if not err:      # else what was typed stays typed
+                self._dirty_keys.difference_update({"sgdb", "igdb_id", "igdb_secret"})
+                self._on_meta_status(r, None)
+        self.daemon.call("metadata.setKeys", params, done)
 
     def _on_hs_status(self, r, err) -> None:
         if err or not r:
@@ -579,18 +579,23 @@ class SettingsView(Gtk.ScrolledWindow):
         else:
             self.hs_status.set_subtitle("Not configured")
 
-    def _on_always_ask_toggled(self, row: Adw.SwitchRow, _pspec) -> None:
-        if self._storage_guard:
-            return
-        self.daemon.call("storage.setAlwaysAsk", {"alwaysAsk": row.get_active()},
-                         lambda _r, err: self.on_toast(err) if err else None)
+    def _send_always_ask(self, on: bool, answered) -> None:
+        self.daemon.call("storage.setAlwaysAsk", {"alwaysAsk": on},
+                         lambda _r, err: (answered(err), self.on_toast(err) if err else None))
+
+    def _drive_call(self, btn: Gtk.Button, words: str, method: str, sid: str, said: str) -> None:
+        back = press(btn, words)
+
+        def done(r, err) -> None:
+            back()
+            self.on_toast(err or said)
+            self._on_storage_list(r, err)
+        self.daemon.call(method, {"storageId": sid}, done)
 
     def _on_storage_list(self, r, err) -> None:
         if err or not r:
             return
-        self._storage_guard = True
-        self.always_ask_row.set_active(bool(r.get("alwaysAsk", True)))
-        self._storage_guard = False
+        self._always_ask.show(bool(r.get("alwaysAsk", True)))
         for row in self._drive_rows:
             self.storage_grp.remove(row)
         self._drive_rows.clear()
@@ -618,21 +623,18 @@ class SettingsView(Gtk.ScrolledWindow):
             sid = d["id"]
             if d.get("ready") and not d.get("default"):
                 def_btn = Gtk.Button(label="Set Default", valign=Gtk.Align.CENTER)
-                def_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
-                    "storage.setDefault", {"storageId": s},
-                    lambda res, e: (self.on_toast(e or "Default install drive updated"), self._on_storage_list(res, e))))
+                def_btn.connect("clicked", lambda b, s=sid: self._drive_call(
+                    b, "Changing…", "storage.setDefault", s, "Default install drive updated"))
                 row.add_suffix(def_btn)
             if d.get("custom"):
                 rm_btn = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remove folder")
-                rm_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
-                    "storage.removeFolder", {"storageId": s},
-                    lambda res, e: (self.on_toast(e or "Removed storage folder"), self._on_storage_list(res, e))))
+                rm_btn.connect("clicked", lambda b, s=sid: self._drive_call(
+                    b, "", "storage.removeFolder", s, "Removed storage folder"))
                 row.add_suffix(rm_btn)
             elif d.get("removable") and d.get("mounted"):
                 ej_btn = Gtk.Button(label="Eject", valign=Gtk.Align.CENTER)
-                ej_btn.connect("clicked", lambda *_, s=sid: self.daemon.call(
-                    "storage.eject", {"storageId": s},
-                    lambda res, e: (self.on_toast(e or "Drive safely ejected"), self._on_storage_list(res, e))))
+                ej_btn.connect("clicked", lambda b, s=sid: self._drive_call(
+                    b, "Ejecting…", "storage.eject", s, "Drive safely ejected"))
                 row.add_suffix(ej_btn)
             self.storage_grp.add(row)
             self._drive_rows.append(row)
@@ -657,26 +659,20 @@ class SettingsView(Gtk.ScrolledWindow):
     def _on_runners_list(self, r, err) -> None:
         if err or not r:
             return
-        self._runner_settings_guard = True
         installed = r.get("installed") or []
         labels = [x["name"] for x in installed] or ["No Proton builds detected"]
         self._runner_settings_ids = [x["id"] for x in installed]
-        self.default_proton_row.set_model(Gtk.StringList.new(labels))
         cur = r.get("defaultProton") or ""
         idx = self._runner_settings_ids.index(cur) if cur in self._runner_settings_ids else 0
-        self.default_proton_row.set_selected(idx)
-        self._runner_settings_guard = False
+        self._default_proton.show(idx, model=Gtk.StringList.new(labels))
 
-    def _on_default_proton_changed(self, row, _pspec) -> None:
-        if self._runner_settings_guard or not self._runner_settings_ids:
-            return
-        idx = row.get_selected()
+    def _send_default_proton(self, idx: int, answered) -> None:
         if idx < len(self._runner_settings_ids):
             rid = self._runner_settings_ids[idx]
             self.daemon.call("runners.setDefault", {"runnerId": rid},
-                             lambda _r, err: self.on_toast(err or f"Default Proton set to {rid}"))
+                             lambda _r, err: (answered(err), self.on_toast(err or f"Default Proton set to {rid}")))
 
-    def _install_latest_runner(self, family: str, name: str) -> None:
-        self.on_toast(f"Fetching latest {name} release…")
+    def _install_latest_runner(self, btn: Gtk.Button, family: str, name: str) -> None:
+        back = press(btn, "Fetching…")
         self.daemon.call("runners.install", {"tag": "", "family": family},
-                         lambda _r, err: self.on_toast(err or f"Downloading latest {name} (see Downloads)…"))
+                         lambda _r, err: (back(), self.on_toast(err or f"Downloading latest {name} (see Downloads)…")))

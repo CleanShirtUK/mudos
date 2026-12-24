@@ -12,6 +12,7 @@ from typing import Any, Callable
 from gi.repository import Adw, Gdk, Gtk
 
 from ..daemon import DaemonClient
+from ..feedback import Setting, press
 
 log = logging.getLogger("mudos-desktop.guide")
 
@@ -77,7 +78,6 @@ class GuideOverlayWindow(Adw.Window):
         self.daemon = daemon
         self.running = running_game or {}
         self.on_toast = on_toast
-        self._guard = True
 
         # Escape closes overlay cleanly
         key_ctrl = Gtk.EventControllerKey()
@@ -106,7 +106,7 @@ class GuideOverlayWindow(Adw.Window):
             quit_btn = Gtk.Button(label="Quit Game")
             quit_btn.add_css_class("destructive-action")
             quit_btn.add_css_class("pill")
-            quit_btn.connect("clicked", lambda *_: self._quit_game())
+            quit_btn.connect("clicked", lambda b: self._quit_game(b))
             quit_row = Adw.ActionRow(title="Stop Active Game", subtitle="Ends the game scope cleanly and syncs saves")
             quit_row.add_suffix(quit_btn)
             game_grp.add(quit_row)
@@ -116,11 +116,11 @@ class GuideOverlayWindow(Adw.Window):
         qs_grp = Adw.PreferencesGroup(title="In-Game Quick Settings")
 
         self.po_combo = Adw.ComboRow(title="Performance Overlay (MangoHud)", model=Gtk.StringList.new(PERF_NAMES))
-        self.po_combo.connect("notify::selected", self._on_po_change)
+        self._po = Setting(self.po_combo, "selected", self._send_po)
         qs_grp.add(self.po_combo)
 
         self.fg_switch = Adw.SwitchRow(title="Frame Generation (LSFG-VK) for This Game", subtitle="Applies on next launch")
-        self.fg_switch.connect("notify::active", self._on_fg_change)
+        self._fg = Setting(self.fg_switch, "active", self._send_fg)
         qs_grp.add(self.fg_switch)
 
         vol_row = Adw.ActionRow(title="Audio Volume")
@@ -157,30 +157,24 @@ class GuideOverlayWindow(Adw.Window):
     def _on_po_status(self, r, err) -> None:
         if err or not r:
             return
-        self._guard = True
-        self.po_combo.set_selected(max(0, min(4, int(r.get("level") or 0))))
-        self._guard = False
+        self._po.show(max(0, min(4, int(r.get("level") or 0))))
 
     def _on_fg_status(self, r, err) -> None:
         if err or not r:
             return
-        self._guard = True
-        self.fg_switch.set_active(bool(r.get("enabled")))
-        self._guard = False
+        self._fg.show(bool(r.get("enabled")))
 
-    def _on_po_change(self, row, _pspec) -> None:
-        if self._guard:
-            return
-        lvl = row.get_selected()
-        self.daemon.call("perfoverlay.set", {"level": lvl, "liveOnly": True})
-        self.on_toast(f"MangoHud: {PERF_NAMES[lvl]}")
+    def _send_po(self, lvl: int, answered) -> None:
+        self.daemon.call("perfoverlay.set", {"level": lvl, "liveOnly": True},
+                         lambda _r, err: (answered(err), self.on_toast(err or f"MangoHud: {PERF_NAMES[lvl]}")))
 
-    def _on_fg_change(self, row, _pspec) -> None:
-        if self._guard:
-            return
+    def _send_fg(self, on: bool, answered) -> None:
         # This game only (B34): there is no console-wide on.
         if game_id := str(self.running.get("gameId") or ""):
-            self.daemon.call("framegen.setGame", {"gameId": game_id, "mode": "on" if row.get_active() else "off"})
+            self.daemon.call("framegen.setGame", {"gameId": game_id, "mode": "on" if on else "off"},
+                             lambda _r, err: (answered(err), self.on_toast(err) if err else None))
+        else:
+            answered("no game")     # nothing to set it for
 
     def _adjust_volume(self, delta: str) -> None:
         if shutil.which("wpctl"):
@@ -192,6 +186,13 @@ class GuideOverlayWindow(Adw.Window):
             subprocess.Popen(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def _quit_game(self) -> None:
-        self.daemon.call("library.quit", {}, lambda _r, err: self.on_toast(err or "Stopping game…"))
-        self.close()
+    def _quit_game(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Stopping…")
+
+        def done(_r, err) -> None:
+            self.on_toast(err or "Stopping game…")
+            if err:
+                back()
+            else:
+                self.close()
+        self.daemon.call("library.quit", {}, done)

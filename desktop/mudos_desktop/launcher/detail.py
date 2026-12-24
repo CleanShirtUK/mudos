@@ -8,7 +8,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from ..artwork import load_texture
 from ..daemon import DaemonClient
-from ..feedback import press, under_way
+from ..feedback import Setting, press, under_way
 from .cards import format_ago, format_bytes, format_duration, format_source
 from .mods_dialog import ModsDialog
 
@@ -47,7 +47,9 @@ class GameDetailDialog(Adw.Dialog):
             active=bool(self.game.get("favourite")),
             tooltip_text="Toggle favourite",
         )
-        self.fav_btn.connect("toggled", self._on_fav_toggled)
+        self.fav_btn.connect("toggled", self._fav_icon)
+        self._fav = Setting(self.fav_btn, "active", self._send_fav)
+        self._fav.show(bool(self.game.get("favourite")))
         header.pack_end(self.fav_btn)
         root.add_top_bar(header)
 
@@ -193,8 +195,7 @@ class GameDetailDialog(Adw.Dialog):
             subtitle="For games below the screen's refresh rate; emulated games run slower with it",
             model=Gtk.StringList.new(["Off", "On"]),
         )
-        self._fg_guard = True
-        self.fg_row.connect("notify::selected", self._on_fg_changed)
+        self._fg = Setting(self.fg_row, "selected", self._send_fg)
         self.tuning_group.add(self.fg_row)
 
         # MangoHud per-game selector
@@ -203,8 +204,7 @@ class GameDetailDialog(Adw.Dialog):
             subtitle="Override overlay detail view for this game",
             model=Gtk.StringList.new(PERF_LEVELS),
         )
-        self._perf_guard = True
-        self.perf_row.connect("notify::selected", self._on_perf_changed)
+        self._perf = Setting(self.perf_row, "selected", self._send_perf)
         self.tuning_group.add(self.perf_row)
 
         # Saves row
@@ -221,7 +221,6 @@ class GameDetailDialog(Adw.Dialog):
             title="Proton &amp; Launch Options",
             description="Choose a Proton version (for PC games) and custom launch arguments or environment variables for any game.",
         )
-        self._runner_guard = True
         self._runner_ids: list[str] = [""]
         self.proton_row = Adw.ComboRow(
             title="Proton Version",
@@ -229,13 +228,13 @@ class GameDetailDialog(Adw.Dialog):
             model=Gtk.StringList.new(["Global Default"]),
             visible=self.game.get("provider") not in ("romm", "emulation", "kyty_ps5"),
         )
-        self.proton_row.connect("notify::selected", self._on_proton_changed)
+        self._proton = Setting(self.proton_row, "selected", self._send_proton)
         self.launch_group.add(self.proton_row)
 
         self.launch_args_row = Adw.EntryRow(title="Launch Arguments (flags or %command% wrapper)")
         save_args_btn = Gtk.Button(label="Save", valign=Gtk.Align.CENTER)
         save_args_btn.add_css_class("suggested-action")
-        save_args_btn.connect("clicked", lambda *_: self._save_launch_opts())
+        save_args_btn.connect("clicked", lambda b: self._save_launch_opts(b))
         self.launch_args_row.add_suffix(save_args_btn)
         self.launch_group.add(self.launch_args_row)
 
@@ -250,14 +249,15 @@ class GameDetailDialog(Adw.Dialog):
                                      visible=self.proton_row.get_visible())
         self.gamemode_row = Adw.SwitchRow(title="GameMode (gamemoderun)",
                                           visible=self.proton_row.get_visible())
+        self._toggle_rows: dict[str, Setting] = {}
         for key, sw in (("wayland", self.wayland_row), ("hdr", self.hdr_row), ("gamemode", self.gamemode_row)):
-            sw.connect("notify::active", lambda r, _p, k=key: self._on_toggle_changed(k, r.get_active()))
+            self._toggle_rows[key] = Setting(sw, "active", lambda on, done, k=key: self._send_toggle(k, on, done))
             self.launch_group.add(sw)
 
         self.recommended_row = Adw.ActionRow(title="Recommended Tuning", subtitle="", visible=False)
         rec_btn = Gtk.Button(label="Apply Preset", valign=Gtk.Align.CENTER)
         rec_btn.add_css_class("suggested-action")
-        rec_btn.connect("clicked", lambda *_: self._apply_recommended_tuning())
+        rec_btn.connect("clicked", lambda b: self._apply_recommended_tuning(b))
         self.recommended_row.add_suffix(rec_btn)
         self.launch_group.add(self.recommended_row)
 
@@ -285,35 +285,27 @@ class GameDetailDialog(Adw.Dialog):
     def _on_fg_loaded(self, r, err) -> None:
         if err or not r:
             return
-        self._fg_guard = True
         # Per game only (B34): "default", from the console-wide setting, is off.
-        self.fg_row.set_selected(1 if r.get("enabled") else 0)
+        self._fg.show(1 if r.get("enabled") else 0)
         if r.get("reason"):
             self.fg_row.set_subtitle(r["reason"])
-        self._fg_guard = False
 
-    def _on_fg_changed(self, row, _pspec) -> None:
-        if self._fg_guard:
-            return
-        mode = ("off", "on")[row.get_selected()]
+    def _send_fg(self, idx: int, answered) -> None:
+        mode = ("off", "on")[idx]
         self.daemon.call("framegen.setGame", {"gameId": self.game_id, "mode": mode},
-                         lambda r, err: self.on_toast(err or f"Frame generation: {mode}"))
+                         lambda r, err: (answered(err), self.on_toast(err or f"Frame generation: {mode}")))
 
     def _on_perf_loaded(self, r, err) -> None:
         if err or not r:
             return
-        self._perf_guard = True
         lvl = r.get("level", "default")
         idx = PERF_VALUES.index(lvl) if lvl in PERF_VALUES else 0
-        self.perf_row.set_selected(idx)
-        self._perf_guard = False
+        self._perf.show(idx)
 
-    def _on_perf_changed(self, row, _pspec) -> None:
-        if self._perf_guard:
-            return
-        val = PERF_VALUES[row.get_selected()]
+    def _send_perf(self, idx: int, answered) -> None:
+        val = PERF_VALUES[idx]
         self.daemon.call("perfoverlay.setGame", {"gameId": self.game_id, "level": val},
-                         lambda r, err: self.on_toast(err or f"Performance overlay updated"))
+                         lambda r, err: (answered(err), self.on_toast(err or "Performance overlay updated")))
 
     def _on_saves_loaded(self, r, err) -> None:
         if err or not r or not r.get("supported"):
@@ -372,10 +364,12 @@ class GameDetailDialog(Adw.Dialog):
                 back()
         self.daemon.call(method, {"gameId": self.game_id, **params}, done)
 
-    def _on_fav_toggled(self, btn: Gtk.ToggleButton) -> None:
-        fav = btn.get_active()
-        btn.set_icon_name("starred-symbolic" if fav else "non-starred-symbolic")
-        self.daemon.call("library.setFavourite", {"gameId": self.game_id, "favourite": fav})
+    def _fav_icon(self, btn: Gtk.ToggleButton) -> None:
+        btn.set_icon_name("starred-symbolic" if btn.get_active() else "non-starred-symbolic")
+
+    def _send_fav(self, fav: bool, answered) -> None:
+        self.daemon.call("library.setFavourite", {"gameId": self.game_id, "favourite": fav},
+                         lambda _r, err: (answered(err), self.on_toast(err) if err else None))
 
     def _open_workshop(self, _button) -> None:
         def opened(_result, error):
@@ -529,43 +523,43 @@ class GameDetailDialog(Adw.Dialog):
     def _on_runner_loaded(self, r, err) -> None:
         if err or not r:
             return
-        self._runner_guard = True
         installed = r.get("installed") or []
         eff = r.get("effectiveProton") or {}
         labels = [f"Global Default ({eff.get('name', 'Auto')})"] + [x["name"] for x in installed]
         self._runner_ids = [""] + [x["id"] for x in installed]
-        self.proton_row.set_model(Gtk.StringList.new(labels))
         cur = r.get("proton") or ""
         idx = self._runner_ids.index(cur) if cur in self._runner_ids else 0
-        self.proton_row.set_selected(idx)
+        self._proton.show(idx, model=Gtk.StringList.new(labels))
         self.launch_args_row.set_text(str(r.get("launchArgs") or ""))
         env_map = r.get("env") or {}
         self.env_row.set_text(" ".join(f"{k}={v}" for k, v in env_map.items()))
         self._toggles = dict(r.get("toggles") or {})
-        self.wayland_row.set_active(bool(self._toggles.get("wayland")))
-        self.hdr_row.set_active(bool(self._toggles.get("hdr")))
-        self.gamemode_row.set_active(bool(self._toggles.get("gamemode")))
-        self._runner_guard = False
+        for key, setting in self._toggle_rows.items():
+            setting.show(bool(self._toggles.get(key)))
 
-    def _on_proton_changed(self, row, _pspec) -> None:
-        if self._runner_guard:
-            return
-        idx = row.get_selected()
+    def _send_proton(self, idx: int, answered) -> None:
         pid = self._runner_ids[idx] if idx < len(self._runner_ids) else ""
         self.daemon.call("runners.setGame", {"gameId": self.game_id, "proton": pid},
-                         lambda _r, err: self.on_toast(err or (f"Proton set to {pid}" if pid else "Using global default Proton")))
+                         lambda _r, err: (answered(err),
+                                          self.on_toast(err or (f"Proton set to {pid}" if pid else "Using global default Proton"))))
 
-    def _on_toggle_changed(self, key: str, active: bool) -> None:
-        if self._runner_guard:
-            return
-        if active:
-            self._toggles[key] = True
-        else:
-            self._toggles.pop(key, None)
-        self.daemon.call("runners.setGame", {"gameId": self.game_id, "toggles": self._toggles},
-                         lambda _r, err: self.on_toast(err) if err else None)
+    def _send_toggle(self, key: str, active: bool, answered) -> None:
+        def put(on: bool) -> None:
+            if on:
+                self._toggles[key] = True
+            else:
+                self._toggles.pop(key, None)
 
-    def _save_launch_opts(self) -> None:
+        def done(_r, err) -> None:
+            answered(err)
+            if err:     # the next one sent must not carry it
+                put(self._toggle_rows[key].row.get_active())
+                self.on_toast(err)
+        put(active)
+        self.daemon.call("runners.setGame", {"gameId": self.game_id, "toggles": dict(self._toggles)}, done)
+
+    def _save_launch_opts(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Saving…")
         args = self.launch_args_row.get_text().strip()
         env_raw = self.env_row.get_text().strip()
         env_map = {}
@@ -575,7 +569,7 @@ class GameDetailDialog(Adw.Dialog):
                 if k.strip():
                     env_map[k.strip()] = v.strip()
         self.daemon.call("runners.setGame", {"gameId": self.game_id, "launchArgs": args, "env": env_map},
-                         lambda _r, err: self.on_toast(err or "Launch options saved"))
+                         lambda _r, err: (back(), self.on_toast(err or "Launch options saved")))
 
     def _on_tuning_loaded(self, r, err) -> None:
         if err or not r:
@@ -585,7 +579,8 @@ class GameDetailDialog(Adw.Dialog):
             self.recommended_row.set_subtitle(rec["label"])
             self.recommended_row.set_visible(True)
 
-    def _apply_recommended_tuning(self) -> None:
+    def _apply_recommended_tuning(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Applying…")
         self.daemon.call("tuning.applyRecommended", {"gameId": self.game_id},
-                         lambda r, err: (self.on_toast(err or "Recommended tuning applied"),
+                         lambda r, err: (back(), self.on_toast(err or "Recommended tuning applied"),
                                          self.daemon.call("runners.game", {"gameId": self.game_id}, self._on_runner_loaded)))

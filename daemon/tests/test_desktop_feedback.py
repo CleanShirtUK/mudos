@@ -160,5 +160,54 @@ class Launch(unittest.TestCase):
         self.assertEqual(me.shown[-1], "gog:2")
 
 
+class Row:
+    """A row with one property, saying so when it changes (GObject's notify)."""
+
+    def __init__(self, value):
+        self.value, self.heard = value, []
+
+    def connect(self, _signal, cb):
+        self.heard.append(cb)
+
+    def get_property(self, _name):
+        return self.value
+
+    def set_property(self, _name, value):
+        if value != self.value:
+            self.value = value
+            for cb in self.heard:
+                cb(self, None)
+
+
+@unittest.skipIf(feedback is None, "needs GTK 4 and libadwaita")
+class Setting(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        self.row = Row(0)
+        self.setting = feedback.Setting(self.row, "selected", lambda v, done: self.sent.append((v, done)))
+
+    def test_nothing_sent_before_or_by_showing_what_is_stored(self):
+        self.row.set_property("selected", 2)
+        self.setting.show(1)
+        self.assertEqual(self.sent, [])
+
+    def test_a_failure_goes_back_to_what_is_stored(self):
+        self.setting.show(1)
+        self.row.set_property("selected", 3)
+        self.sent[0][1]("no")
+        self.assertEqual((self.row.value, len(self.sent)), (1, 1))
+
+    def test_a_late_failure_leaves_a_newer_choice(self):
+        self.setting.show(0)
+        self.row.set_property("selected", 1)
+        self.row.set_property("selected", 2)
+        self.sent[0][1]("no")
+        self.assertEqual(self.row.value, 2)
+        self.sent[1][1](None)
+        self.row.set_property("selected", 3)
+        self.sent[2][1]("no")
+        self.assertEqual(self.row.value, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

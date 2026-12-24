@@ -52,7 +52,7 @@ class UsbCreatorWindow(Adw.ApplicationWindow):
         self.set_content(self.toast_overlay)
 
     def toast(self, text: str) -> None:
-        self.toast_overlay.add_toast(Adw.Toast(title=text, timeout=4))
+        self.toast_overlay.add_toast(Adw.Toast(title=str(text), timeout=4, use_markup=False))
 
 
 class MudosDesktopApp(Adw.Application):

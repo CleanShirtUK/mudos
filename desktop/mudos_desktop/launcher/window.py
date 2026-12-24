@@ -386,6 +386,8 @@ class LauncherWindow(Adw.ApplicationWindow):
             self._load_store()
 
     def _on_games_list(self, r, err) -> None:
+        if err and self.daemon.connected:     # (not connected: the title says so)
+            self.toast(f"Couldn't read your games: {err}")
         if err or not isinstance(r, list):
             return
         self.games = [g for g in r if not g.get("tool") and not g.get("playsFor") and not g.get("hidden")]
@@ -789,7 +791,7 @@ class LauncherWindow(Adw.ApplicationWindow):
     def _load_store(self) -> None:
         self._clear(self.store_box)
         self.page_title.set_subtitle("Loading stores & ports…")
-        self.store_box.append(Adw.StatusPage(title="Loading Store & PC Ports…",
+        self.store_box.append(Adw.StatusPage(title="Loading Store &amp; PC Ports…",
                                              description="Fetching Ready to Play ports, recomps, and PC store deals"))
         self.daemon.call("store.home", {}, self._on_store_loaded)
 
