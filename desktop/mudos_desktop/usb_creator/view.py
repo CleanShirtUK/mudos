@@ -59,6 +59,9 @@ def _find_usb_writer() -> Path | None:
     return install_paths.usb_writer()
 
 
+MAX_ACCOUNTS_BYTES = 8 << 20       # as the writer, the installer and the console
+
+
 def write_private(path: Path, text: str) -> None:
     """The seed holds Wi-Fi and server passwords: created 0600, never
     readable by others for a moment as write_text then chmod left it
@@ -835,6 +838,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                         lambda f, msg: self._set_progress(f * 0.45, "Downloading Mudos OS ISO…", msg),
                         cancel.event,
                     )
+                    iso_sha = asset["sha256"]
 
                 cancel.check()
                 # Step 2: Write temporary restricted seed file, with a Home
@@ -854,6 +858,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                     from mudosd.seed import split_seed
                     plain, secret = split_seed(seed_payload)
                     bundle = self.accounts.build_bundle(secret, pin=accounts_pin, runtimes=accounts_runtimes)
+                    if bundle and len(bundle) > MAX_ACCOUNTS_BYTES:
+                        raise RuntimeError("Your sign-ins are too big for a Mudos stick. The drive was not touched. "
+                                           "Sign out of one account here and try again.")
                     if bundle:
                         seed_out = {**plain, "accountsOneTime": accounts_one_time}
                         fd, tmp_name = tempfile.mkstemp(prefix="mudos-accounts-", suffix=".enc")

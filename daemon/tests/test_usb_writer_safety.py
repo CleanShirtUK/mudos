@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
 import sys
 import tempfile
@@ -253,26 +254,33 @@ class WrongImageOrDrive(unittest.TestCase):
     """The drive is whole after a refusal: it was erased first, and only then
     did the write fail (or "succeed" with half an image)."""
 
-    def write(self, image: bytes, drive: int):
+    def write(self, image: bytes, drive: int, *extra, during=None):
         w = _writer()
         main = w["main"]
         folder = Path(tempfile.mkdtemp())
         (folder / "a.iso").write_bytes(image)
         target = folder / "drive"
         target.write_bytes(b"P" * drive)
-        argv = ["mudos-usb-writer", "--iso", str(folder / "a.iso"), "--device", str(target)]
+        argv = ["mudos-usb-writer", "--iso", str(folder / "a.iso"), "--device", str(target), *extra]
+        if during:
+            during = lambda stage, *_: stage.startswith("Flashing") and (folder / "a.iso").write_bytes(image[::-1])
         with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
                 contextlib.redirect_stderr(io.StringIO()) as err, \
                 patch.dict(main.__globals__, {
                     "verify_usb_target": lambda *_: None, "unmount_children": lambda *a, **k: None,
-                    "open_target": lambda path, _r: os.open(path, os.O_RDWR), "emit": Mock(),
+                    "open_target": lambda path, _r: os.open(path, os.O_RDWR), "emit": during or Mock(),
                     "eject_usb": lambda _d: True}):
             rc = main()
         return rc, err.getvalue(), target.read_bytes() == b"P" * drive
 
     def image(self, size=1 << 20, claimed=0, name=b"MUDOS_PC"):
         data = bytearray(size)
-        data[32768:32774] = b"\x01CD001"
+        data[32768:32775] = b"\x01CD001\x01"
+        data[510:512] = b"\x55\xaa"
+        data[34816:34823] = b"\x00CD001\x01"
+        data[34823:34846] = b"EL TORITO SPECIFICATION"
+        data[34887:34891] = (20).to_bytes(4, "little")
+        data[40960:40992] = b"\x01" + bytes(29) + b"\x55\xaa"
         data[32808:32840] = name.ljust(32)
         data[32848:32852] = ((claimed or size) // 2048).to_bytes(4, "little")
         return bytes(data)
@@ -285,6 +293,48 @@ class WrongImageOrDrive(unittest.TestCase):
             rc, err, untouched = self.write(image, drive)
             self.assertEqual((rc, untouched), (3, True), said)
             self.assertIn(said, err)
+
+    def test_a_name_and_a_signature_do_not_make_an_image(self):
+        whole = self.image()
+        for at, said in ((510, "damaged"), (34823, "damaged"), (40990, "damaged"), (32768, "not a Mudos image"),
+                         (slice(32848, 32852), "not a Mudos image")):
+            broken = bytearray(whole)
+            broken[at] = 0 if isinstance(at, int) and at != 32768 else 9 if at == 32768 else bytes(4)
+            rc, err, untouched = self.write(bytes(broken), 4 << 20)
+            self.assertEqual((rc, untouched), (3, True), at)
+            self.assertIn(said, err)
+
+    def test_an_image_that_changes_while_it_is_written_is_not_called_ready(self):
+        rc, err, _ = self.write(self.image(), 4 << 20, during=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("changed while it was being written", err)
+
+    def test_a_download_is_checked_as_it_is_written(self):
+        import hashlib
+        image = self.image()
+        good = hashlib.sha256(image).hexdigest()
+        self.assertEqual(self.write(image, 4 << 20, "--expect-sha256", good)[0], 0)
+        rc, err, _ = self.write(image, 4 << 20, "--expect-sha256", "0" * 64)
+        self.assertEqual(rc, 1)
+        self.assertIn("changed on this PC", err)
+
+    def test_accounts_the_console_would_refuse_leave_the_drive_whole(self):
+        """9 MiB were written to the stick; the installer then ignored them."""
+        folder = Path(tempfile.mkdtemp())
+        for option, limit in (("--accounts", 8 << 20), ("--seed", 1 << 20)):
+            (folder / "f").write_bytes(b" " * (limit + 1))
+            rc, err, untouched = self.write(self.image(), 4 << 20, option, str(folder / "f"))
+            self.assertEqual((rc, untouched), (3, True), option)
+            self.assertIn("too big", err)
+
+    def test_every_side_has_the_same_limits(self):
+        repo = DESKTOP.parent
+        for name in ("MAX_SEED_BYTES", "MAX_ACCOUNTS_BYTES"):
+            said = {re.search(rf"^{name} = (.+?)(?:  .*)?$", (repo / f).read_text(), re.M)[1] for f in
+                    ("desktop/bin/mudos-usb-writer", "builds/common/mudos-live-installer", "builds/common/mudos-seed-apply")}
+            self.assertEqual(len(said), 1, name)
+        view = (DESKTOP / "mudos_desktop/usb_creator/view.py").read_text()
+        self.assertIn("MAX_ACCOUNTS_BYTES = 8 << 20", view)
 
     def test_a_whole_image_is_written(self):
         rc, err, untouched = self.write(self.image(), 4 << 20)

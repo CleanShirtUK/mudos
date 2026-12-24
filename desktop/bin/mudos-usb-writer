@@ -30,6 +30,16 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 
 
+# What the installer and the console accept (mudos-live-installer,
+# mudos-seed-apply): more is refused here, while the drive is still whole.
+MAX_SEED_BYTES = 1 << 20
+MAX_ACCOUNTS_BYTES = 8 << 20
+
+
+class TooLarge(RuntimeError):
+    pass
+
+
 class WriteCancelled(Exception):
     pass
 
@@ -76,25 +86,33 @@ def open_as_caller(path: str) -> int:
     return fd
 
 
-def read_as_caller(path: str, limit: int = 16 << 20) -> bytes:
+def read_as_caller(path: str, limit: int) -> bytes:
     fd = open_as_caller(path)
     with os.fdopen(fd, "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise RuntimeError(f"{path} is too large.")
+        raise TooLarge(f"{path} is too large.")
     return data
 
 
 def check_image(iso_fd: int) -> None:
     """Refuse a file that cannot make a Mudos stick while the drive is still
-    whole: an .iso states its own length and name in its first descriptor."""
+    whole: an .iso states its own length and name in its first descriptor,
+    and one that starts a PC has a boot sector and a boot catalogue."""
     size = os.fstat(iso_fd).st_size
     head = os.pread(iso_fd, 2048, 32768)
-    if head[1:6] != b"CD001" or not head[40:72].strip().startswith(b"MUDOS"):
+    boot = os.pread(iso_fd, 2048, 34816)
+    catalogue = os.pread(iso_fd, 32, int.from_bytes(boot[71:75], "little") * 2048)
+    length = int.from_bytes(head[80:84], "little") * 2048
+    if head[:7] != b"\x01CD001\x01" or not head[40:72].strip().startswith(b"MUDOS") or not length:
         raise RuntimeError("This file is not a Mudos image, so the drive was not touched. "
                            "Choose another file, or let the app download Mudos.")
-    if int.from_bytes(head[80:84], "little") * 2048 > size:
+    if length > size:
         raise RuntimeError("This Mudos image is incomplete: its download or copy stopped early. "
+                           "The drive was not touched. Download the image again.")
+    if boot[:7] != b"\x00CD001\x01" or not boot[7:].startswith(b"EL TORITO SPECIFICATION") or \
+            catalogue[:1] != b"\x01" or catalogue[30:32] != b"\x55\xaa" or os.pread(iso_fd, 2, 510) != b"\x55\xaa":
+        raise RuntimeError("This Mudos image is damaged: a PC could not start from it. "
                            "The drive was not touched. Download the image again.")
 
 
@@ -242,7 +260,8 @@ def write_iso(iso: Path | int | BinaryIO, device: str | int,
     check()
     try:
         with _open_binary(iso, "rb") as src, _open_binary(device, "wb") as dst:
-            total = os.fstat(src.fileno()).st_size
+            before = os.fstat(src.fileno())
+            total = before.st_size
             if total <= 0:
                 raise RuntimeError("ISO file is empty.")
             fd = dst.fileno()
@@ -275,6 +294,11 @@ def write_iso(iso: Path | int | BinaryIO, device: str | int,
             finally:
                 if written:
                     os.fsync(fd)
+            after = os.fstat(src.fileno())
+            if (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != \
+                    (before.st_size, before.st_mtime_ns, before.st_ctime_ns) or written != total:
+                raise RuntimeError("The image file changed while it was being written, so the stick is not usable. "
+                                   "Wait until the file is finished.")
     except OSError as err:
         at_mb = written / (1024 * 1024)
         if err.errno in (errno.EIO, errno.ENODEV, errno.ENXIO):
@@ -470,8 +494,13 @@ def main() -> int:
         return 2
     seed_data = accounts_data = None
     try:
-        seed_data = read_as_caller(args.seed) if args.seed else None
-        accounts_data = read_as_caller(args.accounts) if args.accounts else None
+        seed_data = read_as_caller(args.seed, MAX_SEED_BYTES) if args.seed else None
+        accounts_data = read_as_caller(args.accounts, MAX_ACCOUNTS_BYTES) if args.accounts else None
+    except TooLarge:
+        os.close(iso_fd)
+        print("Your settings and sign-ins are too big for a Mudos stick. The drive was not touched. "
+              "Sign out of one account here and try again.", file=sys.stderr)
+        return 3
     except (OSError, RuntimeError):
         # As before: a seed that can't be read is skipped, the ISO still written.
         print("The seed files could not be read; the stick is written without them.", file=sys.stderr)
@@ -503,6 +532,8 @@ def main() -> int:
             check_fits(iso_fd, target_fd)
             writing = True
             total_bytes, expected_sha = write_iso(iso_fd, target_fd, check)
+            if args.expect_sha256 and expected_sha != args.expect_sha256.lower():
+                raise RuntimeError("The downloaded image changed on this PC before it was written.")
             check()
             verify_written_iso(target_fd, total_bytes, expected_sha, check, node=device)
         finally:

@@ -184,6 +184,7 @@ def download_iso(
     if not SHA256_RE.fullmatch(expected_sha):
         raise ValueError("The release's SHA-256 checksum file is not valid.")
 
+    asset["sha256"] = expected_sha      # the writer checks what it writes against it
     check()
     if dst.is_file() and dst.stat().st_size == asset.get("size", -1):
         on_progress(1.0, f"Checking cached {dst.name}…")
