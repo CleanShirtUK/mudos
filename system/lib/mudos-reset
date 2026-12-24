@@ -77,6 +77,8 @@ def reset_settings(h: Path) -> None:
     if db.is_file():
         con = sqlite3.connect(db)
         try:
+            if (said := con.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
+                raise sqlite3.DatabaseError(f"damaged: {said}")     # not only the settings: any part of it
             keys = [r[0] for r in con.execute("SELECT key FROM settings")]
             gone = [k for k in keys if not kept(k)]
             con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in gone])

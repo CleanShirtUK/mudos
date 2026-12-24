@@ -64,6 +64,21 @@ class Reset(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
         self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
 
+    def test_damage_outside_the_settings_is_found_too(self):
+        db = self.home / ".local/share/mudos/library.db"
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE games (id TEXT)")
+        con.executemany("INSERT INTO games VALUES (?)", [("x" * 500,)] * 100)
+        con.commit()
+        page = con.execute("SELECT rootpage FROM sqlite_master WHERE name = 'games'").fetchone()[0]
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+        con.close()
+        data = bytearray(db.read_bytes())
+        data[(page - 1) * size:page * size] = b"\xff" * size
+        db.write_bytes(data)
+        self.run_reset("settings")
+        self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
+
     def test_factory_leaves_a_fresh_console(self):
         self.run_reset("factory")
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
