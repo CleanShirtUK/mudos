@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import configparser
 import hashlib
+import io
 import json
 import logging
 import os
@@ -988,8 +989,15 @@ class EmulationProvider(Provider):
         values = values or {}
         parser = configparser.ConfigParser(interpolation=None, strict=False)
         parser.optionxform = str  # keys are case-sensitive
-        if path.exists():
-            parser.read(path, encoding="utf-8")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                parser.read_file(fh)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            # Not an empty file: writing one now would lose what is in it.
+            log.warning("%s cannot be read (%s): the emulator starts with it as it is", path, err.strerror)
+            return
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):
@@ -1006,16 +1014,17 @@ class EmulationProvider(Provider):
         if changed:
             path.parent.mkdir(parents=True, exist_ok=True)
             spaces = not path.name.endswith("qt-config.ini")
-            private = parser.has_option("Achievements", "Token")     # RetroAchievements, in PCSX2's
-            with open(path, "w", encoding="utf-8", opener=_owner_only if private else None) as fh:
+            if path.name == "PCSX2.ini":        # it can hold the RetroAchievements token
+                text = io.StringIO()
+                parser.write(text, space_around_delimiters=spaces)
+                try:
+                    # In one step: private, and never half written.
+                    write_private(path.resolve(), text.getvalue().encode())
+                except OSError as err:
+                    log.warning("%s could not be changed (%s): PCSX2 starts with it as it is", path, err.strerror)
+                return
+            with open(path, "w", encoding="utf-8") as fh:
                 parser.write(fh, space_around_delimiters=spaces)
-
-
-def _owner_only(name: str, flags: int) -> int:
-    """For open(): readable by its owner only before anything is in it."""
-    fd = os.open(name, flags | os.O_CLOEXEC, 0o600)
-    os.fchmod(fd, 0o600)
-    return fd
 
 
 # Systems whose pads say A, B, X, Y as Nintendo's do (A right, B bottom,

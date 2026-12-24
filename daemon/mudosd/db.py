@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 from urllib.parse import quote
 
+from .paths import make_private
+
 log = logging.getLogger("mudosd.db")
 
 SCHEMA_VERSION = 5
@@ -137,8 +139,7 @@ def _narrow(path: Path) -> None:
     """The library and everything beside it (its log, its copy, a damaged
     one), from before they were made private."""
     for end in ("", "-wal", "-shm", ".bak", ".bak.tmp", ".new", ".damaged"):
-        with contextlib.suppress(OSError):
-            Path(f"{path}{end}").chmod(0o600)
+        make_private(Path(f"{path}{end}"))
 
 
 @contextlib.contextmanager

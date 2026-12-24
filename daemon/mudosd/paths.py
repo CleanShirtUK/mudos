@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+
+
+def make_private(path: Path) -> None:
+    """Narrow a file with sign-ins to its owner. One that belongs to somebody
+    else (a restored backup) cannot be: it is used as it is, and the log says so."""
+    try:
+        if path.stat().st_mode & 0o077:
+            path.chmod(0o600)
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        log.warning("%s can be read by others on this console, and that could not be changed: %s", path, err.strerror)
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,4 @@ class Paths:
         # PCSX2 keeps the RetroAchievements token in its settings, outside
         # that folder; before 24 Dec 2026 others on the machine could read it.
         pcsx2 = self.home / ".var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini"
-        with contextlib.suppress(OSError):
-            if pcsx2.is_file():
-                pcsx2.chmod(0o600)
+        make_private(pcsx2)

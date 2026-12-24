@@ -78,13 +78,56 @@ class PrivateFiles(unittest.TestCase):
         ini.write_text("[UI]\nTheme = dark\n")
         merge = EmulationProvider._mkdir_and_merge_ini
         merge(ini, {"UI": {"SettingsVersion": "1"}})
-        self.assertEqual(mode(ini), 0o644)          # nothing in it to hide
         merge(ini, {"Achievements": {"Enabled": "true", "Username": "player", "Token": "fake-token"}})
         self.assertEqual(mode(ini), 0o600)
         self.assertIn("fake-token", ini.read_text())
         fresh = self.dir / "new" / "PCSX2.ini"
         merge(fresh, {"Achievements": {"Token": "fake-token"}})
         self.assertEqual(mode(fresh), 0o600)
+
+    def test_pcsx2_settings_survive_a_failure(self):
+        ini = self.dir / "PCSX2.ini"
+        ini.write_text("[UI]\nTheme = dark\n")
+        merge = EmulationProvider._mkdir_and_merge_ini
+        change = {"Achievements": {"Token": "fake-token"}}
+        with patch.object(seed_accounts.os, "replace", side_effect=OSError(28, "No space left on device")), \
+             self.assertLogs("mudosd.emulation", "WARNING"):
+            merge(ini, change)
+        real = open
+
+        def denied(path, *args, **kwargs):
+            if path == ini:
+                raise PermissionError(13, "Permission denied")
+            return real(path, *args, **kwargs)
+        with patch("mudosd.providers.emulation.open", denied, create=True), \
+             self.assertLogs("mudosd.emulation", "WARNING"):
+            merge(ini, change)
+        self.assertEqual(ini.read_text(), "[UI]\nTheme = dark\n")
+        self.assertEqual(sorted(f.name for f in self.dir.iterdir()), ["PCSX2.ini"])
+
+    def test_pcsx2_settings_that_are_a_link(self):
+        """A player who keeps the file elsewhere keeps the link."""
+        kept = self.dir / "elsewhere.ini"
+        kept.write_text("[UI]\nTheme = dark\n")
+        ini = self.dir / "PCSX2.ini"
+        ini.symlink_to(kept)
+        EmulationProvider._mkdir_and_merge_ini(ini, {"Achievements": {"Token": "fake-token"}})
+        self.assertTrue(ini.is_symlink())
+        self.assertIn("fake-token", kept.read_text())
+        self.assertEqual(mode(kept), 0o600)
+
+    def test_a_file_of_somebody_else_is_used_and_reported(self):
+        path = self.dir / "library.db"
+        db = Database(path)
+        db.set_setting("kept", "yes")
+        db.conn.close()
+        path.chmod(0o664)
+        with patch.object(Path, "chmod", side_effect=PermissionError(1, "Operation not permitted")), \
+             self.assertLogs("mudosd.paths", "WARNING") as logs:
+            db = Database(path)
+        self.assertEqual(db.setting("kept"), "yes")
+        self.assertIn("library.db can be read by others", logs.output[0])
+        db.conn.close()
 
     def test_pcsx2_settings_of_an_earlier_version(self):
         paths = Paths(home=self.dir / "home", runtime=self.dir / "run")
