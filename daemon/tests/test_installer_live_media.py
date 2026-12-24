@@ -144,5 +144,31 @@ class BootEntries(unittest.TestCase):
         self.assertIn("copytoram=n", (REPO / "builds/common/mudos_recovery_media.py").read_text())
 
 
+class CutOffImport(unittest.TestCase):
+    def test_what_an_import_cut_off_by_the_power_left_goes_at_the_next(self):
+        """Gigabytes on the recovery partition, which nothing removed."""
+        import contextlib
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("mudos_recovery_cli", str(REPO / "system/lib/mudos-recovery"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("mudos_recovery_cli", loader))
+        loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            versions = Path(td) / "media/versions"
+            (versions / ".staging-abc/v2").mkdir(parents=True)
+            (versions / ".staging-abc/v2/live").write_bytes(b"x" * 100)
+            (versions / "v2026.12.20").mkdir()
+            source = Path(td) / "bundle"
+            source.mkdir()
+            (source / "live").write_text("new")
+            with patch.object(mod, "profile", return_value="pc"), patch.object(mod.os, "sync"), \
+                    patch.multiple(mod.recovery, validate_bundle=lambda *_a: {"files": {"live": "x"}},
+                                   attr=lambda *_a: "id", get=lambda *_a: "id", rebind_bundle=lambda *_a: None,
+                                   stage_efi=lambda *_a: None, keep_versions=lambda *_a: [],
+                                   mount_partition=lambda *_a, **_k: contextlib.nullcontext(Path(td) / "media")):
+                mod.import_version("disk", "device", source, "v2026.12.22")
+            self.assertEqual(sorted(p.name for p in versions.iterdir()), ["v2026.12.20", "v2026.12.22"])
+
+
 if __name__ == "__main__":
     unittest.main()
