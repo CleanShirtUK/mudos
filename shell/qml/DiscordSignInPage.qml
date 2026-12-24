@@ -24,6 +24,7 @@ SubPage {
         Backend.call("social.signIn", { network: "discord" }, (r, err) => {
             if (mine !== page.attempt) return
             if (err) { page.error = err; return }
+            page.error = ""
             page.url = r.url || ""
             page.code = r.code || ""
         })
@@ -32,8 +33,9 @@ SubPage {
     Connections {
         target: Backend
         function onNotification(method, params) {
+            // (With no code up yet, a failure is an earlier attempt's.)
             if (method === "signin.update" && params.provider === "discord") page.url = params.url
-            else if (method === "signin.failed" && params.provider === "discord") page.fail(params.message || qsTr("Discord refused the sign-in."))
+            else if (method === "signin.failed" && params.provider === "discord" && page.url) page.fail(params.message || qsTr("Discord refused the sign-in."))
             else if (method === "social.changed") {
                 const d = (params.networks || []).find(n => n.id === "discord")
                 if (d && d.state === "ready") { page.shell.toast(qsTr("Signed in to Discord"), "good"); page.shell.pop() }
