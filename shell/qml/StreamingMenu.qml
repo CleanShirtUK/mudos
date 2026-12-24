@@ -33,18 +33,12 @@ FocusScope {
     readonly property bool on: !!status.enabled
     readonly property var devices: status.devices || []
     readonly property var basePanel: ({
-        title: "Streaming",
-        about: "Play the console on another screen: a phone, tablet, TV or computer on your home network, "
-             + "with the free Moonlight app. It shows whatever the console shows, and your controller "
-             + "there plays as one here.",
-        facts: [
-            { label: "Status", value: !status.installed ? "Not installed" : on ? (status.running ? "On" : "Starting…") : "Off",
-              tone: on && status.running ? "good" : "" },
-            { label: "Console name", value: status.name || "" },
-            { label: "Address", value: status.address || "Not connected", tone: status.address ? "" : "warn" },
-            { label: "Paired devices", value: String(devices.length) },
-        ],
-        note: "Only devices you pair here can connect." })
+        title: qsTr("Play on another screen"),
+        about: qsTr("Play this console's games on a phone, tablet, TV or computer at home, with the free Moonlight app. Only devices you pair can connect."),
+        facts: !on ? [] : [
+            { label: qsTr("Console name"), value: status.name || "—" },
+            { label: qsTr("Address"), value: status.address || qsTr("Not connected"), tone: status.address ? "" : "warn" },
+        ] })
 
     MenuList {
         id: menu
@@ -55,32 +49,29 @@ FocusScope {
         focus: true
         items: {
             const rows = [{
-                text: "Streaming",
-                subtitle: root.on ? "Moonlight can find this console" : "Off: nothing can connect",
-                detail: root.on ? "On" : "Off",
+                text: qsTr("Streaming"),
+                subtitle: !root.status.installed ? qsTr("Not installed on this console") : "",
+                detail: !root.status.installed ? "" : !root.on ? qsTr("Off") : root.status.running ? qsTr("On") : qsTr("Starting…"),
                 enabled: !!root.status.installed,
                 panel: root.basePanel,
                 busy: Busy.text("streaming"),
                 action: () => Busy.run("streaming", root.on ? qsTr("Turning streaming off…") : qsTr("Turning streaming on…"),
                                        "streaming.setEnabled", { enabled: !root.on }, r => root.status = r),
             }, {
-                text: "Pair a device",
-                subtitle: "Moonlight shows a PIN; enter it here",
+                text: qsTr("Pair a device"),
+                subtitle: root.on || !root.status.installed ? "" : qsTr("Turn streaming on first"),
                 enabled: root.on,
-                panel: { title: "Pair a device",
-                         about: "Install Moonlight on the other device, open it and pick this console. "
-                              + "It shows a four-digit PIN to enter here. Each device pairs once.",
-                         facts: [{ label: "Look for", value: (root.status.name || "") + (root.status.address ? ", " + root.status.address : "") }],
-                         note: "When a device asks to pair, the console asks for its PIN by itself." },
+                panel: { title: qsTr("Pair a device"),
+                         about: qsTr("Install Moonlight on the other device, open it and pick this console. It shows a four-digit PIN to enter here. Each device pairs once."),
+                         facts: [{ label: qsTr("Look for"), value: root.status.name || "—" },
+                                 { label: qsTr("Address"), value: root.status.address || "—" }] },
                 action: () => root.shell.openPairing(),
             }]
             for (const d of root.devices) rows.push({
                 text: d.name,
-                subtitle: "Paired",
-                detail: "Remove", busy: Busy.text("streaming-device:" + d.id),
-                panel: { title: d.name, about: "Paired: it can stream from this console whenever streaming is on.",
-                         note: "Removing it means it has to pair again." },
-                action: () => confirm.ask("Remove " + d.name + "?", "It will have to pair again to stream.", "Remove",
+                detail: qsTr("Remove"), busy: Busy.text("streaming-device:" + d.id),
+                panel: { title: d.name, about: qsTr("Can play from this console whenever streaming is on.") },
+                action: () => confirm.ask(qsTr("Remove %1?").arg(d.name), qsTr("It has to pair again before it can connect."), qsTr("Remove"),
                     () => Busy.run("streaming-device:" + d.id, qsTr("Removing %1…").arg(d.name), "streaming.removeDevice", { deviceId: d.id }, r => root.status = r)),
             })
             return rows

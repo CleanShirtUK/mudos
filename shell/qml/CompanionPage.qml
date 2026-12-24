@@ -48,8 +48,12 @@ SubPage {
         }
     }
 
+    Backing { target: pairing; padding: pairing.inset }
     Row {
-        anchors { left: parent.left; right: parent.right; top: parent.top }
+        id: pairing
+        // The panel's edge in line with the title and the hints.
+        readonly property int inset: Theme.bareWallpaper ? 40 : 0
+        anchors { left: parent.left; right: parent.right; top: parent.top; margins: inset }
         spacing: 72
 
         Column {
@@ -88,7 +92,7 @@ SubPage {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: page.status.pairPin || ""
-                        color: Theme.accent
+                        color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textLarge
                         font.weight: Font.Bold
@@ -114,9 +118,7 @@ SubPage {
             spacing: 28
             Text {
                 width: parent.width
-                text: qsTr("Scan the QR code with your phone, or open this address on a computer and enter the pairing code. "
-                      + "You can send games, ROMs and BIOS files, manage saves and screenshots, and enter metadata or SSH keys. "
-                      + "Paired devices stay authorised, so next time just open:")
+                text: qsTr("Scan the code with your phone. On a computer, open this address in a web browser and type the pairing code:")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
@@ -124,14 +126,25 @@ SubPage {
                 lineHeight: 1.2
             }
             Text {
+                width: parent.width
                 text: page.status.url || ""
-                color: Theme.accent
+                color: Theme.text
+                wrapMode: Text.WrapAnywhere
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
                 font.weight: Font.DemiBold
             }
             Text {
-                text: "Paired devices"
+                width: parent.width
+                text: qsTr("There you can send games to the console, look after saves and screenshots, and type long passwords. The phone or computer must be on the same network.")
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.textBody
+                wrapMode: Text.WordWrap
+                lineHeight: 1.2
+            }
+            Text {
+                text: qsTr("Paired devices")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -139,14 +152,15 @@ SubPage {
             }
             MenuList {
                 id: devices
+                backed: false
                 width: parent.width
                 focus: true
                 items: (page.status.devices || []).map(d => ({
                     text: d.name,
-                    subtitle: "Paired " + Format.ago(d.added) + (d.lastSeen ? ", last used " + Format.ago(d.lastSeen) : ""),
-                    detail: "Remove", busy: Busy.text("companion-device:" + d.id),
-                    action: () => confirm.ask("Remove " + d.name + "?",
-                                              "It will need to scan a new code to send files again.", "Remove",
+                    subtitle: d.lastSeen ? qsTr("Last used %1").arg(Format.ago(d.lastSeen)) : qsTr("Paired %1").arg(Format.ago(d.added)),
+                    detail: qsTr("Remove"), busy: Busy.text("companion-device:" + d.id),
+                    action: () => confirm.ask(qsTr("Remove %1?").arg(d.name),
+                                              qsTr("It has to be paired again before it can send files."), qsTr("Remove"),
                                               () => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name), "companion.removeDevice", { deviceId: d.id }))
                 }))
             }

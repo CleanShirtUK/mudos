@@ -5,11 +5,11 @@ import Mudos
 // the player's own keys (entered here or from a phone, once).
 SubPage {
     id: page
-    title: "Artwork & Game Info"
+    title: qsTr("Artwork and game details")
     property var status: ({})
     property bool editing: false
     property string error: ""
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
@@ -28,52 +28,34 @@ SubPage {
     readonly property string progressText: {
         const s = status
         // The count only once it is known: never "0 of 0" while a look-up starts.
-        if (s.running) return s.total ? "Looking up " + s.done + " of " + s.total + " games, " + s.matched + " found so far"
-                                      : "Looking up artwork and details…"
+        if (s.running) return s.total ? qsTr("%1 of %2 games").arg(Format.number(s.done)).arg(Format.number(s.total)) : qsTr("Starting…")
         if (s.error) return s.error
-        if (s.total) return "Last look-up: " + s.matched + " of " + s.total + " games found"
-        return s.igdb || s.sgdb ? "Every game has been looked up." : ""
+        if (s.total) return qsTr("Found %1 of %2 games").arg(Format.number(s.matched)).arg(Format.number(s.total))
+        return s.igdb || s.sgdb ? qsTr("Every game looked up") : ""
     }
 
     aside: page.editing ? null : {
-        title: "Optional: richer artwork and descriptions",
-        about: "Games already get artwork from their stores (and from Steam's public store for the rest), with "
-             + "no setup. Recommended, but not required: free IGDB and SteamGridDB keys add descriptions, "
-             + "genres, series and more artwork. SteamGridDB's is under Preferences › API on steamgriddb.com; "
-             + "IGDB's is a client id and secret from an application registered at dev.twitch.tv. Skip anytime.",
+        title: qsTr("You can skip this"),
+        about: qsTr("Pictures and descriptions already come from your stores. Two free websites can fill in what is missing: each gives you a key to copy here.\n\nSteamGridDB: sign in at steamgriddb.com and copy the key under Preferences, API.\n\nIGDB: sign in at dev.twitch.tv, register an application, and copy its client ID and secret."),
         facts: [
-            { label: "SteamGridDB (optional)", value: page.status.sgdb ? "Key saved" : "Not used", tone: page.status.sgdb ? "good" : "" },
-            { label: "IGDB (optional)", value: page.status.igdb ? "Key saved" : "Not used", tone: page.status.igdb ? "good" : "" },
-        ],
-        note: "Typing keys is easiest from your phone. What a store already says about a game always wins." }
-    asideMinHeight: 520
+            { label: "SteamGridDB", value: page.status.sgdb ? qsTr("In use") : qsTr("Not used") },
+            { label: "IGDB", value: page.status.igdb ? qsTr("In use") : qsTr("Not used") },
+        ].concat(page.progressText ? [{ label: page.status.running ? qsTr("Looking up") : qsTr("Last search"),
+                                        value: page.progressText,
+                                        tone: page.status.error && !page.status.running ? "bad" : "" }] : []) }
 
-    Column {
+    MenuList {
+        id: menu
         visible: !page.editing
         width: page.listWidth
-        spacing: 28
-        Text {
-            visible: text !== ""
-            width: parent.width
-            wrapMode: Text.WordWrap
-            text: page.progressText
-            color: page.status.error && !page.status.running ? Theme.warn : Theme.accent
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-        }
-        MenuList {
-            id: menu
-            width: parent.width
-            rowHeight: 96
-            focus: !page.editing
-            items: [
-                { text: "SteamGridDB", detail: page.status.sgdb ? "Key set" : "Not set", action: () => page.editing = true },
-                { text: "IGDB", detail: page.status.igdb ? "Key set" : "Not set", action: () => page.editing = true },
-                { text: qsTr("Enter keys from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-                { text: "Look every game up again", enabled: !page.status.running, busy: Busy.text("metadata"),
-                  action: () => Busy.run("metadata", qsTr("Starting…"), "metadata.refresh", {}) },
-            ]
-        }
+        rowHeight: 96
+        focus: !page.editing
+        items: [
+            { text: qsTr("Copy the keys from a phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
+            { text: qsTr("Type the keys here"), action: () => page.editing = true },
+            { text: qsTr("Search for every game again"), enabled: !page.status.running, busy: Busy.text("metadata"),
+              action: () => Busy.run("metadata", qsTr("Starting…"), "metadata.refresh", {}) },
+        ]
     }
 
     FormSignIn {
@@ -81,14 +63,14 @@ SubPage {
         visible: page.editing
         focus: page.editing
         anchors.fill: parent
-        submitText: "Save keys"
+        submitText: qsTr("Save keys")
         busy: Busy.text("metadata-keys")
         requireAll: false
-        message: page.error || "Enter what you have; a field left empty keeps the key already set."
+        message: page.error || qsTr("Fill in what you have. An empty field keeps the key already saved.")
         error: !!page.error
-        fields: [{ id: "sgdbKey", label: "SteamGridDB API key", kind: "secret", saved: !!page.status.sgdb },
-                 { id: "igdbClientId", label: "IGDB client id", saved: !!page.status.igdb },
-                 { id: "igdbClientSecret", label: "IGDB client secret", kind: "secret", saved: !!page.status.igdb }]
+        fields: [{ id: "sgdbKey", label: qsTr("SteamGridDB key"), kind: "secret", saved: !!page.status.sgdb },
+                 { id: "igdbClientId", label: qsTr("IGDB client ID"), saved: !!page.status.igdb },
+                 { id: "igdbClientSecret", label: qsTr("IGDB client secret"), kind: "secret", saved: !!page.status.igdb }]
         onSubmitted: (values) => {
             const params = {}
             for (const k in values) if ((values[k] || "").trim()) params[k] = values[k].trim()
@@ -97,7 +79,7 @@ SubPage {
                 page.status = r
                 page.editing = false
                 menu.forceActiveFocus()
-                page.shell.toast("Keys saved. Looking your games up…", "good")
+                page.shell.toast(qsTr("Keys saved. Searching for your games…"), "good")
             }, { limit: 60000, failed: err => page.error = err })
         }
     }

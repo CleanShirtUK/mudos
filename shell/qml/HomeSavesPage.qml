@@ -6,7 +6,7 @@ import Mudos
 // password is used once, to add the console's own key there; it is not kept.
 SubPage {
     id: page
-    title: "Home Saves"
+    title: qsTr("Saves")
     property var status: ({})
     property bool editing: false
     property bool working: false
@@ -14,7 +14,7 @@ SubPage {
     property string migrationMessage: ""
     // Opened from first-start setup: done goes back there.
     property bool fromSetup: false
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
@@ -54,8 +54,8 @@ SubPage {
             if (err) { page.error = err; page.editing = true; return }
             if (r && r.needsConfirm) {
                 switchConfirm.ask(
-                    qsTr("Could not reach %1").arg(r.oldName || qsTr("previous destination")),
-                    r.message || qsTr("Switch anyway using this console's local backups?"),
+                    qsTr("Could not reach %1").arg(r.oldName || qsTr("the place used before")),
+                    r.message || qsTr("Switch anyway, with the copies on this console?"),
                     qsTr("Switch anyway"),
                     () => page.setUp(values, true),
                     true
@@ -68,32 +68,29 @@ SubPage {
             if (r && r.migration && r.migration.migrated) {
                 page.shell.toast(
                     r.migration.source === "local"
-                        ? qsTr("Switched to %1 with local backups").arg(r.host)
-                        : qsTr("Switched to %1 and copied saves from %2").arg(r.host).arg(r.migration.from),
+                        ? qsTr("Saves are now copied to %1").arg(r.host)
+                        : qsTr("Saves are now copied to %1, with those from %2").arg(r.host).arg(r.migration.from),
                     "good"
                 )
             } else {
-                page.shell.toast(qsTr("Saves back up to %1").arg(r.host), "good")
+                page.shell.toast(qsTr("Saves are now copied to %1").arg(r.host), "good")
             }
             if (page.fromSetup) page.shell.pop()
         })
     }
 
     aside: page.editing ? null : {
-        title: page.status.cloud || "Saves no store keeps",
-        about: page.status.cloud ? "Backups go to " + page.status.cloud + " before and after play. A local copy stays on this console." : "Steam, and most Epic and GOG games, keep your saves in their own cloud, and emulated games keep "
-             + "theirs in RomM. For the rest, the console backs saves up to a computer at home after you play, "
-             + "and brings them back before you play, with Ludusavi. Your password is used once, to let the "
-             + "console in with its own key; it is not kept.",
+        title: qsTr("Copies of your saves"),
+        about: qsTr("Steam and most stores keep your saves online by themselves. For games that don't, Mudos can copy the saves somewhere else after you play, and bring them back before you play on another console."),
         facts: [
-            { label: "Status", value: page.status.on ? "On" : page.status.host && !page.status.hostKey ? "Not finished: needs your password once"
-                                    : (page.status.cloud || page.status.host) ? "Off" : "Not set up",
-              tone: page.status.on ? "good" : page.status.host && !page.status.hostKey ? "warn" : "" },
-            { label: "Server", value: page.status.cloud || (page.status.host ? page.status.user + "@" + page.status.host : "—") },
-            { label: "Folder", value: (page.status.cloud || page.status.host) ? page.status.folder : "—" },
-        ].concat(page.status.hostKey ? [{ label: "Server's key", value: page.status.hostKey.replace("SHA256:", "").slice(0, 16) + "…" }] : []),
-        note: page.status.cloud ? "Choose a destination to reconnect or switch services." : "Your server needs SSH turned on. Backups also stay on the console, in Games › saves › home." }
-    asideMinHeight: 520
+            { label: qsTr("Status"), value: page.status.on ? qsTr("On") : page.status.host && !page.status.hostKey ? qsTr("Needs your password once")
+                                    : (page.status.cloud || page.status.host) ? qsTr("Off") : qsTr("Not set up"),
+              tone: !page.status.on && page.status.host && !page.status.hostKey ? "warn" : "" },
+        ].concat(page.status.cloud || page.status.host ? [
+            { label: qsTr("Copied to"), value: page.status.cloud || page.status.host },
+            { label: qsTr("Folder"), value: page.status.folder || "—" },
+        ] : []),
+        note: qsTr("One copy always stays on this console.") }
 
     MenuList {
         id: menu
@@ -101,21 +98,21 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: !page.editing
-        items: [{ text: page.status.host ? "Change server" : "Set up SSH server", action: () => page.editing = true }]
+        items: [{ text: page.status.host ? qsTr("Change the home computer") : qsTr("Use a computer at home"), action: () => page.editing = true }]
                .concat((page.status.services || []).map(service => ({
-                   text: "Connect " + service.name,
+                   text: qsTr("Use %1").arg(service.name),
                    action: () => page.shell.push(Qt.resolvedUrl("CloudSavesPage.qml"), {shell: page.shell, service: service})
                })))
                // Set up before (the console's key is on the server): turn back on
                // with the key. Never finished (filled in from the seed, so no
                // key there yet): ask for the password once, in the form.
                .concat(page.status.host && !page.status.on ? [page.status.hostKey
-                   ? { text: "Turn back on", busy: page.working ? qsTr("Connecting…") : "", action: () =>
+                   ? { text: qsTr("Turn back on"), busy: page.working ? qsTr("Connecting…") : "", action: () =>
                        page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }
-                   : { text: "Finish setting up", detail: "Needs your password once", action: () => { page.error = ""; page.editing = true } }] : [])
-               .concat(page.status.on ? [{ text: "Turn off", danger: true, busy: Busy.text("home-saves"),
-                   action: () => Busy.run("home-saves", qsTr("Turning Home Saves off…"), "saves.homeTurnOff", {}, r => {
-                       page.status = r; page.shell.toast("Home Saves off", "good")
+                   : { text: qsTr("Finish setting up"), action: () => { page.error = ""; page.editing = true } }] : [])
+               .concat(page.status.on ? [{ text: qsTr("Turn off"), busy: Busy.text("home-saves"),
+                   action: () => Busy.run("home-saves", qsTr("Turning off…"), "saves.homeTurnOff", {}, r => {
+                       page.status = r; page.shell.toast(qsTr("Saves are no longer copied"), "good")
                    }) }] : [])
     }
 
@@ -125,19 +122,19 @@ SubPage {
         focus: page.editing
         anchors.fill: parent
         submitText: qsTr("Connect")
-        busy: page.working ? (page.migrationMessage ? qsTr("Migrating…") : qsTr("Connecting…")) : ""
+        busy: page.working ? (page.migrationMessage ? qsTr("Copying your saves…") : qsTr("Connecting…")) : ""
         requireAll: false
         message: page.error || (page.working
-                 ? (page.migrationMessage || qsTr("Connecting to the server and adding the console's key…"))
-                 : qsTr("The server's name or address, your user name and password there, and a folder in your home for the saves."))
+                 ? (page.migrationMessage || qsTr("Connecting to the computer…"))
+                 : qsTr("The computer must be on and allow remote sign-in (SSH). Your password is used once and not kept."))
         error: !!page.error
-        fields: [{ id: "host", label: "Server", value: page.status.host ? page.status.host + (page.status.port && page.status.port !== 22 ? ":" + page.status.port : "") : "" },
-                 { id: "user", label: "User name", value: page.status.user || "" },
-                 { id: "password", label: "Password", kind: "secret", saved: !!page.status.on, savedText: "Key added" },
-                 { id: "folder", label: "Folder", value: page.status.folder || "mudos-saves" }]
+        fields: [{ id: "host", label: qsTr("Computer's name or address"), value: page.status.host ? page.status.host + (page.status.port && page.status.port !== 22 ? ":" + page.status.port : "") : "" },
+                 { id: "user", label: qsTr("User name there"), value: page.status.user || "" },
+                 { id: "password", label: qsTr("Password there"), kind: "secret", saved: !!page.status.on, savedText: qsTr("Not needed again") },
+                 { id: "folder", label: qsTr("Folder for the saves"), value: page.status.folder || "mudos-saves" }]
         onSubmitted: (values) => {
             if (page.working) return
-            if (!(values.host || "").trim() || !(values.user || "").trim()) { page.error = "Enter the server and your user name there."; return }
+            if (!(values.host || "").trim() || !(values.user || "").trim()) { page.error = qsTr("Fill in the computer and your user name there."); return }
             page.setUp({ host: values.host.trim(), user: values.user.trim(), password: values.password || "", folder: (values.folder || "").trim() })
         }
     }

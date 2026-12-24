@@ -58,7 +58,7 @@ FocusScope {
         Backend.call("streaming.pair", { pin: digits.join(""), pairingId: request.id }, (r, e) => {
             busy = false
             if (e) { error = e; return }
-            shell.toast((request.name || "Your device") + " is paired. Pick Console in Moonlight to play.", "good")
+            shell.toast(qsTr("%1 is paired. Pick Console in Moonlight to play.").arg(request.name || qsTr("Your device")), "good")
             close(false)
         })
     }
@@ -106,7 +106,7 @@ FocusScope {
             spacing: 24
             Text {
                 width: parent.width
-                text: root.request ? "Pair " + (root.request.name || "this device") + "?" : "Pair a device"
+                text: root.request ? qsTr("Pair %1?").arg(root.request.name || qsTr("this device")) : qsTr("Pair a device")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -121,10 +121,11 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 text: root.request
-                    ? "Enter the PIN that Moonlight shows" + (root.request.address ? " on " + root.request.address : "") + "."
-                    : "Open Moonlight on your phone, tablet, TV or computer and pick "
-                      + (root.status.name || "this console") + (root.status.address ? " (" + root.status.address + ")" : "")
-                      + ". If it is not listed, add it by that address. Moonlight then shows a PIN."
+                    ? qsTr("Enter the PIN that Moonlight shows on that device.")
+                    : root.status.address
+                    ? qsTr("Open the Moonlight app on your phone, tablet, TV or computer and pick %1. If it is not listed, add %2 there. Moonlight then shows a PIN to enter here.")
+                      .arg(root.status.name || qsTr("this console")).arg(root.status.address)
+                    : qsTr("Open the Moonlight app on your phone, tablet, TV or computer and pick this console. Moonlight then shows a PIN to enter here.")
             }
             Row {
                 visible: !!root.request
@@ -181,8 +182,8 @@ FocusScope {
             HintBar {
                 anchors.right: parent.right
                 hints: root.request
-                    ? [{ button: "a", text: root.cursor < 3 ? "Next" : "Pair" }, { button: "b", text: "Cancel" }]
-                    : [{ button: "b", text: "Cancel" }]
+                    ? [{ button: "a", text: root.cursor < 3 ? qsTr("Next") : qsTr("Pair") }, { button: "b", text: qsTr("Cancel") }]
+                    : [{ button: "b", text: qsTr("Cancel") }]
             }
         }
     }
