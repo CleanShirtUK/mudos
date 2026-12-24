@@ -993,11 +993,44 @@ class RecoveryLookups(unittest.TestCase):
         raise AssertionError(argv)
 
     def test_reinstall_target_by_label(self):
-        with patch.object(recovery, "get", self.fake_get):
+        ours = "aaaaaaaa-0000-0000-0000-000000000007"
+        with patch.object(recovery, "get", self.fake_get), patch.object(recovery, "named_recovery", return_value=ours):
             esp, root = recovery.check_reinstall_target(DISK, f"{DISK}p7")
             self.assertEqual((esp, root), (f"{DISK}p5", f"{DISK}p6"))
             with self.assertRaisesRegex(ValueError, "not the installer source"):
                 recovery.check_reinstall_target(DISK, f"{DISK}p6")
+
+    def test_reinstall_never_formats_another_partition_of_that_name(self):
+        """The kept installer went by the name: a partition made since in
+        place of the console's, and called the same, was formatted."""
+        root = "aaaaaaaa-0000-0000-0000-000000000006"
+        with tempfile.TemporaryDirectory() as td, patch.object(recovery, "get", self.fake_get), \
+                patch.object(recovery, "LIVE_MOUNT", Path(td)), \
+                patch.object(recovery, "named_recovery", return_value="") as named:
+            def check():
+                return recovery.check_reinstall_target(DISK, f"{DISK}p7")
+            record = Path(td) / recovery.INSTALLATION
+            with self.assertRaisesRegex(ValueError, "nothing was changed"):
+                check()                 # nothing recorded, and no Mudos of this recovery partition in it
+            named.return_value = "aaaaaaaa-0000-0000-0000-000000000007"
+            check()
+            named.return_value = ""     # a damaged system can still be restored
+            record.write_text(json.dumps({"MUDOS-ESP": root[:-1] + "5", "MUDOS-ROOT": root}))
+            check()
+            for text in (json.dumps({"MUDOS-ESP": root[:-1] + "5", "MUDOS-ROOT": root[:-1] + "9"}), "{}", "", "[]"):
+                record.write_text(text)
+                with self.assertRaisesRegex(ValueError, "nothing was changed"):
+                    check()
+
+    def test_the_installation_is_written_down_beside_the_kept_installer(self):
+        with tempfile.TemporaryDirectory() as td:
+            def get(*argv):
+                return f"{DISK}p{5 if argv[-1].endswith('boot') else 6}" if argv[0] == "findmnt" else self.fake_get(*argv)
+            with patch.object(recovery, "get", get):
+                recovery.record_installation(Path(td), Path("/mnt"))
+            self.assertEqual(json.loads((Path(td) / recovery.INSTALLATION).read_text()),
+                             {"MUDOS-ESP": "aaaaaaaa-0000-0000-0000-000000000005",
+                              "MUDOS-ROOT": "aaaaaaaa-0000-0000-0000-000000000006"})
 
     def test_partition_by_partuuid(self):
         with patch.object(recovery, "get", self.fake_get):

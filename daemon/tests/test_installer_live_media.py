@@ -164,10 +164,12 @@ class CutOffImport(unittest.TestCase):
             with patch.object(mod, "profile", return_value="pc"), patch.object(mod.os, "sync"), \
                     patch.multiple(mod.recovery, validate_bundle=lambda *_a: {"files": {"live": "x"}},
                                    attr=lambda *_a: "id", get=lambda *_a: "id", rebind_bundle=lambda *_a: None,
+                                   record_installation=lambda media, _root: (media / "installation.json").touch(),
                                    stage_efi=lambda *_a: None, keep_versions=lambda *_a: [],
                                    mount_partition=lambda *_a, **_k: contextlib.nullcontext(Path(td) / "media")):
                 mod.import_version("disk", "device", source, "v2026.12.22")
             self.assertEqual(sorted(p.name for p in versions.iterdir()), ["v2026.12.20", "v2026.12.22"])
+            self.assertTrue((Path(td) / "media/installation.json").exists())
 
 
 if __name__ == "__main__":

@@ -141,6 +141,7 @@ def import_version(disk: str, device: str, source: Path, version: str) -> None:
         except OSError:
             shutil.rmtree(target)
             raise
+        recovery.record_installation(media, Path("/"))
         choice = media / "current.new"
         choice.write_text(version + "\n")
         choice.replace(media / "current")
