@@ -23,6 +23,7 @@ settled by guessing: the player picks a side (rpc_resolve).
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -221,6 +222,10 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         service = self.service(game) if game else ""
         state = self._state(game_id) if state is None else state
+        lock = self._locks.get(game_id)
+        if state.get("state") == "syncing" and not (lock and lock.locked()):
+            # The console went off during it: nothing is syncing now.
+            state = {**state, "state": "error", "message": "The last sync did not finish."}
         if service == "home" and state.get("homeName") == "":
             service = ""          # Ludusavi does not know the game
         elif service == "home" and state.get("state") == "none":
@@ -318,7 +323,8 @@ class CloudSaves:
         if self.ctx.launcher.state() and (self.ctx.launcher.state() or {}).get("gameId") == game_id:
             raise RpcError("Quit the game first: its saves sync when it ends.")
         await self.before(game_id, quiet=True)
-        await self.after(game_id)
+        if self._state(game_id).get("state") not in ("error", "conflict"):
+            await self.after(game_id)       # else it would say "synced" over a download that failed
         return self._public(game_id)
 
     async def rpc_resolve(self, game_id: str, keep: str) -> dict:
@@ -492,6 +498,9 @@ class CloudSaves:
                                                            "service": SERVICE_NAMES[service], "message": str(err),
                                                            "starting": direction == "down" and not quiet})
                     return
+                except asyncio.CancelledError:      # it took too long, or the console is stopping
+                    self._set_state(game["id"], state="error", message="The last sync did not finish.")
+                    raise
                 except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
                     if direction == "up":
                         fresh = self.ctx.db.game(game["id"])
@@ -500,7 +509,13 @@ class CloudSaves:
                             self._set_state(game["id"], state="none", message="")
                             return
                     log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
-                    message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service].capitalize()} did not answer."
+                    name = SERVICE_NAMES[service]
+                    if isinstance(err, ProviderError):
+                        message = str(err)
+                    elif isinstance(err, OSError) and err.errno in (errno.ENOSPC, errno.EDQUOT):
+                        message = "The console's storage is full."
+                    else:
+                        message = f"{name[:1].upper()}{name[1:]} did not answer."
                     self._set_state(game["id"], state="error", message=message)
                     if not quiet:
                         self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
@@ -532,15 +547,21 @@ class CloudSaves:
                 continue
         else:
             raise OSError("no free snapshot folder")
-        for i, folder in enumerate(present):
-            target = dest / f"{i}-{folder.name}"
-            if folder.is_dir():
-                shutil.copytree(folder, target, symlinks=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(folder, target)
-        (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
-        for old in sorted(root.iterdir())[:-KEEP_SNAPSHOTS]:
+        try:
+            for i, folder in enumerate(present):
+                target = dest / f"{i}-{folder.name}"
+                if folder.is_dir():
+                    shutil.copytree(folder, target, symlinks=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(folder, target)
+            (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
+        except OSError:
+            shutil.rmtree(dest, ignore_errors=True)     # a full disk: half a copy must not push out whole ones
+            raise
+        # Never this one, even when the clock is behind and it sorts first.
+        others = sorted(p for p in root.iterdir() if p != dest)
+        for old in others[:-(KEEP_SNAPSHOTS - 1)]:
             shutil.rmtree(old, ignore_errors=True)
 
     # ---- Steam -------------------------------------------------------------------------------
@@ -851,7 +872,8 @@ class CloudSaves:
                     if ext not in RETRO_SAVES and not vmu:
                         continue        # another emulator's save (a zip of a folder): not RetroArch's
                     target = local.get(slot) or (stem.parent / (stem.name + slot[len("autosave"):]) if vmu
-                                                 else stem.with_suffix(ext))
+                                                 # Not with_suffix: "Dr. Mario (v1.2)" has dots of its own.
+                                                 else stem.with_name(stem.name + ext))
                     if not snapped:
                         # Once, before the first download: a snapshot per slot
                         # would rotate the earlier history out (P2-9).
@@ -870,8 +892,9 @@ class CloudSaves:
                 elif action == "upload" and direction == "up" and slot in local:
                     path = local[slot]
                     boundary = uuid.uuid4().hex
+                    quoted = path.name.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
                     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"saveFile\"; "
-                            f"filename=\"{path.name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+                            f"filename=\"{quoted}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
                         + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
                     query = urllib.parse.urlencode({"rom_id": rom_id, "emulator": "retroarch", "slot": slot,
                                                     "device_id": device, "content_hash": _md5(path),

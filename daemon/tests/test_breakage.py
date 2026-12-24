@@ -19,6 +19,7 @@ from mudosd.library import Library
 from mudosd.providers import emulation
 from mudosd.providers.base import ProviderError
 from mudosd.providers.romm import RommProvider
+from mudosd.saves import CloudSaves
 from mudosd.rpc import RpcError
 
 
@@ -329,6 +330,84 @@ class OddFiles(unittest.TestCase):
                                            {"key": "2", "title": None}])
         self.assertEqual({g["title"] for g in db.games()}, {"half ?", "2"})
         self.assertFalse(emulation._nameable(Path("/roms/bad\udcff.sfc")))
+
+
+class SavesKept(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.state = {}
+        self.game = {"id": "romm:1", "title": "Mario", "provider": "romm", "installed": True, "extra": {"rom_id": 1}}
+        self.ctx = SimpleNamespace(
+            paths=SimpleNamespace(games=self.dir / "Games", config=self.dir / "config"), rpc=mock.Mock(),
+            launcher=SimpleNamespace(state=lambda: None),
+            db=SimpleNamespace(setting=lambda k, d=None: self.state.get(k, d), set_setting=self.state.__setitem__,
+                               game=lambda _i: self.game))
+        self.saves = CloudSaves(self.ctx)
+        self.saves.service = lambda _g: "romm"
+        self.saves.sync_profile = mock.AsyncMock()
+
+    def sync(self, stem, local, ops, direction, got):
+        def call(method, path, body=None, raw=False, data=None, **_kw):
+            got.append(data)
+            return {"session_id": 7, "operations": ops} if "negotiate" in path else b"cloud" if raw else {}
+        with mock.patch.object(self.saves, "_retro_files", return_value=(stem, local)), \
+                mock.patch.object(self.saves, "_romm_call", side_effect=call):
+            self.saves._romm_sync(self.game, "dev", direction, False)
+
+    def test_save_of_a_name_with_dots_comes_down_under_that_name(self):
+        stem = self.dir / "saves/Dr. Mario (v1.2)"
+        self.sync(stem, {}, [{"action": "download", "save_id": 1, "file_name": "x.srm", "slot": "autosave"}], "down", [])
+        self.assertEqual([p.name for p in stem.parent.iterdir()], ["Dr. Mario (v1.2).srm"])
+
+    def test_name_with_quotes_goes_up_whole(self):
+        save = self.dir / 'Say "Hi".srm'
+        save.write_bytes(b"x")
+        got = []
+        self.sync(self.dir / 'Say "Hi"', {"autosave": save}, [{"action": "upload", "slot": "autosave"}], "up", got)
+        self.assertIn(b'filename="Say %22Hi%22.srm"\r\n', b"".join(filter(None, got)))
+
+    def test_snapshot_with_the_clock_behind_is_kept(self):
+        save = self.dir / "a.srm"
+        save.write_text("80 hours")
+        root = self.dir / "Games/saves/snapshots/romm_1"
+        for i in range(5):
+            (root / f"20990101-00000{i}").mkdir(parents=True)
+        self.saves.snapshot("romm:1", [save])
+        self.assertEqual([p.read_text() for p in root.rglob("*.srm")], ["80 hours"])
+        self.assertEqual(len(list(root.iterdir())), 5)
+
+    def test_snapshot_cut_short_does_not_push_out_a_whole_one(self):
+        save = self.dir / "a.srm"
+        save.write_text("x")
+        root = self.dir / "Games/saves/snapshots/romm_1"
+        for i in range(5):
+            (root / f"20200101-00000{i}").mkdir(parents=True)
+        with mock.patch("mudosd.saves.shutil.copy2", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.saves.snapshot("romm:1", [save])
+        self.assertEqual(len(list(root.glob("20200101-*"))), 5)
+        self.assertEqual(len(list(root.iterdir())), 5)
+
+    def test_failed_download_is_not_reported_as_synced(self):
+        async def romm(_game, direction, _force):
+            if direction == "down":
+                raise ProviderError("RomM error 500.")
+            return 1
+        self.saves._romm = romm
+        with self.assertLogs("mudosd.saves", "WARNING"):
+            answer = asyncio.run(self.saves.rpc_sync("romm:1"))
+        self.assertEqual((answer["state"], answer["message"]), ("error", "RomM error 500."))
+
+    def test_never_left_syncing(self):
+        async def run():
+            self.saves._romm = lambda *_a: asyncio.sleep(60)
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(self.saves.before("romm:1"), 0.01)
+            self.assertEqual(self.saves._public("romm:1")["state"], "error")
+        asyncio.run(run())
+        self.state["saves:romm:1"] = {"state": "syncing"}       # the power went during one
+        self.assertEqual(CloudSaves._public(self.saves, "romm:1")["state"], "error")
 
 
 if __name__ == "__main__":
