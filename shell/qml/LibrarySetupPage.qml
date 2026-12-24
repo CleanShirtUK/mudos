@@ -32,14 +32,14 @@ FocusScope {
         if (stage === "artwork") return artwork.total ? 0.35 + 0.55 * artwork.done / artwork.total : -1
         return 0.92
     }
-    readonly property string headline: done ? "All set" : "Setting up your library"
+    readonly property string headline: done ? qsTr("All set") : qsTr("Setting up your library")
     readonly property string detail: {
         if (done) return ""
-        if (stage === "stores") return "Reading your game stores…"
+        if (stage === "stores") return qsTr("Finding your games…")
         if (stage === "artwork")
-            return artwork.total ? "Finding artwork and details: " + artwork.done + " of " + artwork.total
-                                 : "Finding artwork and details…"
-        return "Checking which games run well…"
+            return artwork.total ? qsTr("Finding pictures and details: %1 of %2").arg(Format.number(artwork.done)).arg(Format.number(artwork.total))
+                                 : qsTr("Finding pictures and details…")
+        return qsTr("Checking which games run well…")
     }
 
     function leave() { if (page.shell) page.shell.pop() }
@@ -63,7 +63,13 @@ FocusScope {
 
     Backdrop { anchors.fill: parent }
 
+    Glass {
+        anchors { fill: words; margins: -56 }
+        radius: Theme.radiusLarge
+        solid: true
+    }
     Column {
+        id: words
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.margin, 900)
         spacing: Theme.gap
@@ -80,7 +86,7 @@ FocusScope {
         Text {
             width: parent.width
             visible: !page.done
-            text: qsTr("This can take a few minutes with a large library. Please leave the console on.")
+            text: qsTr("This can take a few minutes. Leave the console on.")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textBody
@@ -118,8 +124,8 @@ FocusScope {
                     elide: Text.ElideRight
                 }
                 Text {
-                    text: modelData.state === "reading" ? "Reading…"
-                        : modelData.state === "error" ? "Will try again later"
+                    text: modelData.state === "reading" ? qsTr("Looking…")
+                        : modelData.state === "error" ? qsTr("Will try again later")
                         : Format.games(modelData.games)
                     color: modelData.state === "error" ? Theme.textDim : Theme.text
                     font.family: Theme.font
@@ -131,11 +137,15 @@ FocusScope {
         Text {
             width: parent.width
             visible: page.canContinue
-            text: "Press Start to begin playing now: the artwork keeps loading in the background."
+            text: qsTr("You can start playing now. The pictures keep loading.")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             wrapMode: Text.WordWrap
         }
+    }    HintBar {
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: 48 }
+        visible: page.canContinue
+        hints: [{ button: "a", text: qsTr("Start playing") }]
     }
 }
