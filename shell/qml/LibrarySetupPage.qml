@@ -23,6 +23,13 @@ FocusScope {
     }
     readonly property var artwork: setup.artwork || {}
     readonly property bool canContinue: !done && stage !== "stores"
+    // Why it can't tell how far the library is ("" while it can). The stores
+    // stage had no way on: with the service down the player was stuck here.
+    property string failed: ""
+    // A store that never answers: after a while there is a way on from there too.
+    property bool slow: false
+    Timer { interval: 180000; running: !page.done && page.stage === "stores"; onTriggered: page.slow = true }
+    readonly property bool canLeave: !done && !canContinue && (failed !== "" || slow || setup.state === "waiting")
     readonly property real progress: {
         if (done) return 1
         if (stage === "stores") {
@@ -35,6 +42,7 @@ FocusScope {
     readonly property string headline: done ? qsTr("All set") : qsTr("Setting up your library")
     readonly property string detail: {
         if (done) return ""
+        if (failed) return qsTr("Mudos can't see how far it is: %1").arg(failed)
         if (stage === "stores") return qsTr("Finding your games…")
         if (stage === "artwork")
             return artwork.total ? qsTr("Finding pictures and details: %1 of %2").arg(Format.number(artwork.done)).arg(Format.number(artwork.total))
@@ -42,15 +50,36 @@ FocusScope {
         return qsTr("Checking which games run well…")
     }
 
-    function leave() { if (page.shell) page.shell.pop() }
-    function ask() { Backend.call("library.setupStatus", {}, (r, e) => { if (!e && r) page.setup = r }) }
+    property bool gone: false
+    function leave() {
+        if (page.gone || !page.shell) return
+        page.gone = true
+        page.shell.pop(page)
+    }
+    // One question at a time, given up on after a while.
+    property int question: 0         // the one waited for, 0: none
+    property int asked: 0
+    function ask() {
+        if (page.question) return
+        const mine = page.question = ++page.asked
+        noAnswer.restart()
+        Backend.call("library.setupStatus", {}, (r, e) => {
+            if (mine !== page.question) return
+            page.question = 0
+            noAnswer.stop()
+            page.failed = e ? String(e) : r ? "" : qsTr("no answer")
+            if (!page.failed) page.setup = r
+        })
+    }
+    Timer { id: noAnswer; interval: 15000; onTriggered: { page.question = 0; page.failed = qsTr("no answer") } }
     Component.onCompleted: ask()
     // "Done" can be said while nobody hears it (the service restarting): asked
     // now and then too, or this screen, which has no way back, stayed for good.
     Timer { interval: 5000; repeat: true; running: !page.done; onTriggered: page.ask() }
     Connections {
         target: Backend
-        function onNotification(method, params) { if (method === "library.setup") page.setup = params }
+        function onNotification(method, params) { if (method === "library.setup") { page.setup = params; page.failed = "" } }
+        function onConnectedChanged() { page.question = 0; if (Backend.connected) page.ask() }
     }
     onDoneChanged: if (done) leaveTimer.start()
     Timer { id: leaveTimer; interval: 1500; onTriggered: page.leave() }
@@ -59,6 +88,12 @@ FocusScope {
         if ((Buttons.is(event, Buttons.start) || Buttons.is(event, Buttons.a)) && page.canContinue) {
             Backend.call("library.setupContinue", {})
             page.leave()
+            event.accepted = true
+        } else if (page.failed && Buttons.is(event, Buttons.a)) {
+            page.ask()
+            event.accepted = true
+        } else if (page.canLeave && (Buttons.is(event, Buttons.start) || Buttons.is(event, Buttons.b))) {
+            page.leave()               // the service finishes by itself
             event.accepted = true
         } else if (Buttons.is(event, Buttons.b)) {
             event.accepted = true      // nothing behind this screen to go back to
@@ -101,7 +136,7 @@ FocusScope {
             width: parent.width
             height: 10
             visible: !page.done
-            value: page.progress
+            value: page.failed ? 0 : page.progress
         }
         Text {
             width: parent.width
@@ -149,7 +184,8 @@ FocusScope {
         }
     }    HintBar {
         anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: 48 }
-        visible: page.canContinue
-        hints: [{ button: "a", text: qsTr("Start playing") }]
+        visible: page.canContinue || page.canLeave
+        hints: page.canContinue ? [{ button: "a", text: qsTr("Start playing") }]
+             : (page.failed ? [{ button: "a", text: qsTr("Try again") }] : []).concat([{ button: "b", text: qsTr("Go to Home") }])
     }
 }
