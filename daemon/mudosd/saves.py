@@ -23,12 +23,17 @@ settled by guessing: the player picks a side (rpc_resolve).
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import errno
 import hashlib
+import http.client
 import json
 import logging
 import os
 import re
 import shutil
+import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -36,6 +41,7 @@ import urllib.request
 import uuid
 import zipfile
 import zlib
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from glob import escape as glob_escape
 from pathlib import Path
@@ -43,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import emulator_settings, procutil, profile_sync
 from .homesaves import HomeSaves
+from .jobs import CANT_SAVE
 from .providers import windows
 from .providers.base import ProviderError
 from .rpc import RpcError
@@ -173,6 +180,17 @@ def _drive_c(prefix: Path) -> Path:
     return (prefix / "pfx" if (prefix / "pfx").is_dir() else prefix) / "drive_c"
 
 
+def _fingerprint(paths: list[Path]) -> str:
+    """What these files and folders hold, "" for nothing. By content, not by
+    date: a file can change and keep its date. OSError if one can't be read."""
+    held = []
+    for n, path in enumerate(paths):
+        for f in sorted(path.rglob("*")) if path.is_dir() else [path] if path.is_file() else []:
+            if f.is_file():
+                held.append((n, str(f.relative_to(path)), _md5(f)))
+    return hashlib.md5(json.dumps(held).encode()).hexdigest() if held else ""
+
+
 class CloudSaves:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -213,7 +231,10 @@ class CloudSaves:
 
     def _set_state(self, game_id: str, **fields: Any) -> dict:
         state = {**self._state(game_id), **fields}
-        self.ctx.db.set_setting(f"saves:{game_id}", state)
+        try:
+            self.ctx.db.set_setting(f"saves:{game_id}", state)
+        except sqlite3.OperationalError as err:     # a full disk: the game must still start and end
+            log.warning("%s: its save sync could not be written down: %s", game_id, err)
         self.ctx.rpc.notify("saves.changed", {"gameId": game_id, **self._public(game_id, state)})
         return state
 
@@ -221,6 +242,10 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         service = self.service(game) if game else ""
         state = self._state(game_id) if state is None else state
+        lock = self._locks.get(game_id)
+        if state.get("state") == "syncing" and not (lock and lock.locked()):
+            # The console went off during it: nothing is syncing now.
+            state = {**state, "state": "error", "message": "The last sync did not finish."}
         if service == "home" and state.get("homeName") == "":
             service = ""          # Ludusavi does not know the game
         elif service == "home" and state.get("state") == "none":
@@ -315,10 +340,10 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         if not game:
             raise RpcError(f"unknown game {game_id}", code=404)
-        if self.ctx.launcher.state() and (self.ctx.launcher.state() or {}).get("gameId") == game_id:
-            raise RpcError("Quit the game first: its saves sync when it ends.")
+        self._check_idle(game)
         await self.before(game_id, quiet=True)
-        await self.after(game_id)
+        if self._state(game_id).get("state") not in ("error", "conflict"):
+            await self.after(game_id)       # else it would say "synced" over a download that failed
         return self._public(game_id)
 
     async def rpc_resolve(self, game_id: str, keep: str) -> dict:
@@ -330,8 +355,22 @@ class CloudSaves:
         game = self.ctx.db.game(game_id)
         if not game:
             raise RpcError(f"unknown game {game_id}", code=404)
+        self._check_idle(game)
         await self._run(game, "up" if keep == "local" else "down", force=True)
         return self._public(game_id)
+
+    def _check_idle(self, game: dict) -> None:
+        """A sync the player asks for never changes saves under a game that
+        is running, or being removed or moved."""
+        if (self.ctx.launcher.state() or {}).get("gameId") == game["id"]:
+            raise RpcError("Quit the game first: its saves sync when it ends.", code=409)
+        check = getattr(getattr(self.ctx, "library", None), "_check_not_changing", None)
+        if check:
+            check(game)
+
+    def busy(self, game_id: str) -> bool:
+        lock = self._locks.get(game_id)
+        return bool(lock and lock.locked())
 
     # ---- around play ------------------------------------------------------------------
     async def before(self, game_id: str, quiet: bool = False) -> None:
@@ -371,6 +410,26 @@ class CloudSaves:
         else:
             await self._run(game, "up")
 
+    def _in_game(self, game: dict, paths: list[Path]) -> None:
+        """Remember which of a game's saves are in its own folder: uninstalling
+        it would delete them (saves_in_game)."""
+        folder = Path(game["install_path"]) if game.get("install_path") else None
+        inside = [str(p) for p in paths if folder and folder in p.parents]
+        if inside != self._state(game["id"]).get("inGame", []):
+            self._set_state(game["id"], inGame=inside)
+
+    def saves_in_game(self, game_id: str) -> list[Path]:
+        return [Path(p) for p in self._state(game_id).get("inGame", [])]
+
+    def put_aside(self, game_id: str, saves: list[Path]) -> Path | None:
+        """Before an uninstall: those saves, moved to the game's snapshots.
+        RpcError when they can't be, and the game must stay."""
+        try:
+            return self.snapshot(game_id, saves, move=True)
+        except OSError as err:
+            raise RpcError("Its saves could not be moved somewhere safe, so it was not uninstalled. "
+                           "Free some space, then try again.") from err
+
     async def after_uninstall(self, game: dict) -> str:
         """A Windows game's Wine prefix (its saves are in it) and Home Saves'
         local copy go with the game once its saves are safe elsewhere: the
@@ -398,8 +457,9 @@ class CloudSaves:
                      ", upload owed" if owed else "")
             return "kept"
         # Belt and braces: the prefix's user folders (AppData, Documents,
-        # Saved Games) are copied aside first when they are a sensible size.
-        await asyncio.to_thread(self._snapshot_prefix_users, game["id"], prefix)
+        # Saved Games) are kept aside.
+        if not await asyncio.to_thread(self.keep_prefix_saves, game["id"], prefix):
+            return "kept"
         await asyncio.to_thread(shutil.rmtree, prefix, True)
         if service == "home" and (name := state.get("homeName")) and (
             local := await asyncio.to_thread(self._home_backup, name)
@@ -409,25 +469,18 @@ class CloudSaves:
                  game["id"], SERVICE_NAMES.get(service, service))
         return "removed"
 
-    def _snapshot_prefix_users(self, game_id: str, prefix: Path, limit: int = 512 << 20) -> None:
+    def keep_prefix_saves(self, game_id: str, prefix: Path) -> bool:
+        """The user folders of a Wine prefix about to be deleted, moved to the
+        game's snapshots (so size and free space do not matter). False: they
+        are not safe there, and the prefix must stay."""
         for users in (prefix / "drive_c/users", prefix / "pfx/drive_c/users"):
-            if not users.is_dir():
-                continue
-            size = 0
-            for f in users.rglob("*"):
+            if users.is_dir():
                 try:
-                    if f.is_file() and not f.is_symlink():
-                        size += f.stat().st_size
-                except OSError:
-                    continue
-                if size > limit:
-                    log.info("%s: prefix user folders over %d MB, not copied aside", game_id, limit >> 20)
-                    return
-            try:
-                self.snapshot(game_id, [users])
-            except OSError as err:
-                log.warning("%s: could not copy the prefix's user folders aside: %s", game_id, err)
-            return
+                    self.snapshot(game_id, [users], move=True)
+                except OSError as err:
+                    log.warning("%s: Wine prefix kept, its user folders could not be moved aside: %s", game_id, err)
+                    return False
+        return True
 
     def _home_backup(self, name: str) -> Path | None:
         """Ludusavi's local backup folder of a game: its mapping.yaml names it
@@ -449,7 +502,8 @@ class CloudSaves:
         return None
 
     async def wait_pending(self, game_id: str, timeout: float = 30.0) -> None:
-        """Wait for any in-flight save sync on ``game_id`` before uninstall removes its files."""
+        """Wait for any save sync of ``game_id`` before its files are changed;
+        RpcError when it does not end in time."""
         lock = self._locks.get(game_id)
         if lock is None or not lock.locked():
             return
@@ -459,9 +513,13 @@ class CloudSaves:
                     pass
             await asyncio.wait_for(_drain(), timeout=timeout)
         except TimeoutError:
-            log.warning("timed out waiting for pending save sync of %s before uninstall", game_id)
+            raise RpcError("Its saves are still syncing. Try again in a moment.", code=409) from None
 
     async def _run(self, game: dict, direction: str, force: bool = False, quiet: bool = False) -> None:
+        if self.service(game) and getattr(getattr(self.ctx, "db", None), "unsaved", False) is True:
+            # What both sides agreed on could not be written down.
+            self._set_state(game["id"], state="error", message=CANT_SAVE)
+            return
         lock = self._locks.setdefault(game["id"], asyncio.Lock())
         async with lock:
             # Twice at most: a store that turns out to have no cloud saves for
@@ -492,6 +550,9 @@ class CloudSaves:
                                                            "service": SERVICE_NAMES[service], "message": str(err),
                                                            "starting": direction == "down" and not quiet})
                     return
+                except asyncio.CancelledError:      # it took too long, or the console is stopping
+                    self._set_state(game["id"], state="error", message="The last sync did not finish.")
+                    raise
                 except Exception as err:  # noqa: BLE001 - never left "syncing"; the player is told
                     if direction == "up":
                         fresh = self.ctx.db.game(game["id"])
@@ -500,7 +561,13 @@ class CloudSaves:
                             self._set_state(game["id"], state="none", message="")
                             return
                     log.warning("saves of %s (%s, %s) failed: %r", game["id"], service, direction, err)
-                    message = str(err) if isinstance(err, ProviderError) else f"{SERVICE_NAMES[service].capitalize()} did not answer."
+                    name = SERVICE_NAMES[service]
+                    if isinstance(err, ProviderError):
+                        message = str(err)
+                    elif isinstance(err, OSError) and err.errno in (errno.ENOSPC, errno.EDQUOT):
+                        message = "The console's storage is full."
+                    else:
+                        message = f"{name[:1].upper()}{name[1:]} did not answer."
                     self._set_state(game["id"], state="error", message=message)
                     if not quiet:
                         self.ctx.rpc.notify("notice", {"title": f"{game['title']}: saves did not sync",
@@ -512,14 +579,21 @@ class CloudSaves:
                 return
 
     # ---- safety -------------------------------------------------------------------------
-    def snapshot(self, game_id: str, folders: list[Path]) -> None:
-        """The save folders as they are, copied aside before the cloud's come
-        down; the last few kept (Games/saves/snapshots/<game>/<time>)."""
+    def snapshot(self, game_id: str, folders: list[Path], move: bool = False) -> Path | None:
+        """The save folders as they are, copied (or moved) aside before the
+        cloud's come down; the last few kept (Games/saves/snapshots/<game>/
+        <time>). Returns the copy, None with nothing to copy; OSError, and
+        nothing left behind, when it could not be made."""
         present = [f for f in folders if f.exists() and (f.is_file() or any(f.rglob("*")))]
         if not present:
-            return
+            return None
+        held = "" if move else _fingerprint(present)
         root = self.ctx.paths.games / "saves" / "snapshots" / re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
         root.mkdir(parents=True, exist_ok=True)
+        last = max(root.iterdir(), default=None)
+        with contextlib.suppress(OSError):      # the same saves again would push out older ones
+            if held and last and (last / "holds").read_text() == held + str(present):
+                return last
         # A folder of its own, even within the same second: a second
         # snapshot never overwrites the first (P2-9).
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -532,16 +606,45 @@ class CloudSaves:
                 continue
         else:
             raise OSError("no free snapshot folder")
-        for i, folder in enumerate(present):
-            target = dest / f"{i}-{folder.name}"
-            if folder.is_dir():
-                shutil.copytree(folder, target, symlinks=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(folder, target)
-        (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
-        for old in sorted(root.iterdir())[:-KEEP_SNAPSHOTS]:
+        try:
+            for i, folder in enumerate(present):
+                target = dest / f"{i}-{folder.name}"
+                if move:
+                    shutil.move(folder, target)
+                elif folder.is_dir():
+                    shutil.copytree(folder, target, symlinks=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(folder, target)
+            (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
+            (dest / "holds").write_text(held + str(present))
+        except OSError:
+            if move:
+                raise           # some of it may be only here now
+            shutil.rmtree(dest, ignore_errors=True)     # a full disk: half a copy must not push out whole ones
+            raise
+        # Never this one, even when the clock is behind and it sorts first.
+        others = sorted(p for p in root.iterdir() if p != dest)
+        for old in others[:-(KEEP_SNAPSHOTS - 1)]:
             shutil.rmtree(old, ignore_errors=True)
+        return dest
+
+    @staticmethod
+    def _undo(copy: Path | None) -> None:
+        """The saves a snapshot holds, back where they were: what replaced
+        them did not finish."""
+        if copy is None:
+            return
+        for i, where in enumerate(json.loads((copy / "where.json").read_text())):
+            source, path = copy / f"{i}-{Path(where).name}", Path(where)
+            if source.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+                shutil.copytree(source, path, symlinks=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(path.name + ".part")
+                shutil.copy2(source, tmp)
+                tmp.replace(path)
 
     # ---- Steam -------------------------------------------------------------------------------
     async def _steam_status(self, game: dict) -> None:
@@ -571,16 +674,47 @@ class CloudSaves:
         path = epic_save_path(folder, _drive_c(prefix), game["install_path"], account)
         if not path:
             raise ProviderError("Could not work out where this game keeps its saves.")
+        self._in_game(game, [path])
         path.mkdir(parents=True, exist_ok=True)
-        if direction == "down":
-            await asyncio.to_thread(self.snapshot, game["id"], [path])
-            flags = ["--skip-upload"] + (["--force-download"] if force else [])
+        said: list[str] = []
+
+        async def sync(*flags: str) -> None:
+            await epic._run("-y", "sync-saves", app, "--save-path", str(path), *flags, timeout=600, said=said)
+
+        # legendary only compares dates, and the newer one wins. What was the
+        # same on both sides last time tells who changed since.
+        agreed = self._state(game["id"]).get("epicAgreed") or {}
+        holds = await asyncio.to_thread(_fingerprint, [path])
+        here = bool(holds) and holds != agreed.get("holds")
+        if force:
+            action = "pull" if direction == "down" else "push"
         else:
-            flags = ["--skip-download"] + (["--force-upload"] if force else [])
-        out = await epic._run("-y", "sync-saves", app, "--save-path", str(path), *flags, timeout=600)
-        if re.search(r"conflict|both .* changed", out, re.IGNORECASE) and not force:
-            raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
-        return sum(1 for p in path.rglob("*") if p.is_file())
+            await sync("--skip-upload", "--skip-download")      # only says how they compare
+            same = "is up to date" in "".join(said)
+            cloud = re.search(r"Cloud save date: (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", "".join(said))
+            there = bool(cloud) and (not holds or abs(_when(cloud[1] + "+00:00") - agreed.get("cloud", 0)) >= 60)
+            if same and not agreed:
+                here = False
+            if here and there:
+                raise SyncConflict("Saves changed both on this console and in Epic's cloud.")
+            action = "pull" if there and direction == "down" else "push" if here and direction == "up" else ""
+            if not action and (here or there):
+                return None         # the other way's turn
+        if action == "pull":
+            copy = await asyncio.to_thread(self.snapshot, game["id"], [path])
+            try:
+                await sync("--skip-upload", "--force-download")
+            except BaseException:       # legendary empties the folder first
+                await asyncio.to_thread(self._undo, copy)
+                raise
+        elif action == "push":
+            await sync("--skip-download", "--force-upload")
+        files = [p for p in path.rglob("*") if p.is_file()]
+        self._set_state(game["id"], epicAgreed={
+            "holds": await asyncio.to_thread(_fingerprint, [path]),
+            # The date legendary gives the cloud's copy, both ways.
+            "cloud": max((f.stat().st_mtime for f in files), default=0)})
+        return len(files)
 
     # ---- GOG ---------------------------------------------------------------------------------------
     async def _gog_locations(self, game: dict) -> list[dict]:
@@ -618,25 +752,30 @@ class CloudSaves:
         paths = [(loc["name"], gog_save_path(loc["location"], drive_c, game["install_path"])) for loc in locations]
         if any(p is None for _, p in paths):
             raise ProviderError("Could not work out where this game keeps its saves.")
-        if direction == "down":
-            await asyncio.to_thread(self.snapshot, game["id"], [p for _, p in paths])
-        stamps = self._state(game["id"]).get("gogTs", {})
+        self._in_game(game, [p for _, p in paths])
+        copy = await asyncio.to_thread(self.snapshot, game["id"], [p for _, p in paths]) if direction == "down" else None
+        stamps = dict(self._state(game["id"]).get("gogTs", {}))
         gog = self.ctx.library.providers["gog"]
         files = 0
-        for name, path in paths:
-            path.mkdir(parents=True, exist_ok=True)
-            flags = ["--skip-upload"] if direction == "down" else ["--skip-download"]
-            if force:
-                flags.append("--force-download" if direction == "down" else "--force-upload")
-            out = await procutil.run(gog._cli("save-sync", str(path), gid, "--os", "windows",
-                                              "--ts", str(stamps.get(name, 0)), "--name", name, *flags),
-                                     timeout=600)
-            if "in conflict" in out and not force:
-                raise SyncConflict("Saves changed both on this console and in GOG's cloud.")
-            last = out.strip().splitlines()[-1] if out.strip() else ""
-            if re.fullmatch(r"\d+(\.\d+)?", last):
-                stamps[name] = last
-            files += sum(1 for p in path.rglob("*") if p.is_file())
+        try:
+            for name, path in paths:
+                path.mkdir(parents=True, exist_ok=True)
+                flags = ["--skip-upload"] if direction == "down" else ["--skip-download"]
+                if force:
+                    flags.append("--force-download" if direction == "down" else "--force-upload")
+                said: list[str] = []        # gogdl says it in its log, and ends well
+                out = await procutil.run(gog._cli("save-sync", str(path), gid, "--os", "windows",
+                                                  "--ts", str(stamps.get(name, 0)), "--name", name, *flags),
+                                         timeout=600, said=said)
+                if "in conflict" in out + said[0] and not force:
+                    raise SyncConflict("Saves changed both on this console and in GOG's cloud.")
+                last = out.strip().splitlines()[-1] if out.strip() else ""
+                if re.fullmatch(r"\d+(\.\d+)?", last):
+                    stamps[name] = last
+                files += sum(1 for p in path.rglob("*") if p.is_file())
+        except BaseException:
+            await asyncio.to_thread(self._undo, copy)
+            raise
         self._set_state(game["id"], gogTs=stamps)
         return files
 
@@ -673,9 +812,11 @@ class CloudSaves:
     async def _home(self, game: dict, direction: str, force: bool) -> int | None:
         """Ludusavi's backup of the game, and its copy on the home server.
 
-        The local backup is what was last synced: the game's saves differing
-        from it changed here; the server's copy differing from it changed
-        elsewhere (unless an upload is still owed). Both is a conflict."""
+        One rule: the local backup is always the last save this console and
+        the server agreed on, and a sync that does not finish puts it back
+        (_agreed). So the game's saves differing from it changed here, and the
+        server's differing from it changed there. Both, or no local backup to
+        tell by: the player is asked, and nothing is overwritten."""
         name = await self._home_name(game)
         if not name:
             raise NotKnown("Ludusavi does not know where this game keeps its saves.")
@@ -689,51 +830,90 @@ class CloudSaves:
             return out
 
         prefix = self._home_prefix(game)
-        state = self._state(game["id"])
-        target = getattr(home, "target", "")
-        pending = state.get("homePending", False) and state.get("homeTarget", "") == target
-        # A download whose restore never finished: the local backup is the
-        # server's copy, the game still has the old saves. Pushing those
-        # would overwrite newer ones; the restore is finished first (P2-12).
-        owed = state.get("homeRestoreOwed", False) and state.get("homeRestoreTarget", "") == target
+        await asyncio.to_thread(self._put_agreed_back, name)
         look = [("backup", "--preview", *prefix, name)]
-        if not force and not owed:
+        if not force:
             look.append(("cloud", "upload", "--preview", name))
         answers = [check(out) for out in await home.checks(*look)]
         live = answers[0].get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
+        self._in_game(game, files)
         if force:
             action = "pull" if direction == "down" else "push"
-        elif owed:
-            action = "pull"
-            log.info("home saves of %s: finishing a restore that did not complete", game["id"])
         else:
             here = live.get("change") in ("New", "Different")
-            there = bool(answers[1].get("cloud")) and not pending
-            if there and direction == "down" and not await asyncio.to_thread(self._home_backup, name):
-                # No local copy to compare with (a reinstall, a new console):
-                # everything here looks new, but the server's copy is the
-                # game's saves. They come down; what is here is kept aside.
-                here = False
-            if here and there:
+            # With nothing here any more (cut off, or its prefix deleted), the
+            # server's comes back; a new game must not go up over it.
+            there = bool(answers[1].get("cloud")) or not live and bool(await asyncio.to_thread(self._home_backup, name))
+            # Releases before this rule left these when a sync failed: the
+            # local backup may be only this console's, or only the server's.
+            state = self._state(game["id"])
+            pending, owed = state.get("homePending", False), state.get("homeRestoreOwed", False)
+            if there and (here or pending) or owed and here:
                 raise SyncConflict("Saves changed both on this console and on your home server.")
-            action = "pull" if there else "push" if here or pending else ""
-            log.info("home saves of %s: changed here %s, there %s, upload owed %s: %s",
-                     game["id"], here, there, pending, action or "nothing to do")
+            action = "pull" if there else "push" if here else ""
+            log.info("home saves of %s: changed here %s, there %s: %s",
+                     game["id"], here, there, action or "nothing to do")
         if action == "pull":
-            if not owed:
-                await asyncio.to_thread(self.snapshot, game["id"], files)
-            self._set_state(game["id"], homeRestoreOwed=True, homeRestoreTarget=target)
-            check(await home.api("cloud", "download", "--force", name))
-            out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
+            copy = await asyncio.to_thread(self.snapshot, game["id"], files)
+            async with self._agreed(name):
+                check(await home.api("cloud", "download", "--force", name))
+                try:
+                    out = check(await home.api("restore", "--force", "--no-cloud-sync", name))
+                except BaseException:       # half restored, or stopped: as they were
+                    await asyncio.to_thread(self._undo, copy)
+                    raise
             files = [Path(f) for f in ((out.get("games") or {}).get(name) or {}).get("files") or {}] or files
-            self._set_state(game["id"], homePending=False, homeRestoreOwed=False)
         elif action == "push":
-            check(await home.api("backup", "--force", *prefix, name))
-            self._set_state(game["id"], homePending=True, homeTarget=target, homeRestoreOwed=False)
-            check(await home.api("cloud", "upload", "--force", name))
-            self._set_state(game["id"], homePending=False)
+            async with self._agreed(name):
+                check(await home.api("backup", "--force", *prefix, name))
+                check(await home.api("cloud", "upload", "--force", name))
+        self._set_state(game["id"], homePending=False, homeRestoreOwed=False)
         return len(files)
+
+    def _agreed_copy(self, name: str) -> Path:
+        local = self.home.local
+        return local.with_name(f".{local.name}-agreed") / hashlib.md5(name.encode()).hexdigest()
+
+    @contextlib.asynccontextmanager
+    async def _agreed(self, name: str) -> AsyncIterator[None]:
+        """While a sync replaces the local backup, the old one is kept beside
+        it. Failed, stopped or cut off by a power cut (then at the next sync),
+        it is put back."""
+        await asyncio.to_thread(self._keep_agreed, name)
+        try:
+            yield
+        except BaseException:
+            await asyncio.to_thread(self._put_agreed_back, name)
+            raise
+        await asyncio.to_thread(self._drop_agreed, name)
+
+    def _keep_agreed(self, name: str) -> None:
+        kept, backup = self._agreed_copy(name), self._home_backup(name)
+        tmp = kept.with_suffix(".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        if backup:
+            shutil.copytree(backup, tmp / backup.name)
+        tmp.rename(kept)
+
+    def _put_agreed_back(self, name: str) -> None:
+        kept = self._agreed_copy(name)
+        if not kept.is_dir():
+            return
+        if backup := self._home_backup(name):
+            shutil.rmtree(backup)
+        for folder in kept.iterdir():
+            shutil.rmtree(self.home.local / folder.name, ignore_errors=True)
+            shutil.copytree(folder, self.home.local / folder.name)
+        self._drop_agreed(name)
+
+    def _drop_agreed(self, name: str) -> None:
+        kept = self._agreed_copy(name)
+        done = kept.with_suffix(".tmp")
+        shutil.rmtree(done, ignore_errors=True)
+        kept.rename(done)       # in one step: half deleted it must not be put back
+        shutil.rmtree(done, ignore_errors=True)
 
     # ---- RomM ------------------------------------------------------------------------------------------
     def _romm_auth(self) -> dict:
@@ -807,7 +987,9 @@ class CloudSaves:
         for path in sorted(where.glob(glob_escape(name) + ".*")) if where.is_dir() else []:
             slot = _retro_slot(path.name[len(name):])
             if slot and path.is_file():
-                found.setdefault(slot, path)
+                if _md5(found.setdefault(slot, path)) != _md5(path):
+                    raise ProviderError(f"This game has two different saves here, {found[slot].name} and {path.name}. "
+                                        "Rename or delete the one you don't use, then sync again.")
         # Flycast's per-game cards are named after the disc's product code
         # (MK-51035.A1.bin), not the file: the folder is the game's own, so
         # every card in it is this game's.
@@ -819,9 +1001,17 @@ class CloudSaves:
 
     async def _romm(self, game: dict, direction: str, force: bool) -> int | None:
         device = await self._device()
-        return await asyncio.to_thread(self._romm_sync, game, device, direction, force)
+        stop = threading.Event()
+        work = asyncio.ensure_future(asyncio.to_thread(self._romm_sync, game, device, direction, force, stop))
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:      # it must not write a save into a game that has started
+            stop.set()
+            await asyncio.gather(work, return_exceptions=True)
+            raise
 
-    def _romm_sync(self, game: dict, device: str, direction: str, force: bool) -> int:
+    def _romm_sync(self, game: dict, device: str, direction: str, force: bool,
+                   stop: threading.Event | None = None) -> int:
         """In a worker thread: no database here."""
         rom_id = int(game["extra"]["rom_id"])
         stem, local = self._retro_files(game)
@@ -833,7 +1023,7 @@ class CloudSaves:
         plan = self._romm_call("POST", "/api/sync/negotiate", {"device_id": device, "saves": mine, "rom_ids": [rom_id],
                                                                "restore_unlisted": direction == "down"})
         done = failed = 0
-        snapped = False
+        snapped, copy = False, None
         conflicts = [op for op in plan["operations"] if op["action"] == "conflict"]
         if conflicts and not force:
             self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
@@ -851,13 +1041,16 @@ class CloudSaves:
                     if ext not in RETRO_SAVES and not vmu:
                         continue        # another emulator's save (a zip of a folder): not RetroArch's
                     target = local.get(slot) or (stem.parent / (stem.name + slot[len("autosave"):]) if vmu
-                                                 else stem.with_suffix(ext))
+                                                 # Not with_suffix: "Dr. Mario (v1.2)" has dots of its own.
+                                                 else stem.with_name(stem.name + ext))
                     if not snapped:
                         # Once, before the first download: a snapshot per slot
                         # would rotate the earlier history out (P2-9).
-                        self.snapshot(game["id"], [p for p in local.values()])
+                        copy = self.snapshot(game["id"], [p for p in local.values()])
                         snapped = True
                     content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
+                    if stop is not None and stop.is_set():
+                        raise ProviderError("The last sync did not finish.")
                     target.parent.mkdir(parents=True, exist_ok=True)
                     tmp = target.with_suffix(target.suffix + ".part")
                     tmp.write_bytes(content)
@@ -870,8 +1063,9 @@ class CloudSaves:
                 elif action == "upload" and direction == "up" and slot in local:
                     path = local[slot]
                     boundary = uuid.uuid4().hex
+                    quoted = path.name.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
                     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"saveFile\"; "
-                            f"filename=\"{path.name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+                            f"filename=\"{quoted}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
                         + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
                     query = urllib.parse.urlencode({"rom_id": rom_id, "emulator": "retroarch", "slot": slot,
                                                     "device_id": device, "content_hash": _md5(path),
@@ -881,8 +1075,9 @@ class CloudSaves:
                     self._romm_call("POST", f"/api/saves?{query}", data=body,
                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
                     done += 1
-            except ProviderError:
+            except (ProviderError, OSError, http.client.HTTPException):
                 failed += 1
+                self._undo(copy)        # not some files of one save and some of another
                 self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
                                 {"operations_completed": done, "operations_failed": failed})
                 raise

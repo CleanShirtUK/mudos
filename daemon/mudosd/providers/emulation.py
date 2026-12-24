@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import configparser
 import hashlib
+import io
 import json
 import logging
 import os
@@ -39,6 +40,7 @@ from pathlib import Path
 from .. import emulator_mods, emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes, retroarch_live
 from ..recipes import Requirement
 from ..achievements import ra_login
+from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError
 
 log = logging.getLogger("mudosd.emulation")
@@ -214,6 +216,9 @@ class EmulationProvider(Provider):
                 ready = self._emulator_ready(system, flatpaks, retroarch)
                 missing = self._missing_bios(system)
                 for rom in _games_in(folder):
+                    if not _nameable(rom):
+                        log.warning("left out: a file in roms/%s whose name is not text (%r)", system.id, rom.name)
+                        continue
                     if (system.emulator.get("boot") or "launch_extensions" in system.emulator) and not (
                             boot_file(system, rom) or rom.suffix.lower().lstrip(".") in launch_extensions(system)):
                         continue
@@ -314,7 +319,7 @@ class EmulationProvider(Provider):
         files = sorted(p for p in inbox.rglob("*") if p.is_file() and not p.name.startswith(".")
                        and p.relative_to(inbox).parts[0].casefold() != "mods")
         # Tracks referenced by a .cue/.gdi/.m3u travel with that file only.
-        moved: set[Path] = {ref for p in files for ref in _referenced(p)}
+        moved: set[Path] = {ref for p in files for ref in _own_files(p, inbox)}
         for path in files:
             if path in moved or not path.exists():
                 continue
@@ -326,12 +331,26 @@ class EmulationProvider(Provider):
             if not group:
                 continue
             dest_dir, members = group
-            for member in members:
-                target = dest_dir / member.name
+            places = {m: dest_dir / m.name for m in members}
+            if path in members and len(members) > 1:
+                # A disc sheet and its files keep their places beside each
+                # other, and go together or not at all; the sheet last.
+                if any(path.parent not in m.parents for m in members):
+                    log.info("inbox: %r stays: it uses files of another folder", path.name)
+                    continue
+                places = {m: dest_dir / m.relative_to(path.parent) for m in [*members[1:], path]}
+                if any(t.exists() for t in places.values()):
+                    log.info("inbox: %r stays: some of its files are there already", path.name)
+                    continue
+            for member, target in places.items():
                 if target.exists():
                     continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(member, target)
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(member, target)
+                except OSError as err:      # a full disk, no permission: the other games still list
+                    log.warning("inbox: %r stays: %s", member.name, err)
+                    break
                 moved.add(member)
                 log.info("inbox: %s -> %s", member.name, target.parent)
 
@@ -361,7 +380,7 @@ class EmulationProvider(Provider):
         system = self._system_for_hint(hint) or self._identify(path, ext)
         if not system:
             return None
-        members = [path] + [p for p in _referenced(path) if p.exists()]
+        members = [path] + [p for p in _own_files(path, inbox) if p.exists()]
         dest_dir = self.ctx.paths.roms / system.id
         if system.emulator.get("inbox_tree") and named_system is system:
             dest_dir = dest_dir.joinpath(*rel.parts[1:-1])
@@ -435,7 +454,9 @@ class EmulationProvider(Provider):
 
     async def uninstall(self, game: dict) -> None:
         rom = Path(game["install_path"]) if game.get("install_path") else (self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"])
-        for path in [rom, *_referenced(rom)]:
+        own = _own_files(rom, rom.parent)
+        shared = _used_by_others(rom, own)      # a disc another playlist plays too stays
+        for path in [*(p for p in own if p not in shared), rom]:
             path.unlink(missing_ok=True)
 
     async def launch(self, game: dict) -> LaunchSpec:
@@ -848,8 +869,8 @@ class EmulationProvider(Provider):
             Path(settings[key]).mkdir(parents=True, exist_ok=True)
         text = "".join(f'{k} = "{v}"\n' for k, v in settings.items())
         if not path.exists() or path.read_text() != text:
-            path.write_text(text)
-        path.chmod(0o600)     # it may hold the RetroAchievements token
+            write_private(path, text.encode())      # it may hold the RetroAchievements token
+        path.chmod(0o600)
         return path
 
     def _pick_bios(self, rule: dict) -> str:
@@ -952,7 +973,7 @@ class EmulationProvider(Provider):
             ra = ra_login(self.ctx.paths.config)
             sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],
                                          "ChallengeMode": "false", "Notifications": "false"}
-                                        if ra else {"Enabled": "false"})
+                                        if ra else {"Enabled": "false", "Username": "", "Token": ""})
         if system.id == "3ds":
             pads = _probe_gamepads()
             if pads:
@@ -968,8 +989,15 @@ class EmulationProvider(Provider):
         values = values or {}
         parser = configparser.ConfigParser(interpolation=None, strict=False)
         parser.optionxform = str  # keys are case-sensitive
-        if path.exists():
-            parser.read(path, encoding="utf-8")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                parser.read_file(fh)
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            # Not an empty file: writing one now would lose what is in it.
+            log.warning("%s cannot be read (%s): the emulator starts with it as it is", path, err.strerror)
+            return
         changed = False
         for section, keys in sections.items():
             if not parser.has_section(section):
@@ -986,6 +1014,15 @@ class EmulationProvider(Provider):
         if changed:
             path.parent.mkdir(parents=True, exist_ok=True)
             spaces = not path.name.endswith("qt-config.ini")
+            if path.name == "PCSX2.ini":        # it can hold the RetroAchievements token
+                text = io.StringIO()
+                parser.write(text, space_around_delimiters=spaces)
+                try:
+                    # In one step: private, and never half written.
+                    write_private(path.resolve(), text.getvalue().encode())
+                except OSError as err:
+                    log.warning("%s could not be changed (%s): PCSX2 starts with it as it is", path, err.strerror)
+                return
             with open(path, "w", encoding="utf-8") as fh:
                 parser.write(fh, space_around_delimiters=spaces)
 
@@ -1403,7 +1440,36 @@ def disc_playlist(m3u: Path, exts: set[str] = frozenset()) -> bool:
     return bool(entries) and all(Path(e).suffix.lower().lstrip(".") in discs for e in entries)
 
 
-def _referenced(path: Path) -> list[Path]:
+def _nameable(path: Path) -> bool:
+    """Whether a file's name is text (one from an old archive may not be):
+    nothing else can be listed, stored or shown."""
+    try:
+        str(path).encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _own_files(path: Path, folder: Path) -> list[Path]:
+    """The files a .cue/.gdi/.m3u refers to that are really in `folder`. A
+    sheet can name any file on the console ("../../saves/x.srm"): only its
+    own are ever moved or deleted with it."""
+    root = folder.resolve()
+    return [p for p in _referenced(path) if p.is_file() and root in p.resolve().parents]
+
+
+def _used_by_others(path: Path, refs: list[Path]) -> list[Path]:
+    """Those of a disc sheet's files that another sheet near it names too."""
+    if not refs:
+        return []
+    mine = {p.resolve() for p in [path, *refs]}
+    theirs = {ref.resolve() for other in path.parent.rglob("*")
+              if other.suffix.lower().lstrip(".") in PLAYLISTS and other.is_file() and other.resolve() not in mine
+              for ref in _referenced(other)}
+    return [ref for ref in refs if ref.resolve() in theirs]
+
+
+def _referenced(path: Path, seen: frozenset[Path] = frozenset()) -> list[Path]:
     """Files a .cue/.gdi/.m3u refers to (and, for .m3u, what those refer to)."""
     ext = path.suffix.lower().lstrip(".")
     if ext not in PLAYLISTS:
@@ -1423,10 +1489,13 @@ def _referenced(path: Path) -> list[Path]:
     else:
         names = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
     found = []
+    seen = seen | {path.resolve()}
     for name in names:
         child = path.parent / name
+        if "\0" in name or child.resolve() in seen:      # a playlist that lists itself
+            continue
         found.append(child)
-        found += _referenced(child) if child.exists() else []
+        found += _referenced(child, seen) if child.is_file() else []
     return found
 
 

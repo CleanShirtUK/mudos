@@ -31,6 +31,11 @@ def safe_url(uri: str) -> str:
     return re.split(r"[?#]", uri or "", maxsplit=1)[0]
 
 
+def safe_text(text: str) -> str:
+    """WebKit's own words for a log: they can quote the address that failed."""
+    return re.sub(r"[A-Za-z][A-Za-z0-9+.-]*:/[^\s\"'<>]+", lambda m: safe_url(m.group()), text or "")
+
+
 def navigation_verdict(uri: str, capture: re.Pattern[str] | None) -> str:
     """``capture``: the URL itself finishes the sign-in (it carries ``code=``);
     ``block``: a non-web hand-off the view must not follow; ``allow``."""

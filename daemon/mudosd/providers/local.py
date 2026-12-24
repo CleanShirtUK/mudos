@@ -21,6 +21,7 @@ searched for the program it installed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ from typing import Any
 from .. import local_import, lutris_recipe
 from ..lutris_recipe import RecipeError
 from ..rpc import RpcError
+from ..seed_accounts import write_private
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError
 
@@ -93,9 +95,8 @@ class LocalGameProvider(Provider):
         return data if isinstance(data, dict) else {}
 
     def write_manifest(self, folder: Path, data: dict) -> None:
-        tmp = folder / (MANIFEST + ".tmp")
-        tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
-        tmp.replace(folder / MANIFEST)
+        # Arguments and environment can hold a password.
+        write_private(folder / MANIFEST, json.dumps(data, indent=2, sort_keys=True).encode())
 
     def _games(self) -> list[tuple[str, Path, dict]]:
         if not self.root.is_dir():
@@ -106,6 +107,9 @@ class LocalGameProvider(Provider):
                 continue
             try:
                 data = json.loads((folder / MANIFEST).read_text())
+                with contextlib.suppress(OSError):      # written by an earlier version
+                    if (folder / MANIFEST).stat().st_mode & 0o077:
+                        (folder / MANIFEST).chmod(0o600)
             except (OSError, ValueError):
                 continue
             if isinstance(data, dict) and KEY.fullmatch(folder.name):
@@ -141,6 +145,11 @@ class LocalGameProvider(Provider):
         return entries
 
     def _sweep_staging(self) -> None:
+        # Half-unpacked games an import cut short by a power cut left: hidden,
+        # as big as the game, and nothing carries on from them.
+        for d in self.root.glob(".import-*"):
+            if d.name.removeprefix(".import-") not in self._keys_taken:
+                shutil.rmtree(d, ignore_errors=True)
         if not self.staging.is_dir():
             return
         now = time.time()
@@ -271,10 +280,12 @@ class LocalGameProvider(Provider):
             m = {}
         if m.get("exeRoot") == "prefix":
             # Installed into its prefix: the prefix is the game. Its user
-            # folders (saves) are copied aside first, then it goes too.
+            # folders (saves) are moved aside first, then it goes too.
             prefix = self.prefix(key)
-            if prefix.is_dir() and hasattr(self.ctx, "saves"):
-                await asyncio.to_thread(self.ctx.saves._snapshot_prefix_users, game["id"], prefix)
+            if (prefix.is_dir() and hasattr(self.ctx, "saves")
+                    and not await asyncio.to_thread(self.ctx.saves.keep_prefix_saves, game["id"], prefix)):
+                raise ProviderError("Its saves could not be moved somewhere safe, so it was not uninstalled. "
+                                    "Free some space, then try again.")
             await asyncio.to_thread(shutil.rmtree, prefix, True)
         await asyncio.to_thread(shutil.rmtree, folder)
 

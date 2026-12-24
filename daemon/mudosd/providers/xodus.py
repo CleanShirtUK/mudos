@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import netretry, procutil
+from ..redact import redact
+from ..seed_accounts import write_private
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import BATTLE_NET, CLIENTS, EA, UBISOFT, partner_title
@@ -205,7 +207,7 @@ class _HostedLogin:
                     "Restart the console and try again.")
         if "fault without inline auth" in text or "did not complete" in text.lower():
             return "Xbox sign-in was cancelled or did not complete."
-        last = self._stderr[-1] if self._stderr else ""
+        last = redact(self._stderr[-1]) if self._stderr else ""
         return f"Xbox sign-in failed: {last}" if last else "Xbox sign-in failed. Try again."
 
     async def stop(self) -> None:
@@ -380,11 +382,7 @@ class XodusProvider(Provider):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     # ---- status ------------------------------------------------------------
     async def available(self) -> tuple[bool, str]:

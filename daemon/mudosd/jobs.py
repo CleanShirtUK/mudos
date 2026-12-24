@@ -6,6 +6,7 @@ running in its place pauses until it is done)."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import contextlib
 import itertools
 import json
@@ -14,6 +15,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Awaitable, Callable
+
+from .redact import redact
+from .rpc import RpcError
 
 if TYPE_CHECKING:
     from .context import Context
@@ -31,6 +35,15 @@ _file_locks_guard = threading.Lock()
 SMALL_DOWNLOAD = 512 << 20
 SIDE_BY_SIDE = {"romm", "ports"}
 SIDE_SLOT = "+small"
+
+CANT_SAVE = "Mudos can't save changes right now. Free some space, restart, then try again."
+
+# Why something else cannot be done to a game yet, by what is being done to it.
+BUSY = {"install": "{} is still in Downloads. Cancel it there first.",
+        "update": "{} is being updated. Wait for it to finish, or cancel the update first.",
+        "uninstall": "{} is being uninstalled. Wait for it to finish.",
+        "move": "{} is being moved. Wait for it to finish."}
+
 
 def file_lock(path) -> threading.Lock:
     """One download thread per file at a time: a resumed download waits until
@@ -55,6 +68,7 @@ class Job:
     # False when a stopped download starts over (the source gives nothing to
     # carry on from): Pause says so, and Download now waits for it instead.
     resumable: bool = True
+    storage_id: str | None = None       # an install's drive, "" for the usual one
     created: float = field(default_factory=time.time)
     _notify: Callable[["Job"], None] | None = field(default=None, repr=False)
     _last_push: float = field(default=0.0, repr=False)
@@ -73,6 +87,11 @@ class Job:
                 "state": self.state, "stage": self.stage, "progress": self.progress,
                 "downloaded": self.downloaded, "total": self.total, "rate": self.rate,
                 "error": self.error, "resumable": self.resumable}
+
+    @property
+    def cancelling(self) -> bool:
+        """Cancelled by the player, its work not stopped yet."""
+        return self.state == "running" and getattr(self, "cancelled_by_player", False)
 
     def run_token(self) -> int:
         """Which run of the job this is: a download thread takes it when it
@@ -127,19 +146,27 @@ class JobQueue:
         # Running first: after a restart they carry on before what waited.
         todo = sorted((j for j in self.jobs if j.kind == "install" and j.state in ("queued", "running", "paused")),
                       key=lambda j: j.state != "running")
-        pending = [j.game_id if j.state != "paused" else {"gameId": j.game_id, "paused": True} for j in todo]
-        if pending == self._saved:
+        pending = [{"gameId": j.game_id, **({"paused": True} if j.state == "paused" else {}),
+                    **({"storageId": j.storage_id} if j.storage_id else {})}
+                   if j.state == "paused" or j.storage_id else j.game_id for j in todo]
+        if pending == self._saved or self._unsaved():
             return
-        self._saved = pending
         try:
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(pending))
             tmp.replace(self._state_file)
+            self._saved = pending
         except OSError as err:
             log.warning("could not save the install queue: %s", err)
 
+    def _unsaved(self) -> bool:
+        """The disk cannot be written (Database.unsaved)."""
+        return getattr(getattr(self.ctx, "db", None), "unsaved", False) is True
+
     def saved_installs(self) -> list[tuple[str, bool]]:
-        """(game id, paused) for each install still to do, in queue order."""
+        """(game id, paused) for each install still to do, in queue order
+        (the drive chosen for it, if one was: saved_storage)."""
+        self.saved_storage: dict[str, str] = {}
         try:
             data = json.loads(self._state_file.read_text())
         except (OSError, ValueError):
@@ -150,16 +177,23 @@ class JobQueue:
                 out.append((g, False))
             elif isinstance(g, dict) and isinstance(g.get("gameId"), str):
                 out.append((g["gameId"], bool(g.get("paused"))))
+                if isinstance(g.get("storageId"), str):
+                    self.saved_storage[g["gameId"]] = g["storageId"]
         return out
 
     def submit(self, game_id: str, title: str, kind: str,
                work: Callable[[Job], Awaitable[None]]) -> Job:
+        if kind in ("install", "update", "move") and self._unsaved():
+            raise RpcError(CANT_SAVE, code=507)     # where the game is could not be written down
         for job in self.jobs:
-            if job.game_id == game_id and job.state in ("queued", "running"):
-                return job
-            if job.game_id == game_id and job.state == "paused":
-                self.resume(job.id)      # installing it again carries on
-                return job
+            if job.game_id != game_id or job.state not in ("queued", "running", "paused") or job.cancelling:
+                continue            # one still stopping after a cancel: this is a new one, after it
+            if job.kind != kind:
+                # Never the other job in its place (Uninstall on a paused
+                # download used to start the download again).
+                raise RpcError(BUSY.get(job.kind, "{} is busy. Wait for it to finish.").format(title), code=409)
+            self.resume(job.id)     # paused (or about to be): installing it again carries on
+            return job
         job = Job(game_id=game_id, title=title, kind=kind, _notify=self._push)
         job.work = work  # type: ignore[attr-defined]
         self.jobs.append(job)
@@ -176,6 +210,7 @@ class JobQueue:
                 return True
             if job.state == "running" and job._task:
                 job.cancelled_by_player = True   # type: ignore[attr-defined]
+                job._stop = ""       # a pause still on its way must not win over the cancel
                 # Cancelling the task leaves a download thread running (and
                 # holding its file lock) until the whole file arrived: halt
                 # this run so it stops at its next piece (v1 review P1-11).
@@ -208,13 +243,16 @@ class JobQueue:
         if job.state == "queued":
             job.update(state="paused", stage="Paused", rate=0.0, force=True)
             return True
-        if job.state == "running":
+        if job.state == "running" and not job.cancelling:
             self._interrupt(job, "pause")
             return True
         return False
 
     def resume(self, job_id: int) -> bool:
         job = self._job(job_id)
+        if job and job.state == "running" and job._stop == "pause":
+            job._stop = "requeue"        # still stopping: it goes back in the queue instead
+            return True
         if not job or job.state != "paused":
             return False
         job.update(state="queued", stage="", force=True)
@@ -245,7 +283,8 @@ class JobQueue:
             return True
         lane = self._lane(job)
         # One that would start over is not interrupted: this goes after it.
-        running = [j for j in self.jobs if j.state == "running" and self._lane(j) == lane and j.resumable]
+        running = [j for j in self.jobs if j.state == "running" and self._lane(j) == lane and j.resumable
+                   and not j.cancelling]
         self.jobs.remove(job)
         self.jobs.insert(0, job)
         for other in running:            # straight after the prioritised one
@@ -288,7 +327,7 @@ class JobQueue:
         beside the big download running there when it is small (a 30 MB GBA
         game is not stuck behind a 6 GB disc). "" when it must wait."""
         lane = self._lane(job)
-        if lane in self._held:
+        if lane in self._held or any(j.state == "running" and j.game_id == job.game_id for j in self.jobs):
             return ""
         if lane not in self._busy:
             return lane
@@ -331,10 +370,12 @@ class JobQueue:
             await asyncio.gather(*busy.values(), return_exceptions=True)
 
     async def _execute(self, job: Job, lane: str, busy: dict) -> None:
-        job._run += 1
-        job.update(state="running", stage="Preparing", progress=-1, force=True)
-        job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
         try:
+            if job.state != "queued" or job._stop:      # cancelled just before its turn
+                return
+            job._run += 1
+            job.update(state="running", stage="Preparing", progress=-1, force=True)
+            job._task = asyncio.create_task(job.work(job))  # type: ignore[attr-defined]
             await job._task
             job.update(state="done", stage="Ready to play" if job.kind == "install" else "Done", progress=1.0, rate=0.0, force=True)
         except asyncio.CancelledError:
@@ -357,7 +398,10 @@ class JobQueue:
             job.update(state="cancelled", stage="Cancelled", rate=0.0, force=True)
         except Exception as error:  # noqa: BLE001 - a failed job must not stop the queue
             log.exception("job %s (%s %s) failed", job.id, job.kind, job.game_id)
-            job.update(state="failed", stage="Failed", error=str(error) or type(error).__name__,
+            full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+            job.update(state="failed", stage="Failed",
+                       error="The drive is full. Free some space, then try again." if full
+                       else redact(str(error)) or type(error).__name__,
                        rate=0.0, force=True)
         finally:
             job._task = None

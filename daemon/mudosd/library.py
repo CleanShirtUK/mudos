@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
 from .launcher import LaunchCancelled
+from .jobs import BUSY
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
@@ -243,6 +244,7 @@ CALLBACK_CERT_WAIT = 90.0
 class Library:
     def __init__(self, ctx: Context, providers: list[Provider]) -> None:
         self._launching = ""
+        self._launching_via = ""        # the port it is played through
         self._launch_task: asyncio.Task | None = None
         self.ctx = ctx
         self.providers = {p.id: p for p in providers}
@@ -1097,6 +1099,7 @@ class Library:
         if self._launching or self.ctx.launcher.current:
             raise RpcError("A game is already starting.", code=409)
         game = self.game(game_id)
+        self._check_not_changing(game)
         if client_id := game["extra"].get("partnerLauncher"):
             if game["extra"].get("unsupported") and not rescued(game):
                 raise RpcError(game["extra"]["unsupported"], code=412)
@@ -1119,8 +1122,23 @@ class Library:
                 return {"gameId": game_id, "state": "cancelled"}
             raise
         finally:
-            self._launching = ""
+            self._launching = self._launching_via = ""
             self._launch_task = None
+
+    def _check_not_changing(self, game: dict) -> None:
+        """Not started while its files are being removed, moved or updated."""
+        for game_id in {game["id"], play_via(game) or game["id"]}:
+            jobs = getattr(self.ctx, "jobs", None)
+            job = jobs.pending(game_id) if jobs is not None and hasattr(jobs, "pending") else None
+            if job and (job.kind in ("uninstall", "move") or job.state == "running" and (
+                    job.kind == "update" or job.kind == "install" and game.get("installed"))):
+                raise RpcError(BUSY[job.kind].format(game["title"]), code=409)
+
+    def check_not_running(self, game: dict) -> None:
+        """Its files are not removed or moved from under it while it runs."""
+        current = getattr(getattr(self.ctx, "launcher", None), "current", None) or {}
+        if game["id"] in (self._launching, self._launching_via, current.get("gameId"), current.get("via")):
+            raise RpcError(f"{game['title']} is running. Quit it first.", code=409)
 
     async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
@@ -1139,6 +1157,7 @@ class Library:
         sid = game.get("storage_id") or "internal"
         if not via and storage is not None and sid not in ("", "internal") and not storage.is_mounted(sid):
             raise RpcError(f"Reconnect {storage.drive_name(sid)} to play {game['title']}.", code=412)
+        self._launching_via = via or ""
         self.ctx.launcher.begin_starting(game, "Preparing game…", "Checking files and runtime")
         try:
             try:
@@ -1160,6 +1179,8 @@ class Library:
                     await asyncio.wait_for(self.ctx.saves.before(game_id), 180)
                 except TimeoutError:
                     log.warning("saves of %s took too long to come down; starting anyway", game_id)
+                    if self.ctx.saves.busy(game_id):    # another sync of them, still going
+                        raise RpcError("Its saves are still syncing. Try again in a moment.", code=409) from None
                 if self.ctx.saves.in_conflict(game_id):
                     # Not started over saves the player may not want: the
                     # shell asks which to keep, then starts it.
@@ -1404,13 +1425,37 @@ class Library:
             chosen[game_id] = platform
             self.ctx.db.set_setting("install_platform", chosen)
 
+        if game.get("installed"):
+            self.check_not_running(game)
+
         async def work(job):
+            await self._wait_for_drive(job, storage_id)
             await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
+        if getattr(job, "storage_id", "") is None:
+            job.storage_id = storage_id     # the drive the player chose: kept over a restart
+            if storage_id:
+                job.update(force=True)
         if not job.total:   # the size known before it starts, for the Downloads list
             job.update(total=game.get("download_size") or game.get("install_size") or 0, force=True)
         return job.public()
+
+    async def _wait_for_drive(self, job, storage_id: str, limit: float = 60) -> None:
+        """After a restart the drive chosen for an install is mounted some
+        seconds after the service starts. Still away after that, the install
+        waits in Downloads, paused."""
+        storage = getattr(self.ctx, "storage", None)
+        if not storage_id or storage is None or storage.is_mounted(storage_id):
+            return
+        job.update(stage=f"Waiting for {storage.drive_name(storage_id)}", progress=-1, force=True)
+        for _ in range(int(limit)):
+            await asyncio.sleep(1)
+            if storage.is_mounted(storage_id):
+                return
+        self.ctx.jobs.pause(job.id)
+        await asyncio.sleep(0)          # stops here
+        raise RpcError(f"Reconnect {storage.drive_name(storage_id)}, then try again.", code=412)
 
     def rpc_update(self, game_id: str) -> dict:
         """Bring an installed game up to date (System › Updates does this by
@@ -1422,7 +1467,8 @@ class Library:
 
         async def work(job):
             # Never under a running game, nor before its saves are uploaded.
-            if getattr(self.ctx.launcher, "current", None) and self.ctx.launcher.current.get("gameId") == game_id:
+            current = getattr(self.ctx.launcher, "current", None) or {}
+            if game_id in (current.get("gameId"), current.get("via"), self._launching_via):
                 raise RpcError(f"{game['title']} is running: it updates after you quit")
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.wait_pending(game_id)
@@ -1452,14 +1498,22 @@ class Library:
             # Only played through ports: uninstalling it is uninstalling them.
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
             return jobs[-1]
+        self.check_not_running(game)
         provider = self.provider(game["provider"])
 
         async def work(job):
             # Let any post-exit save upload finish before removing the game's files.
-            if hasattr(self.ctx, "saves"):
-                await self.ctx.saves.wait_pending(game_id)
+            copy, saves = None, getattr(self.ctx, "saves", None)
+            if saves:
+                await saves.wait_pending(game_id)
+                copy = await asyncio.to_thread(saves.put_aside, game_id, saves.saves_in_game(game_id))
             job.update(stage="Removing", progress=-1, force=True)
-            await provider.uninstall(game)
+            try:
+                await provider.uninstall(game)
+            except BaseException:       # still there: with its saves
+                if copy:
+                    await asyncio.to_thread(saves._undo, copy)
+                raise
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.after_uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1

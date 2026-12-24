@@ -43,6 +43,7 @@ log = logging.getLogger("mudosd.companion")
 
 PORT = 8090
 PAIR_TTL = 300.0
+BT_LINK_TTL = 900.0
 PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_PIN_MAX_ATTEMPTS = 5
 REQUEST_TTL = 1800.0
@@ -50,6 +51,7 @@ COOKIE = "mudos_device"
 MAX_HEADER = 16 * 1024
 # Folder hints a player may pick for files the console cannot identify itself.
 SAFE_NAME = re.compile(r"[^\w .,()\[\]+&!'#@-]", re.UNICODE)
+MAX_NAME = 200        # bytes; the disk takes 255, and a copy in progress has a longer name
 
 
 def _new_pair_pin() -> str:
@@ -76,6 +78,7 @@ class Companion:
         # One-time controller pairing link token: (token, expires_monotonic)
         self._bt_token: str = ""
         self._bt_until: float = 0.0
+        self._bt_connecting = False
 
     # ---- lifecycle -------------------------------------------------------------
     async def start(self) -> None:
@@ -106,7 +109,7 @@ class Companion:
         if not token:
             return None
         for device_id, device in self._devices().items():
-            if secrets.compare_digest(device.get("token", ""), token):
+            if _same(device.get("token", ""), token):
                 return device_id
         return None
 
@@ -114,6 +117,15 @@ class Companion:
     def rpc_status(self) -> dict:
         pairing = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
         base = f"http://{_lan_address()}:{self.port}"
+        remote = getattr(self.ctx, "remote", None)
+
+        def ssh_keys(device_id: str) -> dict:
+            """What it can still open the console with once removed here."""
+            try:
+                keys = remote.device_keys(device_id) if remote else []
+            except RpcError as err:
+                return {"sshKeys": [], "sshKeysError": str(err)}
+            return {"sshKeys": [{"id": k["id"], "name": k["name"]} for k in keys]}
         return {
             "running": self._server is not None,
             "url": base + "/",
@@ -121,26 +133,31 @@ class Companion:
             "pairPin": self._pair_pin if pairing else "",
             "pairExpires": max(0, int(self._pair_until - time.monotonic())) if pairing else 0,
             "devices": [{"id": k, "name": v.get("name", "Device"), "added": v.get("added", 0),
-                         "lastSeen": v.get("lastSeen", 0)} for k, v in self._devices().items()],
+                         "lastSeen": v.get("lastSeen", 0), **ssh_keys(k)} for k, v in self._devices().items()],
         }
 
     def rpc_start_pairing(self) -> dict:
         if not self._server:
             raise RpcError("the companion page is not running")
-        self._pair_code = secrets.token_urlsafe(9)
+        # Only the PIN was used up (see _pair): a new one beside the same QR
+        # code, which a phone may be scanning right now.
+        if not (self._pair_code and not self._pair_pin and time.monotonic() < self._pair_until):
+            self._pair_code = secrets.token_urlsafe(9)
+            self._pair_until = time.monotonic() + PAIR_TTL
         self._pair_pin = _new_pair_pin()
         self._pair_attempts = 0
-        self._pair_until = time.monotonic() + PAIR_TTL
         return self.rpc_status()
 
     def rpc_controller_pair_link(self) -> dict:
-        """One-time phone URL for manual Bluetooth controller pairing when no controller is connected."""
+        """One-time phone URL for manual Bluetooth controller pairing when no controller is connected.
+        Asking again gives the same link with the time it has left, or a new
+        one in its last minute: showing it does not make it last longer."""
         if not self._server:
             return {"url": "", "expires": 0}
         now = time.monotonic()
         if not self._bt_token or now >= self._bt_until - 60:
             self._bt_token = secrets.token_urlsafe(10)
-        self._bt_until = now + 900.0
+            self._bt_until = now + BT_LINK_TTL
         return {
             "url": f"http://{_lan_address()}:{self.port}/controller/{self._bt_token}",
             "expires": int(self._bt_until - now),
@@ -148,7 +165,7 @@ class Companion:
 
     def _bt_valid(self, token: str) -> bool:
         return bool(self._bt_token and time.monotonic() < self._bt_until
-                    and secrets.compare_digest(token, self._bt_token))
+                    and _same(token, self._bt_token))
 
     async def _controller_route(self, method: str, rest: str, query, writer) -> None:
         parts = rest.split("/", 1)
@@ -170,11 +187,24 @@ class Companion:
             return
         if method == "POST" and sub == "connect":
             address = (query.get("address") or [""])[0]
+            if self._bt_connecting:
+                await _respond(writer, 409, "application/json", json.dumps(
+                    {"ok": False, "message": "A controller is being connected. Try again in a moment."}).encode())
+                return
+            self._bt_connecting = True
             try:
                 status = await self.ctx.system.rpc_bluetooth_connect(address)
-                await _json(writer, {"ok": True, "status": status})
+                # A controller is connected, which is all the link is for.
+                # Something else (headphones picked by mistake) leaves it good.
+                used = any(d.get("address", "").lower() == address.lower() and d.get("connected")
+                           and d.get("isController") for d in status.get("devices") or [])
+                if used:
+                    self._bt_token, self._bt_until = "", 0.0
+                await _json(writer, {"ok": True, "used": used, "status": status})
             except RpcError as err:
                 await _respond(writer, 400, "application/json", json.dumps({"ok": False, "message": str(err)}).encode())
+            finally:
+                self._bt_connecting = False
             return
         await _respond(writer, 404, "text/plain", b"Not found")
 
@@ -268,7 +298,7 @@ class Companion:
     async def _receive(self, folder: Path, name: str, headers, reader, writer) -> Path | None:
         """Stream a request body into ``folder/name``; None after answering an error."""
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return None
@@ -292,11 +322,23 @@ class Companion:
     def rpc_stop_pairing(self) -> None:
         self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
 
-    def rpc_remove_device(self, device_id: str) -> None:
+    def rpc_remove_device(self, device_id: str, remove_keys: bool = False) -> None:
+        """``remove_keys``: also the SSH keys it sent. Without it they stay
+        (``sshKeys`` in the status says which), and still open the console
+        while Remote access is on."""
         devices = self._devices()
         if devices.pop(device_id, None) is not None:
-            self._save_devices(devices)
             remote = getattr(self.ctx, "remote", None)
+            try:
+                keys = remote.device_keys(device_id) if remote is not None else []
+            except RpcError as err:     # which keys would stay is not known: nothing is removed
+                raise RpcError(f"{err} The device is still paired.") from err
+            if remove_keys and keys:
+                try:
+                    remote.remove_keys({k["id"] for k in keys})
+                except OSError as err:      # nothing removed: the player can try again
+                    raise RpcError(f"The SSH keys could not be removed: {err.strerror}. The device is still paired.") from err
+            self._save_devices(devices)
             if remote is not None:
                 remote.revoke_device(device_id)
             self._push()
@@ -344,6 +386,9 @@ class Companion:
             writer.close()
 
     async def _route(self, method, path, query, headers, reader, writer) -> None:
+        if method not in ("GET", "HEAD") and not _same_origin(headers):
+            await _respond(writer, 403, "text/plain; charset=utf-8", b"Open the console's own page to do this.")
+            return
         if path == "/pair" and method in ("GET", "POST"):
             await self._pair(method, query, headers, reader, writer)
             return
@@ -459,22 +504,23 @@ class Companion:
                 form = urllib.parse.parse_qs(raw.decode("utf-8", errors="replace"))
                 code = (form.get("code") or [""])[0]
                 pin = (form.get("pin") or [""])[0]
-        else:
+        else:       # the QR code. A PIN is typed into the page's form, never part of a link
             code = (query.get("code") or [""])[0]
-            pin = (query.get("pin") or [""])[0]
 
         active = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
-        code_ok = bool(active and code and self._pair_code and secrets.compare_digest(code, self._pair_code))
+        code_ok = bool(active and code and self._pair_code and _same(code, self._pair_code))
         norm_in = _normalise_pin(pin)
         norm_want = _normalise_pin(self._pair_pin)
-        pin_ok = bool(active and norm_in and norm_want and secrets.compare_digest(norm_in, norm_want))
+        pin_ok = bool(active and norm_in and norm_want and _same(norm_in, norm_want))
         if not (code_ok or pin_ok):
             if pin and active:
                 self._pair_attempts += 1
                 if self._pair_attempts >= PAIR_PIN_MAX_ATTEMPTS:
-                    self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
+                    # Only the PIN can be guessed: the QR code stays good, or
+                    # anyone on the network could keep a phone from pairing.
+                    self._pair_pin, self._pair_attempts = "", 0
                     self._push()
-            page = PAGE_UNPAIRED_ERROR if (method == "POST" or pin) else PAGE_EXPIRED
+            page = PAGE_UNPAIRED_ERROR if method == "POST" else PAGE_EXPIRED
             await _respond(writer, 403, "text/html; charset=utf-8", page.encode())
             return
 
@@ -509,7 +555,7 @@ class Companion:
         if not name:
             raise ValueError("bad file name")
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return
@@ -614,7 +660,7 @@ class Companion:
         if target == session_dir or any(p.startswith(".") for p in Path(rel.replace("\\", "/")).parts):
             raise ValueError("bad file name")
         try:
-            length = int(headers.get("content-length", ""))
+            length = _length(headers)
         except ValueError:
             await _respond(writer, 411, "text/plain", b"Content-Length required")
             return
@@ -680,6 +726,13 @@ class Companion:
             raise PermissionError(rel)
         return target
 
+    def _entry(self, area: str, rel: str) -> Path:
+        """What to delete or rename: a link itself, never what it points to."""
+        folder, _, name = rel.replace("\\", "/").rstrip("/").rpartition("/")
+        path = self._resolve(area, rel)
+        entry = self._resolve(area, folder) / name if name not in ("", ".") else path
+        return entry if entry.is_symlink() else path
+
     def _list(self, area: str, rel: str) -> dict:
         folder = self._resolve(area, rel)
         if not folder.is_dir():
@@ -713,10 +766,10 @@ class Companion:
                 await writer.drain()
 
     async def _delete(self, area: str, rel: str) -> None:
-        path = self._resolve(area, rel)
+        path = self._entry(area, rel)
         if path in [r.resolve() for _, r in self._areas().values()]:
             raise PermissionError(rel)          # never a whole area
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
             raise FileNotFoundError(rel)
         if path.is_dir() and not path.is_symlink():
             await asyncio.to_thread(shutil.rmtree, path)
@@ -726,7 +779,7 @@ class Companion:
         self._changed(area)
 
     def _rename(self, area: str, rel: str, to: str) -> str:
-        path = self._resolve(area, rel)
+        path = self._entry(area, rel)
         name = safe_filename(to)
         if not name or path in [r.resolve() for _, r in self._areas().values()]:
             raise ValueError("That name cannot be used.")
@@ -779,8 +832,50 @@ def lan_peer(address: str) -> bool:
 def safe_filename(name: str) -> str:
     """A plain file name: no directories, no hidden files, no odd characters."""
     name = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
-    name = SAFE_NAME.sub("_", name).lstrip(".").strip()
-    return name[:200]
+    name = SAFE_NAME.sub("_", name).lstrip(". ").strip()
+    if len(name.encode("utf-8", "replace")) <= MAX_NAME:
+        return name
+    # Shortened by bytes, as the disk counts them, and with its extension.
+    stem, dot, ext = name.rpartition(".")
+    ext = dot + ext if stem and len(ext.encode("utf-8", "replace")) <= 16 else ""
+    stem = name[:len(name) - len(ext)] if ext else name
+    room = MAX_NAME - len(ext.encode("utf-8", "replace"))
+    return stem.encode("utf-8", "replace")[:room].decode("utf-8", "ignore").rstrip() + ext
+
+
+def _same(a: str, b: str) -> bool:
+    """Secrets compared in constant time; anything can be typed or sent, and
+    compare_digest refuses text that is not plain ASCII."""
+    return secrets.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+def _same_origin(headers: dict[str, str]) -> bool:
+    """Whether a request that changes something comes from the console's own
+    page. Browsers name the page's origin on each one; a program that is not
+    a browser (curl) has none, and no one else's cookie either."""
+    # Some browsers inside apps send no origin, or "null": the page's address
+    # answers then. With neither there is nothing to compare.
+    origin = headers.get("origin", "")
+    if origin in ("", "null"):
+        referer = headers.get("referer", "")
+        if not referer:
+            return not origin
+        origin = referer
+
+    def place(url: str) -> tuple[str, str | None, int]:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme.lower(), parts.hostname, parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower(), 0)
+    try:
+        return place(origin) == place("http://" + headers["host"])
+    except (KeyError, ValueError):
+        return False
+
+
+def _length(headers: dict[str, str]) -> int:
+    length = int(headers.get("content-length", ""))
+    if length < 0:
+        raise ValueError("bad Content-Length")
+    return length
 
 
 def safe_folder(folder: str) -> str:
@@ -884,7 +979,12 @@ async def _respond(writer, status: int, content_type: str, body: bytes,
                507: "Insufficient Storage"}
     head = [f"HTTP/1.1 {status} {reasons.get(status, 'OK')}", f"Content-Type: {content_type}",
             f"Content-Length: {len(body)}", "Connection: close", "Cache-Control: no-store",
-            "X-Content-Type-Options: nosniff", "Referrer-Policy: no-referrer"]
+            "X-Content-Type-Options: nosniff",
+            # Not "no-referrer": browsers then send the PIN form with
+            # "Origin: null", which _same_origin has to refuse.
+            "Referrer-Policy: same-origin",
+            # Never inside another site's page, where a tap could be tricked.
+            "Content-Security-Policy: frame-ancestors 'none'", "X-Frame-Options: DENY"]
     head += [f"{k}: {v}" for k, v in (extra or {}).items()]
     try:
         writer.write(("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + body)
@@ -963,7 +1063,13 @@ function render(st) {{
       btn.disabled = true; btn.textContent = "Connecting…"; msg.className = ""; msg.textContent = "Pairing " + d.name + "…";
       const r = await fetch(base + "/connect?address=" + encodeURIComponent(d.address), {{ method: "POST" }});
       const j = await r.json().catch(() => ({{}}));
-      if (r.ok && j.ok) {{ msg.className = "ok"; msg.textContent = d.name + " connected!"; render(j.status); }}
+      if (r.ok && j.ok) {{
+        render(j.status); msg.className = "ok"; msg.textContent = d.name + " connected!";
+        if (j.used) {{
+          clearInterval(polling); msg.textContent += " You can close this page.";
+          document.querySelectorAll("button").forEach(b => b.disabled = true);
+        }}
+      }}
       else {{ msg.className = "err"; msg.textContent = j.message || "Could not connect."; btn.disabled = false; btn.textContent = "Pair & Connect"; }}
     }};
     li.append(info, btn); list.append(li);
@@ -981,7 +1087,7 @@ scan.onclick = async () => {{
   scan.disabled = false;
 }};
 load();
-setInterval(load, 4000);
+const polling = setInterval(load, 4000);
 </script>"""
 
 PAGE_SEND = f"""<!doctype html><title>Send to Mudos</title>{_STYLE}

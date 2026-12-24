@@ -1,8 +1,11 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from mudosd.providers.steam import _vdf_set
+from mudosd.providers.base import ProviderError
+from mudosd.providers.steam import SteamProvider, _vdf_set
 
 CONFIG = '''"InstallConfigStore"
 {
@@ -391,6 +394,33 @@ class StartAgainTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(method, "game.failed")
         self.assertEqual(params["gameId"], "steam:1")
         self.assertIn("display gone", params["error"])
+
+
+class SignInKeepsAGoodSession(unittest.TestCase):
+    """A fake Aurelia: only one that says it is signed out is signed out."""
+
+    def test_logout_only_when_it_said_so(self):
+        for answer, cleared in ((ProviderError("timed out"), False), ({"logged_in": True}, False),
+                                ({"logged_in": False}, True)):
+            steam = SteamProvider.__new__(SteamProvider)
+            steam.exe = "fake"
+            steam._account = (0, None)
+            asked = []
+
+            async def _json(*args, answer=answer, asked=asked, **_k):
+                asked.append(args[0])
+                if args[0] == "login" and isinstance(answer, Exception):
+                    raise answer
+                return answer
+            steam._json = _json
+            steam._accepted = lambda: None
+            steam._ensure_ready = steam._cancel_login = mock.AsyncMock()
+            steam.has_credentials = lambda: True
+            steam._env = dict
+            with mock.patch("mudosd.providers.steam.asyncio.create_subprocess_exec",
+                            side_effect=RuntimeError("stop here")), self.assertRaisesRegex(RuntimeError, "stop here"):
+                asyncio.run(steam.sign_in_start())
+            self.assertEqual("logout" in asked, cleared)
 
 
 if __name__ == "__main__":

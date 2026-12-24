@@ -455,11 +455,12 @@ def _collect_battlenet_runtime(roots: Roots) -> dict[str, Any] | None:
 
 
 # ---- applying (the console) -----------------------------------------------------
-def write_private(path: Path, data: bytes) -> None:
-    """Write ``data`` with mode 0600 (folders made 0700), replacing atomically."""
+def write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Write ``data`` with mode 0600 (folders made 0700), replacing atomically.
+    ``mode``: 0700 for a script."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)

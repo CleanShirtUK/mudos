@@ -84,6 +84,8 @@ def reset_settings(h: Path) -> None:
             log(f"settings cleared: {len(gone)} (kept {len(keys) - len(gone)})")
         finally:
             con.close()
+        # The service's own copy would bring them back after a damaged library.
+        db.with_name("library.db.bak").unlink(missing_ok=True)
     cfg = h / ".config/mudos"
     # The shell's own preferences (theme, layout, home screen) and the
     # performance overlay's config: written again with defaults.

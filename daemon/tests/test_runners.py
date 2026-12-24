@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import io
+import os
+import subprocess
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -15,7 +20,8 @@ from mudosd.jobs import JobQueue
 from mudosd.library import Library
 from mudosd.paths import Paths
 from mudosd.providers.base import LaunchSpec, Provider
-from mudosd.rpc import RpcServer
+from mudosd import runners
+from mudosd.rpc import RpcError, RpcServer
 from mudosd.runners import RunnerManager, _extract_archive, _release_installed
 from mudosd.updates import Updates
 
@@ -194,6 +200,95 @@ class RunnersTests(unittest.TestCase):
             self.assertTrue(fresh_proton.is_file())
             self.assertTrue(fresh_proton.stat().st_mode & 0o111)
             self.assertFalse(any(p.name.startswith(".extract-") for p in dest.iterdir()))
+
+    def test_a_download_without_a_checksum_is_never_unpacked(self):
+        """Nothing published, or a file that names something else: nothing runs."""
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            rel = {"tag": "GE-Proton9-99", "familyName": "GE-Proton", "assetName": "GE-Proton9-99.tar.gz",
+                   "url": "https://downloads.invalid/p", "shaUrl": "", "size": 1}
+            ctx.runners._fetch_family = AsyncMock(return_value=[rel])
+            with patch.object(runners, "_download_file") as download, \
+                 patch.object(runners, "_extract_archive") as extract:
+                with self.assertRaisesRegex(RpcError, "not installed"):
+                    asyncio.run(ctx.runners.ensure_family("ge-proton"))
+
+                with patch.object(ctx.jobs, "submit") as submit:
+                    asyncio.run(ctx.runners.rpc_install("GE-Proton9-99"))
+                with self.assertRaisesRegex(RpcError, "not installed"):
+                    asyncio.run(submit.call_args.args[3](Mock()))
+            download.assert_not_called()
+            extract.assert_not_called()
+
+    def test_two_installs_of_one_proton_do_not_share_a_download(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            root = ctx.paths.data / "tmp-runners"
+            root.mkdir(parents=True)
+            left, going = root / "GE-Proton1.tar.gz", root / "going"
+            left.write_bytes(b"cut off")
+            os.utime(left, (1, 1))
+            going.mkdir()
+            rel = {"tag": "GE-Proton9-99", "familyName": "GE-Proton", "assetName": "GE-Proton9-99.tar.gz",
+                   "url": "u", "shaUrl": "s", "size": 1}
+            ctx.runners._fetch_family = AsyncMock(return_value=[rel])
+            both = threading.Barrier(2, timeout=5)
+            seen = []
+
+            def download(_url, archive, _job):
+                archive.write_bytes(str(archive).encode())
+                both.wait()                 # both are downloaded before either is unpacked
+
+            def extract(archive, _dest):
+                seen.append((archive, archive.read_bytes() == str(archive).encode()))
+
+            async def install():
+                with patch.object(ctx.jobs, "submit") as submit:
+                    await ctx.runners.rpc_install("GE-Proton9-99")
+                await asyncio.gather(ctx.runners.ensure_family("ge-proton"), submit.call_args.args[3](Mock()))
+            with patch.object(runners, "_download_file", download), patch.object(runners, "_verify_checksum"), \
+                 patch.object(runners, "_extract_archive", extract):
+                asyncio.run(install())
+            self.assertEqual([whole for _, whole in seen], [True, True])
+            self.assertNotEqual(seen[0][0], seen[1][0])
+            self.assertEqual({a.name for a, _ in seen}, {"GE-Proton9-99.tar.gz"})
+            self.assertEqual(list(root.iterdir()), [going])       # nothing left, nor touched
+
+    def test_launch_arguments_script_is_private(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            script = ctx.runners._write_aurelia_arg_script("steam:1", ["-login", "fake pass"])
+            self.assertEqual(script.stat().st_mode & 0o777, 0o700)
+            out = subprocess.run([script, "printf", "%s|"], capture_output=True, text=True, check=True).stdout
+            self.assertEqual(out, "-login|fake pass|")
+
+
+class Checksums(unittest.TestCase):
+    NAME = "GE-Proton9-99-x86_64.tar.gz"
+
+    def _verify(self, text: str) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            archive = Path(td) / self.NAME
+            archive.write_bytes(b"proton")
+            with patch.object(runners.urllib.request, "urlopen", return_value=io.BytesIO(text.encode())):
+                runners._verify_checksum(archive, "https://downloads.invalid/sum")
+
+    def test_the_right_digest_passes(self):
+        for algo in ("sha512", "sha256"):
+            digest = hashlib.new(algo, b"proton").hexdigest()
+            self._verify(f"{digest}  {self.NAME}\n")
+            self._verify(f"{'0' * len(digest)}  other.tar.gz\n{digest} *./{self.NAME}\n")
+            self._verify(digest + "\n")
+
+    def test_anything_else_stops(self):
+        good = hashlib.sha512(b"proton").hexdigest()
+        for text in ("", "\n", f"{good}  another.tar.gz\n",          # no entry
+                     f"{good}  {self.NAME}.sig\n",                    # not this file
+                     f"{'0' * 128}  {self.NAME}\n",                   # wrong
+                     f"{hashlib.md5(b'proton').hexdigest()}  {self.NAME}\n",   # not a kind we check
+                     f"{'z' * 128}  {self.NAME}\n", "<html>Not found</html>"):
+            with self.subTest(text=text[:20]), self.assertRaises(RpcError):
+                self._verify(text)
 
 
 if __name__ == "__main__":

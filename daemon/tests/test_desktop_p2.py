@@ -93,6 +93,83 @@ class SeedExport(unittest.TestCase):
             self.assertEqual(target.read_text(), "keep")
 
 
+@unittest.skipIf(view is None, "GTK 4 / libadwaita not available")
+class SeedExportHasNoSecrets(unittest.TestCase):
+    """"Save mudos-seed.json" writes a readable file: nothing in it signs in."""
+
+    def _view(self, saved: Path, *, psk: str = "fake-wifi-pass"):
+        from mudosd.seed import build_seed_payload
+        v = view.UsbCreatorView.__new__(view.UsbCreatorView)
+        v.parent_win = None
+        v.on_toast = Mock()
+        v.daemon = Mock()
+        v.e_wifi_psk = SimpleNamespace(get_text=lambda: psk)
+        v.build_seed = lambda: build_seed_payload(
+            igdb_client_id="fake-id", igdb_client_secret="fake-igdb", sgdb_key="fake-sgdb",
+            romm_url="https://romm.example", romm_token="fake-romm",
+            ra_username="player", ra_api_key="fake-ra-key", ra_token="fake-ra-token",
+            homesaves_host="nas.example", homesaves_user="player", homesaves_password="fake-hs",
+            wifi_ssid="Home", wifi_psk=psk)
+        chosen = Mock(get_path=lambda: str(saved))
+
+        class FileDialog:
+            def __init__(self, **_kw): pass
+            def save(self, _win, _cancel, done): done(Mock(save_finish=lambda _r: chosen), None)
+        return v, FileDialog
+
+    def _save(self, wifi: bool) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mudos-seed.json"
+            v, dialog = self._view(out)
+            with patch.object(view.Gtk, "FileDialog", dialog):
+                v._choose_seed_file(wifi)
+            # No SSH key is made for a plain file.
+            v.daemon.call.assert_not_called()
+            self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
+            return out.read_text()
+
+    def test_no_secret_is_written(self):
+        text = self._save(False)
+        self.assertNotIn("fake-", text)
+        self.assertNotIn("consoleKey", text)
+        self.assertIn("https://romm.example", text)
+
+    def test_a_sign_in_inside_a_server_address_is_left_out(self):
+        for address, left in (("https://player:fake-pw@romm.example:8080/r", "https://romm.example:8080/r"),
+                              ("player:fake-p/w@d@romm.example", "romm.example"),
+                              ("https://romm.example/?token=fake-t#fake", "https://romm.example/"),
+                              ("http://192.168.0.10:8080", "http://192.168.0.10:8080"), ("nas.local", "nas.local")):
+            self.assertEqual(view.plain_address(address), left)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mudos-seed.json"
+            v, dialog = self._view(out)
+            seed = v.build_seed()
+            seed["romm"]["url"], seed["homesaves"]["host"] = "https://player:fake-pw@romm.example", "player:fake-pw@nas"
+            v.build_seed = lambda: seed
+            with patch.object(view.Gtk, "FileDialog", dialog):
+                v._choose_seed_file(False)
+            self.assertNotIn("fake-", out.read_text())
+            self.assertIn('"https://romm.example"', out.read_text())
+            self.assertIn("server address was left out", v.on_toast.call_args.args[0])
+
+    def test_wifi_password_only_when_chosen(self):
+        text = self._save(True)
+        self.assertIn("fake-wifi-pass", text)
+        self.assertEqual(text.count("fake-"), 1)
+
+    def test_a_wifi_password_is_asked_about_first(self):
+        v, _ = self._view(Path("/nonexistent"))
+        v._choose_seed_file = Mock()
+        with patch.object(view.Adw, "AlertDialog") as dialog:
+            v._save_seed_only()
+        dialog.return_value.present.assert_called_once()
+        v._choose_seed_file.assert_not_called()
+        v, _ = self._view(Path("/nonexistent"), psk="")
+        v._choose_seed_file = Mock()
+        v._save_seed_only()
+        v._choose_seed_file.assert_called_once_with(False)
+
+
 @unittest.skipIf(accounts is None, "GTK 4 / libadwaita not available")
 class StagingAfterFlash(unittest.TestCase):
     def _group(self, *, active: bool, client):

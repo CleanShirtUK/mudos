@@ -1,5 +1,5 @@
-"""After a reinstall there is no local copy to compare with: every file looks
-new here, so the server's copy comes down instead of being called a conflict."""
+"""After a reinstall there is no local copy to compare with. With saves both
+here and on the server nothing tells which is newer: the player is asked."""
 import asyncio
 import tempfile
 import unittest
@@ -39,12 +39,12 @@ class ReinstallPullTest(unittest.TestCase):
         cloud.home = SimpleNamespace(on=True, local=local, api=api, checks=checks)
         return cloud, calls
 
-    def test_no_local_copy_pulls_before_play(self):
+    def test_no_local_copy_asks_before_play(self):
         with tempfile.TemporaryDirectory() as t:
             cloud, calls = self._cloud(Path(t), with_backup=False)
-            asyncio.run(cloud._home(GAME, "down", False))
-            self.assertIn(("cloud", "download", "--force", NAME), calls)
-            self.assertFalse(any(c[:2] == ("cloud", "upload") and "--force" in c for c in calls))
+            with self.assertRaises(SyncConflict):
+                asyncio.run(cloud._home(GAME, "down", False))
+            self.assertFalse(any("--force" in c for c in calls))
 
     def test_local_copy_both_changed_is_conflict(self):
         with tempfile.TemporaryDirectory() as t:

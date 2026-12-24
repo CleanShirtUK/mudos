@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+
+def make_private(path: Path) -> None:
+    """Narrow a file with sign-ins to its owner. One that belongs to somebody
+    else (a restored backup) cannot be: it is used as it is, and the log says so."""
+    try:
+        if path.stat().st_mode & 0o077:
+            path.chmod(0o600)
+    except FileNotFoundError:
+        pass
+    except OSError as err:
+        log.warning("%s can be read by others on this console, and that could not be changed: %s", path, err.strerror)
 
 
 @dataclass(frozen=True)
@@ -88,9 +103,20 @@ class Paths:
         return self.runtime / "mudos.sock"
 
     def ensure(self) -> None:
-        for path in (self.inbox, self.roms, self.bios, self.prefixes, self.artwork):
-            path.mkdir(parents=True, exist_ok=True)
+        # A disk that is read-only (after errors) or full must not stop the
+        # service: the player could then not even be told.
+        for path in (self.inbox, self.roms, self.bios, self.prefixes, self.artwork, self.config):
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                log.error("could not make %s: %s", path, err)
         # Store sign-ins and keys live here: readable by the console user only,
         # whatever mode the tools that write them choose for their files.
-        self.config.mkdir(parents=True, exist_ok=True)
-        self.config.chmod(0o700)
+        try:
+            self.config.chmod(0o700)
+        except OSError as err:
+            log.error("could not protect %s: %s", self.config, err)
+        # PCSX2 keeps the RetroAchievements token in its settings, outside
+        # that folder; before 24 Dec 2026 others on the machine could read it.
+        pcsx2 = self.home / ".var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini"
+        make_private(pcsx2)

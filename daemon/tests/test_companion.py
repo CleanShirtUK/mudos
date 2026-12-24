@@ -205,7 +205,108 @@ class Server(unittest.IsolatedAsyncioTestCase):
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         self.assertEqual(status, 403)
+        # The QR code a phone may be scanning still works, also once the
+        # console's page has asked for a new PIN.
+        self.assertEqual(self.c.rpc_status()["pairUrl"], fresh["pairUrl"])
+        again = self.c.rpc_start_pairing()
+        self.assertEqual(again["pairUrl"], fresh["pairUrl"])
+        self.assertNotIn(again["pairPin"], ("", fresh_pin))
+        status, _, _ = await request(self.port, "GET", "/pair?code=" + fresh["pairUrl"].split("code=")[1])
+        self.assertEqual(status, 303)
+        self.assertNotEqual(self.c.rpc_start_pairing()["pairUrl"], fresh["pairUrl"])    # used: a new one
 
+    async def test_other_sites_cannot_change_anything(self):
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = {"Cookie": hdrs["Set-Cookie"].split(";")[0]}
+        rom = self.paths.roms / "a.sfc"
+        rom.write_bytes(b"m")
+        self.c.request_file(key="k", title="", ask="", note="", extensions=[], accept=lambda p: "x")
+        link = "/send/" + next(iter(self.c._requests))
+        for sent in ({"Origin": "http://evil.example"}, {"Origin": "null"}, {"Origin": "http://x.evil.example"},
+                     {"Origin": "http://x:81"}, {"Origin": "https://x"}, {"Origin": "http://[bad"},
+                     {"Origin": "null", "Referer": "http://evil.example/x"}, {"Referer": "http://evil.example/http://x/"},
+                     {"Origin": "http://evil.example", "Referer": "http://x/"}):
+            for method, path in (("POST", "/api/delete?area=roms&path=a.sfc"), ("PUT", "/api/upload/b.sfc"),
+                                 ("POST", "/pair"), ("PUT", link + "?name=a"), ("POST", "/controller/t/scan")):
+                status, _, _ = await request(self.port, method, path, body=b"z", headers={**cookie, **sent})
+                self.assertEqual(status, 403, (sent, method, path))
+        self.assertTrue(rom.exists())
+        self.assertFalse((self.paths.inbox / "b.sfc").exists())
+        # The console's own page (the tests' Host is "x") and programs with no origin.
+        for headers in ({"Origin": "http://x"}, {"Origin": "http://X:80"}, {"Origin": "null", "Referer": "http://x/"},
+                        {"Referer": "http://x/pair?code=1"}, {}):
+            rom.write_bytes(b"m")
+            status, _, _ = await request(self.port, "POST", "/api/delete?area=roms&path=a.sfc",
+                                         headers={**cookie, **headers})
+            self.assertEqual(status, 200)
+
+    async def test_a_link_cannot_use_up_the_pin(self):
+        started = self.c.rpc_start_pairing()
+        for pin in ["ZZZ-ZZZ"] * 6 + [started["pairPin"]]:
+            status, _, _ = await request(self.port, "GET", f"/pair?pin={pin}")
+            self.assertEqual(status, 403)
+        self.assertEqual(self.c.rpc_status()["pairPin"], started["pairPin"])
+        self.assertEqual(self.c.rpc_status()["devices"], [])
+        status, _, _ = await request(self.port, "GET", "/pair?code=" + started["pairUrl"].split("code=")[1])
+        self.assertEqual(status, 303)       # one scan of the QR code is enough
+
+    async def test_controller_link_ends_when_it_said(self):
+        now = 1000.0
+        with mock.patch.object(companion_mod.time, "monotonic", lambda: now):
+            first = self.c.rpc_controller_pair_link()
+            for _ in range(13):
+                now += 60
+                again = self.c.rpc_controller_pair_link()
+                self.assertEqual(again["url"], first["url"])
+            self.assertEqual(again["expires"], 120)
+            now += 61
+            self.assertNotEqual(self.c.rpc_controller_pair_link()["url"], first["url"])
+
+    async def test_one_controller_connects_at_a_time(self):
+        going, finish = asyncio.Event(), asyncio.Event()
+
+        async def connect(address):
+            going.set()
+            await finish.wait()
+            return {"devices": [{"address": address, "connected": True, "isController": True}]}
+        self.c.ctx.system = SimpleNamespace(rpc_bluetooth_connect=connect)
+        link = "/controller/" + self.c.rpc_controller_pair_link()["url"].rsplit("/", 1)[1] + "/connect?address="
+        first = asyncio.create_task(request(self.port, "POST", link + "AA:BB:CC:00:00:01"))
+        await going.wait()
+        status, _, body = await request(self.port, "POST", link + "AA:BB:CC:00:00:02")
+        self.assertEqual(status, 409)
+        self.assertIn(b"Try again in a moment", body)
+        finish.set()
+        self.assertEqual((await first)[0], 200)
+        status, _, _ = await request(self.port, "POST", link + "AA:BB:CC:00:00:02")
+        self.assertEqual(status, 404)       # used up
+        self.assertFalse(self.c._bt_connecting)
+
+    async def test_no_page_can_be_framed(self):
+        code = self.c.rpc_start_pairing()["pairUrl"].split("code=")[1]
+        _, hdrs, _ = await request(self.port, "GET", f"/pair?code={code}")
+        cookie = hdrs["Set-Cookie"].split(";")[0]
+        for headers in ({}, {"Cookie": cookie}):
+            _, hdrs, _ = await request(self.port, "GET", "/", headers=headers)
+            self.assertEqual(hdrs["Content-Security-Policy"], "frame-ancestors 'none'")
+
+    async def test_controller_link_is_used_up_by_a_controller(self):
+        devices = [{"address": "AA:BB:CC:00:00:01", "name": "Headphones", "connected": True, "isController": False},
+                   {"address": "AA:BB:CC:00:00:02", "name": "Pad", "connected": True, "isController": True}]
+        connect = mock.AsyncMock(return_value={"available": True, "devices": devices})
+        self.c.ctx.system = SimpleNamespace(rpc_bluetooth_connect=connect, rpc_bluetooth_status=connect)
+        link = "/controller/" + self.c.rpc_controller_pair_link()["url"].rsplit("/", 1)[1]
+        status, _, _ = await request(self.port, "POST", link + "/connect?address=AA:BB:CC:00:00:01")
+        self.assertEqual(status, 200)
+        status, _, body = await request(self.port, "POST", link + "/connect?address=aa:bb:cc:00:00:02")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"used": true', body)
+        for method, sub in (("POST", "/connect?address=AA:BB:CC:00:00:01"), ("GET", "/devices"), ("GET", "")):
+            status, _, _ = await request(self.port, method, link + sub)
+            self.assertEqual(status, 404)
+        self.assertEqual(connect.await_count, 2)
+        self.assertNotIn(link, self.c.rpc_controller_pair_link()["url"])
 
     async def test_public_peer_is_refused_before_any_route(self):
         with mock.patch.object(companion_mod, "lan_peer", return_value=False):
