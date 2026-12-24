@@ -214,22 +214,12 @@ Window {
     }
     // Stopping a download for good is always asked first (`dialog`: the
     // page's ConfirmDialog). Pause, which keeps what arrived, is offered beside it.
-    function cancelDownload(dialog, job) {
-        dialog.ask(qsTr("Cancel this download?"),
-                   qsTr("%1 may have to download again from the start. Pause keeps what has already arrived.").arg(job.title),
-                   qsTr("Cancel download"),
-                   () => Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id }), true, qsTr("Keep downloading"))
-    }
-    function pauseDownload(job) {
-        const paused = job.state === "paused"
-        Busy.run("job:" + job.id, paused ? qsTr("Resuming…") : qsTr("Pausing…"), paused ? "jobs.resume" : "jobs.pause", { jobId: job.id })
-    }
+    DownloadActions { id: downloadActions; run: Busy.run }
+    function cancelDownload(dialog, job) { downloadActions.cancel(dialog, job) }
+    function pauseDownload(job) { downloadActions.pause(job) }
     // Nobody signed in to any store: there is nothing to install yet, so an
     // empty screen points at the sign-in instead of at Ready to install.
-    readonly property bool signedOut: {
-        const stores = Backend.providers.filter(p => p.available && p.needsAccount)
-        return stores.length > 0 && !stores.some(p => p.account)
-    }
+    readonly property bool signedOut: Ui.nobodySignedIn(Backend.providers)
     readonly property string firstStep: signedOut ? qsTr("Sign in") : qsTr("Ready to install")
     readonly property string firstStepLine: signedOut ? qsTr("Sign in to a store to see your games.")
                                                       : qsTr("Games you own are in Ready to install.")

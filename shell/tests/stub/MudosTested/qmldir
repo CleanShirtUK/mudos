@@ -1,2 +1,3 @@
 module MudosTested
 singleton Busy 1.0 ../../../qml/Busy.qml
+singleton Ui 1.0 ../../../qml/Ui.qml

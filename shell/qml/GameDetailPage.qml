@@ -294,7 +294,7 @@ FocusScope {
                        ? { text: qsTr("Cancel download"), danger: true, busy: Busy.text("job:" + waiting.id),
                            action: () => shell.cancelDownload(confirm, waiting) }
                        : { text: waiting.kind === "uninstall" ? qsTr("Cancel uninstall") : qsTr("Cancel"), danger: true, busy: Busy.text("job:" + waiting.id),
-                           action: () => Busy.run("job:" + waiting.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: waiting.id }) })
+                           action: () => shell.cancelDownload(confirm, waiting) })
         }
         else if (g.installed && page.hasOwnInstall && !g.managedInstall)
             items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true, busy: Busy.text("uninstall:" + g.id),

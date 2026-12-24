@@ -19,6 +19,11 @@ QtObject {
     function behindModal(item) {
         return modals.some(m => m && m.parent && within(item, m.parent) && !within(item, m))
     }
+    // Stores that need an account are here, and none has one.
+    function nobodySignedIn(providers) {
+        const stores = (providers || []).filter(p => p.available && p.needsAccount)
+        return stores.length > 0 && !stores.some(p => p.account)
+    }
     // Ambient motion (focus glow, animated backdrops) runs while someone is
     // using the console; after a minute without input it pauses, so an idle
     // console stops redrawing 60 times a second (Main.qml sets it).

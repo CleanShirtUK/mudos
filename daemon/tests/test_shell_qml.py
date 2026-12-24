@@ -17,7 +17,7 @@ class ShellQml(unittest.TestCase):
         run = subprocess.run([RUNNER, "-import", str(TESTS / "stub"), "-input", str(TESTS)], env=env, timeout=120,
                              capture_output=True, text=True, check=False)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        for name in ("BatteryAlerts", "Busy", "Nudge"):
+        for name in ("BatteryAlerts", "Busy", "DownloadActions", "Nudge", "Ui"):
             self.assertIn(name, run.stdout)
 
 

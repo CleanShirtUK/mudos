@@ -86,8 +86,7 @@ SubPage {
                 page.shell.pauseDownload(job); event.accepted = true
             } else if (event.key === Buttons.x && job && page.live(job)) {
                 // A download is asked about; anything else just stops.
-                if (job.kind === "install") page.shell.cancelDownload(confirm, job)
-                else Busy.run("job:" + job.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: job.id })
+                page.shell.cancelDownload(confirm, job)
                 event.accepted = true
             } else if (event.key === Buttons.start && job && page.orderChoices(job).length) {
                 sheet.title = job.title
