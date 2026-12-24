@@ -76,7 +76,7 @@ SubPage {
         // the rows in place instead of resetting the list (which scrolled it
         // and moved the selection: the page jumped). The selection follows its
         // job when the order changes (a queued download starting).
-        property string selectedId: ""
+        property var selectedId: null   // a number
         onCurrentIndexChanged: if (rows[currentIndex]) selectedId = rows[currentIndex].id
         onRowsChanged: {
             const keep = selectedId          // a reset moves the selection
@@ -129,6 +129,7 @@ SubPage {
                 Text {
                     width: parent.width
                     text: modelData.title || ""
+                    textFormat: Text.PlainText
                     color: Theme.text
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
