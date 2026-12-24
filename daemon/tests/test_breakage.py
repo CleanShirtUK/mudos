@@ -16,6 +16,7 @@ from mudosd.db import Database
 from mudosd.homesaves import HomeSaves
 from mudosd.jobs import JobQueue
 from mudosd.library import Library
+from mudosd.providers import emulation
 from mudosd.providers.base import ProviderError
 from mudosd.providers.romm import RommProvider
 from mudosd.rpc import RpcError
@@ -270,6 +271,64 @@ class MoveCutShort(unittest.TestCase):
         asyncio.run(manager._clear_staging())
         self.assertFalse(left.parent.exists())
         self.assertTrue(self.dst.parent.is_dir())
+
+
+class OddFiles(unittest.TestCase):
+    """What players' own ROM folders really hold."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.games = Path(tmp.name) / "Games"
+        self.roms = self.games / "roms/psx"
+        self.roms.mkdir(parents=True)
+        self.inbox = self.games / "Inbox"
+        self.inbox.mkdir()
+        self.save = self.games / "saves/hero.srm"
+        self.save.parent.mkdir()
+        self.save.write_text("80 hours")
+        ctx = SimpleNamespace(paths=SimpleNamespace(roms=self.games / "roms", inbox=self.inbox,
+                                                    bios=self.games / "bios"))
+        self.emulation = emulation.EmulationProvider.__new__(emulation.EmulationProvider)
+        self.emulation.ctx = ctx
+        self.emulation.systems = emulation.load_systems()
+
+    def test_a_disc_sheet_only_takes_its_own_files_with_it(self):
+        text = f'FILE "../../saves/hero.srm" BINARY\nFILE "{self.save}" BINARY\nFILE "game.bin" BINARY\n'
+        cue = self.roms / "game.cue"
+        cue.write_text(text)
+        (self.roms / "game.bin").write_bytes(b"x")
+        asyncio.run(self.emulation.uninstall({"install_path": str(cue)}))
+        self.assertEqual(list(self.roms.iterdir()), [])
+        self.assertTrue(self.save.is_file())
+        (self.inbox / "psx").mkdir()
+        (self.inbox / "psx/game.cue").write_text(text)
+        self.emulation.sort_inbox()
+        self.assertTrue((self.roms / "game.cue").is_file())
+        self.assertTrue(self.save.is_file())
+
+    def test_playlist_that_lists_itself(self):
+        m3u = self.roms / "game.m3u"
+        m3u.write_text("game.m3u\ndisc.chd\n")
+        self.assertEqual(emulation._referenced(m3u), [self.roms / "disc.chd"])
+
+    def test_one_file_that_cannot_be_moved_leaves_the_rest_sorted(self):
+        for name in ("a.sfc", "b.sfc"):
+            (self.inbox / name).write_bytes(b"x")
+        real = emulation.shutil.move
+        with mock.patch.object(emulation.shutil, "move", side_effect=[OSError(28, "No space left"), real]) as move:
+            with self.assertLogs(emulation.log, "WARNING"):
+                self.emulation.sort_inbox()
+        self.assertEqual(move.call_count, 2)
+
+    def test_name_that_is_not_text_leaves_only_itself_out(self):
+        db = Database(self.games / "library.db")
+        self.addCleanup(db.conn.close)
+        with self.assertLogs("mudosd.db", "WARNING"):
+            db.sync_provider("emulation", [{"key": "bad\udcff", "title": "x"}, {"key": "1", "title": "half \ud83d"},
+                                           {"key": "2", "title": None}])
+        self.assertEqual({g["title"] for g in db.games()}, {"half ?", "2"})
+        self.assertFalse(emulation._nameable(Path("/roms/bad\udcff.sfc")))
 
 
 if __name__ == "__main__":

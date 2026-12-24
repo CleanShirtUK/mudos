@@ -281,6 +281,12 @@ class Database:
             existing = {row["id"]: _game(row) for row in self.conn.execute(
                 "SELECT * FROM games WHERE provider = ?", (provider,))}
             for entry in entries:
+                try:            # one entry that is not text must not stop the rest
+                    f"{entry['key']}{entry.get('install_path') or ''}".encode()
+                except UnicodeEncodeError:
+                    log.warning("%s: an entry was left out, its name is not text: %r", provider, entry["key"])
+                    continue
+                title = str(entry.get("title") or entry["key"]).encode("utf-8", "replace").decode()
                 game_id = f"{provider}:{entry['key']}"
                 seen.add(game_id)
                 old = existing.get(game_id)
@@ -304,8 +310,8 @@ class Database:
                     install_size = old["install_size"]
                     storage_id = old["storage_id"]
                 record = {
-                    "title": entry["title"],
-                    "sort_title": sort_key(entry["title"]),
+                    "title": title,
+                    "sort_title": sort_key(title),
                     "platform": entry.get("platform") or "",
                     "installed": installed,
                     "install_path": install_path,
