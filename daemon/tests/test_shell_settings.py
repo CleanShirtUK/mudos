@@ -31,6 +31,11 @@ class NoController(unittest.TestCase):
         for page in ("NoControllerOverlay", "ControllersPage"):
             self.assertIn('"bluetooth.pairFailed"', (QML / f"{page}.qml").read_text(), page)
 
+    def test_no_bluetooth_ends_the_search(self):
+        text = (QML / "ControllersPage.qml").read_text()
+        failed = text.split('"system.bluetoothAutoPair", { active: on }', 1)[1].split("page.shell.toast", 1)[0]
+        self.assertIn('page.pairingText = ""', failed)
+
     def test_a_failed_first_answer_is_shown(self):
         # Time zone and About ignored an error: an empty list, or blank facts.
         for page in ("TimeZonePage", "AboutPage"):

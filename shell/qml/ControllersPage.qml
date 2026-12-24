@@ -43,6 +43,7 @@ SubPage {
         Backend.call("system.bluetoothAutoPair", { active: on }, (r, err) => {
             if (!on || !page.pairing || (!err && r && r.active !== false)) return
             page.pairing = false
+            page.pairingText = ""       // it went on saying "Searching…"
             page.shell.toast(qsTr("Bluetooth is not working here. Plug the controller in with a cable."), "bad")
         })
     }
