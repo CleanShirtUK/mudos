@@ -87,7 +87,7 @@ to Installation Mode.
 
 ### SD-05 — Full install, seed and recovery capture
 **Preconditions:** SD-04 erase confirmation ready; backup complete and seeded stick
-inserted.
+inserted, its image built from `8f786cff` or newer (B38).
 1. Confirm. Watch: *Partitioning & formatting drive…*, packages, *Installing
    Mudos Console & hardware profile…*, **Keeping a clean installer on
    disk…** (*Creating the offline recovery image*), *Applying pre-seeded USB
@@ -331,7 +331,8 @@ share it as it is).
 10.2 s), no sign-out message, the store accounts still signed in, and Steam, Epic/GOG and
 Ubisoft launches after Wi-Fi came back; the clock is synchronized. Failed: an
 offline Battle.net install blamed the Xbox link (reworded in `34691f10`, to be
-seen on the Deck), and it left the Battle.net runtime signed out (B38). Still open:
+seen on the Deck), and it left the Battle.net runtime signed out (B38, fixed in `8f786cff`;
+to be seen with a new image). Still open:
 router offline (step 5), Wi-Fi dropped mid-launch (step 6), the online EA
 install (step 7), step 8, step 9, and EA's token renewal.
 

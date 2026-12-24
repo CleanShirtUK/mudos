@@ -27,7 +27,15 @@ required to exercise both encrypted account seed copying and the fixed on-disk
 Limine recovery reinstall. Updating an existing console leaves its captured
 recovery installer at the version of its original ISO. Update older
 installations to the RC before attempting factory restore so the in-place
-erase guard is active. Record the actual release tag, commit and ISO for each
+erase guard is active.
+
+**Seeded tests need an installer image built from `8f786cff` or newer** (B38).
+Older images install a daemon that cuts the seeded Battle.net sign-in short, so
+the runtime is signed out by its first start. The sign-ins a stick carries are
+fine; the image on it is not: write the stick again with the new image. Updating
+the console after its first Battle.net start is too late for that sign-in.
+
+Record the actual release tag, commit and ISO for each
 run, including any newer build used.
 
 ## Test matrix
@@ -154,3 +162,15 @@ RC1 is accepted when, for every platform script:
 Waivers (bug, reason, owner):
 
 -
+
+## Close-out
+
+Once every UAT stick is made and no more will be written:
+
+1. Close Mudos Desktop, and unset `MUDOS_UAT_KEEP_STAGED_SIGNINS` wherever it
+   was set (the shell or launcher it was started from). While it is set, staged
+   sign-ins stay on the PC unencrypted after every write.
+2. Delete the staged sign-ins: `rm -rf ~/.cache/mudos/usb-staging`. Check with
+   the owner first: writing another stick then needs every store signed in again.
+3. Start Mudos Desktop normally and check that `usb-staging` is gone again after
+   a stick is written or the app is closed.

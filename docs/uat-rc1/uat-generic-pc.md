@@ -184,7 +184,8 @@ Installation Mode.
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-09 — Install
-**Preconditions:** Backup done; PC-08 confirmation reviewed; seeded PC stick inserted.
+**Preconditions:** Backup done; PC-08 confirmation reviewed; seeded PC stick inserted, its
+image built from `8f786cff` or newer (B38).
 1. Press **Install Mudos Alongside**.
 2. Watch the stages: *Making room for Mudos…* (Variant S; may take minutes) or
    *Partitioning & formatting drive…*, then packages, *Installing Mudos

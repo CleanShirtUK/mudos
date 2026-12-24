@@ -301,7 +301,8 @@ accounts from README.md. Record results per store and per stick.
    appearance/defaults and the correct `accountsOneTime` boolean. Check
    that storage of store/social tokens and secret settings is confined to the
    encrypted bundle.
-7. After a successful write, check the staging home has been removed. Enable
+7. After a successful write, check the staging home has been removed (not while
+   `MUDOS_UAT_KEEP_STAGED_SIGNINS=1` is set: see Close-out in the README). Enable
    pre-seeding again for the second stick and verify the staging store/social
    sign-ins start fresh (except shared Xbox keyring state). Sign in separately,
    select the other one-time setting, record its PIN privately and repeat
