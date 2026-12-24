@@ -17,6 +17,7 @@ Never run this outside the VM: it repartitions /dev/vda.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -79,12 +80,15 @@ def part(n: int) -> str:
 
 def fresh_disk(layout: list[tuple[str, str, str]]) -> None:
     """layout: (size like '+512M' or '0', typecode, name)."""
-    sh("umount", "-R", "/mnt", ok=(0, 1, 32))
+    for left in ("/mnt", "/run/t/os", "/run/t/esp"):
+        sh("umount", "-R", left, ok=(0, 1, 32))
     sh("wipefs", "-af", DISK)
     sh("sgdisk", "--zap-all", DISK, ok=(0, 2))
     for i, (size, code, name) in enumerate(layout, 1):
         sh("sgdisk", "-n", f"{i}:0:{size}", "-t", f"{i}:{code}", "-c", f"{i}:{name}", DISK)
     sh("partprobe", DISK)
+    for i in range(1, len(layout) + 1):     # what an earlier scenario left there
+        sh("wipefs", "-af", part(i))
 
 
 def make_esp() -> dict[str, str]:
@@ -265,6 +269,149 @@ def erase_check() -> None:
         RESULTS.append((name, False, str(err)[:400]))
 
 
+class PowerCut(BaseException):
+    """Stops the installer where it stands: nothing after it runs."""
+
+
+EXISTING = [("+512M", "ef00", "EFI system partition"), ("0", "8300", "CachyOS root")]
+
+
+def installed_by(inst, mode: list[str], fail_at: str) -> int:
+    """The installer's own main() on the disk, its download step failing."""
+    inst.recovery.recovery_source = lambda: None
+    inst.recovery.live_payload = contextlib.nullcontext
+    inst.stage_seed = inst.ensure_pacman_ready = lambda: None
+    if hasattr(inst, "check_downloads"):
+        inst.check_downloads = lambda: None
+    inst.InstallerShell.is_uefi = lambda _self: True
+    real_run = inst.run
+
+    def run(cmd, **kw):
+        if cmd[0] == fail_at:
+            raise subprocess.CalledProcessError(1, cmd)
+        return real_run(cmd, **kw)
+    inst.run = run
+    return inst.main(["--target", DISK, "--yes", "--allow-battery", *mode])
+
+
+def failed_install_check() -> None:
+    """The network goes during the download: the drive can be chosen again."""
+    for name, mode in (("F a failed erase install can be tried again", []),
+                       ("F a failed alongside install can be tried again", ["--mode", "alongside"])):
+        print(f"\n=== {name} ===", flush=True)
+        try:
+            fresh_disk([EXISTING[0], ("+40G", "8300", "CachyOS root")])
+            esp_before, os_before = make_esp(), make_existing("ext4", 2, 0.1)
+            inst = load_installer()
+            assert installed_by(inst, mode, "pacstrap") == 1
+            assert [d["path"] for d in inst.list_install_disks()] == [DISK], "the drive is no longer offered"
+            vm = VmShell()
+            info = dualboot.inspect(DISK, vm)
+            assert not any(p.mounted for p in info.partitions)
+            if mode:
+                check_esp(esp_before)
+                check_existing("ext4", part(2), os_before)
+                assert dualboot.suggest(info, vm)["alongside"], "alongside is no longer offered"
+            RESULTS.append((name, True, "drive offered again"))
+        except Exception as err:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            RESULTS.append((name, False, str(err)[:400]))
+        sh("umount", "-R", "/mnt", ok=(0, 1, 32))
+
+
+def power_cut_check() -> None:
+    """Power lost after each command that changes the drive while it is
+    shrunk and partitioned: the other system must be whole every time."""
+    for fstype in ("btrfs", "ext4", "ntfs"):
+        name = f"P power cut at each step, {fstype} shrink"
+        print(f"\n=== {name} ===", flush=True)
+        try:
+            cut, steps = 0, []
+            while True:
+                fresh_disk(EXISTING)
+                esp_before, os_before = make_esp(), make_existing(fstype, 2, 0.1)
+                vm = VmShell()
+                plan = dualboot.plan_alongside(dualboot.inspect(DISK, vm), vm, size_gib=48, shrink=part(2))
+                done = 0
+                real = vm.run
+
+                def run(argv, **kw):
+                    nonlocal done
+                    rc = real(argv, **kw)
+                    if argv[0] in ("btrfs", "resize2fs", "ntfsresize", "sfdisk", "sgdisk") and "--no-action" not in argv:
+                        if done == cut:
+                            steps.append(argv[0])
+                            raise PowerCut
+                        done += 1
+                    return rc
+                vm.run = run
+                try:
+                    dualboot.apply(plan, vm)
+                    break                       # past the last step
+                except PowerCut:
+                    pass
+                sh("partprobe", DISK)
+                sh("sgdisk", "-v", DISK)
+                check_esp(esp_before)
+                check_existing(fstype, part(2), os_before)
+                cut += 1
+            assert len(steps) == 4, steps       # filesystem, its partition, two new ones
+            RESULTS.append((name, True, "intact after " + ", ".join(steps)))
+        except Exception as err:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            RESULTS.append((name, False, str(err)[:400]))
+
+
+def odd_disks_check() -> None:
+    """Drives an ordinary PC can have: each offers alongside or says why not."""
+    def full_esp() -> None:
+        make_existing("ext4", 2, 0.1)
+        mount(part(1), "/run/t/esp")
+        with contextlib.suppress(OSError):
+            with open("/run/t/esp/full.bin", "wb") as f:
+                while True:
+                    f.write(b"\0" * (1 << 20))
+        umount("/run/t/esp")
+
+    def unclean_ext4() -> None:
+        sh("debugfs", "-w", "-R", "set_super_value state 0", part(2))
+
+    def luks() -> None:
+        sh("cryptsetup", "luksFormat", "--batch-mode", "--type", "luks2", "--pbkdf", "pbkdf2",
+           "--pbkdf-force-iterations", "1000", part(2), input_text="pw\n")
+    cases = [("a full EFI partition", full_esp, True, ""),
+             ("an ext4 system not shut down cleanly", unclean_ext4, False, "cleanly"),
+             ("an encrypted system", luks, False, "encrypted")]
+    for what, prepare, offered, said in cases:
+        name = f"O {what}"
+        print(f"\n=== {name} ===", flush=True)
+        try:
+            fresh_disk(EXISTING)
+            make_esp()
+            make_existing("ext4", 2, 0.1)
+            prepare()
+            esp_before = None
+            vm = VmShell()
+            info = dualboot.inspect(DISK, vm)
+            out = dualboot.suggest(info, vm)
+            assert bool(out["alongside"]) == offered and said in out["reason"], out
+            if offered:
+                mount(part(1), "/run/t/esp", "ro")
+                esp_before = tree_digest(Path("/run/t/esp"))
+                umount("/run/t/esp")
+                load_installer().partition_and_format(
+                    DISK, plan=dualboot.plan_alongside(info, vm, size_gib=48, shrink=part(2)))
+                sh("umount", "-R", "/mnt")
+                check_esp(esp_before)
+            RESULTS.append((name, True, out["reason"][:160] or "offered, EFI partition unchanged"))
+        except Exception as err:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            RESULTS.append((name, False, str(err)[:400]))
+
+
 def main() -> int:
     os.environ.setdefault("TMPDIR", "/run/t")
     Path("/run/t").mkdir(parents=True, exist_ok=True)
@@ -290,6 +437,9 @@ def main() -> int:
         refusal_checks()
     if not only or "E" in only:
         erase_check()
+    for letter, check in (("F", failed_install_check), ("P", power_cut_check), ("O", odd_disks_check)):
+        if not only or letter in only:
+            check()
     print("\n=== Summary ===")
     for name, ok, detail in RESULTS:
         print(f"{'PASS' if ok else 'FAIL'}  {name}  ({detail})")

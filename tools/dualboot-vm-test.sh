@@ -7,7 +7,7 @@
 # existing system (EFI partition with sentinel boot files + Btrfs/ext4/NTFS with
 # sentinel user files) and checks that installing Mudos alongside leaves it intact.
 #
-# Usage: tools/dualboot-vm-test.sh [A B C D R E]   (scenario letters; default: all)
+# Usage: tools/dualboot-vm-test.sh [A B C D R E F P O]   (scenario letters; default: all)
 # Needs: qemu-system-x86_64, /dev/kvm, gcc with static glibc, cpio, mkfs.btrfs,
 # mkfs.fat. sgdisk (gptfdisk) and ntfsresize (ntfsprogs) are taken from PATH or
 # extracted from pacman packages into the scratch directory.
@@ -15,6 +15,9 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KVER="$(uname -r)"
+# Updated without a restart: the running kernel's files are gone, use a newer one.
+[[ -r /usr/lib/modules/$KVER/vmlinuz ]] ||
+    KVER=$(basename "$(dirname "$(ls -d /usr/lib/modules/*/vmlinuz | sort -V | tail -n1)")")
 KERNEL="/usr/lib/modules/$KVER/vmlinuz"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mudos-dualboot-vm.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
