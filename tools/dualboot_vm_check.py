@@ -21,9 +21,11 @@ import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(os.environ.get("MUDOS_REPO", Path(__file__).resolve().parents[1]))
@@ -461,6 +463,67 @@ def load_installer_main(argv: list[str]) -> int:
     return inst.main(argv)
 
 
+STATE = Path("/run/cut.json")       # on the host's side: it outlives the VM
+
+
+def cut_for_real(cut: int) -> None:
+    """First boot: the VM restarts without a sync after the cut-th change, so
+    whatever had not reached the disk is lost, as with the power."""
+    fresh_disk(EXISTING)
+    esp, system = make_esp(), make_existing("ext4", 2, 0.05)
+    vm = VmShell()
+    inst = load_installer()
+    plan = dualboot.plan_alongside(dualboot.inspect(DISK, vm), vm, size_gib=64, shrink=part(2))
+    os.sync()
+    real, steps = inst.run, []
+
+    def run(cmd, **kw):
+        out = real(cmd, **kw)
+        if cmd[0] in CHANGES:
+            steps.append(cmd[0])
+            if len(steps) > cut:
+                STATE.write_text(json.dumps({"esp": esp, "system": system, "steps": steps}))
+                Path("/proc/sysrq-trigger").write_text("b")
+                time.sleep(60)
+        return out
+    inst.run = run
+    inst.partition_and_format(DISK, plan=plan)
+    raise AssertionError(f"only {len(steps)} changes")
+
+
+def after_the_cut(action: str) -> str:
+    """Second boot, on the same disk."""
+    state = json.loads(STATE.read_text())
+    vm = VmShell()
+    check_esp(state["esp"])
+    check_existing("ext4", part(2), state["system"])
+    info = dualboot.inspect(DISK, vm)
+    out = dualboot.suggest(info, vm)
+    offered = bool(out["unfinished"])
+    free = bool(out["alongside"]) and out["alongside"]["strategy"] == "free"
+    marked = any(p.partlabel == dualboot.MARKER_LABEL for p in info.partitions)
+    assert offered == marked, f"marker {marked}, offered {offered}"
+    inst = load_installer()
+    if marked and action == "remove":
+        inst.InstallerShell.is_uefi = lambda _self: True
+        inst.recovery.recovery_source = lambda: None
+        assert inst.main(["--target", DISK, "--remove-unfinished", "--yes"]) == 0
+        assert finished_layout() == [n for _s, _c, n in EXISTING], finished_layout()
+        assert dualboot.suggest(dualboot.inspect(DISK, vm), vm)["alongside"]
+    else:
+        plan = dualboot.plan_alongside(info, vm, resume=True) if marked else \
+            dualboot.plan_alongside(info, vm, size_gib=48, shrink=None if free else part(2))
+        inst.partition_and_format(DISK, plan=plan)
+        dualboot.finish(plan, vm)
+        sh("umount", "-R", "/mnt")
+        # The recovery partition only where the size asked for has room for it.
+        assert finished_layout()[2:] == list(dualboot.MUDOS_LABELS)[:len(plan.create)], finished_layout()
+    check_esp(state["esp"])
+    check_existing("ext4", part(2), state["system"])
+    sh("sgdisk", "-v", DISK)
+    return f"after {len(state['steps'])} changes ({state['steps'][-1]}): " + (action if marked else "install again")
+
+
 def odd_disks_check() -> None:
     """Drives an ordinary PC can have: each offers alongside or says why not."""
     def full_esp() -> None:
@@ -512,6 +575,11 @@ def odd_disks_check() -> None:
 def main() -> int:
     os.environ.setdefault("TMPDIR", "/run/t")
     Path("/run/t").mkdir(parents=True, exist_ok=True)
+    if sys.argv[1:2] == ["cut"]:
+        cut_for_real(int(sys.argv[2]))
+    if sys.argv[1:2] == ["after"]:
+        print("RESULT", after_the_cut(sys.argv[2]))
+        return 0
     only = set(sys.argv[1:])
     scenarios = [
         ("A free space (CachyOS ESP + Btrfs, 79 GiB unallocated)",
