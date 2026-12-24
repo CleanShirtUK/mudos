@@ -230,17 +230,45 @@ void Boot::coresStock() {
 }
 void Boot::coresRetry() { helper("bc250-cores:retry"); }
 // Both run as root (mudos-reset through mudos-helper) and end in a restart.
-void Boot::resetMudos() { helper("mudos-reset:settings"); }
+void Boot::resetMudos() { reset("settings"); }
 bool Boot::hasInstaller() const {
     // Both marks, as mudos-reset asks (use_on_disk_installer): with only the
     // first it would erase in place, not start the installer.
     return QFile::exists("/usr/lib/mudos/recovery-installed") && QFile::exists("/usr/lib/mudos/recovery-boot-safe");
 }
 
-void Boot::factoryRestore() { helper("mudos-reset:factory"); }
+// "erase", not "factory": that one is for older shells, and starts the
+// installer (or refuses) wherever one was ever kept.
+void Boot::factoryRestore() { reset("erase"); }
 // The installer asks before it erases anything; without a good one this does
 // nothing, and never erases in place as "factory" does.
-void Boot::reinstall() { helper("mudos-reset:reinstall"); }
+void Boot::reinstall() { reset("reinstall"); }
+
+// Waits for the answer, to say so when nothing came of it (a restart is the
+// answer when it did). exit code: mudos-reset's, 0 when it never ran.
+void Boot::reset(const QString &mode) {
+    if (readOnly(qPrintable("mudos-reset " + mode))) {
+        if (qEnvironmentVariableIsSet("MUDOS_PREVIEW_RESET_EXIT"))   // for pictures of it
+            QTimer::singleShot(500, this, [this, mode] { emit resetFailed(mode, qEnvironmentVariableIntValue("MUDOS_PREVIEW_RESET_EXIT")); });
+        return;
+    }
+    const QString unit = "mudos-helper@" + unitEscape("mudos-reset:" + mode) + ".service";
+    auto *start = new QProcess(this);
+    connect(start, &QProcess::errorOccurred, this, [this, start, mode](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;   // else finished() follows
+        start->deleteLater();
+        emit resetFailed(mode, 0);
+    });
+    connect(start, &QProcess::finished, this, [this, start, mode, unit](int code, QProcess::ExitStatus) {
+        start->deleteLater();
+        if (code == 0) return;
+        QProcess show;
+        show.start("systemctl", {"show", "-p", "ExecMainStatus", "--value", unit});
+        show.waitForFinished(3000);
+        emit resetFailed(mode, show.readAllStandardOutput().trimmed().toInt());
+    });
+    start->start("systemctl", {"start", unit});
+}
 
 void Boot::restart() {
     if (readOnly("reboot")) return;

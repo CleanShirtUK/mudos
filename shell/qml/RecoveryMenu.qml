@@ -38,7 +38,7 @@ FocusScope {
     function mainPage() {
         const cores = menu.reason !== "cores" ? [] : [
             { text: qsTr("Undo the BC-250 tuning"), detail: qsTr("Standard cores and speeds"),
-              action: () => { Boot.coresStock(); menu.say(qsTr("The tuning is undone.")) } },
+              action: () => { Boot.coresStock(); menu.say(qsTr("Turn the console off and on again to finish.")) } },
             { text: qsTr("Try 8 cores again"), detail: qsTr("At the next start. If it fails again, this screen comes back."),
               action: () => { Boot.coresRetry(); menu.say(qsTr("All 8 cores are tried at the next start.")) } },
         ]
@@ -95,7 +95,7 @@ FocusScope {
     }
     // Asked twice (F23): what it does, then a last chance.
     readonly property string resetQuestion: qsTr("Reset settings?")
-    readonly property string resetNote: qsTr("Everything you chose in Mudos goes back to how it was, including a BC-250's tuning, and setup runs again. Your games, saves, sign-ins and downloads stay.")
+    readonly property string resetNote: qsTr("Everything you chose in Mudos goes back to how it was, with a BC-250's cores, speeds and fan, and setup runs again. Your games, saves, sign-ins and downloads stay.")
     readonly property string factoryQuestion: qsTr("Erase everything?")
     readonly property string factoryNote: qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched.")
     function twicePage(question, note, yesText, yes) {
@@ -112,6 +112,13 @@ FocusScope {
             { text: qsTr("No"), action: () => menu.back() },
             { text: qsTr("Yes, restart"), action: yes },
         ] }
+    }
+    ResetFailure {
+        onHappened: (title, text) => {
+            menu.message = ""
+            menu.pages = [menu.mainPage()]
+            menu.open({ title: title, note: text, items: [{ text: qsTr("Back"), action: () => menu.back() }] })
+        }
     }
     property string message: ""
     function say(text) { message = text; messageTimer.restart() }

@@ -18,3 +18,8 @@ target_include_directories(tst_gamepad PRIVATE ${SRC})
 target_link_libraries(tst_gamepad PRIVATE Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::Test SDL3::SDL3)
 add_test(NAME gamepad COMMAND tst_gamepad)
 set_tests_properties(gamepad PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;MUDOS_NO_GAMEPAD=1")
+
+add_executable(tst_boot tst_boot.cpp ${SRC}/boot.cpp ${SRC}/boot.h)
+target_include_directories(tst_boot PRIVATE ${SRC})
+target_link_libraries(tst_boot PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+add_test(NAME boot COMMAND tst_boot)

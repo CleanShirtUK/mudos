@@ -65,9 +65,11 @@ public:
 
 signals:
     void onlineChanged();
+    void resetFailed(const QString &mode, int code);   // "settings", "erase" or "reinstall"
 
 private:
     void helper(const QString &action);
+    void reset(const QString &mode);
     void updateOnline();
 
     QString m_reason;

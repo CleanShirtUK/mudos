@@ -34,7 +34,7 @@ SubPage {
           enabled: !page.working,
           action: () => page.twice(qsTr("Reset settings?"),
               Ui.hardwareProfile === "bc250"
-              ? qsTr("Everything you chose in Mudos goes back to how it was, including the BC-250's tuning, and setup runs again. Your games, saves, sign-ins and downloads stay.")
+              ? qsTr("Everything you chose in Mudos goes back to how it was, with the BC-250's cores, speeds and fan, and setup runs again. Your games, saves, sign-ins and downloads stay.")
               : qsTr("Everything you chose in Mudos goes back to how it was, and setup runs again. Your games, saves, sign-ins and downloads stay."),
               qsTr("Reset and restart"), () => Boot.resetMudos()),
           panel: { title: qsTr("Reset settings"),
@@ -44,7 +44,7 @@ SubPage {
           enabled: !page.working,
           action: () => Boot.hasInstaller ? confirm.ask(qsTr("Restart into the installer?"),
               qsTr("Nothing is erased until you confirm the reinstall there."),
-              qsTr("Restart"), () => Boot.reinstall(), true)
+              qsTr("Restart"), () => { page.working = true; Boot.reinstall() }, true)
             : page.twice(qsTr("Erase everything?"),
               qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched."),
               qsTr("Erase everything and restart"), () => Boot.factoryRestore()),
@@ -61,5 +61,6 @@ SubPage {
         focus: true
         items: page.items
     }
+    ResetFailure { onHappened: (title, text) => { page.working = false; page.shell.notice(title, text) } }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: list }
 }
