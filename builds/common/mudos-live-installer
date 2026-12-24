@@ -135,7 +135,7 @@ def iso_profile() -> str:
 def list_install_disks() -> list[dict]:
     """List non-removable / internal target disks (plus virtual disks in VMs), excluding live boot media."""
     r = subprocess.run(
-        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG,SERIAL"],
+        ["lsblk", "-J", "-b", "-d", "-o", "NAME,PATH,SIZE,MODEL,TRAN,RM,TYPE,HOTPLUG,SERIAL,DISK-SEQ"],
         capture_output=True, text=True, check=True,
     )
     data = json.loads(r.stdout)
@@ -175,7 +175,7 @@ def list_install_disks() -> list[dict]:
             "size_gb": round(size / (1024**3), 1),
             "size": size,
             "serial": str(dev.get("serial") or "").strip(),
-            "diskseq": dualboot.disk_seq(path),
+            "diskseq": str(dev.get("disk-seq") or ""),
             "model": (dev.get("model") or "Disk").strip(),
             "tran": tran or "virt",
         })

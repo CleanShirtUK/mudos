@@ -1436,7 +1436,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                 str(INSTALLER_BIN),
                 "--target", disk["path"],
                 *(["--expect-size", str(disk["size"])] if disk.get("size") else []),
-                *(["--expect-serial", disk["serial"]] if "serial" in disk else []),
+                *(["--expect-serial=" + disk["serial"]] if "serial" in disk else []),
                 *(["--expect-diskseq", disk["diskseq"]] if disk.get("diskseq") else []),
                 *self.install_args,
                 "--profile", self.profile,

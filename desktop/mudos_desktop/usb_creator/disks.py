@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,12 @@ def _diskseq(name: str) -> str:
 
 def list_usb_drives() -> list[UsbDrive]:
     """Return removable USB whole-disk block devices safe to flash."""
+    # The numbers from before lsblk are compared with those after it: a stick
+    # swapped meanwhile must not go by the old one's description.
+    try:
+        before = {name: _diskseq(name) for name in os.listdir("/sys/block")}
+    except OSError:
+        before = {}
     try:
         res = subprocess.run(
             ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,TRAN,RM,HOTPLUG,SIZE,VENDOR,MODEL,SERIAL,MOUNTPOINT,MOUNTPOINTS"],
@@ -82,6 +89,10 @@ def list_usb_drives() -> list[UsbDrive]:
         # Never allow flashing a drive holding /, /boot, /home, or /nix
         if any(m in ("/", "/boot", "/boot/efi", "/home", "/usr", "/var") for m in mounts):
             continue
+        name = str(dev.get("name") or "")
+        seq = _diskseq(name)
+        if seq != before.get(name, seq and "changed"):
+            continue        # the next look finds it
         drives.append(UsbDrive(
             path=str(dev.get("path") or f"/dev/{dev.get('name')}"),
             model=str(dev.get("model") or ""),
@@ -90,7 +101,7 @@ def list_usb_drives() -> list[UsbDrive]:
             transport=tran or "usb",
             mounted=mounts,
             serial=str(dev.get("serial") or "").strip(),
-            diskseq=_diskseq(str(dev.get("name") or "")),
+            diskseq=seq,
         ))
     return drives
 

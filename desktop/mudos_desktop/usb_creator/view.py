@@ -890,7 +890,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 pkexec = shutil.which("pkexec")
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
-                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial", drive.serial,
+                    "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial=" + drive.serial,
                     "--expect-diskseq", drive.diskseq,
                 ] + (["--expect-sha256", iso_sha] if iso_sha else []) + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()

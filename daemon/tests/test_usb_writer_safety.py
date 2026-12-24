@@ -175,6 +175,23 @@ class ConfirmedDisk(unittest.TestCase):
             self.assertEqual(main(), 3)
         write.assert_not_called()
 
+    def test_a_stick_swapped_during_the_scan_is_not_listed_under_the_old_description(self):
+        out = json.dumps({"blockdevices": [{"name": "sdzzx", "path": "/dev/sdzzx", "type": "disk", "tran": "usb",
+                                            "size": 16_000_000_000, "serial": "S1"}]})
+        for numbers, listed in ((["7", "7"], 1), (["7", "8"], 0), (["7", ""], 0)):
+            with patch.object(disks.os, "listdir", return_value=["sdzzx"]), \
+                    patch.object(disks, "_diskseq", side_effect=numbers), \
+                    patch.object(disks.subprocess, "run", return_value=SimpleNamespace(stdout=out)):
+                self.assertEqual(len(disks.list_usb_drives()), listed, numbers)
+
+    def test_a_serial_that_looks_like_an_option_is_still_a_serial(self):
+        """Both windows pass it on as one argument: "-ABC" on its own was
+        taken for an option, and the drive refused."""
+        for source in ("desktop/mudos_desktop/usb_creator/view.py", "builds/common/mudos-installer-ui"):
+            text = (Path(__file__).resolve().parents[2] / source).read_text()
+            self.assertIn('"--expect-serial=" + ', text)
+            self.assertNotIn('"--expect-serial",', text)
+
     def test_gui_recheck_matches_size_and_serial(self):
         d = disks.UsbDrive("/dev/sdzzx", "Stick", "Acme", 16_000_000_000, "usb", [], "S1")
         with patch.object(disks, "list_usb_drives", return_value=[d]):
