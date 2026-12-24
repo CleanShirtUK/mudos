@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,8 @@ class UsbDrive:
     transport: str
     mounted: list[str]
     serial: str = ""
+    # The kernel's number for this disk; one plugged in later never has it.
+    diskseq: str = ""
 
     @property
     def large(self) -> bool:
@@ -42,6 +45,13 @@ def _collect_mounts(dev: dict) -> list[str]:
     for ch in dev.get("children") or []:
         mounts.extend(_collect_mounts(ch))
     return mounts
+
+
+def _diskseq(name: str) -> str:
+    try:
+        return (Path("/sys/block") / name / "diskseq").read_text().strip()
+    except OSError:
+        return ""
 
 
 def list_usb_drives() -> list[UsbDrive]:
@@ -80,17 +90,18 @@ def list_usb_drives() -> list[UsbDrive]:
             transport=tran or "usb",
             mounted=mounts,
             serial=str(dev.get("serial") or "").strip(),
+            diskseq=_diskseq(str(dev.get("name") or "")),
         ))
     return drives
 
 
 def same_drive(drive: UsbDrive) -> UsbDrive | None:
     """The drive at `drive.path` now, if it is still the one that was chosen
-    (same size and serial): a stick swapped for a USB backup disk while the
+    (same disk to the kernel, size and serial): a stick swapped for a USB backup disk while the
     ISO downloaded can be given the same /dev/sdX name (P1-17)."""
     for now in list_usb_drives():
         if now.path == drive.path:
-            if now.size_bytes == drive.size_bytes and now.serial == drive.serial:
+            if (now.size_bytes, now.serial, now.diskseq) == (drive.size_bytes, drive.serial, drive.diskseq):
                 return now
             return None
     return None

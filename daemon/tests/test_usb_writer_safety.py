@@ -180,8 +180,73 @@ class ConfirmedDisk(unittest.TestCase):
             self.assertIsNone(disks.same_drive(d))
         with patch.object(disks, "list_usb_drives", return_value=[]):
             self.assertIsNone(disks.same_drive(d))
+        swapped = disks.UsbDrive("/dev/sdx", "Stick", "Acme", 16_000_000_000, "usb", [], "S1", "9")
+        with patch.object(disks, "list_usb_drives", return_value=[swapped]):
+            self.assertIsNone(disks.same_drive(d))
         self.assertTrue(backup.large)
         self.assertFalse(d.large)
+
+
+class SwappedDisk(unittest.TestCase):
+    """The same model and size, no serial number, the same name: only the
+    kernel's disk number differs."""
+
+    def test_nothing_is_touched_when_the_number_differs(self):
+        w = _writer()
+        main = w["main"]
+        src = Path(tempfile.mkdtemp()) / "a.iso"
+        src.write_bytes(b"x")
+        unmount, opened = Mock(), Mock()
+        for asked, said in (("6", "not the drive you confirmed"), ("", "cannot tell")):
+            argv = ["w", "--iso", str(src), "--device", os.devnull, "--expect-diskseq", asked]
+            with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
+                    contextlib.redirect_stderr(io.StringIO()) as err, \
+                    patch.dict(main.__globals__, {
+                        "check_image": Mock(), "verify_usb_target": lambda *_: os.stat(os.devnull).st_rdev,
+                        "disk_seq": lambda _r: "7", "unmount_children": unmount, "open_target": opened, "emit": Mock()}):
+                self.assertEqual(main(), 3)
+            self.assertIn(said, err.getvalue())
+        unmount.assert_not_called()
+        opened.assert_not_called()
+
+    def test_swapped_while_the_seed_is_added(self):
+        """Every step that changes the disk asks first."""
+        w = _writer()
+        fn = w["write_seed_partition"]
+        changing = (["sfdisk", "--append"], ["wipefs", "--all"], ["mkfs.vfat", "-F"], ["mount", "/dev/sdx3"])
+        for stop in range(4):
+            fake = FakeSystem(ISO, ISO + [{"node": "/dev/sdx3", "start": 9000, "size": 131072}])
+            asked = []
+
+            def same():
+                asked.append(1)
+                if len(asked) > stop:
+                    raise RuntimeError("not the drive you confirmed any more")
+            with patch.object(w["subprocess"], "run", fake.run), \
+                    patch.object(w["shutil"], "which", lambda n: f"/usr/bin/{n}"), \
+                    patch.object(w["Path"], "exists", lambda *_: True), patch.object(w["os"], "sync"), \
+                    patch.dict(fn.__globals__, {"emit": Mock(), "kernel_extent": lambda _n: (9000, 131072)}), \
+                    self.assertRaisesRegex(RuntimeError, "not the drive"):
+                fn("/dev/sdx", b"{}", None, 0, same)
+            did = [c for c in changing if any(call[:2] == c for call in fake.calls)]
+            self.assertEqual(did, list(changing[:stop]))
+
+    def test_another_drive_is_not_ejected(self):
+        w = _writer()
+        main = w["main"]
+        src = Path(tempfile.mkdtemp()) / "a.iso"
+        src.write_bytes(b"x")
+        seqs = iter(["7", "7", "8"])
+        eject = Mock()
+        with patch.object(sys, "argv", ["w", "--iso", str(src), "--device", os.devnull, "--expect-diskseq", "7"]), \
+                patch.object(w["os"], "geteuid", return_value=0), patch.object(w["os"], "sync"), \
+                patch.dict(main.__globals__, {
+                    "check_image": Mock(), "check_fits": Mock(), "disk_seq": lambda _r: next(seqs),
+                    "verify_usb_target": lambda *_: os.stat(os.devnull).st_rdev, "unmount_children": Mock(),
+                    "open_target": lambda *_: os.open(os.devnull, os.O_RDWR), "write_iso": lambda *_: (1, "d"),
+                    "verify_written_iso": Mock(), "eject_usb": eject, "emit": Mock()}):
+            self.assertEqual(main(), 0)
+        eject.assert_not_called()
 
 
 class WrongImageOrDrive(unittest.TestCase):

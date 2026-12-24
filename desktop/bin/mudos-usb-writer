@@ -106,6 +106,29 @@ def check_fits(iso_fd: int, target_fd: int) -> None:
                            f"{have / 1000 ** 3:.1f} GB. The drive was not touched.")
 
 
+def disk_seq(rdev: int | None) -> str:
+    """The kernel's number for a disk: every disk it meets gets a new one, so
+    a stick plugged in later never has it, whatever its name."""
+    if rdev is None:
+        return ""
+    try:
+        return Path(f"/sys/dev/block/{os.major(rdev)}:{os.minor(rdev)}/diskseq").read_text().strip()
+    except OSError:
+        return ""
+
+
+def check_same(device: str, rdev: int | None, seq: str) -> None:
+    """The name still leads to the disk that was confirmed. "" (an old kernel,
+    from the command line only) leaves the device number to tell."""
+    try:
+        now = os.stat(device).st_rdev
+    except OSError:
+        now = None
+    if rdev is not None and (now != rdev or (seq and disk_seq(now) != seq)):
+        raise RuntimeError(f"{device} is not the drive you confirmed any more: "
+                           "was it unplugged? Choose the drive again.")
+
+
 def open_target(device: str, expect_rdev: int | None) -> int:
     """The checked disk, opened once and exclusively (EBUSY while anything
     holds it), and still the device lsblk described (P2-2)."""
@@ -344,7 +367,7 @@ def kernel_extent(node: str) -> tuple[int, int] | None:
 
 
 def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Path | bytes | None = None,
-                         iso_bytes: int = 0) -> bool:
+                         iso_bytes: int = 0, same: Callable[[], None] = continue_write) -> bool:
     """Add MUDOS-SEED with mudos-seed.json (and the PIN-encrypted
     mudos-accounts.enc, when given). False when this stick could not take it.
 
@@ -355,7 +378,8 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     formatting it left a "verified" stick that did not boot on UEFI).
 
     The seed and accounts come as bytes read with the caller's rights (P2-2),
-    or as paths from the standalone CLI."""
+    or as paths from the standalone CLI. ``same`` raises once the name leads
+    to another disk; asked before every step that changes it."""
     if isinstance(seed_path, Path):
         if not seed_path.is_file():
             return False
@@ -368,6 +392,7 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
         return False
     reread_partitions(device)
     _sector, before = partition_table(device)
+    same()
     add_res = subprocess.run(
         ["sfdisk", "--append", "--no-reread", device],
         input=",64M,c\n", text=True, capture_output=True,
@@ -402,10 +427,13 @@ def write_seed_partition(device: str, seed_path: Path | bytes, accounts_path: Pa
     # A rewritten stick keeps the old seed partition's bytes past the ISO, and
     # a new ISO of about the same size puts MUDOS-SEED in the same place: the
     # old file system (and its seed) would show through (UAT 2026-12-22, B27).
+    same()
     subprocess.run(["wipefs", "--all", "--quiet", node], check=True, capture_output=True)
+    same()
     subprocess.run(["mkfs.vfat", "-F", "32", "-n", "MUDOS-SEED", node], check=True, capture_output=True)
     mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-mnt-"))
     try:
+        same()
         subprocess.run(["mount", node, str(mnt)], check=True)
         (mnt / "mudos-seed.json").write_bytes(seed_path)
         if accounts_path:
@@ -426,6 +454,8 @@ def main() -> int:
     parser.add_argument("--cancel-on-stdin", action="store_true")
     parser.add_argument("--expect-size", type=int, default=0, help="refuse unless the disk has this many bytes")
     parser.add_argument("--expect-serial", default=None, help="refuse unless the disk has this serial ('' = none)")
+    parser.add_argument("--expect-diskseq", default=None, help="refuse unless the kernel still gives the disk this number")
+    parser.add_argument("--expect-sha256", default="", help="refuse to finish unless the image written has this checksum")
     args = parser.parse_args()
 
     if os.geteuid() != 0:
@@ -457,12 +487,19 @@ def main() -> int:
         check_image(iso_fd)
         emit("Verifying USB device safety…", 0.02, device)
         rdev = verify_usb_target(device, args.expect_size, args.expect_serial)
+        seq = disk_seq(rdev) if args.expect_diskseq is None else args.expect_diskseq
+        if args.expect_diskseq == "":
+            raise RuntimeError("This system cannot tell whether the drive was swapped, so nothing was written. "
+                               "Update the system and try again.")
+        same = lambda: check_same(device, rdev, seq)
+        same()
         check()
         emit("Unmounting existing USB partitions…", 0.05, device)
         unmount_children(device, lazy=False)
         check()
         target_fd = open_target(device, rdev)
         try:
+            same()              # held open from here: what is written goes to this disk or nowhere
             check_fits(iso_fd, target_fd)
             writing = True
             total_bytes, expected_sha = write_iso(iso_fd, target_fd, check)
@@ -475,10 +512,8 @@ def main() -> int:
             # The ISO is written and verified: a seed that can't be added
             # never turns that into a failure, and the stick is still ejected.
             try:
-                if rdev is not None and os.stat(device).st_rdev != rdev:
-                    raise RuntimeError(f"{device} is no longer the drive that was written")
                 seed_written = write_seed_partition(device, seed_data, accounts_data,
-                                                    iso_bytes=total_bytes)
+                                                    iso_bytes=total_bytes, same=same)
             except WriteCancelled:
                 raise
             except Exception as err:  # noqa: BLE001
@@ -503,7 +538,11 @@ def main() -> int:
     finally:
         os.close(iso_fd)
     emit("Safely ejecting USB drive…", 0.99, device)
-    ejected = eject_usb(device)
+    try:
+        same()
+        ejected = eject_usb(device)
+    except RuntimeError:        # already out; another drive with its name is left alone
+        ejected = False
     msg = (
         f"Bootable Mudos USB ready and safely ejected ({device}) — you can unplug it now."
         if ejected

@@ -79,7 +79,9 @@ def same_as(drive: UsbDrive | None, drives: list[UsbDrive]) -> int | None:
     if drive is None:
         return None
     return next((i for i, d in enumerate(drives)
-                 if (d.path, d.serial, d.size_bytes) == (drive.path, drive.serial, drive.size_bytes)), None)
+                 if (d.path, d.serial, d.size_bytes) == (drive.path, drive.serial, drive.size_bytes)
+                 # Without a serial number, a stick put in since is not known to be the same one.
+                 and (d.serial or d.diskseq == drive.diskseq)), None)
 
 
 class UsbCreatorView(Gtk.ScrolledWindow):
@@ -98,6 +100,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
         self.local_iso: Path | None = None
         self.drives: list[UsbDrive] = []
         self._choose_again = False      # the chosen stick was unplugged
+        self._last_chosen: UsbDrive | None = None
         self._flashing = False
         self._flash_cancel: FlashCancellation | None = None
         self._close_after_flash = False
@@ -421,8 +424,9 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             return False    # a newer scan is on its way
         # A stick plugged in or out reloads the list: the choice stays on the
         # same stick, and never moves to another one by itself.
-        chosen = self._chosen_drive()
-        self._choose_again = bool(self.drives and drives) and same_as(chosen, drives) is None
+        # Nor when every stick was out for a moment.
+        self._last_chosen = chosen = self._chosen_drive() or self._last_chosen
+        self._choose_again = bool(drives and chosen) and same_as(chosen, drives) is None
         self.drives = drives
         self._fill_drive_combo()
         if (keep := same_as(chosen, drives)) is not None:
@@ -808,6 +812,7 @@ class UsbCreatorView(Gtk.ScrolledWindow):
             accounts_file = None
             seed_out = seed_payload
             success = stopped = accounts_missed = False
+            iso_sha = ""
             message = "USB creation failed."
             try:
                 cancel.check()
@@ -879,7 +884,8 @@ class UsbCreatorView(Gtk.ScrolledWindow):
                 cmd = ([pkexec] if pkexec and os.geteuid() != 0 else []) + [
                     str(writer), "--iso", str(iso_path), "--device", drive.path, "--seed", str(seed_file),
                     "--cancel-on-stdin", "--expect-size", str(drive.size_bytes), "--expect-serial", drive.serial,
-                ] + (["--accounts", str(accounts_file)] if accounts_file else [])
+                    "--expect-diskseq", drive.diskseq,
+                ] + (["--expect-sha256", iso_sha] if iso_sha else []) + (["--accounts", str(accounts_file)] if accounts_file else [])
                 cancel.check()
                 last_err = ""
                 done_detail = ""

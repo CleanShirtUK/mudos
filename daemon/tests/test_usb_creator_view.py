@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -35,7 +36,8 @@ class ChosenStick(unittest.TestCase):
         self.at = 1
         row = SimpleNamespace(get_selected=lambda: self.at,
                               set_selected=lambda n: setattr(self, "at", n))
-        v = self.view = SimpleNamespace(_drive_scan=1, drives=[self.a, self.b], drive_combo=row, _choose_again=False)
+        v = self.view = SimpleNamespace(_drive_scan=1, drives=[self.a, self.b], drive_combo=row, _choose_again=False,
+                                        _last_chosen=None)
         v._chosen_drive = lambda: view.UsbCreatorView._chosen_drive(v)
         v._fill_drive_combo = lambda: setattr(self, "at", 0)        # a new list starts at its first row
 
@@ -51,6 +53,17 @@ class ChosenStick(unittest.TestCase):
         self.at = 2
         self.assertEqual(self.view._chosen_drive(), self.c)
         self.assertEqual(self.show(self.a, self.c), self.c)
+
+    def test_every_stick_out_for_a_moment_chooses_nothing_new(self):
+        """The list came back with the first stick in it chosen, a backup drive."""
+        self.assertIsNone(self.show())
+        self.assertIsNone(self.show(self.a))
+        self.assertEqual(self.show(self.a, self.b), self.b)     # the same one is back
+
+    def test_a_stick_without_a_serial_put_back_is_chosen_again_by_hand(self):
+        one = replace(stick("/dev/sdx", ""), diskseq="4")
+        self.assertEqual(view.same_as(one, [one]), 0)
+        self.assertIsNone(view.same_as(one, [replace(one, diskseq="5")]))
 
     def test_another_stick_under_the_same_name_is_not_the_choice(self):
         self.assertIsNone(self.show(self.a, stick("/dev/sdy", "OTHER")))
