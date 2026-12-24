@@ -351,6 +351,17 @@ class SignedSwap(Swap):
         del self.rel["assets"]["mudos-release.json.sig"]
         self.assertIn("not signed", self.refused())
 
+    def test_unsigned_is_refused_also_when_the_key_file_went_missing(self):
+        """The source this console was installed from still has the key."""
+        (self.src / "system").mkdir()
+        self.signers.rename(self.src / "system/release-signers")
+        self.update()
+        self.setUp()
+        (self.src / "system").mkdir()
+        self.signers.rename(self.src / "system/release-signers")
+        self.rel["assets"] = {}
+        self.assertIn("not signed", self.refused())
+
     def test_another_key_is_refused(self):
         self.signer = self.other
         self.assertIn("signature", self.refused())
