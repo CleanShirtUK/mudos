@@ -286,8 +286,8 @@ DirectX prefetch repeatedly fails with working network.
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### SD-24 — EA without a network, and the clock
-**Preconditions:** A build at `1f569438` or newer; SD-20 done, with EA, GOG and both
-of Steam's sign-ins done and one EA game installed. Know how to turn the network off: Wi-Fi in **System**, or
+**Preconditions:** A build at `dc8ab4ab` or newer; SD-20 done, with EA, GOG, Epic and
+both of Steam's sign-ins done and one EA game installed. Know how to turn the network off: Wi-Fi in **System**, or
 the router's plug (the second also covers "connected, but no internet").
 1. Over SSH, run `timedatectl`. Expect *System clock synchronized: yes* and
    *NTP service: active*, without having turned anything on.
@@ -312,7 +312,7 @@ appears in the shell, not 30. No notice about Steam. EA's login
 page never opens by itself. EA stays signed in, its games stay in the Library,
 and Play says *Can't reach EA…*, at once with Wi-Fi off and within about
 10 seconds with the router offline. Nothing says *expired* or *signed out*. Once the
-network is back EA, GOG and Steam work without a sign-in or a restart. The offline install fails
+network is back EA, GOG, Epic and Steam work without a sign-in or a restart. The offline install fails
 with the same message. The normal sign-in completes.
 **Fail:** An EA page opens, EA or its games disappear, a game is shown installed
 that is not, or the clock is not synchronized. Save
