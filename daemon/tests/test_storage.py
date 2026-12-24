@@ -151,10 +151,10 @@ class StorageTests(unittest.TestCase):
             {"name": "nvme1n1p3", "size": 500 << 30, "fstype": "ntfs", "label": "Windows",
              "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"},
         ]
-        usb_ntfs = [{"name": "sdb1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
+        usb_ntfs = [{"name": "sdzzz1", "size": 64 << 30, "fstype": "ntfs", "parttype": "0x7"}]
         with tempfile.TemporaryDirectory() as td:
             ctx, _ = self._make_ctx(Path(td))
-            fake = [disk("nvme1n1", False, win), disk("sdb", True, usb_ntfs, tran="usb")]
+            fake = [disk("nvme1n1", False, win), disk("sdzzz", True, usb_ntfs, tran="usb")]
             with patch("mudosd.storage._lsblk", return_value=fake), \
                  patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
                 out = ctx.storage.rpc_list()
@@ -162,7 +162,7 @@ class StorageTests(unittest.TestCase):
                 self.assertFalse(nv["needsFormat"])
                 self.assertEqual(nv["osDisk"], "Windows")
                 self.assertEqual([c["fstype"] for c in nv["contents"]], ["vfat", "", "ntfs"])
-                usb = next(d for d in out["drives"] if d["id"] == "disk:sdb")
+                usb = next(d for d in out["drives"] if d["id"] == "disk:sdzzz")
                 self.assertTrue(usb["needsFormat"])          # removable: the player's to wipe
                 self.assertEqual(usb["osDisk"], "")
                 helper_calls = []
@@ -176,7 +176,7 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(helper_calls, [])
 
     def test_only_the_drive_the_player_chose_is_erased(self):
-        def disk(serial="A1", seq="7", size=64 << 30, name="sdb", **more):
+        def disk(serial="A1", seq="7", size=64 << 30, name="sdzzz", **more):
             return {"name": name, "path": f"/dev/{name}", "size": size, "type": "disk", "tran": "usb",
                     "rm": True, "serial": serial, "diskseq": seq, "children": [], **more}
         with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
@@ -187,32 +187,32 @@ class StorageTests(unittest.TestCase):
             def ask(there, before=None, **changes):
                 with patch("mudosd.storage._lsblk", return_value=[before or disk()]):
                     d = next(d for d in ctx.storage.rpc_list()["drives"] if d["devName"])
-                sent = {"device": "sdb", "id": d["formatId"], "total": d["total"], **changes}
+                sent = {"device": "sdzzz", "id": d["formatId"], "total": d["total"], **changes}
                 with patch("mudosd.storage._lsblk", return_value=there):
                     asyncio.run(ctx.storage.rpc_format(**sent))
-            games = {"name": "sdb1", "fstype": "ext4", "size": 64 << 30, "uuid": "u"}
+            games = {"name": "sdzzz1", "fstype": "ext4", "size": 64 << 30, "uuid": "u"}
             for there, changes in (([disk(serial="B2", seq="8")], {}), ([disk(size=2 << 40)], {}),
                                    ([disk(seq="8")], {}),       # another card in the same reader
                                    ([disk(serial=None)], {}), ([disk(name="sdc")], {}), ([], {}),
                                    ([disk(children=[games])], {}),
                                    ([disk()], {"id": ""}), ([disk()], {"total": 0}), ([disk()], {"device": "sdc"}),
-                                   ([disk()], {"id": "disk:sdb"}), ([disk(seq="")], {"before": disk(seq="")})):
+                                   ([disk()], {"id": "disk:sdzzz"}), ([disk(seq="")], {"before": disk(seq="")})):
                 with self.subTest(there=there, changes=changes), self.assertRaises(RpcError):
                     ask(there, **changes)
             with self.assertRaises(RpcError):
-                asyncio.run(ctx.storage.rpc_format("sdb"))
+                asyncio.run(ctx.storage.rpc_format("sdzzz"))
             ctx.storage._run_helper.assert_not_called()
             ask([disk()])
-            ctx.storage._run_helper.assert_awaited_once_with(f"storage_format:sdb:MUDOS_GAMES:{64 << 30}:7")
+            ctx.storage._run_helper.assert_awaited_once_with(f"storage_format:sdzzz:MUDOS_GAMES:{64 << 30}:7")
 
     def test_mount_and_eject_look_again_at_which_drive_it_is(self):
         def disk(uuid):
-            return {"name": "sdb", "size": 64 << 30, "type": "disk", "tran": "usb", "rm": True, "children": [
-                {"name": "sdb1", "size": 64 << 30, "fstype": "ext4", "uuid": uuid}]}
+            return {"name": "sdzzz", "size": 64 << 30, "type": "disk", "tran": "usb", "rm": True, "children": [
+                {"name": "sdzzz1", "size": 64 << 30, "fstype": "ext4", "uuid": uuid}]}
         with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
             ctx, _ = self._make_ctx(Path(td))
             ctx.storage._run_helper = AsyncMock()
-            for call in (lambda: ctx.storage.rpc_mount("sdb1", "uuid:one"), lambda: ctx.storage.rpc_eject("uuid:one")):
+            for call in (lambda: ctx.storage.rpc_mount("sdzzz1", "uuid:one"), lambda: ctx.storage.rpc_eject("uuid:one")):
                 with patch("mudosd.storage._lsblk", return_value=[disk("one")]):
                     ctx.storage.rpc_list()
                 with patch("mudosd.storage._lsblk", return_value=[disk("two")]), self.assertRaises(RpcError):
@@ -376,9 +376,9 @@ class StorageTests(unittest.TestCase):
                 ctx, _ = self._make_ctx(tmp)
                 self.addCleanup(ctx.db.conn.close)
                 manager = ctx.storage
-                disk = {"name": "sdb", "path": "/dev/sdb", "type": "disk", "tran": "usb",
+                disk = {"name": "sdzzz", "path": "/dev/sdzzz", "type": "disk", "tran": "usb",
                         "size": 2_000_000_000, "children": [
-                            {"name": "sdb1", "type": "part", "fstype": "ext4", "label": "MUDOS_GAMES",
+                            {"name": "sdzzz1", "type": "part", "fstype": "ext4", "label": "MUDOS_GAMES",
                              "uuid": "hotplug", "size": 2_000_000_000, "mountpoint": None}]}
                 devices = []
                 calls = []
@@ -408,7 +408,7 @@ class StorageTests(unittest.TestCase):
                             if "storage.changed" in notifications:
                                 break
                             await asyncio.sleep(0.01)
-                        self.assertEqual(calls, ["storage_mount:sdb1"])
+                        self.assertEqual(calls, ["storage_mount:sdzzz1"])
                         self.assertIn("storage.changed", notifications)
                         self.assertTrue(manager.drive("uuid:hotplug")["ready"])
                         self.assertEqual(ctx.db.setting("storage", {})["knownDrives"]["uuid:hotplug"]["mountPoint"],
