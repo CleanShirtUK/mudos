@@ -36,11 +36,11 @@ SubPage {
     function secret(a) { return a.hidden && !a.unlocked }
     function day(t) { return Format.date(new Date(t * 1000)) }
 
-    hints: [{ button: "x", text: show === "all" ? "Unlocked only" : show === "unlocked" ? "Locked only" : "Show all" },
-            { button: "y", text: "Check again" }, { button: "b", text: "Back" }]
+    hints: [{ button: "x", text: show === "all" ? qsTr("Unlocked only") : show === "unlocked" ? qsTr("Locked only") : qsTr("Show all") },
+            { button: "y", text: qsTr("Check again") }, { button: "b", text: qsTr("Back") }]
     aside: selected ? {
-        title: secret(selected) ? "Hidden achievement" : selected.name,
-        about: secret(selected) ? "Keep playing to find out what it is." : selected.description,
+        title: secret(selected) ? qsTr("Hidden achievement") : selected.name,
+        about: secret(selected) ? qsTr("Keep playing to find out what it is.") : selected.description,
         facts: [{ label: "Status", value: selected.unlocked ? (selected.unlockedAt ? "Unlocked " + day(selected.unlockedAt) : "Unlocked")
                                                             : "Locked",
                   tone: selected.unlocked ? "good" : "" }]
@@ -48,12 +48,16 @@ SubPage {
                .concat(selected.points ? [{ label: page.info.source === "epic" ? "XP" : "Points", value: String(selected.points) }] : []),
         note: page.info ? "From " + page.info.sourceName : ""
     } : null
-    asideMinHeight: list.height
+    asideMinHeight: area.height
 
-    Backing { target: summary; padding: 20 }
+    // The words sit `inset` in, so both panels end where the side panel does.
+    readonly property int inset: Theme.bareWallpaper ? 16 : 0
+    Backing { target: summary; padding: page.inset }
     Column {
         id: summary
-        width: page.listWidth
+        x: page.inset
+        y: page.inset
+        width: page.listWidth - 2 * page.inset
         spacing: 14
         visible: !!page.info
         Text {
@@ -77,13 +81,21 @@ SubPage {
         }
     }
 
+    Backing { target: list; padding: page.inset; targetHeight: Math.min(list.height, list.contentHeight) }
     ListView {
         id: list
-        y: summary.visible ? summary.height + 28 : 0
-        width: page.listWidth
-        height: parent.height - y
+        // Liquid: rows on one panel, the chosen one under a lens that flows (RowLens).
+        readonly property bool flowing: Theme.gel.material === "liquid"
+        highlightFollowsCurrentItem: !flowing
+        highlight: flowing ? rowLens : null
+        Component { id: rowLens; RowLens { view: list } }
+        x: page.inset
+        y: (summary.visible ? summary.height + 2 * page.inset + 28 : 0) + page.inset
+        width: page.listWidth - 2 * page.inset
+        height: parent.height - y - page.inset
         focus: true
         spacing: 10
+        MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         model: page.shown
         Keys.onPressed: (event) => {
@@ -107,8 +119,8 @@ SubPage {
             width: list.width
             height: 112
             radius: Theme.radius
-            color: current ? Theme.surfaceHigh : Theme.surface
-            border.width: current ? 3 : 0
+            color: list.flowing ? "transparent" : current ? Theme.surfaceHigh : Theme.surface
+            border.width: current && !list.flowing ? 3 : 0
             border.color: Theme.accent
             Rectangle {   // the icon (or a blank tile for a hidden one)
                 id: tile
@@ -143,13 +155,13 @@ SubPage {
                 spacing: 6
                 Text {
                     width: parent.width
-                    text: hiddenOne ? "Hidden achievement" : modelData.name
+                    text: hiddenOne ? qsTr("Hidden achievement") : modelData.name
                     color: modelData.unlocked ? Theme.text : Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                     font.weight: modelData.unlocked ? Font.DemiBold : Font.Normal
                     fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                    minimumPixelSize: Theme.textSmall
                     elide: Text.ElideRight
                 }
                 Text {
@@ -159,8 +171,6 @@ SubPage {
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight
                 }
             }
@@ -168,7 +178,7 @@ SubPage {
                 id: status
                 anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
                 text: modelData.unlocked ? (modelData.unlockedAt ? "✓  " + Format.ago(modelData.unlockedAt) : "✓")
-                    : modelData.rarity >= 0 ? qsTr("%1%").arg(Format.number(modelData.rarity, 1)) : ""
+                    : modelData.rarity >= 0 ? qsTr("%1% have it").arg(Format.number(modelData.rarity, 1)) : ""
                 color: modelData.unlocked ? Theme.good : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall

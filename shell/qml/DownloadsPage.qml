@@ -52,10 +52,17 @@ SubPage {
                && !Backend.jobs.some(j => j.gameId === job.gameId && page.live(j))
     }
 
+    readonly property int inset: Theme.bareWallpaper ? 14 : 0   // the lens clear of the panel's edge
+    Backing { target: list; padding: page.inset; targetHeight: Math.min(list.height, list.contentHeight) }
     ListView {
         id: list
-        anchors.fill: parent
+        anchors { fill: parent; margins: page.inset }
         focus: true
+        // Liquid: rows on one panel, the chosen one under a lens that flows (RowLens).
+        readonly property bool flowing: Theme.gel.material === "liquid"
+        highlightFollowsCurrentItem: !flowing
+        highlight: flowing ? rowLens : null
+        Component { id: rowLens; RowLens { view: list } }
         // What is downloading, then what waits in the order it will go
         // (paused ones in their place), then what finished, newest first.
         readonly property var rows: {
@@ -78,7 +85,8 @@ SubPage {
             currentIndex = i >= 0 ? i : Math.max(0, Math.min(currentIndex, rows.length - 1))
         }
         Component.onCompleted: { model = rows.length; currentIndex = 0 }
-        spacing: 12
+        spacing: flowing ? 6 : 12
+        MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
             const job = rows[currentIndex]
@@ -111,8 +119,8 @@ SubPage {
             width: list.width
             height: 164
             radius: Theme.radius
-            color: current ? Theme.surfaceHigh : Theme.surface
-            border.width: current ? 3 : 0
+            color: list.flowing ? "transparent" : current ? Theme.surfaceHigh : Theme.surface
+            border.width: current && !list.flowing ? 3 : 0
             border.color: Theme.accent
             Column {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 32 }
