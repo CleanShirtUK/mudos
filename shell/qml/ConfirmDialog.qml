@@ -10,6 +10,8 @@ FocusScope {
     property string confirmText: "OK"
     property string cancelText: ""
     property var onConfirm: null
+    property string otherText: ""    // a second answer, between Cancel and the first
+    property var onOther: null
     property bool danger: true       // red, with Cancel selected first
     visible: false
     z: 100
@@ -17,13 +19,15 @@ FocusScope {
     Component.onDestruction: Ui.modalShown(dialog, false)
 
     // danger false: a plain question, its answer selected first.
-    function ask(title, body, confirmText, onConfirm, danger, cancelText) {
+    function ask(title, body, confirmText, onConfirm, danger, cancelText, otherText, onOther) {
         dialog.title = title
         dialog.body = body
         dialog.confirmText = confirmText
         dialog.onConfirm = onConfirm
         dialog.cancelText = cancelText || ""
         dialog.danger = danger !== false
+        dialog.otherText = otherText || ""
+        dialog.onOther = onOther || null
         visible = true
         menu.currentIndex = dialog.danger ? 0 : 1
         menu.forceActiveFocus()
@@ -78,9 +82,11 @@ FocusScope {
                 backed: false   // the card is its panel
                 items: [
                     { text: dialog.cancelText || qsTr("Cancel"), action: () => dialog.close() },
+                ].concat(dialog.otherText ? [{ text: dialog.otherText, danger: dialog.danger,
+                      action: () => { const f = dialog.onOther; dialog.close(); if (f) f() } }] : []).concat([
                     { text: dialog.confirmText, danger: dialog.danger,
                       action: () => { const f = dialog.onConfirm; dialog.close(); if (f) f() } },
-                ]
+                ])
             }
         }
         HintBar {

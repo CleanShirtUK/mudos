@@ -37,6 +37,11 @@ FocusScope {
             if (!err && r && r.url && root.btAvailable) root.qrUrl = r.url
         })
     }
+    // The link ends once a controller was connected through it. If that one
+    // went away again while this screen is still up, offer a fresh one.
+    function newLink() {
+        Backend.call("companion.controllerPairLink", {}, (r, err) => { if (!err && r && r.url) root.qrUrl = r.url })
+    }
     function stopPairing() {
         Backend.call("system.bluetoothAutoPair", { active: false, owner: "screen" })
     }
@@ -81,6 +86,10 @@ FocusScope {
         id: pairedResetTimer
         interval: 6000
         onTriggered: if (root.visible) root.statusText = root.searching
+    }
+    Timer {
+        interval: 60000; repeat: true; running: root.visible
+        onTriggered: root.newLink()      // the same link while it is unused
     }
 
     // Keyboard escape hatch for testing / keyboard-only users

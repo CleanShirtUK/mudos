@@ -46,7 +46,7 @@ SubPage {
         facts: page.status.enabled && page.keys.length ? [
             { label: qsTr("Type this on the computer"), value: page.status.command || "—" },
         ] : [],
-        note: page.keys.length ? "" : qsTr("To let a computer in: choose Add a computer, open the address shown there on that computer, and send its key from Remote access. Then approve it here.") })
+        note: page.status.keysError ? String(page.status.keysError) : page.keys.length ? "" : qsTr("To let a computer in: choose Add a computer, open the address shown there on that computer, and send its key from Remote access. Then approve it here.") })
 
     MenuList {
         id: menu

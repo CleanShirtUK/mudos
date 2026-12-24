@@ -42,6 +42,8 @@ SubPage {
             } else if (method === "companion.changed") {
                 page.status = Object.assign({}, page.status, { devices: params.devices })
                 if (page.visible && params.pairPin === "") page.load(true)
+            } else if (method === "remote.changed") {
+                page.load(false)      // a device's SSH keys can have changed
             } else if (method === "companion.received") {
                 page.shell.toast(qsTr("Received %1").arg(params.name), "info")
             }
@@ -159,9 +161,23 @@ SubPage {
                     text: d.name,
                     subtitle: d.lastSeen ? qsTr("Last used %1").arg(Format.ago(d.lastSeen)) : qsTr("Paired %1").arg(Format.ago(d.added)),
                     detail: qsTr("Remove"), busy: Busy.text("companion-device:" + d.id),
-                    action: () => confirm.ask(qsTr("Remove %1?").arg(d.name),
-                                              qsTr("It has to be paired again before it can send files."), qsTr("Remove"),
-                                              () => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name), "companion.removeDevice", { deviceId: d.id }))
+                    action: () => {
+                        if (d.sshKeysError) {      // which keys would stay is not known: the console refuses
+                            page.shell.toast(qsTr("%1 The device is still paired.").arg(d.sshKeysError), "bad")
+                            return
+                        }
+                        const keys = d.sshKeys || []
+                        const remove = withKeys => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name),
+                                                            "companion.removeDevice", { deviceId: d.id, removeKeys: withKeys })
+                        const again = qsTr("It has to be paired again before it can send files.")
+                        if (!keys.length)
+                            confirm.ask(qsTr("Remove %1?").arg(d.name), again, qsTr("Remove"), () => remove(false))
+                        else
+                            confirm.ask(qsTr("Remove %1?").arg(d.name),
+                                        again + " " + qsTr("It can also control this console from a computer (remote access), with: %1.").arg(keys.map(k => k.name).join(", ")),
+                                        qsTr("Remove, and end remote access"), () => remove(true), true, "",
+                                        qsTr("Remove, keep remote access"), () => remove(false))
+                    }
                 }))
             }
         }
