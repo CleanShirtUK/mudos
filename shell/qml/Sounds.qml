@@ -19,7 +19,7 @@ QtObject {
         property real soundLevel: 0.6
     }
     property bool enabled: store.sounds
-    onEnabledChanged: store.sounds = enabled
+    onEnabledChanged: { store.sounds = enabled; load() }
     property real level: store.soundLevel
     onLevelChanged: store.soundLevel = level
 
@@ -51,6 +51,9 @@ QtObject {
     function load() {
         for (const k in effects) for (const e of effects[k]) e.destroy()
         const out = {}
+        // Off loads nothing: where no sound server answers, each load holds the
+        // whole interface up for seconds, and this is the way out of that.
+        if (!enabled) { effects = out; last = null; return }
         const files = name => [name, name + "-1", name + "-2", name + "-3"].map(v => "sounds/" + v + ".wav")
         for (const id of ids) {
             const own = [...files(id), ...files(id + "-short")].some(f => Themes.asset(f).toString() !== "")

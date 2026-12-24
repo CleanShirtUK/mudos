@@ -58,6 +58,14 @@ TestCase {
         Sounds.play("launch"); wait(1); Sounds.play("confirm")
         compare([plays("launch"), plays("launch-short"), plays("confirm")], [0, 1, 1])
     }
+    // Off costs nothing, and on again needs no restart.
+    function test_off_loads_nothing() {
+        Sounds.enabled = false
+        compare(Object.keys(Sounds.effects).length, 0)
+        Sounds.play("launch")
+        Sounds.enabled = true
+        verify(Sounds.effects["launch"].length > 0)
+    }
     // One press, one sound: the bigger of the two, whichever came first.
     function test_one_press_one_sound() {
         Sounds.play("confirm"); Sounds.play("guide-open")
