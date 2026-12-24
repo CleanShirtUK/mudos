@@ -75,7 +75,10 @@ private:
     void onReadyRead();
     void onConnected();
     void handleNotification(const QString &method, const QJsonValue &params);
+    void greet();
+    void askAgain(const std::function<void()> &ask);
     void reloadAll();
+    void reloadGames();
     void reloadProviders(int attempt = 0);
 
     QLocalSocket m_socket;
@@ -83,6 +86,7 @@ private:
     QByteArray m_buffer;
     int m_nextId = 1;
     bool m_ready = false;
+    int m_connection = 0;     // which connection this is, counted up
     struct Pending {
         QJSValue callback;
         std::function<void(const QJsonValue &, const QString &)> native;

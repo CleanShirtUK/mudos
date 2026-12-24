@@ -70,6 +70,17 @@ private slots:
         QTRY_VERIFY(backend.connected());
         QTRY_COMPARE(service.asked.value("library.list"), 2);
     }
+
+    // The service busy as it starts, and refusing: asked again, not given up on.
+    void refusedAtFirst() {
+        Service service(dir.path() + "/s");
+        service.refuse = {{"session.hello", 1}, {"library.list", 2}};
+        Backend backend(nullptr);
+        QTRY_VERIFY(backend.connected());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.games()->rowCount(), 1, 10000);
+        QCOMPARE(service.asked.value("session.hello"), 2);
+        QCOMPARE(service.asked.value("library.list"), 3);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestBackend)
