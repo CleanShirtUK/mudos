@@ -92,6 +92,7 @@ if [[ -f $RECORD && -x $PREFIX/lib/mudos/mudos-update ]]; then
     [[ -f $RECORD.new ]] || { cp "$RECORD" "$RECORD.tmp"; mv -f "$RECORD.tmp" "$RECORD.new"; }
     if [[ -f $SRC.prev/.mudos-release ]]; then put_record < "$SRC.prev/.mudos-release"; else put_record <<< '{}'; fi
     touch "$SRC/.mudos-installing"
+    sync        # dev.5 and before name the new release first: until here they'd say "up to date"
 fi
 
 trap 'flock -u 9' EXIT        # not held on by something this left running
@@ -292,7 +293,7 @@ fetch_tool() {  # name url sha256
     if ! echo "$sum  $tmp" | sha256sum -c --status; then
         rm -f "$tmp"; echo "error: $name checksum mismatch; not installed" >&2; return 1
     fi
-    install -Dm755 "$tmp" "$dest.new"; mv -f "$dest.new" "$dest"; rm -f "$tmp"
+    install -Dm755 "$tmp" "$dest.new"; sync "$dest.new"; mv -f "$dest.new" "$dest"; rm -f "$tmp"
 }
 if [[ $TOOLS == 1 ]]; then
 # Aurelia: lightweight CLI/daemon Steam runtime for console mode (no Big Picture).
@@ -352,7 +353,7 @@ if ! { [[ -x $LUDUSAVI ]] && "$LUDUSAVI" --version 2>/dev/null | grep -q "0.31.0
     curl -fsSL --retry 3 -o "$tmp/l.tgz" https://github.com/mtkennerly/ludusavi/releases/download/v0.31.0/ludusavi-v0.31.0-linux.tar.gz
     if echo "7322ff45d41eae7ae064a80d8c9ecccc5b8fb6fc090a603a66369cd4b054068d  $tmp/l.tgz" | sha256sum -c --status; then
         tar -xzf "$tmp/l.tgz" -C "$tmp" ludusavi && install -Dm755 "$tmp/ludusavi" "$LUDUSAVI.new"
-        mv -f "$LUDUSAVI.new" "$LUDUSAVI"
+        sync "$LUDUSAVI.new"; mv -f "$LUDUSAVI.new" "$LUDUSAVI"
     else
         echo "error: ludusavi checksum mismatch; not installed" >&2
     fi
@@ -378,7 +379,7 @@ if [[ ! -f $GALAXY || ! -f $GALAXY_STAMP || $(<"$GALAXY_STAMP") != "$GALAXY_PIN"
         bsdtar -xf "$tmp/d.zip" -C "$tmp" GalaxyCommunication.exe
         rm -f -- "$GALAXY_STAMP"
         install -Dm644 "$tmp/GalaxyCommunication.exe" "$GALAXY.new"
-        mv -f "$GALAXY.new" "$GALAXY"
+        sync "$GALAXY.new"; mv -f "$GALAXY.new" "$GALAXY"
         printf '%s\n' "$GALAXY_PIN" > "$GALAXY_STAMP"
     )
 fi
@@ -405,6 +406,7 @@ if [[ ! -x $XODUS_CLI || ! -x $XODUS_SVC || ! -f $XODUS_STAMP || $(<"$XODUS_STAM
         rm -f -- "$XODUS_STAMP"
         install -Dm755 "$tmp/$archive/xodus-cli" "$XODUS_CLI.new"
         install -Dm755 "$tmp/$archive/xodus-service" "$XODUS_SVC.new"
+        sync "$XODUS_CLI.new" "$XODUS_SVC.new"
         mv -f "$XODUS_CLI.new" "$XODUS_CLI"
         mv -f "$XODUS_SVC.new" "$XODUS_SVC"
         printf '%s\n' "$XODUS_PIN" > "$XODUS_STAMP"

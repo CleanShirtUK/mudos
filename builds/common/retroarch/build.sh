@@ -40,5 +40,6 @@ LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,--version-script=$work/exports.map" \
     ./configure --prefix=/usr --enable-vulkan --enable-sdl2 --disable-qt --disable-jack
 nice -n 10 make -j"${MUDOS_RETROARCH_JOBS:-2}"
 install -Dm755 retroarch "$destination.new"
+sync "$destination.new"     # or a power cut soon after leaves an empty one
 mv -f "$destination.new" "$destination"
 printf '%s\n' "$stamp" > "$destination.build"
