@@ -439,9 +439,12 @@ def unfinished_check() -> None:
                     sh("sgdisk", "-v", DISK)
                 cut += 1
             sh("umount", "-R", "/mnt")
+            root = next(p.path for p in dualboot.inspect(DISK, vm).partitions if p.partlabel == "MUDOS-ROOT")
+            reused_partitions_check(vm, root)
             if action == "remove":
                 # The last second: finished and used, its marker still there.
-                root = next(p.path for p in dualboot.inspect(DISK, vm).partitions if p.partlabel == "MUDOS-ROOT")
+                make_root(root, dualboot.marked_unfinished(dualboot.inspect(DISK, vm), vm).filesystems["MUDOS-ROOT"])
+                assert dualboot.suggest(dualboot.inspect(DISK, vm), vm)["unfinished"]
                 mount(root, "/run/t/os", "subvol=@home")
                 Path("/run/t/os/mudos/.local/share/mudos").mkdir(parents=True)
                 umount("/run/t/os")
@@ -455,6 +458,42 @@ def unfinished_check() -> None:
             traceback.print_exc()
             RESULTS.append((name, False, str(err)[:400]))
         sh("umount", "-R", "/mnt", ok=(0, 1, 32))
+
+
+def make_root(dev: str, uuid: str = "", kind: str = "btrfs") -> None:
+    sh("wipefs", "-a", dev)
+    if kind == "ext4":
+        sh("mkfs.ext4", "-F", dev)
+        return
+    sh("mkfs.btrfs", "-f", *(["-U", uuid] if uuid else []), dev)
+    mount(dev, "/run/t/os")
+    for sub in ("@", "@home"):
+        sh("btrfs", "subvolume", "create", f"/run/t/os/{sub}")
+    umount("/run/t/os")
+
+
+def reused_partitions_check(vm: VmShell, root: str) -> None:
+    """Another Linux in the leftover MUDOS-ROOT, whose entry in the partition
+    table stays the same: neither offered, nor removed, nor installed over."""
+    ours = dualboot.marked_unfinished(dualboot.inspect(DISK, vm), vm).filesystems["MUDOS-ROOT"]
+    for kind, uuid, home in (("ext4", "", "home/alice"), ("btrfs", "", "@home/alice"), ("btrfs", ours, "@home/alice")):
+        make_root(root, uuid, kind)
+        mount(root, "/run/t/os")
+        Path("/run/t/os", home).mkdir(parents=True)
+        Path("/run/t/os", home, "letter.txt").write_text("keep")
+        umount("/run/t/os")
+        out = dualboot.suggest(dualboot.inspect(DISK, vm), vm)
+        assert not out["unfinished"] and "own partition tool" in out["reason"], (kind, uuid, out["reason"])
+        assert load_installer_main(["--target", DISK, "--remove-unfinished", "--yes"]) == 1, (kind, uuid)
+        try:
+            dualboot.plan_alongside(dualboot.inspect(DISK, vm), vm, resume=True)
+        except dualboot.PlanError as err:
+            assert "own partition tool" in str(err), err
+        else:
+            raise AssertionError(f"continue would install over it: {kind}, {uuid}")
+        mount(root, "/run/t/os")
+        assert Path("/run/t/os", home, "letter.txt").read_text() == "keep"
+        umount("/run/t/os")
 
 
 def load_installer_main(argv: list[str]) -> int:

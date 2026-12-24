@@ -49,6 +49,7 @@ class FakePart:
         self.partuuid = partuuid or f"0000000{number}-1111-2222-3333-444444444444"
         self.used, self.mounted, self.devices, self.state, self.ntfs_ok = used, mounted, devices, state, ntfs_ok
         self.fs_size = size
+        self.uuid = ""
 
     @property
     def path(self):
@@ -70,7 +71,7 @@ class FakeDisk(dualboot.Shell):
         self.order = ["0000", "0001"]
         self.fail_shrink = False
         self.written: dict[int, bytes] = {}     # byte offset on the drive: data
-        self.started = False                    # whether the Mudos on it has been used
+        self.holds: dict[str, list[str]] = {}   # partition name: the files in its file system
 
     # -- helpers
     def part(self, path):
@@ -86,10 +87,15 @@ class FakeDisk(dualboot.Shell):
 
     @contextlib.contextmanager
     def mounted(self, device, options):
-        if "subvolid=5" in options:
+        if options.startswith("ro"):
             with tempfile.TemporaryDirectory() as top:
-                if self.started:
-                    (Path(top) / "@home/mudos/.local/share/mudos").mkdir(parents=True)
+                for name in self.holds.get(self.part(device).partlabel, ()):
+                    path = Path(top) / name
+                    if name.endswith("/"):
+                        path.mkdir(parents=True, exist_ok=True)
+                    else:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
                 yield Path(top)
             return
         self.calls.append(["mount", "-o", options, device, "/run/mudos/shrink"])
@@ -124,6 +130,8 @@ class FakeDisk(dualboot.Shell):
                     "PART_ENTRY_TYPE": p.parttype, "PART_ENTRY_NUMBER": str(p.number)}
             if p.fstype:
                 rows["TYPE"] = p.fstype
+            if p.uuid:
+                rows["UUID"] = p.uuid
             return "".join(f"{k}={v}\n" for k, v in rows.items())
         if cmd == "parted":
             lines = ["BYT;", f"{DISK}:{self.size}B:nvme:{SECTOR}:{SECTOR}:{self.table}:Fake:;"]
@@ -614,18 +622,99 @@ class UnfinishedInstall(unittest.TestCase):
         def in_use(sh):
             sh.parts[-1].mounted = True
 
-        def used(sh):
-            next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT").fstype = "btrfs"
-            sh.started = True
-
         def copied_marker(sh):
             sh.parts.append(FakePart(9, sh.size - 3 * MiB, MiB, partlabel=dualboot.MARKER_LABEL))
-        for doubt in (damaged, only_the_name, resized, renamed, another_mudos, made_there_since, in_use, used,
+        for doubt in (damaged, only_the_name, resized, renamed, another_mudos, made_there_since, in_use,
                       copied_marker):
             with self.subTest(doubt.__name__):
                 sh, _ = self.cut(4)
                 doubt(sh)
                 self.refused(sh)
+
+    WRITTEN = {
+        "MUDOS-ESP": ["EFI/BOOT/BOOTX64.EFI", "EFI/limine/limine_x64.efi", "EFI/mudos/installer.efi", "limine.conf"],
+        "MUDOS-ROOT": ["@/usr/bin/bash", "@/etc/skel/.bashrc", "@/etc/skel/.config/fish/config.fish", "@/srv/http/",
+                       "@/root/.ssh/authorized_keys", "@log/pacman.log", "@swap/swapfile", "@cache/", "@tmp/",
+                       "@home/mudos/.bashrc", "@home/mudos/.config/fish/config.fish",
+                       "@home/mudos/.local/share/flatpak/repo/config", "@home/mudos/.ssh/authorized_keys"],
+        "MUDOS-RECOVERY": ["lost+found/", "versions/v1/manifest.json", "current", "installation.json"],
+    }
+
+    def installed(self):
+        """Cut off with everything on it but the boot entry."""
+        sh, plan = self.cut(4)
+        for p in sh.parts[2:]:
+            if p.partlabel in dualboot.FS_TYPES:
+                p.fstype, p.uuid = dualboot.FS_TYPES[p.partlabel], plan.filesystems[p.partlabel]
+        sh.holds = {k: list(v) for k, v in self.WRITTEN.items()}
+        return sh
+
+    def test_what_the_installer_wrote_itself_can_be_removed(self):
+        sh = self.installed()
+        self.assertEqual(len(self.look(sh)["unfinished"]["partitions"]), 4)
+        dualboot.remove_unfinished(DISK, sh)
+        self.assertEqual(self.layout_of(sh), self.before)
+
+    def test_partitions_used_for_something_else_since_are_left_alone(self):
+        def part(sh, name):
+            return next(p for p in sh.parts if p.partlabel == name)
+
+        def another_linux(sh):
+            part(sh, "MUDOS-ROOT").fstype, part(sh, "MUDOS-ROOT").uuid = "ext4", "99999999-1111-2222-3333-444444444444"
+
+        def formatted_again(sh):        # another Linux on Btrfs, with the same subvolumes
+            part(sh, "MUDOS-ROOT").uuid = "99999999-1111-2222-3333-444444444444"
+
+        def no_file_system_we_know(sh):
+            p = part(sh, "MUDOS-ROOT")
+            p.fstype = p.uuid = ""
+            sh.written[p.start] = b"a virtual machine's disk"
+
+        def holds(name, *files):
+            def add(sh):
+                sh.holds[name] += files
+            add.__name__ = files[0]
+            return add
+        for since in (another_linux, formatted_again, no_file_system_we_know,
+                      holds("MUDOS-ROOT", "photos/1.jpg"), holds("MUDOS-ROOT", "@/data/"),
+                      holds("MUDOS-ROOT", "@/mnt/backup.tar"), holds("MUDOS-ROOT", "@home/alice/notes"),
+                      holds("MUDOS-ROOT", "@home/mudos/Videos/1.mp4"), holds("MUDOS-ROOT", "@/root/notes"),
+                      holds("MUDOS-ESP", "EFI/ubuntu/shimx64.efi"), holds("MUDOS-RECOVERY", "backup/1")):
+            with self.subTest(since.__name__):
+                sh = self.installed()
+                since(sh)
+                self.refused(sh)
+                self.assertIn("own partition tool", self.look(sh)["reason"])
+
+    def test_one_that_was_played_on_is_a_mudos_like_any_other(self):
+        for made in ("library.db", ""):         # its folder alone, too
+            sh = self.installed()
+            sh.holds["MUDOS-ROOT"].append(f"@home/mudos/.local/share/mudos/{made}")
+            self.refused(sh)
+            self.assertIn("already has Mudos on it", self.look(sh)["reason"])
+
+    def test_what_lay_there_before_does_not_show_through(self):
+        sh, plan = self.cut(4)
+        for new in plan.create:
+            self.assertEqual(sh.written[new.start], bytes(MiB))
+
+    def test_a_partition_changed_since_the_plan_stops_continue(self):
+        sh, _ = self.cut(4)
+        again = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, resume=True)
+        sh.parts[1].uuid = "99999999-1111-2222-3333-444444444444"
+        parts = self.layout_of(sh)
+        with self.assertRaisesRegex(dualboot.PlanError, "Nothing was changed"):
+            dualboot.apply(again, sh)
+        self.assertEqual(self.layout_of(sh), parts)
+
+    def test_a_partition_still_in_use_keeps_the_marker(self):
+        sh, plan = self.cut(4)
+        root = next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT")
+        root.mounted = True
+        with self.assertRaisesRegex(dualboot.PlanError, "still in use"):
+            dualboot.remove_created(plan, sh)
+        root.mounted = False
+        self.assertTrue(self.look(sh)["unfinished"])
 
     def test_a_finished_or_older_mudos_is_never_offered(self):
         sh = cachyos(free_gib=100)
@@ -662,7 +751,7 @@ class InstallerCli(unittest.TestCase):
 
     def args(self, **kw):
         base = {"mode": "erase", "shrink": None, "size_gib": None, "inspect": False, "plan": False, "target": "/dev/vda",
-                "resume": False, "remove_unfinished": False}
+                "resume": False, "remove_unfinished": False, "profile": "pc", "hostname": "", "expect_layout": ""}
         base.update(kw)
         return argparse.Namespace(**base)
 
@@ -735,6 +824,27 @@ class InstallerCli(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "nothing on the drive was changed"):
             self.mod.partition_and_format("/dev/vda", plan=dualboot.Plan("/dev/vda", "erase", "erase"))
         apply.assert_not_called()
+
+    def test_the_file_systems_get_the_ids_that_were_written_down(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        ran = []
+
+        class Stop(Exception):
+            pass
+
+        def run(cmd, **_k):
+            ran.append(cmd)
+            if cmd[0] == "mkfs.btrfs":
+                raise Stop
+        with patch.object(self.mod, "InstallerShell", return_value=sh), patch.object(self.mod, "run", run), \
+                self.assertRaises(Stop):
+            self.mod.partition_and_format(DISK, plan=plan)
+        made = {cmd[0]: cmd[cmd.index("-i" if cmd[0] == "mkfs.fat" else "-U") + 1] for cmd in ran if "mkfs" in cmd[0]}
+        marker = next(p for p in sh.parts if p.partlabel == dualboot.MARKER_LABEL)
+        noted = dualboot.read_marker(sh.written[marker.start])["filesystems"]
+        self.assertEqual(made, {"mkfs.fat": noted["MUDOS-ESP"].replace("-", ""), "mkfs.ext4": noted["MUDOS-RECOVERY"],
+                                "mkfs.btrfs": noted["MUDOS-ROOT"]})
 
     def test_a_drive_swapped_after_it_was_chosen_is_never_changed(self):
         """Another disk takes the name (same size, no serial): the next

@@ -51,6 +51,7 @@ MUDOS_LABELS = (ESP_LABEL, ROOT_LABEL, RECOVERY_LABEL)
 MARKER_LABEL = "MUDOS-UNFINISHED"
 MARKER_MAGIC = "mudos-unfinished-install-1"
 MARKER_BYTES = 4096
+CONSOLE_USER = "mudos"
 ESP_TYPE = "ef00"
 LINUX_TYPE = "8300"
 ESP_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
@@ -484,6 +485,9 @@ class Plan:
     # takes it out again.
     committed: bool = False
     marker: NewPartition | None = None      # alongside: see MARKER_LABEL
+    # Alongside: {label: the UUID its file system is to be made with}, on the
+    # drive before any of them exists.
+    filesystems: dict[str, str] = field(default_factory=dict)
     # Alongside: the PARTUUIDs of the unfinished install whose place this takes.
     replaces: list[str] = field(default_factory=list)
     # Erase: the confirmed disk's serial number, checked with its size
@@ -544,6 +548,7 @@ class Unfinished:
     parts: list[Partition]      # its other partitions that exist, exactly as recorded
     start: int                  # the space it took, bytes
     end: int
+    filesystems: dict[str, str] = field(default_factory=dict)   # the UUIDs it was to give them
 
     @property
     def owned(self) -> list[Partition]:
@@ -575,7 +580,13 @@ def read_marker(block: bytes) -> dict | None:
 
 def find_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
     """The install of ours that stopped partway on this drive, or None when
-    anything about it is in doubt. The name only says where to look: the
+    anything about it is in doubt."""
+    found = marked_unfinished(info, sh)
+    return None if found is None or used_since(found, sh) else found
+
+
+def marked_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
+    """What the marker says. The name only says where to look: the
     record inside must name this very partition, and every other partition it
     lists must have the recorded PARTUUID, name, start and size."""
     markers = [p for p in info.partitions if p.partlabel == MARKER_LABEL]
@@ -588,7 +599,8 @@ def find_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
             return None
         listed = {g: (label, start, size) for label, g, start, size in record["partitions"]}
         start, end = int(record["start"]), int(record["end"])
-    except (OSError, KeyError, TypeError, ValueError):
+        filesystems = {str(k): str(v) for k, v in record["filesystems"].items()}
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
         return None
     if listed.get(marker.partuuid) != (MARKER_LABEL, marker.start, marker.size):
         return None
@@ -602,29 +614,106 @@ def find_unfinished(info: DiskInfo, sh: Shell) -> Unfinished | None:
             parts.append(p)
         elif p.partlabel in MUDOS_LABELS or (p.start < end and start < p.end):
             return None         # another Mudos, or something made there since
-    found = Unfinished(marker, parts, start, end)
-    return None if marker.mounted or was_started(found, sh) else found
+    return None if marker.mounted else Unfinished(marker, parts, start, end, filesystems)
 
 
-def was_started(unfinished: Unfinished, sh: Shell) -> bool:
-    """Whether that Mudos has been used after all (the power went in the last
-    second, after its boot entry was made): then it holds the player's things.
-    A filesystem that cannot be read counts as used."""
-    root = next((p for p in unfinished.parts if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"), None)
-    if root is None:
-        return False            # not even formatted
+# All the installer puts at the top of its own partitions. Anything else there
+# was put there by someone since.
+SUBVOLUMES = {"@", "@home", "@log", "@cache", "@tmp", "@swap"}
+ROOT_FOLDERS = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "mnt", "opt", "proc", "root", "run", "sbin", "srv",
+                "sys", "tmp", "usr", "var", "swap", ".snapshots"}
+EFI_FOLDERS = {"boot", "limine", "linux", "mudos"}
+# In the console user's home, beside copies of /etc/skel: the Flathub source,
+# and a development build's SSH key.
+HOME_WRITTEN = (".local/share/flatpak/", ".cache/flatpak/", ".ssh/authorized_keys")
+FS_TYPES = {ESP_LABEL: "vfat", ROOT_LABEL: "btrfs", RECOVERY_LABEL: "ext4"}
+
+
+def used_since(unfinished: Unfinished, sh: Shell) -> str:
+    """What says that its partitions hold more than that install left in them,
+    or "". The entry in the partition table stays the same when another system
+    is put into it, so each must be as blank as it was made, or hold the file
+    system the installer made, with nothing in it that is not the installer's.
+    Whatever cannot be read counts as used."""
     try:
-        with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
-            return (top / "@home/mudos/.local/share/mudos").exists()
-    except (OSError, subprocess.SubprocessError):
-        return True
+        for p in unfinished.parts:
+            if not p.fstype:
+                if any(sh.read_bytes(p.path, 0, MiB)):
+                    return f"{p.path} is not blank"
+                continue
+            if p.fstype != FS_TYPES.get(p.partlabel) or not p.uuid or \
+                    p.uuid.lower() != unfinished.filesystems.get(p.partlabel, "").lower():
+                return f"{p.path} was formatted since"
+            options = {"btrfs": "ro,rescue=nologreplay,subvolid=5", "ext4": "ro,noload"}.get(p.fstype, "ro")
+            with sh.mounted(p.path, options) as top:
+                if other := {ESP_LABEL: _other_on_esp, ROOT_LABEL: _other_on_root,
+                             RECOVERY_LABEL: _other_on_recovery}[p.partlabel](top):
+                    return f"{p.path} holds {other}"
+    except (OSError, subprocess.SubprocessError) as err:
+        return str(err)
+    return ""
+
+
+def _names(folder: Path) -> list[str]:
+    return sorted(os.listdir(folder)) if folder.is_dir() and not folder.is_symlink() else []
+
+
+def _files(folder: Path) -> Iterator[str]:
+    """Every file below, links and devices too, as paths from the folder."""
+    def stop(err: OSError) -> None:
+        raise err
+    if folder.is_symlink():     # never the installer's, and leads off this drive
+        yield ""
+        return
+    if not folder.exists():
+        return
+    for at, folders, files in os.walk(folder, onerror=stop):
+        for name in (*files, *(d for d in folders if os.path.islink(os.path.join(at, d)))):
+            yield os.path.relpath(os.path.join(at, name), folder)
+
+
+def _other_on_esp(top: Path) -> str:
+    return next((f"EFI/{n}" for n in _names(top / "EFI") if n.lower() not in EFI_FOLDERS), "")
+
+
+def _other_on_recovery(top: Path) -> str:
+    return next((n for n in _names(top) if n not in (
+        "lost+found", "versions", "current", "installation.json", "installation.json.new")), "")
+
+
+def _other_on_root(top: Path) -> str:
+    for folder, known in ((top, SUBVOLUMES), (top / "@", ROOT_FOLDERS), (top / "@home", {CONSOLE_USER})):
+        if other := next((n for n in _names(folder) if n not in known), ""):
+            return other
+    for name in ("mnt", "srv", "home"):         # empty but for the packages' own folders
+        for other in _files(top / "@" / name):
+            return f"{name}/{other}"
+    if other := next((n for n in _names(top / "@/root") if not n.startswith(".")), ""):
+        return f"root/{other}"
+    if (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists():
+        return "a Mudos that was started"       # even before it wrote a file there
+    skel = top / "@/etc/skel"
+    for name in _files(top / "@home" / CONSOLE_USER):
+        if not name.startswith(HOME_WRITTEN) and not os.path.lexists(skel / name):
+            return f"home/{name}"
+    return ""
+
+
+def the_unfinished(info: DiskInfo, sh: Shell) -> Unfinished:
+    """The unfinished install to go on with, or why there is none."""
+    found = marked_unfinished(info, sh)
+    if found is None:
+        raise PlanError("There is no unfinished Mudos install on this drive.")
+    if used_since(found, sh):
+        raise PlanError(REUSED)
+    return found
 
 
 def remove_unfinished(disk: str, sh: Shell, *, expect: list[str] | None = None) -> list[str]:
     """Delete the unfinished install's partitions and nothing else, the marker
     last: a power cut in the middle leaves it recognised. Returns the paths."""
-    found = find_unfinished(inspect(disk, sh), sh)
-    if found is None or (expect is not None and found.guids != expect):
+    found = the_unfinished(inspect(disk, sh), sh)
+    if expect is not None and found.guids != expect:
         raise PlanError("The unfinished Mudos install was not found as it was. Nothing was changed.")
     for p in found.owned:
         delete_partition(disk, p, sh)
@@ -665,7 +754,8 @@ def suggest(info: DiskInfo, sh: Shell) -> dict:
                              "partitions": [p.describe() for p in found.owned]}
         out["reason"] = UNFINISHED
         return out
-    reason = alongside_blocker(info, sh)
+    left = marked_unfinished(info, sh)
+    reason = REUSED if left and not has_mudos_data(left, sh) else alongside_blocker(info, sh)
     if reason:
         out["reason"] = reason
         return out
@@ -695,6 +785,24 @@ def suggest(info: DiskInfo, sh: Shell) -> dict:
 UNFINISHED = "An earlier Mudos install on this drive did not finish. Continue it, or remove it first."
 
 
+REUSED = ("An earlier Mudos install on this drive did not finish, and its partitions have been used for something else "
+          "since. Mudos leaves them as they are. If you do not need what is on them, remove them with your own "
+          "partition tool, then try again.")
+
+
+def has_mudos_data(unfinished: Unfinished, sh: Shell) -> bool:
+    """That install works after all (the power went in the last second, after
+    its boot entry was made) and has been played on."""
+    root = next((p for p in unfinished.parts if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"), None)
+    if root is None:
+        return False
+    try:
+        with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
+            return (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
     if not sh.is_uefi():
         return "Installing alongside another system needs the installer to be started in UEFI mode."
@@ -716,10 +824,9 @@ def plan_erase(info: DiskInfo) -> Plan:
 
 def plan_alongside(info: DiskInfo, sh: Shell, *, size_gib: int | None = None, shrink: str | None = None,
                    resume: bool = False) -> Plan:
-    found = find_unfinished(info, sh)
     if resume:
-        return plan_resume(info, sh, found)
-    if found:
+        return plan_resume(info, sh, the_unfinished(info, sh))
+    if find_unfinished(info, sh):
         raise PlanError(UNFINISHED)
     if reason := alongside_blocker(info, sh):
         raise PlanError(reason)
@@ -769,10 +876,8 @@ def fill_slice(plan: Plan, start: int, end: int) -> None:
     plan.marker = NewPartition(MARKER_LABEL, LINUX_TYPE, plan.create[-1].end, plan.create[-1].end + MiB)
 
 
-def plan_resume(info: DiskInfo, sh: Shell, found: Unfinished | None) -> Plan:
+def plan_resume(info: DiskInfo, sh: Shell, found: Unfinished) -> Plan:
     """The unfinished install again, in exactly the space it had."""
-    if found is None:
-        raise PlanError("There is no unfinished Mudos install on this drive.")
     others = [p for p in info.partitions if p.partuuid not in found.guids]
     rest = replace(info, partitions=others)
     if reason := alongside_blocker(rest, sh):
@@ -795,8 +900,15 @@ def check_no_overlap(plan: Plan, info: DiskInfo) -> None:
 
 # ---- Applying ------------------------------------------------------------
 
-def fingerprint(parts: list[Partition]) -> list[tuple[str, int, int]]:
-    return [(p.partuuid, p.start, p.size) for p in parts]
+def fingerprint(parts: list[Partition]) -> list[tuple]:
+    return [(p.partuuid, p.start, p.size, p.fstype, p.uuid) for p in parts]
+
+
+def layout_id(info: DiskInfo) -> str:
+    """One value for the partitions and file systems a plan was shown for."""
+    seen = [info.size, info.table, [(p.number, p.partlabel, *part) for p, part in
+                                    zip(info.partitions, fingerprint(info.partitions))]]
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
 
 
 def shrink_filesystem(step: ShrinkStep, sh: Shell) -> None:
@@ -835,13 +947,16 @@ def shrink_partition(disk: str, step: ShrinkStep, sector: int, sh: Shell) -> Non
            input_text=f", {sectors}\n")
 
 
-def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = None) -> dict[str, str]:
+def apply(plan: Plan, sh: Shell, *, expect: list[tuple] | None = None) -> dict[str, str]:
     """Create the Mudos partitions; return {label: device}. Formatting is the caller's."""
     if plan.mode == "erase":
         return _apply_erase(plan, sh)
     if plan.mode != "alongside":
         raise PlanError("Unknown installation mode.")
     if plan.replaces:
+        rest = [p for p in inspect(plan.disk, sh).partitions if p.partuuid not in plan.replaces]
+        if fingerprint(plan.keep) != fingerprint(rest):
+            raise PlanError("The drive changed since the plan was made. Nothing was changed.")
         remove_unfinished(plan.disk, sh, expect=plan.replaces)
     info = inspect(plan.disk, sh)
     before = fingerprint(info.partitions)
@@ -862,13 +977,19 @@ def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = 
     todo = [*([plan.marker] if plan.marker else []), *plan.create]
     guids = {new.label: str(uuidlib.uuid4()) for new in todo}
     if plan.marker:
+        plan.filesystems = {new.label: new_fs_uuid(new.label) for new in plan.create}
         # The record first, into the free space its partition is then made
         # over: there is never a new partition without it.
         if not any(s.start <= plan.marker.start and plan.marker.end <= s.end for s in info.free):
             raise PlanError("The space for Mudos is not free any more.")
         sh.write_bytes(plan.disk, plan.marker.start, marker_block({
             "start": plan.create[0].start, "end": plan.marker.end,
-            "partitions": [[new.label, guids[new.label], new.start, new.size] for new in todo]}))
+            "partitions": [[new.label, guids[new.label], new.start, new.size] for new in todo],
+            "filesystems": plan.filesystems}))
+        # Nothing an earlier partition left at these places shows through the
+        # new ones: until they are formatted they are blank (used_since).
+        for new in plan.create:
+            sh.write_bytes(plan.disk, new.start, bytes(MiB))
     created: dict[str, str] = {}
     for new in todo:
         guid = guids[new.label]
@@ -892,6 +1013,13 @@ def apply(plan: Plan, sh: Shell, *, expect: list[tuple[str, int, int]] | None = 
     return devices
 
 
+def new_fs_uuid(label: str) -> str:
+    if FS_TYPES[label] == "vfat":
+        number = uuidlib.uuid4().hex[:8].upper()
+        return f"{number[:4]}-{number[4:]}"
+    return str(uuidlib.uuid4())
+
+
 def remove_created(plan: Plan, sh: Shell) -> list[str]:
     """After a failed "install alongside": delete the partitions this run
     created (found by their PARTUUIDs), so a retry is not blocked by "this
@@ -905,12 +1033,16 @@ def remove_created(plan: Plan, sh: Shell) -> list[str]:
     keep = {p.partuuid.lower() for p in plan.keep}
     info = inspect(plan.disk, sh)
     removed = []
+    ours = [p for p in info.partitions if p.partuuid.lower() in wanted and p.partuuid.lower() not in keep
+            and p.partlabel in (*MUDOS_LABELS, MARKER_LABEL)]
+    if busy := [p.path for p in ours if p.mounted]:
+        # All of them stay, with the marker: the next try can then continue or
+        # remove them. Without it they would only be in the way for ever.
+        raise PlanError(f"{', '.join(busy)} is still in use.")
     # The marker last: cut off in the middle, the rest is still recognised.
-    for p in sorted(info.partitions, key=lambda p: (p.partlabel == MARKER_LABEL, -p.number)):
-        uid = p.partuuid.lower()
-        if uid in wanted and uid not in keep and p.partlabel in (*MUDOS_LABELS, MARKER_LABEL) and not p.mounted:
-            sh.run(["sgdisk", "-d", str(p.number), plan.disk])
-            removed.append(p.path)
+    for p in sorted(ours, key=lambda p: (p.partlabel == MARKER_LABEL, -p.number)):
+        sh.run(["sgdisk", "-d", str(p.number), plan.disk])
+        removed.append(p.path)
     if removed:
         sh.settle(plan.disk)
     plan.created.clear()

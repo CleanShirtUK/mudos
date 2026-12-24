@@ -229,9 +229,12 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
             # used that space before must not confuse blkid.
             for dev in devices.values():
                 run(["wipefs", "-a", dev])
-        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP", efi_part])
+        ids = plan.filesystems
+        run(["mkfs.fat", "-F32", "-n", "MUDOS-ESP",
+             *(["-i", ids[dualboot.ESP_LABEL].replace("-", "")] if ids else []), efi_part])
         if recovery_part:
-            run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL, recovery_part])
+            run(["mkfs.ext4", "-F", "-L", recovery.RECOVERY_LABEL,
+                 *(["-U", ids[dualboot.RECOVERY_LABEL]] if ids else []), recovery_part])
 
     if reinstalling:
         # The live system's udev may already have registered the old Btrfs
@@ -239,7 +242,8 @@ def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "
         run(["btrfs", "device", "scan", "--forget", root_part], check=False)
         run(["wipefs", "-a", root_part])
         run(["udevadm", "settle"])
-    run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", root_part])
+    root_id = plan.filesystems.get(dualboot.ROOT_LABEL) if plan else None
+    run(["mkfs.btrfs", "-f", "-L", "MUDOS-ROOT", *(["-U", root_id] if root_id else []), root_part])
 
     MOUNT_ROOT.mkdir(parents=True, exist_ok=True)
     MOUNTED = True
@@ -849,9 +853,7 @@ def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dual
 
 def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> int:
     info = dualboot.inspect(target, sh)
-    found = dualboot.find_unfinished(info, sh)
-    if found is None:
-        raise dualboot.PlanError("There is no unfinished Mudos install on this drive.")
+    found = dualboot.the_unfinished(info, sh)
     gone = [p.describe() for p in found.owned]
     if args.plan:
         print(json.dumps({"disk": target, "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
