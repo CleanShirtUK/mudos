@@ -26,7 +26,7 @@ from mudosd.providers.base import ProviderError
 from mudosd.providers.local import LocalGameProvider
 from mudosd.providers.romm import RommProvider
 from mudosd.saves import CloudSaves, SyncConflict
-from mudosd.rpc import RpcError
+from mudosd.rpc import RpcError, RpcServer
 
 
 class FilesInUse(unittest.TestCase):
@@ -607,6 +607,22 @@ class DiskThatCannotBeWritten(unittest.TestCase):
             queue._runner.cancel()
             self.assertEqual(job.error, "The drive is full. Free some space, then try again.")
         asyncio.run(asyncio.wait_for(go(), 5))
+
+
+class RpcInput(unittest.TestCase):
+    def test_a_message_that_is_not_a_request_is_answered(self):
+        async def go(path):
+            server = RpcServer(path)
+            await server.start()
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            for line in (b"[1]\n", b"5\n", b"null\n"):
+                writer.write(line)
+                answer = json.loads(await asyncio.wait_for(reader.readline(), 2))
+                self.assertEqual(answer["error"]["code"], -32600)
+            writer.close()
+            await server.close()
+        with tempfile.TemporaryDirectory() as tmp:
+            asyncio.run(go(Path(tmp) / "s"))
 
 
 if __name__ == "__main__":

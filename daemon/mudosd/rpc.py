@@ -100,6 +100,9 @@ class RpcServer:
                 except json.JSONDecodeError:
                     writer.write(_encode(_error(None, -32700, "parse error")))
                     continue
+                if not isinstance(message, dict):
+                    writer.write(_encode(_error(None, -32600, "invalid request")))
+                    continue
                 # Handle each request concurrently: a slow call (an install
                 # listing, a sign-in) must not hold up the UI's other calls.
                 asyncio.create_task(self._dispatch(message, writer))
