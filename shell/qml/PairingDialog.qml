@@ -18,6 +18,7 @@ FocusScope {
     visible: false
     z: 150
 
+    property var waiting: []         // every device asking now
     property int opening: 0          // an answer to an earlier opening is not this one's
     function open(request) {
         const mine = ++opening
@@ -26,6 +27,7 @@ FocusScope {
             returnFocus = root.Window.activeFocusItem
         }
         root.request = request || null
+        waiting = request ? [request] : []
         digits = [0, 0, 0, 0]
         cursor = 0
         error = ""
@@ -35,8 +37,18 @@ FocusScope {
         Backend.call("streaming.status", {}, (r, e) => {
             if (e || !r || mine !== root.opening) return
             root.status = r
-            if (!root.request && (r.pending || []).length) root.request = r.pending[0]
+            root.waitingAre(r.pending || [])
         })
+    }
+    // The device asked about stopped waiting: on to the next one, or back to
+    // waiting for one. Not while its PIN is being checked.
+    function waitingAre(list) {
+        waiting = Array.from(list)
+        if (busy || request && waiting.some(p => p.id === request.id)) return
+        request = waiting[0] || null
+        digits = [0, 0, 0, 0]
+        cursor = 0
+        error = ""
     }
     function takeFocus() { forceActiveFocus() }
     function isTop() { return !shell || !shell.isTopModal || shell.isTopModal(root) }
@@ -63,7 +75,13 @@ FocusScope {
             // B may have been pressed since, and another device be asking.
             const open = mine === root.opening
             if (open) busy = false
-            if (e) { if (open) error = e; return }
+            if (e) {
+                if (!open) return
+                error = e
+                waitingAre(waiting)
+                if (!error) shell.toast(e, "bad")      // that device is not asking any more
+                return
+            }
             shell.toast(qsTr("%1 is paired. Pick Console in Moonlight to play.").arg(asked.name || qsTr("Your device")), "good")
             if (open) close(false)
         })
@@ -73,12 +91,10 @@ FocusScope {
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (method === "streaming.pairingRequested" && root.visible && !root.request) root.request = params
-            else if (method === "streaming.changed" && root.visible && root.request && params.pending
-                     && !params.pending.some(p => p.id === root.request.id) && !root.busy) {
-                root.error = ""
-                root.request = null          // Moonlight gave up waiting: back to waiting for one
-            }
+            if (!root.visible) return
+            if (method === "streaming.pairingRequested")
+                root.waitingAre(root.waiting.filter(p => p.id !== params.id).concat([params]))
+            else if (method === "streaming.changed" && params.pending) root.waitingAre(params.pending)
         }
     }
 
