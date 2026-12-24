@@ -294,7 +294,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         if connected:
             self._reload_all()
         else:
-            self.page_title.set_subtitle("Connecting to mudosd…")
+            self.page_title.set_subtitle("Starting Mudos…")
 
     def _reload_all(self) -> None:
         self.daemon.call("library.list", {}, self._on_games_list)
