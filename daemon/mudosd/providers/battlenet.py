@@ -62,6 +62,7 @@ _MAIN_WINDOW_RE = re.compile(
     r"Attempting to show main window\..*?isExpectingLogin=(true|false)",
     re.IGNORECASE,
 )
+_OFFLINE_RE = re.compile(r"Offline mode changed \(isOffline=(true|false)\)", re.IGNORECASE)
 _XBOX_DL_RE = re.compile(
     r"InstallState \((?P<uid>[A-Za-z0-9_.-]+)/[^)]+\):[^\n]*dlProgress=progBytes=(?P<done>\d+)\s+playableBytes=\d+\s+totalBytes=(?P<total>\d+)\s+bps=(?P<bps>\d+)",
 )
@@ -176,6 +177,16 @@ def parse_install_log(text: str, uid: str) -> dict[str, Any]:
         "progress": progress,
         "stage": stage,
     }
+
+
+def not_started_reason(text: str) -> str:
+    """Why a confirmed install never began to download. Offline, the client's
+    Start Install stays greyed out. Its last word on that counts, and only
+    here: it may be offline for a moment while it starts."""
+    states = _OFFLINE_RE.findall(text)
+    if states and states[-1].lower() == "true":
+        return "Can't reach Battle.net. Check the internet connection, then try again."
+    return "Battle.net did not start downloading after confirming installation."
 
 
 def parse_launch_log(text: str, uid: str) -> dict[str, Any]:
@@ -1182,7 +1193,7 @@ class BattleNetProvider(ManagedLauncher):
                     )
 
                 if flow_seen_at > 0.0 and not state["started"] and click_attempts >= 8 and now - last_click_at > 6.0:
-                    raise ProviderError("Battle.net did not start downloading after confirming installation.")
+                    raise ProviderError(not_started_reason(text))
 
                 if bnet_proc.returncode is not None:
                     raise ProviderError(

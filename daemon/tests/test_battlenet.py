@@ -747,6 +747,74 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(find_job(u_job["id"]).state, "done")
         self.assertFalse(installed_dir.exists())
 
+    async def _install_with_log(self, *offline: str, starts: bool = False) -> list[int]:
+        """install() against a client that logs these isOffline values, then
+        opens its install dialog; a click starts the download only if `starts`."""
+        log_dir = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        for old in log_dir.glob("*.log"):
+            old.unlink()
+        # An earlier session's word on it is not this one's.
+        (log_dir / "battle.net-20261220T110000.000000.log").write_text(
+            "I [LoginController] {Main} Offline mode changed (isOffline=true)\n")
+        session_log = log_dir / "battle.net-20261220T120000.000000.log"
+        clicks: list[int] = []
+
+        async def fake_spawn(*argv, **_kw):
+            done = asyncio.Event()
+            proc = SimpleNamespace(returncode=None)
+
+            def stop() -> None:
+                proc.returncode = 0
+                done.set()
+            proc.terminate = proc.kill = stop
+            proc.wait = done.wait
+            if Path(str(argv[0])).name != "Xvfb":
+                session_log.write_text("".join(
+                    f"I [LoginController] {{Main}} Offline mode changed (isOffline={v})\n" for v in offline)
+                    + "I [InstallFlow] {Main} Starting InstallFlow. uid=wlby region=\n")
+                self._stop_client = stop
+            return proc
+
+        async def click(_display: str) -> bool:
+            clicks.append(1)
+            if starts:
+                with session_log.open("a", encoding="utf-8") as fh:
+                    fh.write("D [InstallInfo] opType=Install oldStatus=Pending newStatus=On agentUid=wlby\n"
+                             "I [XboxIPCManager] InstallState (wlby/9NMW7RJ8FP94): installOpState=Complete state=Installed\n")
+            return True
+
+        async def ipc(*_a, **_kw) -> bool:
+            self._stop_client()
+            return True
+
+        real = time.monotonic
+        fast = SimpleNamespace(**{**vars(time), "monotonic": lambda: real() * 100})   # its 6 s wait, in 60 ms
+        with patch.object(bn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                patch.object(bn, "_pick_xvfb_display", return_value=":98"), patch.object(bn, "time", fast), \
+                patch.object(bn.asyncio, "create_subprocess_exec", side_effect=fake_spawn), \
+                patch.object(self.bnet, "account", new=AsyncMock(return_value={"name": "me"})), \
+                patch.object(self.bnet, "_click_install_dialog", side_effect=click), \
+                patch.object(self.bnet, "_send_ipc", side_effect=ipc), \
+                patch.object(self.bnet, "_kill_wineserver", new=AsyncMock()):
+            await self.bnet.install({"key": "wlby", "title": "Crash 4", "extra": {}}, Mock(),
+                                    poll_interval=0.01, dialog_settle=0.0, click_retry=0.0, xvfb_ready_wait=0.0)
+        return clicks
+
+    async def test_an_install_that_never_starts_names_the_network_when_offline(self):
+        self._make_runtime_ready(with_token=True)
+        unreachable = "Can't reach Battle.net. Check the internet connection, then try again."
+        other = "Battle.net did not start downloading after confirming installation."
+        for offline, want in ((("true",), unreachable), (("false",), other), ((), other),
+                              (("true", "false"), other), (("false", "true"), unreachable)):
+            with self.subTest(offline), self.assertRaises(ProviderError) as err:
+                await self._install_with_log(*offline)
+            self.assertEqual(str(err.exception), want)
+
+    async def test_offline_at_first_does_not_fail_an_install(self):
+        self._make_runtime_ready(with_token=True)
+        self.assertEqual(await self._install_with_log("true", starts=True), [1])
+
     async def test_direct_launch_ipc_and_auto_shutdown(self):
         self._make_runtime_ready(with_token=True)
         log_dir = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
