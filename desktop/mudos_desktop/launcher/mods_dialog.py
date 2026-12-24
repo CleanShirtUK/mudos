@@ -2,6 +2,8 @@
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from ..feedback import press
+
 
 class ModsDialog(Adw.Dialog):
     def __init__(self, daemon, game: dict, toast) -> None:
@@ -85,16 +87,18 @@ class ModsDialog(Adw.Dialog):
         else:
             label = "Update" if mod.get("installed") else "Install"
         button = Gtk.Button(label=label, valign=Gtk.Align.CENTER, sensitive=not ready)
-        button.connect("clicked", lambda *_: self._pick_mod_file(mod))
+        button.connect("clicked", lambda b: self._pick_mod_file(mod, b))
         row.add_suffix(button)
         return row
 
-    def _pick_mod_file(self, mod) -> None:
+    def _pick_mod_file(self, mod, button) -> None:
         if not mod.get("chooseFile"):
-            self._confirm_install(mod)
+            self._confirm_install(mod, button)
             return
+        back = press(button, "Looking…")
 
         def ready(files, error):
+            back()
             if error or not files:
                 self.toast(error or "This mod has no compatible downloads.")
                 return
@@ -106,22 +110,26 @@ class ModsDialog(Adw.Dialog):
             dialog.add_response("cancel", "Cancel")
             dialog.add_response("install", "Install")
             dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
-            dialog.connect("response::install", lambda *_: self._install(mod, files[selector.get_selected()]["id"]))
+            dialog.connect("response::install", lambda *_: self._install(mod, files[selector.get_selected()]["id"], button))
             dialog.present(self)
 
         self.daemon.call("mods.files", {"gameId": self.game["id"], "package": mod["id"]}, ready)
 
-    def _confirm_install(self, mod) -> None:
+    def _confirm_install(self, mod, button) -> None:
         dialog = Adw.AlertDialog(heading=mod["name"], body="Download and enable this mod and its dependencies?")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("install", "Install")
         dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
-        dialog.connect("response::install", lambda *_: self._install(mod, ""))
+        dialog.connect("response::install", lambda *_: self._install(mod, "", button))
         dialog.present(self)
 
-    def _install(self, mod, file_id: str) -> None:
+    def _install(self, mod, file_id: str, button) -> None:
+        back = press(button, "Installing…")     # the list is read again when the download ends
+
         def queued(_data, error):
             self.toast(error or "Mod download queued")
+            if error:
+                back()
 
         self.daemon.call("mods.installPackage", {"gameId": self.game["id"], "package": mod["id"],
                                                 "fileId": file_id}, queued)

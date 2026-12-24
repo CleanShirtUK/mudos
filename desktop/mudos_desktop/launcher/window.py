@@ -9,6 +9,7 @@ from typing import Any, Callable
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from ..daemon import DaemonClient
+from ..feedback import press
 from ..usb_creator.view import UsbCreatorView
 from .cards import GameCardWidget, PROVIDER_NAMES, format_bytes
 from .detail import GameDetailDialog
@@ -70,6 +71,9 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.running_game: dict[str, Any] | None = None
         self._launch_timer_id: int = 0
         self._guide_win: GuideOverlayWindow | None = None
+        self._detail: GameDetailDialog | None = None
+        self._stop_back: Callable[[], None] | None = None   # puts Force Stop back
+        self._cancelling: set[Any] = set()                  # jobs asked to stop
 
         self.toast_overlay = Adw.ToastOverlay()
         self.split = Adw.NavigationSplitView(min_sidebar_width=210, max_sidebar_width=260)
@@ -162,7 +166,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self.launch_guide_btn.connect("clicked", lambda *_: self._open_guide_overlay())
         self.launch_stop_btn = Gtk.Button(label="Force Stop", valign=Gtk.Align.CENTER)
         self.launch_stop_btn.add_css_class("destructive-action")
-        self.launch_stop_btn.connect("clicked", lambda *_: self.daemon.call("library.quit", {}))
+        self.launch_stop_btn.connect("clicked", lambda *_: self._force_stop())
         self.launch_bar.append(self.launch_spinner)
         self.launch_bar.append(self.launch_text_box)
         self.launch_bar.append(self.launch_guide_btn)
@@ -280,7 +284,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         return fb
 
     def toast(self, text: str) -> None:
-        self.toast_overlay.add_toast(Adw.Toast(title=text, timeout=4))
+        self.toast_overlay.add_toast(Adw.Toast(title=str(text), timeout=4, use_markup=False))
 
     def _clear(self, container: Gtk.Box | Gtk.FlowBox) -> None:
         while child := container.get_first_child():
@@ -317,6 +321,7 @@ class LauncherWindow(Adw.ApplicationWindow):
     def _update_running_banner(self, state: dict[str, Any] | None) -> None:
         self.running_game = state if isinstance(state, dict) and state.get("gameId") else None
         if not self.running_game:
+            self._stop_ready()
             self.launch_bar.set_visible(False)
             if self._launch_timer_id:
                 GLib.source_remove(self._launch_timer_id)
@@ -336,6 +341,37 @@ class LauncherWindow(Adw.ApplicationWindow):
         if not self._launch_timer_id:
             self._launch_timer_id = GLib.timeout_add(1000, self._tick_launch_banner)
 
+    def _launch(self, game: dict[str, Any]) -> None:
+        """The banner shows on the press; the daemon's own stages follow, and a
+        failure takes it down again (or back to what is really running)."""
+        gid = str(game.get("id") or "")
+        if not self.running_game:
+            self._update_running_banner({"gameId": gid, "stage": f"Starting {game.get('title')}…",
+                                         "detail": "Getting it ready", "started": time.time()})
+
+        def done(_r, err) -> None:
+            if err:
+                self.toast(err)
+                self._update_running_banner(None)
+                self.daemon.call("library.running", {}, lambda r, e: None if e else self._update_running_banner(r))
+        self.daemon.call("library.launch", {"gameId": gid}, done)
+
+    def _force_stop(self) -> None:
+        self._stop_back = press(self.launch_stop_btn, "Stopping…")
+
+        def done(_r, err) -> None:
+            if err:
+                self.toast(err)
+                self._stop_ready()
+            else:   # the banner goes when the game does; if it will not, let it be pressed again
+                GLib.timeout_add_seconds(15, lambda: self._stop_ready() or False)
+        self.daemon.call("library.quit", {}, done)
+
+    def _stop_ready(self) -> None:
+        if self._stop_back:
+            self._stop_back()
+            self._stop_back = None
+
     def _tick_launch_banner(self) -> bool:
         if not self.running_game:
             self._launch_timer_id = 0
@@ -344,8 +380,8 @@ class LauncherWindow(Adw.ApplicationWindow):
         return True
 
     def _refresh_all(self) -> None:
-        self.daemon.call("library.refresh", {})
-        self.toast("Refreshing your game stores…")
+        self.daemon.call("library.refresh", {},
+                         lambda _r, err: self.toast(err or "Refreshing your game stores…"))
         if self.active_page == "store":
             self._load_store()
 
@@ -387,6 +423,10 @@ class LauncherWindow(Adw.ApplicationWindow):
         elif method == "job.changed" and isinstance(params, dict):
             jid = params.get("id")
             self.jobs = [j for j in self.jobs if j.get("id") != jid] + [params]
+            if params.get("state") not in ("queued", "running"):
+                self._cancelling.discard(jid)
+            if self._detail and self._detail.game_id == params.get("gameId"):
+                self._detail.set_job(params)
             if params.get("state") == "done" and params.get("kind") == "install":
                 self.toast(f"{params.get('title', 'Game')} is ready to play")
             elif params.get("state") == "failed":
@@ -581,7 +621,9 @@ class LauncherWindow(Adw.ApplicationWindow):
             self.settings_view.refresh()
 
     def _open_game(self, game: dict[str, Any]) -> None:
-        dlg = GameDetailDialog(self.daemon, game, self.toast)
+        dlg = GameDetailDialog(self.daemon, game, self.toast, self._launch, self.jobs)
+        self._detail = dlg
+        dlg.connect("closed", lambda d: setattr(self, "_detail", None) if self._detail is d else None)
         dlg.present(self)
 
     def _open_store_item(self, item: dict[str, Any]) -> None:
@@ -803,7 +845,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         has_finished = any(j.get("state") not in ("queued", "running") for j in self.jobs)
         if has_finished:
             clear_btn = Gtk.Button(label="Clear Finished", valign=Gtk.Align.CENTER)
-            clear_btn.connect("clicked", lambda *_: self.daemon.call("jobs.clearFinished", {}))
+            clear_btn.connect("clicked", lambda b: self._clear_finished(b))
             grp.set_header_suffix(clear_btn)
         for job in reversed(self.jobs):
             state = str(job.get("state") or "")
@@ -823,9 +865,11 @@ class LauncherWindow(Adw.ApplicationWindow):
                 subtitle=GLib.markup_escape_text(sub),
             )
             if state in ("queued", "running"):
-                cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
                 jid = job["id"]
-                cancel.connect("clicked", lambda *_, j=jid: self.daemon.call("jobs.cancel", {"jobId": j}))
+                stopping = jid in self._cancelling      # (the rows are rebuilt as progress comes)
+                cancel = Gtk.Button(label="Cancelling…" if stopping else "Cancel", valign=Gtk.Align.CENTER,
+                                    sensitive=not stopping)
+                cancel.connect("clicked", lambda *_, j=jid: self._cancel_job(j))
                 row.add_suffix(cancel)
             elif state == "done":
                 ic = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
@@ -837,3 +881,24 @@ class LauncherWindow(Adw.ApplicationWindow):
                 row.add_suffix(ic)
             grp.add(row)
         self.dl_box.append(grp)
+
+    def _clear_finished(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Clearing…")
+        self.daemon.call("jobs.clearFinished", {}, lambda _r, err: (back(), self.toast(err) if err else None))
+
+    def _cancel_job(self, job_id: Any) -> None:
+        self._cancelling.add(job_id)
+        self._render_downloads()
+
+        def done(stopped, err) -> None:
+            if err or not stopped:       # not stopped: it had just ended, so read where it is
+                self._cancelling.discard(job_id)
+                if err:
+                    self.toast(err)
+                self._render_downloads_if_shown()
+                self.daemon.call("jobs.list", {}, self._on_jobs_list)
+        self.daemon.call("jobs.cancel", {"jobId": job_id}, done)
+
+    def _render_downloads_if_shown(self) -> None:
+        if self.active_page == "downloads":
+            self._render_downloads()

@@ -7,6 +7,7 @@ from typing import Any, Callable
 from gi.repository import Adw, Gio, Gtk
 
 from ..daemon import DaemonClient
+from ..feedback import press
 
 
 class PortDetailDialog(Adw.Dialog):
@@ -104,7 +105,7 @@ class PortDetailDialog(Adw.Dialog):
             inst = Gtk.Button(label="Install Port")
             inst.add_css_class("suggested-action")
             inst.add_css_class("pill")
-            inst.connect("clicked", lambda *_: self._install())
+            inst.connect("clicked", lambda b: self._install(b))
             self.action_box.append(inst)
 
         # Rebuild needs group rows cleanly
@@ -142,6 +143,7 @@ class PortDetailDialog(Adw.Dialog):
             if not path:
                 return
             self.on_toast("Verifying game copy…")
+            self.action_box.set_sensitive(False)
             self.daemon.call("ports.supplyFile", {"slug": self.slug, "path": path}, self._on_supplied)
 
         if folder:
@@ -150,13 +152,20 @@ class PortDetailDialog(Adw.Dialog):
             dialog.open(self.parent_win, None, on_done)
 
     def _on_supplied(self, r, err) -> None:
+        self.action_box.set_sensitive(True)
         if err:
             self.on_toast(f"Rejected: {err}")
             return
         self.on_toast(f"Accepted: {(r or {}).get('name', 'file')}")
         self._load()
 
-    def _install(self) -> None:
-        self.daemon.call("ports.install", {"slug": self.slug},
-                         lambda r, err: self.on_toast(err or f"Installing {self.card.get('title')}…"))
-        self.close()
+    def _install(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Installing…")
+
+        def done(_r, err) -> None:
+            self.on_toast(err or f"Installing {self.card.get('title')}…")
+            if err:
+                back()
+            else:
+                self.close()
+        self.daemon.call("ports.install", {"slug": self.slug}, done)

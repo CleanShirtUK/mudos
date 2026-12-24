@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, GLib, Gtk
 
 from ..artwork import load_texture
 from ..daemon import DaemonClient
+from ..feedback import press, under_way
 from .cards import format_ago, format_bytes, format_duration, format_source
 from .mods_dialog import ModsDialog
 
@@ -21,8 +22,15 @@ class GameDetailDialog(Adw.Dialog):
         daemon: DaemonClient,
         game: dict[str, Any],
         on_toast: Callable[[str], None],
+        on_launch: Callable[[dict[str, Any]], None],
+        jobs: list[dict[str, Any]] | None = None,
     ) -> None:
         super().__init__()
+        self.on_launch = on_launch
+        self._gone = False
+        self._install_btn: Gtk.Button | None = None
+        self._install_back: Callable[[], None] | None = None
+        self.connect("closed", lambda *_: setattr(self, "_gone", True))
         self.daemon = daemon
         self.game = dict(game)
         self.game_id = str(game.get("id") or "")
@@ -130,13 +138,13 @@ class GameDetailDialog(Adw.Dialog):
                 uninst_btn = Gtk.Button(label="Uninstall")
                 uninst_btn.add_css_class("destructive-action")
                 uninst_btn.add_css_class("pill")
-                uninst_btn.connect("clicked", lambda *_: self._uninstall())
+                uninst_btn.connect("clicked", lambda b: self._uninstall(b))
                 actions.append(uninst_btn)
 
             if not self.game.get("driveDisconnected") and not self.game.get("managedInstall"):
                 move_btn = Gtk.Button(label="Move Drive…")
                 move_btn.add_css_class("pill")
-                move_btn.connect("clicked", lambda *_: self._move_drive())
+                move_btn.connect("clicked", lambda b: self._move_drive(b))
                 actions.append(move_btn)
         else:
             inst_lbl = "Install"
@@ -147,10 +155,13 @@ class GameDetailDialog(Adw.Dialog):
             inst_btn.add_css_class("pill")
             inst_btn.connect("clicked", lambda *_: self._install())
             actions.append(inst_btn)
+            self._install_btn = inst_btn
+            if under_way(jobs, self.game_id):
+                self._install_back = press(inst_btn, "Installing…")
 
         refresh_meta = Gtk.Button(label="Refresh Info")
         refresh_meta.add_css_class("pill")
-        refresh_meta.connect("clicked", lambda *_: self._refresh_meta())
+        refresh_meta.connect("clicked", lambda b: self._refresh_meta(b))
         actions.append(refresh_meta)
         if self.game.get("provider") == "steam" and self.game.get("installedOwn", installed):
             # Shown once the store confirms the game has a Workshop (UAT DSK-12).
@@ -174,7 +185,7 @@ class GameDetailDialog(Adw.Dialog):
             inner.append(desc_lbl)
 
         # Per-game tuning group (LSFG-VK, Perf Overlay, Cloud Saves, Ports)
-        self.tuning_group = Adw.PreferencesGroup(title="Game Options & Enhancements")
+        self.tuning_group = Adw.PreferencesGroup(title="Game Options &amp; Enhancements")
 
         # LSFG-VK per-game selector
         self.fg_row = Adw.ComboRow(
@@ -253,7 +264,7 @@ class GameDetailDialog(Adw.Dialog):
         inner.append(self.launch_group)
 
         # Ports / Recomps group (populated asynchronously if any apply)
-        self.ports_group = Adw.PreferencesGroup(title="Native Ports & Recompilations", visible=False)
+        self.ports_group = Adw.PreferencesGroup(title="Native Ports &amp; Recompilations", visible=False)
         inner.append(self.ports_group)
 
         body.append(inner)
@@ -319,11 +330,11 @@ class GameDetailDialog(Adw.Dialog):
         self.sync_btn.set_sensitive(r.get("service") != "steam")
 
     def _sync_saves(self) -> None:
-        self.sync_btn.set_sensitive(False)
+        back = press(self.sync_btn, "Syncing…")
         self.daemon.call("saves.sync", {"gameId": self.game_id}, lambda r, err: (
-            self.sync_btn.set_sensitive(True),
+            back(),
             self.on_toast(err or "Saves synced"),
-            self._on_saves_loaded(r, err),
+            None if err else self._on_saves_loaded(r, err),   # a failed sync is not "not configured"
         ))
 
     def _on_ports_loaded(self, r, err) -> None:
@@ -342,17 +353,24 @@ class GameDetailDialog(Adw.Dialog):
             )
             if p.get("installed"):
                 gid = p["gameId"]
-                btn.connect("clicked", lambda *_, g=gid: self.daemon.call(
-                    "library.setPlayWith", {"gameId": self.game_id, "via": g},
-                    lambda _r, e: self.on_toast(e or "Play target updated")))
+                btn.connect("clicked", lambda b, g=gid: self._port_call(
+                    b, "Changing…", "library.setPlayWith", {"via": g}, "Play target updated"))
             else:
                 slug = p["slug"]
                 btn.add_css_class("suggested-action")
-                btn.connect("clicked", lambda *_, s=slug: self.daemon.call(
-                    "ports.installFor", {"gameId": self.game_id, "slug": s},
-                    lambda _r, e: self.on_toast(e or "Port install queued")))
+                btn.connect("clicked", lambda b, s=slug: self._port_call(
+                    b, "Installing…", "ports.installFor", {"slug": s}, "Port install queued", stay=True))
             row.add_suffix(btn)
             self.ports_group.add(row)
+
+    def _port_call(self, btn: Gtk.Button, words: str, method: str, params: dict, said: str, *, stay: bool = False) -> None:
+        back = press(btn, words)
+
+        def done(_r, err) -> None:
+            self.on_toast(err or said)
+            if err or not stay:      # an install under way keeps its words
+                back()
+        self.daemon.call(method, {"gameId": self.game_id, **params}, done)
 
     def _on_fav_toggled(self, btn: Gtk.ToggleButton) -> None:
         fav = btn.get_active()
@@ -367,49 +385,113 @@ class GameDetailDialog(Adw.Dialog):
         self.daemon.call("steamDesktop.openWorkshop", {"gameId": self.game_id}, opened)
 
     def _launch(self) -> None:
-        self.daemon.call("library.launch", {"gameId": self.game_id},
-                         lambda r, err: self.on_toast(err or f"Launching {self.game.get('title')}…"))
+        self.on_launch(self.game)     # the window's banner shows it from here
         self.close()
 
+    def _done(self) -> None:
+        if not self._gone:
+            self.close()
+
+    def set_job(self, job: dict[str, Any]) -> None:
+        """The game's install moved on while its page is open."""
+        if self._install_btn is None or job.get("kind", "install") != "install":
+            return
+        state = job.get("state")
+        if state in ("queued", "running"):
+            if self._install_back is None:
+                self._install_back = press(self._install_btn, "Installing…")
+        elif state == "done":
+            self._install_back = None
+            self._install_btn.set_label("Installed")
+            self._install_btn.set_sensitive(False)
+        else:
+            self._install_ready()
+
+    def _install_ready(self) -> None:
+        if self._install_back:
+            self._install_back()
+            self._install_back = None
+
     def _install(self) -> None:
+        self._install_back = press(self._install_btn, "Installing…")
+
         def _on_storage(r, err):
-            ready = [d for d in (r or {}).get("drives", []) if d.get("ready")] if not err else []
+            if err:
+                self._install_failed(err)
+                return
+            ready = [d for d in (r or {}).get("drives", []) if d.get("ready")]
             if len(ready) > 1 and (r or {}).get("alwaysAsk", True):
                 self._choose_drive_dialog(
                     title=f"Install {self.game.get('title')} to…",
                     drives=ready,
                     default_id=(r or {}).get("defaultId", "internal"),
                     on_pick=lambda sid: self._start_install(sid),
+                    on_cancel=self._install_ready,
                 )
             else:
-                self._start_install((r or {}).get("defaultId", "internal") if not err else "internal")
+                self._start_install((r or {}).get("defaultId", "internal"))
         self.daemon.call("storage.list", {}, _on_storage)
 
     def _start_install(self, storage_id: str) -> None:
-        self.daemon.call("library.install", {"gameId": self.game_id, "storageId": storage_id},
-                         lambda r, err: self.on_toast(err or f"Installing {self.game.get('title')}…"))
-        self.close()
+        def done(_r, err) -> None:
+            if err:
+                self._install_failed(err)
+            else:
+                self._install_started()
+        self.daemon.call("library.install", {"gameId": self.game_id, "storageId": storage_id}, done)
 
-    def _move_drive(self) -> None:
+    def _install_started(self) -> None:
+        self.on_toast(f"Installing {self.game.get('title')}…")
+        self._done()
+
+    def _install_failed(self, why: str) -> None:
+        """No answer is not a no: the jobs say whether it started after all,
+        and only then may Install be pressed again (never started twice)."""
+        def jobs(r, err) -> None:
+            if err:
+                if not self._gone:
+                    GLib.timeout_add(1000, lambda: self._install_failed(why) or False)
+                    return
+            elif under_way(r, self.game_id):
+                self._install_started()
+                return
+            self.on_toast(why)
+            self._install_ready()
+        self.daemon.call("jobs.list", {}, jobs)
+
+    def _move_drive(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Moving…")
         cur_sid = self.game.get("storageId") or "internal"
         def _on_storage(r, err):
-            others = [d for d in (r or {}).get("drives", []) if d.get("ready") and d.get("id") != cur_sid] if not err else []
+            if err:
+                self.on_toast(err)
+                back()
+                return
+            others = [d for d in (r or {}).get("drives", []) if d.get("ready") and d.get("id") != cur_sid]
             if not others:
+                back()
                 self.on_toast("Add or connect another storage drive in Settings first")
                 return
             self._choose_drive_dialog(
                 title=f"Move {self.game.get('title')} to…",
                 drives=others,
                 default_id=others[0]["id"],
-                on_pick=lambda sid: (
-                    self.daemon.call("storage.moveGame", {"gameId": self.game_id, "targetStorageId": sid},
-                                     lambda _r, e: self.on_toast(e or f"Moving {self.game.get('title')}…")),
-                    self.close(),
-                ),
+                on_pick=lambda sid: self.daemon.call(
+                    "storage.moveGame", {"gameId": self.game_id, "targetStorageId": sid},
+                    lambda _r, e: self._closing(e, f"Moving {self.game.get('title')}…", back)),
+                on_cancel=back,
             )
         self.daemon.call("storage.list", {}, _on_storage)
 
-    def _choose_drive_dialog(self, title: str, drives: list[dict], default_id: str, on_pick) -> None:
+    def _closing(self, err, said: str, back: Callable[[], None]) -> None:
+        """The page closes once the work has begun; a failure keeps it open."""
+        self.on_toast(err or said)
+        if err:
+            back()
+        else:
+            self._done()
+
+    def _choose_drive_dialog(self, title: str, drives: list[dict], default_id: str, on_pick, on_cancel) -> None:
         dlg = Adw.AlertDialog(heading=title, body="Select a target storage location:")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         chosen = {"id": default_id}
@@ -431,17 +513,18 @@ class GameDetailDialog(Adw.Dialog):
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("ok", "Continue")
         dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
-        dlg.connect("response", lambda _d, resp: on_pick(chosen["id"]) if resp == "ok" else None)
+        dlg.connect("response", lambda _d, resp: on_pick(chosen["id"]) if resp == "ok" else on_cancel())
         dlg.present(self)
 
-    def _uninstall(self) -> None:
+    def _uninstall(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Removing…")
         self.daemon.call("library.uninstall", {"gameId": self.game_id},
-                         lambda r, err: self.on_toast(err or f"Removing {self.game.get('title')}…"))
-        self.close()
+                         lambda r, err: self._closing(err, f"Removing {self.game.get('title')}…", back))
 
-    def _refresh_meta(self) -> None:
+    def _refresh_meta(self, btn: Gtk.Button) -> None:
+        back = press(btn, "Refreshing…")
         self.daemon.call("metadata.refresh", {"gameId": self.game_id},
-                         lambda r, err: self.on_toast(err or "Refreshing metadata & artwork…"))
+                         lambda r, err: (back(), self.on_toast(err or "Looking up its info & artwork again…")))
 
     def _on_runner_loaded(self, r, err) -> None:
         if err or not r:
