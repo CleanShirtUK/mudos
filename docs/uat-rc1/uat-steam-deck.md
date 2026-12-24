@@ -170,6 +170,27 @@ or a step needs a keyboard.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
+### SD-08 — First-time setup, pressed quickly
+**Preconditions:** A fresh install at its first setup screen. Do this while going
+through SD-06 and SD-07, and once more on an install without a seed
+(BC-03 or a plain stick), as the time zone step only shows if none was seeded.
+1. As soon as setup appears, press **Get started** straight away.
+2. On **Time zone**, press the suggested zone twice quickly.
+3. Seeded stick: enter the last digit of the PIN, then press **Start** (*Later*)
+   while it says *Unlocking…*.
+4. Read each step's title, text and panel, in the default layout.
+5. On the last step, press **Start playing**, then A and B a few times.
+
+**Pass:** Every press shows something at once. No step is missed: without a
+seeded time zone, **Time zone** comes up even if its answer is late. The second
+press on the zone does not skip **Language and region**. Pressing Later leaves
+the PIN step once, and no other step is skipped. After Start playing the page
+stays on *Finishing…* and then the library page opens. All text fits its panel.
+**Fail:** A step skipped or shown twice, Home open to presses before the library
+page, a press with nothing to see, or a title or text cut off.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
 ---
 
 ## B. Handheld hardware

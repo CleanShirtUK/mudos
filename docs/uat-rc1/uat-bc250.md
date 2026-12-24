@@ -98,6 +98,8 @@ accounts available. Use a signed-out Steam account/runtime for the two-code test
    play or Accounts.
 5. Finish the library build; check Steam's runtime status in Accounts
    and verify DRM launch in BC-24 once it is ready.
+6. While going through setup, do the quick presses in
+   [uat-steam-deck.md](uat-steam-deck.md) SD-08 (no PIN step here).
 
 **Pass:** Every step is controller-driven, skippable where marked
 *Optional*, and ends at Home; time and dates follow the chosen region.

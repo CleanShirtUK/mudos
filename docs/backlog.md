@@ -102,6 +102,9 @@ with better cooling.
 
 | # | Item | Area | Details |
 |---|---|---|---|
+| W1 | **Retake the website's screenshots**, once the design is final. They show the old interface. | `docs-site/assets/screenshots/` | User, 2026-12-24. Twelve pictures |
+| W2 | **The cover on Play is not reliably on screen within 100 ms on the Deck**: 89 to 124 ms over five starts, against 52 to 69 ms for an ordinary press. It does not wait for the daemon; its first frame is slow to draw. | Shell | Measured 2026-12-24 on f8b8d7c0 |
+| W3 | Two "·" left in `desktop/mudos_desktop/signin_logic.py`, waiting for B40. | Desktop | User, 2026-12-24 |
 
 ## From the overnight board and the earlier backlogs
 
@@ -137,6 +140,8 @@ These need the next build. The BC-250 UAT console has some of them by hand
 
 | Fix | Commit |
 |---|---|
+| (2026-12-24) **First-time setup skipped steps when the console answered slowly.** The time zone was missed if Get started was pressed quickly, Later during the PIN check skipped the next step, and Home took presses before the library page. Checked in preview with every answer 3 s late, not yet on a fresh install. UAT: SD-08 | 05a87a95 |
+| (2026-12-24) **Cut-off text and overlaps seen on the Deck's own screens**: the Files from phone panel, Liquid panels over the hints, System's panel past its edge, card labels, plurals, "0 W". Storage no longer asks for the drives over and over, and button hints can't stay empty. Checked in preview in every layout, not yet on the Deck. UAT: SD-18 | fcc0ee43 |
 | UI polish (2026-12-24) **Mudos Desktop: a press shows at once, and a failure is said.** Buttons say what they are doing and take no second press; Play puts the banner up straight away; if Install gets no answer the jobs are read before it can be pressed again; a setting that did not save goes back. Toasts and two headings with "&" no longer come up empty. UAT: DSK-14 | 0b087b8c, 41340bb8 |
 | UI polish (2026-12-24) **"·" is gone from the interface.** Three facts at most on a line, told apart by space (`Facts.qml`, `Format.spaced`); commas and colons in single strings, on the console, Mudos Desktop and the installer. Quick Settings tiles show their second figure at the top right. Left for now: two strings in `desktop/mudos_desktop/signin_logic.py`. UAT: SD-18 | 72930ba5 |
 | UI polish (2026-12-24) **A press shows at once on the console** (`Busy.qml`, `Nudge.qml`): words on the row, the cover on Play, sliders that move with the stick. Install reads the jobs and the game again before it can be pressed after a timeout. UAT: SD-15 | 38dc9ac1, 9e42a83e |
