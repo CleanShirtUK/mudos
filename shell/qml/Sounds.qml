@@ -6,8 +6,9 @@ import Mudos
 
 // The console's own sounds (docs/ui-sounds.md). A theme carries
 // sounds/<id>.wav, or <id>-1.wav, -2, -3 to vary a repeated one; the base
-// theme has the defaults. An id with no file plays nothing, so sounds can
-// arrive one at a time. Motion.cue() plays a beat's sound; anything else
+// theme has the defaults, for an id the theme has no file of its own for (its
+// files and the base's are never mixed). An id with no file plays nothing, so
+// sounds can arrive one at a time. Motion.cue() plays a beat's sound; anything else
 // calls play(id). All are loaded up front, so the first press is not late.
 QtObject {
     id: sounds
@@ -36,23 +37,31 @@ QtObject {
     // While a game is in front only these play (over the game's own sound).
     readonly property var overGame: ["guide-open", "guide-close", "achievement", "achievement-rare", "screenshot",
                                      "toast-friend", "controller-on", "controller-off", "controller-low"]
+    // Shortest time between two of the same, ms. A held direction or key
+    // repeats every 70 ms (Gamepad): every other step is heard, a calm patter
+    // and not a buzz. Separate presses are slower than this.
+    readonly property var gaps: ({ "move": 110, "move-shelf": 110, "letter-jump": 110, "slider": 110,
+                                   "key": 110, "key-delete": 110,
+                                   "space-left": 180, "space-right": 180, "edge": 200 })
+    property var playedAt: ({})
+    property var last: null
     // id (and id-short) -> the SoundEffects to choose from
     property var effects: ({})
     property Component maker: Component { SoundEffect {} }
     function load() {
         for (const k in effects) for (const e of effects[k]) e.destroy()
         const out = {}
+        const files = name => [name, name + "-1", name + "-2", name + "-3"].map(v => "sounds/" + v + ".wav")
         for (const id of ids) {
+            const own = [...files(id), ...files(id + "-short")].some(f => Themes.asset(f).toString() !== "")
             for (const name of [id, id + "-short"]) {
-                const list = []
-                for (const v of [name, name + "-1", name + "-2", name + "-3"]) {
-                    const url = Themes.assetOrBase("sounds/" + v + ".wav")
-                    if (url.toString() !== "") list.push(maker.createObject(sounds, { source: url }))
-                }
-                if (list.length) out[name] = list
+                const urls = files(name).map(f => own ? Themes.asset(f) : Themes.assetOrBase(f)).filter(u => u.toString() !== "")
+                if (urls.length) out[name] = urls.map(u => maker.createObject(sounds, {
+                    source: u, loops: id === "boot-wait" ? SoundEffect.Infinite : 1 }))
             }
         }
         effects = out
+        last = null
     }
     property Connections watch: Connections {
         target: Themes
@@ -67,8 +76,15 @@ QtObject {
         if (Gamescope.gameInFront && !overGame.includes(id)) return
         const list = ((short || Motion.reduced) && effects[id + "-short"]) || effects[id]
         if (!list || !list.length) return
-        const e = list[Math.floor(Math.random() * list.length)]
+        const now = Date.now(), since = now - (playedAt[id] || 0)
+        if (since >= 0 && since < (gaps[id] || 0)) return
+        playedAt[id] = now
+        // Another variant each time.
+        const others = list.length > 1 ? list.filter(e => e !== last) : list
+        const e = last = others[Math.floor(Math.random() * others.length)]
         e.volume = level
         e.play()
     }
+    // Only boot-wait goes on until it is stopped.
+    function stop(id) { for (const e of effects[id] || []) e.stop() }
 }
