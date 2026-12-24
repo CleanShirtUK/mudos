@@ -29,7 +29,11 @@ SubPage {
     readonly property bool onClient: part === "client"
     title: qsTr("Sign in to %1").arg(provider.name || "")
     // Failed (not a form, which shows it and stays): A starts over.
-    readonly property bool canRetry: !!error && !(request && request.method === "form")
+    readonly property bool canRetry: !!error && !retrying && !(request && request.method === "form")
+    // Which try this is: an answer to an earlier one, or to a page that has
+    // been left, is not this one's.
+    property int attempt: 0
+    property bool retrying: false
     hints: canRetry ? [{ button: "a", text: qsTr("Try again") }, { button: "b", text: qsTr("Cancel") }]
            : onClient ? [{ button: "x", text: qsTr("Skip for now") }, { button: "b", text: qsTr("Cancel") }]
            : request && request.method === "form" ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Cancel") }]
@@ -44,9 +48,11 @@ SubPage {
         else startAccount()
     }
     function startAccount() {
+        const mine = ++page.attempt
         page.error = ""
         page.request = null
         Backend.call("library.signIn", { provider: provider.id }, function (result, err) {
+            if (mine !== page.attempt) return
             if (err) page.error = err
             else page.request = result
         })
@@ -54,19 +60,42 @@ SubPage {
 
     // Code 2 of 2: Valve's client, by a code the console asks Steam for itself.
     function startClient() {
+        const mine = ++page.attempt
         page.part = "client"
         page.request = null
         page.error = ""
         Backend.call("library.clientSignInQr", { provider: provider.id }, function (result, err) {
+            if (mine !== page.attempt) return
             if (err) page.error = err
             else page.request = result
+        })
+    }
+    // Over again, once: the old try is ended first.
+    function retry() {
+        const mine = ++page.attempt
+        page.retrying = true
+        page.finishing = false
+        page.hostBusy = false
+        page.error = ""
+        page.request = null
+        Backend.call(page.onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id }, (r, err) => {
+            if (mine !== page.attempt) return
+            page.retrying = false
+            if (err) page.error = err
+            else if (page.onClient) page.startClient()
+            else page.startAccount()
         })
     }
     // Done: back to whoever opened the page.
     function done(message) {
         if (page.finished) return
         page.finished = true
+        page.attempt++
         page.shell.toast(message, "good")
+        // Left already (B, and the page is on its way out): it did sign in, but
+        // what was to follow, an install say, was called off with it.
+        const here = page.StackView.status === StackView.Active || page.StackView.status === StackView.Activating
+        if (!here) return
         const next = page.onSignedIn
         page.shell.pop(page)
         if (next) next()
@@ -87,9 +116,7 @@ SubPage {
     }
     Keys.onPressed: (event) => {
         if (page.canRetry && Buttons.is(event, Buttons.a)) {
-            page.hostBusy = false
-            Backend.call(page.onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id },
-                         () => { if (page.onClient) page.startClient(); else page.startAccount() })
+            page.retry()
             event.accepted = true
         } else if (page.onClient && Buttons.is(event, Buttons.x)) { page.skipClient(); event.accepted = true }
     }
@@ -105,27 +132,28 @@ SubPage {
     function complete(captured) {
         if (finishing) return
         finishing = true
+        const mine = page.attempt
         Backend.call("library.completeSignIn",
                      { provider: provider.id, captured: captured, session: request.session || "" },
                      function (r, err) {
+                         if (mine !== page.attempt || page.finished) return
                          if (err) { page.error = err; page.finishing = false; return }
-                         page.finished = true
-                         page.shell.toast(qsTr("Signed in to %1").arg(page.provider.name), "good")
-                         const next = page.onSignedIn
-                         page.shell.pop(page)
-                         if (next) next()
+                         page.done(qsTr("Signed in to %1").arg(page.provider.name))
                      })
     }
 
     // Leaving before finishing abandons the attempt (stops a pending QR login).
     property bool finished: false
-    StackView.onRemoved: if (!finished) Backend.call(onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id })
+    StackView.onRemoved: {
+        page.attempt++
+        if (!finished) Backend.call(onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id })
+    }
 
     // The provider reports success itself for QR sign-in.
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (!params || params.provider !== page.provider.id) return
+            if (!params || params.provider !== page.provider.id || page.retrying || page.finished) return
             // Code 2's events carry part "client"; Code 1's none.
             if ((params.part === "client") !== page.onClient && method !== "signin.client") return
             if (method === "signin.client") {
