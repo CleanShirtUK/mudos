@@ -251,6 +251,9 @@ class RommProvider(Provider):
                 raise ProviderError("The RomM server's answer could not be read.")
             items = page["items"]
             for rom in items:
+                if not _usable(rom):    # one odd row must not hide the rest
+                    log.warning("RomM: a game was left out, its id or file name cannot be used")
+                    continue
                 if not rom.get("missing_from_fs"):
                     index.append(_index_entry(rom, slugs.get(rom.get("platform_id"), "")))
                 system = systems.get(rom.get("platform_id"))
@@ -974,6 +977,16 @@ def _clear_except(folder: Path, keep: set) -> None:
                 item.unlink(missing_ok=True)
         elif item.is_dir() and not any(item.iterdir()):
             item.rmdir()
+
+
+def _usable(rom: Any) -> bool:
+    """Whether a row names one ROM and a plain file: the name becomes a path
+    here, so one with folders in it could be written anywhere."""
+    if not isinstance(rom, dict) or not isinstance(rom.get("id"), int):
+        return False
+    name = rom.get("fs_name")
+    return name is None and bool(rom.get("missing_from_fs")) or (
+        isinstance(name, str) and name not in ("", ".", "..") and not re.search(r"[/\0]", name))
 
 
 def _unzip(archive: Path, folder: Path) -> None:

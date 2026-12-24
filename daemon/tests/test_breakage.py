@@ -21,7 +21,7 @@ from mudosd.jobs import JobQueue
 from mudosd.library import Library
 from mudosd.mods import Mods
 from mudosd.paths import Paths
-from mudosd.providers import emulation
+from mudosd.providers import emulation, romm
 from mudosd.providers.base import ProviderError
 from mudosd.providers.local import LocalGameProvider
 from mudosd.providers.romm import RommProvider
@@ -219,6 +219,13 @@ class RommOnABadNetwork(unittest.TestCase):
         RommServer.mode = b"[]"
         with self.assertRaises(ProviderError):
             asyncio.run(self.romm.catalogue())
+
+    def test_rows_that_cannot_be_used_are_left_out(self):
+        good = {"id": 1, "fs_name": "Dr. Mario (v1.2).sfc"}
+        self.assertTrue(romm._usable(good))
+        for bad in (None, {"id": 1}, {**good, "id": "1/../.."}, {**good, "fs_name": "../../evil.sfc"},
+                    {**good, "fs_name": "/etc/x"}, {**good, "fs_name": ".."}, {**good, "fs_name": "a\0"}):
+            self.assertFalse(romm._usable(bad), bad)
 
     def test_downloaded_game_stays_when_the_server_drops_it(self):
         folder = self.dir / "Games/romm/snes/1"
