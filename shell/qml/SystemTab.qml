@@ -85,6 +85,9 @@ FocusScope {
                    facts: netStatus.online ? [
                        { label: qsTr("Connected to"), value: netStatus.connection || "—" },
                        { label: qsTr("Address"), value: netStatus.address || "—" },
+                   ] : netStatus.online === undefined ? [   // not a panel with only a title
+                       { label: qsTr("Connected to"), value: "", pending: true },
+                       { label: qsTr("Address"), value: "", pending: true },
                    ] : [] } },
         { id: "artwork", text: qsTr("Artwork and game details"), icon: "picture",
           action: () => tab.open("MetadataPage.qml"),
