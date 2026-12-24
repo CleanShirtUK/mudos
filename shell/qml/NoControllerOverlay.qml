@@ -10,21 +10,22 @@ FocusScope {
     property var shell
     property bool active: false
     property bool dismissed: false
-    property string statusText: "Searching for Bluetooth controllers…"
+    readonly property string searching: qsTr("Searching for Bluetooth controllers…")
+    property string statusText: searching
     property string qrUrl: ""
-    property bool btAvailable: true
+    property bool btAvailable: true     // false: nothing is searching, so no steps for it
 
     visible: active && !dismissed
     z: 800
 
     function startPairing() {
-        statusText = "Searching for Bluetooth controllers…"
+        statusText = searching
+        btAvailable = true
         Backend.call("system.bluetoothAutoPair", { active: true }, (r, err) => {
-            if (err) root.statusText = "Connect a USB controller, or scan the QR code to pair manually."
-            else if (r && r.available === false) {
-                root.btAvailable = false
-                root.statusText = "Bluetooth adapter not detected — plug in a USB controller or receiver."
-            }
+            // {active, error}: not active when there is no Bluetooth to search with.
+            if (!err && r && r.active !== false) return
+            root.btAvailable = false
+            root.statusText = qsTr("Bluetooth is not working here. Plug in a controller with a cable, or use a USB receiver.")
         })
         Backend.call("companion.controllerPairLink", {}, (r, err) => {
             if (!err && r && r.url) root.qrUrl = r.url
@@ -56,12 +57,10 @@ FocusScope {
         target: Backend
         function onNotification(method, params) {
             if (!root.visible) return
-            if (method === "bluetooth.discovered" && params && params.name)
-                root.statusText = "Found " + params.name + "…"
-            else if (method === "bluetooth.pairing" && params && params.name)
-                root.statusText = "Pairing with " + params.name + "…"
+            if (method === "bluetooth.pairing" && params && params.name)
+                root.statusText = qsTr("Connecting to %1…").arg(params.name)
             else if (method === "bluetooth.paired" && params && params.name) {
-                root.statusText = params.name + " paired — waiting for controller input…"
+                root.statusText = qsTr("%1 is paired. Press any button on it.").arg(params.name)
                 pairedResetTimer.restart()
             }
         }
@@ -69,7 +68,7 @@ FocusScope {
     Timer {
         id: pairedResetTimer
         interval: 6000
-        onTriggered: if (root.visible) root.statusText = "Searching for Bluetooth controllers…"
+        onTriggered: if (root.visible) root.statusText = root.searching
     }
 
     // Keyboard escape hatch for testing / keyboard-only users
@@ -103,44 +102,37 @@ FocusScope {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 24
 
-                Row {
-                    spacing: 16
-                    BusyDots { anchors.verticalCenter: parent.verticalCenter; pauseWhenIdle: true }
-                    Text {
-                        text: "PAIRING MODE ACTIVE"
-                        color: Theme.accent
-                        font.family: Theme.font
-                        font.pixelSize: Theme.textSmall
-                        font.weight: Font.Bold
-                        font.letterSpacing: 2.5
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-
                 Text {
                     width: parent.width
-                    text: "No controller connected"
+                    text: qsTr("No controller connected")
+                    wrapMode: Text.WordWrap
                     color: Theme.text
                     font.family: Theme.displayFont
                     font.pixelSize: Theme.textHero * 0.8
                     font.weight: Font.Bold
                 }
 
-                Text {
+                Row {
                     width: parent.width
-                    text: root.statusText
-                    color: Theme.good
-                    font.family: Theme.font
-                    font.pixelSize: Theme.textLarge
-                    wrapMode: Text.WordWrap
+                    spacing: 16
+                    BusyDots { id: dots; visible: root.btAvailable; anchors.verticalCenter: parent.verticalCenter; pauseWhenIdle: true }
+                    Text {
+                        width: parent.width - (dots.visible ? dots.width + parent.spacing : 0)
+                        text: root.statusText
+                        color: Theme.text
+                        font.family: Theme.font
+                        font.pixelSize: Theme.textLarge
+                        wrapMode: Text.WordWrap
+                    }
                 }
 
                 Column {
                     width: parent.width
+                    visible: root.btAvailable
                     spacing: 12
                     Text {
                         width: parent.width
-                        text: "Put your controller into Bluetooth pairing mode and Mudos will pair it automatically:"
+                        text: qsTr("Turn on pairing on your controller. Mudos does the rest.")
                         color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textBody
@@ -148,10 +140,10 @@ FocusScope {
                     }
                     Text {
                         width: parent.width
-                        text: "• Xbox: Press and hold the Sync button (top) until the Xbox logo flashes rapidly.\n"
-                              + "• PlayStation: Hold Create/Share + PS button until the light bar blinks.\n"
-                              + "• Switch Pro / 8BitDo: Hold the Sync button until the LEDs chase.\n"
-                              + "• Or plug in any USB controller or wireless dongle."
+                        text: [qsTr("Xbox: hold the small button on the top edge until the Xbox logo flashes fast."),
+                               qsTr("PlayStation: hold Create (or Share) and the PS button until the light blinks fast."),
+                               qsTr("Switch Pro or 8BitDo: hold the small button on the top edge until the lights run back and forth."),
+                               qsTr("Or plug one in with a cable.")].join("\n")
                         color: Theme.textDim
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
@@ -183,7 +175,7 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    text: "Need to pick a controller manually?\nScan with your phone"
+                    text: qsTr("Not found? Scan this with your phone to choose your controller there.")
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall
