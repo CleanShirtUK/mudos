@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -243,6 +244,52 @@ class Swap(unittest.TestCase):
             finally:
                 os._exit(1)
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+
+    def test_a_power_cut_while_a_failed_install_is_put_back(self):
+        self.cut_at("run")                      # the new source is in place
+        self.src.rename(self.d / "opt-mudos.failed")
+        with mock.patch.object(tool, "SRC", self.src):
+            tool.recover_source()
+        self.assertEqual((self.src / "install.sh").read_text(), "old")
+        self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+        self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
+    def test_a_half_installed_dev_release_is_offered_on_main_too(self):
+        rels = [{"tag_name": "v1", "published_at": "2026-01-01"},
+                {"tag_name": "v2-dev.1", "published_at": "2026-02-01", "prerelease": True}]
+
+        def get(url, **_k):
+            if "releases" in url:
+                return rels
+            return {"status": "behind"} if "compare" in url else {"sha": B if "dev" in url else A}
+        with mock.patch.object(tool, "_get", side_effect=get):
+            have = {"tag": "v2-dev.1", "commit": B, "unfinished": True}
+            self.assertEqual(tool.offered("main", have)["tag"], "v2-dev.1")
+            self.assertIsNone(tool.offered("main", {**have, "unfinished": False}))
+            self.assertIsNone(tool.offered("main", {**have, "tag": "v0-gone"}))
+
+    def test_the_command_of_a_killed_updater_is_waited_for(self):
+        """KillMode=process: install.sh goes on by itself, and a second update
+        started beside it."""
+        done = self.d / "done"
+        code = (f"import importlib.machinery as m, importlib.util as u, pathlib as p\n"
+                f"l = m.SourceFileLoader('t', {tool.__file__!r}); t = u.module_from_spec(u.spec_from_loader('t', l))\n"
+                f"l.exec_module(t); t.STATUS = p.Path({str(self.d / 'run/update.json')!r})\n"
+                f"t.run(t.Status(), ['bash', '-c', 'echo started; sleep 2; touch {done}'])\n")
+        updater = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        self.assertIn("started", updater.stdout.readline())
+        updater.kill()
+        updater.wait()
+        updater.stdout.close()
+        self.assertFalse(done.exists())         # still at it, its updater gone
+        with mock.patch.object(tool, "STATUS", self.d / "run/update.json"):
+            status = tool.Status()
+            tool.wait_for_leftover(status)
+            self.assertTrue(done.exists())
+            self.assertEqual(status.data["stage"], tool.LEFTOVER)
+            again = tool.Status()
+            tool.wait_for_leftover(again)       # gone: no waiting
+            self.assertEqual(again.data["stage"], "Starting")
 
     def test_power_cut_while_installing_is_offered_again(self):
         """The new source is in place but install.sh did not finish: "up to

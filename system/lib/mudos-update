@@ -54,6 +54,8 @@ RELEASE_FILE = ".mudos-release"
 # In SRC while its install.sh has not finished: a power cut there used to
 # leave a half-installed Mudos that said it was up to date.
 UNFINISHED = ".mudos-installing"
+STEP = "update-step"       # beside STATUS: the session of the command under way
+LEFTOVER = "Finishing what an earlier update was doing"
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 # Kept from the old source tree: what a release does not carry (Discord's SDK
 # the ISO bundles) and the shell's build folder (a rebuild only of what changed).
@@ -141,7 +143,17 @@ def offered(chan: str, have: dict) -> dict | None:
         # release keeps what it has until main catches up.
         status = _get(f"{API}/compare/{have['commit']}...{commit}").get("status")
         if status not in ("ahead", "diverged"):
-            return None
+            if not have.get("unfinished"):
+                return None
+            # Half installed, and the channel's newest is older (switched from
+            # dev to main): the same release again, to finish it.
+            rel = next((r for r in releases if isinstance(r, dict) and r.get("tag_name") == have.get("tag")), None)
+            if rel is None:
+                return None
+            tag = str(rel["tag_name"])
+            commit = str(_get(f"{API}/commits/{urllib.request.quote(tag, safe='')}")["sha"])
+            if commit != have["commit"]:
+                return None
     return {"tag": tag, "commit": commit, "name": str(rel.get("name") or tag), "url": str(rel.get("html_url") or ""),
             "published": str(rel.get("published_at") or ""), "notes": str(rel.get("body") or "")[:4000],
             "prerelease": bool(rel.get("prerelease")),
@@ -288,10 +300,41 @@ class Status:
         tmp.replace(STATUS)
 
 
+def session_alive(sid: int, proc: Path = Path("/proc")) -> bool:
+    """Whether any process of that session is left (zombies aside)."""
+    for stat in proc.glob("[0-9]*/stat"):
+        try:
+            state, _ppid, _pgrp, session = stat.read_text().rpartition(")")[2].split()[:4]
+        except (OSError, ValueError):
+            continue
+        if int(session) == sid and state not in "ZX":
+            return True
+    return False
+
+
+def wait_for_leftover(status: Status, patience: float = 3600) -> None:
+    """An updater that was killed leaves its pacman or install.sh running
+    (KillMode=process: never cut short). A second beside it would write the
+    same files, so it is waited for first."""
+    try:
+        sid = int((STATUS.parent / STEP).read_text())
+    except (OSError, ValueError):
+        return
+    end = time.monotonic() + patience
+    while session_alive(sid):
+        if status.data["stage"] != LEFTOVER:
+            status.set(stage=LEFTOVER)
+        if time.monotonic() > end:
+            raise RuntimeError("An earlier update is still working. Restart the console, then try again.")
+        time.sleep(1)
+
+
 def run(status: Status, argv: list[str], **kw) -> None:
     status.line("$ " + " ".join(argv))
+    # A session of its own, noted: what wait_for_leftover looks for.
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace", bufsize=1, **kw)
+                            errors="replace", bufsize=1, start_new_session=True, **kw)
+    (STATUS.parent / STEP).write_text(str(proc.pid))
     assert proc.stdout is not None
     for line in proc.stdout:
         status.line(line)
@@ -435,6 +478,11 @@ def recover_source() -> None:
     prev = SRC.with_name(SRC.name + ".prev")
     if not SRC.exists() and prev.is_dir():
         prev.rename(SRC)
+    failed = SRC.with_name(SRC.name + ".failed")     # cut off while a failed install.sh was put back
+    for keep in KEEP:
+        if SRC.is_dir() and (failed / keep).exists() and not (SRC / keep).exists():
+            (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(failed / keep), str(SRC / keep))
     for work in SRC.parent.glob(f".{SRC.name}-update-*"):
         for keep in KEEP:
             for staged in work.glob(f"x/*/{keep}"):
@@ -565,6 +613,7 @@ def apply(scope: str = "all") -> int:
     rel: dict | None = None
     before = installed_versions()
     try:
+        wait_for_leftover(status)
         recover_source()
         clear_stale_pacman_lock(status)
         if scope == "mudos":
