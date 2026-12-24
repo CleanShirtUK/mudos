@@ -40,6 +40,12 @@ class NoController(unittest.TestCase):
         text = (QML / "OnboardingPage.qml").read_text()
         self.assertIn("onStepChanged: Qt.callLater(() => { buttons.currentIndex = 0;", text)
 
+    def test_setup_promises_no_number_of_steps(self):
+        # "Step 3 of 6", then "Step 3 of 5": steps join while setup is open.
+        text = (QML / "OnboardingPage.qml").read_text()
+        self.assertIn('qsTr("Step %1")', text)
+        self.assertNotIn("Step %1 of", text)
+
 
 class SidePanels(unittest.TestCase):
     def test_a_panel_is_as_tall_as_what_it_says(self):

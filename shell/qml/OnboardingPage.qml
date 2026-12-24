@@ -262,7 +262,7 @@ FocusScope {
             width: Theme.hubListWidth - 2 * body.inset
             spacing: 28
             Text {
-                text: qsTr("Step %1 of %2").arg(Format.number(page.step + 1)).arg(Format.number(page.ids.length))
+                text: qsTr("Step %1").arg(Format.number(page.step + 1))   // no total: a PIN or Steam step can still join
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
