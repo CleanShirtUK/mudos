@@ -132,7 +132,7 @@ QtObject {
     property var missingArt: ({})
     function artMissing(url) { return !!url && missingArt[url] === true }
     function markArtMissing(url) { if (url) missingArt[url] = true }
-    property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, watts: 0, minutesRemaining: -1 } })
+    property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, plugged: false, watts: 0, minutesRemaining: -1 } })
 
     // The connection (network.status), kept current by network.changed: Main.qml.
     property var network: null

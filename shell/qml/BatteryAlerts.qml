@@ -19,8 +19,9 @@ QtObject {
         if (!battery || !battery.present || !(battery.percent >= 0)) return 0
         const percent = battery.percent
         const status = String(battery.status || "").toLowerCase()
-        // Full, or held short of it by a charge limit: on the charger too.
-        const plugged = battery.charging || status === "full" || status === "not charging"
+        // On the charger: charging, full, or held short of it. A charger too
+        // weak to keep up is connected too, but the battery still runs down.
+        const plugged = battery.plugged && status !== "discharging"
         rearm(percent, plugged ? marginCharging : marginJumped)
         if (plugged || status !== "discharging") return 0
         let level = 0

@@ -292,12 +292,8 @@ FocusScope {
                 value: audio.defaultSink || "Default", hint: "Change", busy: Busy.text("sound-output"), action: () => root.cycleSink() } : null,
         (handheld.battery && handheld.battery.present)
             ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
-                value: handheld.battery.percent + "%",
-                extra: handheld.battery.minutesRemaining > 0
-                          // charging, the estimate is the time until full
-                          ? Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
-                            + (handheld.battery.charging ? " to full" : " left")
-                          : handheld.battery.status || "",
+                value: qsTr("%1%").arg(Format.number(handheld.battery.percent)),
+                extra: Format.batteryLine(handheld.battery),
                 enabled: false } : null,
     ].filter(x => x)
     // Where each tile sits: {row, col}, two columns; a slider fills its row.

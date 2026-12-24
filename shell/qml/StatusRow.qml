@@ -34,56 +34,7 @@ Row {
 
     NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
 
-    // Handheld battery indicator (pure QML vector gauge + charging pulse)
-    Row {
-        id: batRow
-        readonly property var bat: (Ui.handheldStatus && Ui.handheldStatus.battery) || ({ present: false })
-        readonly property color tone: !bat.charging && bat.percent <= 15 ? Theme.bad
-                                    : bat.charging ? Theme.good : Theme.textDim
-        visible: !!bat.present && bat.percent >= 0
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 8
-
-        Item {
-            width: 34; height: 18
-            anchors.verticalCenter: parent.verticalCenter
-            Rectangle {
-                x: 0; y: 1; width: 30; height: 16; radius: 4
-                color: "transparent"
-                border.color: batRow.tone
-                border.width: 2
-                Rectangle {
-                    x: 3; y: 3
-                    width: Math.max(2, Math.round(24 * Math.max(0, Math.min(100, batRow.bat.percent || 0)) / 100))
-                    height: 10; radius: 2
-                    color: batRow.bat.charging ? Theme.good
-                         : batRow.bat.percent <= 15 ? Theme.bad : Theme.text
-                }
-            }
-            // Positive terminal nub
-            Rectangle {
-                x: 31; y: 5; width: 3; height: 8; radius: 1.5
-                color: batRow.tone
-            }
-        }
-        Text {
-            text: (batRow.bat.charging ? "+" : "") + batRow.bat.percent + "%"
-            color: batRow.tone
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            font.weight: Font.DemiBold
-            anchors.verticalCenter: parent.verticalCenter
-        }
-        Text {   // the power it draws, quieter
-            visible: batRow.bat.watts >= 0.5   // less would read "0 W"
-            leftPadding: 4
-            text: qsTr("%1 W").arg(Format.number(batRow.bat.watts || 0))
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            anchors.verticalCenter: parent.verticalCenter
-        }
-    }
+    BatteryGauge { anchors.verticalCenter: parent.verticalCenter }
 
     // Connected controllers (bundled monochrome SVG icon, no emoji tofu)
     Repeater {

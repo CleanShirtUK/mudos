@@ -11,7 +11,7 @@ TestCase {
         const a = maker.createObject(this), out = []
         for (const r of readings) {
             const plugged = String(r)[0] === "+"
-            const level = a.take({ present: true, percent: Math.abs(Number(r)), charging: plugged,
+            const level = a.take({ present: true, percent: Math.abs(Number(r)), charging: plugged, plugged: plugged,
                                    status: plugged ? "Charging" : "Discharging" })
             if (level) out.push(level)
         }
@@ -30,9 +30,23 @@ TestCase {
     // From 5 to 15: 10 and 5 can come again, 20 was never left.
     function test_partial_charge() { compare(run([20, 10, 5, "+15", 15, 10, 5]), "20 10 5 10 5") }
     function test_charged_asleep() { compare(run([10, 90, 20]), "10 20") }
+    // Held at a level by the charger counts as plugged in: a little charge is enough to warn again.
+    function test_held_rearms() {
+        const a = maker.createObject(this)
+        const at = (percent, plugged, status) => a.take({ present: true, percent: percent, charging: false, plugged: plugged, status: status })
+        compare(at(10, false, "Discharging"), 10)
+        compare(at(14, true, "Not charging"), 0)
+        compare(at(10, false, "Discharging"), 10)
+        a.destroy()
+    }
+    function test_weak_charger_still_warns() {
+        const a = maker.createObject(this)
+        compare(a.take({ present: true, percent: 9, charging: false, plugged: true, status: "Discharging" }), 10)
+        a.destroy()
+    }
     function test_not_charging_is_plugged_in() {
         const a = maker.createObject(this)
-        compare(a.take({ present: true, percent: 8, charging: false, status: "Not charging" }), 0)
+        compare(a.take({ present: true, percent: 8, charging: false, plugged: true, status: "Not charging" }), 0)
         compare(a.take({ present: true, percent: 8, charging: false, status: "Unknown" }), 0)
         compare(a.take({ present: false, percent: -1 }), 0)
         compare(a.take(null), 0)

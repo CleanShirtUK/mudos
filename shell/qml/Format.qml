@@ -32,6 +32,17 @@ QtObject {
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
                   local: qsTr("Your games") })[id] || id
     }
+    // What the console's battery is doing (handheld.status's battery): the
+    // time to full only while it charges, the time left only while it runs
+    // down. On the charger but held short of full, it is just plugged in.
+    function batteryLine(b) {
+        const mins = b.minutesRemaining
+        const time = !(mins > 0) ? "" : mins < 60 ? qsTr("%1m").arg(number(mins))
+                   : qsTr("%1h %2m").arg(number(Math.floor(mins / 60))).arg(number(mins % 60))
+        if (b.charging) return time ? qsTr("%1 to full").arg(time) : qsTr("Charging")
+        if (String(b.status || "").toLowerCase() === "discharging") return time ? qsTr("%1 left").arg(time) : ""
+        return b.plugged ? qsTr("Plugged in") : ""
+    }
     // A few short facts on one line of text, told apart by space alone (Facts
     // is the same as an item, each fact kept whole). Three at most.
     function spaced(list) {

@@ -1073,7 +1073,7 @@ Window {
         })
     }
     Timer {
-        interval: 30000
+        interval: 10000   // the charger shows soon after it is plugged in
         running: Backend.connected && (Ui.hardwareProfile === "handheld" || (Ui.handheldStatus && Ui.handheldStatus.battery && Ui.handheldStatus.battery.present))
         repeat: true
         onTriggered: home.loadHandheldStatus()

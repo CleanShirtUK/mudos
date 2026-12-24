@@ -150,6 +150,37 @@ class TestHandheldHardware(unittest.TestCase):
             (hw / "hwmon0/power1_cap").write_text("11000000\n")
             self.assertEqual(read_tdp_watts(hw), 11)
 
+    def test_battery_on_the_charger(self) -> None:
+        def read(status: str, supplies: dict, capacity: int = 96) -> dict:
+            with tempfile.TemporaryDirectory() as td:
+                for name, files in {"BAT1": {"type": "Battery", "status": status, "capacity": capacity, "power_now": 9000000,
+                                             "energy_now": 20000000, "energy_full": 40000000}, **supplies}.items():
+                    (Path(td) / name).mkdir()
+                    for key, value in files.items():
+                        (Path(td) / name / key).write_text(f"{value}\n")
+                return read_battery(Path(td))
+
+        ac = {"ACAD": {"type": "Mains", "online": 1}}
+        off = {"ACAD": {"type": "Mains", "online": 0}}
+        bat = read("Charging", ac, 50)
+        self.assertTrue(bat["plugged"] and bat["charging"])
+        self.assertGreater(bat["minutesRemaining"], 0)
+        for status in ("Not charging", "Full"):     # held short of full, or full
+            bat = read(status, ac)
+            self.assertTrue(bat["plugged"], status)
+            self.assertFalse(bat["charging"], status)
+            self.assertEqual(bat["minutesRemaining"], -1, status)
+        self.assertFalse(read("Discharging", off)["plugged"])
+        weak = read("Discharging", ac)              # a charger that can't keep up
+        self.assertTrue(weak["plugged"])
+        self.assertFalse(weak["charging"])
+        self.assertTrue(read("Not charging", {"usb": {"type": "USB", "online": 1}, **off})["plugged"])
+        self.assertFalse(read("Not charging", off)["plugged"])     # unplugged a moment ago
+        # A controller charging from the console is not the console's charger.
+        self.assertFalse(read("Discharging", {"pad": {"type": "USB", "scope": "Device", "online": 1}})["plugged"])
+        for status, plugged in (("Charging", True), ("Not charging", True), ("Full", True), ("Discharging", False), ("Unknown", False)):
+            self.assertEqual(read(status, {})["plugged"], plugged, status)   # no Mains entry
+
     def test_handheld_rpcs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ctx = _make_ctx(td, profile="handheld")
