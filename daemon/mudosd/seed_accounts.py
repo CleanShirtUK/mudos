@@ -251,6 +251,36 @@ def set_reg_section(text: str, key: str, body: list[str]) -> str:
     return "\n".join(out) + "\n"
 
 
+# One line of a value as Wine writes it. It wraps only binary data, each line
+# but the last ending in a backslash; control characters are always escaped.
+_REG_TEXT = r'"(?:[^"\\\x00-\x1f\x7f\x85\u2028\u2029]|\\[^\x00-\x1f\x7f\x85\u2028\u2029])*"'
+_REG_HEX = r"[0-9a-fA-F]{2}(?:,[0-9a-fA-F]{2})*"
+_REG_WHOLE = re.compile(rf"(?:@|{_REG_TEXT})=(?:(?:str\([0-9a-f]+\):)?{_REG_TEXT}|dword:[0-9a-fA-F]{{8}}"
+                        rf"|hex(?:\([0-9a-f]+\))?:(?:{_REG_HEX})?)")
+_REG_WRAPPED = re.compile(rf"(?:@|{_REG_TEXT})=hex(?:\([0-9a-f]+\))?:(?:{_REG_HEX},)?\\")
+_REG_MORE = re.compile(rf"[ \t]+{_REG_HEX},\\")
+_REG_LAST = re.compile(rf"[ \t]+{_REG_HEX}")
+
+
+def reg_values(lines: list[Any]) -> list[str]:
+    """The whole values among ``lines``, unchanged, wrapped ones with all their
+    lines (B38). Anything else is dropped, so a damaged seed can neither open
+    another section nor leave half a value."""
+    out: list[str] = []
+    part: list[str] = []
+    for line in map(str, lines):
+        if part and _REG_MORE.fullmatch(line):
+            part.append(line)
+        elif part and _REG_LAST.fullmatch(line):
+            out += [*part, line]
+            part = []
+        else:
+            part = [line] if _REG_WRAPPED.fullmatch(line) else []
+            if _REG_WHOLE.fullmatch(line):
+                out.append(line)
+    return out
+
+
 def machine_guid(system_reg: str) -> str:
     for line in reg_section(system_reg, CRYPTOGRAPHY_KEY) or []:
         if m := re.match(r'^"MachineGuid"="([0-9A-Fa-f-]{36})"$', line.strip()):
@@ -553,7 +583,7 @@ def apply_battlenet_runtime(prefix: Path, entry: dict[str, Any]) -> bool:
     reg = root / "user.reg"
     if not reg.is_file() or wineserver_running(prefix):
         return False
-    body = [str(line) for line in entry.get("unifiedAuth") or [] if str(line).startswith('"')]
+    body = reg_values(entry.get("unifiedAuth") or [])
     if not body:
         return True   # nothing to put in: done
     text = reg.read_text(encoding="utf-8", errors="surrogateescape")

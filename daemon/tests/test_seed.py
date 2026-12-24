@@ -69,6 +69,19 @@ SYSTEM_REG = """WINE REGISTRY Version 2
 [Software\\\\Microsoft\\\\Windows NT] 1
 """
 
+# A token as Wine writes one: 186 bytes over eight lines (B38).
+TOKEN = bytes((i * 37 + 11) % 256 for i in range(186))
+
+
+def wrapped_token(name: str = "0123456789abcdef0123456789abcdef01234567", data: bytes = TOKEN) -> list[str]:
+    lines, line = [], f'"{name}"=hex:'
+    for i, byte in enumerate(data):
+        line += f"{byte:02x}" + ("," if i + 1 < len(data) else "")
+        if len(line) > 76 and i + 1 < len(data):
+            lines.append(line + "\\")
+            line = "  "
+    return [*lines, line]
+
 
 def signed_in_home(home: Path) -> None:
     """A staging home signed in to a few stores and both launcher runtimes."""
@@ -155,6 +168,33 @@ class RegistryTest(unittest.TestCase):
                          "11111111-2222-3333-4444-555555555555")
         with self.assertRaises(ValueError):
             sa.set_machine_guid(SYSTEM_REG, "nope")
+
+    def test_machine_guid_keeps_wrapped_neighbours(self):
+        """B38: the other seeded registry value is one line; wrapped ones beside it stay."""
+        beside = wrapped_token("Beside")
+        reg = SYSTEM_REG.replace('"MachineGuid"', "\n".join(beside) + '\n"MachineGuid"')
+        out = sa.set_machine_guid(reg, "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(sa.machine_guid(out), "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(sa.reg_values(sa.reg_section(out, sa.CRYPTOGRAPHY_KEY))[:len(beside)], beside)
+
+    def test_values_are_kept_whole_and_unchanged(self):
+        good = [*wrapped_token(), '"A"="with \\"quotes\\" and \\\\"', '@="x"', '"N"=dword:0000001f',
+                '"E"=hex:', '"M"=hex(7):41,00', '"S"=str(2):"%PATH%"', '"Next"=hex:\\', "  01,02"]
+        self.assertEqual(sa.reg_values(good), good)
+
+    def test_only_values_pass(self):
+        token = wrapped_token()
+        for bad in (["[Software\\\\Wine]"],
+                    ["#time=1"], [""], ["evil"], ["  01,02"],                 # nothing to continue
+                    ['"A"="b"\n[Software\\\\Evil]\n"C"="d"'],                  # a header inside one line
+                    ['"A"="b"\r[Evil]'], ['"A"="b\u2028[Evil]"'], ['"A"="b" [Evil]'],
+                    ['"A"=hex:01,\\\n[Evil]\\'], ['"A"="open'], ['"A"=hex:zz'],
+                    token[:-1],                                              # cut short
+                    token[:2] + ["[Software\\\\Evil]"] + token[2:],            # broken by a header
+                    token[:2] + ["  01,02\n[Evil]"]):
+            with self.subTest(bad=bad):
+                self.assertEqual(sa.reg_values(bad), [])
+        self.assertEqual(sa.reg_values([*token[:3], '"B"="1"']), ['"B"="1"'])
 
     def test_registry_is_replaced_whole(self):
         """P2-19: a failed write leaves the old registry and its mode."""
@@ -315,6 +355,43 @@ class UnlockTest(unittest.TestCase):
         self.assertIn('"WebToken"="secret-web-token"', sa.reg_section((bn / "user.reg").read_text(), sa.UNIFIED_AUTH_KEY))
         self.assertTrue((bn / "drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config").is_file())
         self.assertEqual(self.ctx.seed.rpc_status()["runtimesPending"], [])
+
+    def _seed_battlenet(self, change=None):
+        """Collect a wrapped token, carry it on a stick, unlock it and put it
+        in: the console's registry before and after."""
+        src = Path(tempfile.mkdtemp())
+        signed_in_home(src)
+        reg = src / "Games/prefixes/battlenet-client/user.reg"
+        reg.write_text(USER_REG.replace('"WebToken"="secret-web-token"\n"Account"="12345"', "\n".join(wrapped_token())))
+        payload = sa.collect_accounts(sa.Roots.for_home(src), include={sa.BATTLENET_RUNTIME}, keyring=False)
+        if change:
+            change(payload["accounts"][sa.BATTLENET_RUNTIME]["unifiedAuth"])
+        sa.write_private(self.bundle, sa.encrypt_bundle(payload, "424242", n=FAST_N))
+        self.assertTrue(self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))["ok"])
+        bn = self.home / "Games/prefixes/battlenet-client"
+        bn.mkdir(parents=True)
+        before = "WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n\"Version\"=\"win10\"\n"
+        (bn / "user.reg").write_text(before)
+        with mock.patch.object(sa, "wineserver_running", return_value=False):
+            self.assertEqual(self.ctx.seed.apply_pending_runtimes(), [sa.BATTLENET_RUNTIME])
+        return reg.read_bytes(), before, (bn / "user.reg").read_bytes()
+
+    def test_wrapped_token_arrives_byte_for_byte(self):
+        """B38: only its first line did, and Battle.net then dropped the sign-in."""
+        source, _, got = self._seed_battlenet()
+        token = "\n".join(wrapped_token()).encode()
+        self.assertGreater(token.count(b"\n"), 3)
+        self.assertIn(b"\n" + token + b"\n", source)
+        header = b"[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\UnifiedAuth]"
+        section = got.split(header, 1)[1].split(b"\n", 1)[1]
+        self.assertEqual(section, token + b"\n\n")
+        digits = section.split(b"hex:", 1)[1].replace(b"\\\n", b"").replace(b" ", b"").strip()
+        self.assertEqual(bytes.fromhex(digits.replace(b",", b"").decode()), TOKEN)
+
+    def test_damaged_token_writes_nothing_else(self):
+        _, before, got = self._seed_battlenet(
+            lambda lines: lines.insert(2, "[Software\\\\Wine]\n\"Version\"=\"evil\""))
+        self.assertEqual(got.decode(), before)
 
     def test_runtime_waits_for_wineserver(self):
         self.run_(self.ctx.seed.rpc_unlock_accounts("424242"))
