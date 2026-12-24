@@ -94,6 +94,7 @@ FocusScope {
                 page.shell.toast(n === 1 ? qsTr("Signed in to 1 account") : qsTr("Signed in to %1 accounts").arg(Format.number(n)), "good")
                 page.past("pin")
             } else {
+                Sounds.play("pin-wrong")
                 pinEntry.message = r.reason === "pin"
                     ? qsTr("That PIN does not match the one Mudos Desktop showed.")
                     : (r.message || qsTr("The accounts could not be unlocked."))
@@ -176,7 +177,7 @@ FocusScope {
 
     Keys.onPressed: (event) => {
         if (page.finishing) event.accepted = true
-        else if (Buttons.is(event, Buttons.b) && step > 0) { step--; event.accepted = true }
+        else if (Buttons.is(event, Buttons.b) && step > 0) { Sounds.play("back"); step--; event.accepted = true }
         else if (Buttons.is(event, Buttons.start) && (at === "framegen" || at === "bc250" || at === "pin" || at === "steam")) { step++; event.accepted = true }   // skip
         else if (event.key === Buttons.y && at === "pin" && (page.unlocking || Busy.on("seed-discard"))) event.accepted = true
         else if (event.key === Buttons.y && at === "pin") {

@@ -19,6 +19,7 @@ FocusScope {
 
     function go(p) {
         history = history.concat([{ page: current, sel: sel, sub: sub }])
+        Sounds.play("space-right")
         arrive(p, 0, 0)
     }
     function back() {
@@ -28,6 +29,7 @@ FocusScope {
         if (!history.length) { if (current.kind !== "index") arrive({ num: 100, kind: "index" }, 0, 0); return }
         const h = history[history.length - 1]
         history = history.slice(0, -1)
+        Sounds.play("space-left")
         arrive(h.page, h.sel, h.sub)
     }
     function arrive(p, s, su) {

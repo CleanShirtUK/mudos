@@ -38,7 +38,6 @@ FocusScope {
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) menu.forceActiveFocus() })
     function power(method) {
         close()
-        Sounds.play(method === "system.sleep" ? "sleep" : "power-off")
         shell.power(method)
     }
 

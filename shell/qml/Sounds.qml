@@ -78,12 +78,43 @@ QtObject {
         if (!list || !list.length) return
         const now = Date.now(), since = now - (playedAt[id] || 0)
         if (since >= 0 && since < (gaps[id] || 0)) return
+        // One press, one sound: what it leads to (a page, a question, the
+        // game) is heard, and not the press on top of it. No waiting: the
+        // lesser one is stopped before it is heard.
+        const rank = lesser.includes(id) ? 0 : id.endsWith("-close") ? 1 : 2
+        if (turn) {
+            if (rank <= turn.rank) return
+            turn.effect.stop()
+        } else Qt.callLater(endTurn)
         playedAt[id] = now
         // Another variant each time.
         const others = list.length > 1 ? list.filter(e => e !== last) : list
         const e = last = others[Math.floor(Math.random() * others.length)]
+        turn = { rank: rank, effect: e }
         e.volume = level
         e.play()
+    }
+    readonly property var lesser: ["move", "move-shelf", "edge", "wrap", "slider", "confirm", "back"]
+    property var turn: null     // what has played since the last press or event
+    function endTurn() { turn = null }
+    // Called as a direction is pressed on a view that moves itself (a grid):
+    // sounds the step it then takes, or the edge. A selection that moves for
+    // another reason (new games, a filter) stays silent.
+    function step(view, event, list) {   // list: a plain one, up and down only
+        if (!(list ? [] : [Qt.Key_Left, Qt.Key_Right]).concat([Qt.Key_Up, Qt.Key_Down]).includes(event.key)) return
+        const from = view.currentIndex, held = event.isAutoRepeat
+        Qt.callLater(() => {
+            if (!view || !view.activeFocus) return
+            const by = Math.abs(view.currentIndex - from)
+            if (by) play(by > 1 ? "move-shelf" : "move")
+            else if (!held) play("edge")
+        })
+    }
+    // How long a sound needs before the console goes quiet: 0 when it won't be
+    // heard (off, silent, no file, a file that did not load).
+    function lead(id, ms) {
+        return enabled && level > 0 && !Gamescope.gameInFront
+               && (effects[id] || []).some(e => e.status === SoundEffect.Ready) ? ms : 0
     }
     // Only boot-wait goes on until it is stopped.
     function stop(id) { for (const e of effects[id] || []) e.stop() }

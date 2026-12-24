@@ -369,6 +369,8 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            const end = event.key === Qt.Key_Right ? count - 1 : event.key === Qt.Key_Left ? 0 : -1
+            if (currentIndex === end && !event.isAutoRepeat) Sounds.play("edge")
             if (!tab.current) {
                 if (Buttons.is(event, Buttons.a)) { tab.shell.takeFirstStep(); event.accepted = true }
                 return

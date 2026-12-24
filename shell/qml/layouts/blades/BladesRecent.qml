@@ -97,6 +97,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(list, event, true)
             if (!blade.current) {
                 if (Buttons.is(event, Buttons.a)) { blade.shell.takeFirstStep(); event.accepted = true }
                 return

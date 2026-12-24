@@ -14,10 +14,11 @@ FocusScope {
     function showTab(i) { if (i > 0 && sections.itemAt(i)) { chosen = i; open(i) } else { section = -1; chosen = 0; menu.forceActiveFocus() } }
     function open(i) {
         sections.itemAt(i).made = true
+        Sounds.play("space-right")   // in from the menu; back to it is the other way
         section = i
         Qt.callLater(() => { const it = sections.itemAt(i); if (it && it.item) it.item.forceActiveFocus() })
     }
-    function close() { chosen = section; section = -1; menu.forceActiveFocus() }
+    function close() { Sounds.play("space-left"); chosen = section; section = -1; menu.forceActiveFocus() }
 
     GameFilter { id: recent; installedOnly: true; sort: "recent" }
     readonly property var lastGame: { recent.revision; return recent.count ? recent.get(0) : null }

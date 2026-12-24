@@ -99,6 +99,7 @@ SubPage {
         keyNavigationEnabled: true
         model: page.shown
         Keys.onPressed: (event) => {
+            Sounds.step(list, event, true)
             if (event.key === Buttons.x) {
                 page.show = page.show === "all" ? "unlocked" : page.show === "unlocked" ? "locked" : "all"
                 list.currentIndex = 0

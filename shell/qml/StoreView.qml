@@ -392,6 +392,7 @@ FocusScope {
                 else view.openCategory(currentIndex)
             }
             Keys.onPressed: (event) => {
+                Sounds.step(categories, event)
                 if (Buttons.is(event, Buttons.a)) { activate(); event.accepted = true }
                 else if (event.key === Qt.Key_Up && spotlight.visible && currentIndex < columns) { spotlight.forceActiveFocus(); event.accepted = true }
             }
@@ -486,6 +487,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             if (Buttons.is(event, Buttons.a)) { view.open(view.current); event.accepted = true }
         }
     }

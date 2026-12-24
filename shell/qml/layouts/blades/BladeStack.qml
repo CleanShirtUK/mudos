@@ -72,6 +72,7 @@ FocusScope {
         if (sweeping) { sweepAnim.stop(); land() }
         const old = current
         forward = i > old
+        Sounds.play(forward ? "space-right" : "space-left")
         sweepOld = old
         sweepFrom = innerOf(i, old)
         sweepTo = forward ? innerOf(i, i) : innerOf(old, i)

@@ -11,7 +11,7 @@ TestCase {
         Themes.base = ["move-1", "move-2", "move-3", "confirm", "launch", "launch-short", "guide-open", "boot-wait"]
             .map(n => "sounds/" + n + ".wav")
         Motion.reduced = false; Gamescope.gameInFront = false
-        Sounds.playedAt = ({})
+        Sounds.playedAt = ({}); Sounds.turn = null
         Themes.changed()
     }
     function files(id) { return (Sounds.effects[id] || []).map(e => e.source.toString().replace("file:///", "").replace("sounds/", "")).join(" ") }
@@ -36,13 +36,13 @@ TestCase {
     function test_held_direction() {
         for (let i = 0; i < 20; i++) { Sounds.play("move"); wait(20) }
         verify(plays("move") >= 2 && plays("move") <= 5, plays("move"))
-        Sounds.play("confirm"); Sounds.play("confirm")
+        wait(1); Sounds.play("confirm"); wait(1); Sounds.play("confirm")
         compare(plays("confirm"), 2)
     }
     function test_never_the_same_variant_twice() {
         let before = null
         for (let i = 0; i < 30; i++) {
-            Sounds.playedAt = ({}); Sounds.play("move")
+            Sounds.playedAt = ({}); wait(1); Sounds.play("move")
             verify(Sounds.last !== before)
             before = Sounds.last
         }
@@ -55,8 +55,42 @@ TestCase {
     }
     function test_reduced_motion_plays_the_short_one() {
         Motion.reduced = true
-        Sounds.play("launch"); Sounds.play("confirm")
+        Sounds.play("launch"); wait(1); Sounds.play("confirm")
         compare([plays("launch"), plays("launch-short"), plays("confirm")], [0, 1, 1])
+    }
+    // One press, one sound: the bigger of the two, whichever came first.
+    function test_one_press_one_sound() {
+        Sounds.play("confirm"); Sounds.play("guide-open")
+        verify(!Sounds.effects["confirm"][0].playing)
+        verify(Sounds.effects["guide-open"][0].playing)
+        wait(1)
+        Sounds.play("launch"); Sounds.play("confirm"); Sounds.play("guide-open")
+        compare([plays("launch"), plays("confirm"), plays("guide-open")], [1, 1, 1])
+    }
+    ListView {   // no key behaviour of its own here: the test moves it
+        id: view
+        model: 9
+        currentIndex: 3
+    }
+    function test_a_view_sounds_only_what_a_press_does() {
+        view.forceActiveFocus()
+        view.currentIndex = 5; wait(1)
+        compare(plays("move"), 0)                 // moved by itself
+        Sounds.step(view, { key: Qt.Key_Down, isAutoRepeat: false }); view.currentIndex = 6; wait(1)
+        compare(plays("move"), 1)
+        Sounds.step(view, { key: Qt.Key_F13, isAutoRepeat: false }); view.currentIndex = 7; wait(1)
+        compare(plays("move"), 1)                 // not a direction
+    }
+    // Sleep and power off wait for their sound, and never for one that is not there.
+    function test_power_waits_only_for_a_sound() {
+        compare(Sounds.lead("power-off", 750), 0)      // no file
+        compare(Sounds.lead("launch", 750), 750)
+        Sounds.effects["launch"][0].status = 3         // did not load
+        compare(Sounds.lead("launch", 750), 0)
+        Themes.changed()
+        Sounds.level = 0
+        compare(Sounds.lead("launch", 750), 0)
+        Sounds.level = 0.6
     }
     function test_the_wait_goes_round_until_stopped() {
         Sounds.play("boot-wait")

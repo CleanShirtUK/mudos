@@ -199,7 +199,8 @@ ListView {
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
             const i = step(event.key === Qt.Key_Up ? -1 : 1)
-            if (i >= 0) { currentIndex = i; event.accepted = true }
+            if (i >= 0) { currentIndex = i; Sounds.play("move"); event.accepted = true }
+            else if (!event.isAutoRepeat) Qt.callLater(() => { if (list.activeFocus) Sounds.play("edge") })
             return
         }
         const item = selected
@@ -211,6 +212,7 @@ ListView {
         if (item && item.enabled !== false) {
             if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && item.adjust) {
                 item.adjust(event.key === Qt.Key_Left ? -1 : 1)
+                Sounds.play("slider")
                 event.accepted = true
                 return
             }

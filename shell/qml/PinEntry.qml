@@ -25,10 +25,11 @@ FocusScope {
     function clear() { pin = ""; cursor = 4 }
     function type(k) {
         if (busy) return
-        if (k === "back") { pin = pin.slice(0, -1); return }
+        if (k === "back") { if (pin) Sounds.play("key-delete"); pin = pin.slice(0, -1); return }
         if (k === "ok") { if (pin.length === length) submitted(pin); return }
         if (pin.length >= length) return
         pin += k
+        Sounds.play("pin-digit")
         if (pin.length === length) submitted(pin)
     }
 

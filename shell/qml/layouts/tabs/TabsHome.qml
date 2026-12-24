@@ -10,6 +10,7 @@ FocusScope {
     readonly property var tabs: [qsTr("Home"), qsTr("Library"), qsTr("Ready to install"), qsTr("Store"), qsTr("Friends"), qsTr("System")]
 
     function showTab(i) {
+        if (i !== tab) Sounds.play(i > tab ? "space-right" : "space-left")
         tab = (i + tabs.length) % tabs.length
         content.children[tab].forceActiveFocus()
     }

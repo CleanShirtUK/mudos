@@ -51,14 +51,15 @@ FocusScope {
         const d = digits.slice()
         d[i] = (d[i] + delta + 10) % 10
         digits = d
+        Sounds.play("pin-digit")
         error = ""
     }
     function pair() {
         busy = true
         Backend.call("streaming.pair", { pin: digits.join(""), pairingId: request.id }, (r, e) => {
             busy = false
-            if (e) { error = e; return }
-            shell.toast((request.name || "Your device") + " is paired. Pick Console in Moonlight to play.", "good")
+            if (e) { error = e; Sounds.play("pin-wrong"); return }
+            shell.toast((request.name || "Your device") + " is paired. Pick Console in Moonlight to play.", "good", "", "paired")
             close(false)
         })
     }

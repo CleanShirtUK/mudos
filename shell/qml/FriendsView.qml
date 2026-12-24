@@ -164,6 +164,7 @@ FocusScope {
         preferredHighlightEnd: height * 0.7
         highlightRangeMode: ListView.ApplyRange
         Keys.onPressed: (event) => {
+            Sounds.step(list, event, true)
             if (Buttons.is(event, Buttons.a) && view.rows[currentIndex]) { view.openRow(view.rows[currentIndex]); event.accepted = true }
         }
 

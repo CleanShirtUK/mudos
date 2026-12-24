@@ -37,7 +37,7 @@ SubPage {
         target: Backend
         function onNotification(method, params) {
             if (method === "companion.paired") {
-                page.shell.toast(qsTr("%1 paired. Open the page on it to send files.").arg(params.name), "good")
+                page.shell.toast(qsTr("%1 paired. Open the page on it to send files.").arg(params.name), "good", "", "paired")
                 page.load(true)       // the code was used: offer another
             } else if (method === "companion.changed") {
                 page.status = Object.assign({}, page.status, { devices: params.devices })

@@ -89,6 +89,7 @@ SubPage {
         MoreBelow { view: list; drop: 18 }
         keyNavigationEnabled: true
         Keys.onPressed: (event) => {
+            Sounds.step(list, event, true)
             const job = rows[currentIndex]
             if (Buttons.is(event, Buttons.a) && job && page.pausable(job)) {
                 page.shell.pauseDownload(job); event.accepted = true

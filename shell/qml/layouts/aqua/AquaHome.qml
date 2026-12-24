@@ -17,6 +17,7 @@ FocusScope {
     function openSpace(i) {
         if (i < 0 || i > 5) return
         spaces.itemAt(i).made = true
+        if (i !== last) Sounds.play(i > last ? "space-right" : "space-left")
         open = i; last = i
         dock.selected = i
         Qt.callLater(focusWindow)

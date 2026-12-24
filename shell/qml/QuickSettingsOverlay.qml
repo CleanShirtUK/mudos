@@ -180,6 +180,7 @@ FocusScope {
         if (Buttons.is(event, Buttons.b)) {
             if (view !== "main") {
                 view = "main"
+                Sounds.play("back")
                 Qt.callLater(root.focusMain)
             } else {
                 closed()
@@ -430,18 +431,19 @@ FocusScope {
             Keys.onPressed: (event) => {
                 const t = mainList.tile
                 if (!t) return
-                if (event.key === Qt.Key_Up) event.accepted = move(-1, 0) || root.atHome
-                else if (event.key === Qt.Key_Down) event.accepted = move(1, 0) || root.atHome
+                if (event.key === Qt.Key_Up) { const ok = move(-1, 0); Sounds.play(ok ? "move" : "edge"); event.accepted = ok || root.atHome }
+                else if (event.key === Qt.Key_Down) { const ok = move(1, 0); Sounds.play(ok ? "move" : "edge"); event.accepted = ok || root.atHome }
                 else if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
                     const d = event.key === Qt.Key_Left ? -1 : 1
-                    if (t.kind === "slider" && t.step && t.enabled !== false) t.step(d)
-                    else if (!move(0, d) && t.step) t.step(d)
+                    if (t.kind === "slider" && t.step && t.enabled !== false) { t.step(d); Sounds.play("slider") }
+                    else if (move(0, d)) Sounds.play("move")
+                    else if (t.step) { t.step(d); Sounds.play("slider") }
                     event.accepted = true
                 } else if (Buttons.is(event, Buttons.a)) {
-                    if (t.action && t.enabled !== false) t.action()
+                    if (t.action && t.enabled !== false) { Sounds.play("confirm"); t.action() }
                     event.accepted = true
                 } else if (event.key === Buttons.x && t.toggle) {
-                    t.toggle(); event.accepted = true
+                    Sounds.play(t.on ? "toggle-off" : "toggle-on"); t.toggle(); event.accepted = true
                 }
             }
             Item {

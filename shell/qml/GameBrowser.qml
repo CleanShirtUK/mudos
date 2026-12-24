@@ -318,6 +318,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(itemGrid, event)
             if (Buttons.is(event, Buttons.a) && browser.items[currentIndex]) {
                 browser.itemOpened(browser.items[currentIndex]); event.accepted = true
             }
@@ -403,6 +404,7 @@ FocusScope {
             }
         }
         Keys.onPressed: (event) => {
+            Sounds.step(grid, event)
             const g = games.get(currentIndex)
             if (!g.id) return
             // OBS-01: A opens the game's page; X plays or installs.

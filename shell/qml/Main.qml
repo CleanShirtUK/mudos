@@ -42,8 +42,16 @@ Window {
     // No time limit: a sleep is only answered once it wakes.
     function power(method) {
         const said = method === "system.sleep" ? qsTr("Going to sleep…") : method === "system.restart" ? qsTr("Restarting…") : qsTr("Turning off…")
-        if (Busy.run("power", said, method, {}, null, { limit: Infinity })) toast(said, "info", "", "", method === "system.sleep" ? 1500 : 8000)
+        const id = Busy.begin("power", said, { limit: Infinity })
+        if (!id) return
+        const sleep = method === "system.sleep"
+        toast(said, "info", "", sleep ? "sleep" : "power-off", sleep ? 1500 : 8000)
+        // Its sound ends before the console does.
+        powerSoon.interval = Sounds.lead(sleep ? "sleep" : "power-off", 750)
+        powerSoon.go = () => Busy.call("power", id, method, {}, null, { limit: Infinity })
+        powerSoon.restart()
     }
+    Timer { id: powerSoon; property var go: null; onTriggered: go() }
     // Frame generation's multiplier, from a Guide: done(its new status).
     function nextMultiplier(fg, done) {
         if (!frameGenActive(fg)) { restartWithFrameGen(fg); return }
@@ -1393,6 +1401,7 @@ Window {
     }
 
     Component.onCompleted: {
+        if (!Sounds.enabled) console.info("sounds: off")   // makes Sounds now: its files are ready before the boot sound
         Gamescope.registerHome(home)
         Gamepad.target = home
         Qt.callLater(Gamepad.focusTarget)   // once the window is actually shown
