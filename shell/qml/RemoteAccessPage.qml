@@ -41,7 +41,7 @@ SubPage {
     aside: ({
         title: menu.selected && menu.selected.key ? menu.selected.key.name : qsTr("Remote access"),
         about: menu.selected && menu.selected.key
-             ? qsTr("This computer can sign in to the console while remote access is on. Its key's fingerprint: %1").arg(menu.selected.key.fingerprint || "—")
+             ? qsTr("This computer can sign in to the console while remote access is on. Its key's fingerprint: %1").arg(menu.selected.key.id || "—")
              : qsTr("For support and developers. Leave it off if unsure. A computer at home can control the console with typed commands (SSH), once you have let it in here. Saving the logs works without it."),
         facts: page.status.enabled && page.keys.length ? [
             { label: qsTr("Type this on the computer"), value: page.status.command || "—" },
@@ -69,7 +69,7 @@ SubPage {
               text: k.name, detail: qsTr("Remove"), key: k,
               busy: Busy.text("remote-key:" + k.id),
               action: () => confirm.ask(qsTr("Remove %1?").arg(k.name),
-                  qsTr("That computer can no longer sign in to the console."), qsTr("Remove"),
+                  qsTr("That computer can no longer sign in to the console. Its key's fingerprint: %1").arg(k.id), qsTr("Remove"),
                   () => Busy.run("remote-key:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id }, r => {
                   page.status = r; page.shell.toast(qsTr("%1 removed").arg(k.name), "good")
               }), true) })))
