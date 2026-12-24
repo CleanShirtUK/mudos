@@ -24,6 +24,8 @@ import ssl
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -58,6 +60,7 @@ LOG_GAMEPASS_RE = re.compile(
     re.IGNORECASE,
 )
 BATTLENET_QUIET_WINDOWS = (r"^Battle\.net",)
+LOGIN_SITE = "https://account.battle.net/login/en/"     # what the client itself signs in with
 _MAIN_WINDOW_RE = re.compile(
     r"Attempting to show main window\..*?isExpectingLogin=(true|false)",
     re.IGNORECASE,
@@ -179,14 +182,41 @@ def parse_install_log(text: str, uid: str) -> dict[str, Any]:
     }
 
 
+UNREACHABLE = "Can't reach Battle.net. Check the internet connection, then try again."
+
+
+def _says_offline(text: str) -> bool:
+    """The client's last word on it. For an install that has already failed
+    only: it may be offline for a moment while it starts."""
+    states = _OFFLINE_RE.findall(text)
+    return bool(states) and states[-1].lower() == "true"
+
+
+def _battlenet_answers() -> bool:
+    """Whether Battle.net's sign-in site is up and in reach."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(LOGIN_SITE, headers={"User-Agent": "mudos"}), timeout=8):
+            return True
+    except urllib.error.HTTPError as err:
+        return err.code < 500 and err.code != 429
+    except (OSError, ValueError):       # no network, no name, a bad certificate
+        return False
+
+
 def not_started_reason(text: str) -> str:
     """Why a confirmed install never began to download. Offline, the client's
-    Start Install stays greyed out. Its last word on that counts, and only
-    here: it may be offline for a moment while it starts."""
-    states = _OFFLINE_RE.findall(text)
-    if states and states[-1].lower() == "true":
-        return "Can't reach Battle.net. Check the internet connection, then try again."
+    Start Install stays greyed out."""
+    if _says_offline(text):
+        return UNREACHABLE
     return "Battle.net did not start downloading after confirming installation."
+
+
+async def _unless_unreachable(text: str, reason: str) -> str:
+    """`reason`, unless the network is why. A client with no cached login never
+    logs isOffline: it stays on a login page that did not load (UAT 2026-12-24)."""
+    if _says_offline(text) or not await asyncio.to_thread(_battlenet_answers):
+        return UNREACHABLE
+    return reason
 
 
 def parse_launch_log(text: str, uid: str) -> dict[str, Any]:
@@ -1188,17 +1218,16 @@ class BattleNetProvider(ManagedLauncher):
                         rate=state["rate"],
                     )
                 elif now - start_ts > 60.0:
-                    raise ProviderError(
-                        "Battle.net did not open the install flow. Make sure your Xbox account is linked in System › Accounts."
-                    )
+                    raise ProviderError(await _unless_unreachable(
+                        text, "Battle.net did not open the install flow. "
+                              "Make sure your Xbox account is linked in System › Accounts."))
 
                 if flow_seen_at > 0.0 and not state["started"] and click_attempts >= 8 and now - last_click_at > 6.0:
                     raise ProviderError(not_started_reason(text))
 
                 if bnet_proc.returncode is not None:
-                    raise ProviderError(
-                        f"Battle.net closed before finishing installation (exit code {bnet_proc.returncode})."
-                    )
+                    raise ProviderError(await _unless_unreachable(
+                        text, f"Battle.net closed before finishing installation (exit code {bnet_proc.returncode})."))
         finally:
             if bnet_proc is not None and bnet_proc.returncode is None:
                 await self._send_ipc("--exec=shutdown", display=display, timeout=6.0)

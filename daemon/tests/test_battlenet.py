@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -747,9 +748,11 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(find_job(u_job["id"]).state, "done")
         self.assertFalse(installed_dir.exists())
 
-    async def _install_with_log(self, *offline: str, starts: bool = False) -> list[int]:
+    async def _install_with_log(self, *offline: str, starts: bool = False, flow: bool = True,
+                                exits: bool = False, answers: bool = True) -> list[int]:
         """install() against a client that logs these isOffline values, then
-        opens its install dialog; a click starts the download only if `starts`."""
+        opens its install dialog (if `flow`) or closes (if `exits`); a click
+        starts the download only if `starts`. `answers`: Battle.net does."""
         log_dir = self.bnet.wine_root / "drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         for old in log_dir.glob("*.log"):
@@ -772,8 +775,10 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             if Path(str(argv[0])).name != "Xvfb":
                 session_log.write_text("".join(
                     f"I [LoginController] {{Main}} Offline mode changed (isOffline={v})\n" for v in offline)
-                    + "I [InstallFlow] {Main} Starting InstallFlow. uid=wlby region=\n")
+                    + ("I [InstallFlow] {Main} Starting InstallFlow. uid=wlby region=\n" if flow else ""))
                 self._stop_client = stop
+                if exits:
+                    proc.returncode = 3
             return proc
 
         async def click(_display: str) -> bool:
@@ -792,6 +797,7 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
         fast = SimpleNamespace(**{**vars(time), "monotonic": lambda: real() * 100})   # its 6 s wait, in 60 ms
         with patch.object(bn.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
                 patch.object(bn, "_pick_xvfb_display", return_value=":98"), patch.object(bn, "time", fast), \
+                patch.object(bn, "_battlenet_answers", return_value=answers), \
                 patch.object(bn.asyncio, "create_subprocess_exec", side_effect=fake_spawn), \
                 patch.object(self.bnet, "account", new=AsyncMock(return_value={"name": "me"})), \
                 patch.object(self.bnet, "_click_install_dialog", side_effect=click), \
@@ -810,6 +816,26 @@ class BattleNetProviderTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(offline), self.assertRaises(ProviderError) as err:
                 await self._install_with_log(*offline)
             self.assertEqual(str(err.exception), want)
+
+    async def test_no_install_flow_or_a_closed_client_names_the_network_when_out_of_reach(self):
+        self._make_runtime_ready(with_token=True)
+        for how, reachable in (({"flow": False}, "Xbox account is linked"), ({"exits": True}, "exit code 3")):
+            for offline, answers, want in (((), False, bn.UNREACHABLE), ((), True, reachable),
+                                           (("true",), True, bn.UNREACHABLE), (("false",), True, reachable),
+                                           (("true", "false"), True, reachable),
+                                           (("true", "false"), False, bn.UNREACHABLE)):
+                with self.subTest(how=how, offline=offline, answers=answers), \
+                        self.assertRaises(ProviderError) as err:
+                    await self._install_with_log(*offline, answers=answers, **how)
+                self.assertIn(want, str(err.exception))
+
+    def test_battlenet_answers(self):
+        def http(code: int) -> urllib.error.HTTPError:
+            return urllib.error.HTTPError("https://x", code, "", None, None)
+        for raised, want in ((http(403), True), (http(503), False), (http(429), False),
+                             (urllib.error.URLError("no name"), False), (TimeoutError(), False)):
+            with self.subTest(raised), patch.object(bn.urllib.request, "urlopen", side_effect=raised):
+                self.assertIs(bn._battlenet_answers(), want)
 
     async def test_offline_at_first_does_not_fail_an_install(self):
         self._make_runtime_ready(with_token=True)
