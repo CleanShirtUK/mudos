@@ -39,6 +39,7 @@ SubPage {
             { label: qsTr("Graphics"), value: page.info.gpu || "" },
             { label: qsTr("Memory"), value: page.info.memory ? Format.bytes(page.info.memory) : "" },
             { label: qsTr("System"), value: page.info.os || "" },
+            { label: qsTr("Kernel"), value: page.info.kernel || "" },
         ] })
 
     DetailPanel {

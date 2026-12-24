@@ -197,10 +197,10 @@ SubPage {
           }, { limit: 60000 }) },
         { key: "safe", text: qsTr("Reset to safe settings"),
           danger: true,
-          subtitle: qsTr("Undoes all tuning"),
+          subtitle: qsTr("Cores, speeds and fan"),
           action: () => resetConfirm.ask(
               qsTr("Reset to safe settings?"),
-              qsTr("The graphics cores, the speeds and the fan go back to how they were at the start."),
+              qsTr("The graphics cores, the graphics speed and the fan go back to normal now, the processor speed the next time the console starts. The spare processor cores and the graphics memory stay as they are."),
               qsTr("Reset"),
               () => page.change("safe", qsTr("Resetting…"), "bc250.safeDefaults", {}, () => page.shell.toast(qsTr("Safe settings restored"), "good")),
               true
