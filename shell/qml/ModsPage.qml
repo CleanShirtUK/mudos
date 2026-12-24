@@ -65,6 +65,7 @@ SubPage {
 
     // What is changing (a mod's id, an archive or the method), for its row to say.
     property string changing: ""
+    property string profileError: ""        // the installed mods could not be read
     readonly property string changeText: busy && changing ? qsTr("Working…") : ""
     function call(method, args, after) {
         if (busy) return
@@ -73,6 +74,7 @@ SubPage {
         Backend.call("mods." + method, Object.assign({ gameId: gameId }, args), (result, error) => {
             if (error) page.shell.toast(error, "bad")
             else page.profile = result
+            if (method === "status") page.profileError = error || ""
             busy = false
             changing = ""
             if (after) after()
@@ -156,7 +158,7 @@ SubPage {
                 rows.push({ key: "all", text: qsTr("All mods"), enabled: !page.busy,
                             action: () => { page.homeKey = "all"; page.find("", null) } })
                 rows.push({ key: "manage", text: qsTr("Manage installed mods"), enabled: !page.busy,
-                            detail: Format.number(page.profile.mods.length), action: () => {
+                            detail: page.profileError ? "" : Format.number(page.profile.mods.length), action: () => {
                                 page.initialBrowse = false
                                 page.homeKey = "manage"
                                 page.level = "manage"
@@ -231,6 +233,9 @@ SubPage {
             }
             rows.push({ text: qsTr("Find more mods"), enabled: !page.busy,
                         action: () => page.returnHome() })
+            if (page.profileError)
+                rows.push({ text: qsTr("Could not read your installed mods"), subtitle: page.profileError,
+                            enabled: !page.busy, action: () => page.call("status", {}) })
             for (let i = 0; i < page.profile.mods.length; ++i) {
                 const mod = page.profile.mods[i]
                 rows.push({
