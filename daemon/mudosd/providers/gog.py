@@ -372,7 +372,9 @@ class GogProvider(Provider):
             def wipe_new() -> None:
                 for p in list(target.iterdir()):
                     if p not in before and p.is_dir():
-                        if not (p / f"goggame-{gid}.info").exists() and not (p / "game" / f"goggame-{gid}.info").exists():
+                        # Whole, or another game that came here meanwhile.
+                        if not any(p.glob("goggame-*.info")) and not any(p.glob("game/goggame-*.info")) \
+                                and not (p / ".mudos.json").exists():
                             shutil.rmtree(p, ignore_errors=True)
             await asyncio.shield(asyncio.to_thread(wipe_new))
             raise

@@ -86,6 +86,8 @@ class InterruptedDownloadTest(unittest.TestCase):
         async def stream(argv, on_line):
             (target / "New Game").mkdir()
             (target / "New Game" / "part.bin").write_bytes(b"x" * 10)
+            (target / "Moved Here").mkdir()         # another game, meanwhile
+            (target / "Moved Here" / "goggame-8.info").write_text("{}")
             raise asyncio.CancelledError()
 
         job = SimpleNamespace(resumable=True, update=lambda **k: None)
@@ -96,5 +98,6 @@ class InterruptedDownloadTest(unittest.TestCase):
         self.assertFalse(job.resumable)
         self.assertFalse((target / "New Game").exists())
         self.assertTrue((target / "Done Game").exists())
+        self.assertTrue((target / "Moved Here").exists())
         self.assertTrue(wiped_on)
         self.assertNotIn(main, wiped_on)
