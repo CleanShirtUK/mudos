@@ -109,11 +109,11 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return "Paused ·\u00a0" + Format.sourceName(g)
+                if (tab.currentRunning) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
-                if (!g.installed) parts.push("Recently added ·\u00a0Available to install")
+                if (!g.installed) parts.push(qsTr("Recently added"), qsTr("Available to install"))
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
-                return parts.join("  ·\u00a0")
+                return Format.spaced(parts)
             }
             color: Qt.rgba(1, 1, 1, 0.88)
             font.family: Theme.font

@@ -129,8 +129,8 @@ SubPage {
                     text: busy ? busy : modelData.state === "failed" ? qsTr("Failed: %1").arg(modelData.error)
                         : modelData.state === "queued" ? qsTr("Waiting")
                         : modelData.state === "paused" ? qsTr("Paused") + (modelData.progress > 0 && modelData.resumable !== false ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
-                        : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "  " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
-                                                          + (modelData.rate > 0 ? "  ·  " + Format.bytes(modelData.rate) + qsTr("/s") : "")
+                        : modelData.state === "running" ? (modelData.stage || qsTr("Working")) + (modelData.progress >= 0 ? "\u00a0\u00a0\u00a0 " + qsTr("%1%").arg(Format.number(modelData.progress * 100)) : "")
+                                                          + (modelData.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(modelData.rate) + qsTr("/s") : "")
                         : modelData.state === "done" ? (modelData.kind === "uninstall" ? qsTr("Removed") : qsTr("Installed"))
                         : qsTr("Cancelled")
                     color: busy ? Theme.textDim : modelData.state === "failed" ? Theme.bad : modelData.state === "done" ? Theme.good : Theme.textDim
@@ -150,8 +150,7 @@ SubPage {
                         const queued = Backend.jobs.filter(x => x.state === "queued")
                         const place = j.state === "queued" ? queued.findIndex(x => x.id === j.id) + 1 : 0
                         const kept = (j.state === "paused" || j.state === "queued") && j.downloaded > 0 && j.resumable !== false ? Format.bytes(j.downloaded) + " kept" : ""
-                        return [source, size, kept, place === 1 ? "next" : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""]
-                            .filter(x => x).join("  ·  ")
+                        return Format.spaced([source, [size, kept].filter(x => x).join(", "), place === 1 ? "next" : place > 1 ? qsTr("%1 in line").arg(Format.number(place)) : ""])
                     }
                     color: Theme.textDim
                     font.family: Theme.font

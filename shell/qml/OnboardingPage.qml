@@ -222,7 +222,7 @@ FocusScope {
               { label: qsTr("Code 1 of 2"), value: page.steamAccount ? qsTr("Approved") : qsTr("Library and downloads"),
                 tone: page.steamAccount ? "good" : "" },
               { label: qsTr("Code 2 of 2"),
-                value: page.steamClient ? (page.steam.client.settingUp ? qsTr("Approved · setting up in the background") : qsTr("Approved"))
+                value: page.steamClient ? (page.steam.client.settingUp ? qsTr("Approved, setting up in the background") : qsTr("Approved"))
                                         : qsTr("Background runtime for DRM games"),
                 tone: page.steamClient ? "good" : "" },
           ],

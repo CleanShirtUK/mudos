@@ -74,7 +74,7 @@ FocusScope {
         if (j.state === "queued") return "Waiting"
         const pct = j.progress >= 0 ? qsTr("%1%").arg(Format.number(j.progress * 100)) : ""
         const rate = j.rate > 0 ? qsTr("%1 MB/s").arg(Format.number(j.rate / 1e6, 1)) : ""
-        return [j.stage || "Downloading", pct, rate].filter(x => x).join(" · ")
+        return Format.spaced([j.stage || "Downloading", pct, rate])
     }
     // Progress as it happens, while the panel is open.
     Connections {
@@ -240,11 +240,13 @@ FocusScope {
           } },
         { label: "Downloads", kind: "tile", span: 1, icon: "download",
           on: root.jobs.some(j => j.state === "running"),
-          // The figures first: a long title is cut short, never the percentage.
+          // The figure beside the label: a long title is cut short, never that.
+          extraFirst: true,   // on one line (Blades), where the end is what is cut
+          extra: root.jobs.length && root.jobs[0].state === "running" && root.jobs[0].progress >= 0
+                 ? qsTr("%1%").arg(Format.number(root.jobs[0].progress * 100)) : "",
           value: !root.jobs.length ? "None"
                  : root.jobs[0].state !== "running" ? root.jobs.length + " waiting"
-                 : (root.jobs[0].progress >= 0 ? Math.round(root.jobs[0].progress * 100) + "% · " : "")
-                   + (root.jobs.length > 1 ? root.jobs.length + " downloads" : root.jobs[0].title),
+                 : root.jobs.length > 1 ? root.jobs.length + " downloads" : root.jobs[0].title,
           hint: "Show",
           action: () => {
               root.view = "downloads"
@@ -268,8 +270,8 @@ FocusScope {
         bc250
             ? { label: "Fan", kind: "tile", span: 1, icon: "fan", on: true,
                 busy: Busy.text("fan"),
-                value: root.fanName((bc250.fan && bc250.fan.preset) || "balanced")
-                       + (bc250.sensors && bc250.sensors.cpuTempC != null ? " · " + Format.temperature(bc250.sensors.cpuTempC) : ""),
+                value: root.fanName((bc250.fan && bc250.fan.preset) || "balanced"),
+                extra: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "",
                 hint: "Change", action: () => root.cycleBc250Fan() } : null,
         handheld.supported
             ? { label: "Refresh rate", kind: "tile", span: 1, icon: "display", on: true,
@@ -290,12 +292,12 @@ FocusScope {
                 value: audio.defaultSink || "Default", hint: "Change", busy: Busy.text("sound-output"), action: () => root.cycleSink() } : null,
         (handheld.battery && handheld.battery.present)
             ? { label: "Battery", kind: "tile", span: 1, icon: "battery", on: handheld.battery.percent > 20,
-                value: handheld.battery.percent + "%"
-                       + (handheld.battery.minutesRemaining > 0
+                value: handheld.battery.percent + "%",
+                extra: handheld.battery.minutesRemaining > 0
                           // charging, the estimate is the time until full
-                          ? " · " + Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
+                          ? Math.floor(handheld.battery.minutesRemaining / 60) + "h " + (handheld.battery.minutesRemaining % 60) + "m"
                             + (handheld.battery.charging ? " to full" : " left")
-                          : handheld.battery.status ? " · " + handheld.battery.status : ""),
+                          : handheld.battery.status || "",
                 enabled: false } : null,
     ].filter(x => x)
     // Where each tile sits: {row, col}, two columns; a slider fills its row.
@@ -320,7 +322,7 @@ FocusScope {
           action: () => Busy.run("wifi-leave", qsTr("Disconnecting…"), "system.wifiDisconnect", {}, r => { if (r) root.wifi = r }) } : null,
     ].filter(x => x).concat(wifi.enabled ? (wifi.networks || []).map(n => ({
         text: n.ssid,
-        subtitle: (n.active ? "Connected" : n.saved ? "Saved" : n.secured ? "Secured" : "Open") + " · " + n.signal + "%",
+        subtitle: (n.active ? "Connected" : n.saved ? "Saved" : n.secured ? "Secured" : "Open") + ", " + n.signal + "%",
         busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "",
         enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
         action: () => {
@@ -343,8 +345,8 @@ FocusScope {
           action: () => Busy.run("bluetooth-scan", qsTr("Scanning…"), "system.bluetoothScan", { seconds: 6 }, r => { if (r) root.bt = r }) } : null,
     ].filter(x => x).concat(bt.powered ? (bt.devices || []).map(d => ({
         text: d.name || d.address,
-        subtitle: (d.connected ? "Connected · A disconnects" : d.paired ? "Paired · A connects" : "Discovered · A pairs")
-                  + (d.isController ? " · Controller" : ""),
+        subtitle: (d.connected ? "Connected, A disconnects" : d.paired ? "Paired, A connects" : "Discovered, A pairs")
+                  + (d.isController ? ", controller" : ""),
         busy: Busy.about("bluetooth-device") === d.address ? Busy.text("bluetooth-device") : "",
         enabled: !Busy.on("bluetooth-device") && !Busy.on("bluetooth"),
         action: () => {
@@ -503,14 +505,16 @@ FocusScope {
                         }
                         Text {
                             id: tValue
-                            // sliders: the value top-right; tiles: under the label
+                            // Top right: a slider's value, or a tile's second fact
+                            // (a tile's own value sits under the label).
                             anchors { right: parent.right; rightMargin: 24; top: parent.top; topMargin: 18 }
-                            visible: tileItem.slider
-                            text: tileItem.slider ? tileItem.modelData.busy || tileItem.modelData.value : ""
-                            color: Theme.text
+                            visible: text !== ""
+                            text: tileItem.slider ? tileItem.modelData.busy || tileItem.modelData.value
+                                : tileItem.modelData.busy ? "" : tileItem.modelData.extra || ""
+                            color: tileItem.slider ? Theme.text : Theme.textDim
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall
-                            font.weight: Font.DemiBold
+                            font.weight: tileItem.slider ? Font.DemiBold : Font.Normal
                         }
                         Text {
                             visible: !tileItem.slider
@@ -574,7 +578,7 @@ FocusScope {
                       topMargin: 158; bottomMargin: 118 }
             rowHeight: 70
             items: root.tiles.map(t => ({
-                tile: t, text: t.label, detail: t.value, enabled: t.enabled, busy: t.busy,
+                tile: t, text: t.label, detail: Format.spaced(t.extraFirst ? [t.extra, t.value] : [t.value, t.extra]), enabled: t.enabled, busy: t.busy,
                 action: t.action, adjust: t.kind === "slider" ? t.step : null, alternate: t.toggle
             }))
         }

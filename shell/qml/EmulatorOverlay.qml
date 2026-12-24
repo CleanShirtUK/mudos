@@ -120,7 +120,7 @@ FocusScope {
                 : root.rows.map(row => ({
                     text: row.title, detail: root.choiceLabel(row, row.value), help: root.timing(row),
                     subtitle: row.pending && !row.overridden && row.activeValue
-                              ? "In use · " + root.choiceLabel(row, row.activeValue) : "",
+                              ? "In use: " + root.choiceLabel(row, row.activeValue) : "",
                     enabled: !root.saving, action: () => root.choose(row)
                   })).concat([{
                       text: root.scope === "game" ? "Use system defaults" : "Restore Mudos defaults",

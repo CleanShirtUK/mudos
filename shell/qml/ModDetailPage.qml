@@ -85,7 +85,7 @@ SubPage {
             options.title = qsTr("Choose a download")
             options.rows = files.map(file => ({
                 label: file.name,
-                value: [file.version, Format.bytes(file.size)].filter(Boolean).join(" · "),
+                value: [file.version, Format.bytes(file.size)].filter(Boolean).join(", "),
                 action: () => confirmInstall(file.id, file.name)
             }))
             options.show()

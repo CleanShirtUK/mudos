@@ -95,7 +95,7 @@ SubPage {
         const envKeys = Object.keys(page.opts.env || {})
         facts.push({ label: "Settings for the game", value: envKeys.length ? envKeys.length + " set" : "None" })
         if (page.tuning && page.tuning.umuId)
-            facts.push({ label: "Community fix", value: (page.tuning.hasFix ? "Used · " : "None yet · ") + page.tuning.umuId,
+            facts.push({ label: "Community fix", value: (page.tuning.hasFix ? "Used, " : "None yet, ") + page.tuning.umuId,
                          tone: page.tuning.hasFix ? "good" : "" })
         return ({
             title: "How it starts",
@@ -162,7 +162,7 @@ SubPage {
         const envKeys = Object.keys(envObj)
         items.push({
             key: "env", text: "Add a setting (advanced)",
-            subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join("  ·  ") : "An environment variable, as NAME=value, a fix guide may ask for",
+            subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join(", ") : "An environment variable, as NAME=value, a fix guide may ask for",
             detail: envKeys.length ? String(envKeys.length) : "Add",
             action: () => page.openOsk("env", "")
         })

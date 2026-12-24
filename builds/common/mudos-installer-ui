@@ -58,9 +58,9 @@ def needs_charger() -> bool:
 GAMEPAD_MOD_PATH = Path(__file__).resolve().with_name("mudos-installer-gamepad.py")
 
 PROFILE_META = {
-    "pc": ("Standard PC Edition", "CachyOS + Gamescope + Mudos Console (AMD · Intel · NVIDIA)"),
-    "bc250": ("ASRock BC-250 Edition", "BC-250 Kernel · CU Unlock · SMU OC · Adaptive Cooling"),
-    "handheld": ("Handheld Edition (Steam Deck)", "Deckify Kernel · InputPlumber · scx_lavd · Touch UI"),
+    "pc": ("Standard PC Edition", "CachyOS + Gamescope + Mudos Console (AMD, Intel, NVIDIA)"),
+    "bc250": ("ASRock BC-250 Edition", "BC-250 Kernel, CU Unlock, SMU OC, Adaptive Cooling"),
+    "handheld": ("Handheld Edition (Steam Deck)", "Deckify Kernel, InputPlumber, scx_lavd, Touch UI"),
 }
 
 INSTALLER_CSS = """
@@ -506,7 +506,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                       margin_top=22, margin_bottom=14, margin_start=36, margin_end=36)
         brand = Gtk.Label(label="MUDOS OS INSTALLER", xalign=0)
         brand.add_css_class("mudos-row-title")
-        self.step_pill = Gtk.Label(label="Step 1 of 4 · Welcome", xalign=1, hexpand=True)
+        self.step_pill = Gtk.Label(label="Step 1 of 4: Welcome", xalign=1, hexpand=True)
         self.step_pill.add_css_class("mudos-row-sub")
         top.append(brand)
         top.append(self.step_pill)
@@ -590,7 +590,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             seed_parts.append("Home Saves")
         if seed_parts:
             badge = Gtk.Label(
-                label="✓ Pre-seeded USB config detected: " + " · ".join(seed_parts),
+                label="✓ Pre-seeded USB config detected: " + ", ".join(seed_parts),
                 wrap=True, justify=Gtk.Justification.CENTER,
             )
             badge.add_css_class("mudos-pill-seed")
@@ -912,15 +912,15 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _show_screen(self, name: str) -> None:
         self.stack.set_visible_child_name(name)
         meta: dict[str, tuple[str, float, list[tuple[str, str]]]] = {
-            "welcome": ("Step 1 of 4 · Welcome", 0.20, [("dpad", "Navigate"), ("a", "Select / Tap")]),
-            "network": ("Step 2 of 4 · Internet", 0.45, [("dpad", "Choose Network"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
-            "wifi_osk": ("Step 2 of 4 · Wi-Fi Password", 0.45, [("dpad", "Keys"), ("a", "Type"), ("x", "Delete"), ("y", "Show/Hide"), ("start", "Connect"), ("b", "Cancel")]),
-            "disks": ("Step 3 of 4 · Target Drive", 0.70, [("dpad", "Choose Drive"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
-            "mode": ("Step 3 of 4 · Installation Mode", 0.72, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
-            "size": ("Step 3 of 4 · Space for Mudos", 0.73, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
-            "confirm": ("Step 3 of 4 · Confirm", 0.75, [("dpad", "Choose"), ("a", "Confirm"), ("b", "Cancel")]),
-            "installing": ("Step 4 of 4 · Installing Mudos OS", 0.88, [("", "Installing Mudos OS — do not power off")]),
-            "done": ("Complete · Ready to Boot", 1.00, [("a", "Restart into Mudos OS")]),
+            "welcome": ("Step 1 of 4: Welcome", 0.20, [("dpad", "Navigate"), ("a", "Select / Tap")]),
+            "network": ("Step 2 of 4: Internet", 0.45, [("dpad", "Choose Network"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
+            "wifi_osk": ("Step 2 of 4: Wi-Fi Password", 0.45, [("dpad", "Keys"), ("a", "Type"), ("x", "Delete"), ("y", "Show/Hide"), ("start", "Connect"), ("b", "Cancel")]),
+            "disks": ("Step 3 of 4: Target Drive", 0.70, [("dpad", "Choose Drive"), ("a", "Select"), ("x", "Rescan"), ("b", "Back")]),
+            "mode": ("Step 3 of 4: Installation Mode", 0.72, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
+            "size": ("Step 3 of 4: Space for Mudos", 0.73, [("dpad", "Choose"), ("a", "Select"), ("b", "Back")]),
+            "confirm": ("Step 3 of 4: Confirm", 0.75, [("dpad", "Choose"), ("a", "Confirm"), ("b", "Cancel")]),
+            "installing": ("Step 4 of 4: Installing Mudos OS", 0.88, [("", "Installing Mudos OS — do not power off")]),
+            "done": ("Complete: Ready to Boot", 1.00, [("a", "Restart into Mudos OS")]),
         }
         pill, frac, hints = meta.get(name, ("Mudos OS Installer", 0.5, []))
         self.step_pill.set_text(pill)
@@ -1072,7 +1072,7 @@ class InstallerWindow(Adw.ApplicationWindow):
 
                 for net in nets[:12]:
                     lock = "Secured" if net["secured"] else "Open"
-                    sub = f"{'Connected · ' if net['active'] else ''}{lock} · Signal {net['signal']}%"
+                    sub = f"{'Connected, ' if net['active'] else ''}{lock}, Signal {net['signal']}%"
                     row = self._make_row_button(net["ssid"], sub, lambda n=net: self._select_wifi(n))
                     self.wifi_list_box.append(row)
                     focus.append(row)
@@ -1138,7 +1138,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             for d in disks:
                 row = self._make_row_button(
                     f"{d['model']} ({d['size_gb']} GiB)",
-                    f"Device: {d['path']}   ·   Bus: {d['tran']}",
+                    f"Device: {d['path']}, Bus: {d['tran']}",
                     lambda disk=d: self._confirm_disk(disk),
                 )
                 self.disk_list_box.append(row)
@@ -1269,7 +1269,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         default_idx = 0
         for i, gib in enumerate(along.get("presets") or []):
             title = f"{gib} GiB for Mudos" + ("  (maximum)" if gib == along["max_gib"] else "")
-            sub = (f"{along['partition']} shrinks to about {max(0, size_gib - gib)} GiB · "
+            sub = (f"{along['partition']} shrinks to about {max(0, size_gib - gib)} GiB, "
                    + ("includes the 24 GiB recovery partition" if gib >= 64 else "no on-disk recovery partition"))
             row = self._make_row_button(title, sub, lambda g=gib: self._plan_alongside(
                 disk, ["--mode", "alongside", "--shrink", along["partition"], "--size-gib", str(g)], back="size"))

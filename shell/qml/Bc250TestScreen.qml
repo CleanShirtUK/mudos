@@ -94,7 +94,7 @@ FocusScope {
             spacing: 26
 
             Text {
-                text: root.guide && !root.results ? "GUIDED TUNING · STEP " + root.guide.step + " OF " + root.guide.of
+                text: root.guide && !root.results ? "GUIDED TUNING, STEP " + root.guide.step + " OF " + root.guide.of
                       : root.guide ? "GUIDED TUNING" : "BC-250 HARDWARE"
                 color: Theme.accent
                 font.family: Theme.font

@@ -80,7 +80,7 @@ SubPage {
             return { text: "Spare processor cores", detail: "Needs an update", enabled: false,
                      subtitle: "Two more processor cores, tested before they are kept" }
         if (running)
-            return { text: "Stop the processor test", detail: "8 cores · on trial",
+            return { text: "Stop the processor test", detail: "8 cores, on trial",
                      subtitle: hw.test.stage || "Testing all 16 threads",
                      action: () => page.stopTest("cores") }
         if (c.state === "refused")
@@ -88,13 +88,13 @@ SubPage {
                      subtitle: "This board's cores were turned off at the factory in a way that suggests a fault",
                      action: () => page.change("cores", qsTr("Resetting the cores…"), "bc250.coresStock") }
         if (c.state === "fellBack" || c.state === "failed")
-            return { text: "Spare processor cores", detail: (c.cpus >= 16 ? 8 : 6) + " of 8 · didn't start",
+            return { text: "Spare processor cores", detail: (c.cpus >= 16 ? 8 : 6) + " of 8, didn't start",
                      subtitle: c.state === "failed" ? "They could not be turned on" : "The last start with them did not finish",
                      action: () => resetConfirm.ask("Try the spare cores again?",
                          "They turn on at the next start. If it does not finish, the console starts with 6 and shows recovery.",
                          "Try again", () => page.change("cores", qsTr("Getting them ready…"), "bc250.coresRetry", {}, restart), false) }
         if (c.mode === "trial" && c.cpus >= 16)
-            return { text: "Test the spare processor cores", detail: "8 cores · on trial",
+            return { text: "Test the spare processor cores", detail: "8 cores, on trial",
                      subtitle: "Five minutes on all 16 threads; kept only if every result is right",
                      action: () => page.change("cores", qsTr("Starting the test…"), "bc250.coresTest") }
         if (c.mode === "trial" || c.mode === "on" && c.cpus < 16)
@@ -190,7 +190,7 @@ SubPage {
           subtitle: "How fast graphics may run when a game needs it",
           action: () => page.cycleGpu() },
         { key: "memory", text: "Graphics memory",
-          detail: (hw.memory ? hw.memory.gttGb : 14) + " GB" + (hw.memory && hw.memory.rebootRequired ? " · restart to use" : ""),
+          detail: (hw.memory ? hw.memory.gttGb : 14) + " GB" + (hw.memory && hw.memory.rebootRequired ? ", restart to use" : ""),
           subtitle: "Memory games may use for graphics, after a restart",
           action: () => page.cycleMemory() },
         { text: kyty.installed ? "Update the PS5 emulator" : "Install the PS5 emulator",
@@ -238,7 +238,7 @@ SubPage {
               tone: hw.cu && hw.cu.activeCus >= 36 ? "good" : "" },
             { label: "Graphics memory", value: (hw.memory ? hw.memory.gttGb : 14) + " GB",
               tone: hw.memory && hw.memory.rebootRequired ? "warn" : "" },
-            { label: "PS5 emulator", value: kyty.installed ? ("Ready · " + (kyty.gamesCount || 0) + (kyty.gamesCount === 1 ? " game" : " games")) : "Not installed",
+            { label: "PS5 emulator", value: kyty.installed ? ("Ready, " + (kyty.gamesCount || 0) + (kyty.gamesCount === 1 ? " game" : " games")) : "Not installed",
               tone: kyty.installed ? "good" : "" },
             { label: "Emulator version", value: kyty.installed && kyty.version ? kyty.version : "—" },
         ],

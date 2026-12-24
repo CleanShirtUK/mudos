@@ -174,7 +174,7 @@ FocusScope {
         text: browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden"
               // The Library: what is on the console now (Available installs, the Store finds).
-              : !browser.availableMode ? "installed · ready to play"
+              : !browser.availableMode ? "installed, ready to play"
               : browser.shownCount === 1 ? "game" : "games")
         color: Theme.textDim
         font.family: Theme.font
@@ -197,7 +197,7 @@ FocusScope {
             return p
         }
         visible: parts.length > 0
-        text: parts.join("   ·   ")
+        text: Format.spaced(parts)
         color: Theme.accent
         font.family: Theme.font
         font.pixelSize: Theme.textSmall

@@ -955,7 +955,7 @@ function render(st) {{
     const li = document.createElement("li");
     const info = document.createElement("div");
     info.innerHTML = "<b>" + esc(d.name) + "</b><br><small style='color:#9aa1b2'>" + esc(d.address)
-      + (d.isController ? " · Controller" : "") + (d.connected ? " · Connected" : d.paired ? " · Paired" : "") + "</small>";
+      + (d.isController ? ", controller" : "") + (d.connected ? ", connected" : d.paired ? ", paired" : "") + "</small>";
     const btn = document.createElement("button");
     btn.textContent = d.connected ? "Connected" : "Pair & Connect";
     btn.disabled = !!d.connected;

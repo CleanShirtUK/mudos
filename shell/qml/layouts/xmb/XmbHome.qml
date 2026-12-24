@@ -68,7 +68,7 @@ FocusScope {
                 ? { title: Sources.shelfName(s), subtitle: "Sign in to " + s.provider.name, icon: "key",
                     signIn: s.provider }
                 : { title: Sources.shelfName(s), icon: "bag",
-                    subtitle: s.platform ? s.provider.name + " · " + s.platform.games + " games" : s.provider.name,
+                    subtitle: s.platform ? s.provider.name + ", " + s.platform.games + " games" : s.provider.name,
                     folder: folderOf({ provider: s.provider.id, platform: s.platform ? s.platform.id : "",
                                        notInstalledOnly: true, sort: "title" },
                                      Sources.shelfName(s), "bag") }
@@ -91,7 +91,7 @@ FocusScope {
                                           { shell: home.shell, network: n }) }))
         const friends = (social.friends || []).map(f => ({
             title: f.name + (f.unread ? "  (" + f.unread + " new)" : ""), icon: "user",
-            subtitle: state(f) + " · " + Format.providerName(f.network),
+            subtitle: state(f) + ", " + Format.providerName(f.network),
             action: () => home.shell.push(Qt.resolvedUrl("../../FriendPage.qml"), { shell: home.shell, friend: f }) }))
         const all = { title: "All friends", subtitle: "Every network, with who's online", icon: "people",
                       action: () => home.shell.push(Qt.resolvedUrl("../../SocialPage.qml"), { shell: home.shell }) }

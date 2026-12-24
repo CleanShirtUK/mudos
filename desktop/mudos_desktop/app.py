@@ -36,7 +36,7 @@ class UsbCreatorWindow(Adw.ApplicationWindow):
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_title_widget(
-            Adw.WindowTitle(title="Mudos USB Stick Creator", subtitle="PC · BC-250 · Handheld OS Installer")
+            Adw.WindowTitle(title="Mudos USB Stick Creator", subtitle="PC, BC-250, Handheld OS Installer")
         )
         menu = Gio.Menu()
         menu.append("Open Mudos Game Launcher", "win.open_launcher")

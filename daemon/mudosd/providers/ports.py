@@ -135,7 +135,10 @@ class Within:
 
     def update(self, *, force: bool = False, **fields) -> None:
         if fields.get("stage") and fields["stage"] != self._step:
-            fields["stage"] = f"{self._step} · {fields['stage']}"
+            stage = str(fields["stage"])
+            if stage.split()[0].endswith("ing"):   # "…, downloading"
+                stage = stage[0].lower() + stage[1:]
+            fields["stage"] = f"{self._step}, {stage}"
         self._job.update(force=force, **fields)
 
     def __getattr__(self, name: str):
@@ -385,7 +388,7 @@ class PortsProvider(Provider):
         raw_name = str(entry.get("name") or "").strip()
         project = str(entry.get("projectName") or "").strip()
         consoles = [CONSOLE_NAMES.get(c, c) for c in entry.get("consoles") or []]
-        console_str = " · ".join(consoles)
+        console_str = ", ".join(consoles)
         games_list = entry.get("games") or []
 
         # Clean title: prefer the underlying game title when single-game, or strip ugly
@@ -417,7 +420,7 @@ class PortsProvider(Provider):
             designation = "Native Port"
             kind_desc = f"{console_str} Native PC Port" if console_str else "Native PC Port"
 
-        subheading = f"{project} · {kind_desc}" if project and project.lower() != title.lower() else kind_desc
+        subheading = f"{project}, {kind_desc}" if project and project.lower() != title.lower() else kind_desc
         return title, designation, subheading
 
     def _card(self, entry: dict, needs: list[dict], installed: set[str]) -> dict:

@@ -75,7 +75,7 @@ class ModsDialog(Adw.Dialog):
             self.catalogue.add(row)
 
     def _catalogue_row(self, mod):
-        subtitle = " · ".join(text for text in (mod.get("author"), mod.get("source")) if text)
+        subtitle = ", ".join(text for text in (mod.get("author"), mod.get("source")) if text)
         row = Adw.ActionRow(title=mod["name"], subtitle=subtitle, use_markup=False)
         ready = mod.get("installed") and (not mod["version"] or mod["installed"] == mod["version"])
         if mod.get("chooseFile"):

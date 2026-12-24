@@ -77,7 +77,7 @@ SubPage {
                 text: prof.name,
                 subtitle: prof.builtin
                     ? (prof.description || "Built-in profile")
-                    : ("Custom profile · LS " + (prof.leftStick || "wasd").toUpperCase() + ", RS " + (prof.rightStick || "mouse").toUpperCase()),
+                    : ("Custom profile, LS " + (prof.leftStick || "wasd").toUpperCase() + ", RS " + (prof.rightStick || "mouse").toUpperCase()),
                 detail: prof.builtin ? "Built-in" : "Edit",
                 action: () => {
                     if (prof.builtin) {

@@ -578,7 +578,7 @@ class LocalGameProvider(Provider):
                 continue
             for mnt in sorted(base.iterdir()):
                 if mnt.is_dir() and os.path.ismount(mnt):
-                    out[f"usb:{mnt.name}"] = (f"USB · {mnt.name}", mnt)
+                    out[f"usb:{mnt.name}"] = (f"USB, {mnt.name}", mnt)
         downloads = Path.home() / "Downloads"
         if downloads.is_dir():
             out["downloads"] = ("Downloads", downloads)

@@ -77,30 +77,36 @@ class GameDetailDialog(Adw.Dialog):
         if self.game.get("developer"):
             meta_parts.append(str(self.game["developer"]))
         compat = self.game.get("compat") or {}
+        runs = []
         if compat.get("label"):
             clbl = str(compat.get("plain") or compat["label"])
             if compat.get("upstream"):
                 clbl += f" ({compat['upstream']})"
             elif compat.get("deckLabel"):
-                clbl += f" · {compat['deckLabel']}"
-            meta_parts.append(clbl)
+                clbl += f", {compat['deckLabel']}"
+            runs.append(clbl)
         # Its size: installed, or to download (when the store says).
-        if self.game.get("installed") and self.game.get("installSize"):
-            meta_parts.append(format_bytes(self.game["installSize"]) + " installed")
-        elif not self.game.get("installed") and (self.game.get("downloadSize") or self.game.get("installSize")):
-            meta_parts.append(format_bytes(self.game.get("downloadSize") or self.game["installSize"]) + " download")
+        size = []
+        away = ""
         if self.game.get("installed") and self.game.get("storageName") and self.game.get("storageId") not in ("", "internal", None):
-            lbl = f"{self.game['storageName']} (Disconnected)" if self.game.get("driveDisconnected") else f"On {self.game['storageName']}"
-            meta_parts.append(lbl)
+            away = f"{self.game['storageName']}, disconnected" if self.game.get("driveDisconnected") else f"on {self.game['storageName']}"
+        if self.game.get("installed") and self.game.get("installSize"):
+            size.append(f"{format_bytes(self.game['installSize'])} {away or 'installed'}")
+        elif not self.game.get("installed") and (self.game.get("downloadSize") or self.game.get("installSize")):
+            size.append(format_bytes(self.game.get("downloadSize") or self.game["installSize"]) + " download")
+        elif away:
+            size.append(away[0].upper() + away[1:])
         if (self.game.get("playtime") or 0) >= 60:
-            meta_parts.append(format_duration(self.game["playtime"]) + " played")
+            size.append(format_duration(self.game["playtime"]) + " played")
         if self.game.get("lastPlayed"):
-            meta_parts.append("Played " + format_ago(self.game["lastPlayed"]))
-        meta_lbl = Gtk.Label(label=" · ".join(meta_parts), xalign=0, wrap=True)
+            size.append("Last played " + format_ago(self.game["lastPlayed"]))
+        # Lines of up to three facts, told apart by space alone (as on the console).
+        lines = [line for line in (meta_parts, runs, size[:3]) if line]
+        meta_lbl = Gtk.Label(label="\n".join("\u00a0\u00a0\u00a0 ".join(line) for line in lines), xalign=0, wrap=True)
         meta_lbl.add_css_class("dim-label")
         hero_text.append(src_lbl)
         hero_text.append(title_lbl)
-        if meta_parts:
+        if lines:
             hero_text.append(meta_lbl)
         hero_ov.add_overlay(hero_text)
         body.append(hero_ov)
@@ -305,7 +311,7 @@ class GameDetailDialog(Adw.Dialog):
         svc = r.get("serviceName") or "Cloud"
         st = r.get("state") or ""
         if r.get("syncedAt"):
-            self.saves_row.set_subtitle(f"{svc} · Synced {format_ago(r['syncedAt'])}")
+            self.saves_row.set_subtitle(f"{svc}, Synced {format_ago(r['syncedAt'])}")
         elif st == "conflict":
             self.saves_row.set_subtitle(f"Conflict with {svc}")
         else:

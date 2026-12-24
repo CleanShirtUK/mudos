@@ -353,7 +353,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
                     ok = ok and is_bundled_installed("comet_galaxy")
                 row = Adw.ActionRow(
                     title=_esc(spec.name),
-                    subtitle=_esc(f"{spec.description} · {'Installed' if ok else 'Not installed'}"),
+                    subtitle=_esc(f"{spec.description}, {'Installed' if ok else 'Not installed'}"),
                 )
                 ic = Gtk.Image.new_from_icon_name("emblem-ok-symbolic" if ok else "folder-download-symbolic")
                 ic.add_css_class("success" if ok else "warning")
@@ -387,7 +387,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
                 ok = is_package_installed(pid)
                 row = Adw.ActionRow(
                     title=_esc(spec.name),
-                    subtitle=_esc(f"{spec.description} · {'Installed' if ok else 'Not installed'}"),
+                    subtitle=_esc(f"{spec.description}, {'Installed' if ok else 'Not installed'}"),
                 )
                 ic = Gtk.Image.new_from_icon_name("emblem-ok-symbolic" if ok else "package-x-generic-symbolic")
                 ic.add_css_class("success" if ok else "warning")
@@ -870,7 +870,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         idx = max(0, min(total - 1, self._step_idx))
         self._step_idx = idx
         key, label = steps[idx]
-        self.win_title.set_subtitle(f"Step {idx + 1} of {total} · {label}")
+        self.win_title.set_subtitle(f"Step {idx + 1} of {total}: {label}")
         self.progress.set_fraction((idx + 1) / total)
         self.step_label.set_text(f"{idx + 1} of {total}")
         self.back_btn.set_visible(idx > 0)
@@ -1082,8 +1082,8 @@ class OnboardingWindow(Adw.ApplicationWindow):
         has_key = bool(r.get("hasApiKey"))
         if r.get("installed"):
             who = r.get("personaName") or r.get("steamId") or "Detected"
-            key_str = " · Web API key saved ✓" if has_key else " · Installed games auto-detected"
-            self.steam_status_row.set_subtitle(_esc(f"{who} · {len(libs)} library folder(s){key_str}"))
+            key_str = ", Web API key saved ✓" if has_key else ", Installed games auto-detected"
+            self.steam_status_row.set_subtitle(_esc(f"{who}, {len(libs)} library folder(s){key_str}"))
         else:
             self.steam_status_row.set_subtitle("Desktop Steam not found — install Steam to manage Steam games")
         if r.get("steamId") and not self.steam_id_row.get_text():
@@ -1132,7 +1132,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         has_sgdb = bool(r.get("sgdb"))
         igdb = "IGDB saved ✓" if has_igdb else "IGDB not set"
         sgdb = "SteamGridDB saved ✓" if has_sgdb else "SteamGridDB not set"
-        self.meta_save_row.set_subtitle(_esc(f"{sgdb} · {igdb}"))
+        self.meta_save_row.set_subtitle(_esc(f"{sgdb}, {igdb}"))
         self._set_masked_if_saved(self.sgdb_key_row, has_sgdb, "sgdb", "SteamGridDB API Key")
         self._set_masked_if_saved(self.igdb_id_row, has_igdb, "igdb_id", "IGDB Client ID")
         self._set_masked_if_saved(self.igdb_secret_row, has_igdb, "igdb_secret", "IGDB Client Secret")
@@ -1149,7 +1149,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             parts = [f"Signed in as {user}"]
             if has_key:
                 parts.append("API key saved ✓")
-            self.ra_status_row.set_subtitle(_esc(" · ".join(parts)))
+            self.ra_status_row.set_subtitle(_esc(", ".join(parts)))
             if not self.ra_user_row.get_text():
                 self.ra_user_row.set_text(str(user))
         else:
@@ -1237,7 +1237,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
             libs = len(st.get("libraries") or [])
             who = st.get("personaName") or "Desktop Steam"
             extra = " + Web API backlog enabled" if st.get("hasApiKey") else " (installed games only)"
-            self._set_summary("steam", True, f"{who} · {libs} library folder(s){extra}")
+            self._set_summary("steam", True, f"{who}, {libs} library folder(s){extra}")
         else:
             self._set_summary("steam", False, "Not detected — install Steam anytime to enable")
 
@@ -1249,7 +1249,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._set_summary(
             "stores",
             bool(connected),
-            " · ".join(connected) if connected else "Skipped — sign in anytime in Settings",
+            ", ".join(connected) if connected else "Skipped — sign in anytime in Settings",
         )
 
         m = self._meta_info
@@ -1261,7 +1261,7 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._set_summary(
             "metadata",
             bool(m_parts),
-            " · ".join(m_parts) if m_parts else "Skipped — add keys anytime in Settings",
+            ", ".join(m_parts) if m_parts else "Skipped — add keys anytime in Settings",
         )
 
         r_parts = []
@@ -1272,13 +1272,13 @@ class OnboardingWindow(Adw.ApplicationWindow):
         self._set_summary(
             "retro",
             bool(r_parts),
-            " · ".join(r_parts) if r_parts else "Local ROMs ready (~/Games/Inbox) · RomM/RA skipped",
+            ", ".join(r_parts) if r_parts else "Local ROMs ready (~/Games/Inbox), RomM/RA skipped",
         )
 
         fg_s = self._fg_info.get("settings") or {}
         fg_txt = f"LSFG-VK per game ({fg_s.get('multiplier', 2)}×)"
         po_lvl = max(0, min(4, int(self._po_info.get("level") or 0)))
-        self._set_summary("extras", True, f"{fg_txt} · MangoHud default: {PERF_NAMES[po_lvl]}")
+        self._set_summary("extras", True, f"{fg_txt}, MangoHud default: {PERF_NAMES[po_lvl]}")
 
         if self._hs_info.get("on"):
             self._set_summary("homesaves", True, f"SFTP backup active ({self._hs_info.get('host', '')})")

@@ -620,7 +620,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         self._clear(self.home_box)
         installed = [g for g in self.games if g.get("installed")]
         available = [g for g in self.games if not g.get("installed") and not g.get("unsupported")]
-        self.page_title.set_subtitle(f"{len(installed)} installed · {len(available)} available")
+        self.page_title.set_subtitle(f"{len(installed)} installed, {len(available)} available")
 
         now = time.time()
         window = 14 * 86400
@@ -721,7 +721,7 @@ class LauncherWindow(Adw.ApplicationWindow):
         for g in shown:
             prov_lbl = PROVIDER_NAMES.get(str(g.get("provider") or ""), str(g.get("provider") or "").title())
             plat = str(g.get("platform") or "")
-            sub = f"{prov_lbl} · {plat.upper()}" if plat and g.get("provider") in ("romm", "emulation") else prov_lbl
+            sub = f"{prov_lbl}, {plat.upper()}" if plat and g.get("provider") in ("romm", "emulation") else prov_lbl
             self.avail_flow.append(GameCardWidget(g, self._open_game, subheading=sub))
 
         if total > len(shown):
@@ -809,8 +809,8 @@ class LauncherWindow(Adw.ApplicationWindow):
             state = str(job.get("state") or "")
             stage = str(job.get("stage") or state)
             prog = float(job.get("progress") if job.get("progress") is not None else -1)
-            pct = f" · {int(prog * 100)}%" if prog >= 0 and state in ("queued", "running") else ""
-            rate = f" · {format_bytes(job['rate'])}/s" if (job.get("rate") or 0) > 0 and state == "running" else ""
+            pct = f", {int(prog * 100)}%" if prog >= 0 and state in ("queued", "running") else ""
+            rate = f", {format_bytes(job['rate'])}/s" if (job.get("rate") or 0) > 0 and state == "running" else ""
             if state == "done":
                 sub = "Installed ✓" if job.get("kind") == "install" else "Completed ✓"
             elif state == "failed":

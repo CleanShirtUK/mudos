@@ -31,7 +31,7 @@ class Zones(unittest.TestCase):
         self.assertEqual(ids, ["America/Argentina/Buenos_Aires", "America/Chicago", "America/New_York",
                                "Europe/London", "UTC"])
         ba = zones[0]
-        self.assertEqual((ba["region"], ba["city"], ba["offset"]), ("America", "Argentina · Buenos Aires", "UTC-03:00"))
+        self.assertEqual((ba["region"], ba["city"], ba["offset"]), ("America", "Argentina, Buenos Aires", "UTC-03:00"))
         self.assertEqual(zones[-1]["region"], "Other")
 
     def test_country(self):

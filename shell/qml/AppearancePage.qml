@@ -212,7 +212,7 @@ SubPage {
                 }
                 Text {
                     anchors { top: pic.bottom; topMargin: 14; left: pic.left; right: pic.right }
-                    text: card.modelData.name + (card.inUse ? "  ·  In use" : "")
+                    text: card.modelData.name + (card.inUse ? qsTr(", in use") : "")
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: Math.round(Theme.textSmall * 0.8)
                     elide: Text.ElideRight

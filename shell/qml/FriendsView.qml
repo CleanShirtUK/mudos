@@ -258,8 +258,8 @@ FocusScope {
                         width: parent.width
                         text: row.f
                               ? (row.modelData.recent && row.f.lastMessagePreview
-                                 ? row.f.lastMessagePreview + " · " + Format.ago(row.f.lastMessageAt)
-                                 : view.status(row.f) + " · " + view.networkName(row.f.network))
+                                 ? Format.spaced([row.f.lastMessagePreview, Format.ago(row.f.lastMessageAt)])
+                                 : Format.spaced([view.status(row.f), view.networkName(row.f.network)]))
                               : row.modelData.network.state === "setup" ? "Needs setup" : "Not signed in"
                         color: view.onBlade ? "#444b51"
                                             : row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)

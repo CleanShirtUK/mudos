@@ -93,7 +93,7 @@ FocusScope {
                  action: () => { root.page = "kbm"; root.editing = true }},
                 {text: qsTr("Use the recommended mode"), enabled: !root.saving,
                  busy: root.saving && root.savingMode === "default" ? qsTr("Saving…") : "", action: () => root.saveMode("default")},
-                {text: qsTr("Controllers"), subtitle: qsTr("Buttons by name or position, profiles, players · System › Controllers"),
+                {text: qsTr("Controllers"), subtitle: qsTr("Buttons by name or position, profiles, players (System › Controllers)"),
                  enabled: !root.saving, action: () => { root.page = "controllers"; root.editing = true }}
             ]
         }

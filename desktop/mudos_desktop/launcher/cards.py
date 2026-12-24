@@ -93,7 +93,7 @@ def format_source(game: dict[str, Any]) -> str:
     src = str(game.get("source") or "").strip()
     prov = PROVIDER_NAMES.get(str(game.get("provider") or ""), str(game.get("provider") or "").title())
     if src and src.lower() != prov.lower():
-        return f"{prov} · {src}"
+        return f"{prov}, {src}"
     return prov or src
 
 

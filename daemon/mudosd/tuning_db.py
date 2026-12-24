@@ -150,7 +150,7 @@ class TuningDatabase:
             "fps": fps,
             "tdp": tdp,
             "protonHint": str(proton),
-            "summary": "Community handheld preset: " + " · ".join(parts),
+            "summary": "Community handheld preset: " + ", ".join(parts),
         }
 
     def _recommended_preset(self, game: dict, sharedeck: dict[str, Any] | None) -> dict[str, Any]:
@@ -166,14 +166,14 @@ class TuningDatabase:
                 toggles["emuBackend"] = "vulkan"
                 toggles["emuScale"] = "2x" if profile == "handheld" else "3x"
                 toggles["widescreen"] = True
-                notes.append(f"Vulkan · {toggles['emuScale']} upscale · Widescreen")
+                notes.append(f"Vulkan, {toggles['emuScale']} upscale, widescreen")
             elif sys_id in ("nes", "snes", "gb", "gbc", "gba", "megadrive", "ps1"):
                 toggles["shader"] = "crt" if sys_id not in ("gb", "gbc", "gba") else "lcd"
                 notes.append(f"{toggles['shader'].upper()} retro shader")
         elif provider == "xodus":
             toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
-            notes.append("Proton-XO · NTSYNC · GameMode")
+            notes.append("Proton-XO, NTSYNC, GameMode")
         elif provider in ("steam", "epic", "gog", "local") and (game.get("platform") or "").lower() != "linux":
             toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
@@ -189,7 +189,7 @@ class TuningDatabase:
                 notes.append("PC: NTSYNC + GameMode")
 
         return {
-            "label": " · ".join(notes),
+            "label": ", ".join(notes),
             "toggles": toggles,
             "env": env,
             "sharedeck": sharedeck,
@@ -279,7 +279,7 @@ class TuningDatabase:
             "steamAppId": app_id,
             "hasFix": has_fix,
             "recommended": recommended,
-            "summary": " · ".join(parts),
+            "summary": ", ".join(parts),
         }
         self._cache[game_id] = {"fetched": time.time(), "data": data}
         self._save_cache()

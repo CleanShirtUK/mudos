@@ -28,7 +28,7 @@ SubPage {
     readonly property string progressText: {
         const s = status
         // The count only once it is known: never "0 of 0" while a look-up starts.
-        if (s.running) return s.total ? "Looking up " + s.done + " of " + s.total + " games · " + s.matched + " found so far"
+        if (s.running) return s.total ? "Looking up " + s.done + " of " + s.total + " games, " + s.matched + " found so far"
                                       : "Looking up artwork and details…"
         if (s.error) return s.error
         if (s.total) return "Last look-up: " + s.matched + " of " + s.total + " games found"

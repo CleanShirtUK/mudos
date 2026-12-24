@@ -14,7 +14,7 @@ SubPage {
     property var onSaved: null
     property var onClose: () => shell.pop()
 
-    title: qsTr("Gyro, trackpads and paddles · %1").arg(gameTitle || qsTr("Game"))
+    title: qsTr("Gyro, trackpads and paddles: %1").arg(gameTitle || qsTr("Game"))
     hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Done") }]
     onBack: function() { onClose(); return true }
 

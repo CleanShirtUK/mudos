@@ -29,12 +29,17 @@ QtObject {
                   ubisoft: qsTr("Ubisoft Connect"), discord: "Discord", fluxer: "Fluxer",
                   local: qsTr("Your games") })[id] || id
     }
+    // A few short facts on one line of text, told apart by space alone (Facts
+    // is the same as an item, each fact kept whole). Three at most.
+    function spaced(list) {
+        return list.filter(x => !!x).slice(0, 3).join("\u00a0\u00a0\u00a0 ")
+    }
     // Where a game comes from, as the player thinks of it.
     function sourceName(game) {
         if (game && game.partnerLauncher)
-            return qsTr("Xbox / Game Pass · %1").arg(providerName(game.partnerLauncher))
+            return qsTr("Xbox / Game Pass, %1").arg(providerName(game.partnerLauncher))
         if (game && game.gamePass)
-            return qsTr("%1 · Xbox / Game Pass").arg(providerName(game.provider))
+            return qsTr("%1, Xbox / Game Pass").arg(providerName(game.provider))
         return (game && game.source) || providerName((game && game.provider) || "")
     }
     // Stores whose games need the publisher's own client or licence check
@@ -73,7 +78,7 @@ QtObject {
         if ((g.genres || []).length) out.push([qsTr("Genre"), g.genres.slice(0, 3).join(", ")])
         if ((g.modes || []).length) out.push([qsTr("Players"), g.modes.slice(0, 3).join(", ")])
         if (g.developer || g.year)
-            out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join("  ·\u00a0")])
+            out.push([qsTr("Developer"), [g.developer, g.year ? String(g.year) : ""].filter(x => x).join(", ")])
         return out
     }
     function bytes(n) {

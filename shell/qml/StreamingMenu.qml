@@ -70,7 +70,7 @@ FocusScope {
                 panel: { title: "Pair a device",
                          about: "Install Moonlight on the other device, open it and pick this console. "
                               + "It shows a four-digit PIN to enter here. Each device pairs once.",
-                         facts: [{ label: "Look for", value: (root.status.name || "") + (root.status.address ? " · " + root.status.address : "") }],
+                         facts: [{ label: "Look for", value: (root.status.name || "") + (root.status.address ? ", " + root.status.address : "") }],
                          note: "When a device asks to pair, the console asks for its PIN by itself." },
                 action: () => root.shell.openPairing(),
             }]

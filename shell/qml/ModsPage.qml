@@ -195,7 +195,7 @@ SubPage {
                             { label: qsTr("Version"), value: mod.version },
                             { label: qsTr("Status"), value: status, tone: incompatible ? "warn" : ready ? "good" : "" }
                         ].filter(fact => !!fact.value)
-                        rows.push({ key: mod.id, text: mod.name, subtitle: [mod.author, mod.source].filter(Boolean).join(" · "),
+                        rows.push({ key: mod.id, text: mod.name, subtitle: [mod.author, mod.source].filter(Boolean).join(", "),
                                     detail: status, enabled: !page.busy,
                                     panel: { title: mod.name, about: mod.description || qsTr("No description available."),
                                              image: mod.thumbnail || (mod.screenshots || [])[0] || "", facts: facts, compact: true },

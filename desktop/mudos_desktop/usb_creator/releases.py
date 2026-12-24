@@ -50,7 +50,7 @@ BUILDS: list[BuildSpec] = [
     BuildSpec(
         id="pc",
         name="Standard PC Build",
-        tagline="Generic x86_64 PCs · AMD, Intel & NVIDIA",
+        tagline="Generic x86_64 PCs, AMD, Intel & NVIDIA",
         description="Full CachyOS-based Mudos console distribution with Gamescope, Limine/Snapper rollback snapshots, "
                     "and automatic GPU driver setup for living-room PCs.",
         asset_prefix="mudos-pc-",
@@ -58,7 +58,7 @@ BUILDS: list[BuildSpec] = [
     BuildSpec(
         id="bc250",
         name="ASRock BC-250 Build",
-        tagline="BC-250 Kernel · CU Unlock · SMU OC · Fan Curve · MemCfg",
+        tagline="BC-250 Kernel, CU Unlock, SMU OC, Fan Curve, MemCfg",
         description="Purpose-built for ASRock BC-250 hardware: automates CU unlock & stress testing, CPU/GPU SMU "
                     "overclocking & validation, adaptive nct6686 fan curve, TTM memory config, and native tuning UI.",
         asset_prefix="mudos-bc250-",
@@ -66,7 +66,7 @@ BUILDS: list[BuildSpec] = [
     BuildSpec(
         id="handheld",
         name="Handheld Build (Steam Deck)",
-        tagline="Steam Deck LCD/OLED · InputPlumber · Touch UI · TDP Controls",
+        tagline="Steam Deck LCD/OLED, InputPlumber, Touch UI, TDP Controls",
         description="CachyOS handheld build tailored for Steam Deck with Jupiter hardware support, InputPlumber "
                     "(no Lizard Mode traps), scx_lavd scheduler, full touch screen support, and TDP/brightness sliders.",
         asset_prefix="mudos-handheld-",

@@ -85,7 +85,7 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    text: Busy.text("install:" + row.game.id) || Format.sourceName(row.game) + (row.badge === "Paused" ? " ·\u00a0" + row.badge : "")
+                    text: Busy.text("install:" + row.game.id) || Format.spaced([Format.sourceName(row.game), row.badge === "Paused" ? qsTr("Paused") : ""])
                     color: row.chosen ? "#4a5359" : Qt.rgba(1, 1, 1, 0.8)
                     font.family: Theme.font
                     font.pixelSize: Theme.textSmall

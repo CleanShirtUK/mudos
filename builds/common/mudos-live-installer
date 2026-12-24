@@ -802,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"No suitable internal disk (>= {recovery.MIN_DISK_GIB} GiB) found.", file=sys.stderr)
             return 1
         for i, d in enumerate(disks, 1):
-            print(f"  [{i}] {d['path']}  ({d['size_gb']} GiB · {d['tran']} · {d['model']})")
+            print(f"  [{i}] {d['path']}  ({d['size_gb']} GiB, {d['tran']}, {d['model']})")
         choice = input("\nSelect disk number to erase and install Mudos OS (or 'q' to quit): ").strip()
         if choice.lower() == "q" or not choice.isdigit() or not (1 <= int(choice) <= len(disks)):
             print("Cancelled.")

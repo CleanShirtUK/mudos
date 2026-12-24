@@ -68,11 +68,19 @@ Row {
         }
         Text {
             text: (batRow.bat.charging ? "+" : "") + batRow.bat.percent + "%"
-                  + (batRow.bat.watts > 0 ? " · " + Format.number(batRow.bat.watts) + " W" : "")
             color: batRow.tone
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
             font.weight: Font.DemiBold
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {   // the power it draws, quieter
+            visible: batRow.bat.watts > 0
+            leftPadding: 4
+            text: qsTr("%1 W").arg(Format.number(batRow.bat.watts || 0))
+            color: Theme.textDim
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
             anchors.verticalCenter: parent.verticalCenter
         }
     }

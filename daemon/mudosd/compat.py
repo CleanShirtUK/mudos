@@ -396,7 +396,7 @@ def verdict(badge: dict[str, Any]) -> str:
 
 def plain(badge: dict[str, Any]) -> dict[str, Any]:
     """The badge with its plain verdict (`plain`, `plainTone`) and the exact
-    upstream ratings for the game's page (`upstream`, e.g. "ProtonDB: Gold ·
+    upstream ratings for the game's page (`upstream`, e.g. "ProtonDB: Gold,
     Steam Deck: Verified")."""
     if not badge:
         return badge
@@ -417,7 +417,7 @@ def plain(badge: dict[str, Any]) -> dict[str, Any]:
     if badge.get("deckLabel"):
         parts.append(str(badge["deckLabel"]).replace("Deck ", "Steam Deck: ", 1))
     text, tone = VERDICTS[v]
-    return {**badge, "plain": text, "plainTone": tone, "upstream": " · ".join(parts)}
+    return {**badge, "plain": text, "plainTone": tone, "upstream": ", ".join(parts)}
 
 
 def _badge(tier: str, source: str, label: str = "", detail: str = "",

@@ -140,10 +140,10 @@ FocusScope {
                     rows.push({
                         text: p.name, busy: Busy.text("client:" + p.id),
                         subtitle: !p.available ? p.reason
-                                  : installed && signedIn ? qsTr("Signed in · %n installed game(s)", "", p.games || 0)
-                                  : installed && xboxSignedIn ? qsTr("Installed · Sign in with Xbox for Game Pass")
+                                  : installed && signedIn ? qsTr("Signed in, %n installed game(s)", "", p.games || 0)
+                                  : installed && xboxSignedIn ? qsTr("Installed. Sign in with Xbox for Game Pass")
                                   : installed ? qsTr("%n installed game(s)", "", p.games || 0)
-                                  : xboxSignedIn ? qsTr("Set up automatically on install · Link Xbox for Game Pass")
+                                  : xboxSignedIn ? qsTr("Set up automatically on install. Link Xbox for Game Pass")
                                   : qsTr("Setup required"),
                         detail: p.available ? action : "",
                         enabled: p.available,
@@ -189,7 +189,7 @@ FocusScope {
                 const ready = disc.state === "ready"
                 rows.push({
                     text: "Discord",
-                    subtitle: ready ? "Signed in · Friends & presence active"
+                    subtitle: ready ? "Signed in, friends & presence active"
                               : "Friends & activity on Discord",
                     detail: ready ? "Connected" : "Sign in",
                     panel: { about: qsTr("See your Discord friends online, read messages, and share what you're playing.") },

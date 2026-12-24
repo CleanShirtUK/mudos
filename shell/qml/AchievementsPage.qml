@@ -10,7 +10,7 @@ SubPage {
     property var info: null          // achievements.forGame
     property string show: "all"      // all, unlocked, locked
     readonly property var game: Backend.games.get(gameId)
-    title: (game && game.title ? game.title + "  ·  " : "") + "Achievements"
+    title: game && game.title ? qsTr("Achievements: %1").arg(game.title) : qsTr("Achievements")
 
     function load(refresh) {
         Backend.call("achievements.forGame", { gameId: gameId, refresh: !!refresh }, (r, err) => {
@@ -60,9 +60,9 @@ SubPage {
             width: parent.width
             text: !page.info ? ""
                 : page.info.signIn || page.info.error
-                  || (page.info.total ? page.info.unlocked + " of " + page.info.total + " unlocked  ·  "
-                                        + Math.floor(100 * page.info.unlocked / page.info.total) + "%"
-                                        + (page.info.points ? "  ·  " + page.info.points + (page.info.source === "epic" ? " XP" : " points") : "")
+                  || (page.info.total ? Format.spaced([page.info.unlocked + " of " + page.info.total + " unlocked",
+                                                         Math.floor(100 * page.info.unlocked / page.info.total) + "%",
+                                                         page.info.points ? page.info.points + (page.info.source === "epic" ? " XP" : " points") : ""])
                                       : "This game has no achievements on " + page.info.sourceName + ".")
             color: page.info && (page.info.signIn || page.info.error) ? Theme.warn : Theme.text
             font.family: Theme.font

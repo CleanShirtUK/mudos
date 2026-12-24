@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mudos · Console files</title>
+<title>Mudos: Console files</title>
 <style>
  :root{--bg:#12141a;--card:#1b1f29;--line:#2a3040;--text:#eef0f5;--dim:#9aa1b2;--accent:#5aa0ff;--bad:#ff7a7a;--good:#6fd08c}
  *{box-sizing:border-box}
@@ -165,7 +165,7 @@ async function agUpload(files, folder) {
       await agPut(f, rel, loaded => {
         const pct = total ? 100 * (done + loaded) / total : 100;
         $('agBar').firstChild.style.width = pct + '%';
-        $('agProgress').textContent = `Uploading ${Math.floor(pct)}% · ${size(done + loaded)} of ${size(total)}`;
+        $('agProgress').textContent = `Uploading ${Math.floor(pct)}%, ${size(done + loaded)} of ${size(total)}`;
       });
       done += f.size;
     }
@@ -262,7 +262,7 @@ async function agEdit(g) {
   let cands = [];
   try { cands = (await call('GET', '/api/local/candidates?id=' + encodeURIComponent(g.id))).candidates; } catch (e) {}
   if (g.exe && !cands.some(c => c.path === g.exe)) cands.unshift({ path: g.exe, kind: '' });
-  for (const c of cands) sel.insertAdjacentHTML('beforeend', `<option value="${esc(c.path)}"${c.path === g.exe ? ' selected' : ''}>${esc(c.path)}${c.kind ? ' · ' + esc(c.kind) : ''}</option>`);
+  for (const c of cands) sel.insertAdjacentHTML('beforeend', `<option value="${esc(c.path)}"${c.path === g.exe ? ' selected' : ''}>${esc(c.path)}${c.kind ? ', ' + esc(c.kind) : ''}</option>`);
   if (!cands.length) sel.insertAdjacentHTML('beforeend', '<option value="">No programs found</option>');
 }
 $('agECancel').onclick = () => { $('agEdit').classList.add('hidden'); agEditing = null; };

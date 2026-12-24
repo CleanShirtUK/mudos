@@ -11,7 +11,7 @@ SubPage {
     property var onSaved: null
     property var onClose: () => shell.pop()
 
-    title: qsTr("Steam layouts · %1").arg(gameTitle || qsTr("Game"))
+    title: qsTr("Steam layouts: %1").arg(gameTitle || qsTr("Game"))
     hints: [{ button: "a", text: qsTr("Use") }, { button: "b", text: qsTr("Back") }]
     onBack: function() { onClose(); return true }
 
@@ -81,7 +81,7 @@ SubPage {
                             layout: o, busy: page.applyingId === o.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(o) })
             for (const c of page.community) {
                 const likes = c.likes ? qsTr("%1 likes").arg(Format.number(c.likes)) : ""
-                rows.push({ text: c.name, subtitle: [c.author, likes].filter(s => !!s).join(" · "),
+                rows.push({ text: c.name, subtitle: [c.author, likes].filter(s => !!s).join(", "),
                             layout: c, busy: page.applyingId === c.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(c) })
             }
             if (!rows.length)

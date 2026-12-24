@@ -219,10 +219,10 @@ FocusScope {
                          subtitle: flow ? (!g.partnerAccountSignedIn ? qsTr("Sign in to %1 to install").arg(launcher)
                                            : !g.partnerXboxLinked ? qsTr("Link Xbox account to %1").arg(launcher)
                                            : !g.partnerClientReady ? qsTr("Finish %1 runtime sign-in").arg(launcher)
-                                           : g.partnerNativeInstall ? qsTr("Downloads in Mudos · %1").arg(launcher)
+                                           : g.partnerNativeInstall ? qsTr("Downloads in Mudos, %1").arg(launcher)
                                            : qsTr("Installs with %1").arg(launcher))
                                         : (!g.partnerReady ? qsTr("Sets up %1 & installs via Game Pass").arg(launcher)
-                                           : g.partnerNeedsSetup ? qsTr("Opens %1 · Link Xbox account").arg(launcher)
+                                           : g.partnerNeedsSetup ? qsTr("Opens %1. Link Xbox account").arg(launcher)
                                            : qsTr("Opens %1 to install").arg(launcher)),
                          detail: flow ? Format.bytes(g.downloadSize) : "",
                          busy: shell.installBusy(g.id), action: () => shell.installPartner(g.id) })
@@ -247,7 +247,7 @@ FocusScope {
                    : a && a.supported && (a.total > 0 || a.signIn)
                    ? { text: qsTr("Achievements"),
                        subtitle: a.signIn ? a.signIn
-                                 : qsTr("%1 of %2 unlocked").arg(a.unlocked).arg(a.total) + "  ·\u00a0" + a.sourceName,
+                                 : qsTr("%1 of %2 unlocked").arg(a.unlocked).arg(a.total) + ", " + a.sourceName,
                        detail: a.total ? Math.floor(100 * a.unlocked / a.total) + "%" : "",
                        action: () => shell.push(Qt.resolvedUrl("AchievementsPage.qml"), { shell: shell, gameId: g.id }) }
                    : grey(qsTr("Achievements"), qsTr("None for this game")))
@@ -274,7 +274,7 @@ FocusScope {
                    ? { text: qsTr("About this game"),
                        subtitle: [more ? qsTr("The full description") : "",
                                   page.trailer ? qsTr("Trailer") : "",
-                                  page.shots.length === 1 ? qsTr("1 screenshot") : page.shots.length ? qsTr("%1 screenshots").arg(page.shots.length) : ""].filter(x => x).join("  ·\u00a0"),
+                                  page.shots.length === 1 ? qsTr("1 screenshot") : page.shots.length ? qsTr("%1 screenshots").arg(page.shots.length) : ""].filter(x => x).join(", "),
                        action: () => page.openAbout() }
                    : grey(qsTr("About this game"), qsTr("Nothing more than above")))
 
@@ -530,14 +530,24 @@ FocusScope {
         anchors { left: parent.left; top: parent.top; leftMargin: Theme.margin; topMargin: page.contentTop }
         width: Math.min(960, actionsPanel.x - Theme.margin - 64)
         spacing: 22
-        Text {
-            text: Format.sourceName(page.game)
-            color: Theme.accent
-            font.family: Theme.font
-            font.pixelSize: Theme.textSmall
-            font.weight: Font.DemiBold
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 2
+        Row {
+            spacing: 28
+            Text {
+                text: Format.sourceName(page.game)
+                color: Theme.accent
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+                font.weight: Font.DemiBold
+                font.capitalization: Font.AllUppercase
+                font.letterSpacing: 2
+            }
+            Text {
+                visible: !!page.game.favourite
+                text: "★ " + qsTr("Favourite")
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.textSmall
+            }
         }
         Text {
             width: parent.width
@@ -551,54 +561,42 @@ FocusScope {
             font.weight: Font.Bold
             wrapMode: Text.WordWrap
         }
-        Text {   // what the game is: year, genres, maker, rating
-            visible: text !== ""
+        Column {
             width: parent.width
-            text: {
-                const g = page.game
-                const parts = []
-                if (g.favourite) parts.push("★ Favourite")
-                if (g.year) parts.push(g.year)
-                if ((g.genres || []).length) parts.push(g.genres.slice(0, 3).join(", "))
-                if (g.developer) parts.push(g.developer)
-                if (g.rating) parts.push("Rated " + g.rating)
-                // Which build is on the console (Steam has both for some games).
-                if (g.provider === "steam" && g.installed)
-                    parts.push(g.platform === "windows" ? "Windows version, through Proton" : "Linux version")
-                if (g.compat && g.compat.label) {
-                    // The plain answer, then the exact ratings it comes from.
-                    let c = g.compat.plain || g.compat.label
-                    if (g.compat.upstream && !["emulator", "rpcs3", "kyty"].includes(g.compat.source))
-                        c += " (" + g.compat.upstream + ")"
-                    else if (g.compat.deckLabel) c += " ·\u00a0" + g.compat.deckLabel
-                    parts.push(c)
+            spacing: 10
+            Facts {   // what the game is
+                width: parent.width
+                items: [page.game.year ? String(page.game.year) : "", (page.game.genres || []).slice(0, 3).join(", "), page.game.developer || ""]
+            }
+            Facts {   // how good it is, and how it runs here
+                width: parent.width
+                ink: Theme.textDim
+                items: {
+                    const g = page.game, c = g.compat && g.compat.label ? g.compat : null
+                    // The plain answer, then the exact rating it comes from.
+                    const exact = !c ? "" : c.upstream && !["emulator", "rpcs3", "kyty"].includes(c.source) ? c.upstream : c.deckLabel || ""
+                    return [g.rating ? qsTr("Rated %1").arg(Format.number(g.rating)) : "",
+                            // Which build is on the console (Steam has both for some games).
+                            g.provider !== "steam" || !g.installed ? "" : g.platform === "windows" ? qsTr("Windows version, through Proton") : qsTr("Linux version"),
+                            !c ? "" : exact ? qsTr("%1 (%2)").arg(c.plain || c.label).arg(exact) : c.plain || c.label]
                 }
-                return parts.join("  ·\u00a0")
             }
-            color: Theme.text
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
-            wrapMode: Text.WordWrap
         }
-        Text {
+        Facts {   // on this console: its size (or the download's), and the time spent in it
             width: parent.width
-            wrapMode: Text.WordWrap
-            text: {
+            ink: Theme.textDim
+            items: {
                 const g = page.game
-                const parts = []
-                // Its size: on the console, or to download (when the store says).
-                if (g.installed && g.installSize) parts.push(Format.bytes(g.installSize) + " installed")
-                else if (!g.installed && (g.downloadSize || g.installSize))
-                    parts.push(Format.bytes(g.downloadSize || g.installSize) + " download")
-                if (g.installed && g.storageName && g.storageId && g.storageId !== "internal")
-                    parts.push(g.driveDisconnected ? g.storageName + " (Disconnected)" : "On " + g.storageName)
-                if (g.playtime >= 60) parts.push(Format.duration(g.playtime) + " played")
-                if (g.lastPlayed) parts.push("Last played " + Format.ago(g.lastPlayed))
-                return parts.join("  ·\u00a0")
+                const size = Format.bytes(g.installed ? g.installSize : g.downloadSize || g.installSize)
+                const away = g.installed && g.storageName && g.storageId && g.storageId !== "internal"
+                const known = g.installed ? g.installSize : g.downloadSize || g.installSize
+                return [!known ? (away ? (g.driveDisconnected ? qsTr("On %1, disconnected") : qsTr("On %1")).arg(g.storageName) : "")
+                        : !g.installed ? qsTr("%1 download").arg(size)
+                        : !away ? qsTr("%1 installed").arg(size)
+                        : (g.driveDisconnected ? qsTr("%1 on %2, disconnected") : qsTr("%1 on %2")).arg(size).arg(g.storageName),
+                        g.playtime >= 60 ? qsTr("%1 played").arg(Format.duration(g.playtime)) : "",
+                        g.lastPlayed ? qsTr("Last played %1").arg(Format.ago(g.lastPlayed)) : ""]
             }
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
         }
         Text {
             width: parent.width
@@ -699,8 +697,8 @@ FocusScope {
             width: parent.width
             spacing: 10
             Text {
-                text: page.job ? page.job.stage + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
-                                 + (page.job.rate > 0 ? "  ·\u00a0" + Format.bytes(page.job.rate) + "/s" : "") : ""
+                text: page.job ? page.job.stage + (page.job.progress >= 0 ? "\u00a0\u00a0\u00a0 " + Math.round(page.job.progress * 100) + "%" : "")
+                                 + (page.job.rate > 0 ? "\u00a0\u00a0\u00a0 " + Format.bytes(page.job.rate) + "/s" : "") : ""
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody

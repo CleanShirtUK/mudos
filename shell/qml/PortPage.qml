@@ -101,7 +101,7 @@ SubPage {
                    : page.sendsFolder ? "On a computer, open " + page.request.url + ". It works for 30 minutes, for this game only."
                    : "The link works for 30 minutes, for this file only."
     } : {
-        title: page.port.designation ? (page.port.designation + (page.port.project ? " · " + page.port.project : "")) : (page.port.project || page.title),
+        title: page.port.designation ? (page.port.designation + (page.port.project ? ", " + page.port.project : "")) : (page.port.project || page.title),
         about: (page.port.subheading ? page.port.subheading + "\n\n" : "") + (page.info.description || ""),
         facts: [{ label: "Original", value: (page.port.consoles || []).join(", ") }]
                .concat(page.info.version ? [{ label: "Version", value: page.info.version }] : [])

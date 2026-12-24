@@ -159,7 +159,7 @@ class Partition:
 
     def describe(self) -> str:
         name = self.partlabel or self.label or self.fstype or "partition"
-        return f"{self.path} · {name} · {self.fstype or 'unknown'} · {gib(self.size)} GiB"
+        return f"{self.path}, {name}, {self.fstype or 'unknown'}, {gib(self.size)} GiB"
 
 
 @dataclass
@@ -463,7 +463,7 @@ class Plan:
             "slice_gib": gib(self.slice_size), "recovery": self.recovery,
             "keep": [p.describe() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
             "resize": resize,
-            "create": [f"{n.label} · {gib(n.size)} GiB" for n in self.create],
+            "create": [f"{n.label}, {gib(n.size)} GiB" for n in self.create],
             "notes": notes,
         }
 

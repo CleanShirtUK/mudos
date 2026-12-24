@@ -55,9 +55,9 @@ SubPage {
     Timer { id: restartTimer; interval: 2500; onTriggered: Boot.restart() }
 
     readonly property var parts: [].concat(
-        page.canCpuCores ? [{ label: "1 · Spare processor cores", value: (page.cores.cpus || 12) / 2 + " of 8, 5 min" }] : [],
-        page.canGraphics ? [{ label: (page.canCpuCores ? "2" : "1") + " · Graphics cores", value: (page.hw.cu.activeCus || 24) + " of 40, 4 min" }] : [],
-        page.canSpeeds ? [{ label: (page.canCpuCores ? "3" : page.canGraphics ? "2" : "1") + " · Speeds",
+        page.canCpuCores ? [{ label: "1. Spare processor cores", value: (page.cores.cpus || 12) / 2 + " of 8, 5 min" }] : [],
+        page.canGraphics ? [{ label: (page.canCpuCores ? "2" : "1") + ". Graphics cores", value: (page.hw.cu.activeCus || 24) + " of 40, 4 min" }] : [],
+        page.canSpeeds ? [{ label: (page.canCpuCores ? "3" : page.canGraphics ? "2" : "1") + ". Speeds",
                            value: (page.hw.cpu.freqMhz || 3500) + " / " + (page.hw.gpu.maxMhz || 1500) + " MHz, 5 min" }] : [])
 
     aside: ({

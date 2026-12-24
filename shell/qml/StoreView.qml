@@ -187,7 +187,7 @@ FocusScope {
         if (g) {
             const o = best(g)
             return { game: g, kicker: qsTr("Deal"),
-                     line: "−" + (g.discount || o.discount || 0) + "% · " + (o.price || "") + (o.original ? " " + qsTr("(was %1)").arg(o.original) : "") }
+                     line: "−" + (g.discount || o.discount || 0) + "%, " + (o.price || "") + (o.original ? " " + qsTr("(was %1)").arg(o.original) : "") }
         }
         g = first("top")
         if (g) return { game: g, kicker: qsTr("Top seller"), line: best(g).price || "" }

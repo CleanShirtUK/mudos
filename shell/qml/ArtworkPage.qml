@@ -14,7 +14,7 @@ SubPage {
     property var options: []
     property bool fetching: false   // its own wait (not SubPage.loading: the tabs stay)
     property string error: ""
-    title: "Artwork · " + (game.title || "")
+    title: qsTr("Artwork: %1").arg(game.title || "")
     hints: [{ button: "lt", text: "" }, { button: "rt", text: "Cover / background / logo" },
             { button: "a", text: "Use" }, { button: "y", text: "Default" }, { button: "b", text: "Back" }]
 
@@ -65,7 +65,7 @@ SubPage {
                 Text {
                     id: kindText
                     anchors.centerIn: parent
-                    text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? "  ·  yours" : "")
+                    text: modelData.name + ((page.game.customArt || []).indexOf(modelData.id) >= 0 ? qsTr(", yours") : "")
                     color: parent.on ? Theme.selectedText : Theme.textDim
                     z: 1
                     font.family: Theme.font

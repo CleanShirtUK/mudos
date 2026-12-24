@@ -12,8 +12,8 @@ SubPage {
     property var onSaved: null
     property var onClose: () => shell.pop()
 
-    title: gameId ? ("Custom Controls · " + (gameTitle || "Game"))
-                  : (isNew ? "New Gamepad Profile" : ("Edit Profile · " + profName))
+    title: gameId ? ("Custom Controls: " + (gameTitle || "Game"))
+                  : (isNew ? "New Gamepad Profile" : ("Edit Profile: " + profName))
     hints: editingName
         ? [{ button: "a", text: "Type" }, { button: "x", text: "Delete" }, { button: "b", text: "Done" }]
         : [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]

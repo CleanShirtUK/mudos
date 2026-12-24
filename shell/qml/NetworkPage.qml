@@ -115,7 +115,7 @@ SubPage {
                         rows.push({
                             text: n.ssid,
                             subtitle: [n.active ? "" : n.saved ? qsTr("Saved") : n.secured ? n.security : qsTr("Open"),
-                                       qsTr("%1%").arg(Format.number(n.signal))].filter(x => x).join(" · "),
+                                       qsTr("%1%").arg(Format.number(n.signal))].filter(x => x).join(", "),
                             detail: n.active ? "Connected" : n.saved ? "Connect" : n.secured ? "Password" : "Connect",
                             busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "",
                             enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),

@@ -205,7 +205,7 @@ class AccountsGroup(Adw.PreferencesGroup):
 
     # ---- state ------------------------------------------------------------
     def _pin_text(self) -> str:
-        return f"<b><tt>{self.pin[:3]} {self.pin[3:]}</tt></b>  ·  type it on the console with the controller"
+        return f"<b><tt>{self.pin[:3]} {self.pin[3:]}</tt></b>, type it on the console with the controller"
 
     def _new_pin(self) -> None:
         self.pin = _seed_accounts().new_pin()

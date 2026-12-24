@@ -412,7 +412,7 @@ class Mods:
                 await self._install_package(game_id, package, job)
 
         name = "Mods" if from_gamebanana or from_workshop else package.partition("-")[2].replace("_", " ")
-        job = self.ctx.jobs.submit(f"mods:{game_id}", f"{name} · {game['title']}", "mod", install)
+        job = self.ctx.jobs.submit(f"mods:{game_id}", f"{name}, {game['title']}", "mod", install)
         job.update(resumable=False, force=True)
         return job.public()
 

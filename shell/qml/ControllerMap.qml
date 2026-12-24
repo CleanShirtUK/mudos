@@ -120,7 +120,7 @@ Item {
         if (v.long !== undefined) parts.push(qsTr("hold: %1").arg(outputs(v.long)))
         if (v.double !== undefined) parts.push(qsTr("double: %1").arg(outputs(v.double)))
         if (v.release !== undefined) parts.push(qsTr("release: %1").arg(outputs(v.release)))
-        return parts.join(" · ")
+        return parts.join(", ")
     }
     function stickWords(s, left) {
         if (!s) return ""
@@ -141,7 +141,7 @@ Item {
         if (t.mode === "none") return qsTr("Off")
         if (t.mode === "trigger") return t.target === "left" ? name("lt") : t.target === "right" ? name("rt") : ""
         const soft = outputs(t.soft), full = outputs(t.full)
-        return soft && full && soft !== full ? qsTr("%1 · pulled: %2").arg(soft).arg(full) : (full || soft)
+        return soft && full && soft !== full ? qsTr("%1, pulled: %2").arg(soft).arg(full) : (full || soft)
     }
     function padWords(p) {
         if (!p) return ""
@@ -164,7 +164,7 @@ Item {
             const left = control === "ls"
             const move = stickWords(layout[left ? "leftStick" : "rightStick"], left)
             const click = labels[left ? "l3" : "r3"] || outputs(buttons[left ? "l3" : "r3"])
-            said = [move, click ? qsTr("click %1").arg(click) : ""].filter(t => t).join(" · ")
+            said = [move, click ? qsTr("click %1").arg(click) : ""].filter(t => t).join(", ")
         } else if (control === "lt" || control === "rt") {
             said = labels[control] || triggerWords(layout[control === "lt" ? "leftTrigger" : "rightTrigger"]) || outputs(buttons[control])
         } else {
@@ -196,7 +196,7 @@ Item {
             out.push(qsTr("%1 layers").arg(Format.number(Object.keys(layout.layers).length)))
         if (layout.sets && Object.keys(layout.sets).length)
             out.push(qsTr("%1 action sets").arg(Format.number(Object.keys(layout.sets).length + 1)))
-        return out.join("   ·   ")
+        return out.join("; ")   // (their own words have commas)
     }
 
     function says(control) {
@@ -206,7 +206,7 @@ Item {
             const left = control === "ls"
             const click = (profile.bindings || {})[left ? "l3" : "r3"]
             const move = stickMode(left ? profile.leftStick : profile.rightStick)
-            return click ? qsTr("%1 · click %2").arg(move).arg(action(click)) : move
+            return click ? qsTr("%1, click %2").arg(move).arg(action(click)) : move
         }
         return action((profile.bindings || {})[control])
     }

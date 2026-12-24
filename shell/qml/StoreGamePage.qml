@@ -24,7 +24,7 @@ SubPage {
         if (o.freeToKeep) return "Free to keep until " + date(o.until)
         if (full.freeFrom && o.store === "epic") return "Free to keep from " + date(full.freeFrom)
         const lowest = o.store === full.best && offers.filter(x => x.cents >= 0).length > 1 ? "Lowest price" : ""
-        if (o.discount > 0) return (lowest ? lowest + " ·\u00a0" : "") + "was " + o.original + ", −" + o.discount + "%"
+        if (o.discount > 0) return (lowest ? lowest + ", " : "") + "was " + o.original + ", −" + o.discount + "%"
             + (o.until ? " until " + date(o.until) : "")
         if (o.cents < 0) return "Price on the store's page"
         return lowest

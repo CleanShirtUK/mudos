@@ -148,7 +148,7 @@ SubPage {
             }
             Text {
                 width: parent.width
-                text: page.status(page.friend) + " · " + Format.providerName(page.friend.network)
+                text: Format.spaced([page.status(page.friend), Format.providerName(page.friend.network)])
                 color: page.onBlade ? page.messageDim : page.friend.state === "ingame" ? Theme.good : Theme.textDim
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Math.round(Theme.textSmall * 0.8)

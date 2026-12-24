@@ -284,7 +284,7 @@ class RommProvider(Provider):
                       "folder": not rom.get("has_simple_single_file", True),
                       # RomM's checksum of the file, when it made one (it skips big files).
                       "sha1": (rom.get("sha1_hash") or "") if rom.get("has_simple_single_file", True) else "",
-                      "source": f"RomM · {system.title}",
+                      "source": f"RomM, {system.title}",
                       "description": rom.get("summary") or "",
                       "info": _info(rom),
                       **({"unsupported": why} if (why := _unplayable(rom, system) or (

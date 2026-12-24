@@ -137,7 +137,7 @@ Item {
         Text {
             id: system
             anchors.centerIn: parent
-            text: card.port ? (card.port.designation || (card.port.consoles || []).join(" · ") || "Port") : ""
+            text: card.port ? (card.port.designation || (card.port.consoles || []).join(", ") || "Port") : ""
             color: "white"
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 2

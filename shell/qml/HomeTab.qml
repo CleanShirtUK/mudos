@@ -165,13 +165,15 @@ FocusScope {
             text: {
                 const g = tab.current
                 if (!g) return ""
-                if (tab.currentRunning) return "Paused · " + Format.sourceName(g)
+                if (tab.currentRunning) return Format.spaced([qsTr("Paused"), Format.sourceName(g)])
                 const parts = [Format.sourceName(g)]
-                if (!g.installed) parts.push("Recently added · Available to install")
+                if (!g.installed) parts.push(qsTr("Recently added, available to install"))
                 else if (tab.currentEntry && tab.currentEntry.badge === "Installed") parts.push("Recently installed")
-                if (g.lastPlayed) parts.push("Played " + Format.ago(g.lastPlayed))
-                if (g.playtime >= 60) parts.push(Format.duration(g.playtime))
-                return parts.join("  ·  ")
+                const time = g.playtime >= 60 ? Format.duration(g.playtime) : ""
+                if (g.lastPlayed) parts.push(time ? qsTr("Played %1, %2 in all").arg(Format.ago(g.lastPlayed)).arg(time)
+                                                  : qsTr("Played %1").arg(Format.ago(g.lastPlayed)))
+                else if (time) parts.push(qsTr("%1 played").arg(time))
+                return Format.spaced(parts)
             }
             color: Theme.textDim
             font.family: Theme.font

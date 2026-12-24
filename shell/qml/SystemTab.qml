@@ -123,7 +123,7 @@ FocusScope {
                                                      : "No controllers connected. Pair one over Bluetooth or plug one in.",
                    facts: Gamepad.controllers.map(c => ({
                        label: c.player >= 0 ? "Player " + (c.player + 1) : "Not playing",
-                       value: c.name + (c.wired ? " · wired" : c.battery >= 0 ? " · " + c.battery + "%" : ""),
+                       value: c.name + (c.wired ? ", wired" : c.battery >= 0 ? ", " + c.battery + "%" : ""),
                        tone: !c.wired && c.battery >= 0 && c.battery <= 15 ? "bad" : "" })) } },
         { text: "Performance overlay", icon: "sparkle",
           detail: tab.shell ? tab.shell.perfLevelName(tab.perfOverlay.level) : "Off",
@@ -191,7 +191,7 @@ FocusScope {
                              { label: "Graphics cores", value: (bc250.cu ? bc250.cu.activeCus : 24) + " of 40" },
                              { label: qsTr("Processor temperature"), value: bc250.sensors && bc250.sensors.cpuTempC != null ? Format.temperature(bc250.sensors.cpuTempC) : "—" },
                              { label: "Fan", value: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(bc250.fan && bc250.fan.preset ? bc250.fan.preset : "balanced")
-                                                    + (bc250.sensors && bc250.sensors.fanRpm != null ? " · " + bc250.sensors.fanRpm + " RPM" : "") },
+                                                    + (bc250.sensors && bc250.sensors.fanRpm != null ? ", " + bc250.sensors.fanRpm + " RPM" : "") },
                          ] } } : null,
         { text: "Updates", icon: "download",
           detail: Boot.bootedSnapshot >= 0 ? qsTr("Running from Snapshot #%1").arg(Format.number(Boot.bootedSnapshot))

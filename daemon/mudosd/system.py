@@ -574,7 +574,7 @@ def _os_name() -> str:
 def _cpu() -> str:
     match = re.search(r"^model name\s*:\s*(.+)$", _read("/proc/cpuinfo"), re.M)
     name = re.sub(r"\s+", " ", match.group(1)).strip() if match else platform.machine()
-    return f"{name} · {os.cpu_count()} threads"
+    return f"{name}, {os.cpu_count()} threads"
 
 
 def _gpu() -> str:
@@ -747,7 +747,7 @@ def zone_list(tab: Path | None = None) -> list[dict]:
         sign = "+" if minutes >= 0 else "-"
         region, _, city = zone.partition("/")
         rows.append({"id": zone, "region": region if city else "Other",
-                     "city": (city or zone).replace("_", " ").replace("/", " · "),
+                     "city": (city or zone).replace("_", " ").replace("/", ", "),
                      "countries": countries, "n": n,   # its place in the table (see zone_for_country)
                      "offset": f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"})
     rows.sort(key=lambda r: (r["region"], r["city"]))

@@ -120,8 +120,8 @@ class OneJobTest(unittest.TestCase):
         self.assertEqual(p.fetched_port, ["relive"])
         # the port (small) and its check come before the game (large)
         self.assertLess(seen.index("Downloading the native version"),
-                        seen.index("Fetching game data from Steam · Downloading"))
-        self.assertIn("Fetching game data from Steam · Downloading", seen)
+                        seen.index("Fetching game data from Steam, downloading"))
+        self.assertIn("Fetching game data from Steam, downloading", seen)
         self.assertNotIn("from Steam first", str(err.exception))
         self.assertIn("does not have the files", str(err.exception))
 
@@ -221,7 +221,7 @@ class WithinTest(unittest.TestCase):
         job, seen = stages()
         w = Within(job, "Fetching game data from GOG")
         w.update(stage="Downloading", progress=0.25, force=True)
-        self.assertEqual(seen[-1], "Fetching game data from GOG · Downloading")
+        self.assertEqual(seen[-1], "Fetching game data from GOG, downloading")
         self.assertEqual(job.progress, 0.25)
         self.assertEqual(w.kind, "install")
 

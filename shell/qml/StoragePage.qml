@@ -116,7 +116,7 @@ SubPage {
               tone: d.default ? "good" : (d.ready ? "good" : "warn") },
             { label: "Installed games", value: !page.driveGames.length ? "None yet"
                   : qsTr("%n game(s)", "", page.driveGames.length)
-                    + (page.gamesTotal ? " · " + Format.bytes(page.gamesTotal) : "") },
+                    + (page.gamesTotal ? ", " + Format.bytes(page.gamesTotal) : "") },
         ]
         if (d.fstype) facts.push({ label: "Filesystem", value: d.fstype })
         return ({

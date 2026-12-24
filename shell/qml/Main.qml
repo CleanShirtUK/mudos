@@ -269,7 +269,7 @@ Window {
     function socialToast(p) {
         const inGame = runningId !== "" && Gamescope.gameInFront && Gamescope.available
         let text = p.text
-        if (inGame && (p.kind === "message" || p.kind === "invite")) text += "  ·  Guide › Friends"
+        if (inGame && (p.kind === "message" || p.kind === "invite")) text += "\u00a0\u00a0\u00a0 Guide › Friends"
         const kind = p.kind === "invite" || p.kind === "achievement" ? "good" : "info"
         const friend = p.key && (social.friends || []).find(f => f.key === p.key)
         const image = p.icon || (friend && friend.avatar) || ""
@@ -1017,7 +1017,7 @@ Window {
             applyGamepadProfile(prof)
             startCover = false      // launchCover has it from here
             if (running.pointer)
-                toast(qsTr("Left stick moves pointer · A clicks · Guide + X opens keyboard."))
+                toast(qsTr("Left stick moves the pointer, A clicks, Guide + X opens keyboard."))
             else if (prof.mode === "kbm")
                 toast(qsTr("Gamepad mode: %1").arg(prof.name), "info")
         } else {
@@ -1435,11 +1435,11 @@ Window {
             else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
             else if (method === "social.toast") home.socialToast(params)
             else if (method === "gameSettings.syncFailed")
-                home.toast("Game settings kept on this console ·\u00a0" + params.title, "warn")
+                home.toast(qsTr("%1: game settings kept on this console").arg(params.title), "warn")
             else if (method === "gameSettings.deferred" && params.gameId === home.runningId)
                 home.toast("Some settings will apply after a restart", "warn")
             else if (method === "achievements.unlocked")
-                home.socialToast({ kind: "achievement", icon: params.icon, text: "Achievement unlocked  ·  " + params.name })
+                home.socialToast({ kind: "achievement", icon: params.icon, text: qsTr("Achievement unlocked: %1").arg(params.name) })
             else if (method === "achievements.changed" && params && params.gameId === home.runningId)
                 home.runningAchievements = Object.assign({}, home.runningAchievements || {}, params)
             if (method === "notice") home.notice(params.title || "", params.text || "")
@@ -1789,7 +1789,7 @@ Window {
                     Text {
                         id: homeKbHint
                         anchors.centerIn: parent
-                        text: qsTr("A Type · X Delete · Y Space · View Tab · LB/RB Move · Start Enter · B Close · Guide + X Toggle")
+                        text: qsTr("A types, X deletes, Y space, View tab, LB/RB move, Start enter, B closes, Guide + X shows or hides it")
                         color: Theme.textDim
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
@@ -1966,7 +1966,7 @@ Window {
                         Text {
                             id: ovKbHint
                             anchors.centerIn: parent
-                            text: qsTr("A Type · X Delete · Y Space · View Tab · LB/RB Move · Start Enter · B Close · Guide + X Toggle")
+                            text: qsTr("A types, X deletes, Y space, View tab, LB/RB move, Start enter, B closes, Guide + X shows or hides it")
                             color: Theme.textDim
                             font.family: Theme.font
                             font.pixelSize: Theme.textSmall

@@ -26,7 +26,7 @@ class PlainTest(unittest.TestCase):
         b = {**_badge("gold", "protondb"), "deckStatus": "verified", "deckLabel": "Deck Verified"}
         p = plain(b)
         self.assertEqual(p["plain"], "Runs great")
-        self.assertEqual(p["upstream"], "ProtonDB: Gold · Steam Deck: Verified")
+        self.assertEqual(p["upstream"], "ProtonDB: Gold, Steam Deck: Verified")
 
     def test_deck_only_rating_does_not_claim_protondb(self):
         b = {**_badge("unsupported", "deck"), "deckStatus": "unsupported", "deckLabel": "Deck Unsupported"}

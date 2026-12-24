@@ -400,8 +400,8 @@ class SettingsView(Gtk.ScrolledWindow):
         self._saved_flags["steam_key"] = has_key
         if r.get("installed"):
             who = r.get("personaName") or r.get("steamId") or "Detected"
-            key_str = " · Web API key saved ✓" if has_key else " · Installed games only"
-            self.steam_status_row.set_subtitle(f"{who} · {len(libs)} Steam library folder(s){key_str}")
+            key_str = ", Web API key saved ✓" if has_key else ", Installed games only"
+            self.steam_status_row.set_subtitle(f"{who}, {len(libs)} Steam library folder(s){key_str}")
         else:
             self.steam_status_row.set_subtitle("Desktop Steam not found — install Steam to manage Steam games")
         if r.get("steamId") and not self.steam_id_row.get_text():
@@ -541,7 +541,7 @@ class SettingsView(Gtk.ScrolledWindow):
         self._saved_flags["sgdb"] = has_sgdb
         igdb = "IGDB saved ✓" if has_igdb else "IGDB not set"
         sgdb = "SteamGridDB saved ✓" if has_sgdb else "SteamGridDB not set"
-        self.meta_status_row.set_subtitle(f"{sgdb} · {igdb}")
+        self.meta_status_row.set_subtitle(f"{sgdb}, {igdb}")
         self._set_masked_if_saved(self.sgdb_key, has_sgdb, "sgdb", "SteamGridDB API Key")
         self._set_masked_if_saved(self.igdb_id, has_igdb, "igdb_id", "IGDB Client ID")
         self._set_masked_if_saved(self.igdb_secret, has_igdb, "igdb_secret", "IGDB Client Secret")
@@ -609,9 +609,9 @@ class SettingsView(Gtk.ScrolledWindow):
             if d.get("default"):
                 title += " ★ Default"
             if d.get("needsFormat"):
-                sub = f"{d.get('device', '')} · {_fmt_gb(d.get('total') or 0)} · Needs Linux formatting ({d.get('fstype', '')})"
+                sub = f"{d.get('device', '')}, {_fmt_gb(d.get('total') or 0)}, Needs Linux formatting ({d.get('fstype', '')})"
             elif d.get("ready"):
-                sub = f"{_fmt_gb(d.get('free') or 0)} free of {_fmt_gb(d.get('total') or 0)} · {d.get('gameCount', 0)} game(s) · {d.get('gamesRoot', '')}"
+                sub = f"{_fmt_gb(d.get('free') or 0)} free of {_fmt_gb(d.get('total') or 0)}, {d.get('gameCount', 0)} game(s), {d.get('gamesRoot', '')}"
             else:
                 sub = f"Not mounted ({d.get('device', '')})"
             row = Adw.ActionRow(title=title, subtitle=sub)

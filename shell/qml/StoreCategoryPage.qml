@@ -98,7 +98,7 @@ SubPage {
             id: countLabel
             anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 12 + parent.panelDrop }
             text: (page.shown.length === 1 ? qsTr("1 game") : qsTr("%1 games").arg(Format.number(page.shown.length)))
-                  + (page.store ? " · " + page.label(page.stores, page.store) : "")
+                  + (page.store ? ", " + page.label(page.stores, page.store) : "")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
