@@ -163,6 +163,7 @@ class GameCardWidget(Gtk.Button):
                      margin_start=12, margin_end=12)
         bg.set_size_request(width, height)
         fallback = Gtk.Label(label=str(game.get("title") or ""), wrap=True,
+                             wrap_mode=Pango.WrapMode.WORD_CHAR,    # one long word widened the window
                              justify=Gtk.Justification.CENTER, max_width_chars=18)
         fallback.add_css_class("heading")
         fallback.add_css_class("dim-label")
