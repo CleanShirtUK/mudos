@@ -285,7 +285,7 @@ DirectX prefetch repeatedly fails with working network.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
-### SD-24 — EA without a network, and the clock
+### SD-24 — The stores without a network, and the clock
 **Preconditions:** A build at `dc8ab4ab` or newer; SD-20 done, with EA, GOG, Epic and
 both of Steam's sign-ins done and one EA game installed. Know how to turn the network off: Wi-Fi in **System**, or
 the router's plug (the second also covers "connected, but no internet").
@@ -306,6 +306,9 @@ the router's plug (the second also covers "connected, but no internet").
    shown as installed, then install it.
 8. In **System › Accounts** sign out of EA and sign in again, online. In the
    game, open a link to a web page if it has one.
+9. With the Battle.net runtime signed in and used online once before, turn Wi-Fi
+   off and install a Battle.net game. It takes about a minute to fail. Look at
+   **System › Accounts**, then turn Wi-Fi on and install it again.
 
 **Pass:** The start without a network reaches Home about 10 seconds after the logo
 appears in the shell, not 30. No notice about Steam. EA's login
@@ -313,14 +316,24 @@ page never opens by itself. EA stays signed in, its games stay in the Library,
 and Play says *Can't reach EA…*, at once with Wi-Fi off and within about
 10 seconds with the router offline. Nothing says *expired* or *signed out*. Once the
 network is back EA, GOG, Epic and Steam work without a sign-in or a restart. The offline install fails
-with the same message. The normal sign-in completes.
+with the same message. The normal sign-in completes. The offline Battle.net
+install (step 9; a build at `34691f10` or newer) says *Can't reach Battle.net…*, not
+that the Xbox account needs linking or that it was signed out; the runtime is
+still signed in, and the install starts online.
 **Fail:** An EA page opens, EA or its games disappear, a game is shown installed
 that is not, or the clock is not synchronized. Save
 `journalctl --user -M mudos@ -u mudosd -b` and
 `~/.local/share/maxima/logs/maxima-cli.log` (it can hold sign-in codes: do not
 share it as it is).
 
-`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:` 2026-12-24, build
+`3fc3be32`, partly done. Passed: the offline start (Home's boot screen done after
+10.2 s), no sign-out message, the store accounts still signed in, and Steam, Epic/GOG and
+Ubisoft launches after Wi-Fi came back; the clock is synchronized. Failed: an
+offline Battle.net install blamed the Xbox link (reworded in `34691f10`, to be
+seen on the Deck), and it left the Battle.net runtime signed out (B38). Still open:
+router offline (step 5), Wi-Fi dropped mid-launch (step 6), the online EA
+install (step 7), step 8, step 9, and EA's token renewal.
 
 ### SD-21 — Emulators and native ports
 **Preconditions:** Owned ROMs, a supported port and network access available.
