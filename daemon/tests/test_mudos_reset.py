@@ -275,6 +275,38 @@ class Reset(unittest.TestCase):
         self.assertEqual([ask(m) for m in ("factory", "reinstall", "erase", "settings")],
                          ["mode reinstall\n", "mode reinstall\n", "mode erase\n", "mode settings\n"])
 
+    def test_what_is_mounted_inside_the_home_is_kept(self):
+        """The erase went through a game drive mounted in there."""
+        import shutil
+        from unittest.mock import patch
+        for name in ("Games/SD card/steam/game", ".local/share/other/file", "Games/internal"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("x")
+        (self.root / "etc/skel/.local/share").mkdir(parents=True)
+        info = self.root / "mountinfo"
+        info.write_text("29 1 0:26 / / rw - btrfs /dev/x rw\n" + "".join(
+            f"30 29 0:27 / {self.home}/{at} rw - ext4 /dev/y rw\n" for at in ("Games/SD\\040card", ".local/share/other")))
+        mod = self.load()
+        with patch.object(mod.sys, "argv", ["mudos-reset", "erase"]), patch.object(mod, "run", lambda *_a: None), \
+                patch.object(mod, "MOUNTINFO", info):
+            self.assertEqual(mod.main(), 0)
+        self.assertEqual(sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*") if p.is_file()),
+                         [".bashrc", ".local/share/other/file", "Games/SD card/steam/game"])
+        given = []
+        with patch.object(shutil, "chown", lambda path, *_a, **_k: given.append(str(path))):
+            mod.give_to_user(self.home, {self.home / "Games/SD card", self.home / ".local/share/other"})
+        self.assertIn(str(self.home / ".bashrc"), given)
+        self.assertFalse([p for p in given if "SD card" in p or "other" in p])
+
+    def test_a_home_that_leads_to_another_one_is_refused(self):
+        other = self.root / "home/alice"
+        self.home.rename(other)
+        self.home.symlink_to(other)
+        r = subprocess.run([sys.executable, str(SCRIPT), "erase"], env={**os.environ, "ROOT": str(self.root)},
+                           capture_output=True, text=True)
+        self.assertIn("unexpected home directory", r.stderr)
+        self.assertTrue((other / "Games/saves/x.sav").exists())
+
     def test_unknown_mode_refused(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "everything"], env={**os.environ, "ROOT": str(self.root)},
                            capture_output=True, text=True)

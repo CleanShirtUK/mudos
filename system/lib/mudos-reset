@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -48,6 +49,7 @@ KEEP_PREFIXES = ("saves:",)
 
 # There while everything is being erased; the power can go at any point of it.
 STARTED = "var/lib/mudos/erase-started"
+MOUNTINFO = Path("/proc/self/mountinfo")
 FLATHUB = "/usr/share/flatpak/remotes.d/flathub.flatpakrepo"
 
 
@@ -68,9 +70,42 @@ def checked_home(h: Path) -> Path:
     empties it on a factory reset (P2-15)."""
     homes = (ROOT / "home").resolve()
     resolved = h.resolve()
-    if not resolved.is_relative_to(homes) or resolved == homes:
+    if resolved != homes / h.name:
         raise SystemExit(f"mudos-reset: refusing an unexpected home directory: {h}")
     return resolved
+
+
+def mounts_below(folder: Path) -> set[Path]:
+    """What is mounted inside it: another drive, or another folder (a bind)."""
+    points = [ln.split()[4] for ln in MOUNTINFO.read_text().splitlines()]
+    paths = {Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), p)) for p in points}
+    return {p for p in paths if folder in p.parents}
+
+
+def empty(folder: Path, keep: set[Path]) -> list[str]:
+    """Delete all of it but what is mounted in there, which is not part of the
+    home. Returns what else is left."""
+    left = []
+    for item in folder.iterdir():
+        if item in keep:
+            continue
+        if any(item in k.parents for k in keep):
+            left += empty(item, keep)
+            continue
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item, ignore_errors=True)
+        else:
+            item.unlink(missing_ok=True)
+        if os.path.lexists(item):
+            left.append(item.name)
+    return left
+
+
+def give_to_user(folder: Path, keep: set[Path]) -> None:
+    for at, folders, files in os.walk(folder):
+        folders[:] = [d for d in folders if Path(at, d) not in keep]
+        for path in (at, *(os.path.join(at, n) for n in (*files, *folders))):
+            shutil.chown(path, USER, USER, follow_symlinks=False)
 
 
 def run(argv: list[str]) -> None:
@@ -177,16 +212,16 @@ def factory(h: Path, resuming: bool = False) -> None:
         run(["systemctl", "stop", "mudos-session.service"])
         run(["loginctl", "terminate-user", USER])
     if h.is_dir():
-        for item in h.iterdir():
-            shutil.rmtree(item, ignore_errors=True) if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
-        if left := [item.name for item in h.iterdir()]:
+        # A drive or another folder mounted in there keeps its files.
+        keep = mounts_below(h)
+        if left := empty(h, keep):
             raise OSError(f"not everything could be erased: {', '.join(left[:5])}")
         skel = ROOT / "etc/skel"
         if skel.is_dir():
-            shutil.copytree(skel, h, dirs_exist_ok=True, symlinks=True)
+            shutil.copytree(skel, h, dirs_exist_ok=True, symlinks=True,
+                            ignore=lambda at, names: [n for n in names if h / Path(at).relative_to(skel) / n in keep])
         if REAL:
-            shutil.chown(h, USER, USER)
-            run(["chown", "-R", f"{USER}:{USER}", str(h)])
+            give_to_user(h, keep)
             # From the package's own copy: there may be no network now.
             run(["runuser", "-u", USER, "--", "flatpak", "remote-add", "--user", "--if-not-exists", "flathub",
                  FLATHUB if Path(FLATHUB).is_file() else "https://dl.flathub.org/repo/flathub.flatpakrepo"])
