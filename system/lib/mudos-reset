@@ -82,6 +82,15 @@ def reset_settings(h: Path) -> None:
             con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in gone])
             con.commit()
             log(f"settings cleared: {len(gone)} (kept {len(keys) - len(gone)})")
+        except sqlite3.DatabaseError as err:
+            # Damaged ("not a database", "malformed"), the console cannot
+            # start and this reset is the way out: set aside, it is made anew.
+            # Busy or half made (OperationalError) is not damage.
+            log(f"settings not cleared: {err}")
+            if not isinstance(err, sqlite3.OperationalError):
+                db.replace(db.with_name("library.db.damaged"))
+                for extra in ("library.db-wal", "library.db-shm"):
+                    db.with_name(extra).unlink(missing_ok=True)
         finally:
             con.close()
     cfg = h / ".config/mudos"

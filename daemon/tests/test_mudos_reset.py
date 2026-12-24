@@ -57,6 +57,13 @@ class Reset(unittest.TestCase):
         self.assertTrue((self.home / "Games/saves/x.sav").exists())
         self.assertTrue((self.root / "etc/NetworkManager/system-connections/Home.nmconnection").exists())
 
+    def test_a_damaged_database_is_set_aside_so_the_console_can_start(self):
+        db = self.home / ".local/share/mudos/library.db"
+        db.write_bytes(b"not a database" * 1000)
+        self.run_reset("settings")
+        self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
+        self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
+
     def test_factory_leaves_a_fresh_console(self):
         self.run_reset("factory")
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".bashrc"])
