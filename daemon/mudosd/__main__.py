@@ -92,6 +92,10 @@ class Session:
                     "mode": self.ctx.mode, "profile": self.ctx.profile}
         if env:
             self.ctx.launcher.set_session_env(env)
+        if getattr(getattr(self.ctx, "db", None), "unsaved", False) is True:
+            self.ctx.rpc.notify("notice", {"title": "Mudos can't save changes",
+                                           "text": "The console's storage is full, or can't be written to. "
+                                                   "Delete a game or some files, then restart the console."})
         current = self.ctx.launcher.current
         if fresh and current and current.get("frozen"):
             log.info("shell restarted with %s frozen: thawing it", current.get("gameId"))

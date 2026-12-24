@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import shutil
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import quote
 
 log = logging.getLogger("mudosd.db")
 
@@ -122,9 +126,17 @@ class Database:
         path.parent.mkdir(parents=True, exist_ok=True)
         backup = path.with_name(path.name + ".bak")
         emptied = path.is_file() and not path.stat().st_size and backup.is_file()
+        self.unsaved = False        # working from memory: see _from_memory
         self._connect(path)
         if not emptied and not damaged(self.conn):
-            self._open()
+            try:
+                self._open()
+            except sqlite3.OperationalError as err:
+                if err.sqlite_errorcode & 0xff not in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_FULL,
+                                                       sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR):
+                    raise
+                self._from_memory(path, err)
+                return
             self._back_up(backup)
             return
         # Never a console that cannot start: what still reads is carried over
@@ -153,6 +165,37 @@ class Database:
                 except (sqlite3.Error, ValueError, TypeError) as err:
                     log.warning("damaged library, a row of %s: %s", table, err)
         log.info("library: carried over %s", ", ".join(f"{len(r)} {t}" for t, r in kept.items()))
+
+    def _from_memory(self, path: Path, why: sqlite3.Error) -> None:
+        """A full disk, or one Linux made read-only after errors: the console
+        starts with its library as it is, so there is a way to delete
+        something. What changes is not kept, and the player is told."""
+        self.conn.close()
+        self._connect(Path(":memory:"))
+        # A copy with its log (-wal) in memory-backed storage first: reading in
+        # place needs to write beside it, or leaves the latest changes out.
+        aside = tempfile.TemporaryDirectory(dir=os.environ.get("XDG_RUNTIME_DIR") or None, ignore_cleanup_errors=True)
+        copy = Path(aside.name) / path.name
+        for how in ("copy", "mode=ro", "immutable=1"):
+            try:
+                if how == "copy":
+                    for end in ("", "-wal"):
+                        if (part := path.with_name(path.name + end)).is_file():
+                            shutil.copyfile(part, copy.with_name(copy.name + end))
+                source = sqlite3.connect(copy if how == "copy" else f"file:{quote(str(path))}?{how}", uri=how != "copy")
+                try:
+                    source.backup(self.conn)
+                finally:
+                    source.close()
+                self._open()
+                break
+            except (OSError, sqlite3.Error) as err:
+                log.warning("reading the library (%s): %s", how, err)
+        else:
+            raise why
+        aside.cleanup()
+        self.unsaved = True
+        log.error("the library cannot be written (%s): nothing changed now is kept", why)
 
     def _back_up(self, backup: Path) -> None:
         tmp = backup.with_name(backup.name + ".tmp")

@@ -6,6 +6,7 @@ running in its place pauses until it is done)."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import contextlib
 import itertools
 import json
@@ -386,7 +387,10 @@ class JobQueue:
             job.update(state="cancelled", stage="Cancelled", rate=0.0, force=True)
         except Exception as error:  # noqa: BLE001 - a failed job must not stop the queue
             log.exception("job %s (%s %s) failed", job.id, job.kind, job.game_id)
-            job.update(state="failed", stage="Failed", error=str(error) or type(error).__name__,
+            full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+            job.update(state="failed", stage="Failed",
+                       error="The drive is full. Free some space, then try again." if full
+                       else str(error) or type(error).__name__,
                        rate=0.0, force=True)
         finally:
             job._task = None

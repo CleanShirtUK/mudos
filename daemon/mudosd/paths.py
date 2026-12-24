@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -88,9 +91,16 @@ class Paths:
         return self.runtime / "mudos.sock"
 
     def ensure(self) -> None:
-        for path in (self.inbox, self.roms, self.bios, self.prefixes, self.artwork):
-            path.mkdir(parents=True, exist_ok=True)
+        # A disk that is read-only (after errors) or full must not stop the
+        # service: the player could then not even be told.
+        for path in (self.inbox, self.roms, self.bios, self.prefixes, self.artwork, self.config):
+            try:
+                path.mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                log.error("could not make %s: %s", path, err)
         # Store sign-ins and keys live here: readable by the console user only,
         # whatever mode the tools that write them choose for their files.
-        self.config.mkdir(parents=True, exist_ok=True)
-        self.config.chmod(0o700)
+        try:
+            self.config.chmod(0o700)
+        except OSError as err:
+            log.error("could not protect %s: %s", self.config, err)

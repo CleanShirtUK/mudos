@@ -4,6 +4,7 @@ import asyncio
 import http.server
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -19,6 +20,7 @@ from mudosd.homesaves import HomeSaves
 from mudosd.jobs import JobQueue
 from mudosd.library import Library
 from mudosd.mods import Mods
+from mudosd.paths import Paths
 from mudosd.providers import emulation
 from mudosd.providers.base import ProviderError
 from mudosd.providers.local import LocalGameProvider
@@ -543,6 +545,61 @@ class ImportCutShort(unittest.TestCase):
         local._keys_taken.add("busy")
         local._sweep_staging()
         self.assertEqual(sorted(p.name for p in root.iterdir()), [".import-busy", "game"])
+
+
+class DiskThatCannotBeWritten(unittest.TestCase):
+    """Full, or read-only after errors: the console still starts, as it was."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def test_library_is_read_and_worked_on_in_memory(self):
+        path = self.dir / "library.db"
+        db = Database(path)
+        self.assertFalse(db.unsaved)
+        db.set_setting("onboarding_done", True)
+        db.conn.close()
+        for code in (sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY):
+            err = sqlite3.OperationalError("no")
+            err.sqlite_errorcode = code
+            real, calls = Database._open, []
+
+            def opening(this, err=err, real=real, calls=calls):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise err
+                real(this)
+            with mock.patch.object(Database, "_open", opening), self.assertLogs("mudosd.db", "ERROR"):
+                db = Database(path)
+            self.addCleanup(db.conn.close)
+            self.assertTrue(db.unsaved)
+            self.assertTrue(db.setting("onboarding_done"))
+            db.set_setting("x", 1)
+            self.assertEqual(db.setting("x"), 1)
+
+    def test_folders_that_cannot_be_made(self):
+        (self.dir / "file").touch()
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir / "file"), "HOME": str(self.dir)}), \
+                self.assertLogs("mudosd.paths", "ERROR"):
+            Paths.from_env().ensure()
+
+    def test_full_drive_is_said_in_words(self):
+        async def go():
+            ctx = SimpleNamespace(paths=SimpleNamespace(data=self.dir), rpc=mock.Mock())
+            queue = JobQueue(ctx)
+
+            async def work(_job):
+                raise OSError(28, "No space left on device")
+            job = queue.submit("epic:1", "x", "install", work)
+            queue.start()
+            with self.assertLogs("mudosd.jobs", "ERROR"):
+                while job.state != "failed":
+                    await asyncio.sleep(0.01)
+            queue._runner.cancel()
+            self.assertEqual(job.error, "The drive is full. Free some space, then try again.")
+        asyncio.run(asyncio.wait_for(go(), 5))
 
 
 if __name__ == "__main__":
