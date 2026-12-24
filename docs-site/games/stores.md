@@ -14,7 +14,7 @@ With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Cr
 1. On the console, open **System › Accounts**.
 2. Choose the store you want. If you see **Sign in**, select it and follow the instructions on screen. Use your phone to scan a QR code if offered, or complete the requested sign-in in the console browser.
 3. Return to Accounts and check that the store shows **Signed in as** your account. Your games appear in Available as the stores refresh.
-4. Open **Available**, select the store's shelf, then **View All** or press **Y** to search. Open a game and select **Install**. You can follow the download in **Tools › Downloads**.
+4. Open **Available**, select the store's shelf, then **View All** or press **Y** to search. Open a game and select **Install**. You can follow the download in **System › Files and downloads › Downloads**.
 5. When finished, find it in **Library** and select **Play**.
 
 | Store | What to know | Powered by |
@@ -33,12 +33,12 @@ With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Cr
 
 ## Steam sign-in
 
-The console's dedicated **Steam** onboarding step tells you up front that games with DRM need two independent Steam Guard approvals. Choose **Scan the two codes** and scan both with the Steam app on your phone.
+The console's dedicated **Steam** onboarding step tells you up front that games with DRM need two independent Steam Guard approvals. Choose **Scan the codes** and scan both with the Steam app on your phone.
 
 1. **Code 1 of 2** approves Mudos's Steam library and downloads (Aurelia).
 2. **Code 2 of 2** approves Valve's background runtime for DRM games. After the first approval, Mudos requests this code directly from Steam and displays it in the same sign-in flow. After the second approval, the runtime finishes its initial download and signs in silently in the background, without a Valve login window.
 
-If you only play Steam games without DRM, the first code is enough. Press **X** for **Skip DRM runtime for now** on the second code, or select **Skip Steam for now** to defer both. You can finish from **System › Accounts › Finish Steam sign-in** once the library account is signed in. If the QR sign-in fails, **Use Steam's own sign-in window** is available there when offered. The **Steam** onboarding step can also offer **Scan code 2 of 2** when the first approval is already complete.
+If you only play Steam games without DRM, the first code is enough. Press **X** for **Skip for now** on the second code, or select **Skip for now** to defer both. You can finish from **System › Accounts › Finish Steam sign-in** once the library account is signed in. If the QR sign-in fails, **Use Steam's own sign-in window** is available there when offered. The **Steam** onboarding step can also offer **Scan the second code** when the first approval is already complete.
 
 ## Connect Xbox and publishers
 
@@ -81,7 +81,7 @@ These times come from one game per store on a single test console. Yours will va
 - **Game Pass** (green) means the title is available through the subscription, including eligible games delivered by a linked publisher. Check membership and publisher links if access disappears.
 - **Unsupported** (red) means Mudos knows the game cannot run on this console. EA Javelin anti-cheat blocks certain Windows games from launching here. The game page explains the reason before you download.
 
-After the required account setup, supported downloads and updates can run in the background. Some titles need a publisher window for initialization or sign-in. Check **Tools › Downloads** for progress and use the library to play when the download completes.
+After the required account setup, supported downloads and updates can run in the background. Some titles need a publisher window for initialization or sign-in. Check **System › Files and downloads › Downloads** for progress and use the library to play when the download completes.
 
 !!! warning "Anti-cheat compatibility"
     Review the game page before installing. A Game Pass entitlement still depends on game compatibility. Check [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet) and [ProtonDB](https://www.protondb.com/) for community reports. For supported community alternatives, see [Community clients](community-clients.md).
