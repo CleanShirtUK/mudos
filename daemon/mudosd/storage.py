@@ -737,6 +737,7 @@ class StorageManager:
             raise RpcError("Manage this game's installation in its launcher from Accounts.", code=412)
         if not game.get("installed"):
             raise RpcError(f"{game['title']} is not installed.", code=412)
+        self.ctx.library.check_not_running(game)
         current_sid = game.get("storage_id") or "internal"
         if current_sid == target_storage_id:
             raise RpcError(f"{game['title']} is already on {self.drive_name(target_storage_id)}.")

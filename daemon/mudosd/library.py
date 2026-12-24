@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import anticheat, emulator_settings
 from .launcher import LaunchCancelled
+from .jobs import BUSY
 from .mods import supported as mods_supported
 from .providers.base import Provider, ProviderError
 from .providers.managed_launchers import CLIENTS, XBOX_LINK_URLS, partner_title
@@ -1034,6 +1035,7 @@ class Library:
         if self._launching or self.ctx.launcher.current:
             raise RpcError("A game is already starting.", code=409)
         game = self.game(game_id)
+        self._check_not_changing(game)
         if client_id := game["extra"].get("partnerLauncher"):
             if game["extra"].get("unsupported") and not rescued(game):
                 raise RpcError(game["extra"]["unsupported"], code=412)
@@ -1058,6 +1060,20 @@ class Library:
         finally:
             self._launching = ""
             self._launch_task = None
+
+    def _check_not_changing(self, game: dict) -> None:
+        """Not started while its files are being removed, moved or updated."""
+        for game_id in {game["id"], play_via(game) or game["id"]}:
+            jobs = getattr(self.ctx, "jobs", None)
+            job = jobs.pending(game_id) if jobs is not None and hasattr(jobs, "pending") else None
+            if job and (job.kind in ("uninstall", "move") or job.kind == "update" and job.state == "running"):
+                raise RpcError(BUSY[job.kind].format(game["title"]), code=409)
+
+    def check_not_running(self, game: dict) -> None:
+        """Its files are not removed or moved from under it while it runs."""
+        current = getattr(getattr(self.ctx, "launcher", None), "current", None) or {}
+        if game["id"] in (self._launching, current.get("gameId"), current.get("via")):
+            raise RpcError(f"{game['title']} is running. Quit it first.", code=409)
 
     async def _launch(self, game_id: str) -> dict:
         game = self.game(game_id)
@@ -1389,6 +1405,7 @@ class Library:
             # Only played through ports: uninstalling it is uninstalling them.
             jobs = [self.rpc_uninstall(p) for p in VIA[game_id]]
             return jobs[-1]
+        self.check_not_running(game)
         provider = self.provider(game["provider"])
 
         async def work(job):
