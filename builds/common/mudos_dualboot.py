@@ -448,6 +448,9 @@ class Plan:
     # PARTUUIDs of the partitions apply() made in this run: what a failed
     # install takes back out (P1-10), never anything else.
     created: list[str] = field(default_factory=list)
+    # The new system is whole and on the disk: a failure after this never
+    # takes it out again.
+    committed: bool = False
     marker: NewPartition | None = None      # alongside: see MARKER_LABEL
     # Alongside: the PARTUUIDs of the unfinished install whose place this takes.
     replaces: list[str] = field(default_factory=list)
@@ -864,7 +867,7 @@ def remove_created(plan: Plan, sh: Shell) -> list[str]:
     system) is not the only way on (v1 review P1-10). Nothing else on the
     drive is touched; a shrunk partition stays its new size (free space
     beside it). Returns the paths removed."""
-    if plan.mode != "alongside" or not plan.created:
+    if plan.mode != "alongside" or not plan.created or plan.committed:
         return []
     wanted = {g.lower() for g in plan.created}
     keep = {p.partuuid.lower() for p in plan.keep}

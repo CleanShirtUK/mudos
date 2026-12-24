@@ -719,6 +719,23 @@ class InstallerCli(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn(["umount", "-R", "/mnt"], ran)
 
+    def test_after_the_sync_nothing_takes_the_install_out_again(self):
+        """The boot entry failed: the new partitions, whole by then, were
+        deleted, with the PC's boot order pointing at them."""
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        dualboot.apply(plan, sh)
+        plan.committed = True
+        self.assertEqual(dualboot.remove_created(plan, sh), [])
+        self.assertEqual(len(sh.parts), 6)
+        # In install_system: synced, then committed, then the boot entry, and
+        # the stick's sign-ins last of all.
+        text = (REPO / "builds/common/mudos-live-installer").read_text()
+        body = text[text.index("def install_system("):text.index("def validate_args(")]
+        steps = [body.index(s) for s in ('run(["sync", "-f"', "plan.committed = True", "dualboot.register_boot_entry(",
+                                         "dualboot.finish(", "clear_one_time_accounts()")]
+        self.assertEqual(steps, sorted(steps))
+
     def test_no_internet_is_found_before_the_drive_is_touched(self):
         mod = self.mod
         with patch.object(mod.recovery, "recovery_source", return_value=None), \

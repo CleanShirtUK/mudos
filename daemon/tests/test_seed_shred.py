@@ -123,6 +123,42 @@ class StickCopy(unittest.TestCase):
             self.assertEqual(accounts.read_bytes(), b"MUDOSACC1 sealed")
             self.assertEqual(accounts.stat().st_mode & 0o777, 0o600)
 
+    def test_one_time_sign_ins_leave_the_stick_only_at_the_very_end(self):
+        """An install that failed after the copy had already taken them off
+        the stick, and the copy went with the partitions."""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        mod = _load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stick, target = root / "stick", root / "target"
+            stick.mkdir()
+            target.mkdir()
+            (stick / "mudos-seed.json").write_text('{"accountsOneTime": true}')
+            accounts = stick / "mudos-accounts.enc"
+            accounts.write_bytes(b"MUDOSACC1 sealed")
+            real_exists = Path.exists
+            with patch.object(mod, "MOUNT_ROOT", target), \
+                 patch.object(mod.tempfile, "mkdtemp", return_value=str(stick)), \
+                 patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(mod.Path, "rmdir", lambda self: None), \
+                 patch.object(mod.Path, "exists", lambda self: True if str(self).endswith("MUDOS-SEED")
+                              else real_exists(self)):
+                self.assertTrue(mod.copy_seed_if_present())
+                self.assertEqual(accounts.read_bytes(), b"MUDOSACC1 sealed")
+                accounts.write_bytes(b"another stick's")
+                mod.clear_one_time_accounts()
+                self.assertTrue(real_exists(accounts))
+                accounts.write_bytes(b"MUDOSACC1 sealed")
+                mod.clear_one_time_accounts()
+                self.assertFalse(real_exists(accounts))
+                # Without "one time" they stay.
+                (stick / "mudos-seed.json").write_text("{}")
+                accounts.write_bytes(b"MUDOSACC1 sealed")
+                self.assertTrue(mod.copy_seed_if_present())
+                mod.clear_one_time_accounts()
+                self.assertTrue(real_exists(accounts))
+
     def test_oversized_file_is_refused(self):
         mod = _load()
         with tempfile.TemporaryDirectory() as td:

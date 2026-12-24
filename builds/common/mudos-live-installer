@@ -267,9 +267,12 @@ def _write_private(dst: Path, data: bytes) -> None:
     with os.fdopen(fd, "wb") as out:
         os.fchmod(out.fileno(), 0o600)
         out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
 
 
 _STAGED_SEED: tuple[bytes | None, bytes | None] | None = None
+_ONE_TIME: bytes | None = None      # the sign-ins copied, when the stick is to lose them
 
 
 def stage_seed() -> None:
@@ -314,6 +317,8 @@ def _write_staged_seed() -> bool:
 
 
 def copy_seed_if_present() -> bool:
+    global _ONE_TIME
+    _ONE_TIME = None
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
     if not dev.exists():
         return _write_staged_seed()
@@ -342,16 +347,36 @@ def copy_seed_if_present() -> bool:
             _write_private(MOUNT_ROOT / "etc/mudos/accounts.enc", accounts_data)
             print("==> Copied MUDOS-SEED/mudos-accounts.enc (unlocked with its PIN on first start)", flush=True)
             if one_time:
-                # Asked for in Mudos Desktop: the stick keeps no sign-ins once used.
-                if subprocess.run(["mount", "-o", "remount,rw", str(mnt)], capture_output=True).returncode == 0:
-                    try:
-                        # FAT keeps an unlinked file's clusters: overwrite
-                        # them first so the bundle can't be undeleted (P1-2).
-                        _shred(accounts)
-                        print("==> Removed the accounts from the USB stick (one-time).", flush=True)
-                    except OSError:
-                        pass
+                _ONE_TIME = accounts_data       # taken off the stick at the very end
         return True
+    finally:
+        subprocess.run(["umount", str(mnt)], check=False)
+        try:
+            mnt.rmdir()
+        except OSError:
+            pass
+
+
+def clear_one_time_accounts() -> None:
+    """Asked for in Mudos Desktop: the stick keeps no sign-ins once used. Only
+    after the install is finished and on the disk: until then the stick holds
+    the only copy a second try could use."""
+    dev = Path("/dev/disk/by-label/MUDOS-SEED")
+    if _ONE_TIME is None or not dev.exists():
+        return
+    mnt = Path(tempfile.mkdtemp(prefix="mudos-seed-"))
+    try:
+        options = SEED_MOUNT_OPTIONS.replace("ro,", "rw,", 1)
+        if subprocess.run(["mount", "-o", options, str(dev), str(mnt)], capture_output=True, check=False).returncode:
+            return
+        accounts = mnt / "mudos-accounts.enc"
+        if _read_seed_file(accounts, MAX_ACCOUNTS_BYTES) == _ONE_TIME:      # not another stick's
+            # FAT keeps an unlinked file's clusters: overwrite them first so
+            # the bundle can't be undeleted (P1-2).
+            _shred(accounts)
+            print("==> Removed the accounts from the USB stick (one-time).", flush=True)
+    except OSError:
+        pass
     finally:
         subprocess.run(["umount", str(mnt)], check=False)
         try:
@@ -716,18 +741,6 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
     # Final bootloader sync
     emit("Finalizing boot entries & syncing disk…", 0.96, "limine-update")
     run(["arch-chroot", str(MOUNT_ROOT), "limine-update"], check=False)
-    if alongside:
-        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
-        sh = InstallerShell()
-        esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
-        if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
-            raise ValueError("Limine was not installed on the Mudos EFI partition.")
-        dualboot.register_boot_entry(disk, esp, sh)
-        run(["sync"])
-        try:
-            dualboot.finish(plan, sh)
-        except (OSError, ValueError, subprocess.SubprocessError) as err:
-            _log_line(f"the install marker stayed: {err}")      # Mudos works with it
     _log_line("install finished")
     try:
         saved = MOUNT_ROOT / "var/log/mudos-install.log"
@@ -736,7 +749,28 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         saved.chmod(0o600)
     except OSError:
         pass
-    run(["sync"])
+    if alongside:
+        sh = InstallerShell()
+        esp = dualboot.partition_by_uuid(disk, recovery.attr(efi_part, "PARTUUID"), sh)
+        if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
+            raise ValueError("Limine was not installed on the Mudos EFI partition.")
+    # On the disk before anything points at it; from here nothing undoes it.
+    run(["sync", "-f", str(MOUNT_ROOT), str(MOUNT_ROOT / "boot")])
+    plan.committed = True
+    if alongside:
+        emit("Adding Mudos to the firmware boot menu…", 0.98, "Other boot entries stay as they are")
+        try:
+            dualboot.register_boot_entry(disk, esp, sh)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            _log_line(f"boot entry: {err}")
+            raise ValueError("Mudos is installed, but this PC did not take it into its boot menu. "
+                             "Restart and choose this drive in the PC's boot menu, or try the install again.") from err
+        try:
+            dualboot.finish(plan, sh)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            _log_line(f"the install marker stayed: {err}")      # Mudos works with it
+    clear_one_time_accounts()
+    run(["sync"], check=False)
     emit("Installation complete!", 1.0, "Remove USB stick and restart into Mudos OS")
 
 
