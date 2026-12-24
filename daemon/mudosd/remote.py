@@ -377,6 +377,19 @@ class RemoteAccess:
                 and n.casefold() not in own and not n.endswith(" Account")}
 
 
+# Who signed in, in a tool's own words. Works with no store in reach too.
+_SIGNED_IN_AS = re.compile(
+    r"(?i)(\b(?:logged|logging|signed|signing|log|sign)[ -]?(?:in|on) (?:as|for)(?: user| account)?:?\s+|\bsign-in approved for\s+)"
+    r"(\"[^\"]*\"|'[^']*'|[^,;()\r\n]+?)(?=\s+(?:with|on|at|from|via|to|in|using)\b|[,;()\r\n]|\.?\s*$)")
+_NAME_FIELD = re.compile(
+    r"(?i)(\b(?:account[ _-]?name|user[ _-]?name|persona[ _-]?name|display[ _-]?name|name_?on_?platform|gamer[ _-]?tag)"
+    r"[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;}\"']+)")
+# Where a known name is looked for: a name can be a common word ("kernel").
+_SIGN_IN_TALK = re.compile(r"(?i)\b(?:log(?:ged|ging)?[ -]?(?:in|on)|sign(?:ed|ing)?[ -]?(?:in|on)|accounts?|users?|personas?|profiles?|friends?)\b")
+_MAY_NAME = ("log", "sign", "account", "user", "persona", "profile", "friend", "name", "gamer")
+_JOURNAL_HEAD = re.compile(r"\w{3} \d\d [\d:.]+ \S+ [^\s:]+: ")      # date, host and program: not the message
+
+
 def _redact_file(data: bytes, names: set[str]) -> bytes:
     """A journal as it may leave the console: no sign-ins, no account names.
     Line by line, so a long one never holds the console up."""
@@ -385,7 +398,16 @@ def _redact_file(data: bytes, names: set[str]) -> bytes:
     out = []
     for line in data.decode("utf-8", errors="replace").splitlines(keepends=True):
         line = redact(line)
-        out.append(known.sub("<account>", line) if known else line)
+        low = line.lower()
+        if not any(word in low for word in _MAY_NAME):
+            out.append(line)
+            continue
+        head = _JOURNAL_HEAD.match(line)
+        start = head.end() if head else 0
+        text = _NAME_FIELD.sub(r"\1<account>", _SIGNED_IN_AS.sub(r"\1<account>", line[start:]))
+        if known and _SIGN_IN_TALK.search(text):
+            text = known.sub("<account>", text)
+        out.append(line[:start] + text)
     return "".join(out).encode()
 
 

@@ -310,7 +310,7 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
             await proc.wait()
             with self.assertRaises(ProviderError) as ctx:
                 await provider.sign_in_complete("qrc:///html/login_successful.html?code=OKCODE\n")
-            self.assertIn("token endpoint unreachable", str(ctx.exception))
+            self.assertIn("Can't reach EA", str(ctx.exception))
 
     async def test_oauth_cookie_exchange_and_remid_fallback(self) -> None:
         # _exchange_ea_cookies_for_redirect captures Location from 302 without following qrc://

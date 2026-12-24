@@ -21,7 +21,7 @@ from mudos_desktop.signin_logic import safe_text
 
 from mudosd import launcher, procutil, redact, remote, rpc
 from mudosd.paths import Paths
-from mudosd.providers import gog, ubisoft
+from mudosd.providers import ea, gog, ubisoft
 from mudosd.providers.base import ProviderError
 
 LONG = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hI6kL9n"
@@ -119,6 +119,14 @@ class NotWrittenAtAll(unittest.TestCase):
             asyncio.run(provider.sign_in_complete("x"))
         self.assertNotIn("s3cret", str(caught.exception) + "".join(logs.output))
 
+    def test_ea_says_what_to_do_and_nothing_it_was_given(self):
+        self.assertIn("still open", ea._signin_failure("Error: Address in use (os error 98) s3cret", 1))
+        self.assertIn("Wait a few minutes", ea._signin_failure("HTTP 429 s3cret", 1))
+        with self.assertLogs("mudosd", "WARNING") as logs:
+            shown = ea._signin_failure("panicked: remid s3cret code=s3cret", 101)
+        self.assertEqual(shown, "EA sign-in did not finish (error 101). Please try again.")
+        self.assertNotIn("s3cret", "".join(logs.output))
+
     def test_gogs_answer(self):
         provider = gog.GogProvider.__new__(gog.GogProvider)
         failed = procutil.CommandError(["gogdl"], 1, "answered s3cret")
@@ -159,11 +167,34 @@ class Bundle(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(text.splitlines()[:4], ["aurelia: logged on as <account>", "GOG and Steam: ready",
                                                      "game: https://x.example/cb", "mudos <e-mail>"])
 
+    def test_names_only_where_someone_signs_in(self):
+        head = "Dec 24 12:00:00.123456 mudos "
+
+        def shown(text, names=frozenset()):
+            return remote._redact_file((head + text + "\n").encode(), set(names)).decode()[len(head):-1]
+        # With no store in reach, from what the line says.
+        for text, want in (
+            ("aurelia[7]: logged on as FakePlayer77", "aurelia[7]: logged on as <account>"),
+            ("x: signed in as Fake Player with a saved login", "x: signed in as <account> with a saved login"),
+            ("python3[1]: Steam client sign-in approved for fakeplayer; starting it",
+             "python3[1]: Steam client sign-in approved for <account>; starting it"),
+            ('x: {"account_name": "Fake Player", "n": 1}', 'x: {"account_name": <account>, "n": 1}'),
+        ):
+            self.assertEqual(shown(text), want)
+        # A name that is also a common word.
+        for text in ("kernel: amdgpu: ring timeout", "systemd[1]: kernel module loaded",
+                     "gamescope[9]: vblank from kernel"):
+            self.assertEqual(shown(text, {"kernel"}), text)
+        self.assertEqual(shown("kernel: account kernel is offline", {"kernel"}), "kernel: account <account> is offline")
+
     def test_a_hostile_line_does_not_hang_it(self):
         started = time.monotonic()
         for line in ("a-" * 50_000, "token" * 20_000, "x@" + "a." * 50_000, "a://" + "b" * 100_000, "A1" * 50_000,
                      '"token": "' * 10_000, "password=" * 10_000):
             redact.redact(line)
+            remote._redact_file(line.encode(), {"name"})
+        for line in ("logged in as " * 5_000, "account name " * 5_000, "signed in as " + "a " * 50_000):
+            remote._redact_file(line.encode(), {"name"})
         self.assertLess(time.monotonic() - started, 5)
 
 
