@@ -62,6 +62,10 @@ FocusScope {
             else if (method === "bluetooth.paired" && params && params.name) {
                 root.statusText = qsTr("%1 is paired. Press any button on it.").arg(params.name)
                 pairedResetTimer.restart()
+            } else if (method === "bluetooth.pairFailed" && params && params.name) {
+                // Stays until the next try: it is what the player can act on.
+                pairedResetTimer.stop()
+                root.statusText = qsTr("Couldn't connect to %1. Turn on pairing on it again, or plug it in with a cable.").arg(params.name)
             }
         }
     }

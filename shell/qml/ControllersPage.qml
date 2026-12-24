@@ -52,6 +52,7 @@ SubPage {
         function onNotification(method, params) {
             if (!page.pairing || !params) return
             if (method === "bluetooth.pairing") page.pairingText = qsTr("Connecting to %1…").arg(params.name)
+            else if (method === "bluetooth.pairFailed") page.pairingText = qsTr("Couldn't connect, still searching…")
             else if (method === "bluetooth.paired") {
                 page.shell.toast(qsTr("%1 is paired").arg(params.name), "good")
                 page.setPairing(false)
