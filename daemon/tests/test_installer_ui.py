@@ -54,6 +54,13 @@ class LateAnswers(unittest.TestCase):
         win._set_focusables.assert_called_once_with([])
         self.assertEqual(win._screen_ticket, 5)
 
+    def test_back_to_a_list_gives_the_controller_its_buttons_again(self):
+        win = self.window()
+        win._list_focus = {"mode": (["alongside", "erase", "back"], 0), "size": (["64", "128", "back"], 1)}
+        for screen, focus in win._list_focus.items():
+            ui.InstallerWindow._show_screen(win, screen)
+            self.assertEqual(win._set_focusables.call_args.args, focus)
+
     def test_install_is_reachable_again_once_the_charger_is_in(self):
         win = self.window()
         win._confirm_go_allowed, win._focusables = True, [win.btn_confirm_cancel]

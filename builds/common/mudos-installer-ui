@@ -524,6 +524,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.pending_ssid = ""
         self.installing = False
         self._focusables: list[Gtk.Widget] = []
+        self._list_focus: dict[str, tuple[list[Gtk.Widget], int]] = {}      # screen: its buttons
         self._focus_idx = 0
         self._wifi_auto_tried = False
         self._gamepad_style = "xbox"
@@ -996,6 +997,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         elif name == "confirm":
             self._set_focusables([self.btn_confirm_cancel, self.btn_confirm_go], 0)
             self._check_power()
+        elif name in ("mode", "size"):      # Back to a list that is still filled in
+            self._set_focusables(*self._list_focus.get(name, ([], 0)))
         elif name == "done":
             self._set_focusables([self.btn_reboot, self.btn_done_off], 0)
 
@@ -1233,8 +1236,8 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _show_mode(self, disk: dict[str, Any]) -> None:
         self._clear_box(self.mode_list_box)
         self.mode_sub.set_text(f"Checking {disk['model']} ({disk['path']}, {disk['size_gb']} GiB)…")
+        self._list_focus["mode"] = ([self.btn_mode_back], 0)
         self._show_screen("mode")
-        self._set_focusables([self.btn_mode_back], 0)
 
         def worker() -> None:
             ok, info = self._backend("--target", disk["path"], "--inspect")
@@ -1287,6 +1290,7 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.mode_list_box.append(erase)
         focus.append(erase)
         focus.append(self.btn_mode_back)
+        self._list_focus["mode"] = (focus, 0)
         self._set_focusables(focus, 0)
         return False
 
@@ -1333,8 +1337,8 @@ class InstallerWindow(Adw.ApplicationWindow):
             if gib == along.get("default_gib"):
                 default_idx = i
         focus.append(self.btn_size_back)
+        self._list_focus["size"] = (focus, default_idx)
         self._show_screen("size")
-        self._set_focusables(focus, default_idx)
 
     def _plan_alongside(self, disk: dict[str, Any], args: list[str], *, back: str) -> None:
         self.install_args = args
