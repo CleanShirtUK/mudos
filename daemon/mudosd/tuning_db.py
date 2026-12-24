@@ -15,6 +15,7 @@ Combines:
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import shutil
@@ -41,6 +42,36 @@ LOCAL_PROTONFIXES_DIRS = (
     Path("/usr/share/umu/protonfixes"),
     Path("/usr/lib/umu/protonfixes"),
 )
+
+NTSYNC_DEVICE = Path("/dev/ntsync")
+# Every switch is set for each choice: Protons try ntsync, then fsync, then
+# esync. PROTON_NO_NTSYNC is what GE-Proton11 and the Nexus runtime read (B42);
+# PROTON_USE_NTSYNC is older builds' name for it.
+SYNC_ENV = {
+    "ntsync": {"PROTON_NO_NTSYNC": "0", "PROTON_USE_NTSYNC": "1"},
+    "fsync": {"PROTON_NO_NTSYNC": "1", "PROTON_USE_NTSYNC": "0", "PROTON_NO_FSYNC": "0"},
+    "esync": {"PROTON_NO_NTSYNC": "1", "PROTON_USE_NTSYNC": "0", "PROTON_NO_FSYNC": "1", "PROTON_NO_ESYNC": "0"},
+    "none": {"PROTON_NO_NTSYNC": "1", "PROTON_USE_NTSYNC": "0", "PROTON_NO_FSYNC": "1", "PROTON_NO_ESYNC": "1"},
+}
+
+
+@functools.lru_cache(maxsize=32)
+def _wineserver_has(path: str, _mtime: float, word: bytes) -> bool:
+    try:
+        return word in Path(path).read_bytes()
+    except OSError:
+        return False
+
+
+def proton_has(proton: str, word: bytes) -> bool:
+    """Whether a Proton's wineserver knows ``word`` (WINEESYNC is gone from Proton 11)."""
+    for sub in ("files/bin/wineserver", "dist/bin/wineserver"):
+        server = Path(proton) / sub
+        try:
+            return _wineserver_has(str(server), server.stat().st_mtime, word)
+        except OSError:
+            continue
+    return False
 
 
 def _http_json(url: str, timeout: float = 6.0) -> Any:
@@ -159,6 +190,7 @@ class TuningDatabase:
         toggles: dict[str, Any] = {}
         env: dict[str, str] = {}
         notes: list[str] = []
+        ntsync = NTSYNC_DEVICE.exists()
 
         if provider in ("romm", "emulation"):
             sys_id = ((game.get("extra") or {}).get("system") or game.get("platform") or "").lower()
@@ -171,22 +203,23 @@ class TuningDatabase:
                 toggles["shader"] = "crt" if sys_id not in ("gb", "gbc", "gba") else "lcd"
                 notes.append(f"{toggles['shader'].upper()} retro shader")
         elif provider == "xodus":
-            toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
-            notes.append("Proton-XO, NTSYNC, GameMode")
+            notes.append("Proton-XO, NTSYNC, GameMode" if ntsync else "Proton-XO, GameMode")
         elif provider in ("steam", "epic", "gog", "local") and (game.get("platform") or "").lower() != "linux":
-            toggles["sync"] = "ntsync"
             toggles["gamemode"] = True
+            sync = "NTSYNC + " if ntsync else ""
             if profile == "bc250":
                 toggles["wayland"] = True
-                notes.append("BC-250: Wayland + NTSYNC + GameMode")
+                notes.append(f"BC-250: Wayland + {sync}GameMode")
             elif profile == "handheld":
                 if sharedeck:
                     notes.append(sharedeck["summary"])
                 else:
-                    notes.append("Handheld: NTSYNC + GameMode")
+                    notes.append(f"Handheld: {sync}GameMode")
             else:
-                notes.append("PC: NTSYNC + GameMode")
+                notes.append(f"PC: {sync}GameMode")
+        if ntsync and toggles.get("gamemode"):
+            toggles["sync"] = "ntsync"
 
         return {
             "label": ", ".join(notes),
@@ -194,6 +227,21 @@ class TuningDatabase:
             "env": env,
             "sharedeck": sharedeck,
         }
+
+    @staticmethod
+    def _sync_state(opts: dict[str, Any]) -> dict[str, Any]:
+        """The sync choices that do something here with this game's Proton, and
+        the one in use: a saved one that cannot work counts as automatic (B42)."""
+        proton = str((opts.get("effectiveProton") or {}).get("path") or "")
+        choices = ["auto"]
+        if NTSYNC_DEVICE.exists():
+            choices.append("ntsync")
+        choices.append("fsync")
+        if proton and proton_has(proton, b"WINEESYNC"):
+            choices.append("esync")
+        choices.append("none")
+        saved = str((opts.get("toggles") or {}).get("sync") or "").lower()
+        return {"choices": choices, "active": saved if saved in choices else "auto"}
 
     # ---- runtime env & wrapper translation ---------------------------------
     def env_for(self, game: dict) -> dict[str, str]:
@@ -209,20 +257,7 @@ class TuningDatabase:
         if toggles.get("hdr"):
             env["PROTON_ENABLE_HDR"] = "1"
             env["ENABLE_HDR_WSI"] = "1"
-        sync = str(toggles.get("sync") or "").lower()
-        if sync == "ntsync":
-            env["PROTON_USE_NTSYNC"] = "1"
-        elif sync == "fsync":
-            env["PROTON_USE_NTSYNC"] = "0"
-            env["PROTON_NO_FSYNC"] = "0"
-        elif sync == "esync":
-            env["PROTON_USE_NTSYNC"] = "0"
-            env["PROTON_NO_FSYNC"] = "1"
-            env["PROTON_NO_ESYNC"] = "0"
-        elif sync == "none":
-            env["PROTON_USE_NTSYNC"] = "0"
-            env["PROTON_NO_FSYNC"] = "1"
-            env["PROTON_NO_ESYNC"] = "1"
+        env.update(SYNC_ENV.get(self._sync_state(opts)["active"], {}))
         if toggles.get("wined3d"):
             env["PROTON_USE_WINED3D"] = "1"
         if toggles.get("protonLog"):
@@ -254,7 +289,10 @@ class TuningDatabase:
         game = self.ctx.library.game(game_id)
         cached = self._cache.get(game_id)
         if not force and cached and (time.time() - float(cached.get("fetched") or 0)) < CACHE_TTL:
-            return cached["data"]
+            data = cached["data"]
+            # What this console can do is not cached (nor is an older answer's NTSYNC).
+            recommended = self._recommended_preset(game, (data.get("recommended") or {}).get("sharedeck"))
+            return {**data, "recommended": recommended, "sync": await self._sync_for(game_id)}
 
         umu_id, app_id = await self._resolve_umu(game)
         has_fix = False
@@ -283,7 +321,10 @@ class TuningDatabase:
         }
         self._cache[game_id] = {"fetched": time.time(), "data": data}
         self._save_cache()
-        return data
+        return {**data, "sync": await self._sync_for(game_id)}
+
+    async def _sync_for(self, game_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(self._sync_state, self.ctx.runners.game_options(game_id))
 
     async def rpc_apply_recommended(self, game_id: str) -> dict[str, Any]:
         info = await self.rpc_for_game(game_id)
