@@ -306,7 +306,12 @@ class SteamProvider(Provider):
         # the player is signing in afresh anyway.
         if self.has_credentials():
             self._forget_account()
-            if not await self.account():
+            try:
+                health = await self._json("login", "--health", timeout=30)
+            except ProviderError as err:    # no answer says nothing about the session: it stays
+                log.warning("session health check failed: %s", err)
+                health = None
+            if isinstance(health, dict) and not health.get("logged_in"):
                 log.info("clearing a Steam session Steam no longer accepts before signing in")
                 await self._json("logout", timeout=30, player=True)
         self._login = await asyncio.create_subprocess_exec(
