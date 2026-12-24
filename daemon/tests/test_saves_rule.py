@@ -2,7 +2,9 @@
 player is asked. Every route, against in-memory stand-ins for Ludusavi with a
 home server, legendary with Epic's cloud, and RomM."""
 import asyncio
+import errno
 import os
+import shutil
 import tempfile
 import threading
 import unittest
@@ -42,7 +44,7 @@ class Case(unittest.TestCase):
         return self.save.read_text() if self.save.exists() else None
 
     def copies(self):
-        return [p.read_text() for p in (self.dir / "Games/saves/snapshots").rglob("*slot1")]
+        return [p.read_text() for p in (self.dir / "Games/saves/snapshots").rglob("*slot1*")]
 
 
 class HomeServer(Case):
@@ -219,12 +221,45 @@ class HomeServer(Case):
         self.saves._undo(copy)              # the uninstall failed
         self.assertEqual(self.here(), "80h")
 
+    def test_refused_uninstall_leaves_every_save_in_the_game(self):
+        saves = [self.save.with_name(f"slot{i}") for i in range(3)]
+        for path in saves:
+            path.write_text("80h")
+        there, real, copy2 = sorted(saves), os.rename, shutil.copy2
+
+        def rename(source, target, fails=errno.EXDEV):
+            if Path(source) == saves[1]:
+                raise OSError(fails, "no")
+            real(source, target)
+        full = mock.patch("mudosd.saves.shutil.copy2", side_effect=OSError(errno.ENOSPC, "full"))
+        for patch in (full, mock.patch("mudosd.saves.os.rename", lambda s, t: rename(s, t, errno.EIO))):
+            with mock.patch("mudosd.saves.os.rename", rename), patch, self.assertRaisesRegex(RpcError, "not uninstalled"):
+                self.saves.put_aside("epic:1", saves)
+            self.assertEqual((sorted(self.save.parent.iterdir()), self.copies()), (there, []))
+        with mock.patch("mudosd.saves.os.rename", rename), mock.patch("mudosd.saves.shutil.copy2", copy2):
+            self.saves.put_aside("epic:1", saves)       # another drive: copied, the uninstall deletes it
+        self.assertEqual(self.copies(), ["80h"])
+
+    def test_no_room_for_saves_from_another_drive(self):
+        self.here("80h")
+        real = Path.stat
+
+        def stat(path, **kw):
+            found = real(path, **kw)
+            return SimpleNamespace(st_dev=-1, st_mode=found.st_mode) if path == self.save else found
+        with mock.patch.object(Path, "stat", stat), mock.patch("mudosd.saves.os.rename") as rename, \
+                mock.patch("mudosd.saves.shutil.disk_usage", return_value=SimpleNamespace(free=2)), \
+                self.assertRaisesRegex(RpcError, "not uninstalled"):
+            self.saves.put_aside("epic:1", [self.save])
+        rename.assert_not_called()
+        self.assertEqual((self.here(), self.copies()), ("80h", []))
+
     def test_prefix_saves_are_moved_whatever_their_size_or_not_at_all(self):
         prefix = self.dir / "Games/prefixes/local-1"
         save = prefix / "drive_c/users/steamuser/slot1"
         save.parent.mkdir(parents=True)
         save.write_text("80h")
-        with mock.patch("mudosd.saves.shutil.move", side_effect=OSError(28, "full")), \
+        with mock.patch("mudosd.saves.os.rename", side_effect=OSError(28, "full")), \
                 self.assertLogs("mudosd.saves", "WARNING"):
             self.assertFalse(self.saves.keep_prefix_saves("local:1", prefix))
         self.assertTrue(save.is_file())

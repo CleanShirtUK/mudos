@@ -110,6 +110,10 @@ def _md5(path: Path) -> str:
     return h.hexdigest()
 
 
+def _size(paths: list[Path]) -> int:
+    return sum(p.lstat().st_size for path in paths for p in (path, *path.rglob("*")))
+
+
 def _iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).isoformat()
 
@@ -422,8 +426,8 @@ class CloudSaves:
         return [Path(p) for p in self._state(game_id).get("inGame", [])]
 
     def put_aside(self, game_id: str, saves: list[Path]) -> Path | None:
-        """Before an uninstall: those saves, moved to the game's snapshots.
-        RpcError when they can't be, and the game must stay."""
+        """Before an uninstall: those saves, kept in the game's snapshots.
+        RpcError when they can't be, and the game must stay, all its saves in it."""
         try:
             return self.snapshot(game_id, saves, move=True)
         except OSError as err:
@@ -580,10 +584,11 @@ class CloudSaves:
 
     # ---- safety -------------------------------------------------------------------------
     def snapshot(self, game_id: str, folders: list[Path], move: bool = False) -> Path | None:
-        """The save folders as they are, copied (or moved) aside before the
-        cloud's come down; the last few kept (Games/saves/snapshots/<game>/
-        <time>). Returns the copy, None with nothing to copy; OSError, and
-        nothing left behind, when it could not be made."""
+        """The save folders as they are, copied aside before the cloud's come
+        down; the last few kept (Games/saves/snapshots/<game>/<time>).
+        ``move``, for what the caller deletes next: moved where that takes no
+        space, copied from another drive. Returns the copy, None with nothing
+        to copy; OSError, and everything as it was, when it could not be made."""
         present = [f for f in folders if f.exists() and (f.is_file() or any(f.rglob("*")))]
         if not present:
             return None
@@ -606,21 +611,30 @@ class CloudSaves:
                 continue
         else:
             raise OSError("no free snapshot folder")
+        moved = []
         try:
+            far = [f for f in present if move and f.stat().st_dev != root.stat().st_dev]
+            if far and _size(far) > shutil.disk_usage(root).free:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
             for i, folder in enumerate(present):
                 target = dest / f"{i}-{folder.name}"
                 if move:
-                    shutil.move(folder, target)
-                elif folder.is_dir():
+                    try:
+                        os.rename(folder, target)
+                        moved.append((target, folder))
+                        continue
+                    except OSError as err:
+                        if err.errno != errno.EXDEV:
+                            raise
+                if folder.is_dir():
                     shutil.copytree(folder, target, symlinks=True)
                 else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(folder, target)
-            (dest / "where.json").write_text(json.dumps([str(f) for f in present]))
-            (dest / "holds").write_text(held + str(present))
-        except OSError:
-            if move:
-                raise           # some of it may be only here now
+            (dest / "holds").write_text(held + str(present))        # last: this copy is whole
+        except OSError:     # shutil.Error is one
+            for target, folder in moved:
+                os.rename(target, folder)
             shutil.rmtree(dest, ignore_errors=True)     # a full disk: half a copy must not push out whole ones
             raise
         # Never this one, even when the clock is behind and it sorts first.
