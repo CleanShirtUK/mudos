@@ -47,7 +47,7 @@ FocusScope {
     property var seedStatus: ({})
     function seedRows() {
         const accounts = (page.seedStatus.accounts || []).filter(a => a.id !== "settings")
-        const rows = accounts.slice(0, accounts.length > 6 ? 5 : 6).map(a => ({ label: a.name, value: qsTr("Will sign in") }))
+        const rows = accounts.slice(0, accounts.length > 6 ? 5 : 6).map(a => ({ label: a.name, value: qsTr("Will be copied") }))
         if (accounts.length > 6) rows.push({ label: qsTr("And more"), value: qsTr("%1 accounts").arg(Format.number(accounts.length - 5)) })
         if ((page.seedStatus.accounts || []).some(a => a.id === "settings"))
             rows.push({ label: qsTr("Settings"), value: qsTr("Will be copied") })
@@ -68,7 +68,6 @@ FocusScope {
                 page.pinAfter = at > 0 ? page.ids[at - 1] : "welcome"
                 page.askPin = true
                 page.step = Math.max(0, page.ids.indexOf("pin"))
-                Qt.callLater(() => pinEntry.forceActiveFocus())   // the same step number: no onStepChanged
             }
             page.seedChecked = true
         })
@@ -90,8 +89,12 @@ FocusScope {
                 pinEntry.messageBad = true
             } else if (r.ok) {
                 page.unlocked = r
+                // Copied, that is all that is known: a store can still ask again.
                 const n = (r.applied || []).filter(a => a.indexOf(":") < 0 && !a.endsWith("-runtime")).length
-                page.shell.toast(n === 1 ? qsTr("Signed in to 1 account") : qsTr("Signed in to %1 accounts").arg(Format.number(n)), "good")
+                const names = page.seedStatus.accounts || []
+                const failed = Object.keys(r.failed || {}).map(id => (names.find(a => a.id === id) || { name: id }).name)
+                if (failed.length) page.shell.toast(qsTr("Could not be copied: %1").arg(failed.join(", ")), "warn")
+                else page.shell.toast(n === 1 ? qsTr("1 account copied") : qsTr("%1 accounts copied").arg(Format.number(n)), "good")
                 page.past("pin")
             } else {
                 pinEntry.message = r.reason === "pin"
@@ -117,7 +120,7 @@ FocusScope {
     readonly property bool steamClient: !!(steam && steam.client && steam.client.signedIn)
     function openSteam(clientOnly) {
         page.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: page.shell, provider: page.steam,
-                        clientOnly: clientOnly, numbered: true, onSignedIn: () => { page.step++ } })
+                        clientOnly: clientOnly, numbered: true, onSignedIn: () => page.past("steam") })
     }
     Timer {
         interval: 1000
@@ -142,34 +145,37 @@ FocusScope {
 
     function openZones() {
         page.shell.push(Qt.resolvedUrl("TimeZonePage.qml"), { shell: page.shell,
-                        onChosen: () => { page.refreshTime(); page.step++ } })
+                        onChosen: () => { page.refreshTime(); page.past("time") } })
     }
     function openRegional() {
         page.shell.push(Qt.resolvedUrl("RegionalPage.qml"), { shell: page.shell,
-                        view: "formats", onChosen: () => { page.step++ } })
+                        view: "formats", onChosen: () => page.past("region") })
     }
 
     // On to the next step when what a step was waiting for is done, if the
     // player is still on it (Later or B may have been pressed meanwhile).
     function past(id) { if (page.at === id) page.step++ }
 
+    property string finishError: ""
     property bool leaving: false
     readonly property bool finishing: leaving || Busy.on("setup-finish")
     function finish() {
         if (finishing) return
         const sh = shell
-        const leave = err => {
+        const leave = () => {
             page.leaving = true
-            if (err) sh.toast(err, "bad")
             // First setup only (not when setup is opened again from Settings):
             // the one-time library build, on its own screen. Asked before this
             // page goes, or Home would take presses until the answer.
             Backend.call("system.onboarding", {}, (o, e) => {
                 sh.pop(page)
-                if (!e && o && !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
+                // Not known: that page asks too, and has a way out.
+                if (e || !o || !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
             })
         }
-        Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, () => leave(""), { failed: leave })
+        Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, leave,
+                 // Still here: this call starts the library too. Pressed again, it is tried again.
+                 { failed: err => { page.finishError = err; sh.toast(err, "bad") } })
     }
 
     Keys.onPressed: (event) => {
@@ -187,7 +193,18 @@ FocusScope {
             page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }); event.accepted = true
         }
     }
-    onStepChanged: Qt.callLater(() => { buttons.currentIndex = 0; (at === "accounts" ? accounts : at === "pin" ? pinEntry : buttons).forceActiveFocus() })
+    // By name, not number: the PIN step can come in under the same number.
+    // `focus`, not forceActiveFocus(): a step that changes under another page
+    // (a sign-in) must not take the controller from it.
+    onAtChanged: Qt.callLater(page.showStep)
+    property string shownStep: "welcome"
+    function showStep() {
+        if (page.at === page.shownStep) return
+        page.shownStep = page.at
+        buttons.currentIndex = 0
+        const current = page.at === "accounts" ? accounts : page.at === "pin" ? pinEntry : buttons
+        for (const item of [accounts, pinEntry, buttons]) item.focus = item === current
+    }
     // Back from guided tuning (done, or put off there): on to the next step.
     property bool bc250Opened: false
     onActiveFocusChanged: {
@@ -298,10 +315,11 @@ FocusScope {
                     time: qsTr("Sets the clock on Home, in saves and in games."),
                     region: qsTr("Is this how you write them?"),
                     accounts: page.unlocked
-                        ? qsTr("The accounts from your USB stick are signed in. Add any other store you use.")
+                        ? qsTr("The accounts from your USB stick are on this console. Add any other store you use.")
                         : qsTr("Sign in to each store you use, now or later."),
                     bc250: qsTr("Your BC-250 can probably do more than it does now. Guided tuning finds out how much, safely."),
-                    ready: qsTr("Next, Mudos finds your games and their pictures.")
+                    ready: page.finishError ? qsTr("Setup could not be finished: %1").arg(page.finishError)
+                                              : qsTr("Next, Mudos finds your games and their pictures.")
                 })[page.at]
             }
         }
@@ -377,7 +395,7 @@ FocusScope {
                    { text: qsTr("Tune my BC-250"),
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
-                : [{ text: qsTr("Start playing"), busy: page.finishing ? qsTr("Finishing…") : "", action: () => page.finish() }]
+                : [{ text: page.finishError ? qsTr("Try again") : qsTr("Start playing"), busy: page.finishing ? qsTr("Finishing…") : "", action: () => page.finish() }]
         }
 
         DetailPanel {
