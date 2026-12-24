@@ -196,6 +196,7 @@ FocusScope {
         TT { col: 7; row: 0; text: "MUDOS"; fg: "#ffff00" }
         TT { col: 14; row: 0; text: String(searching.running ? home.rolling : home.target); fg: searching.running ? "#00ff00" : "white" }
         TT { col: 19; row: 0; text: Qt.formatDate(home.now, "ddd dd MMM") }
+        TTNetwork {}
         TT { col: 38; row: 0; text: Qt.formatTime(home.now, "hh:mm") + "/" + Qt.formatTime(home.now, "ss"); fg: "#ffff00" }
 
         Item {   // the page itself, once found

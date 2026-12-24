@@ -134,6 +134,9 @@ QtObject {
     function markArtMissing(url) { if (url) missingArt[url] = true }
     property var handheldStatus: ({ supported: false, battery: { present: false, percent: -1, charging: false, watts: 0, minutesRemaining: -1 } })
 
+    // The connection (network.status), kept current by network.changed: Main.qml.
+    property var network: null
+
     // Make a ListModel's entries (role "key") follow `keys` by moving,
     // inserting and removing entries, never resetting: a view keyed this way
     // keeps the delegates it has (no rebuild, no reloaded art) as data

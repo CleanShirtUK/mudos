@@ -251,6 +251,7 @@ async def main_async(args: argparse.Namespace) -> None:
         ctx.seed.apply_pending_runtimes()   # seeded launcher sign-ins whose prefix exists
         ctx.social.start()
         ctx.updates.start()
+        ctx.network.start()
         steam = ctx.library.providers.get("steam")
         if steam is not None and hasattr(steam, "warm_client"):
             asyncio.get_running_loop().create_task(steam.warm_client())

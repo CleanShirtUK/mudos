@@ -22,6 +22,7 @@ Row {
             font.pixelSize: Theme.textSmall
         }
     }
+    NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
     Text {
         text: Qt.formatDate(row.now, "d/M") + "   " + Qt.formatTime(row.now, Qt.locale().timeFormat(Locale.ShortFormat))
         color: Theme.text

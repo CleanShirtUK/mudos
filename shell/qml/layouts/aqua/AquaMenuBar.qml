@@ -2,7 +2,7 @@ import QtQuick
 import Mudos
 
 // Across the top: a gel ball (the console's mark), the open window's name in
-// bold, and on the right controllers and the time.
+// bold, and on the right controllers, the network and the time.
 Rectangle {
     id: bar
     property string current: ""
@@ -35,6 +35,7 @@ Rectangle {
                 color: "#111"; font.family: Theme.font; font.pixelSize: Theme.textSmall
             }
         }
+        NetworkIcon { anchors.verticalCenter: parent.verticalCenter; ink: "#111"; alert: "#b45309" }
         Text {
             id: clock
             property date now: new Date()

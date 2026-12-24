@@ -1,17 +1,23 @@
 """Wi-Fi & Network management for Mudos OS console builds (via NetworkManager / nmcli).
 
 Exposes RPCs:
-  - ``network.status``          -> online flag, active connection, IP, wifi enabled, ethernet/wifi devices
+  - ``network.status``          -> the state in one word (``link_state``), online flag, active connection, IP, signal
   - ``network.scan``            -> list of visible Wi-Fi networks sorted by active/signal
   - ``network.connect``         -> connect to an SSID (with optional password)
   - ``network.forget``          -> delete a saved Wi-Fi connection profile
   - ``network.setWifiEnabled``  -> toggle Wi-Fi radio on/off
+
+``network.changed`` carries the same status whenever it changes, whoever changed
+it: ``nmcli monitor`` says when to look again. Only the signal strength, which
+NetworkManager announces nowhere, is read on a slow timer.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import os
 import shutil
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +28,32 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("mudosd.network")
 
+SETTLE = 0.3          # a change comes as a burst of lines: read once, after it
+SIGNAL_EVERY = 30.0   # seconds between signal readings while on Wi-Fi
+RETRY = (5.0, 60.0)   # the monitor ended (NetworkManager restarted): first and longest wait
+
+
+def _env() -> dict[str, str]:
+    # nmcli translates device states even in terse output.
+    return {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
+def link_state(*, kind: str, connecting: bool, connectivity: str, has_wifi: bool, wifi_enabled: bool) -> str:
+    """The connection in one word, for the clock bar's icon.
+
+    ``wired`` | ``wifi`` | ``limited`` (connected, no internet) | ``connecting``
+    | ``off`` (Wi-Fi turned off, nothing else connected) | ``offline``.
+    ``connectivity`` is NetworkManager's own check; "unknown" (the check is
+    off, or has not run yet) is not evidence of a problem.
+    """
+    if kind:
+        if connectivity in ("none", "limited", "portal"):
+            return "limited"
+        return "wired" if kind == "ethernet" else "wifi"
+    if connecting:
+        return "connecting"
+    return "off" if has_wifi and not wifi_enabled else "offline"
+
 
 async def _nmcli(*args: str, timeout: float = 20.0) -> tuple[int, str, str]:
     if not shutil.which("nmcli"):
@@ -30,6 +62,7 @@ async def _nmcli(*args: str, timeout: float = 20.0) -> tuple[int, str, str]:
         "nmcli", *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=_env(),
     )
     try:
         out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
@@ -65,11 +98,78 @@ class NetworkService:
 
     def __init__(self, ctx: "Context") -> None:
         self.ctx = ctx
+        self._last: dict[str, Any] | None = None
+        self._tasks: list[asyncio.Task] = []
+        self._pending: asyncio.Task | None = None
+        self._reading = asyncio.Lock()   # one reading at a time: an older one never lands last
+
+    # ---- watching ------------------------------------------------------------
+    def start(self) -> None:
+        if shutil.which("nmcli"):
+            loop = asyncio.get_running_loop()
+            self._tasks = [loop.create_task(self._watch()), loop.create_task(self._watch_signal())]
+
+    async def _watch(self) -> None:
+        wait = RETRY[0]
+        while True:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "nmcli", "monitor",
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=_env(),
+                )
+            except OSError as err:
+                log.warning("cannot watch the network: %s", err)
+                return
+            try:
+                self._look()   # what changed while nobody was watching
+                while await proc.stdout.readline():
+                    wait = RETRY[0]
+                    self._look()
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+            await asyncio.sleep(wait)
+            wait = min(RETRY[1], wait * 2)
+
+    async def _watch_signal(self) -> None:
+        while True:
+            await asyncio.sleep(SIGNAL_EVERY)
+            # Without internet it is asked again too, so that its return shows
+            # soon: NetworkManager's own check can be minutes apart.
+            if self._last and (self._last["kind"] == "wifi" or self._last["state"] == "limited"):
+                self._look()
+
+    def _look(self) -> None:
+        if self._pending is None or self._pending.done():
+            self._pending = asyncio.get_running_loop().create_task(self._look_soon())
+
+    async def _look_soon(self) -> None:
+        await asyncio.sleep(SETTLE)
+        # From here a new line asks for another look: it may be about
+        # something this one has already read.
+        self._pending = None
+        try:
+            async with self._reading:
+                status = await self.rpc_status()
+                if status["state"] == "limited":
+                    # Just connected, NetworkManager answers "limited" until its
+                    # first check is back: have it check now, and wait for it.
+                    await _nmcli("networking", "connectivity", "check", timeout=10)
+                    status = await self.rpc_status()
+                self._announce(status)
+        except Exception:
+            log.exception("could not read the network state")
+
+    def _announce(self, status: dict[str, Any]) -> None:
+        if status != self._last:
+            self._last = status
+            self.ctx.rpc.notify("network.changed", status)
 
     async def rpc_status(self) -> dict[str, Any]:
         if not shutil.which("nmcli"):
             return {
-                "available": False, "online": False, "wifiEnabled": False,
+                "available": False, "state": "unknown", "online": False, "wifiEnabled": False,
                 "hasWifi": False, "connection": "", "kind": "", "address": "", "signal": 0,
             }
         rc_r, out_r, _ = await _nmcli("radio", "wifi", timeout=5)
@@ -78,6 +178,7 @@ class NetworkService:
         rc_d, out_d, _ = await _nmcli("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", timeout=5)
         has_wifi = False
         online = False
+        connecting = False
         active_conn = ""
         active_kind = ""
         active_dev = ""
@@ -88,6 +189,8 @@ class NetworkService:
             dev, dtype, state, conn = cols[0], cols[1], cols[2], cols[3]
             if dtype == "wifi":
                 has_wifi = True
+            if dtype in ("ethernet", "wifi") and state.startswith("connecting"):
+                connecting = True
             if dtype in ("ethernet", "wifi") and state.startswith("connected"):
                 online = True
                 if dtype == "ethernet" or not active_dev:
@@ -113,8 +216,16 @@ class NetworkService:
                         signal = 0
                     break
 
+        connectivity = "unknown"
+        if online:
+            rc_c, out_c, _ = await _nmcli("-t", "-f", "CONNECTIVITY", "general", "status", timeout=5)
+            if rc_c == 0:
+                connectivity = out_c.strip().lower() or "unknown"
+
         return {
             "available": True,
+            "state": link_state(kind=active_kind, connecting=connecting, connectivity=connectivity,
+                                has_wifi=has_wifi, wifi_enabled=wifi_enabled),
             "online": online,
             "wifiEnabled": wifi_enabled,
             "hasWifi": has_wifi,
@@ -181,7 +292,7 @@ class NetworkService:
             rc_up, _, _ = await _nmcli("con", "up", ssid, timeout=25)
             if rc_up == 0:
                 st = await self.rpc_status()
-                self.ctx.rpc.notify("network.changed", st)
+                self._announce(st)
                 return st
         cmd = ["dev", "wifi", "connect", ssid]
         if password:
@@ -192,7 +303,7 @@ class NetworkService:
             raise RpcError(msg)
         # Ensure carried-over/new profiles aren't pinned to a single interface name
         st = await self.rpc_status()
-        self.ctx.rpc.notify("network.changed", st)
+        self._announce(st)
         return st
 
     async def rpc_forget(self, ssid: str) -> dict[str, Any]:
@@ -203,7 +314,7 @@ class NetworkService:
         if rc != 0:
             raise RpcError((err or out or f"Could not forget {ssid}.").strip())
         st = await self.rpc_status()
-        self.ctx.rpc.notify("network.changed", st)
+        self._announce(st)
         return st
 
     async def rpc_set_wifi_enabled(self, enabled: bool) -> dict[str, Any]:
@@ -211,5 +322,5 @@ class NetworkService:
         if rc != 0:
             raise RpcError((err or out or "Could not toggle Wi-Fi radio.").strip())
         st = await self.rpc_status()
-        self.ctx.rpc.notify("network.changed", st)
+        self._announce(st)
         return st

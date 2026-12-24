@@ -37,6 +37,7 @@ Item {
         TT { col: 7; row: 0; text: "MUDOS"; fg: "#ffff00" }
         TT { col: 14; row: 0; text: String(frame.num) }
         TT { col: 19; row: 0; text: Qt.formatDate(frame.now, "ddd dd MMM") }
+        TTNetwork {}
         TT { col: 38; row: 0; text: Qt.formatTime(frame.now, "hh:mm") + "/" + Qt.formatTime(frame.now, "ss"); fg: "#ffff00" }
         Rectangle { y: 20; width: 480; height: 80; color: "#0000ff" }
         TT { col: 2; row: 2; big: true; fg: "#ffff00"; text: frame.page ? frame.page.title.toUpperCase().slice(0, 40) : "" }

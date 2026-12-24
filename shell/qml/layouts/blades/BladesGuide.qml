@@ -165,7 +165,12 @@ FocusScope {
             font.pixelSize: 40
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.35)
         }
+        NetworkIcon {
+            anchors { right: guideClock.left; rightMargin: 18; verticalCenter: guideClock.verticalCenter }
+            ink: "white"; alert: "#ffd27a"
+        }
         BladesClock {
+            id: guideClock
             anchors { right: parent.right; rightMargin: 50 + root.bulge }   // clear of the curve up here
             y: 66 - height / 2
             color: "white"

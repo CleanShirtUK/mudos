@@ -939,6 +939,7 @@ Window {
                 home.loadIdle()
                 home.loadPerfOverlay()
                 home.loadGamepadProfiles()
+                Backend.call("network.status", {}, (r, e) => { if (!e && r) Ui.network = r })
                 Backend.call("remote.status", {}, (r, e) => { if (!e) remoteKeys.pending = r.pending || [] })
                 Backend.call("system.info", {}, (r, err) => {
                     if (!err && r) {
@@ -1297,6 +1298,7 @@ Window {
         function onError(message) { home.toast(message, "bad") }
         function onNotification(method, params) {
             if (method === "social.changed") home.social = params
+            else if (method === "network.changed") Ui.network = params
             else if (method === "perfoverlay.changed") home.perfOverlay = params
             else if (method === "gamepad.changed" && params && params.profiles) home.gamepadProfiles = params.profiles
             else if (method === "social.toast") home.socialToast(params)

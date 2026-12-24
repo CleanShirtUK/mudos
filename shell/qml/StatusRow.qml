@@ -1,7 +1,7 @@
 import QtQuick
 import Mudos
 
-// Clock, handheld battery (crisp vector gauge), downloads, and connected controllers.
+// Clock, network, handheld battery (crisp vector gauge), downloads, and connected controllers.
 // Uses pure QML vectors + bundled monochrome SVGs (never emoji fonts) so glyphs stay sharp everywhere.
 Item {
     id: status
@@ -31,6 +31,8 @@ Row {
         font.pixelSize: Theme.textBody
         font.weight: Font.DemiBold
     }
+
+    NetworkIcon { anchors.verticalCenter: parent.verticalCenter }
 
     // Handheld battery indicator (pure QML vector gauge + charging pulse)
     Row {
