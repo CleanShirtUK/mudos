@@ -505,10 +505,11 @@ class Flow(unittest.IsolatedAsyncioTestCase):
                                   refresh=lambda *_: None)
         self.ctx = SimpleNamespace(db=db, library=library, launcher=SimpleNamespace(current=None),
                                    paths=SimpleNamespace(libexec=home), jobs=SimpleNamespace(submit=mock.Mock()),
-                                   rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m)))
+                                   rpc=SimpleNamespace(notify=lambda m, p: self.notes.append(m), has_clients=lambda: True))
         self.status = home / "update.json"
         # Not this machine's /: the flow on the main system.
-        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=home / "no-mountinfo")
+        self.u = updates.Updates(self.ctx, status_file=self.status, mountinfo=home / "no-mountinfo",
+                                 result_file=home / "result.json")
 
     async def check(self):
         with mock.patch.object(updates.Updates, "_check_apps", mock.AsyncMock(return_value=0)), \
@@ -538,6 +539,38 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.ctx.launcher.current = {"gameId": "steam:9"}
         with self.assertRaises(RpcError):
             await self.u.rpc_install_system()
+
+    async def test_no_update_while_a_game_installs(self):
+        job = SimpleNamespace(state="running")
+        self.ctx.jobs.jobs = [job]
+        with mock.patch.object(updates.procutil, "run", mock.AsyncMock(return_value="")) as run:
+            with self.assertRaisesRegex(RpcError, "pause it in Downloads"):
+                await self.u.rpc_install_mudos()
+            run.assert_not_awaited()
+            job.state = "paused"
+            with mock.patch.object(self.u, "_follow_system", mock.AsyncMock()):
+                await self.u.rpc_install_mudos()
+            run.assert_awaited_once()
+
+    async def test_how_an_update_ended_is_shown_after_the_restart(self):
+        now = time.time()
+        for result, text in (({"state": "running", "finished": 0}, "The last update was cut off. Start it again."),
+                             ({"state": "failed", "error": "The old one is back.", "finished": now}, "The old one is back."),
+                             ({"state": "done", "error": "", "finished": now, "release": {"tag": "v2"}}, "The last update was installed."),
+                             ({"state": "done", "error": "", "finished": now}, ""),
+                             ({"state": "failed", "error": "Old.", "finished": now - 9 * 86400}, "")):
+            self.u.result_file.write_text(json.dumps(result))
+            self.assertEqual(self.u.rpc_status()["lastResult"], text)
+        # Until the console starts again, what the updater itself says counts.
+        self.status.write_text(json.dumps({"state": "failed", "error": "No space."}))
+        self.assertEqual(self.u.rpc_status()["lastResult"], "No space.")
+
+    async def test_an_update_that_went_wrong_is_said_once_at_the_start(self):
+        self.u.result_file.write_text(json.dumps({"state": "failed", "error": "It was cut off.", "finished": time.time()}))
+        with mock.patch.object(updates.asyncio, "sleep", mock.AsyncMock()):
+            await self.u._tell()
+            await self.u._tell()
+        self.assertEqual(self.notes, ["notice"])
 
     async def test_an_updater_that_was_killed_does_not_block_the_next(self):
         self.status.write_text(json.dumps({"state": "running", "started": 5.0, "stage": "Updating system packages"}))

@@ -68,6 +68,9 @@ class RpcServer:
             except asyncio.TimeoutError:
                 log.warning("clients still connected at shutdown")
 
+    def has_clients(self) -> bool:
+        return bool(self._clients)
+
     def notify(self, method: str, params: Any = None) -> None:
         """Push a notification to every connected client. Never blocks.
         Safe from worker threads (a download reporting progress): the write
