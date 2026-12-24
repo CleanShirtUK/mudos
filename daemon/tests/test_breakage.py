@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from mudosd import storage
 from mudosd.compat import CompatibilityService
 from mudosd.db import Database
 from mudosd.homesaves import HomeSaves
@@ -232,6 +233,43 @@ class RommOnABadNetwork(unittest.TestCase):
         asyncio.run(self.romm.install({"title": "Mario", "extra": {
             "system": "snes", "platform_id": 1, "rom_id": 1, "fs_name": "Mario.sfc"}}, self.job()))
         self.assertTrue((folder / "Mario.sfc").is_file())
+
+
+class MoveCutShort(unittest.TestCase):
+    """Until every file is there, a move leaves nothing that looks like the game."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.src, self.dst = self.dir / "a/7", self.dir / "b/romm/7"
+        self.src.mkdir(parents=True)
+        for name in (".mudos-complete", "disc 1.chd", "disc 2.chd"):
+            (self.src / name).write_bytes(b"x" * 10)
+        self.dst.parent.mkdir(parents=True)
+
+    def test_cancelled(self):
+        checks = []
+
+        def stop(_token):
+            checks.append(sorted(p.name for p in self.dst.parent.iterdir()))
+            if len(checks) == 3:
+                raise asyncio.CancelledError
+        job = SimpleNamespace(update=lambda **_k: None, run_token=lambda: 1, check_stop=stop)
+        with self.assertRaises(asyncio.CancelledError):
+            storage._copy_with_progress(self.src, self.dst, job, staging=self.dir / "b/.mudos-moving")
+        self.assertEqual(checks, [[], [], []])          # never in sight while it was copied
+        self.assertEqual(list((self.dir / "b/.mudos-moving").iterdir()), [])
+        self.assertEqual(len(list(self.src.iterdir())), 3)
+
+    def test_what_a_power_cut_left_goes_at_the_next_start(self):
+        left = self.dir / "b/.mudos-moving/abc/game"
+        left.mkdir(parents=True)
+        manager = storage.StorageManager(SimpleNamespace())
+        manager.drives = lambda: [{"id": "internal", "name": "Internal", "ready": True, "gamesRoot": str(self.dir / "b")}]
+        asyncio.run(manager._clear_staging())
+        self.assertFalse(left.parent.exists())
+        self.assertTrue(self.dst.parent.is_dir())
 
 
 if __name__ == "__main__":
