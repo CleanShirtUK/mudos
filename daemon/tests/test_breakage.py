@@ -1,7 +1,10 @@
 """What impatient players, power cuts, bad networks and bad data did to a real
 daemon (breakage test, 24 December 2026), each kept from coming back."""
 import asyncio
+import http.server
+import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +15,7 @@ from mudosd.db import Database
 from mudosd.homesaves import HomeSaves
 from mudosd.jobs import JobQueue
 from mudosd.library import Library
+from mudosd.providers.base import ProviderError
 from mudosd.providers.romm import RommProvider
 from mudosd.rpc import RpcError
 
@@ -119,6 +123,115 @@ class DamagedFiles(unittest.TestCase):
         for text in ("null", "[]", "3"):
             path.write_text(text)
             self.assertIsNone(romm._auth())
+
+
+class RommServer(http.server.BaseHTTPRequestHandler):
+    """RomM as a bad network shows it: `mode` is what it answers next."""
+    mode, body = "ok", b"R" * 3000
+
+    def log_message(self, *_args):
+        pass
+
+    def answer(self, code, body, kind="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("ETag", '"one"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        mode = type(self).mode
+        if mode == "page":
+            self.answer(200, b"<html>Log in to the hotel's Wi-Fi</html>", "text/html")
+        elif isinstance(mode, int):
+            self.answer(mode, b"{}")
+        elif mode == "cut":
+            self.send_response(200)
+            self.send_header("Content-Length", "5000")
+            self.end_headers()
+            self.wfile.write(b'{"a":')
+        elif isinstance(mode, bytes):
+            self.answer(200, mode)
+        elif "/content/" in self.path:
+            start = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
+            self.answer(206 if start else 200, self.body[start:], "application/octet-stream")
+        elif self.path.startswith("/api/roms"):
+            self.answer(200, b'{"items": [], "total": 0}')
+        else:
+            self.answer(200, b"[]")
+
+
+class RommOnABadNetwork(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        RommServer.mode = "ok"
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RommServer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        paths = SimpleNamespace(provider_config=lambda p: self.dir / p, install_root=lambda p: self.dir / "Games" / p,
+                                bios=self.dir / "bios", data=self.dir)
+        (self.dir / "romm").mkdir()
+        (self.dir / "romm/auth.json").write_text(json.dumps(
+            {"url": f"http://127.0.0.1:{server.server_port}", "token": "rmm_x"}))
+        self.games = []
+        self.ctx = SimpleNamespace(paths=paths, rpc=mock.Mock(), library=mock.Mock(),
+                                   db=SimpleNamespace(games=lambda _p: self.games, update_game=mock.Mock()))
+        self.romm = RommProvider(self.ctx)
+        self.part = self.dir / "Mario.sfc.part"
+
+    def job(self):
+        return SimpleNamespace(total=0, resumable=True, update=lambda **_k: None, run_token=lambda: 1,
+                               check_stop=lambda _t: None)
+
+    def test_what_arrived_survives_trouble_and_sign_in_pages(self):
+        for mode in (502, 429, 401, "page"):
+            with self.subTest(mode):
+                self.part.write_bytes(b"R" * 1000)
+                self.part.with_name("Mario.sfc.part.tag").write_text('"one"')
+                RommServer.mode = mode
+                with self.assertRaises(ProviderError):
+                    self.romm._download("/api/roms/1/content/Mario.sfc", self.dir / "Mario.sfc", self.job())
+                self.assertEqual(self.part.read_bytes(), b"R" * 1000)
+                self.assertFalse((self.dir / "Mario.sfc").exists())
+        RommServer.mode = "ok"
+        got = self.romm._download("/api/roms/1/content/Mario.sfc", self.dir / "Mario.sfc", self.job())
+        self.assertEqual(got.read_bytes(), RommServer.body)
+
+    def test_answer_cut_short_reads_as_unreachable(self):
+        RommServer.mode = "cut"
+        with self.assertRaisesRegex(ProviderError, "Could not reach"):
+            self.romm._get_json("/api/platforms")
+
+    def test_unreadable_library_is_not_an_empty_one(self):
+        RommServer.mode = b"[]"
+        with self.assertRaises(ProviderError):
+            asyncio.run(self.romm.catalogue())
+
+    def test_downloaded_game_stays_when_the_server_drops_it(self):
+        folder = self.dir / "Games/romm/snes/1"
+        folder.mkdir(parents=True)
+        (folder / ".mudos-complete").touch()
+        game = {"key": "1", "title": "Mario", "platform": "snes", "installed": True, "install_path": str(folder),
+                "install_size": 3, "download_size": 3, "art": {}, "extra": {}}
+        self.games = [game, {**game, "key": "2", "installed": False}]
+        self.assertEqual([e["key"] for e in asyncio.run(self.romm.catalogue())], ["1"])
+
+    def test_install_twice_keeps_the_game(self):
+        folder = self.dir / "Games/romm/snes/1"
+        folder.mkdir(parents=True)
+        (folder / ".mudos-complete").touch()
+        (folder / "Mario.sfc").write_bytes(b"R")
+        RommServer.mode = 500
+        self.romm._check_before = lambda *_a: None
+        self.romm._firmware = self.ctx.library.provider.return_value.install = mock.AsyncMock()
+        self.ctx.library.provider.return_value.system_for.return_value = SimpleNamespace(id="snes", emulator={})
+        asyncio.run(self.romm.install({"title": "Mario", "extra": {
+            "system": "snes", "platform_id": 1, "rom_id": 1, "fs_name": "Mario.sfc"}}, self.job()))
+        self.assertTrue((folder / "Mario.sfc").is_file())
 
 
 if __name__ == "__main__":

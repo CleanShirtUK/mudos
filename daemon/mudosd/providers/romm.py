@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import http.client
 import json
 import threading
 import time
@@ -128,7 +129,7 @@ class RommProvider(Provider):
             if err.code in (401, 403):
                 raise ProviderError("RomM refused the console's token. Sign in to RomM again.") from err
             raise ProviderError(f"RomM error {err.code}.") from err
-        except (urllib.error.URLError, TimeoutError, ValueError) as err:
+        except (OSError, http.client.HTTPException, ValueError) as err:
             raise ProviderError("Could not reach the RomM server.") from err
 
     # ---- status ------------------------------------------------------------
@@ -245,7 +246,10 @@ class RommProvider(Provider):
         while True:
             query = urllib.parse.urlencode({"limit": PAGE, "offset": offset, "order_by": "name"})
             page = await asyncio.to_thread(self._get_json, f"/api/roms?{query}")
-            items = page.get("items", []) if isinstance(page, dict) else []
+            if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+                # Not a library with no games in it: those here stay listed.
+                raise ProviderError("The RomM server's answer could not be read.")
+            items = page["items"]
             for rom in items:
                 if not rom.get("missing_from_fs"):
                     index.append(_index_entry(rom, slugs.get(rom.get("platform_id"), "")))
@@ -256,11 +260,22 @@ class RommProvider(Provider):
             offset += len(items)
             if not items or offset >= int(page.get("total") or 0):
                 break
+        entries += self._kept({e["key"] for e in entries})
         if index != self._index:
             self._index = index
             await asyncio.to_thread(_write_json, self._index_file, index)
             self.ctx.rpc.notify("romm.indexChanged", {})
         return entries
+
+    def _kept(self, listed: set[str]) -> list[dict]:
+        """Games downloaded here that the server no longer lists (deleted
+        there, or it is reading its folders again): still here to play, and to
+        uninstall, with their play time."""
+        return [{k: g[k] for k in ("key", "title", "platform", "installed", "install_path", "install_size",
+                                   "download_size", "art", "extra")}
+                for g in self.ctx.db.games(self.id)
+                if g["installed"] and g["key"] not in listed and g["install_path"]
+                and (Path(g["install_path"]) / COMPLETE).is_file()]
 
     def _entry(self, rom: dict, system) -> dict:
         folder = self._folder(system.id, rom["id"])
@@ -346,6 +361,8 @@ class RommProvider(Provider):
 
         folder = self._folder(system.id, extra["rom_id"], install_root=install_root)
         name = extra["fs_name"]
+        if (folder / COMPLETE).is_file():
+            return          # here already, whole (Install pressed twice): never fetched over itself
         # A game of several files comes a file at a time when the server can
         # send them so (F11): each carries on from where it stopped, and the
         # files done stay done. Otherwise it comes as one zip.
@@ -486,6 +503,12 @@ class RommProvider(Provider):
             request.add_header("If-Range", validator)
         try:
             with urllib.request.urlopen(request, timeout=60) as resp:
+                if (resp.headers.get_content_type() == "text/html"
+                        and dest.suffix.lower() not in (".html", ".htm")):
+                    # A Wi-Fi sign-in page, or a proxy's: never the game, and
+                    # never written over what already arrived.
+                    raise _Interrupted("Something other than the RomM server answered. If this network has a "
+                                       "sign-in page, sign in to it, then install the game again.")
                 resumed = have > 0 and resp.status == 206
                 if digest and resumed:   # the checksum covers the whole file
                     with open(part, "rb") as old:
@@ -533,11 +556,19 @@ class RommProvider(Provider):
                                     "Install it again. If it happens again, the network or the RomM "
                                     "server's disk may be at fault.")
         except urllib.error.HTTPError as err:
+            # The server refusing or in trouble says nothing about what
+            # already arrived: it stays, to carry on from.
+            if err.code in (401, 403):
+                raise _Interrupted("RomM refused the console's token. Sign in to RomM again, "
+                                   "then install the game again.") from err
+            if err.code in (408, 429) or err.code >= 500:
+                raise _Interrupted(f"The RomM server is having trouble (error {err.code}). Install it again "
+                                   "later to carry on where it stopped.") from err
             part.unlink(missing_ok=True)
             if err.code == 416 and have:   # what was kept is no use: from the start
                 return self._download(path, dest, job, sha1)
             raise ProviderError(f"RomM could not send the game (error {err.code}).") from err
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as err:
             # What arrived stays: installing again carries on from it.
             raise _Interrupted("Lost the connection to the RomM server. Install it again "
                                 "to carry on where it stopped.") from err
