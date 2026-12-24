@@ -490,6 +490,10 @@ class InstallerWindow(Adw.ApplicationWindow):
         if not preview_mode and (self.seed.get("wifi") or {}).get("ssid"):
             threading.Thread(target=self._join_seeded_wifi, daemon=True).start()
         self._current_hints: list[tuple[str, str]] = []
+        # Work that answers late (a plan, a Wi-Fi scan) is dropped when the
+        # screen it was for has gone: see _show_screen.
+        self._screen_ticket = 0
+        self._net_ticket = 0
 
         # Always set explicit 1280x800 default + maximize before fullscreen so Gamescope
         # Wayland never renders a narrower surface with a right-edge black margin (#20).
@@ -784,6 +788,11 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.confirm_power.set_visible(on_battery)
             self._on_battery = on_battery
             self._set_confirm_go(self._confirm_go_allowed)
+            # The controller reaches Install again once the charger is in.
+            focus = [self.btn_confirm_cancel, self.btn_confirm_go]
+            if [w for w in focus if w.get_sensitive()] != self._focusables and \
+                    self.stack.get_visible_child_name() == "confirm":
+                self._set_focusables(focus, 0)
         elif screen == "installing" and on_battery and self.installing:
             # Started on the charger: a pulled charger warns, it doesn't stop the install.
             self.inst_detail.set_text("Running on battery: plug the charger back in until the install finishes.")
@@ -910,6 +919,10 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.hint_bar.append(item)
 
     def _show_screen(self, name: str) -> None:
+        self._screen_ticket += 1
+        # The last screen's buttons go with it: a press while this one is
+        # still loading, or during the install, used to press them unseen.
+        self._set_focusables([])
         self.stack.set_visible_child_name(name)
         meta: dict[str, tuple[str, float, list[tuple[str, str]]]] = {
             "welcome": ("Step 1 of 4: Welcome", 0.20, [("dpad", "Navigate"), ("a", "Select / Tap")]),
@@ -976,7 +989,7 @@ class InstallerWindow(Adw.ApplicationWindow):
             self._apply_focus()
         elif action == "a" and self._focusables:
             w = self._focusables[self._focus_idx]
-            if isinstance(w, Gtk.Button):
+            if isinstance(w, Gtk.Button) and w.get_sensitive():
                 w.emit("clicked")
         elif action == "b":
             if screen == "network":
@@ -1291,14 +1304,19 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.btn_confirm_go.remove_css_class("mudos-btn-danger")
         self._set_confirm_go(False)
         self._show_screen("confirm")
+        ticket = self._screen_ticket
 
         def worker() -> None:
             ok, plan = self._backend("--target", disk["path"], *args, "--plan")
-            GLib.idle_add(self._fill_plan, ok, plan)
+            GLib.idle_add(self._fill_plan, ticket, ok, plan)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _fill_plan(self, ok: bool, plan: Any) -> bool:
+    def _fill_plan(self, ticket: int, ok: bool, plan: Any) -> bool:
+        if ticket != self._screen_ticket:
+            # Back was pressed while it was worked out. Filled in anyway, it
+            # put "Left untouched: Windows" on the Erase confirmation.
+            return False
         if not ok:
             self.confirm_body.set_text(f"Mudos cannot be installed this way: {plan}")
             self._set_focusables([self.btn_confirm_cancel], 0)
