@@ -1197,6 +1197,17 @@ Window {
             focusContent()
             return
         }
+        // Nor behind Quick settings or the install questions: a pad that
+        // dropped out and came back, or a notice closed over them, left them
+        // on screen for good with the controller on the page behind.
+        const over = runningId || topModal(home) || noController.visible || bootSplash.showRecovery ? null
+                   : installChoice.visible ? installChoice : quickOpen ? homeQuick : null
+        if (over) {
+            for (let it = home.activeFocusItem; it; it = it.parent) if (it === over) return
+            console.info("focus: moved back to what is open over the page")
+            over.forceActiveFocus()
+            return
+        }
         if (stack.depth < 2 || !stack.currentItem) return
         const below = []
         for (let i = 0; i < stack.depth - 1; i++) below.push(stack.get(i, StackView.DontLoad))
