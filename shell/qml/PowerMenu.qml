@@ -60,7 +60,7 @@ FocusScope {
             anchors { fill: parent; margins: 48 }
             spacing: 24
             Text {
-                text: "Power"
+                text: qsTr("Power")
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -72,11 +72,10 @@ FocusScope {
                 id: menu
                 width: parent.width
                 items: [
-                    root.shell && root.shell.canSuspend ? { text: "Sleep", action: () => root.power("system.sleep") } : null,
-                    { text: "Restart", action: () => root.power("system.restart") },
-                    { text: "Restart to recovery", action: () => Boot.restartToRecovery() },
-                    { text: "Power off", action: () => root.power("system.powerOff") },
-                    { text: "Cancel", action: () => root.close() },
+                    root.shell && root.shell.canSuspend ? { text: qsTr("Sleep"), action: () => root.power("system.sleep") } : null,
+                    { text: qsTr("Restart"), action: () => root.power("system.restart") },
+                    { text: qsTr("Power off"), action: () => root.power("system.powerOff") },
+                    { text: qsTr("Cancel"), action: () => root.close() },
                 ].filter(x => x)
             }
         }
