@@ -18,5 +18,12 @@ class RefusedQuit(unittest.TestCase):
             self.assertRegex(function(name), r"if \(runningId === id\) resumeGame\(\)", name)
 
 
+class InstallQuestions(unittest.TestCase):
+    def test_one_at_a_time(self):
+        self.assertEqual(MAIN.count("installChoice.choose("), 1)    # askChoice's: it waits for the one that is open
+        self.assertIn("if (installChoice.visible) { choicesWaiting", function("askChoice"))
+        self.assertIn("Qt.callLater(home.nextChoice)", MAIN)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -424,9 +424,7 @@ Window {
     function chooseSaves(p) {
         savesChoiceId = p.gameId
         endStart()      // the question, not the start screen; its own launch follows the answer
-        installChoice.title = p.title + ": saves changed in two places"
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(p.title + ": saves changed in two places", {
             label: "Which saves should " + p.title + " start with?", current: "",
             choices: [{ value: "cloud", text: "Use " + p.service + "'s saves", detail: "This console's are kept aside" },
                       { value: "local", text: "Keep this console's saves", detail: "Replaces " + p.service + "'s" }],
@@ -513,10 +511,8 @@ Window {
         }
     }
     function promptNativePartnerClient(providerObj, title, gameId) {
-        installChoice.title = title || ""
-        installChoice.returnFocus = home.activeFocusItem
         const seeded = !!(providerObj.client && providerObj.client.seeded)
-        installChoice.choose({
+        askChoice(title || "", {
             label: qsTr("Finish %1 setup").arg(providerObj.name),
             note: seeded
                   ? qsTr("%1's runtime is set up once on this console. Your sign-in from the USB stick is used: it opens, signs in and closes by itself, then the download starts.").arg(providerObj.name)
@@ -564,9 +560,7 @@ Window {
                 const note = tag
                     ? qsTr("Your %1 account is signed in, but %2 is not linked yet. %3").arg(p.name).arg(tag).arg(guide)
                     : qsTr("Your %1 account is signed in, but your Xbox account is not linked yet. %2").arg(p.name).arg(guide)
-                installChoice.title = g.title || ""
-                installChoice.returnFocus = home.activeFocusItem
-                installChoice.choose({
+                askChoice(g.title || "", {
                     label: qsTr("Link Xbox to %1").arg(p.name),
                     note: note.trim(),
                     current: "link",
@@ -620,9 +614,7 @@ Window {
                 subtitle: qsTr("Connect Xbox to %1 in the console browser, then continue").arg(launcher),
             })
         }
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: qsTr("Install with %1").arg(launcher),
             note: note,
             current: "install",
@@ -637,6 +629,24 @@ Window {
     }
     // Installing, from the press: the game's row (or card) is busy under this
     // name until its download shows, a question opens or it fails.
+    // One question at a time: another game's answer coming in while one is open
+    // waits its turn (it replaced the first one, whose game was then never installed).
+    property var choicesWaiting: []
+    function askChoice(title, row) {
+        if (installChoice.visible) { choicesWaiting = choicesWaiting.concat([[title, row]]); return }
+        Gamepad.closeKeyboards()       // the question needs the controller
+        installChoice.title = title
+        installChoice.returnFocus = home.activeFocusItem
+        installChoice.choose(row)
+    }
+    function nextChoice() {
+        if (installChoice.visible) return      // the same game's next question came first
+        if (choicesWaiting.length) {
+            const next = choicesWaiting[0]
+            choicesWaiting = choicesWaiting.slice(1)
+            askChoice(next[0], next[1])
+        } else if (!home.activeFocusItem) focusContent()       // what asked is gone
+    }
     function installName(gameId) { return "install:" + gameId }
     // What a game's Install says while it is busy; "" when it is not.
     function installBusy(gameId) {
@@ -673,9 +683,7 @@ Window {
             Busy.end(name, id)
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
-            installChoice.title = g.title || ""
-            installChoice.returnFocus = home.activeFocusItem
-            installChoice.choose({
+            askChoice(g.title || "", {
                 label: "Install", current: "",
                 choices: [{ value: "", text: pc ? "The original game" : "The original, in its emulator",
                             detail: Format.bytes(g.downloadSize) }]
@@ -699,9 +707,7 @@ Window {
         const g = Backend.games.get(gameId) || {}
         const about = { linux: { text: "Linux version", detail: "Runs natively" },
                         windows: { text: "Windows version", detail: "Runs through Proton" } }
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: "Install which version?", current: r.chosen || r.builds[0],
             choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
                                           text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
@@ -725,9 +731,7 @@ Window {
         if (ready.length < 2 || st.alwaysAsk === false) { send((st && st.defaultId) || "internal", held); return }
         Busy.end(installName(gameId), held)
         const g = Backend.games.get(gameId) || {}
-        installChoice.title = g.title || ""
-        installChoice.returnFocus = home.activeFocusItem
-        installChoice.choose({
+        askChoice(g.title || "", {
             label: "Choose install drive",
             current: st.defaultId || "internal",
             choices: ready.map(d => ({
@@ -1601,7 +1605,7 @@ Window {
         PowerMenu { id: powerMenu; anchors.fill: parent; shell: home }
         PairingDialog { id: pairing; anchors.fill: parent; shell: home }
         NoticeDialog { id: notices; anchors.fill: parent; shell: home }
-        OptionsSheet { id: installChoice; anchors.fill: parent }
+        OptionsSheet { id: installChoice; anchors.fill: parent; onVisibleChanged: if (!visible) Qt.callLater(home.nextChoice) }
         RemoteKeyDialog {
             id: remoteKeys
             anchors.fill: parent
