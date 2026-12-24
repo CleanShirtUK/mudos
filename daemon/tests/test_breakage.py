@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import sqlite3
+import shutil
 import tempfile
 import threading
 import unittest
@@ -343,28 +344,115 @@ class MoveCutShort(unittest.TestCase):
             (self.src / name).write_bytes(b"x" * 10)
         self.dst.parent.mkdir(parents=True)
 
-    def test_cancelled(self):
-        checks = []
+    def move(self, src=None, dst=None, extras=(), update=lambda **_k: None, stop=None):
+        storage._move_copy(src or self.src, dst or self.dst, SimpleNamespace(update=update), list(extras),
+                           self.dir / "b/.mudos-moving/work", stop or threading.Event())
 
-        def stop(_token):
-            checks.append(sorted(p.name for p in self.dst.parent.iterdir()))
-            if len(checks) == 3:
-                raise asyncio.CancelledError
-        job = SimpleNamespace(update=lambda **_k: None, run_token=lambda: 1, check_stop=stop)
-        with self.assertRaises(asyncio.CancelledError):
-            storage._copy_with_progress(self.src, self.dst, job, staging=self.dir / "b/.mudos-moving")
-        self.assertEqual(checks, [[], [], []])          # never in sight while it was copied
-        self.assertEqual(list((self.dir / "b/.mudos-moving").iterdir()), [])
+    def assert_untouched(self, there=()):
+        self.assertEqual(sorted(p.name for p in self.dst.parent.iterdir()), sorted(there))
+        self.assertFalse((self.dir / "b/.mudos-moving/work").exists())
         self.assertEqual(len(list(self.src.iterdir())), 3)
 
-    def test_what_a_power_cut_left_goes_at_the_next_start(self):
-        left = self.dir / "b/.mudos-moving/abc/game"
-        left.mkdir(parents=True)
+    def test_cancelled(self):
+        """The job ends only once its thread has, and nothing is left."""
+        copying, go_on = threading.Event(), threading.Event()
+
+        def update(**_k):
+            copying.set()
+            go_on.wait(5)
+
+        async def go():
+            task = asyncio.create_task(storage._to_the_end(self.move, self.src, self.dst, (), update))
+            await asyncio.to_thread(copying.wait, 5)
+            task.cancel()
+            await asyncio.sleep(0.05)
+            self.assertFalse(task.done())
+            go_on.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        asyncio.run(go())
+        self.assert_untouched()
+
+    def test_what_is_already_there_is_never_replaced(self):
+        self.dst.mkdir()
+        (self.dst / "save").write_text("80 hours")
+        with self.assertRaisesRegex(RpcError, "already something called 7"):
+            self.move()
+        self.assertEqual((self.dst / "save").read_text(), "80 hours")
+        self.assert_untouched(["7"])
+
+    def test_taken_while_it_was_copied(self):
+        """The disc's files that were placed already go again; not the player's."""
+        cue, track = self.src / "disc 1.chd", self.src / "disc 2.chd"
+        with mock.patch.object(storage.os, "sync", lambda: (self.dst.parent / "a.cue").write_text("mine")), \
+                self.assertRaisesRegex(RpcError, "already something"):
+            self.move(cue, self.dst.parent / "a.cue", [(track, self.dst.parent / "track.bin")])
+        self.assertEqual((self.dst.parent / "a.cue").read_text(), "mine")
+        self.assert_untouched(["a.cue"])
+
+    def test_a_copy_with_something_missing_is_not_a_copy(self):
+        lose = (self.dir / "b/.mudos-moving/work/0/disc 1.chd").unlink
+        with mock.patch.object(storage.os, "sync", lose), self.assertRaisesRegex(RpcError, "not complete"):
+            self.move()
+        self.assert_untouched()
+
+    def test_a_folder_that_cannot_be_read_stops_the_move(self):
+        real = os.scandir
+
+        def scandir(path):
+            if Path(path).name == "data":
+                raise PermissionError(13, "no")
+            return real(path)
+        (self.src / "disc 1.chd").unlink()
+        (self.src / "data").mkdir()
+        with mock.patch("os.scandir", scandir), self.assertRaises(PermissionError):
+            self.move()
+        self.assert_untouched()
+
+    def test_links_that_would_break_are_refused(self):
+        (self.src / "disc 1.chd").unlink()
+        for to, fits in ((str(self.src / "disc 2.chd"), False), ("../../elsewhere", False), ("/", True), ("disc 2.chd", True)):
+            link = self.src / "disc 1.chd"
+            link.unlink(missing_ok=True)
+            link.symlink_to(to)
+            with self.subTest(to):
+                if fits:
+                    storage._check_movable(self.src, storage._tree(self.src), self.dst)
+                else:
+                    with self.assertRaisesRegex(RpcError, "link"):
+                        self.move()
+                    self.assert_untouched()
+
+    def test_only_what_an_earlier_run_left_goes_at_the_start(self):
+        folder = self.dir / "b/.mudos-moving"
+        old, players = folder / ("move-" + "0" * 40), folder / "abc"
+        for left in (old, players):
+            (left / "game").mkdir(parents=True)
+        precious = self.dir / "precious"
+        precious.mkdir()
+        (precious / ("move-" + "1" * 40)).mkdir()
+        (folder / ("move-" + "2" * 40)).symlink_to(precious)
         manager = storage.StorageManager(SimpleNamespace())
+        now = manager._staging(self.dir / "b", self.dir / "b")      # a move begun meanwhile
+        now.mkdir()
         manager.drives = lambda: [{"id": "internal", "name": "Internal", "ready": True, "gamesRoot": str(self.dir / "b")}]
         asyncio.run(manager._clear_staging())
-        self.assertFalse(left.parent.exists())
-        self.assertTrue(self.dst.parent.is_dir())
+        self.assertEqual([p.exists() for p in (old, players, now)], [False, True, True])
+        shutil.rmtree(folder)
+        folder.symlink_to(precious)
+        asyncio.run(manager._clear_staging())
+        self.assertEqual(len(list(precious.iterdir())), 1)
+        with self.assertRaisesRegex(RpcError, "link"):
+            manager._staging(self.dir / "b", self.dir / "b")
+
+    def test_a_disc_two_playlists_share(self):
+        a, b, disc = (self.src / n for n in ("a.m3u", "b.m3u", "disc 1.chd"))
+        a.write_text("disc 1.chd\n")
+        b.write_text("disc 1.chd\n")
+        with self.assertRaisesRegex(RpcError, "Another game uses disc 1.chd"):
+            storage._disc_members(a, self.dst / "a.m3u")
+        asyncio.run(emulation.EmulationProvider.uninstall(mock.Mock(), {"install_path": str(a)}))
+        self.assertEqual([p.exists() for p in (a, b, disc)], [False, True, True])
 
 
 class OddFiles(unittest.TestCase):

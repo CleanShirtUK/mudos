@@ -15,8 +15,10 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +50,7 @@ OS_PARTTYPES = {
 OS_FSTYPES = {"ntfs": "Windows", "bitlocker": "Windows (BitLocker)", "apfs": "macOS", "hfsplus": "macOS"}
 WATCH_INTERVAL = 10
 MOVING = ".mudos-moving"     # see StorageManager._staging
+RUN = f"move-{uuid.uuid4().hex[:8]}"     # this run of the service's folders in it
 WATCH_MAX_BACKOFF = 60
 
 
@@ -562,8 +565,7 @@ class StorageManager:
                 await self._auto_mount_known()
                 if not cleared:
                     cleared = True
-                    if not any(j.kind == "move" for j in self.ctx.jobs.jobs):
-                        await self._clear_staging()
+                    await self._clear_staging()
                 self._snapshot_and_notify(force=False)
                 backoff = 1
                 await asyncio.sleep(WATCH_INTERVAL)
@@ -759,21 +761,31 @@ class StorageManager:
 
     @staticmethod
     def _staging(games_root: Path, beside: Path) -> Path:
-        """Where a moving game's files are until they are all there, or while
-        they are being deleted: out of every store's sight, on the same drive
-        as `beside` (a rename from there is all or nothing)."""
+        """A new place, out of every store's sight, for a moving game's files
+        until they are all there, or while they are being deleted. On the same
+        drive as `beside`: a rename from there is all or nothing."""
         try:
             same = games_root.stat().st_dev == beside.stat().st_dev
         except OSError:
             same = False
-        return (games_root if same else beside) / MOVING
+        folder = (games_root if same else beside) / MOVING
+        if folder.is_symlink():
+            raise RpcError(f"{folder} is a link; it can't be used to move games.", code=412)
+        return folder / f"{RUN}{uuid.uuid4().hex}"
 
     async def _clear_staging(self) -> None:
-        """What a move cut short by a power cut left behind."""
+        """What a move cut short by a power cut left behind: only folders
+        _staging named, and in an earlier run of the service."""
         for d in self.drives():
-            if d.get("ready") and d.get("gamesRoot") and (left := Path(d["gamesRoot"]) / MOVING).is_dir():
-                log.info("removing what an interrupted move left on %s", d["name"])
-                for item in left.iterdir():
+            if not (d.get("ready") and d.get("gamesRoot")):
+                continue
+            folder = Path(d["gamesRoot"]) / MOVING
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            for item in list(folder.iterdir()):
+                if (re.fullmatch("move-[0-9a-f]{40}", item.name) and not item.name.startswith(RUN)
+                        and not item.is_symlink()):
+                    log.info("removing what an interrupted move left on %s", d["name"])
                     await asyncio.to_thread(shutil.rmtree, item, True)
 
     def _protected_roots(self) -> list[Path]:
@@ -848,8 +860,9 @@ class StorageManager:
                 rom_id = str(game["extra"].get("rom_id", game["key"]))
                 dst = dest_provider_root / system_id / rom_id
             elif provider_id == "emulation":
-                system_id = game["extra"].get("system", "unknown")
-                dst = Path(target["gamesRoot"]) / "roms" / system_id / src.name
+                # Where it is under its own roms folder: two "Disc 1.chd" in
+                # folders of their own stay apart.
+                dst = Path(target["gamesRoot"]) / "roms" / _below(src, self._move_roots(provider_id))
             else:
                 dst = dest_provider_root / src.name
 
@@ -862,27 +875,26 @@ class StorageManager:
             extras = _disc_members(src, dst) if provider_id == "emulation" and src.is_file() else []
             for esrc, edst in extras:
                 _check_move_dest(edst, esrc, dest_base, self._protected_roots())
-            await asyncio.to_thread(_copy_with_progress, src, dst, job, extras,
-                                    self._staging(Path(target["gamesRoot"]), dest_base))
+            await _to_the_end(_move_copy, src, dst, job, extras,
+                              self._staging(Path(target["gamesRoot"]), dest_base))
             # Update provider metadata where needed (e.g. legendary installed.json)
             if provider_id == "epic":
-                _update_legendary_path(self.ctx.paths.provider_config("epic") / "installed.json",
-                                       game["extra"].get("appName", game["key"]), str(dst))
+                try:
+                    _update_legendary_path(self.ctx.paths.provider_config("epic") / "installed.json",
+                                           game["extra"].get("appName", game["key"]), str(dst))
+                except (OSError, ValueError) as err:    # still played from where it was
+                    await _to_the_end(lambda _stop: shutil.rmtree(dst, True))
+                    raise RpcError(f"{game['title']} was not moved: its record could not be changed.") from err
             # The game is there from here on, whatever stops the clean-up.
             self.ctx.db.update_game(game_id, install_path=str(dst), storage_id=target_storage_id)
             self.ctx.library.touch(game_id)
             job.update(stage="Cleaning up old copy", progress=0.98, force=True)
-            if src.is_dir():
-                old_root = next((Path(d["gamesRoot"]) for d in self.drives() if d["id"] == current_sid
-                                 and d.get("gamesRoot")), src.parent)
-                await asyncio.to_thread(_remove_whole, src, self._staging(old_root, src.parent))
-            elif src.is_file():
-                src.unlink(missing_ok=True)
-            for esrc, _ in extras:
-                esrc.unlink(missing_ok=True)
+            old_root = next((Path(d["gamesRoot"]) for d in self.drives() if d["id"] == current_sid
+                             and d.get("gamesRoot")), src.parent)
+            await _to_the_end(_remove_moved, [src, *(e for e, _ in extras)], self._staging(old_root, src.parent))
             self.ctx.library.refresh(provider_id)
 
-        return self.ctx.jobs.submit(game_id, f"Move {game['title']}", "move", work).public()
+        return self.ctx.jobs.submit(game_id, game["title"], "move", work).public()
 
 
 def _resolved(p: Path) -> Path:
@@ -947,128 +959,175 @@ def _is_writable_root(mount_point: Path) -> bool:
     return os.access(mount_point, os.W_OK)
 
 
+def _below(src: Path, roots: list[tuple[Path, int]]) -> Path:
+    """Where a ROM is under the roms folder it is in."""
+    return next(src.relative_to(r) for r in (_resolved(root) for root, _ in roots) if r in src.parents)
+
+
 def _disc_members(src: Path, dst: Path) -> list[tuple[Path, Path]]:
     """The files a .cue/.gdi/.m3u names, each with its place beside dst.
-    A file outside the playlist's own folder can't keep its relative path:
-    the move is refused rather than leaving the game broken."""
-    from .providers.emulation import _referenced
+    A file outside the playlist's own folder can't keep its relative path,
+    and one another game uses too can't leave: the move is refused rather
+    than leaving a game broken."""
+    from .providers.emulation import _referenced, _used_by_others
     out: list[tuple[Path, Path]] = []
     seen = {_resolved(src)}
     base = _resolved(src.parent)
-    for ref in _referenced(src):
-        if not ref.exists() or not ref.is_file():
-            continue
+    refs = [ref for ref in _referenced(src) if ref.is_file()]
+    for ref in refs:
         r = _resolved(ref)
         if r in seen:
             continue
         seen.add(r)
-        try:
-            rel = r.relative_to(base)
-        except ValueError:
-            raise RpcError(f"{src.name} uses {ref.name} from another folder; it can't be moved.",
-                           code=412) from None
-        out.append((r, dst.parent / rel))
+        if ref.is_symlink() or base not in r.parents:
+            raise RpcError(f"{src.name} uses {ref.name} from another folder; it can't be moved.", code=412)
+        out.append((r, dst.parent / r.relative_to(base)))
+    if shared := _used_by_others(src, refs):
+        raise RpcError(f"Another game uses {shared[0].name} too, so {src.name} can't be moved.", code=412)
     return out
 
 
-def _remove_whole(folder: Path, staging: Path) -> None:
-    """Delete a game's folder. Out of sight first, in one step: one cut short
-    by a power cut must not read as an installed game with files missing."""
-    gone = staging / uuid.uuid4().hex
-    try:
-        staging.mkdir(parents=True, exist_ok=True)
-        folder.rename(gone)
-    except OSError:
-        gone = folder
-    shutil.rmtree(gone, ignore_errors=True)
+class _Stopped(Exception):
+    pass
 
 
-def _copy_with_progress(src: Path, dst: Path, job: Job,
-                        extras: list[tuple[Path, Path]] | tuple = (), staging: Path | None = None) -> None:
-    """Copy a game (a folder, or a file with the files it names) and flush
-    it to the target drive before the source can be deleted (P2-11). It takes
-    its place only once every file is there: cancelled, failed or cut short
-    by a power cut, nothing is left that looks like the game."""
-    total = _dir_size(src) + sum(_dir_size(e) for e, _ in extras)
+async def _to_the_end(work: Callable[..., None], *args: Any) -> None:
+    """Run file work in a thread that is never left going by itself. When the
+    job is cancelled the thread is told to stop and waited for; past the
+    point where it can stop, it finishes and the cancel comes too late."""
+    stop = threading.Event()
+    thread = asyncio.ensure_future(asyncio.to_thread(work, *args, stop))
+    while True:
+        try:
+            return await asyncio.shield(thread)
+        except _Stopped:
+            raise asyncio.CancelledError from None
+        except asyncio.CancelledError:
+            stop.set()
+
+
+def _tree(top: Path) -> dict[str, int | str]:
+    """Every folder, file (its size) and link (where it points) of a game;
+    OSError when one can't be read, never a list with something missing."""
+    if not top.is_dir():
+        return {"": top.stat().st_size}
+
+    def fail(err: OSError) -> None:
+        raise err
+    found: dict[str, int | str] = {}
+    for root, dirs, files in os.walk(top, onerror=fail):
+        for name in dirs + files:
+            path = Path(root) / name
+            rel = str(path.relative_to(top))
+            if path.is_symlink():
+                found[rel] = "link " + os.readlink(path)
+            else:
+                found[rel] = "folder" if path.is_dir() else path.lstat().st_size
+    return found
+
+
+def _check_movable(src: Path, tree: dict[str, int | str], place: Path) -> None:
+    """Refuse, before anything is copied, what can't arrive as it was."""
+    for rel, what in tree.items():
+        if isinstance(what, str) and what.startswith("link "):
+            to = what.removeprefix("link ")
+            inside = _resolved(src) in (_resolved(src / rel), *_resolved(src / rel).parents)
+            if inside == os.path.isabs(to):     # it would point somewhere else, or nowhere
+                raise RpcError(f"The game has a link ({rel}) that would not work on another drive, "
+                               "so it can't be moved.", code=412)
+    if src.is_dir() and place.is_dir() and not place.is_symlink() and not any(place.iterdir()):
+        return
+    if place.parent.is_dir() and any(p.name.casefold() == place.name.casefold() for p in place.parent.iterdir()):
+        raise RpcError(f"There is already something called {place.name} on that drive. "
+                       "Rename or delete it first.", code=409)
+
+
+def _move_copy(src: Path, dst: Path, job: Job, extras: list[tuple[Path, Path]], work: Path,
+               stop: threading.Event) -> None:
+    """Copy a game (a folder, or a file with the files it names) to its new
+    place. It appears there only once every file is copied, checked and
+    written out (P2-11); otherwise nothing is left there, and nothing already
+    there is ever replaced. The game itself is not touched."""
+    moves = [*extras, (src, dst)]       # the game's own file last
+    trees = [_tree(s) for s, _ in moves]
+    for (source, place), tree in zip(moves, trees, strict=True):
+        _check_movable(source, tree, place)
+    total = sum(size for tree in trees for size in tree.values() if isinstance(size, int))
     copied = 0
-    buf = 1024 * 1024
-    token = job.run_token() if hasattr(job, "run_token") else None
-    work = (staging or dst.parent / MOVING) / uuid.uuid4().hex
 
-    def copy_file(sfile: Path, dfile: Path) -> None:
+    def copy_file(source: Path, target: Path) -> None:
         nonlocal copied
-        with open(sfile, "rb") as fin, open(dfile, "wb") as fout:
-            while chunk := fin.read(buf):
-                if token is not None:
-                    job.check_stop(token)
+        with open(source, "rb") as fin, open(target, "xb") as fout:
+            while chunk := fin.read(1 << 20):
+                if stop.is_set():
+                    raise _Stopped
                 fout.write(chunk)
                 copied += len(chunk)
-                if total > 0:
-                    job.update(progress=min(0.97, copied / total), downloaded=copied, total=total)
-        try:
-            shutil.copystat(sfile, dfile)
-        except OSError:
-            pass
+                job.update(progress=min(0.97, copied / max(total, 1)), downloaded=copied, total=total)
+        with contextlib.suppress(OSError):
+            shutil.copystat(source, target)
 
-    def copy_folder(target: Path) -> None:
-        target.mkdir()
-        for root, dirs, files in os.walk(src):
-            target_dir = target / Path(root).relative_to(src)
-            for d in list(dirs):
-                sdir = Path(root) / d
-                if sdir.is_symlink():
-                    # Kept as the link it is (os.walk doesn't follow it).
-                    os.symlink(os.readlink(sdir), target_dir / d)
-                    dirs.remove(d)
-                else:
-                    (target_dir / d).mkdir(exist_ok=True)
-            for fname in files:
-                sfile = Path(root) / fname
-                dfile = target_dir / fname
-                if sfile.is_symlink():
-                    os.symlink(os.readlink(sfile), dfile)
-                    continue
-                copy_file(sfile, dfile)
-
+    done: list[Path] = []
     work.mkdir(parents=True)
     try:
-        places = []         # (its copy, where it goes): the game's own file last
-        if src.is_file():
-            for n, (sfile, dfile) in enumerate([*extras, (src, dst)]):
-                copy_file(sfile, work / str(n))
-                places.append((work / str(n), dfile))
-        else:
-            copy_folder(work / "game")
-            places.append((work / "game", dst))
+        for n, ((source, _), tree) in enumerate(zip(moves, trees, strict=True)):
+            made = work / str(n)
+            if source.is_dir():
+                made.mkdir()
+            for rel, what in tree.items():      # a folder always comes before what is in it
+                if what == "folder":
+                    (made / rel).mkdir()
+                elif isinstance(what, str):
+                    os.symlink(what.removeprefix("link "), made / rel)
+                else:
+                    copy_file(source / rel, made / rel)
         # On the drive before the source goes: a power cut or a pulled card
         # after the delete must not lose both copies.
         os.sync()
-        if token is not None:
-            job.check_stop(token)
-        for made, place in places:
+        if [_tree(work / str(n)) for n in range(len(moves))] != trees or [_tree(s) for s, _ in moves] != trees:
+            raise RpcError("The copy is not complete, so the game stays where it was. Try again.")
+        if stop.is_set():
+            raise _Stopped
+        for n, ((source, place), tree) in enumerate(zip(moves, trees, strict=True)):
             place.parent.mkdir(parents=True, exist_ok=True)
-            if place.is_dir() and not place.is_symlink():
-                shutil.rmtree(place)
-            made.replace(place)
-            folder = os.open(place.parent, os.O_RDONLY)
-            try:
-                os.fsync(folder)        # its new name too
-            finally:
-                os.close(folder)
+            _check_movable(source, tree, place)         # taken while it was copied
+            (work / str(n)).rename(place)
+            done.append(place)
+            with contextlib.suppress(OSError):          # exFAT and NTFS may not offer it
+                folder = os.open(place.parent, os.O_RDONLY)
+                try:
+                    os.fsync(folder)        # its new name too
+                finally:
+                    os.close(folder)
+        if [_tree(place) for _, place in moves] != trees:
+            raise RpcError("The copy is not complete, so the game stays where it was. Try again.")
+    except BaseException:
+        for place in done:              # ours, all of them: the game is still where it was
+            shutil.rmtree(place, True) if place.is_dir() else place.unlink(missing_ok=True)
+        raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
     job.update(progress=0.97, downloaded=total, total=total, force=True)
 
 
+def _remove_moved(paths: list[Path], staging: Path, _stop: threading.Event) -> None:
+    """Delete a moved game's old files: out of sight first, in one step each,
+    so a power cut can't leave an old copy with files missing in sight."""
+    try:
+        staging.mkdir(parents=True)
+        for n, path in enumerate(paths):
+            path.rename(staging / str(n))
+    except OSError as err:      # it stays, whole: a copy too many, never one too few
+        log.warning("the old copy of a moved game stays at %s: %s", paths[0], err)
+    shutil.rmtree(staging, ignore_errors=True)
+
+
 def _update_legendary_path(installed_json: Path, app_name: str, new_path: str) -> None:
     if not installed_json.is_file():
         return
-    try:
-        data = json.loads(installed_json.read_text())
-        if isinstance(data, dict) and app_name in data and isinstance(data[app_name], dict):
-            data[app_name]["install_path"] = new_path
-            tmp = installed_json.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2) + "\n")
-            tmp.replace(installed_json)
-    except (OSError, ValueError) as err:
-        log.warning("could not update legendary installed.json for %s: %s", app_name, err)
+    data = json.loads(installed_json.read_text())
+    if isinstance(data, dict) and app_name in data and isinstance(data[app_name], dict):
+        data[app_name]["install_path"] = new_path
+        tmp = installed_json.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n")
+        tmp.replace(installed_json)

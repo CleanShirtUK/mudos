@@ -36,7 +36,7 @@ SIDE_BY_SIDE = {"romm", "ports"}
 SIDE_SLOT = "+small"
 
 # Why something else cannot be done to a game yet, by what is being done to it.
-BUSY = {"install": "{} is still downloading. Cancel the download first.",
+BUSY = {"install": "{} is still in Downloads. Cancel it there first.",
         "update": "{} is being updated. Wait for it to finish, or cancel the update first.",
         "uninstall": "{} is being uninstalled. Wait for it to finish.",
         "move": "{} is being moved. Wait for it to finish."}

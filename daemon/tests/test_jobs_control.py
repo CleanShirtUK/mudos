@@ -108,7 +108,7 @@ class ControlTest(unittest.TestCase):
                 h = Harness(tmp)
                 job = h.submit("epic:1")
                 h.q.pause(job.id)
-                with self.assertRaisesRegex(RpcError, "still downloading"):
+                with self.assertRaisesRegex(RpcError, "still in Downloads"):
                     h.q.submit("epic:1", "Hades", "uninstall", h.work("epic:1"))
                 self.assertEqual(job.state, "paused")
         self.run_async(go())

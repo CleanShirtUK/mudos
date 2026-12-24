@@ -442,7 +442,9 @@ class EmulationProvider(Provider):
 
     async def uninstall(self, game: dict) -> None:
         rom = Path(game["install_path"]) if game.get("install_path") else (self.ctx.paths.roms / game["extra"]["system"] / game["extra"]["rom"])
-        for path in [*_own_files(rom, rom.parent), rom]:
+        own = _own_files(rom, rom.parent)
+        shared = _used_by_others(rom, own)      # a disc another playlist plays too stays
+        for path in [*(p for p in own if p not in shared), rom]:
             path.unlink(missing_ok=True)
 
     async def launch(self, game: dict) -> LaunchSpec:
@@ -1426,6 +1428,17 @@ def _own_files(path: Path, folder: Path) -> list[Path]:
     own are ever moved or deleted with it."""
     root = folder.resolve()
     return [p for p in _referenced(path) if p.is_file() and root in p.resolve().parents]
+
+
+def _used_by_others(path: Path, refs: list[Path]) -> list[Path]:
+    """Those of a disc sheet's files that another sheet near it names too."""
+    if not refs:
+        return []
+    mine = {p.resolve() for p in [path, *refs]}
+    theirs = {ref.resolve() for other in path.parent.rglob("*")
+              if other.suffix.lower().lstrip(".") in PLAYLISTS and other.is_file() and other.resolve() not in mine
+              for ref in _referenced(other)}
+    return [ref for ref in refs if ref.resolve() in theirs]
 
 
 def _referenced(path: Path, seen: frozenset[Path] = frozenset()) -> list[Path]:

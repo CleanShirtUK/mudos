@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -303,7 +304,7 @@ class StorageTests(unittest.TestCase):
         """P2-10: a .cue moves with its .bin files; one from another folder refuses."""
         from types import SimpleNamespace
 
-        from mudosd.storage import _copy_with_progress, _disc_members
+        from mudosd.storage import _disc_members, _move_copy
         with tempfile.TemporaryDirectory() as td:
             src_dir = Path(td) / "roms/psx"
             (src_dir / "tracks").mkdir(parents=True)
@@ -316,7 +317,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(sorted(d.name for _, d in extras), ["Game (Track 1).bin", "Game (Track 2).bin"])
             job = SimpleNamespace(update=lambda **kw: None)
             with patch("mudosd.storage.os.sync") as sync:
-                _copy_with_progress(cue, dst, job, extras)
+                _move_copy(cue, dst, job, extras, Path(td) / "sd/work", threading.Event())
             sync.assert_called_once()
             self.assertEqual((dst.parent / "tracks/Game (Track 2).bin").read_bytes(), b"two")
             self.assertEqual((dst.parent / "Game (Track 1).bin").read_bytes(), b"one")
@@ -331,7 +332,7 @@ class StorageTests(unittest.TestCase):
         flushed before the source is deleted."""
         from types import SimpleNamespace
 
-        from mudosd.storage import _copy_with_progress
+        from mudosd.storage import _move_copy
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "game"
             (src / "data").mkdir(parents=True)
@@ -339,7 +340,8 @@ class StorageTests(unittest.TestCase):
             (src / "linked").symlink_to("data")
             dst = Path(td) / "sd/game"
             with patch("mudosd.storage.os.sync") as sync:
-                _copy_with_progress(src, dst, SimpleNamespace(update=lambda **kw: None))
+                _move_copy(src, dst, SimpleNamespace(update=lambda **kw: None), [], Path(td) / "sd/work",
+                           threading.Event())
             sync.assert_called_once()
             self.assertTrue((dst / "linked").is_symlink())
             self.assertEqual(os.readlink(dst / "linked"), "data")
