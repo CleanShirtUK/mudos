@@ -43,7 +43,11 @@ FocusScope {
     }
 
     function leave() { if (page.shell) page.shell.pop() }
-    Component.onCompleted: Backend.call("library.setupStatus", {}, (r, e) => { if (!e && r) page.setup = r })
+    function ask() { Backend.call("library.setupStatus", {}, (r, e) => { if (!e && r) page.setup = r }) }
+    Component.onCompleted: ask()
+    // "Done" can be said while nobody hears it (the service restarting): asked
+    // now and then too, or this screen, which has no way back, stayed for good.
+    Timer { interval: 5000; repeat: true; running: !page.done; onTriggered: page.ask() }
     Connections {
         target: Backend
         function onNotification(method, params) { if (method === "library.setup") page.setup = params }
