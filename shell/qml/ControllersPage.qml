@@ -3,8 +3,8 @@ import Mudos
 
 SubPage {
     id: page
-    title: "Controllers"
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    title: qsTr("Controllers")
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     readonly property var pads: Gamepad.controllers.slice()
         .sort((a, b) => (a.player < 0 ? 99 : a.player) - (b.player < 0 ? 99 : b.player))
@@ -32,6 +32,39 @@ SubPage {
         }
     }
 
+    // Pairing a Bluetooth controller: the console searches, and pairs the
+    // first one that asks, while this is on; it stops when the page goes.
+    property bool pairing: false
+    property string pairingText: ""
+    function setPairing(on) {
+        if (on === page.pairing) return
+        page.pairing = on
+        page.pairingText = on ? qsTr("Searching…") : ""
+        Backend.call("system.bluetoothAutoPair", { active: on }, (r, err) => {
+            if (!on || !page.pairing || (!err && r && r.active !== false)) return
+            page.pairing = false
+            page.shell.toast(qsTr("Bluetooth is not working here. Plug the controller in with a cable."), "bad")
+        })
+    }
+    Component.onDestruction: if (pairing) Backend.call("system.bluetoothAutoPair", { active: false })
+    Connections {
+        target: Backend
+        function onNotification(method, params) {
+            if (!page.pairing || !params) return
+            if (method === "bluetooth.pairing") page.pairingText = qsTr("Connecting to %1…").arg(params.name)
+            else if (method === "bluetooth.paired") {
+                page.shell.toast(qsTr("%1 is paired").arg(params.name), "good")
+                page.setPairing(false)
+            }
+        }
+    }
+
+    // Plain names for what a stick does (as the editor's).
+    function stickText(v) {
+        return ({ wasd: qsTr("W A S D keys"), mouse: qsTr("Mouse"), arrows: qsTr("Arrow keys"),
+                  scroll: qsTr("Mouse wheel"), none: qsTr("Nothing") })[v] || v
+    }
+
     readonly property var allRows: {
         const rows = []
         for (const c of page.pads) {
@@ -39,53 +72,38 @@ SubPage {
                 kind: "pad",
                 pad: c,
                 text: c.name,
-                subtitle: c.wired ? "Wired or charging" : (c.battery >= 0 ? "Battery " + c.battery + "%" : "Wireless"),
-                detail: c.player >= 0 ? "Player " + (c.player + 1) : "Connected",
+                subtitle: c.wired ? qsTr("Wired or charging") : c.battery >= 0 ? qsTr("Battery %1%").arg(Format.number(c.battery)) : qsTr("Wireless"),
+                detail: c.player >= 0 ? qsTr("Player %1").arg(Format.number(c.player + 1)) : qsTr("Connected"),
                 action: () => Gamepad.rumble(300),
             })
         }
-        if (page.pads.length === 0) {
-            rows.push({
-                kind: "empty",
-                text: "No controllers connected",
-                subtitle: "Put a Bluetooth controller in pairing mode or plug in USB",
-                detail: "",
-                action: () => {},
-            })
-        }
+        rows.push({
+            kind: "pair",
+            text: page.pairing ? qsTr("Stop searching") : qsTr("Pair a controller"),
+            detail: page.pairingText,
+            action: () => page.setPairing(!page.pairing),
+        })
         rows.push({
             kind: "buttons",
-            text: "Buttons",
-            subtitle: page.buttons === "names" ? "A is A, whatever the controller" : "Where the game's console had them",
-            detail: page.buttons === "names" ? "Match the names" : "Match the positions",
+            text: qsTr("A and B in Nintendo games"),
+            detail: page.buttons === "names" ? qsTr("By letter") : qsTr("By position"),
             busy: Busy.text("buttons"),
             action: () => Busy.run("buttons", qsTr("Changing…"), "gamepad.setButtons", { mode: page.buttons === "names" ? "positions" : "names" },
                                    r => page.buttons = r.mode),
         })
-        rows.push({
-            kind: "add",
-            text: "+ Add gamepad profile",
-            subtitle: "Create a custom keyboard & mouse control scheme",
-            detail: "New",
-            action: () => page.openEditor({ isNew: true }),
-        })
-        for (const p of page.profiles) {
+        rows.push({ heading: qsTr("Playing keyboard and mouse games") })
+        // The plain controller is no set of keys: nothing to see or change.
+        for (const p of page.profiles.filter(p => p.mode !== "gamepad")) {
             const prof = p
             rows.push({
                 kind: "profile",
                 profile: prof,
-                text: prof.name,
-                subtitle: prof.builtin
-                    ? (prof.description || "Built-in profile")
-                    : ("Custom profile, LS " + (prof.leftStick || "wasd").toUpperCase() + ", RS " + (prof.rightStick || "mouse").toUpperCase()),
-                detail: prof.builtin ? "Built-in" : "Edit",
-                action: () => {
-                    if (prof.builtin) {
-                        shell.toast(prof.name + " is built-in. Use '+ Add gamepad profile' to customize.", "info")
-                    } else {
-                        page.openEditor({ initialProfile: prof, isNew: false })
-                    }
-                },
+                text: prof.builtin ? qsTr("Keyboard and mouse") : prof.name,
+                detail: prof.builtin ? qsTr("Make your own from this") : qsTr("Change"),
+                // One that came with Mudos stays as it is: A starts a copy.
+                action: () => prof.builtin
+                    ? page.openEditor({ initialProfile: Object.assign({}, prof, { id: "", name: qsTr("My controls") }), isNew: true })
+                    : page.openEditor({ initialProfile: prof, isNew: false }),
             })
         }
         return rows
@@ -99,39 +117,43 @@ SubPage {
         if (r.kind === "pad") {
             const pad = r.pad
             return {
-                title: qsTr("Controller assignment"),
-                about: pad.player >= 0 ? qsTr("Games use this controller for player %1.").arg(Format.number(pad.player + 1))
-                                       : qsTr("No player slot is free."),
-                note: "Press A to rumble and identify this controller.",
+                title: pad.name,
+                about: pad.player >= 0 ? qsTr("Games use this controller for player %1. Press A to make it shake.").arg(Format.number(pad.player + 1))
+                                       : qsTr("All player places are taken. Press A to make it shake."),
+            }
+        }
+        if (r.kind === "pair") {
+            return {
+                title: qsTr("Pair a controller"),
+                about: qsTr("For a wireless (Bluetooth) controller. Press A, then turn on pairing on the controller:"),
+                facts: [
+                    { label: qsTr("Xbox"), value: qsTr("Hold the small button on the top edge") },
+                    { label: qsTr("PlayStation"), value: qsTr("Hold Create (or Share) and PS") },
+                    { label: qsTr("Switch Pro, 8BitDo"), value: qsTr("Hold the small button on the top edge") },
+                ],
             }
         }
         if (r.kind === "buttons") {
             return {
-                title: qsTr("Button matching"),
-                about: "Match the names: a game's A is your controller's A, whatever the controller. "
-                     + "Match the positions: a game's buttons sit where its own console had them, so a "
-                     + "Nintendo game's A is the right-hand button (B on an Xbox controller).",
-                note: "Applies to NES, SNES, Game Boy, DS, GameCube, Wii and Switch games from their next start. Press A to switch.",
+                title: qsTr("A and B in Nintendo games"),
+                about: page.buttons === "names"
+                    ? qsTr("By letter: when a game says A, press the button marked A on your controller.")
+                    : qsTr("By position: buttons sit where they are on a Nintendo controller. When a game says A, press the button on the right."),
+                note: qsTr("Used from the next start of a NES, SNES, Game Boy, DS, GameCube, Wii or Switch game."),
             }
         }
         if (r.kind === "profile") {
             const p = r.profile
             return {
-                title: qsTr("Mapping details"),
+                title: p.name,
+                about: qsTr("For games made for a keyboard and mouse: your controller presses the keys. Choose it for a game with the Guide button while you play."),
                 facts: [
-                    { label: "Type", value: p.mode === "gamepad" ? "Native Gamepad" : "KB/M Emulation" },
-                    { label: "Left stick", value: p.mode === "gamepad" ? "Native" : (p.leftStick || "wasd") },
-                    { label: "Right stick", value: p.mode === "gamepad" ? "Native" : (p.rightStick || "mouse") },
+                    { label: qsTr("Left stick"), value: page.stickText(p.leftStick || "wasd") },
+                    { label: qsTr("Right stick"), value: page.stickText(p.rightStick || "mouse") },
                 ],
-                note: p.builtin ? "Built-in profile. Cycle through profiles anytime in the Guide menu."
-                                : "Press A to edit bindings or delete this profile.",
             }
         }
-        return {
-            title: "Gamepad Mode Profiles",
-            about: "Choose between native Gamepad, generic KB/M Emulation, or create custom profiles for specific PC games.",
-            note: "Assign a default profile per game under Game Details › More › Gamepad mode.",
-        }
+        return null
     }
 
     MenuList {

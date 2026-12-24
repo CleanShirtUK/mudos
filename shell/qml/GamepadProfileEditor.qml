@@ -12,14 +12,13 @@ SubPage {
     property var onSaved: null
     property var onClose: () => shell.pop()
 
-    title: gameId ? ("Custom Controls: " + (gameTitle || "Game"))
-                  : (isNew ? "New Gamepad Profile" : ("Edit Profile: " + profName))
-    hints: editingName
-        ? [{ button: "a", text: "Type" }, { button: "x", text: "Delete" }, { button: "b", text: "Done" }]
-        : [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
+    title: gameId ? qsTr("Controls: %1").arg(gameTitle || qsTr("this game"))
+                  : isNew ? qsTr("New controls") : profName
+    hints: editingName ? []   // the keyboard shows its own
+        : [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
 
     property string profId: ""
-    property string profName: "Custom Profile"
+    property string profName: qsTr("My controls")
     property string leftStick: "wasd"
     property string rightStick: "mouse"
     property bool relativeMouse: true
@@ -40,7 +39,7 @@ SubPage {
 
     Component.onCompleted: {
         const src = initialProfile || {
-            name: "Custom Profile",
+            name: qsTr("My controls"),
             leftStick: "wasd",
             rightStick: "mouse",
             relativeMouse: true,
@@ -53,7 +52,7 @@ SubPage {
             },
         }
         profId = src.id || ""
-        profName = src.name || "Custom Profile"
+        profName = src.name || qsTr("My controls")
         leftStick = src.leftStick || "wasd"
         rightStick = src.rightStick || "mouse"
         relativeMouse = src.relativeMouse !== undefined ? !!src.relativeMouse : true
@@ -63,11 +62,11 @@ SubPage {
     }
 
     readonly property var stickChoices: [
-        { value: "wasd", text: "WASD (movement)" },
-        { value: "mouse", text: "Mouse (look / pointer)" },
-        { value: "arrows", text: "Arrow keys" },
-        { value: "scroll", text: "Mouse wheel scroll" },
-        { value: "none", text: "Disabled" },
+        { value: "wasd", text: qsTr("W A S D keys (walk)") },
+        { value: "mouse", text: qsTr("Mouse") },
+        { value: "arrows", text: qsTr("Arrow keys") },
+        { value: "scroll", text: qsTr("Mouse wheel") },
+        { value: "none", text: qsTr("Nothing") },
     ]
     function stickLabel(v) {
         const hit = stickChoices.find(c => c.value === v)
@@ -75,12 +74,12 @@ SubPage {
     }
 
     readonly property var bindingChoices: [
-        { value: "", text: "Unbound" },
-        { value: "mouse:1", text: "Left Click (LMB)" },
-        { value: "mouse:3", text: "Right Click (RMB)" },
-        { value: "mouse:2", text: "Middle Click (MMB)" },
-        { value: "mouse:4", text: "Scroll Up" },
-        { value: "mouse:5", text: "Scroll Down" },
+        { value: "", text: qsTr("Nothing") },
+        { value: "mouse:1", text: qsTr("Left mouse button") },
+        { value: "mouse:3", text: qsTr("Right mouse button") },
+        { value: "mouse:2", text: qsTr("Middle mouse button") },
+        { value: "mouse:4", text: qsTr("Mouse wheel up") },
+        { value: "mouse:5", text: qsTr("Mouse wheel down") },
         { value: "key:space", text: "Space" },
         { value: "key:Return", text: "Enter" },
         { value: "key:Escape", text: "Escape" },
@@ -120,34 +119,34 @@ SubPage {
         { value: "key:F9", text: "F9 (Quickload)" },
     ]
     function bindingLabel(v) {
-        if (!v) return "Unbound"
+        if (!v) return qsTr("Nothing")
         const hit = bindingChoices.find(c => c.value === v)
         return hit ? hit.text : v.replace(/^(key|mouse):/, "")
     }
 
     readonly property var buttonSpecs: [
-        { id: "a", name: "A Button" },
-        { id: "b", name: "B Button" },
-        { id: "x", name: "X Button" },
-        { id: "y", name: "Y Button" },
-        { id: "lb", name: "LB (Left Bumper)" },
-        { id: "rb", name: "RB (Right Bumper)" },
-        { id: "lt", name: "LT (Left Trigger)" },
-        { id: "rt", name: "RT (Right Trigger)" },
-        { id: "l3", name: "L3 (Left Stick Click)" },
-        { id: "r3", name: "R3 (Right Stick Click)" },
-        { id: "start", name: "Start / Menu" },
-        { id: "select", name: "Select / View" },
-        { id: "up", name: "D-Pad Up" },
-        { id: "down", name: "D-Pad Down" },
-        { id: "left", name: "D-Pad Left" },
-        { id: "right", name: "D-Pad Right" },
+        { id: "a", name: qsTr("%1 button").arg("A") },
+        { id: "b", name: qsTr("%1 button").arg("B") },
+        { id: "x", name: qsTr("%1 button").arg("X") },
+        { id: "y", name: qsTr("%1 button").arg("Y") },
+        { id: "lb", name: qsTr("LB, top left") },
+        { id: "rb", name: qsTr("RB, top right") },
+        { id: "lt", name: qsTr("LT, left trigger") },
+        { id: "rt", name: qsTr("RT, right trigger") },
+        { id: "l3", name: qsTr("Left stick, pressed in") },
+        { id: "r3", name: qsTr("Right stick, pressed in") },
+        { id: "start", name: qsTr("Menu button") },
+        { id: "select", name: qsTr("View button") },
+        { id: "up", name: qsTr("D-pad up") },
+        { id: "down", name: qsTr("D-pad down") },
+        { id: "left", name: qsTr("D-pad left") },
+        { id: "right", name: qsTr("D-pad right") },
     ]
 
     function buildPayload() {
         return {
             id: profId,
-            name: profName.trim() || "Custom Profile",
+            name: profName.trim() || qsTr("My controls"),
             mode: "kbm",
             leftStick: leftStick,
             rightStick: rightStick,
@@ -165,7 +164,7 @@ SubPage {
             Backend.call("gamepad.setGame", { gameId: gameId, mode: "custom", customProfile: payload }, (r, err) => {
                 page.saving = false
                 if (err) { shell.toast(err, "bad"); return }
-                shell.toast("Saved custom controls for " + (gameTitle || "game"), "good")
+                shell.toast(qsTr("Controls saved for %1").arg(gameTitle || qsTr("this game")), "good")
                 if (page.onSaved) page.onSaved(r)
                 page.onClose()
             })
@@ -173,7 +172,7 @@ SubPage {
             Backend.call("gamepad.saveProfile", { profile: payload }, (r, err) => {
                 page.saving = false
                 if (err) { shell.toast(err, "bad"); return }
-                shell.toast("Saved profile: " + payload.name, "good")
+                shell.toast(qsTr("%1 saved").arg(payload.name), "good")
                 if (page.onSaved) page.onSaved(r)
                 page.onClose()
             })
@@ -194,10 +193,10 @@ SubPage {
         })
     }
 
-    aside: ({
-        title: qsTr("Editing controls"),
-        about: qsTr("Each button can send a keyboard key or mouse action. Choose relative mouse movement for 3D camera controls and cursor movement for menus or strategy games."),
-        note: qsTr("Select Save profile to apply your changes. You can switch profiles later from the Guide."),
+    aside: editingName ? null : ({
+        title: qsTr("Your own controls"),
+        about: qsTr("For games made for a keyboard and mouse. Choose what each button on your controller does, then Save."),
+        note: page.gameId ? "" : qsTr("To use them, press Guide during a game."),
     })
 
     MenuList {
@@ -209,44 +208,41 @@ SubPage {
         items: {
             const rows = []
             rows.push({
-                text: page.saving ? "Saving…" : (page.gameId ? "Save custom controls" : "Save profile"),
-                subtitle: "Apply and return",
-                detail: "Save",
+                text: qsTr("Save"), busy: page.saving ? qsTr("Saving…") : "",
                 action: () => page.save(),
             })
             if (!page.gameId) {
                 rows.push({
-                    text: "Profile name",
+                    text: qsTr("Name"),
                     detail: page.profName,
                     action: () => { page.editingName = true; Qt.callLater(() => nameKb.forceActiveFocus()) },
                 })
             }
             rows.push({
-                text: "Left stick",
+                text: qsTr("Left stick"),
                 detail: page.stickLabel(page.leftStick),
                 action: () => {
-                    picker.title = "Left stick"
-                    picker.choose({ label: "Left stick", current: page.leftStick, choices: page.stickChoices,
+                    picker.title = qsTr("Left stick")
+                    picker.choose({ label: qsTr("Left stick"), current: page.leftStick, choices: page.stickChoices,
                                     pick: (v) => { page.leftStick = v } })
                 },
             })
             rows.push({
-                text: "Right stick",
+                text: qsTr("Right stick"),
                 detail: page.stickLabel(page.rightStick),
                 action: () => {
-                    picker.title = "Right stick"
-                    picker.choose({ label: "Right stick", current: page.rightStick, choices: page.stickChoices,
+                    picker.title = qsTr("Right stick")
+                    picker.choose({ label: qsTr("Right stick"), current: page.rightStick, choices: page.stickChoices,
                                     pick: (v) => { page.rightStick = v } })
                 },
             })
             rows.push({
-                text: "Mouse movement style",
-                subtitle: page.relativeMouse ? "Relative deltas (best for 3D cameras & FPS)" : "Absolute cursor movement (best for menus & strategy)",
-                detail: page.relativeMouse ? "Relative" : "Cursor",
+                text: qsTr("The mouse stick"),
+                detail: page.relativeMouse ? qsTr("Looks around") : qsTr("Moves a pointer"),
                 action: () => { page.relativeMouse = !page.relativeMouse },
             })
             rows.push({
-                text: "Mouse sensitivity",
+                text: qsTr("Mouse speed"),
                 detail: qsTr("%1%").arg(Format.number(page.mouseSpeed / 12)),
                 action: () => {
                     const speeds = [600, 900, 1200, 1500, 1800, 2200, 2600]
@@ -264,13 +260,13 @@ SubPage {
             }
             if (!page.gameId && !page.isNew && page.profId) {
                 rows.push({
-                    text: "Delete profile", busy: Busy.text("profile:" + page.profId),
+                    text: qsTr("Delete"), busy: Busy.text("profile:" + page.profId),
                     danger: true,
-                    action: () => confirm.ask("Delete " + page.profName + "?",
-                                              "Games using this profile will return to default Gamepad mode.",
-                                              "Delete", () => {
+                    action: () => confirm.ask(qsTr("Delete %1?").arg(page.profName),
+                                              qsTr("Games that use these controls go back to the plain controller."),
+                                              qsTr("Delete"), () => {
                         Busy.run("profile:" + page.profId, qsTr("Deleting…"), "gamepad.deleteProfile", { id: page.profId },
-                                 () => { shell.toast("Profile deleted", "good"); shell.pop(page) })
+                                 () => { shell.toast(qsTr("Deleted"), "good"); shell.pop(page) })
                     }),
                 })
             }
@@ -285,7 +281,7 @@ SubPage {
         width: 960
         spacing: 24
         Text {
-            text: "Profile name"
+            text: qsTr("Name")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -297,7 +293,7 @@ SubPage {
             border.color: Theme.accent; border.width: 2
             Text {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 20 }
-                text: page.profName || "Custom Profile"
+                text: page.profName || qsTr("My controls")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
