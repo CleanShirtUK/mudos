@@ -260,7 +260,7 @@ async def main_async(args: argparse.Namespace) -> None:
         asyncio.get_running_loop().create_task(store.warm())
     for game_id, paused in ctx.jobs.saved_installs():
         try:
-            job = ctx.library.queue_install(game_id)
+            job = ctx.library.queue_install(game_id, ctx.jobs.saved_storage.get(game_id, ""))
             if paused and isinstance(job, dict) and job.get("id"):
                 ctx.jobs.pause(job["id"])        # paused by the player: stays paused
                 log.info("kept the install of %s paused", game_id)

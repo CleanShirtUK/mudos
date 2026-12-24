@@ -1361,6 +1361,10 @@ class Library:
             await self.install_now(game_id, job, storage_id)
 
         job = self.ctx.jobs.submit(game_id, game["title"], "install", work)
+        if getattr(job, "storage_id", "") is None:
+            job.storage_id = storage_id     # the drive the player chose: kept over a restart
+            if storage_id:
+                job.update(force=True)
         if not job.total:   # the size known before it starts, for the Downloads list
             job.update(total=game.get("download_size") or game.get("install_size") or 0, force=True)
         return job.public()

@@ -481,5 +481,22 @@ class ModsKeepTheGamePlayable(unittest.TestCase):
         asyncio.run(run())
 
 
+class InstallsAfterARestart(unittest.TestCase):
+    def test_the_chosen_drive_is_remembered(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = SimpleNamespace(paths=SimpleNamespace(data=Path(tmp.name)), rpc=mock.Mock(),
+                              launcher=SimpleNamespace(current=None),
+                              db=SimpleNamespace(game=lambda i: {"id": i, "provider": "epic", "title": i, "extra": {}}))
+        ctx.jobs = JobQueue(ctx)
+        library = Library(ctx, [SimpleNamespace(id="epic")])
+        library.queue_install("epic:1", "uuid:CARD")
+        library.queue_install("epic:2")
+        ctx.jobs.pause(ctx.jobs.jobs[0].id)
+        after = JobQueue(ctx)
+        self.assertEqual(sorted(after.saved_installs()), [("epic:1", True), ("epic:2", False)])
+        self.assertEqual(after.saved_storage, {"epic:1": "uuid:CARD"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,7 @@ class Job:
     # False when a stopped download starts over (the source gives nothing to
     # carry on from): Pause says so, and Download now waits for it instead.
     resumable: bool = True
+    storage_id: str | None = None       # an install's drive, "" for the usual one
     created: float = field(default_factory=time.time)
     _notify: Callable[["Job"], None] | None = field(default=None, repr=False)
     _last_push: float = field(default=0.0, repr=False)
@@ -141,7 +142,9 @@ class JobQueue:
         # Running first: after a restart they carry on before what waited.
         todo = sorted((j for j in self.jobs if j.kind == "install" and j.state in ("queued", "running", "paused")),
                       key=lambda j: j.state != "running")
-        pending = [j.game_id if j.state != "paused" else {"gameId": j.game_id, "paused": True} for j in todo]
+        pending = [{"gameId": j.game_id, **({"paused": True} if j.state == "paused" else {}),
+                    **({"storageId": j.storage_id} if j.storage_id else {})}
+                   if j.state == "paused" or j.storage_id else j.game_id for j in todo]
         if pending == self._saved:
             return
         self._saved = pending
@@ -153,7 +156,9 @@ class JobQueue:
             log.warning("could not save the install queue: %s", err)
 
     def saved_installs(self) -> list[tuple[str, bool]]:
-        """(game id, paused) for each install still to do, in queue order."""
+        """(game id, paused) for each install still to do, in queue order
+        (the drive chosen for it, if one was: saved_storage)."""
+        self.saved_storage: dict[str, str] = {}
         try:
             data = json.loads(self._state_file.read_text())
         except (OSError, ValueError):
@@ -164,6 +169,8 @@ class JobQueue:
                 out.append((g, False))
             elif isinstance(g, dict) and isinstance(g.get("gameId"), str):
                 out.append((g["gameId"], bool(g.get("paused"))))
+                if isinstance(g.get("storageId"), str):
+                    self.saved_storage[g["gameId"]] = g["storageId"]
         return out
 
     def submit(self, game_id: str, title: str, kind: str,
