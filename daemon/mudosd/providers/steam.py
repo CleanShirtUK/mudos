@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import shutil
+import socket
 import sys
 import time
 from pathlib import Path
@@ -39,10 +40,24 @@ DAEMON_UNIT = "mudos-aurelia.service"
 # Steam turning a logon away. Trying again on our own only makes it worse:
 # each try is more logons, and enough of them get the account rate-limited
 # (which Aurelia also reports as "invalid credentials").
-REJECTED = re.compile(r"invalid credentials|access ?denied|access_denied|revoked|rate ?limit|expired", re.IGNORECASE)
+# Only Steam's own answer to a logon counts, as Aurelia words it: after "login
+# failed", its LoginError or a refusing EResult. Words alone do not: "expired"
+# is also a certificate's, or a QR code nobody approved in time; "access
+# denied" also a file's; "rate limit" also GitHub's (Proton's releases).
+REJECTED = re.compile(r"login failed: (?:invalid credentials|rate limited|unknown error (?:AccessDenied|Expired|Revoked)\b)",
+                      re.IGNORECASE)
+# The saved token's own end date, which Aurelia checks by this console's clock
+# without asking Steam: believed only while the clock is known to be right.
+RAN_OUT = re.compile(r"refresh token is expired", re.IGNORECASE)
+CLOCK_SYNCED = Path("/run/systemd/timesync/synchronized")
 CLIENT_UNIT = "mudos-steam-client"   # Valve's client, started early at boot
 ACCOUNT_TTL = 30.0
 
+
+
+def _refused(message: str) -> bool:
+    """Whether an Aurelia error means the saved sign-in is no good any more."""
+    return bool(REJECTED.search(message) or (RAN_OUT.search(message) and CLOCK_SYNCED.exists()))
 
 
 def _redact(text: str) -> str:
@@ -61,6 +76,7 @@ class SteamProvider(Provider):
     _bootstrap_task: asyncio.Task | None = None
     _client_started = float("-inf")     # when _start_client last began (loop time)
     _restoring = False                  # restore_client is at work
+    _watching = False                   # _settle_client is at work
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
@@ -152,7 +168,7 @@ class SteamProvider(Provider):
             out = await procutil.run([self.exe, "--json", *args], env=self._env(), timeout=timeout)
         except procutil.CommandError as err:
             message = _aurelia_error(err.output) or str(err)
-            if REJECTED.search(message):
+            if _refused(message):
                 await self._reject(message)
             raise ProviderError(message) from err
         try:
@@ -162,7 +178,7 @@ class SteamProvider(Provider):
         # Some commands report a refused logon in their output, not their exit code.
         if isinstance(value, dict) and value.get("error"):
             message = f"{value.get('type', '')} {value['error']}"
-            if REJECTED.search(message):
+            if _refused(message):
                 await self._reject(message)
                 raise ProviderError(str(value["error"]))
         return value
@@ -347,7 +363,7 @@ class SteamProvider(Provider):
             # Why, for the journal: Aurelia's last words, anything token-like blanked.
             log.warning("Steam sign-in failed (exit %s): %s | %s", code, _redact(message),
                         _redact(" / ".join(text)))
-            if REJECTED.search(message):
+            if _refused(message):
                 await self._reject(message)
                 message += (". Steam may be limiting sign-ins after too many attempts: "
                             "wait an hour before trying again.")
@@ -654,29 +670,84 @@ class SteamProvider(Provider):
     def _client_logged_on(self) -> bool:
         """Whether the running client is signed in now, from the last
         connection state in its log (see _logged_on_in)."""
+        return _logged_on_in(self._connection_log())
+
+    def _connection_log(self) -> str:
         try:
             with open(self.client_root / "logs/connection_log.txt", "rb") as f:
                 f.seek(0, os.SEEK_END)
                 f.seek(max(0, f.tell() - 65536))
-                text = f.read().decode(errors="replace")
+                return f.read().decode(errors="replace")
         except OSError:
-            return False
-        return _logged_on_in(text)
+            return ""
 
     async def _watch_client_sign_in(self, wait: float = 45) -> None:
         """A client started for a game that does not sign in by itself would
         sit on its own sign-in screen: close it and say what to do."""
         await asyncio.sleep(wait)
+        if self._watching:
+            return      # one watch is enough (at boot, then a launch)
+        self._watching = True
         try:
-            if not await asyncio.to_thread(_steam_running) or await asyncio.to_thread(self._client_logged_on):
-                return
-            log.warning("Steam client did not sign in by itself; closing it")
-            await self.client_close()
-            self.ctx.rpc.notify("notice", {
-                "title": "Valve's Steam client is signed out",
-                "text": "Some Steam games need it running. Sign in to it once in System › Accounts."})
+            await self._settle_client()
         except Exception as err:  # noqa: BLE001 - best effort
             log.info("Steam client sign-in watch: %s", err)
+        finally:
+            self._watching = False
+
+    async def _settle_client(self) -> None:
+        """See the client signed in, or say why not. Not signed in is no
+        sign-out: without a network it keeps trying by itself (up to about a
+        minute apart), so it is left running, or started again if it quit,
+        and nothing is said. "Signed out" needs Steam's own refusal."""
+        loop = asyncio.get_running_loop()
+        offline = restarted = False
+        since = None        # Steam has been in reach since
+        while True:
+            running = await asyncio.to_thread(_steam_running)
+            if running and await asyncio.to_thread(self._client_logged_on):
+                if offline:
+                    log.info("Valve's Steam client signed in once Steam was in reach")
+                return
+            if running and await asyncio.to_thread(self._client_refused):
+                log.warning("Steam refused the Steam client's sign-in; closing it")
+                await self.client_close()
+                self.ctx.rpc.notify("notice", {
+                    "title": "Valve's Steam client is signed out",
+                    "text": "Some Steam games need it running. Sign in to it once in System › Accounts."})
+                return
+            if not running and not offline:
+                return      # closed, by the player or for a sign-in
+            if not await asyncio.to_thread(_steam_reachable):
+                if not offline:
+                    log.info("Steam is out of reach; its client signs in when it is back")
+                offline, since = True, None
+            elif not running:       # it quit while Steam was out of reach
+                if self._bootstrap_task or not await asyncio.to_thread(self._client_signed_in):
+                    return
+                await self._start_client()
+                since = loop.time()
+            elif since is None:
+                since = loop.time()
+            elif loop.time() - since >= CLIENT_ONLINE_GRACE and not self.ctx.launcher.current:
+                if not restarted:
+                    log.info("Valve's Steam client did not sign in; starting it again")
+                    await self.client_close()
+                    await self._start_client(replace=True)
+                    restarted, since = True, loop.time()
+                else:
+                    log.warning("Valve's Steam client did not sign in, and Steam did not refuse it; closing it")
+                    await self.client_close()
+                    self.ctx.rpc.notify("notice", {
+                        "title": "Valve's Steam client did not sign in",
+                        "text": "Some Steam games need it. It is started again with the next one."})
+                    return
+            await asyncio.sleep(CLIENT_WATCH_POLL)
+
+    def _client_refused(self) -> bool:
+        """Steam turned the client's saved sign-in away: it said so in its
+        log, or turned automatic sign-in off (see _client_signed_in)."""
+        return not self._client_signed_in() or _refused_in(self._connection_log())
 
     async def client(self) -> dict | None:
         if not await self.account() or not shutil.which("steam"):
@@ -979,11 +1050,17 @@ class SteamProvider(Provider):
             # 6:0000065432"; Braid: "run Braid from Steam!").
             if not await self._client_usable():
                 self.ctx.launcher.set_stage("Signing in to Steam…", "Steam games check you own them through it")
-                unsure = not await self.wait_client_signed_in(CLIENT_SIGN_IN_WAIT)
+                unsure = not await self._wait_client()
         # Gave up waiting: a game that ends at once is started again, once,
         # after waiting for the client once more.
         return LaunchSpec(argv=argv, env=env, retry_quick_exit=unsure,
-                          prepare_retry=(lambda: self.wait_client_signed_in(CLIENT_SIGN_IN_WAIT)) if unsure else None)
+                          prepare_retry=self._wait_client if unsure else None)
+
+    async def _wait_client(self) -> bool:
+        """For a launch: long enough to sign in, but not for a sign-in that
+        cannot come (no network): the game may still start without it."""
+        reachable = await asyncio.to_thread(_steam_reachable)
+        return await self.wait_client_signed_in(CLIENT_SIGN_IN_WAIT if reachable else CLIENT_OFFLINE_WAIT)
 
     async def _client_usable(self) -> bool:
         return (await asyncio.to_thread(_client_state) == "ready"
@@ -1240,6 +1317,9 @@ def _no_linux_build(err: Exception) -> bool:
 
 CLIENT_START_GRACE = 120   # seconds a starting client may go without its web helper
 CLIENT_SIGN_IN_WAIT = 90   # seconds a launch waits for the client to sign in
+CLIENT_OFFLINE_WAIT = 15   # the same with Steam out of reach
+CLIENT_WATCH_POLL = 10.0   # between looks at a client that has not signed in
+CLIENT_ONLINE_GRACE = 90   # seconds a client may take to sign in once Steam is in reach
 CLIENT_GONE_GRACE = 8      # seconds without a "steam" process before the client counts as stopped
 CLIENT_EXIT_WAIT = 30      # seconds the last session's client may take to exit
 CLIENT_POLL = 1.0
@@ -1259,6 +1339,29 @@ def _logged_on_in(log_tail: str) -> bool:
     session marker: the client also writes it mid-session.)"""
     states = _CONN_STATE.findall(log_tail)
     return bool(states) and states[-1] == "Logged On"
+
+
+# Steam's answers to a logon that refuse the sign-in itself. Not "No Connection",
+# "Try another CM", "Service Unavailable" or "Rate Limit Exceeded": those pass.
+_LOGON_ANSWER = re.compile(r"RecvMsgClientLogOnResponse\(\) : (?:\[[^\]]*\] )?'([^']+)'")
+_LOGON_REFUSED = {"invalidpassword", "accessdenied", "expired", "revoked", "accountdisabled", "invalidloginauthcode"}
+
+
+def _refused_in(log_tail: str) -> bool:
+    """Whether Steam's last answer in this client session was a refusal."""
+    answers = _LOGON_ANSWER.findall(log_tail.rsplit("Log session ended", 1)[-1])
+    return bool(answers) and re.sub(r"[^a-z]", "", answers[-1].lower()) in _LOGON_REFUSED
+
+
+def _steam_reachable() -> bool:
+    """Something answers at Steam's address. No more than that is needed: a
+    network that only pretends (a hotel's login page) makes nothing say
+    "signed out", as that takes Steam's own refusal."""
+    try:
+        with socket.create_connection(("api.steampowered.com", 443), timeout=4):
+            return True
+    except OSError:
+        return False
 
 
 def _client_state() -> str:

@@ -15,6 +15,7 @@ import os
 import shlex
 import shutil
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -42,6 +43,27 @@ COMET = Path("/usr/lib/mudos/mudos-with-comet")
 FAILED_TTL = 10.0
 REDIST_TIMEOUT = 600.0   # one redistributable's installer, at most
 REDIST_MARKER = ".mudos-gog-redist.json"   # in a prefix: what has been installed there
+
+
+UNREACHABLE = "Can't reach GOG. Check the internet connection, then try again. You are still signed in."
+UNCHECKED = "GOG's sign-in could not be checked. Try again in a moment."
+# GOG's sign-in service, asked with nothing: it answers 400.
+TOKEN_SERVICE = "https://auth.gog.com/token"
+
+
+def _has_token(creds: Any) -> bool:
+    return isinstance(creds, dict) and not creds.get("error") and bool(creds.get("access_token"))
+
+
+def _gog_answers() -> bool:
+    """Whether the service that renews sign-ins is up and in reach."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(TOKEN_SERVICE, headers={"User-Agent": "mudos"}), timeout=8):
+            return True
+    except urllib.error.HTTPError as err:
+        return err.code < 500 and err.code != 429
+    except (OSError, ValueError):       # no network, no name, a bad certificate
+        return False
 
 
 class GogProvider(Provider):
@@ -106,10 +128,23 @@ class GogProvider(Provider):
             out = await procutil.run(self._cli("auth"), timeout=60)
             creds = json.loads(out)
         except (procutil.CommandError, ValueError) as err:
+            # gogdl itself failed (it crashed, or took too long): no answer from GOG.
             log.warning("gogdl auth failed: %s", str(err)[:300])
-            raise ProviderError("GOG sign-in has expired; sign in again.") from err
-        if not isinstance(creds, dict) or creds.get("error") or not creds.get("access_token"):
-            raise ProviderError("GOG sign-in has expired; sign in again.")
+            raise ProviderError(UNCHECKED if await asyncio.to_thread(_gog_answers) else UNREACHABLE) from err
+        if not _has_token(creds):
+            # No token: GOG refused to renew it, or could not be asked. gogdl
+            # prints null for both. Only a second no, with GOG answering
+            # before and after it, is a refusal.
+            if not await asyncio.to_thread(_gog_answers):
+                raise ProviderError(UNREACHABLE)
+            try:
+                creds = json.loads(await procutil.run(self._cli("auth"), timeout=60))
+            except (procutil.CommandError, ValueError) as err:
+                raise ProviderError(UNCHECKED) from err
+            if not _has_token(creds):
+                if not await asyncio.to_thread(_gog_answers):
+                    raise ProviderError(UNREACHABLE)
+                raise ProviderError("GOG sign-in has expired; sign in again.")
         token = str(creds["access_token"])
         try:
             life = float(creds.get("expires_in") or 0)
