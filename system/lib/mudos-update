@@ -51,6 +51,10 @@ SRC = Path(os.environ.get("MUDOS_UPDATE_SRC", "/opt/mudos"))
 CONF = Path(os.environ.get("MUDOS_UPDATE_CONF", "/etc/mudos/update.conf"))
 STATUS = Path(os.environ.get("MUDOS_UPDATE_STATUS", "/run/mudos/update.json"))
 RELEASE_FILE = ".mudos-release"
+# In SRC while its install.sh has not finished: a power cut there used to
+# leave a half-installed Mudos that said it was up to date.
+UNFINISHED = ".mudos-installing"
+PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 # Kept from the old source tree: what a release does not carry (Discord's SDK
 # the ISO bundles) and the shell's build folder (a rebuild only of what changed).
 KEEP = ("third_party", "shell/build")
@@ -82,7 +86,7 @@ def installed() -> dict:
     try:
         data = json.loads((SRC / RELEASE_FILE).read_text())
         if isinstance(data, dict) and re.fullmatch(r"[0-9a-f]{40}", str(data.get("commit", ""))):
-            return data
+            return {**data, "unfinished": (SRC / UNFINISHED).exists()}
     except (OSError, ValueError):
         pass
     return {}
@@ -130,9 +134,9 @@ def offered(chan: str, have: dict) -> dict | None:
         return None
     tag = str(rel["tag_name"])
     commit = str(_get(f"{API}/commits/{urllib.request.quote(tag, safe='')}")["sha"])
-    if have.get("commit") == commit:
+    if have.get("commit") == commit and not have.get("unfinished"):
         return None
-    if have.get("commit"):
+    if have.get("commit") and have["commit"] != commit:
         # Never go back: a console on dev that is ahead of main's newest
         # release keeps what it has until main catches up.
         status = _get(f"{API}/compare/{have['commit']}...{commit}").get("status")
@@ -425,6 +429,37 @@ def _relocate(src: Path, dst: Path) -> bool:
     return False
 
 
+def recover_source() -> None:
+    """After an update that was cut off (power, a kill): the source and the
+    kept folders go back in place, and its staging folder goes."""
+    prev = SRC.with_name(SRC.name + ".prev")
+    if not SRC.exists() and prev.is_dir():
+        prev.rename(SRC)
+    for work in SRC.parent.glob(f".{SRC.name}-update-*"):
+        for keep in KEEP:
+            for staged in work.glob(f"x/*/{keep}"):
+                if SRC.is_dir() and not (SRC / keep).exists():
+                    (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
+                    os.rename(staged, SRC / keep)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def clear_stale_pacman_lock(status: Status, proc: Path = Path("/proc")) -> None:
+    """A power cut during a package update leaves pacman's lock behind, and
+    every later update failed with "unable to lock database". pacman holds the
+    file open while it runs: one that nothing has open is left over."""
+    if not PACMAN_LOCK.exists():
+        return
+    for fd in proc.glob("[0-9]*/fd/*"):
+        try:
+            if os.readlink(fd) == str(PACMAN_LOCK):
+                return
+        except OSError:
+            continue
+    PACMAN_LOCK.unlink(missing_ok=True)
+    status.line("Removed the package lock an interrupted update left behind.")
+
+
 def update_mudos(status: Status, rel: dict) -> None:
     status.set(stage=f"Downloading Mudos {rel['tag']}", progress=-1)
     # Staged beside /opt/mudos, on its file system: the swap is renames, and
@@ -463,6 +498,7 @@ def update_mudos(status: Status, rel: dict) -> None:
                 moved.append((SRC / keep, new / keep))
         (new / RELEASE_FILE).write_text(json.dumps({"tag": rel["tag"], "commit": rel["commit"],
                                                     "channel": channel(), "installed": time.time()}))
+        (new / UNFINISHED).touch()
         shutil.rmtree(prev, ignore_errors=True)
         if SRC.exists():
             SRC.rename(prev)
@@ -501,6 +537,7 @@ def update_mudos(status: Status, rel: dict) -> None:
                 if (failed / keep).exists() and not (SRC / keep).exists():
                     shutil.move(str(failed / keep), str(SRC / keep))
         raise
+    (SRC / UNFINISHED).unlink(missing_ok=True)
 
 
 def apply(scope: str = "all") -> int:
@@ -528,6 +565,8 @@ def apply(scope: str = "all") -> int:
     rel: dict | None = None
     before = installed_versions()
     try:
+        recover_source()
+        clear_stale_pacman_lock(status)
         if scope == "mudos":
             rel = offered(channel(), installed())
             if rel is None:

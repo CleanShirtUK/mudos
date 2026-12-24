@@ -26,6 +26,7 @@ to the main system (a plain restart: the default entry boots /@).
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import re
@@ -93,6 +94,7 @@ class Updates:
         self._loop: asyncio.Task | None = None
         self._follow: asyncio.Task | None = None
         self._games_pending = False           # found while a game ran: install after
+        self._cut_off: Any = None             # "started" of a run whose updater is gone
 
     def start(self) -> None:
         self._loop = asyncio.get_running_loop().create_task(self._run())
@@ -240,14 +242,28 @@ class Updates:
     # ---- the system: when the player asks ----------------------------------------
     def _run_state(self) -> dict:
         try:
-            return json.loads(self.status_file.read_text())
+            state = json.loads(self.status_file.read_text())
         except (OSError, ValueError):
             return {}
+        if state.get("state") == "running" and self._cut_off is not None and state.get("started") == self._cut_off:
+            return {**state, "state": "failed", "error": "The update stopped before it finished. Start it again."}
+        return state
+
+    async def _still_running(self) -> bool:
+        """Whether the update that says "running" is: one that was killed
+        (out of memory) said so until the next restart, and none could start."""
+        state = self._run_state()
+        if state.get("state") != "running":
+            return False
+        if not await self._unit_active() and self._run_state() == state:
+            self._cut_off = state.get("started")
+            return False
+        return True
 
     async def _start_update(self, unit: str) -> dict:
         if self.snapshot is not None:
             raise RpcError(snapshot_refusal(self.snapshot), code=409)
-        if self._run_state().get("state") == "running":
+        if await self._still_running():
             return self.rpc_status()
         if self._playing():
             raise RpcError("Quit the game first: updates run while nothing is playing.", code=409)
@@ -270,7 +286,9 @@ class Updates:
         itself restarts when Mudos updates; the new one picks this up again.)"""
         await asyncio.sleep(1)
         last = None
-        while True:
+        for turn in itertools.count(1):
+            if turn % 15 == 0:
+                await self._still_running()
             state = self._run_state()
             if state != last:
                 last = state
@@ -284,11 +302,13 @@ class Updates:
             await self.check()
 
     async def _unit_active(self) -> bool:
-        for unit in UNITS:
-            proc = await asyncio.create_subprocess_exec("systemctl", "is-active", "--quiet", unit)
-            if await proc.wait() == 0:
-                return True
-        return False
+        # A oneshot unit is "activating" for as long as it runs, which
+        # is-active calls not active.
+        try:
+            out = await procutil.run(["systemctl", "show", "-p", "ActiveState", "--value", *UNITS], timeout=10)
+        except (procutil.CommandError, OSError):
+            return True             # not known: never call a running update dead
+        return any(s in ("activating", "active", "deactivating", "reloading") for s in out.split())
 
     # ---- started from a snapshot ---------------------------------------------------
     async def rpc_restore_snapshot(self, id: Any) -> dict:
