@@ -50,9 +50,9 @@ FocusScope {
               action: () => menu.open({ title: qsTr("Keep earlier version %1?").arg(Format.number(Boot.bootedSnapshot)),
                                         note: qsTr("It replaces the system the console normally starts. Your games, saves and settings are not touched."),
                                         items: [
+                  { text: qsTr("No"), action: () => menu.back() },
                   { text: qsTr("Yes, keep it and restart"),
                     action: () => { Boot.restoreSnapshot(Boot.bootedSnapshot); menu.say(qsTr("Working. The console restarts by itself.")) } },
-                  { text: qsTr("No"), action: () => menu.back() },
               ] }) },
             { text: qsTr("Go back to the latest version"), detail: qsTr("Restarts the console"),
               action: () => menu.open(confirmPage(qsTr("Go back to the latest version?"), () => Boot.restart())) },
@@ -71,7 +71,8 @@ FocusScope {
             { text: Boot.hasInstaller ? qsTr("Reinstall Mudos") : qsTr("Erase everything"),
               detail: Boot.hasInstaller ? qsTr("Restarts into the installer") : qsTr("Makes the console like new"),
               action: () => Boot.hasInstaller
-                  ? menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.factoryRestore()))
+                  ? menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.reinstall(),
+                                          qsTr("Nothing is erased until you confirm the reinstall there.")))
                   : menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
                                                 () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) },
             { text: qsTr("Restart and show the start menu"), detail: qsTr("For experts. Needs a keyboard: press any key while the screen is black."),
@@ -99,17 +100,17 @@ FocusScope {
     readonly property string factoryNote: qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched.")
     function twicePage(question, note, yesText, yes) {
         return { title: question, note: note, items: [
+            { text: qsTr("No"), action: () => menu.back() },
             { text: qsTr("Continue"), action: () => menu.open({ title: qsTr("Are you sure?"), note: qsTr("This cannot be undone."), items: [
                 { text: qsTr("No, keep everything"), action: () => { menu.back(); menu.back() } },
                 { text: yesText, action: yes },
             ] }) },
-            { text: qsTr("No"), action: () => menu.back() },
         ] }
     }
     function confirmPage(question, yes, note = "") {
         return { title: question, note: note, items: [
-            { text: qsTr("Yes, restart"), action: yes },
             { text: qsTr("No"), action: () => menu.back() },
+            { text: qsTr("Yes, restart"), action: yes },
         ] }
     }
     property string message: ""

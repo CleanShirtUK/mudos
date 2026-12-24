@@ -44,7 +44,7 @@ SubPage {
           enabled: !page.working,
           action: () => Boot.hasInstaller ? confirm.ask(qsTr("Restart into the installer?"),
               qsTr("Nothing is erased until you confirm the reinstall there."),
-              qsTr("Restart"), () => Boot.factoryRestore(), true)
+              qsTr("Restart"), () => Boot.reinstall(), true)
             : page.twice(qsTr("Erase everything?"),
               qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched."),
               qsTr("Erase everything and restart"), () => Boot.factoryRestore()),

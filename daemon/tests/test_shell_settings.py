@@ -66,6 +66,28 @@ class NoController(unittest.TestCase):
         self.assertIn("setProvidersError({})", backend)
 
 
+class Erasing(unittest.TestCase):
+    def test_reinstall_needs_the_installer_that_asks(self):
+        # With only recovery-installed, mudos-reset erased at once, after the
+        # shell had promised another question in the installer.
+        boot = (QML.parent / "src" / "boot.cpp").read_text()
+        has = boot.split("bool Boot::hasInstaller() const {", 1)[1].split("}", 1)[0]
+        self.assertIn("recovery-installed", has)
+        self.assertIn("recovery-boot-safe", has)
+        self.assertIn('Boot::reinstall() { helper("mudos-reset:reinstall"); }', boot)
+        for page in ("ResetPage", "RecoveryMenu"):
+            text = (QML / f"{page}.qml").read_text()
+            asked = text.split('qsTr("Restart into the installer?")', 1)[1].split("Erase everything", 1)[0]
+            self.assertIn("Boot.reinstall()", asked, page)
+            self.assertNotIn("Boot.factoryRestore()", asked, page)
+
+    def test_recovery_starts_on_no(self):
+        text = (QML / "RecoveryMenu.qml").read_text()
+        for name in ("twicePage", "confirmPage"):
+            body = text.split(f"function {name}(", 1)[1].split("items: [", 1)[1]
+            self.assertTrue(body.lstrip().startswith('{ text: qsTr("No")'), name)
+
+
 class SidePanels(unittest.TestCase):
     def test_a_panel_is_as_tall_as_what_it_says(self):
         # Two facts in a panel as tall as the list beside it: mostly empty.

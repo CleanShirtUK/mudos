@@ -232,10 +232,15 @@ void Boot::coresRetry() { helper("bc250-cores:retry"); }
 // Both run as root (mudos-reset through mudos-helper) and end in a restart.
 void Boot::resetMudos() { helper("mudos-reset:settings"); }
 bool Boot::hasInstaller() const {
-    return QFile::exists("/usr/lib/mudos/recovery-installed");
+    // Both marks, as mudos-reset asks (use_on_disk_installer): with only the
+    // first it would erase in place, not start the installer.
+    return QFile::exists("/usr/lib/mudos/recovery-installed") && QFile::exists("/usr/lib/mudos/recovery-boot-safe");
 }
 
 void Boot::factoryRestore() { helper("mudos-reset:factory"); }
+// The installer asks before it erases anything; without a good one this does
+// nothing, and never erases in place as "factory" does.
+void Boot::reinstall() { helper("mudos-reset:reinstall"); }
 
 void Boot::restart() {
     if (readOnly("reboot")) return;
