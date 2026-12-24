@@ -1568,6 +1568,9 @@ Window {
 
         FocusScope {   // under the start screen, before the game has the controller: presses go nowhere
             id: startShield
+            // Only while it is needed: a notice that opened during a start gave
+            // the controller back here as it closed, and no press did anything.
+            visible: home.startCover
             Keys.onPressed: (event) => { event.accepted = true }
         }
         LaunchScreen {

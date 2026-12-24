@@ -14,6 +14,10 @@ class OpenOverPage(unittest.TestCase):
         for part in ("installChoice.visible", "quickOpen", "over.forceActiveFocus()"):
             self.assertIn(part, guard)
 
+    def test_the_start_shield_goes_with_the_start(self):
+        shield = MAIN.read_text().split("id: startShield", 1)[1].split("Keys.onPressed", 1)[0]
+        self.assertIn("visible: home.startCover", shield)
+
 
 if __name__ == "__main__":
     unittest.main()
