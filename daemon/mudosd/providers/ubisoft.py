@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import netretry, procutil, seed_accounts
+from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import (
     UBISOFT,
@@ -719,11 +720,7 @@ class UbisoftProvider(Provider):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     def _load_optima_auth(self) -> dict[str, str]:
         path = self._optima_auth_path()

@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import EA, XBOX_LINK_URLS, partner_title
 from .windows import proton_path, umu_run
@@ -883,11 +884,7 @@ class EaProvider(Provider):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     def _read_maxima_auth(self) -> dict[str, Any]:
         path = self._maxima_auth_path()

@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..seed_accounts import write_private
 from .base import LaunchSpec, ProviderError, SignIn
 from .battlenet_agent import (
     BATTLE_PRODUCTS,
@@ -662,11 +663,7 @@ class BattleNetProvider(ManagedLauncher):
             return {}
 
     def _save_auth(self, data: dict[str, Any]) -> None:
-        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.auth_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        tmp.chmod(0o600)
-        tmp.replace(self.auth_file)
+        write_private(self.auth_file, (json.dumps(data, indent=2) + "\n").encode())
 
     def _saved_client_account_name(self) -> str:
         users_dir = self.wine_root / "drive_c/users"

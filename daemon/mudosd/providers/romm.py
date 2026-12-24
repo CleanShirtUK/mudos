@@ -32,6 +32,7 @@ from typing import Any
 
 from .. import integrity
 from ..integrity import bytes_text
+from ..seed_accounts import write_private
 from .base import Provider, ProviderError, SignIn
 from ..jobs import file_lock
 from .emulation import (_Disc, _games_in, _thumbnails, disc_playlist, disc_key_problem,
@@ -100,12 +101,8 @@ class RommProvider(Provider):
         self._local_checking = False
 
     def _save_auth(self, url: str, token: str, local: str = "") -> None:
-        path = self._auth_file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.touch(mode=0o600)
-        tmp.write_text(json.dumps({"url": url, "token": token, **({"localUrl": local} if local else {})}))
-        tmp.replace(path)
+        write_private(self._auth_file, json.dumps(
+            {"url": url, "token": token, **({"localUrl": local} if local else {})}).encode())
         self._local_seen = None
 
     # ---- http --------------------------------------------------------------

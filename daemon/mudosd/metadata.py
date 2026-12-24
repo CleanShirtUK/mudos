@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -182,11 +183,7 @@ class Keys:
         return {k: str(data.get(k) or "") for k in self.FIELDS}
 
     def save(self, values: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({k: values.get(k, "") for k in self.FIELDS}))
-        tmp.chmod(0o600)
-        tmp.replace(self.path)
+        write_private(self.path, json.dumps({k: values.get(k, "") for k in self.FIELDS}).encode())
 
 
 class Http:

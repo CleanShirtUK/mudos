@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from .providers.base import PORT_ERROR_PATTERN, first_port_error
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -646,14 +647,10 @@ class Launcher:
             if unit is None:
                 path.unlink(missing_ok=True)
                 return
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
             data: dict = {"unit": unit, "env": env}
             if rewrite:
                 data["rewrite"] = rewrite     # a community client's (mudos-game-wrapper)
-            tmp.write_text(json.dumps(data))
-            tmp.chmod(0o600)
-            tmp.replace(path)
+            write_private(path, json.dumps(data).encode())
         except OSError as err:
             log.warning("could not write %s: %s", path, err)
 

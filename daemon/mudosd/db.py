@@ -124,6 +124,23 @@ def _salvage(conn: sqlite3.Connection) -> dict[str, list[dict]]:
     return found
 
 
+def _private(path: Path) -> None:
+    """Make a new database file its owner's only, before anything is in it
+    (it holds the paired phones' tokens). SQLite gives -wal and -shm the same
+    mode. One that exists is not opened: closing it would drop SQLite's locks."""
+    if str(path) != ":memory:":
+        with contextlib.suppress(OSError):      # there already, or SQLite says why
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600))
+
+
+def _narrow(path: Path) -> None:
+    """The library and everything beside it (its log, its copy, a damaged
+    one), from before they were made private."""
+    for end in ("", "-wal", "-shm", ".bak", ".bak.tmp", ".new", ".damaged"):
+        with contextlib.suppress(OSError):
+            Path(f"{path}{end}").chmod(0o600)
+
+
 @contextlib.contextmanager
 def _aside(path: Path) -> Iterator[Path]:
     """A copy of a database with its log (-wal), in memory-backed storage:
@@ -143,6 +160,7 @@ class Database:
         self.unsaved = False        # working from memory: see _from_memory
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
+            _narrow(path)
             lost = backup.is_file() and not (path.is_file() and path.stat().st_size)
             if not lost:
                 self._connect(path)
@@ -279,6 +297,7 @@ class Database:
                             return
                 except sqlite3.DatabaseError as err:
                     log.warning("the library's copy does not read, a new one is made: %s", err)
+            _private(tmp)
             with closing(sqlite3.connect(tmp)) as copy:
                 self.conn.backup(copy)
             tmp.replace(backup)
@@ -290,6 +309,7 @@ class Database:
     def _connect(self, path: Path) -> None:
         if hasattr(self, "conn"):
             self.conn.close()
+        _private(path)
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
 

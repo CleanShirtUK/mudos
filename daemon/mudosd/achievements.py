@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 from . import procutil
 from .providers.base import ProviderError
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -441,12 +442,7 @@ class Achievements:
             data["apiKey"] = api_key.strip()
         if not data.get("token") and not data.get("apiKey"):
             raise RpcError("Enter your password, your web API key, or both.")
-        path = self._ra_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data))
-        tmp.chmod(0o600)
-        tmp.replace(path)
+        write_private(self._ra_file(), json.dumps(data).encode())
         self.ctx.rpc.notify("achievements.retroChanged", self.rpc_retro_status())
         return self.rpc_retro_status()
 

@@ -39,6 +39,7 @@ from pathlib import Path
 from .. import emulator_mods, emulator_settings, flatpak_layers, integrity, native_emulators, procutil, recipes, retroarch_live
 from ..recipes import Requirement
 from ..achievements import ra_login
+from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError
 
 log = logging.getLogger("mudosd.emulation")
@@ -867,8 +868,8 @@ class EmulationProvider(Provider):
             Path(settings[key]).mkdir(parents=True, exist_ok=True)
         text = "".join(f'{k} = "{v}"\n' for k, v in settings.items())
         if not path.exists() or path.read_text() != text:
-            path.write_text(text)
-        path.chmod(0o600)     # it may hold the RetroAchievements token
+            write_private(path, text.encode())      # it may hold the RetroAchievements token
+        path.chmod(0o600)
         return path
 
     def _pick_bios(self, rule: dict) -> str:
@@ -971,7 +972,7 @@ class EmulationProvider(Provider):
             ra = ra_login(self.ctx.paths.config)
             sections["Achievements"] = ({"Enabled": "true", "Username": ra["username"], "Token": ra["token"],
                                          "ChallengeMode": "false", "Notifications": "false"}
-                                        if ra else {"Enabled": "false"})
+                                        if ra else {"Enabled": "false", "Username": "", "Token": ""})
         if system.id == "3ds":
             pads = _probe_gamepads()
             if pads:
@@ -1005,8 +1006,16 @@ class EmulationProvider(Provider):
         if changed:
             path.parent.mkdir(parents=True, exist_ok=True)
             spaces = not path.name.endswith("qt-config.ini")
-            with open(path, "w", encoding="utf-8") as fh:
+            private = parser.has_option("Achievements", "Token")     # RetroAchievements, in PCSX2's
+            with open(path, "w", encoding="utf-8", opener=_owner_only if private else None) as fh:
                 parser.write(fh, space_around_delimiters=spaces)
+
+
+def _owner_only(name: str, flags: int) -> int:
+    """For open(): readable by its owner only before anything is in it."""
+    fd = os.open(name, flags | os.O_CLOEXEC, 0o600)
+    os.fchmod(fd, 0o600)
+    return fd
 
 
 # Systems whose pads say A, B, X, Y as Nintendo's do (A right, B bottom,

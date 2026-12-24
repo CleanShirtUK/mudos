@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from . import cloud_login, procutil
 from .rpc import RpcError
+from .seed_accounts import write_private
 
 if TYPE_CHECKING:
     from .context import Context
@@ -425,12 +426,8 @@ class HomeSaves:
         """A key the seed brought: this console's from now on."""
         self.dir.mkdir(parents=True, exist_ok=True)
         self.dir.chmod(0o700)
-        for path, text, mode in ((self.key, private, 0o600), (self.key.with_suffix(".pub"), public + "\n", 0o644),
-                                 (self.known_hosts, known_hosts, 0o644)):
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(text if text.endswith("\n") else text + "\n")
-            tmp.chmod(mode)
-            tmp.replace(path)
+        for path, text in ((self.key, private), (self.key.with_suffix(".pub"), public), (self.known_hosts, known_hosts)):
+            write_private(path, (text if text.endswith("\n") else text + "\n").encode())
 
     async def finish_from_seed(self, attempts: int = 40, wait: float = 30) -> bool:
         """Turn Home Saves on with the seeded key once the server answers

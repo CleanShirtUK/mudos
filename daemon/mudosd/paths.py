@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from dataclasses import dataclass
@@ -104,3 +105,9 @@ class Paths:
             self.config.chmod(0o700)
         except OSError as err:
             log.error("could not protect %s: %s", self.config, err)
+        # PCSX2 keeps the RetroAchievements token in its settings, outside
+        # that folder; before 24 Dec 2026 others on the machine could read it.
+        pcsx2 = self.home / ".var/app/net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini"
+        with contextlib.suppress(OSError):
+            if pcsx2.is_file():
+                pcsx2.chmod(0o600)

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil, steam_qr
+from ..seed_accounts import write_private
 from . import windows
 from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
 
@@ -143,11 +144,7 @@ class SteamProvider(Provider):
         changed = False
         if isinstance(config, dict) and any(config.get(k) != v for k, v in wanted.items()):
             config.update(wanted)
-            config_dir.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(config, indent=2) + "\n")
-            tmp.chmod(0o600)
-            tmp.replace(path)
+            write_private(path, (json.dumps(config, indent=2) + "\n").encode())
             changed = True
             log.info("Aurelia configured: %s", wanted)
         verb = "restart" if changed else "start"
