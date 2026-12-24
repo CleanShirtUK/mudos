@@ -172,6 +172,26 @@ the library when done.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
+### DSK-14 — A press shows at once, and a failure is said
+**Preconditions:** One game installed, one available to install.
+1. Open the available game and press **Install**. Open its page again while it
+   downloads, then cancel it in **Downloads**.
+2. Press **Play** on the installed game, then **Force Stop** on the banner.
+3. On a game's page change frame generation, the overlay, Proton and the star.
+   Close the page, open it again and check they were kept.
+4. In **Settings**, type a wrong SteamGridDB key and press **Verify & Save Keys**.
+5. Unplug the network and press **Install** on another game.
+
+**Pass:** Each button says what it is doing straight away (*Installing…*,
+*Stopping…*, *Cancelling…*, *Verifying…*) and takes no second press. The banner
+is up as soon as Play is pressed. A failure gives its reason, the button comes
+back, and a setting that did not save returns to what it was. The mistyped key
+stays in its box.
+**Fail:** Nothing seen on a press, two downloads of one game, an error with no
+message or an empty one, or a setting shown that was not kept.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
 ---
 
 ## C. USB Stick Creator

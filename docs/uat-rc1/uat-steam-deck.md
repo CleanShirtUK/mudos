@@ -22,7 +22,7 @@ Bluetooth controller.
 **Preconditions:** Mudos Desktop at the RC; fresh handheld image, disposable stick
 and test accounts available.
 1. In Mudos Desktop's USB Stick Creator choose **Handheld Build (Steam Deck)**
-   (*Steam Deck LCD/OLED · InputPlumber · Touch UI · TDP Controls*), **Use
+   (*Steam Deck LCD/OLED, InputPlumber, Touch UI, TDP Controls*), **Use
    latest GitHub Release ISO**, **Dev (Pre-release)**.
 2. Seed: Wi-Fi SSID + passphrase, **Liquid (Default)** theme, SteamGridDB,
    IGDB, RomM URL + token, RetroAchievements, Home Saves (SFTP host, user,
@@ -233,6 +233,68 @@ console at its own resolution.
 
 **Pass:** Audio switches outputs; volume OSD; battery value matches charging.
 **Fail:** No audio on a path.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### SD-15 — A press shows at once
+**Preconditions:** Home reached; one game installed and one small game available;
+a Bluetooth device; no game running.
+1. Press **Install** on the available game, then press A again quickly.
+2. Press **Play** on the installed game. Quit it from the Guide.
+3. **System › Network & Wi-Fi**: turn Wi-Fi off and on, and join a network.
+   Do the same with Bluetooth, then connect a device.
+4. Quick settings: hold left and right on **Volume** and **Brightness**, and
+   change the performance overlay and streaming.
+5. In **System**, change the time zone, the default drive and a game's Proton
+   version. Sync a game's saves, set a sleep timer and install a mod.
+6. Turn Wi-Fi off and press **Install** on another game.
+
+**Pass:** Every press changes something on screen straight away: words such as
+*Installing…* on the row, or the game's cover for Play. A second press does
+nothing, so one download appears. Sliders move with the stick and stay where
+they are left. The failed install says why, and Install can be pressed again.
+**Fail:** A press with nothing to see for a moment, a game installed twice, a
+slider jumping back, a row stuck on its working words, or a silent failure.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### SD-16 — Network icon and the Wi-Fi list
+**Preconditions:** On Wi-Fi, with more than one network in range.
+1. Look at the bar with the clock in every layout, on Home and in the Guide.
+2. Turn Wi-Fi off in Quick settings, wait, and turn it on again.
+3. Open **System › Network & Wi-Fi** and scan.
+4. If a dock is available, plug in Ethernet, then unplug it.
+
+**Pass:** The icon shows the signal, is struck out within a few seconds of
+Wi-Fi going off, returns once connected, and shows a wired link while docked.
+The page lists the networks in range.
+**Fail:** Icon missing in a layout, out of date after 30 seconds, or an empty
+network list.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### SD-17 — Low battery warnings
+**Preconditions:** Battery a little above 20 %, unplugged, a game running.
+1. Play until the battery passes 20 %, 10 % and 5 % (keep the charger near).
+2. Plug in, let it charge past 20 %, and unplug.
+
+**Pass:** One warning at each level, over the game, each staying longer than
+the one before. None while charging. The warnings can come again after a charge.
+**Fail:** No warning, a repeated one at the same level, or one on the charger.
+
+`[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
+
+### SD-18 — Facts without dots
+**Preconditions:** Home reached; a game with a rating installed; a download
+running.
+1. In each layout look at Home, a game's page, Downloads, a friend and
+   **Quick settings**.
+
+**Pass:** No "·" anywhere. Facts on a line are three at most, with clear space
+between them. The game page has year, genres and developer on a bright line,
+then rating, version and compatibility dimmer below. The Downloads and Battery
+tiles have their second figure small at the top right. "›" remains in paths.
+**Fail:** A "·" left on screen, facts running into each other, or a fact cut off.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 

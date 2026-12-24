@@ -170,8 +170,8 @@ Installation Mode.
   Back**.
 - **Left untouched** lists the CachyOS ESP (and, Variant F, the CachyOS root).
 - Variant S: **Shrunk** lists the CachyOS root with old → new size.
-- **Created for Mudos** lists `MUDOS-ESP · 2.0 GiB`, `MUDOS-ROOT`, and
-  `MUDOS-RECOVERY · 24.0 GiB` when the Mudos space is ≥ 64 GiB.
+- **Created for Mudos** lists `MUDOS-ESP, 2.0 GiB`, `MUDOS-ROOT`, and
+  `MUDOS-RECOVERY, 24.0 GiB` when the Mudos space is ≥ 64 GiB.
 - Notes say Mudos gets its own EFI partition and becomes the first boot entry.
 - If you picked under 64 GiB: a note says there is **no on-disk recovery
   partition**.

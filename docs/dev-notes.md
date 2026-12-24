@@ -218,5 +218,8 @@ as `mudos`. Method names are the camelCase of `rpc_snake_case` methods
 
 The Deck stress harness is in `tools/deck_stress.py` (O7, 2026-12-15).
 It checks the foreground app, captures a frame with kmsgrab and checks the
-system journal for session crashes. The other overnight harnesses and
+system journal for session crashes. A kmsgrab frame holds one plane: over a
+running game the toasts and the overlay are on another one. Read the planes
+in use from `/sys/kernel/debug/dri/*/state` and pass `-plane_id` to ffmpeg to
+capture the one you need. The other overnight harnesses and
 logs stay in `~/mudos-overnight/` on the dev machine.
