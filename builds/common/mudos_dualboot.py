@@ -91,6 +91,38 @@ def gib(value: int) -> float:
 
 # ---- Running commands ----------------------------------------------------
 
+class DiskPin:
+    """The drive that was chosen, not whatever has its name by now: the kernel
+    numbers every disk it meets (diskseq), and never gives a number twice.
+    Held open too, so its name cannot pass to another while this works."""
+
+    def __init__(self, disk: str, expect: str = "") -> None:
+        self.disk = disk
+        self.seq = expect or disk_seq(disk)
+        self._fd = os.open(disk, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            self.check()
+        except PlanError:
+            self.close()
+            raise
+
+    def check(self) -> None:
+        if not self.seq or disk_seq(self.disk) != self.seq:
+            raise PlanError(f"{self.disk} is not the drive you chose any more (was a drive plugged in or out?). "
+                            "Mudos stopped before changing anything else: choose the drive again.")
+
+    def close(self) -> None:
+        os.close(self._fd)
+
+
+def disk_seq(disk: str) -> str:
+    """The kernel's number for the disk now at that name; "" when unknown."""
+    try:
+        return (Path("/sys/block") / Path(disk).resolve().name / "diskseq").read_text().strip()
+    except OSError:
+        return ""
+
+
 class Shell:
     """Runs the commands the installer needs; tests replace it with a fake."""
 

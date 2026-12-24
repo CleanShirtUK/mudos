@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
@@ -706,6 +707,7 @@ class InstallerCli(unittest.TestCase):
                 patch.object(self.mod.recovery, "needs_charger", return_value=False), \
                 patch.object(self.mod.subprocess, "run", side_effect=lambda cmd, **_k: ran.append(cmd) or done), \
                 patch.object(self.mod, "_log_line"), \
+                patch.object(self.mod.dualboot, "DiskPin"), \
                 patch.object(self.mod, "install_system", install), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             rc = self.mod.main(["--target", "/dev/vda", "--yes"])
@@ -718,6 +720,37 @@ class InstallerCli(unittest.TestCase):
         rc, ran, _err = self.run_failing(stop)
         self.assertEqual(rc, 1)
         self.assertIn(["umount", "-R", "/mnt"], ran)
+
+    def test_a_drive_swapped_after_it_was_chosen_is_never_changed(self):
+        """Another disk takes the name (same size, no serial): the next
+        command that would change it does not run."""
+        mod = self.mod
+        with tempfile.NamedTemporaryFile() as disk:
+            seq = ["7"]
+            ran = []
+            done = SimpleNamespace(stdout=iter(()), wait=lambda: 0)
+            with patch.object(mod.dualboot, "disk_seq", lambda _d: seq[0]), \
+                    patch.object(mod.subprocess, "Popen", side_effect=lambda cmd, **_k: ran.append(cmd) or done), \
+                    patch.object(mod, "_log_line"), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(dualboot.PlanError):
+                    dualboot.DiskPin(disk.name, "6")            # swapped before Install was pressed
+                pin = dualboot.DiskPin(disk.name, "7")
+                try:
+                    with patch.object(mod, "PIN", pin):
+                        mod.run(["wipefs", "-af", disk.name])
+                        seq[0] = "8"
+                        for cmd in mod.CHANGES_DISKS:
+                            with self.assertRaises(dualboot.PlanError):
+                                mod.run([cmd, disk.name])
+                        with self.assertRaises(dualboot.PlanError):
+                            mod.InstallerShell().write_bytes(disk.name, 0, b"x")
+                        seq[0] = ""                             # not known: as good as swapped
+                        with self.assertRaises(dualboot.PlanError):
+                            mod.InstallerShell().run(["sgdisk", "-d", "1", disk.name])
+                finally:
+                    pin.close()
+            self.assertEqual(ran, [["wipefs", "-af", disk.name]])
+            self.assertEqual(Path(disk.name).read_bytes(), b"")
 
     def test_after_the_sync_nothing_takes_the_install_out_again(self):
         """The boot entry failed: the new partitions, whole by then, were

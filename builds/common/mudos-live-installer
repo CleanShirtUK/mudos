@@ -77,7 +77,16 @@ def emit(stage: str, progress: float, detail: str = "") -> None:
         print(f"==> [{int(progress * 100):3d}%] {stage}" + (f" ({detail})" if detail else ""), flush=True)
 
 
+# Set in main() for the drive being installed to, and checked before every
+# command that changes a disk.
+PIN: dualboot.DiskPin | None = None
+CHANGES_DISKS = ("wipefs", "sgdisk", "sfdisk", "partprobe", "mkfs.fat", "mkfs.ext4", "mkfs.btrfs", "btrfs", "mount",
+                 "e2fsck", "resize2fs", "ntfsresize", "efibootmgr")
+
+
 def run(cmd: list[str], *, check: bool = True, input_text: str | None = None) -> subprocess.CompletedProcess:
+    if PIN is not None and cmd[0] in CHANGES_DISKS:
+        PIN.check()
     header = f"==> {' '.join(cmd)}"
     print(header, flush=True)
     _log_line(header)
@@ -161,6 +170,7 @@ def list_install_disks() -> list[dict]:
             "size_gb": round(size / (1024**3), 1),
             "size": size,
             "serial": str(dev.get("serial") or "").strip(),
+            "diskseq": dualboot.disk_seq(path),
             "model": (dev.get("model") or "Disk").strip(),
             "tran": tran or "virt",
         })
@@ -175,6 +185,11 @@ class InstallerShell(dualboot.Shell):
         if rc not in ok:
             raise subprocess.CalledProcessError(rc, argv)
         return rc
+
+    def write_bytes(self, path: str, offset: int, data: bytes) -> None:
+        if PIN is not None:
+            PIN.check()
+        super().write_bytes(path, offset, data)
 
 
 def partition_and_format(disk: str, *, reinstalling: bool = False, boot: str = "",
@@ -877,6 +892,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="refuse unless the target has this many bytes (the drive confirmed in the UI)")
     parser.add_argument("--expect-serial", default=None,
                         help="refuse unless the target has this serial number ('' = none)")
+    parser.add_argument("--expect-diskseq", default="",
+                        help="refuse unless the kernel still has the disk confirmed in the UI at that name")
     parser.add_argument("--inspect", action="store_true",
                         help="Print what the target drive allows (JSON) without making changes")
     parser.add_argument("--plan", action="store_true",
@@ -888,7 +905,6 @@ def main(argv: list[str] | None = None) -> int:
     JSON_PROGRESS = bool(args.json_progress)
 
     profile = args.profile
-    hostname = args.hostname or f"mudos-{profile}"
     try:
         disks = list_install_disks()
     except (OSError, ValueError, subprocess.SubprocessError) as err:
@@ -928,6 +944,25 @@ def main(argv: list[str] | None = None) -> int:
               "Choose the drive again.", file=sys.stderr)
         return 1
     sh = InstallerShell()
+    global PIN
+    PIN = None
+    if not (args.inspect or args.plan):
+        try:
+            PIN = dualboot.DiskPin(target, args.expect_diskseq or chosen.get("diskseq", ""))
+        except (OSError, ValueError) as err:
+            print(f"{err}", file=sys.stderr)
+            return 1
+    try:
+        return install_to(target, chosen, args, sh)
+    finally:
+        if PIN is not None:
+            PIN.close()
+            PIN = None
+
+
+def install_to(target: str, chosen: dict, args: argparse.Namespace, sh: dualboot.Shell) -> int:
+    profile = args.profile
+    hostname = args.hostname or f"mudos-{profile}"
     try:
         if args.inspect:
             print(json.dumps(dualboot.suggest(dualboot.inspect(target, sh), sh)))
