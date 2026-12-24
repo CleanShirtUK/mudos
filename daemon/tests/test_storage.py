@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mudosd.context import Context
 from mudosd.db import Database
@@ -171,9 +171,53 @@ class StorageTests(unittest.TestCase):
                     helper_calls.append(action)
                 ctx.storage._run_helper = helper
                 with self.assertRaises(RpcError) as err:
-                    asyncio.run(ctx.storage.rpc_format("nvme1n1"))
+                    asyncio.run(ctx.storage.rpc_format("nvme1n1", nv["formatId"], nv["total"]))
                 self.assertIn("Windows", str(err.exception))
                 self.assertEqual(helper_calls, [])
+
+    def test_only_the_drive_the_player_chose_is_erased(self):
+        def disk(serial="A1", seq="7", size=64 << 30, name="sdb", **more):
+            return {"name": name, "path": f"/dev/{name}", "size": size, "type": "disk", "tran": "usb",
+                    "rm": True, "serial": serial, "diskseq": seq, "children": [], **more}
+        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
+                patch("mudosd.storage.asyncio.sleep", AsyncMock()):
+            ctx, _ = self._make_ctx(Path(td))
+            ctx.storage._run_helper = AsyncMock()
+
+            def ask(there, before=None, **changes):
+                with patch("mudosd.storage._lsblk", return_value=[before or disk()]):
+                    d = next(d for d in ctx.storage.rpc_list()["drives"] if d["devName"])
+                sent = {"device": "sdb", "id": d["formatId"], "total": d["total"], **changes}
+                with patch("mudosd.storage._lsblk", return_value=there):
+                    asyncio.run(ctx.storage.rpc_format(**sent))
+            games = {"name": "sdb1", "fstype": "ext4", "size": 64 << 30, "uuid": "u"}
+            for there, changes in (([disk(serial="B2", seq="8")], {}), ([disk(size=2 << 40)], {}),
+                                   ([disk(seq="8")], {}),       # another card in the same reader
+                                   ([disk(serial=None)], {}), ([disk(name="sdc")], {}), ([], {}),
+                                   ([disk(children=[games])], {}),
+                                   ([disk()], {"id": ""}), ([disk()], {"total": 0}), ([disk()], {"device": "sdc"}),
+                                   ([disk()], {"id": "disk:sdb"}), ([disk(seq="")], {"before": disk(seq="")})):
+                with self.subTest(there=there, changes=changes), self.assertRaises(RpcError):
+                    ask(there, **changes)
+            with self.assertRaises(RpcError):
+                asyncio.run(ctx.storage.rpc_format("sdb"))
+            ctx.storage._run_helper.assert_not_called()
+            ask([disk()])
+            ctx.storage._run_helper.assert_awaited_once_with(f"storage_format:sdb:MUDOS_GAMES:{64 << 30}:7")
+
+    def test_mount_and_eject_look_again_at_which_drive_it_is(self):
+        def disk(uuid):
+            return {"name": "sdb", "size": 64 << 30, "type": "disk", "tran": "usb", "rm": True, "children": [
+                {"name": "sdb1", "size": 64 << 30, "fstype": "ext4", "uuid": uuid}]}
+        with tempfile.TemporaryDirectory() as td, patch("mudosd.storage._root_disk_name", return_value="nvme0n1"):
+            ctx, _ = self._make_ctx(Path(td))
+            ctx.storage._run_helper = AsyncMock()
+            for call in (lambda: ctx.storage.rpc_mount("sdb1", "uuid:one"), lambda: ctx.storage.rpc_eject("uuid:one")):
+                with patch("mudosd.storage._lsblk", return_value=[disk("one")]):
+                    ctx.storage.rpc_list()
+                with patch("mudosd.storage._lsblk", return_value=[disk("two")]), self.assertRaises(RpcError):
+                    asyncio.run(call())
+            ctx.storage._run_helper.assert_not_called()
 
     def test_move_game_between_drives(self):
         with tempfile.TemporaryDirectory() as td:

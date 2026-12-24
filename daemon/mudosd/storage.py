@@ -8,6 +8,7 @@ roots, disconnected-drive preservation, and background moving of installed games
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -100,13 +101,23 @@ def _disk_contents(disk: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _lsblk() -> list[dict[str, Any]]:
+    # The kernel gives every drive (and every card put in a reader) a number it
+    # doesn't use again until a restart. Read before the rest: a drive swapped
+    # in between then has the old one's number, and formatting refuses it.
+    seqs = {}
+    for f in Path("/sys/block").glob("*/diskseq"):
+        with contextlib.suppress(OSError):
+            seqs[f.parent.name] = f.read_text().strip()
     try:
         out = subprocess.check_output(
             ["lsblk", "-J", "-b", "-o",
-             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,PARTTYPE,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME"],
+             "NAME,PATH,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,PARTLABEL,PARTTYPE,UUID,MODEL,RM,TRAN,HOTPLUG,PKNAME,SERIAL,WWN"],
             text=True, timeout=5)
         data = json.loads(out)
-        return data.get("blockdevices") or []
+        disks = data.get("blockdevices") or []
+        for disk in disks:
+            disk["diskseq"] = seqs.get(str(disk.get("name")), "")
+        return disks
     except Exception as err:  # noqa: BLE001
         log.debug("lsblk unavailable: %s", err)
         return []
@@ -276,6 +287,18 @@ class StorageManager:
             if disk_size < MIN_DRIVE_BYTES:
                 continue
 
+            serial = str(disk.get("serial") or "").strip()
+            seq = str(disk.get("diskseq") or "")
+            identity = {
+                "serial": serial,
+                "diskSeq": seq,
+                # What the player's answer about this drive is checked against
+                # (rpc_format): its serial number where it has one, and its
+                # number since the start, as cheap drives share serials and a
+                # card reader has the same one for every card.
+                "formatId": f"{serial or str(disk.get('wwn') or '').strip() or f'disk:{dname}'}#{seq}",
+            }
+
             # Look for ready/mountable Linux partitions on this disk
             linux_parts = [
                 p for p in children
@@ -305,6 +328,7 @@ class StorageManager:
                         known[sid] = {"name": name, "mountPoint": mnt or known.get(sid, {}).get("mountPoint", "")}
                     result.append({
                         "id": sid,
+                        **identity,
                         "name": name,
                         "kind": kind,
                         "device": str(disk.get("path") or f"/dev/{dname}"),
@@ -336,6 +360,7 @@ class StorageManager:
                 os_name = "" if removable else _os_disk(disk)
                 result.append({
                     "id": sid,
+                    **identity,
                     "name": name,
                     "kind": kind,
                     "device": str(disk.get("path") or f"/dev/{dname}"),
@@ -633,32 +658,46 @@ class StorageManager:
         self.ctx.rpc.notify("storage.changed", out)
         return out
 
-    async def rpc_format(self, device: str, label: str = "MUDOS_GAMES") -> dict[str, Any]:
+    def _still_there(self, storage_id: str) -> dict[str, Any]:
+        """A drive the player chose, looked up again now: another may have
+        taken its place, and its name (sdb), since the list was shown."""
+        d = next((d for d in self.drives(force=True) if d["id"] == storage_id), None)
+        if not d:
+            raise RpcError("That drive was taken out or changed. Choose it again.", code=409)
+        return d
+
+    async def rpc_format(self, device: str = "", id: str = "", total: int = 0,  # noqa: A002
+                         label: str = "MUDOS_GAMES") -> dict[str, Any]:
+        """Erase the drive the player was asked about: `id` and `total` are
+        the formatId and total the list had for it. The helper checks its size
+        and number once more, right before it erases."""
         dev = Path(device).name if device.startswith("/dev/") else device.strip()
         if not DEV_RE.fullmatch(dev):
             raise RpcError(f"Unsupported block device: {device}")
         clean_label = re.sub(r"[^A-Za-z0-9_]", "_", (label or "MUDOS_GAMES"))[:16].strip("_") or "MUDOS_GAMES"
         if not LABEL_RE.fullmatch(clean_label):
             clean_label = "MUDOS_GAMES"
-        disk = next((d for d in _lsblk() if str(d.get("name") or "") == dev), None)
-        if disk is not None:
-            kind = _drive_kind(disk)
-            removable = kind in ("sdcard", "usb") or bool(disk.get("rm")) or bool(disk.get("hotplug"))
-            os_name = "" if removable else _os_disk(disk)
-            if os_name:
-                raise RpcError(f"/dev/{dev} holds {os_name}: Mudos won't format it.", code=412)
+        d = next((d for d in self.drives(force=True) if d.get("devName") == dev), None)
+        if not d or not id or d["formatId"] != id or not total or d["total"] != total:
+            raise RpcError("Nothing was erased: that drive was taken out or changed. Choose it again.", code=409)
+        if d.get("osDisk"):
+            raise RpcError(f"/dev/{dev} holds {d['osDisk']}: Mudos won't format it.", code=412)
+        if not d["needsFormat"] or not d["diskSeq"]:
+            raise RpcError("Nothing was erased: Mudos can't format this drive.", code=412)
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
-        await self._run_helper(f"storage_format:{dev}:{clean_label}")
+        await self._run_helper(f"storage_format:{dev}:{clean_label}:{d['total']}:{d['diskSeq']}")
         await asyncio.sleep(1.0)
         out = self.rpc_list()
         self._last_ids = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in out["drives"])
         self.ctx.rpc.notify("storage.changed", out)
         return out
 
-    async def rpc_mount(self, device: str) -> dict[str, Any]:
+    async def rpc_mount(self, device: str, id: str = "") -> dict[str, Any]:  # noqa: A002
         part = Path(device).name if device.startswith("/dev/") else device.strip()
         if not PART_RE.fullmatch(part):
             raise RpcError(f"Unsupported partition: {device}")
+        if id and self._still_there(id).get("partName") != part:
+            raise RpcError("That drive was taken out or changed. Choose it again.", code=409)
         await self._run_helper(f"storage_mount:{part}")
         await asyncio.sleep(0.5)
         for d in self.drives():
@@ -668,9 +707,7 @@ class StorageManager:
         return self.rpc_list()
 
     async def rpc_eject(self, storage_id: str) -> dict[str, Any]:
-        d = self.drive(storage_id)
-        if not d:
-            raise RpcError("Drive not found.", code=404)
+        d = self._still_there(storage_id)
         if not d.get("removable") or not d.get("devName"):
             raise RpcError("Only removable drives can be ejected.")
         self._ejected_ids.add(storage_id)
@@ -785,6 +822,10 @@ class StorageManager:
                                self._protected_roots(), game["title"])
 
         async def work(job: Job) -> None:
+            # Its turn may come much later, with another drive in that place.
+            target = self._still_there(target_storage_id)
+            if not target["ready"]:
+                raise RpcError("Target storage drive is not ready.", code=412)
             provider_id = game["provider"]
             dest_provider_root = self.install_root_for(provider_id, target_storage_id)
             job.update(stage=f"Moving to {target['name']}", progress=0.0, total=need, force=True)
