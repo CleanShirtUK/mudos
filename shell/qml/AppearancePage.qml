@@ -10,10 +10,10 @@ import Mudos
 // appear here as soon as they arrive.
 SubPage {
     id: page
-    title: "Appearance"
+    title: qsTr("Appearance")
     hints: themes.activeFocus
-           ? [{ button: "a", text: themes.focusedId === Themes.current ? "In use" : "Use theme" }, { button: "b", text: "Done" }]
-           : [{ button: "b", text: "Done" }]
+           ? (themes.focusedId === Themes.current ? [] : [{ button: "a", text: qsTr("Use theme") }]).concat([{ button: "b", text: qsTr("Done") }])
+           : (feel.activeFocus ? [{ button: "a", text: qsTr("Change") }] : []).concat([{ button: "b", text: qsTr("Done") }])
 
     readonly property int cardW: 256
     readonly property int cardH: 160
@@ -41,15 +41,17 @@ SubPage {
         }
     }
 
-    Backing { target: choices; padding: 28 }
+    // Inset, so the panel's edge is in line with the title and the hints.
+    Backing { target: choices; padding: page.inset }
+    readonly property int inset: Theme.bareWallpaper ? 28 : 0
     Column {
         id: choices
-        width: parent.width
+        x: page.inset; y: page.inset
+        width: parent.width - 2 * page.inset
         spacing: 22
 
         Heading {
-            text: "Theme"
-            note: "How the whole console is laid out and drawn. Press A to put one on."
+            text: qsTr("Theme")
         }
 
         ListView {
@@ -170,23 +172,6 @@ SubPage {
                             }
                         }
                     }
-                    Row {
-                        z: 2
-                        x: 14
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 14
-                        spacing: 6
-                        Repeater {
-                            model: (card.modelData.colours || []).slice(0, 12)
-                            Rectangle {
-                                required property var modelData
-                                width: 12; height: 12; radius: 6
-                                color: modelData
-                                border.width: 1
-                                border.color: card.light ? "#30000000" : "#40ffffff"
-                            }
-                        }
-                    }
                     // In use: a tick in the corner.
                     Rectangle {
                         z: 2
@@ -245,7 +230,7 @@ SubPage {
             text: {
                 const t = themes.focused
                 if (!t.id) return ""
-                return [t.author ? "By " + t.author + "." : "", t.description || ""].filter(x => x).join(" ")
+                return [t.author && t.author !== "Mudos" ? qsTr("By %1.").arg(t.author) : "", t.description || ""].filter(x => x).join(" ")
             }
             color: Theme.textDim
             font.family: Theme.font
@@ -255,7 +240,7 @@ SubPage {
             visible: Themes.problems.length > 0
             width: Math.min(parent.width, 1500)
             wrapMode: Text.WordWrap
-            text: "Some of this theme could not be used, so the default stands in: " + Themes.problems.join("; ")
+            text: qsTr("Some of this theme could not be used: %1").arg(Themes.problems.join("; "))
             color: Theme.warn
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
@@ -272,8 +257,7 @@ SubPage {
                 spacing: 22
                 Heading {
                     visible: swatches.visible
-                    text: "Colour"
-                    note: "Tints highlights, outlines and the light behind everything. It changes as you move; B keeps it."
+                    text: qsTr("Colour")
                 }
 
                 ListView {
@@ -341,7 +325,6 @@ SubPage {
                 spacing: 22
                 Heading {
                     text: qsTr("Motion and sound")
-                    note: qsTr("How much moves, and the small sounds as you go.")
                 }
                 MenuList {
                     id: feel
@@ -356,7 +339,7 @@ SubPage {
                         { text: qsTr("Sounds"), detail: Sounds.enabled ? qsTr("On") : qsTr("Off"),
                           action: () => { Sounds.enabled = !Sounds.enabled } },
                         { text: qsTr("Sound level"), enabled: Sounds.enabled,
-                          detail: Format.number(Math.round(Sounds.level * 100)) + "%",
+                          detail: qsTr("%1%").arg(Format.number(Math.round(Sounds.level * 100))),
                           action: () => {
                               const i = feel.levels.findIndex(l => l >= Sounds.level - 0.001)
                               Sounds.level = feel.levels[(i + 1) % feel.levels.length]

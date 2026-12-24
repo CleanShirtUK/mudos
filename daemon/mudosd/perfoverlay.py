@@ -32,11 +32,11 @@ if TYPE_CHECKING:
 log = logging.getLogger("mudosd.perfoverlay")
 
 LEVELS: list[dict] = [
-    {"id": 0, "key": "off", "name": "Off", "summary": "No performance overlay shown."},
-    {"id": 1, "key": "fps", "name": "FPS", "summary": "Minimal FPS counter in the top-left corner."},
-    {"id": 2, "key": "compact", "name": "Compact", "summary": "Slim top bar with FPS, frametime, CPU/GPU load and temps."},
-    {"id": 3, "key": "detailed", "name": "Detailed", "summary": "FPS, frametime graph, CPU/GPU clocks, power, temps, RAM and VRAM."},
-    {"id": 4, "key": "full", "name": "Full", "summary": "Full diagnostics with per-core CPU, VRAM, fan RPM, driver and Vulkan info."},
+    {"id": 0, "key": "off", "name": "Off", "summary": "Nothing is shown while you play."},
+    {"id": 1, "key": "fps", "name": "FPS", "summary": "A small number in the corner: how many pictures (frames) the game draws each second."},
+    {"id": 2, "key": "compact", "name": "Compact", "summary": "A thin bar along the top: frames a second, how hard the console works, and its temperatures."},
+    {"id": 3, "key": "detailed", "name": "Detailed", "summary": "Frames a second with a graph, plus speeds, power, temperatures and memory."},
+    {"id": 4, "key": "full", "name": "Full", "summary": "Everything there is, including each processor core, the fan and the graphics driver."},
 ]
 LEVEL_IDS = {entry["id"] for entry in LEVELS}
 RELOAD_KEY = "Shift_L+F4"
