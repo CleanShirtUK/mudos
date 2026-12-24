@@ -574,7 +574,9 @@ FocusScope {
             // Whole, never cut (F22): a long title is set smaller instead.
             font.pixelSize: (page.game.title || "").length > 34 ? Theme.textTitle : Theme.textHero
             font.weight: Font.Bold
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap       // between letters too, for a name without spaces
+            maximumLineCount: 4       // far past any real title
+            elide: Text.ElideRight
         }
         Column {
             width: parent.width
