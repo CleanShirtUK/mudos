@@ -12,6 +12,9 @@ add_executable(tst_backend tst_backend.cpp ${SRC}/backend.cpp ${SRC}/backend.h $
 target_include_directories(tst_backend PRIVATE ${SRC})
 target_link_libraries(tst_backend PRIVATE Qt6::Core Qt6::Network Qt6::Qml Qt6::Test)
 add_test(NAME backend COMMAND tst_backend)
+# The same with every answer held back (MUDOS_SLOW_REPLIES, read once).
+add_test(NAME backend-slow COMMAND tst_backend answersHeldOverARestart)
+set_tests_properties(backend-slow PROPERTIES ENVIRONMENT "MUDOS_SLOW_REPLIES=700")
 
 add_executable(tst_gamepad tst_gamepad.cpp ${SRC}/gamepad.cpp ${SRC}/gamepad.h)
 target_include_directories(tst_gamepad PRIVATE ${SRC})

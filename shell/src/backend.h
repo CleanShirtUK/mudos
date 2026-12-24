@@ -76,17 +76,26 @@ private:
     void onConnected();
     void handleNotification(const QString &method, const QJsonValue &params);
     void greet();
-    void askAgain(const std::function<void()> &ask);
     void reloadAll();
     void reloadGames();
-    void reloadProviders(int attempt = 0);
+    void reloadProviders();
+    // A list read whole: one read out at a time, and one retry of it.
+    struct Reading {
+        bool asked = false;
+        bool again = false;     // told to read it again meanwhile
+        int tries = 0;          // refused in a row
+        QTimer retry;
+    };
+    void read(Reading &what, const QString &method,
+              const std::function<void(const QJsonValue &, const QString &)> &done);
 
     QLocalSocket m_socket;
     QTimer m_reconnect;
     QByteArray m_buffer;
     int m_nextId = 1;
     bool m_ready = false;
-    int m_connection = 0;     // which connection this is, counted up
+    QTimer m_greetAgain;
+    Reading m_gamesRead, m_providersRead;
     struct Pending {
         QJSValue callback;
         std::function<void(const QJsonValue &, const QString &)> native;
