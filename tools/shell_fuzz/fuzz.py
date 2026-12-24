@@ -133,6 +133,7 @@ class Rig:
         for name in ("systemctl", "pkexec", "steam", "xdg-open"):   # nothing here may change this PC
             f = self.tmp / "bin" / name; f.write_text("#!/bin/sh\necho \"stub $0 $*\" >&2\n"); f.chmod(0o755)
         (self.tmp / "config/mudos/mudos-shell.conf").write_text(f"[appearance]\ntheme={theme}\n{conf}")
+        self.unarchive()
         self.daemon = Daemon(str(self.tmp / "s")); self.engine = Engine(str(self.tmp / "in"))
         self.extra = env or {}
         self.procs, self.actions, self.t0, self.seen = [], [], time.time(), collections.Counter()
@@ -142,6 +143,15 @@ class Rig:
                                            pass_fds=[w], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         os.close(w); self.display = ":" + os.fdopen(r).readline().strip()
         self.daemon.start(); self.daemon.up.wait(5); self.engine.start()
+
+    def unarchive(self):
+        """The shell leaves out its archived themes: put the one asked for among the player's own."""
+        src = HERE.parents[1] / "shell/themes" / self.theme; dst = self.tmp / "data/mudos/themes" / self.theme
+        o = json.loads((src / "theme.json").read_text()) if src.is_dir() else {"name": "Tabsy", "layout": "tabs"} if self.theme == "tabsy" else {}
+        if src.is_dir() and not o.get("archived") or not o: return
+        if src.is_dir(): shutil.copytree(src, dst)
+        else: dst.mkdir(parents=True)
+        o.pop("archived", None); (dst / "theme.json").write_text(json.dumps(o))
 
     def start(self, wait=True):
         env = {k: os.environ[k] for k in ("PATH", "LANG", "USER", "LOGNAME") if k in os.environ}
@@ -411,6 +421,7 @@ if __name__ == "__main__":
         if a.games: rig.daemon.r.GAMES[:] = rig.daemon.r.many(a.games)
         rig.start()
         if not rig.state(): sys.exit(f"the shell did not start: see {rig.log}")
+        if rig.state().get("theme") != a.theme or "not installed" in rig.log.read_text(errors="replace"): sys.exit(f"not in the theme {a.theme}: see {rig.log}")
         if a.do == "play": exec(compile(Path(a.script).read_text(), a.script, "exec"), dict(rig=rig, time=time, Sim=Sim, way_out=way_out)); found = []
         else: found = random_run(rig, a.seed, a.steps, a.check_every, not a.calm)
     finally: rig.stop()
