@@ -33,6 +33,13 @@ TestCase {
             compare(sent, [])
         }
     }
+    function test_a_mod_asks_too() {
+        actions.cancel(dialog, Object.assign({}, job, { kind: "mod" }))
+        compare(sent, [])
+        verify(asked.body.indexOf("Pause") < 0)     // it can't be paused
+        asked.yes()
+        compare(sent, ["jobs.cancel j1"])
+    }
     // Nothing downloaded is lost by stopping these.
     function test_other_jobs_cancel_at_once() {
         actions.cancel(dialog, Object.assign({}, job, { kind: "uninstall" }))
