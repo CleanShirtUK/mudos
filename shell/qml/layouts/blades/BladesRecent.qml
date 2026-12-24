@@ -81,7 +81,7 @@ FocusScope {
                     font.family: Theme.font
                     font.pixelSize: Theme.textBody
                     fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                    minimumPixelSize: Theme.textSmall
                     elide: Text.ElideRight
                 }
                 Text {

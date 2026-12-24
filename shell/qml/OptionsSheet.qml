@@ -116,12 +116,14 @@ FocusScope {
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps
             font.letterSpacing: Theme.displaySpacing
-            font.pixelSize: Theme.textTitle
             font.weight: Font.DemiBold
             width: parent.width - 2 * x   // a long game title ends in "…", not off the panel
-            fontSizeMode: Text.HorizontalFit
-            minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+            // Two lines, a size down, before it is cut: a long name stays readable.
+            font.pixelSize: oneLine.width <= width ? Theme.textTitle : Theme.textLarge
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
             elide: Text.ElideRight
+            TextMetrics { id: oneLine; font.family: Theme.displayFont; font.pixelSize: Theme.textTitle; font.weight: Font.DemiBold; text: heading.text }
         }
         Text {
             id: noteText
@@ -145,14 +147,6 @@ FocusScope {
             backed: false   // the card is its panel
             focus: true
             items: sheet.items
-        }
-        Text {   // the list goes on below
-            visible: list.contentHeight > list.height + 4 && !list.atYEnd
-            anchors { horizontalCenter: list.horizontalCenter; top: list.bottom; topMargin: -6 }
-            text: "\u25BE"
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.textBody
         }
         HintBar {
             id: hints

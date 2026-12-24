@@ -173,7 +173,7 @@ FocusScope {
         // The Library needs no count beside its filters (B16): its grid says it.
         visible: browser.availableMode || browser.show !== "all"
         anchors { right: parent.right; rightMargin: browser.side; top: parent.top; topMargin: browser.topInset + browser.panelDrop + 12 }
-        text: browser.shownCount + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
+        text: Format.number(browser.shownCount) + " " + (browser.show === "favourites" ? (browser.shownCount === 1 ? "favourite" : "favourites")
               : browser.show === "hidden" ? "hidden"
               // The Library: what is on the console now (Available installs, the Store finds).
               : !browser.availableMode ? "installed, ready to play"

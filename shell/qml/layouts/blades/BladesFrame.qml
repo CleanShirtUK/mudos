@@ -8,7 +8,7 @@ Item {
     id: frame
     property var page
     readonly property color color: (Theme.t.blades || {}).page || "#5f7f99"
-    readonly property rect area: Qt.rect(stack.area.x, stack.area.y, stack.area.width, stack.area.height - stack.footer)
+    readonly property rect area: Qt.rect(stack.area.x, stack.area.y + 16, stack.area.width, stack.area.height - stack.footer - 16)
 
     BladeStack {
         id: stack

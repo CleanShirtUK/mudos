@@ -213,8 +213,14 @@ FocusScope {
         }
         Text {
             x: 40
+            width: headerSide.x - 80   // clear of the status
             height: stack.header
             verticalAlignment: Text.AlignVCenter
+            fontSizeMode: Text.Fit
+            minimumPixelSize: Theme.textBody
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
             text: stack.blades[stack.current] ? (stack.blades[stack.current].title || stack.blades[stack.current].name) : ""
             color: "white"
             font.family: Theme.displayFont
@@ -222,6 +228,7 @@ FocusScope {
             style: Text.Raised; styleColor: Qt.rgba(0, 0, 0, 0.3)
         }
         Loader {
+            id: headerSide
             anchors { right: parent.right; rightMargin: 40; verticalCenter: parent.top; verticalCenterOffset: stack.header / 2 }
             sourceComponent: stack.headerRight
         }

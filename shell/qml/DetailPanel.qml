@@ -110,7 +110,7 @@ Glass {
                     Rectangle {   // hairline between facts
                         visible: index > 0
                         width: parent.width
-                        height: 1
+                        height: 2   // under 1 it falls between the pixels of a small screen
                         color: Theme.fade(Theme.text, 0.1)
                     }
                     Text {

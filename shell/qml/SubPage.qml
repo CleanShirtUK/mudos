@@ -16,7 +16,7 @@ FocusScope {
     property var shell
     property string title: ""
     property string subtitle: ""
-    property var hints: [{ button: "b", text: "Back" }]
+    property var hints: [{ button: "b", text: qsTr("Back") }]
     default property alias content: body.data
     property var aside: null
     property var onBack: null
@@ -47,8 +47,10 @@ FocusScope {
     }
     // What the frame shows: while waiting only Back (and Retry after a failure).
     readonly property var shownHints: !loading ? hints
-        : (loadError && onRetry ? [{ button: "a", text: "Retry" }, { button: "b", text: "Back" }]
-                                : [{ button: "b", text: "Back" }])
+        : (loadError && onRetry ? [{ button: "a", text: qsTr("Try again") }] : [])
+          .concat(offline ? [{ button: "x", text: qsTr("Wi-Fi settings") }] : [], [{ button: "b", text: qsTr("Back") }])
+    // The usual reason a page can't load, and one the player can mend here.
+    readonly property bool offline: !!loadError && !Boot.online
     readonly property rect area: bare ? Qt.rect(0, 0, width, height) : (frame.item ? frame.item.area : Qt.rect(Theme.margin, 192, width - 2 * Theme.margin, 700))
 
     Keys.onPressed: (event) => {
@@ -103,6 +105,8 @@ FocusScope {
             if (Buttons.is(event, Buttons.a) && page.loadError && page.onRetry) {
                 page.loadError = ""   // the dots again while it tries
                 page.onRetry(); event.accepted = true
+            } else if (event.key === Buttons.x && page.offline) {
+                page.shell.push(Qt.resolvedUrl("NetworkPage.qml"), { shell: page.shell }); event.accepted = true
             } else if (!Buttons.is(event, Buttons.b)) {
                 event.accepted = true      // nothing behind the dots takes a press
             }
@@ -142,8 +146,8 @@ FocusScope {
             anchors.centerIn: parent
             maxWidth: Math.min(parent.width, Theme.listWidth)
             visible: !!page.loadError
-            text: page.loadError ? qsTr("Couldn't load this page: %1").arg(page.loadError) : ""
-            color: Theme.warn
+            text: page.offline ? qsTr("You're offline") : qsTr("This page did not load")
+            detail: page.offline ? qsTr("Connect to a network, then try again.") : page.loadError
         }
     }
     DetailPanel {

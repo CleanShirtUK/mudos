@@ -146,7 +146,7 @@ Item {
         id: compatPill
         visible: (card.compatTone === "warn" || card.compatTone === "bad") && !(card.caption && card.selected) && card.progress < -1
         anchors { right: frame.right; bottom: frame.bottom; margins: 10 }
-        width: compatRow.implicitWidth + 18
+        width: compatRow.width + 18
         height: 26
         radius: 13
         color: Theme.fade(Theme.background, 0.84)
@@ -164,8 +164,10 @@ Item {
             Text {
                 id: compatWords
                 anchors.verticalCenter: parent.verticalCenter
-                // The plain answer (Runs great…); the exact rating is on the game's page.
+                // The plain answer (May have problems); the exact rating is in Launch options.
                 text: card.compatInfo ? (card.compatInfo.plain || card.compatInfo.label) : ""
+                width: Math.min(implicitWidth, frame.width - 52)   // never wider than the cover
+                elide: Text.ElideRight
                 color: "white"
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 5

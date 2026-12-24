@@ -59,7 +59,7 @@ ListView {
             if (p.backsContent) return true
             const kids = p.parent ? p.parent.children : []
             // (Not its own panel: that asks this very question.)
-            for (let i = 0; i < kids.length; i++) if (kids[i] !== ownBacking && kids[i].backs === p) return true
+            for (let i = 0; i < kids.length; i++) if (kids[i] && kids[i] !== ownBacking && kids[i].backs === p) return true
         }
         return false
     }
@@ -88,7 +88,7 @@ ListView {
         padding: 0   // the panel is the list's own box: the rows sit inset in it
         targetHeight: Math.min(list.height, list.contentHeight + list.topMargin + list.bottomMargin)
     }
-    readonly property bool ownPanel: backed && !onPanel && !onBlade && Theme.bareWallpaper
+    readonly property bool ownPanel: backed && items.length > 0 && !onPanel && !onBlade && Theme.bareWallpaper
     // Room inside its own panel, all round, so the rows (and the selection's
     // rim) sit well clear of the panel's edge.
     readonly property real inner: ownPanel ? 20 : 0
@@ -96,6 +96,8 @@ ListView {
     bottomMargin: inner
     leftMargin: inner
     rightMargin: inner
+    onInnerChanged: contentX = -inner
+    MoreBelow { view: list; drop: list.ownPanel ? 0 : 14; color: list.onBlade ? "#1a2024" : Theme.text }
     // Scrolled a whole row at a time, never leaving part of one in view (it
     // would be hidden: Ui.fits), with a row either side of the selection kept
     // in view where there is room. The list's own tracking is off.
@@ -285,6 +287,18 @@ ListView {
             color: "#40000000"
         }
 
+        Rectangle {   // how far a slider is ({level: 0 to 1}), along the foot of its row
+            visible: row.modelData.level !== undefined && !row.heading
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 28 + row.shift; rightMargin: 28; bottomMargin: 8 }
+            height: 6; radius: 3
+            color: list.onBlade ? "#38000000" : Theme.fade(Theme.text, 0.16)
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, row.modelData.level || 0))
+                height: parent.height; radius: 3
+                color: list.onBlade ? "#3f7f16" : Theme.accent
+                Behavior on width { NumberAnimation { duration: Theme.fast } }
+            }
+        }
         Column {
             visible: !row.heading
             anchors { left: parent.left; leftMargin: 28 + row.shift
@@ -300,7 +314,7 @@ ListView {
                 font.pixelSize: Theme.textBody
                 font.weight: row.current ? Font.DemiBold : Font.Normal
                 fontSizeMode: Text.HorizontalFit
-                minimumPixelSize: Math.round(Theme.textSmall * 0.8)
+                minimumPixelSize: Theme.textSmall   // smaller is not readable: then it ends in "…"
                 elide: Text.ElideRight
             }
             Text {

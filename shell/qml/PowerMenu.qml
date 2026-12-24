@@ -32,6 +32,9 @@ FocusScope {
     }
     // Modal: while open, nothing behind it may take the controller (a page
     // finishing its close transition would otherwise grab focus back).
+    // The page's button hints step back while it is open.
+    onVisibleChanged: Ui.modalShown(root, visible)
+    Component.onDestruction: Ui.modalShown(root, false)
     onActiveFocusChanged: if (visible && !activeFocus) Qt.callLater(() => { if (visible && isTop()) menu.forceActiveFocus() })
     function power(method) {
         close()
