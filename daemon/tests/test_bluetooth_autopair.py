@@ -20,14 +20,14 @@ def fake_system():
 class Loop(unittest.TestCase):
     """The real loop on a made-up clock: every sleep and command only moves it."""
 
-    def run_for(self, seconds, connect):
+    def run_for(self, seconds, connect, unplugged=10**6):
         sysm, sent = fake_system()
         clock = [1000.0]
         tries = []
 
         async def command(cmd, **_kw):
             clock[0] += 5 if "scan" in cmd else 0
-            return ""
+            return "Powered: yes" if cmd[-1] == "show" and clock[0] < 1000 + unplugged else ""
 
         async def sleep(s):
             clock[0] += s
@@ -75,6 +75,67 @@ class Loop(unittest.TestCase):
         _tries, sent = self.run_for(300, second_works)
         waits = [p["retryIn"] for m, p in sent if m == "bluetooth.pairFailed"]
         self.assertEqual(waits[:3], [30, 30, 60])
+
+
+    def test_an_adapter_that_goes_ends_the_search(self):
+        async def fails(_n):
+            raise RpcError("no answer")
+        _tries, sent = self.run_for(300, fails, unplugged=60)
+        self.assertEqual(sent[-1][0], "bluetooth.searchStopped")
+
+
+class Search(unittest.IsolatedAsyncioTestCase):
+    """Who asked for the search, and whether there is anything to search with."""
+
+    def setUp(self):
+        self.sysm, self.sent = fake_system()
+        self.powered = "yes"
+        self.gate = None
+
+        async def command(cmd, **_kw):
+            if self.gate and cmd[-1] == "on":
+                await self.gate.wait()
+            return f"Powered: {self.powered}" if cmd[-1] == "show" else ""
+
+        async def loop():
+            await asyncio.Event().wait()
+
+        for patch in (mock.patch.object(system.procutil, "run", command),
+                      mock.patch.object(system.shutil, "which", lambda _n: "/usr/bin/bluetoothctl"),
+                      mock.patch.object(self.sysm, "_auto_pair_loop", loop)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def searching(self):
+        task = self.sysm._bt_autopair_task
+        return bool(task and not task.done())
+
+    async def test_no_power_is_not_a_search(self):
+        self.powered = "no"
+        self.assertFalse((await self.sysm.rpc_bluetooth_auto_pair(True, "screen"))["active"])
+        self.assertFalse(self.searching())
+
+    async def test_ends_when_neither_screen_wants_it(self):
+        await self.sysm.rpc_bluetooth_auto_pair(True, "page")
+        await self.sysm.rpc_bluetooth_auto_pair(True, "screen")
+        await self.sysm.rpc_bluetooth_auto_pair(False, "screen")
+        self.assertTrue(self.searching())
+        await self.sysm.rpc_bluetooth_auto_pair(False, "page")
+        self.assertFalse(self.searching())
+
+    async def test_turned_off_while_the_adapter_wakes(self):
+        self.gate = asyncio.Event()
+        start = asyncio.create_task(self.sysm.rpc_bluetooth_auto_pair(True, "page"))
+        await asyncio.sleep(0)
+        await self.sysm.rpc_bluetooth_auto_pair(False, "page")
+        self.gate.set()
+        self.assertFalse((await start)["active"])
+        self.assertFalse(self.searching())
+
+    async def test_a_new_shell_starts_with_nobody_asking(self):
+        await self.sysm.rpc_bluetooth_auto_pair(True, "page")
+        self.sysm.forget_auto_pair()
+        self.assertFalse(self.searching())
 
 
 class Connect(unittest.TestCase):

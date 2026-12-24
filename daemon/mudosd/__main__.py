@@ -92,6 +92,8 @@ class Session:
                     "mode": self.ctx.mode, "profile": self.ctx.profile}
         if env:
             self.ctx.launcher.set_session_env(env)
+        if fresh and hasattr(self.ctx, "system"):
+            self.ctx.system.forget_auto_pair()      # the screens that asked went with the old shell
         current = self.ctx.launcher.current
         if fresh and current and current.get("frozen"):
             log.info("shell restarted with %s frozen: thawing it", current.get("gameId"))

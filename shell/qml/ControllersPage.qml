@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 SubPage {
@@ -40,18 +41,25 @@ SubPage {
         if (on === page.pairing) return
         page.pairing = on
         page.pairingText = on ? qsTr("Searching…") : ""
-        Backend.call("system.bluetoothAutoPair", { active: on }, (r, err) => {
+        Backend.call("system.bluetoothAutoPair", { active: on, owner: "page" }, (r, err) => {
             if (!on || !page.pairing || (!err && r && r.active !== false)) return
-            page.pairing = false
-            page.pairingText = ""       // it went on saying "Searching…"
-            page.shell.toast(qsTr("Bluetooth is not working here. Plug the controller in with a cable."), "bad")
+            page.stopped(err ? qsTr("Mudos can't search for controllers now. Plug yours in with a cable.") : "")
         })
     }
-    Component.onDestruction: if (pairing) Backend.call("system.bluetoothAutoPair", { active: false })
+    function stopped(why) {
+        page.pairing = false
+        page.pairingText = ""       // it went on saying "Searching…"
+        page.shell.toast(why || qsTr("Bluetooth is not working here. Plug the controller in with a cable."), "bad")
+    }
+    // Under another page nobody sees it searching, or what it found.
+    StackView.onDeactivated: setPairing(false)
+    Component.onDestruction: setPairing(false)
     Connections {
         target: Backend
+        function onConnectedChanged() { if (!Backend.connected && page.pairing) page.stopped(qsTr("Mudos stopped searching. Try again.")) }
         function onNotification(method, params) {
             if (!page.pairing || !params) return
+            if (method === "bluetooth.searchStopped") { page.stopped(""); return }
             if (method === "bluetooth.pairing") page.pairingText = qsTr("Connecting to %1…").arg(params.name)
             else if (method === "bluetooth.pairFailed") page.pairingText = qsTr("Couldn't connect, still searching…")
             else if (method === "bluetooth.paired") {
@@ -94,9 +102,20 @@ SubPage {
                                    r => page.buttons = r.mode),
         })
         rows.push({ heading: qsTr("Playing keyboard and mouse games") })
-        // The plain controller is no set of keys: nothing to see or change.
-        for (const p of page.profiles.filter(p => p.mode !== "gamepad")) {
+        // Mudos's own plain controller is no set of keys: nothing to see or change.
+        for (const p of page.profiles.filter(p => !(p.builtin && p.mode === "gamepad"))) {
             const prof = p
+            if (prof.mode === "gamepad") {
+                // One of the player's own, from before: the editor makes keyboard
+                // and mouse controls only, and would lose what it is.
+                rows.push({
+                    kind: "plain", profile: prof, text: prof.name, detail: qsTr("Delete"), danger: true,
+                    busy: Busy.text("profile:" + prof.id),
+                    action: () => confirm.ask(qsTr("Delete %1?").arg(prof.name), qsTr("Games that use it go back to the usual controls."), qsTr("Delete"),
+                        () => Busy.run("profile:" + prof.id, qsTr("Deleting…"), "gamepad.deleteProfile", { id: prof.id }, () => page.shell.loadGamepadProfiles())),
+                })
+                continue
+            }
             rows.push({
                 kind: "profile",
                 profile: prof,
@@ -143,6 +162,10 @@ SubPage {
                 note: qsTr("Used from the next start of a NES, SNES, Game Boy, DS, GameCube, Wii or Switch game."),
             }
         }
+        if (r.kind === "plain") return {
+            title: r.profile.name,
+            about: qsTr("The game sees your controller as a controller, not as a keyboard and mouse. Choose it for a game with the Guide button while you play."),
+        }
         if (r.kind === "profile") {
             const p = r.profile
             return {
@@ -164,4 +187,5 @@ SubPage {
         focus: true
         items: page.allRows
     }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: list }
 }

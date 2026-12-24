@@ -11,6 +11,7 @@ FocusScope {
     property bool active: false
     property bool dismissed: false
     readonly property string searching: qsTr("Searching for Bluetooth controllers…")
+    readonly property string noBluetooth: qsTr("Bluetooth is not working here. Plug in a controller with a cable, or use a USB receiver.")
     property string statusText: searching
     property string qrUrl: ""
     property bool btAvailable: true     // false: nothing is searching, so no steps for it
@@ -18,21 +19,26 @@ FocusScope {
     visible: active && !dismissed
     z: 800
 
+    function notSearching(text) {
+        pairedResetTimer.stop()
+        root.btAvailable = false
+        root.qrUrl = ""             // the phone's list needs the same search
+        root.statusText = text
+    }
     function startPairing() {
         statusText = searching
         btAvailable = true
-        Backend.call("system.bluetoothAutoPair", { active: true }, (r, err) => {
+        Backend.call("system.bluetoothAutoPair", { active: true, owner: "screen" }, (r, err) => {
             // {active, error}: not active when there is no Bluetooth to search with.
-            if (!err && r && r.active !== false) return
-            root.btAvailable = false
-            root.statusText = qsTr("Bluetooth is not working here. Plug in a controller with a cable, or use a USB receiver.")
+            if (!root.visible || (!err && r && r.active !== false)) return
+            root.notSearching(err ? qsTr("Mudos can't search for controllers now. Plug one in with a cable, or use a USB receiver.") : root.noBluetooth)
         })
         Backend.call("companion.controllerPairLink", {}, (r, err) => {
-            if (!err && r && r.url) root.qrUrl = r.url
+            if (!err && r && r.url && root.btAvailable) root.qrUrl = r.url
         })
     }
     function stopPairing() {
-        Backend.call("system.bluetoothAutoPair", { active: false })
+        Backend.call("system.bluetoothAutoPair", { active: false, owner: "screen" })
     }
 
     // Set while this screen holds the focus it took: when it closes on its
@@ -55,8 +61,10 @@ FocusScope {
 
     Connections {
         target: Backend
+        function onConnectedChanged() { if (Backend.connected && root.visible) root.startPairing() }   // a new service searches for nobody
         function onNotification(method, params) {
             if (!root.visible) return
+            if (method === "bluetooth.searchStopped") { root.notSearching(root.noBluetooth); return }
             if (method === "bluetooth.pairing" && params && params.name)
                 root.statusText = qsTr("Connecting to %1…").arg(params.name)
             else if (method === "bluetooth.paired" && params && params.name) {
