@@ -30,17 +30,26 @@ FocusScope {
     // late, the stores are asked again and waited for.
     readonly property var providers: Backend.connected ? Backend.providers : []
     readonly property var busy: providers.filter(p => p.available && (!p.settled || p.busy))
-    property real onlineAt: Boot.online ? started : 0
+    // Set, never bound: bound, it became `started` the moment a late network
+    // came up, and home opened before the stores were asked again.
+    property real onlineAt: 0
     readonly property bool settledOnline: Boot.online && onlineAt > 0 && now - onlineAt > 1200
     // Home's spaces drawn once behind it (Motion.warmed), waited for (up to
     // 15 s): a smooth first visit matters more than a quick boot, which is rare.
     readonly property bool warmDone: Motion.warmed || elapsed > 15000
-    readonly property bool ready: homeReady && Backend.connected && providers.length > 0
-                                  && busy.length === 0 && settledOnline && warmDone
+    // No network at all: nothing to sign in to, so home opens sooner. Wi-Fi is
+    // up about a second after the shell starts on the Steam Deck; a slow one
+    // gets the rest. One that comes up in time is waited for as usual.
+    readonly property real offlineWait: 10000
+    readonly property bool offline: !Boot.online && elapsed > offlineWait
+    readonly property bool ready: homeReady && Backend.connected && providers.length > 0 && warmDone
+                                  && (offline || (busy.length === 0 && settledOnline))
     Connections {
         target: Boot
         function onOnlineChanged() {
-            if (!Boot.online || splash.done) return
+            // The first connection only: the stores were asked without one,
+            // whether home is open by now or not. Later drops are theirs.
+            if (!Boot.online || (splash.done && splash.onlineAt > 0)) return
             splash.onlineAt = Date.now()
             if (Backend.connected) Backend.call("library.refresh", {})
         }
@@ -101,7 +110,10 @@ FocusScope {
     property bool playing: false
     // The lines stay dark and still behind the boot screen, as the splash
     // before it; at the finish they come up as orbit's login (Motion.lines).
-    Component.onCompleted: if (liquid) { Motion.booting = true; Motion.lines("dark") }
+    Component.onCompleted: {
+        if (Boot.online) onlineAt = started
+        if (liquid) { Motion.booting = true; Motion.lines("dark") }
+    }
     readonly property bool waitShown: liquid && homeReady && elapsed > 900 && !done
     readonly property real settledShare: providers.length ? 1 - busy.length / providers.length : 0
     // Where the top bar's capsule starts, in this item.
