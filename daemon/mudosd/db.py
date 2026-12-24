@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Iterable
+
+log = logging.getLogger("mudosd.db")
 
 SCHEMA_VERSION = 5
 
@@ -73,11 +76,102 @@ def sort_key(title: str) -> str:
     return lowered
 
 
+def damaged(conn: sqlite3.Connection) -> bool:
+    """Whether a database file is not one, or is broken inside (a disk fault,
+    a file cut short). False when it is only locked or read-only."""
+    try:
+        return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+    except sqlite3.OperationalError:
+        return False
+    except sqlite3.DatabaseError:
+        return True
+
+
+def set_aside(path: Path) -> Path:
+    """Move a damaged database (and its journal, which belongs to it) out of the way."""
+    kept = path.with_name(path.name + ".damaged")
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    path.replace(kept)
+    return kept
+
+
+# What a damaged library is worth reading for: the player's settings, choices
+# and play time. The stores and look-ups give the rest again.
+_KEPT = ("settings", "user_game", "games", "achievements")
+
+
+def _salvage(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Every row that still reads, from both ends of each table: a damaged
+    page stops a scan, but not one coming the other way."""
+    found: dict[str, list[dict]] = {}
+    for table in _KEPT:
+        rows: dict[Any, dict] = {}
+        for order in ("ASC", "DESC"):
+            try:
+                for row in conn.execute(f"SELECT rowid AS rowid_, * FROM {table} ORDER BY rowid {order}"):
+                    rows[row["rowid_"]] = {k: row[k] for k in row.keys() if k != "rowid_"}
+            except sqlite3.DatabaseError as err:
+                log.warning("damaged library, %s: %s", table, err)
+        found[table] = list(rows.values())
+    return found
+
+
 class Database:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        backup = path.with_name(path.name + ".bak")
+        emptied = path.is_file() and not path.stat().st_size and backup.is_file()
+        self._connect(path)
+        if not emptied and not damaged(self.conn):
+            self._open()
+            self._back_up(backup)
+            return
+        # Never a console that cannot start: what still reads is carried over
+        # to a new library (the rest from the copy made at the last start),
+        # and the damaged file is kept beside it.
+        kept = _salvage(self.conn)
+        self.conn.close()
+        log.error("the library was damaged; it is kept as %s", set_aside(path))
+        older = {}
+        if backup.is_file():
+            self._connect(backup)
+            older = _salvage(self.conn)
+            self.conn.close()
+        self._connect(path)
+        self._open()
+        for table, rows in kept.items():
+            rows += older.get(table, [])       # after what was salvaged, which wins
+            columns = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for row in rows:
+                row = {k: v for k, v in row.items() if k in columns}
+                try:
+                    for column in {"value", "data", "art", "extra"} & row.keys():
+                        json.loads(row[column])
+                    self.conn.execute(f"INSERT OR IGNORE INTO {table} ({', '.join(row)})"
+                                      f" VALUES ({', '.join('?' * len(row))})", list(row.values()))
+                except (sqlite3.Error, ValueError, TypeError) as err:
+                    log.warning("damaged library, a row of %s: %s", table, err)
+        log.info("library: carried over %s", ", ".join(f"{len(r)} {t}" for t, r in kept.items()))
+
+    def _back_up(self, backup: Path) -> None:
+        tmp = backup.with_name(backup.name + ".tmp")
+        try:
+            tmp.unlink(missing_ok=True)
+            copy = sqlite3.connect(tmp)
+            try:
+                self.conn.backup(copy)
+            finally:
+                copy.close()
+            tmp.replace(backup)
+        except (OSError, sqlite3.Error) as err:      # a full disk: the old copy stays
+            log.warning("could not copy the library aside: %s", err)
+
+    def _connect(self, path: Path) -> None:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+
+    def _open(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)

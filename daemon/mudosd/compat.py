@@ -17,6 +17,8 @@ import urllib.parse
 import urllib.request
 from typing import TYPE_CHECKING, Any
 
+from .db import damaged, set_aside
+
 if TYPE_CHECKING:
     from .context import Context
 
@@ -88,6 +90,10 @@ class CompatibilityService:
         self._db_path = ctx.paths.data / "compat.db"
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self._db_path, isolation_level=None)
+        if damaged(self._conn):      # only a cache: looked up again
+            self._conn.close()
+            set_aside(self._db_path)
+            self._conn = sqlite3.connect(self._db_path, isolation_level=None)
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS compat ("
             "  game_id TEXT PRIMARY KEY,"

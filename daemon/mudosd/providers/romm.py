@@ -65,7 +65,7 @@ class RommProvider(Provider):
             data = json.loads(self._auth_file.read_text())
         except (OSError, ValueError):
             return None
-        if not (data.get("url") and data.get("token")):
+        if not (isinstance(data, dict) and data.get("url") and data.get("token")):
             return None
         # At home, the server's local address when it answers there (F7):
         # faster than going out and back in, and it works when the public

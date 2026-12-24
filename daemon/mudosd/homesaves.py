@@ -102,9 +102,19 @@ class HomeSaves:
     # ---- what is set up ---------------------------------------------------------------
     def settings(self) -> dict:
         try:
-            return json.loads((self.dir / "settings.json").read_text())
+            data = json.loads((self.dir / "settings.json").read_text())
         except (OSError, ValueError):
             return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_settings(self, settings: dict) -> None:
+        """Whole or not at all: a power cut must not turn Home Saves off."""
+        tmp = self.dir / "settings.json.tmp"
+        with open(tmp, "w") as out:
+            out.write(json.dumps(settings))
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.replace(self.dir / "settings.json")
 
     def _ludusavi_bin(self) -> str:
         for cand in (self.ctx.paths.libexec / "bin" / "ludusavi", Path(LUDUSAVI)):
@@ -371,7 +381,7 @@ class HomeSaves:
                 staged_hosts.replace(self.known_hosts)
                 self._write_config(host, port, user, folder)
                 settings = {"on": True, "host": host, "port": port, "user": user, "folder": folder, "hostKey": fingerprint}
-                (self.dir / "settings.json").write_text(json.dumps(settings))
+                self._save_settings(settings)
             finally:
                 staged_hosts.unlink(missing_ok=True)
                 staged_rclone.unlink(missing_ok=True)
@@ -682,7 +692,7 @@ class HomeSaves:
         s = self.settings()
         if s:
             s["on"] = False
-            (self.dir / "settings.json").write_text(json.dumps(s))
+            self._save_settings(s)
         return self.status()
 
     # ---- Ludusavi ----------------------------------------------------------------------
