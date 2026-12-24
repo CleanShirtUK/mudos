@@ -217,6 +217,16 @@ def detect_iso_profile() -> str:
     return "pc"
 
 
+def usable_seed(data: Any) -> dict[str, Any]:
+    """The seed's sections. A damaged file is said, never a crash: the
+    installer starts again and again when this window cannot open."""
+    if not isinstance(data, dict) or any(
+            data.get(k) and not isinstance(data[k], dict)
+            for k in ("wifi", "metadata", "romm", "retroachievements", "homesaves")):
+        return {"unreadable": True}
+    return data
+
+
 def read_seed_preview() -> dict[str, Any]:
     """Read MUDOS-SEED/mudos-seed.json read-only (if present on USB) to show seed summary & auto-Wi-Fi."""
     dev = Path("/dev/disk/by-label/MUDOS-SEED")
@@ -230,16 +240,46 @@ def read_seed_preview() -> dict[str, Any]:
         src = mnt / "mudos-seed.json"
         if not src.is_file():
             return {}
-        data = json.loads(src.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        return usable_seed(json.loads(src.read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        return {}
+        return {"unreadable": True}
     finally:
         subprocess.run(["umount", str(mnt)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             mnt.rmdir()
         except OSError:
             pass
+
+
+def nmcli_fields(line: str) -> list[str]:
+    """One `nmcli -t` line: ":" between fields, "\\:" and "\\\\" inside one."""
+    return [re.sub(r"\\(.)", r"\1", f) for f in re.findall(r"(?:^|:)((?:\\.|[^:\\])*)", line)]
+
+
+WIFI_WAIT = 45      # seconds: a wrong password takes the radio up to about 30
+
+
+def join_wifi(ssid: str, password: str) -> str:
+    """Join a network: "" once connected, else what to tell the player."""
+    cmd = ["nmcli", "--wait", str(WIFI_WAIT), "dev", "wifi", "connect", ssid]
+    if password:
+        cmd += ["password", password]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=WIFI_WAIT + 10, check=False)
+    except subprocess.TimeoutExpired:
+        return "It took too long. Check the password, or move closer to the router, then try again."
+    except OSError:
+        return "Wi-Fi is not available in this installer. Connect a network cable."
+    if r.returncode == 0:
+        return ""
+    said = (r.stderr or r.stdout or "").strip()
+    if "Secrets were required" in said or "wireless-security" in said:
+        return "The password is not right. Choose the network to try again."
+    if "No network with SSID" in said:
+        return "The network is out of range."
+    if r.returncode == 3 or "Timeout" in said:
+        return "It took too long. Check the password, or move closer to the router, then try again."
+    return said.splitlines()[-1].removeprefix("Error: ") if said else "Connection failed."
 
 
 def check_network() -> tuple[bool, str]:
@@ -250,7 +290,7 @@ def check_network() -> tuple[bool, str]:
             capture_output=True, text=True, timeout=6,
         )
         for line in r.stdout.splitlines():
-            parts = line.split(":", 2)
+            parts = nmcli_fields(line)
             if len(parts) == 3 and parts[1] == "connected" and parts[0] in ("ethernet", "wifi"):
                 return True, f"{parts[2]} ({parts[0]})"
     except (OSError, subprocess.SubprocessError):
@@ -269,7 +309,7 @@ def scan_wifi() -> list[dict[str, Any]]:
         return []
     seen: dict[str, dict[str, Any]] = {}
     for line in r.stdout.splitlines():
-        parts = line.split(":")
+        parts = nmcli_fields(line)
         if len(parts) < 4:
             continue
         ssid = parts[0].strip()
@@ -592,6 +632,12 @@ class InstallerWindow(Adw.ApplicationWindow):
             seed_parts.append("RetroAchievements")
         if (self.seed.get("homesaves") or {}).get("host"):
             seed_parts.append("Home Saves")
+        if self.seed.get("unreadable"):
+            note = Gtk.Label(label="The setup file on this USB stick is damaged. You can still install Mudos: "
+                                   "you set up Wi-Fi and sign in on the console.",
+                             wrap=True, justify=Gtk.Justification.CENTER)
+            note.add_css_class("warning")
+            panel.append(note)
         if seed_parts:
             badge = Gtk.Label(
                 label="✓ Pre-seeded USB config detected: " + ", ".join(seed_parts),
@@ -1037,13 +1083,12 @@ class InstallerWindow(Adw.ApplicationWindow):
         for _ in range(12):
             if check_network()[0]:
                 break
-            subprocess.run(["nmcli", "dev", "wifi", "rescan", "ssid", ssid], capture_output=True, timeout=15)
-            cmd = ["nmcli", "dev", "wifi", "connect", ssid] + (["password", psk] if psk else [])
             try:
-                if subprocess.run(cmd, capture_output=True, timeout=40).returncode == 0:
-                    break
-            except subprocess.TimeoutExpired:
+                subprocess.run(["nmcli", "dev", "wifi", "rescan", "ssid", ssid], capture_output=True, timeout=15)
+            except (OSError, subprocess.SubprocessError):
                 pass
+            if not join_wifi(ssid, psk):
+                break
             time.sleep(5)
         def show() -> bool:      # on the main loop: the screen, if it is up
             stack = getattr(self, "stack", None)
@@ -1052,7 +1097,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             return False
         GLib.idle_add(show)
 
-    def _refresh_network(self, *, scan: bool = False) -> None:
+    def _refresh_network(self, *, scan: bool = False, problem: str = "") -> None:
+        self._net_ticket += 1
+        ticket = self._net_ticket
         self.net_status_lbl.set_text("Checking network & scanning Wi-Fi…")
         self._clear_box(self.wifi_list_box)
 
@@ -1065,14 +1112,13 @@ class InstallerWindow(Adw.ApplicationWindow):
                 ssid = str(seed_wifi["ssid"])
                 psk = str(seed_wifi.get("psk") or "")
                 GLib.idle_add(self.net_status_lbl.set_text, f"Auto-connecting to pre-seeded Wi-Fi “{ssid}”…")
-                cmd = ["nmcli", "dev", "wifi", "connect", ssid]
-                if psk:
-                    cmd += ["password", psk]
-                subprocess.run(cmd, capture_output=True, timeout=25)
+                join_wifi(ssid, psk)
                 online, desc = check_network()
             nets = scan_wifi() if (scan or not online) else []
 
             def apply() -> bool:
+                if ticket != self._net_ticket:
+                    return False        # a newer scan, or a network being joined
                 self._clear_box(self.wifi_list_box)
                 focus: list[Gtk.Widget] = []
                 if online:
@@ -1080,7 +1126,7 @@ class InstallerWindow(Adw.ApplicationWindow):
                     self.btn_net_continue.set_visible(True)
                     focus.append(self.btn_net_continue)
                 else:
-                    self.net_status_lbl.set_text("Connect Ethernet or select a Wi-Fi network below:")
+                    self.net_status_lbl.set_text(problem or "Connect Ethernet or select a Wi-Fi network below:")
                     self.btn_net_continue.set_visible(False)
 
                 for net in nets[:12]:
@@ -1113,21 +1159,17 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _connect_wifi_with_password(self, password: str) -> None:
         ssid = self.pending_ssid
         self._show_screen("network")
+        self._net_ticket += 1       # the scan that just started must not overwrite this
+        self.btn_net_continue.set_visible(False)
         self.net_status_lbl.set_text(f"Connecting to “{ssid}”…")
+        self._set_focusables([self.btn_net_back])
 
         def worker() -> None:
-            cmd = ["nmcli", "dev", "wifi", "connect", ssid]
-            if password:
-                cmd += ["password", password]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
-            ok = r.returncode == 0
-            err = (r.stderr or r.stdout or "Connection failed").strip()
+            why = join_wifi(ssid, password)
 
             def done() -> bool:
-                if ok:
-                    self._refresh_network(scan=False)
-                else:
-                    self.net_status_lbl.set_text(f"Could not connect to “{ssid}”: {err}")
+                self._refresh_network(scan=bool(why),
+                                      problem=f"Could not connect to “{ssid}”. {why}" if why else "")
                 return False
 
             GLib.idle_add(done)
