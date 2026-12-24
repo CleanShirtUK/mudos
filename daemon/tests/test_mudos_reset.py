@@ -65,6 +65,13 @@ class Reset(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in adapter.iterdir()), ["settings"])
         self.assertEqual(os.readlink(self.root / "etc/localtime"), "../usr/share/zoneinfo/UTC")
 
+    def test_factory_forgets_a_seed_that_was_still_waiting(self):
+        (self.root / "etc/mudos").mkdir()
+        for name in ("seed.json", "accounts.enc", "profile"):
+            (self.root / "etc/mudos" / name).write_text("x")
+        self.run_reset("factory")
+        self.assertEqual([p.name for p in (self.root / "etc/mudos").iterdir()], ["profile"])
+
     def test_unknown_mode_refused(self):
         r = subprocess.run([sys.executable, str(SCRIPT), "everything"], env={**os.environ, "ROOT": str(self.root)},
                            capture_output=True, text=True)

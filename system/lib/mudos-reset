@@ -127,6 +127,10 @@ def factory(h: Path) -> None:
             for dev in (adapter.iterdir() if adapter.is_dir() else []):
                 if dev.is_dir() and dev.name.count(":") == 5:   # a paired device, by address
                     shutil.rmtree(dev, ignore_errors=True)
+    # A USB stick's setup file and sign-ins the console had not taken yet:
+    # the next owner's console would have joined this one's Wi-Fi with them.
+    for name in ("seed.json", "accounts.enc"):
+        (ROOT / "etc/mudos" / name).unlink(missing_ok=True)
     (ROOT / "etc/ssh/sshd_config.d/00-mudos-remote.conf").unlink(missing_ok=True)
     (ROOT / "etc/ssh/sshd_config.d/20-mudos-remote.conf").unlink(missing_ok=True)
     run(["systemctl", "disable", "sshd.service"])
