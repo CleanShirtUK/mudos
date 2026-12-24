@@ -27,6 +27,7 @@ SubPage {
     // (Array.isArray() is false for a reply's list: it comes from C++.)
     function refresh(rescan) {
         Backend.call("network.status", {}, (r, err) => {
+            if (!page) return        // left before the answer
             if (page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
         })
         const show = (r) => { if (r) page.networks = r }
@@ -85,8 +86,8 @@ SubPage {
     }
 
     aside: kb.visible ? null : ({
-        title: page.net.online ? qsTr("Connected") : qsTr("Not connected"),
-        about: page.scanError || (!page.net.online ? qsTr("Join a Wi-Fi network, or plug in a network cable.") : ""),
+        title: !page.net.available ? qsTr("Unavailable") : page.net.online ? qsTr("Connected") : qsTr("Not connected"),
+        about: page.scanError || (!page.net.available ? "" : !page.net.online ? qsTr("Join a Wi-Fi network, or plug in a network cable.") : ""),
         facts: page.net.online ? [
             { label: qsTr("Network"), value: page.net.connection || "—" },
             { label: qsTr("Address"), value: page.net.address || "—" },
@@ -102,7 +103,10 @@ SubPage {
         rowHeight: 88
         items: {
             const rows = []
-            if (page.net.hasWifi) {
+            if (!page.net.available) {
+                rows.push({ text: qsTr("Mudos can't read the network settings"), subtitle: qsTr("Press A to try again"),
+                            action: () => page.refresh(false) })
+            } else if (page.net.hasWifi) {
                 rows.push({
                     text: qsTr("Wi-Fi"), detail: page.net.wifiEnabled ? qsTr("On") : qsTr("Off"),
                     busy: Busy.text("wifi"),
@@ -110,14 +114,15 @@ SubPage {
                     action: () => page.toggleWifi(),
                 })
                 if (page.net.wifiEnabled) {
-                    if (!page.networks.length || Busy.on("wifi-scan")) rows.push({
-                        text: qsTr("No networks found. Search again"),
+                    rows.push({
+                        text: page.networks.length ? qsTr("Search again") : qsTr("No networks found. Search again"),
                         busy: Busy.text("wifi-scan"),
                         enabled: !Busy.on("wifi"),
                         action: () => page.refresh(true),
                     })
                     for (const n of page.networks) {
                         rows.push({
+                            key: n.ssid,
                             text: n.ssid,
                             subtitle: page.strength(n.signal),
                             detail: n.active ? qsTr("Connected") : n.saved ? qsTr("Saved") : n.secured ? qsTr("Needs a password") : qsTr("No password"),

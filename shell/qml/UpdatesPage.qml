@@ -59,6 +59,11 @@ SubPage {
         : page.status.unavailable ? qsTr("Unavailable")
         : page.status.checked ? qsTr("Up to date") : qsTr("Not checked yet")
 
+    // Beside the two rows when there is nothing to install: never "Up to date"
+    // unless a check said so.
+    readonly property string nothingNew: page.status.checking ? "" : page.status.error ? qsTr("Couldn’t check")
+        : page.status.unavailable ? qsTr("Unavailable") : page.status.checked ? qsTr("Up to date") : ""
+
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
     function refresh() { Backend.call("updates.status", {}, (r, e) => { if (page.answered(e)) page.status = r }) }
@@ -71,7 +76,7 @@ SubPage {
             page.status = params
             const now = (params.run || {}).state
             if (was === "running" && now === "done") page.shell.toast(qsTr("Update installed"), "good")
-            else if (was === "running" && now === "failed") page.shell.toast(qsTr("The update did not finish. Nothing was lost: try again later."), "bad")
+            else if (was === "running" && now === "failed") page.shell.toast(qsTr("The update did not finish. Try again later."), "bad")
         }
     }
 
@@ -96,13 +101,13 @@ SubPage {
     aside: ({
         title: page.inSnapshot ? qsTr("Earlier version running") : qsTr("Updates"),
         about: page.inSnapshot
-               ? qsTr("Mudos keeps a copy of the system before each update, and the console started from one of them. Updates wait until you keep this version or go back to the latest one.")
+               ? qsTr("Mudos keeps copies of the system from before updates, and the console started from one of them. Updates wait until you keep this version or go back to the latest one.")
                : page.running
                ? qsTr("The console stays usable while updating. Keep it powered on.")
                : page.status.restart === "reboot" ? qsTr("The update is installed. Restart the console to start using it.")
                : page.status.restart === "session" ? qsTr("The update is installed. Restart the console's screen to start using it (a few seconds).")
                : (page.mudosAvailable || page.packagesAvailable)
-                 ? qsTr("The version you have now is kept, so you can go back to it if something goes wrong.")
+                 ? qsTr("Where it can, Mudos keeps the version you have now, to go back to from the recovery menu.")
                : qsTr("Games and apps update by themselves when nothing is playing. Mudos and the system wait for you."),
         facts: (page.inSnapshot ? [{ label: qsTr("Earlier version"), value: Format.number(page.snapshot) }] : []).concat([
             { label: qsTr("Mudos"), value: page.mudosFact },
@@ -135,7 +140,7 @@ SubPage {
                      action: () => page.call("updates.restart", qsTr("Restarting…"), { kind: page.status.restart }) }] : [],
             [{ text: qsTr("Update Mudos"),
                detail: page.release ? page.release.tag
-                       : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
+                       : page.nothingNew,
                subtitle: page.mudosAvailable && page.status.playing ? qsTr("Quit the game first") : "",
                enabled: !page.running && page.mudosAvailable && !page.status.playing,
                busy: Busy.text("updates.installMudos"),
@@ -143,7 +148,7 @@ SubPage {
              { text: qsTr("Update system"),
                detail: page.packagesAvailable
                        ? (page.status.packages === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(Format.number(page.status.packages)))
-                       : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
+                       : page.nothingNew,
                subtitle: page.packagesAvailable && page.status.playing ? qsTr("Quit the game first") : qsTr("Drivers and the software under Mudos"),
                enabled: !page.running && page.packagesAvailable && !page.status.playing,
                busy: Busy.text("updates.installSystem"),
