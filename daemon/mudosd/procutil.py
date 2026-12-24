@@ -10,6 +10,8 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
+from .redact import redact
+
 log = logging.getLogger("mudosd.proc")
 
 PERCENT = re.compile(rb"(\d{1,3}(?:\.\d+)?)\s?%")
@@ -17,6 +19,9 @@ PERCENT = re.compile(rb"(\d{1,3}(?:\.\d+)?)\s?%")
 
 class CommandError(Exception):
     def __init__(self, argv: Sequence[str], code: int, output: str, *, message_lines: int = 4) -> None:
+        # A tool can answer with what it was given, or with a whole request:
+        # this ends in the journal and on the screen.
+        output = redact(output)
         tail = "\n".join(output.strip().splitlines()[-message_lines:])
         super().__init__(f"{os.path.basename(argv[0])} failed ({code}): {tail}")
         self.code = code

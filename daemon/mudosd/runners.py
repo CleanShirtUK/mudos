@@ -252,7 +252,7 @@ class RunnerManager:
         try:
             tokens = shlex.split(raw_args)
         except ValueError as err:
-            log.warning("ignoring malformed launchArgs for %s (%s): %s", game["id"], raw_args, err)
+            log.warning("ignoring the launch arguments of %s: %s", game["id"], err)
             return
         if not tokens:
             return

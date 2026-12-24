@@ -97,6 +97,15 @@ FAILED_START_SECONDS = 15
 RETRY_SECONDS = 20         # a game flagged retry_quick_exit that ends sooner is started again
 
 
+def _program(argv: list[str]) -> str:
+    """What a launch runs, for the journal, which the player can export: the
+    program and the game's own file. Never the arguments, where a password or
+    a store's one-time sign-in can be."""
+    game = next((a for a in argv[1:] if a.lower().endswith((".exe", ".msi", ".appimage"))), "")
+    names = [re.split(r"[/\\]", a)[-1] for a in (argv[0], game) if a] if argv else []
+    return f"{' '.join(names)} ({len(argv) - 1} arguments)" if argv else ""
+
+
 def unit_name(game_id: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", game_id)
     return f"mudos-game-{safe}"
@@ -288,7 +297,7 @@ class Launcher:
         # fire-and-forget to the host's running Steam client without holding a scope.
         if spec.detached:
             env_full = {**os.environ, **self.session_env, **spec.env, "MUDOS_GAME_ID": game["id"]}
-            log.info("launch detached %s: %s", game["id"], spec.argv)
+            log.info("launch detached %s: %s", game["id"], _program(spec.argv))
             await asyncio.create_subprocess_exec(
                 *spec.argv, env=env_full, cwd=spec.cwd or None,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
@@ -324,7 +333,7 @@ class Launcher:
         for key in ("INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID"):
             env_full.pop(key, None)
         argv += ["--", *spec.argv]
-        log.info("launch %s: %s (cwd=%s)", game["id"], spec.argv, spec.cwd)
+        log.info("launch %s: %s (cwd=%s)", game["id"], _program(spec.argv), spec.cwd)
         self._write_game_file(unit + ".scope", env, spec.command_rewrite)
         # stdout/stderr go to the journal through the daemon's own streams,
         # tagged by the scope, so a game's log is `journalctl --user -u <unit>.scope`.

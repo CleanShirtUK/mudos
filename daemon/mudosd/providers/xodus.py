@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import netretry, procutil
+from ..redact import redact
 from ..seed_accounts import write_private
 from . import windows
 from .base import LaunchSpec, Provider, ProviderError, SignIn
@@ -206,7 +207,7 @@ class _HostedLogin:
                     "Restart the console and try again.")
         if "fault without inline auth" in text or "did not complete" in text.lower():
             return "Xbox sign-in was cancelled or did not complete."
-        last = self._stderr[-1] if self._stderr else ""
+        last = redact(self._stderr[-1]) if self._stderr else ""
         return f"Xbox sign-in failed: {last}" if last else "Xbox sign-in failed. Try again."
 
     async def stop(self) -> None:

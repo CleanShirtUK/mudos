@@ -133,7 +133,8 @@ class GogProvider(Provider):
             creds = json.loads(out)
         except (procutil.CommandError, ValueError) as err:
             # gogdl itself failed (it crashed, or took too long): no answer from GOG.
-            log.warning("gogdl auth failed: %s", str(err)[:300])
+            log.warning("gogdl auth failed (%s)", f"exit {err.code}" if isinstance(err, procutil.CommandError)
+                        else type(err).__name__)      # its answer is the sign-in itself
             raise ProviderError(UNCHECKED if await asyncio.to_thread(_gog_answers) else UNREACHABLE) from err
         if not _has_token(creds):
             # No token: GOG refused to renew it, or could not be asked. gogdl

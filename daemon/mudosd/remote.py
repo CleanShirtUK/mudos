@@ -13,7 +13,8 @@ remote-off), which also limits SSH to keys and the home network.
 
 "Save logs" writes one archive to Games/logs (the companion's Logs area):
 this boot's and the previous boot's journals, the console's own logs and the
-crash list, for a bug report when SSH is not wanted.
+crash list, for a bug report when SSH is not wanted. Codes, tokens, e-mail
+addresses and account names are taken out (redact.py).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING
 
 from . import procutil
 from .companion import _lan_address
+from .redact import redact
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -335,7 +337,8 @@ class RemoteAccess:
             ]
             outputs = await asyncio.gather(*(_capture(argv) for _, argv in parts))
             path = self.logs_dir / name
-            await asyncio.to_thread(_write_bundle, path, list(zip((n for n, _ in parts), outputs)))
+            names = await self._account_names()
+            await asyncio.to_thread(_write_bundle, path, list(zip((n for n, _ in parts), outputs)), names)
             for old in sorted(self.logs_dir.glob("mudos-logs-*.tar.gz"), reverse=True)[KEEP_LOG_BUNDLES:]:
                 old.unlink(missing_ok=True)
             log.info("logs saved to %s", path)
@@ -344,6 +347,33 @@ class RemoteAccess:
             return {**status, "saved": name}
         finally:
             self._exporting = False
+
+
+    async def _account_names(self) -> set[str]:
+        """The player's names in the stores, for the bundle to leave out."""
+        library = getattr(self.ctx, "library", None)
+        providers = [p for p in getattr(library, "providers", {}).values() if p.needs_account]
+
+        async def name(provider) -> str:
+            account = await asyncio.wait_for(provider.account(), 5)
+            return str((account or {}).get("name") or "")
+        found = await asyncio.gather(*(name(p) for p in providers), return_exceptions=True)
+        # A store with no name for the account answers with its own.
+        own = {p.name.casefold() for p in providers} | {self.ctx.paths.home.name.casefold()}
+        return {n for n in found if isinstance(n, str) and len(n) > 2
+                and n.casefold() not in own and not n.endswith(" Account")}
+
+
+def _redact_file(data: bytes, names: set[str]) -> bytes:
+    """A journal as it may leave the console: no sign-ins, no account names.
+    Line by line, so a long one never holds the console up."""
+    known = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")(?!\w)") \
+        if names else None
+    out = []
+    for line in data.decode("utf-8", errors="replace").splitlines(keepends=True):
+        line = redact(line)
+        out.append(known.sub("<account>", line) if known else line)
+    return "".join(out).encode()
 
 
 async def _capture(argv: list[str]) -> bytes:
@@ -359,12 +389,13 @@ async def _capture(argv: list[str]) -> bytes:
         return f"{' '.join(argv)}: timed out\n".encode()
 
 
-def _write_bundle(path: Path, files: list[tuple[str, bytes]]) -> None:
+def _write_bundle(path: Path, files: list[tuple[str, bytes]], names: set[str] = frozenset()) -> None:
     tmp = path.with_name("." + path.name)
     stamp = time.time()
     with tarfile.open(tmp, "w:gz") as tar:
         folder = path.name.removesuffix(".tar.gz")
         for name, data in files:
+            data = _redact_file(data, names)
             info = tarfile.TarInfo(f"{folder}/{name}")
             info.size, info.mtime, info.mode = len(data), stamp, 0o644
             tar.addfile(info, io.BytesIO(data))

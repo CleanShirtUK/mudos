@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Awaitable, Callable
 
+from .redact import redact
 from .rpc import RpcError
 
 if TYPE_CHECKING:
@@ -400,7 +401,7 @@ class JobQueue:
             full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
             job.update(state="failed", stage="Failed",
                        error="The drive is full. Free some space, then try again." if full
-                       else str(error) or type(error).__name__,
+                       else redact(str(error)) or type(error).__name__,
                        rate=0.0, force=True)
         finally:
             job._task = None

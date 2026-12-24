@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..redact import redact
 from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import EA, XBOX_LINK_URLS, partner_title
@@ -1199,7 +1200,7 @@ class EaProvider(Provider):
         text = _strip_ansi(stdout.decode("utf-8", errors="replace"))
         if proc.returncode != 0:
             detail = text.strip().splitlines()[-1] if text.strip() else f"exit {proc.returncode}"
-            raise ProviderError(f"EA sign-in failed: {detail[:240]}")
+            raise ProviderError(f"EA sign-in failed: {redact(detail)[:240]}")
 
         acct = self._read_maxima_auth()
         if not (acct.get("refresh_token") or acct.get("access_token")):

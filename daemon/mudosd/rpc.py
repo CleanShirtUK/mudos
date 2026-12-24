@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from .redact import redact
+
 log = logging.getLogger("mudosd.rpc")
 
 Handler = Callable[..., Awaitable[Any] | Any]
@@ -141,7 +143,7 @@ class RpcServer:
 
 
 def _error(request_id: Any, code: int, message: str, data: Any = None) -> dict:
-    error = {"code": code, "message": message}
+    error = {"code": code, "message": redact(message)}
     if data is not None:
         error["data"] = data
     return {"jsonrpc": "2.0", "id": request_id, "error": error}

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import procutil, steam_qr
+from ..redact import redact
 from ..seed_accounts import write_private
 from . import windows
 from .base import NEVER, LaunchSpec, Provider, ProviderError, SignIn
@@ -369,7 +370,7 @@ class SteamProvider(Provider):
                 await self._reject(message)
                 message += (". Steam may be limiting sign-ins after too many attempts: "
                             "wait an hour before trying again.")
-            self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": message})
+            self.ctx.rpc.notify("signin.failed", {"provider": self.id, "message": redact(message)})
 
     async def _cancel_login(self) -> None:
         proc, self._login = self._login, None
@@ -844,8 +845,7 @@ class SteamProvider(Provider):
                 await self._stop_wedged_client()
         registry = self.ctx.paths.home / ".steam/registry.vdf"
         await asyncio.to_thread(steam_qr.write_client_login, self.client_root, approved, registry)
-        log.info("Steam client sign-in approved for %s; starting it in the background",
-                 approved.account_name)
+        log.info("Steam client sign-in approved; starting it in the background")
         self.ctx.rpc.notify("signin.client", {"provider": self.id, "account": approved.account_name})
         await self.ctx.library.push_provider(self)
         self._bootstrap_task = asyncio.get_running_loop().create_task(self._bootstrap_client())

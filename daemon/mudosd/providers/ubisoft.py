@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import netretry, procutil, seed_accounts
+from ..redact import redact
 from ..seed_accounts import write_private
 from .base import LaunchSpec, Provider, ProviderError, SignIn
 from .managed_launchers import (
@@ -946,9 +947,11 @@ class UbisoftProvider(Provider):
             args.extend(["--session-id", parsed["sessionId"]])
         rc, stdout, stderr = await self._run_optima(*args, timeout=45.0)
         if rc != 0:
-            detail = (stderr or stdout).strip()[:240]
-            log.warning("optima-cli login --ticket failed (%s): %s", rc, detail)
-            raise ProviderError(f"Could not save Ubisoft sign-in: {detail or f'exit {rc}'}")
+            # What it said can hold the session Ubisoft answered with.
+            log.warning("optima-cli login failed (exit %s)", rc)
+            raise ProviderError("Ubisoft temporarily refused more sign-ins. Try again in 15 minutes."
+                                if _is_rate_limit_error(redact(stderr or stdout))
+                                else "Ubisoft sign-in could not be saved. Please try again.")
 
         # Merge any metadata from PRODloginData that Optima's exchange may have omitted.
         merged = self._load_optima_auth()

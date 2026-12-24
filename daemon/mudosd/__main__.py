@@ -9,6 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
+from . import redact
 from .companion import Companion
 from .compat import CompatibilityService
 from .context import Context
@@ -324,6 +325,8 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(name)s: %(message)s")
+    for handler in logging.getLogger().handlers:
+        handler.setFormatter(redact.Formatter("%(levelname)s %(name)s: %(message)s"))
     run_then_exit(main_async(args))
 
 
