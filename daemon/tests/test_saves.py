@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fake_romm import RomM
 from mudosd.providers.base import ProviderError
 from mudosd.saves import CloudSaves, epic_save_path, gog_save_path
 
@@ -78,20 +79,18 @@ class SnapshotTest(unittest.TestCase):
             stem = tmp / "saves/Game"
             stem.parent.mkdir(parents=True)
             (tmp / "saves/Game.srm").write_text("mine")
-            local = {"autosave": tmp / "saves/Game.srm"}
-            ops = [{"action": "download", "save_id": i, "file_name": f"Game.{ext}", "slot": slot}
-                   for i, (ext, slot) in enumerate([("srm", "autosave"), ("rtc", "autosave.rtc")], 1)]
-
-            def call(method, path, body=None, raw=False, **kw):
-                if path == "/api/sync/negotiate":
-                    return {"session_id": 7, "operations": ops}
-                return b"server" if raw else {}
-
+            (tmp / "saves/Game.rtc").write_text("mine")
+            local = {"autosave": tmp / "saves/Game.srm", "autosave.rtc": tmp / "saves/Game.rtc"}
+            romm = RomM()
+            romm.put("theirs", "autosave", "Game.srm")
+            romm.put("theirs", "autosave.rtc", "Game.rtc")
             snaps = []
             with patch.object(cloud, "_retro_files", return_value=(stem, local)), \
-                    patch.object(cloud, "_romm_call", side_effect=call), \
+                    patch.object(cloud, "_romm_auth", return_value={"url": "http://romm.test", "token": "t"}), \
+                    patch("mudosd.saves._http", romm.http), \
                     patch.object(cloud, "snapshot", side_effect=lambda g, f: snaps.append(list(f))):
-                cloud._romm_sync({"id": "romm:1", "extra": {"rom_id": 1}}, "dev", "down", False)
+                cloud._romm_sync({"id": "romm:1", "extra": {"rom_id": 1}}, "A", "down", True, {})
+            self.assertEqual((local["autosave"].read_text(), local["autosave.rtc"].read_text()), ("theirs",) * 2)
             self.assertEqual(len(snaps), 1)
 
     def test_nothing_to_keep(self):

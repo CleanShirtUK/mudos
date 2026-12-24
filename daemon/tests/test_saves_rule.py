@@ -13,9 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from fake_romm import RomM as RomMServer
 from mudosd.providers.base import ProviderError
 from mudosd.rpc import RpcError
-from mudosd.saves import CloudSaves, SyncConflict
+from mudosd.saves import CloudSaves, SyncConflict, _md5
 
 
 class Case(unittest.TestCase):
@@ -372,26 +373,154 @@ class RomM(Case):
         (roms / "Game.sfc").write_bytes(b"rom")
         (where / "Game.sav").write_text("one")
         (where / "Game.srm").write_text("one")
+        del self.saves._retro_files         # the real one
         game = {**self.game, "install_path": str(roms)}
         self.assertEqual(list(self.saves._retro_files(game)[1]), ["autosave"])
         (where / "Game.srm").write_text("two")
         with self.assertRaisesRegex(ProviderError, "Game.sav and Game.srm"):
             self.saves._retro_files(game)
 
+    def setUp(self):
+        super().setUp()
+        self.romm = RomMServer()
+        self.library.providers["romm"] = SimpleNamespace(_auth=lambda: {"url": "http://romm.test", "token": "t"})
+        patch = mock.patch("mudosd.saves._http", self.http)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.save, self.clock = self.dir / "live/slot1.srm", self.dir / "live/slot1.rtc"
+        self.saves.service = lambda _g: "romm"
+        self.saves._retro_files = lambda _g: (self.dir / "live/slot1", {
+            s: p for s, p in (("autosave", self.save), ("autosave.rtc", self.clock)) if p.exists()})
+
+    def http(self, *args, **kw):
+        return self.romm.http(*args, **kw)
+
+    def play(self, text, clock=None):
+        """Start the game, play on, quit. Returns the save it started with."""
+        self.sync("down")
+        started = self.here()
+        for path, value in ((self.save, text), (self.clock, clock)):
+            if value:
+                self.romm.now += 60
+                path.write_text(value)
+                os.utime(path, (self.romm.now, self.romm.now))
+        self.sync("up")
+        return started
+
+    def sync(self, direction, force=False):
+        asyncio.run(self.saves._run(self.game, direction, force=force))
+        return self.state["saves:romm:1"]["state"]
+
+    def asked(self):
+        return sum(c.args[0] == "saves.conflict" for c in self.saves.ctx.rpc.notify.call_args_list)
+
+    def test_two_consoles_in_turn_are_never_asked(self):
+        self.play("A 1h", "a")
+        self.romm.put("B 2h")
+        self.romm.put("b", "autosave.rtc", "G.rtc")
+        self.assertEqual(self.play("A 3h", "a3"), "B 2h")
+        self.play("A 4h")
+        self.play("A 5h", "a5")
+        self.romm.put("B 6h")
+        self.assertEqual(self.play(None), "B 6h")
+        self.assertEqual((self.romm.text(), self.asked(), self.sync("up")), ("B 6h", 0, "synced"))
+
+    def test_both_played_asks_whichever_date_is_newer(self):
+        for later in ("here", "there"):
+            with self.subTest(later):
+                self.romm.rows.clear()
+                self.play("base " + later)
+                self.romm.put("B 9h", at=self.romm.now + (500 if later == "there" else 1))
+                self.here("A 20h")
+                os.utime(self.save, (self.romm.now + 100,) * 2)
+                self.assertEqual([self.sync("down"), self.sync("up")], ["conflict"] * 2)
+                self.assertEqual((self.here(), self.romm.text()), ("A 20h", "B 9h"))
+        self.assertEqual(self.sync("up", force=True), "synced")
+        self.assertEqual(self.romm.text(), "A 20h")
+        self.assertEqual(self.play("A 21h"), "A 20h")
+        self.romm.put("B 22h")
+        self.here("A 23h")
+        self.assertEqual(self.sync("down"), "conflict")
+        self.assertEqual((self.sync("down", force=True), self.here()), ("synced", "B 22h"))
+        self.assertIn("A 23h", self.copies())
+
+    def test_different_saves_that_never_met_ask(self):
+        self.romm.put("B 9h")
+        self.here("A 20h")
+        self.assertEqual(self.sync("down"), "conflict")
+        self.saves._set_state("romm:1", rommAgreed={"device": "another server's", "slots": {
+            "autosave": {"here": _md5(self.save), "there": "x"}}})
+        self.assertEqual(self.sync("down"), "conflict")
+
+    def test_same_save_on_both_sides_is_agreed(self):
+        self.romm.put("same")
+        self.here("same")
+        self.assertEqual(self.sync("down"), "synced")
+        self.assertEqual(self.play("A 2h"), "same")
+        self.assertEqual((self.romm.text(), self.asked()), ("A 2h", 0))
+
+    def test_unconfirmed_download_stays_and_is_told_later(self):
+        self.play("A 1h")
+        self.romm.put("B 2h")
+        self.romm.fails["/downloaded"] = 500
+        self.assertEqual((self.sync("down"), self.here()), ("synced", "B 2h"))
+        self.assertIn("untold", self.state["saves:romm:1"]["rommAgreed"]["slots"]["autosave"])
+        self.romm.fails.clear()
+        self.assertEqual(self.play("A 3h"), "B 2h")
+        self.assertEqual((self.romm.text(), self.asked()), ("A 3h", 0))
+        self.assertNotIn("untold", self.state["saves:romm:1"]["rommAgreed"]["slots"]["autosave"])
+
+    def test_several_files_all_come_down_or_none(self):
+        self.play("A 1h", "a")
+        for data, slot, name in (("B 9h", "autosave", "G.srm"), ("b", "autosave.rtc", "G.rtc")):
+            last = self.romm.put(data, slot, name)
+        for part in (f"{last['id']}/content", f"{last['id'] - 1}/content"):
+            self.romm.log.clear()
+            self.romm.fails = {part: 500}
+            with self.assertLogs("mudosd.saves", "WARNING"):
+                self.assertEqual(self.sync("down"), "error")
+            self.assertEqual((self.here(), self.clock.read_text()), ("A 1h", "a"))
+            self.assertNotIn("downloaded", self.romm.log)
+        with mock.patch("mudosd.saves.os.utime", side_effect=[None, OSError(5, "gone")]), \
+                self.assertLogs("mudosd.saves", "WARNING"):
+            self.assertEqual(self.sync("down"), "error")
+        self.assertEqual((self.here(), self.clock.read_text()), ("A 1h", "a"))
+        self.assertNotIn("downloaded", self.romm.log)
+        self.assertEqual(sorted(p.name for p in self.save.parent.iterdir()), ["slot1.rtc", "slot1.srm"])
+        self.romm.fails.clear()
+        self.assertEqual((self.play("A 10h", "a10"), self.romm.text(), self.asked()), ("B 9h", "A 10h", 0))
+
+    def test_another_console_saves_while_this_one_sends(self):
+        self.play("A 1h")
+        self.here("A 2h")
+        real = self.romm.upload
+
+        def upload(*args):
+            self.romm.upload = real
+            self.romm.put("B 9h")
+            return real(*args)
+        self.romm.upload = upload
+        self.assertEqual((self.sync("up"), self.romm.text()), ("conflict", "B 9h"))
+
+    def test_a_slot_of_another_name_never_replaces_the_save(self):
+        self.romm.put("old", "quicksave", "G.srm")
+        self.sync("down")
+        self.assertEqual(self.here(), "old")            # nothing here yet: better than none
+        self.play("A 5h")
+        self.romm.put("older still", "quicksave", "G.srm")
+        self.assertEqual((self.sync("down"), self.here()), ("synced", "A 5h"))
+
     def test_a_download_stopped_at_launch_writes_nothing_later(self):
         release, fetching = threading.Event(), threading.Event()
+        self.play("mine")
+        self.romm.put("cloud")
 
-        def call(_method, path, *_a, raw=False, **_k):
-            if raw:
+        def http(url, *args, **kw):
+            if url.endswith("/content"):
                 fetching.set()
                 release.wait(5)
-                return b"cloud"
-            return {"session_id": 1, "operations": [
-                {"action": "download", "save_id": 1, "file_name": "x.srm", "slot": "autosave"}]}
-        self.saves._device = mock.AsyncMock(return_value="d")
-        self.saves._romm_call = call
-        self.saves._retro_files = lambda _g: (self.dir / "live/Game", {"autosave": self.save})
-        self.here("mine")
+            return self.romm.http(url, *args, **kw)
+        self.http = http
 
         async def go():
             work = asyncio.create_task(self.saves._romm(self.game, "down", False))
@@ -401,8 +530,10 @@ class RomM(Case):
             release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await work
-        asyncio.run(go())
+        with mock.patch("mudosd.saves._http", http):
+            asyncio.run(go())
         self.assertEqual(self.here(), "mine")
+        self.assertEqual([p.name for p in self.save.parent.iterdir()], ["slot1.srm"])
 
 
 if __name__ == "__main__":

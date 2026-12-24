@@ -1015,86 +1015,171 @@ class CloudSaves:
 
     async def _romm(self, game: dict, direction: str, force: bool) -> int | None:
         device = await self._device()
+        known = self._state(game["id"]).get("rommAgreed") or {}
+        slots = known.get("slots", {}) if known.get("device") == device else {}
         stop = threading.Event()
-        work = asyncio.ensure_future(asyncio.to_thread(self._romm_sync, game, device, direction, force, stop))
+        work = asyncio.ensure_future(asyncio.to_thread(self._romm_sync, game, device, direction, force, slots, stop))
         try:
-            return await asyncio.shield(work)
+            files, slots = await asyncio.shield(work)
         except asyncio.CancelledError:      # it must not write a save into a game that has started
             stop.set()
             await asyncio.gather(work, return_exceptions=True)
             raise
+        self._set_state(game["id"], rommAgreed={"device": device, "slots": slots})
+        return files
 
-    def _romm_sync(self, game: dict, device: str, direction: str, force: bool,
-                   stop: threading.Event | None = None) -> int:
-        """In a worker thread: no database here."""
+    def _romm_sync(self, game: dict, device: str, direction: str, force: bool, known: dict,
+                   stop: threading.Event | None = None) -> tuple[int, dict]:
+        """In a worker thread: no database here. ``known`` is what both sides
+        held after the last sync, {slot: {"here": hash, "there": hash}}, and
+        "untold" with the id of a download RomM has not been told of yet.
+        Returns the number of files, and that again as it is now."""
         rom_id = int(game["extra"]["rom_id"])
         stem, local = self._retro_files(game)
+        agreed = {slot: dict(was) for slot, was in known.items()}
+        self._romm_tell(device, agreed)
         mine = [{"rom_id": rom_id, "file_name": p.name, "slot": slot, "emulator": "retroarch",
                  "content_hash": _md5(p), "updated_at": _iso(p.stat().st_mtime), "file_size_bytes": p.stat().st_size}
                 for slot, p in local.items()]
+        holds = {m["slot"]: m["content_hash"] for m in mine}
         # Coming down, saves only the server has are wanted too (a new
         # console, or after a reinstall): RomM lists those only if asked.
         plan = self._romm_call("POST", "/api/sync/negotiate", {"device_id": device, "saves": mine, "rom_ids": [rom_id],
                                                                "restore_unlisted": direction == "down"})
-        done = failed = 0
-        snapped, copy = False, None
-        conflicts = [op for op in plan["operations"] if op["action"] == "conflict"]
-        if conflicts and not force:
-            self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
-                            {"operations_completed": 0, "operations_failed": 0})
-            raise SyncConflict("Saves changed both on this console and on RomM.")
-        for op in plan["operations"]:
-            action = op["action"]
-            if action == "conflict":
-                action = "download" if direction == "down" else "upload"
+        # RomM says which side to take, but by date when another device sent
+        # the save. What was the same on both sides tells who changed since.
+        up, down, here, there = [], [], False, False
+        taken = set(local)
+        # The slots Mudos uses first, then the newest of any others.
+        ops = sorted(plan["operations"], key=lambda op: op.get("server_updated_at") or "", reverse=True)
+        for op in sorted(ops, key=lambda op: not (op.get("slot") or "autosave").startswith("autosave")):
             slot = op.get("slot") or "autosave"
-            try:
-                if action == "download" and direction == "down" and op.get("save_id"):
-                    ext = Path(op["file_name"]).suffix.lower()
-                    vmu = slot.startswith("autosave.") and VMU_SUFFIX.fullmatch(slot[len("autosave"):])
-                    if ext not in RETRO_SAVES and not vmu:
-                        continue        # another emulator's save (a zip of a folder): not RetroArch's
-                    target = local.get(slot) or (stem.parent / (stem.name + slot[len("autosave"):]) if vmu
-                                                 # Not with_suffix: "Dr. Mario (v1.2)" has dots of its own.
-                                                 else stem.with_name(stem.name + ext))
-                    if not snapped:
-                        # Once, before the first download: a snapshot per slot
-                        # would rotate the earlier history out (P2-9).
-                        copy = self.snapshot(game["id"], [p for p in local.values()])
-                        snapped = True
+            has, was = holds.get(slot), agreed.get(slot, {})
+            if not op.get("save_id"):               # RomM has none
+                if op["action"] == "upload" and has:
+                    here = here or has != was.get("here")
+                    up.append((slot, op))
+                continue
+            theirs = op.get("server_content_hash") or op["save_id"]
+            if has and (has == theirs or (op["action"] == "no_op" and not op.get("server_content_hash"))):
+                if was.get("here") != has or was.get("there") != theirs:
+                    agreed[slot] = {"here": has, "there": theirs, "untold": op["save_id"]}
+                continue
+            if "untracked" in (op.get("reason") or ""):     # the player turned it off for this console
+                continue
+            changed = theirs != was.get("there")
+            if has and has != was.get("here"):
+                here = True
+                up.append((slot, op))
+            elif has and force and direction == "up":
+                up.append((slot, op))
+            if changed or not has or (force and direction == "down"):
+                target = self._romm_target(op, stem, local, taken)
+                if target or has:
+                    there = there or changed
+                    down.append((slot, op, target))
+        done, wanted = 0, down if direction == "down" else up
+        copy, parts, placed = None, [], []
+        try:
+            if here and there and not force:
+                raise SyncConflict("Saves changed both on this console and on RomM.")
+            if direction == "down" and down:
+                # Once, before the first: a snapshot per slot would rotate
+                # the earlier history out (P2-9).
+                copy = self.snapshot(game["id"], list(local.values()))
+                for slot, op, target in down:
+                    if not target:
+                        raise ProviderError("The save on RomM is another emulator's. It can't be used here.")
                     content = self._romm_call("GET", f"/api/saves/{op['save_id']}/content", raw=True)
-                    if stop is not None and stop.is_set():
-                        raise ProviderError("The last sync did not finish.")
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = target.with_suffix(target.suffix + ".part")
+                    tmp = target.with_name(target.name + ".part")
+                    parts.append((tmp, target, slot, op))
                     tmp.write_bytes(content)
+                if stop is not None and stop.is_set():
+                    raise ProviderError("The last sync did not finish.")
+                for tmp, target, slot, op in parts:     # only now that every file is here
                     tmp.replace(target)
+                    placed.append(target)
                     when = _when(op.get("server_updated_at"))
                     if when:
                         os.utime(target, (when, when))
-                    self._romm_call("POST", f"/api/saves/{op['save_id']}/downloaded?device_id={device}")
+                    agreed[slot] = {"here": _md5(target), "untold": op["save_id"],
+                                    "there": op.get("server_content_hash") or op["save_id"]}
                     done += 1
-                elif action == "upload" and direction == "up" and slot in local:
-                    path = local[slot]
-                    boundary = uuid.uuid4().hex
-                    quoted = path.name.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
-                    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"saveFile\"; "
-                            f"filename=\"{quoted}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
-                        + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-                    query = urllib.parse.urlencode({"rom_id": rom_id, "emulator": "retroarch", "slot": slot,
-                                                    "device_id": device, "content_hash": _md5(path),
-                                                    "session_id": plan["session_id"], "overwrite": "true",
-                                                    # RomM keeps the last few of each slot: history there too.
-                                                    "autocleanup": "true", "autocleanup_limit": KEEP_SNAPSHOTS})
-                    self._romm_call("POST", f"/api/saves?{query}", data=body,
-                                    headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+            elif direction == "up":
+                for slot, op in up:
+                    sent = _md5(local[slot])
+                    answer = self._romm_upload(rom_id, slot, local[slot], device, plan["session_id"], force)
+                    agreed[slot] = {"here": sent, "there": answer.get("content_hash") or answer.get("id")}
                     done += 1
-            except (ProviderError, OSError, http.client.HTTPException):
-                failed += 1
-                self._undo(copy)        # not some files of one save and some of another
-                self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
-                                {"operations_completed": done, "operations_failed": failed})
-                raise
-        self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
-                        {"operations_completed": done, "operations_failed": failed})
-        return len(self._retro_files(game)[1])
+        except Exception as err:
+            for tmp, *_ in parts:
+                tmp.unlink(missing_ok=True)
+            if placed:                  # not some files of one save and some of another
+                for path in placed:
+                    path.unlink(missing_ok=True)
+                self._undo(copy)
+            self._romm_done(plan, 0 if placed else done, 0 if isinstance(err, SyncConflict) else len(wanted) - done)
+            raise
+        self._romm_tell(device, agreed)
+        self._romm_done(plan, done, 0)
+        return len(self._retro_files(game)[1]), agreed
+
+    @staticmethod
+    def _romm_target(op: dict, stem: Path, local: dict[str, Path], taken: set[str]) -> Path | None:
+        """The file a save on RomM belongs in here; None if RetroArch has no
+        use for it. ``taken``: the slots that have a file, or will."""
+        slot, ext = op.get("slot") or "autosave", Path(op["file_name"]).suffix.lower()
+        if slot.startswith("autosave.") and VMU_SUFFIX.fullmatch(slot[len("autosave"):]):
+            ext = slot[len("autosave"):]
+        elif ext not in RETRO_SAVES:
+            return None                 # another emulator's save (a zip of a folder)
+        elif slot != "autosave" and not slot.startswith("autosave."):
+            if _retro_slot(ext) in taken:
+                return None             # a slot named by another app never goes over the save here
+            taken.add(_retro_slot(ext))
+        taken.add(slot)
+        # Not with_suffix: "Dr. Mario (v1.2)" has dots of its own.
+        return local.get(slot) or stem.with_name(stem.name + ext)
+
+    def _romm_upload(self, rom_id: int, slot: str, path: Path, device: str, session: int, force: bool) -> dict:
+        boundary = uuid.uuid4().hex
+        quoted = path.name.replace('"', "%22").replace("\r", "%0D").replace("\n", "%0A")
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"saveFile\"; "
+                f"filename=\"{quoted}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() \
+            + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
+        query = {"rom_id": rom_id, "emulator": "retroarch", "slot": slot, "device_id": device,
+                 "content_hash": _md5(path), "session_id": session,
+                 # RomM keeps the last few of each slot: history there too.
+                 "autocleanup": "true", "autocleanup_limit": KEEP_SNAPSHOTS}
+        if force:       # only when the player chose: without it RomM refuses to replace a save this console never saw
+            query["overwrite"] = "true"
+        try:
+            return self._romm_call("POST", f"/api/saves?{urllib.parse.urlencode(query)}", data=body,
+                                   headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}) or {}
+        except ProviderError as err:
+            if getattr(err.__cause__, "code", 0) == 409:
+                raise SyncConflict("Saves changed both on this console and on RomM.") from err
+            raise
+
+    def _romm_tell(self, device: str, agreed: dict) -> None:
+        """Tell RomM which of its saves this console holds. The saves are in
+        place whatever it answers, so what fails is told at the next sync."""
+        for was in agreed.values():
+            if "untold" not in was:
+                continue
+            try:
+                # In the body: RomM answers 422 to a device_id in the address.
+                self._romm_call("POST", f"/api/saves/{was['untold']}/downloaded",
+                                {"device_id": device, "content_hash": was["here"]})
+            except (ProviderError, OSError, http.client.HTTPException) as err:
+                if getattr(err.__cause__, "code", 0) != 404:        # 404: that version is gone
+                    log.info("RomM was not told of a download, it will be at the next sync: %s", err)
+                    continue
+            del was["untold"]
+
+    def _romm_done(self, plan: dict, done: int, failed: int) -> None:
+        """Close RomM's record of this sync: for its own list, nothing depends on it."""
+        with contextlib.suppress(ProviderError, OSError, http.client.HTTPException):
+            self._romm_call("POST", f"/api/sync/sessions/{plan['session_id']}/complete",
+                            {"operations_completed": done, "operations_failed": failed})
