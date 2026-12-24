@@ -312,8 +312,8 @@ def scan_wifi() -> list[dict[str, Any]]:
         parts = nmcli_fields(line)
         if len(parts) < 4:
             continue
-        ssid = parts[0].strip()
-        if not ssid:
+        ssid = parts[0]         # exactly: "Home " is another network than "Home"
+        if not ssid.strip():
             continue
         try:
             sig = int(parts[1] or 0)

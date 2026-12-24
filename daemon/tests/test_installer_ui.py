@@ -71,6 +71,11 @@ class LateAnswers(unittest.TestCase):
 
 @unittest.skipUnless(ui, "requires GTK 4 and libadwaita")
 class Wifi(unittest.TestCase):
+    def test_spaces_around_a_name_are_part_of_it(self):
+        said = "Home :70:WPA2:no\nHome:60:WPA2:no\n  :50::no\n::50::no\n"
+        with patch.object(ui.subprocess, "run", return_value=SimpleNamespace(stdout=said, returncode=0)):
+            self.assertEqual([n["ssid"] for n in ui.scan_wifi()], ["Home ", "Home"])
+
     def test_names_with_colons(self):
         self.assertEqual(ui.nmcli_fields(r"Caf\: 5G\\x:70:WPA2:no"), ["Caf: 5G\\x", "70", "WPA2", "no"])
         self.assertEqual(ui.nmcli_fields(":50::no"), ["", "50", "", "no"])
