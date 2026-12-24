@@ -63,6 +63,22 @@ void Backend::connectToDaemon() {
 
 void Backend::onConnected() {
     qCInfo(lcBackend) << "connected to" << m_socket.serverName();
+    // What the last connection left half sent: in front of the first answer it
+    // made that unreadable, and the shell waited for the service for good.
+    m_buffer.clear();
+    ++m_connection;
+    greet();
+}
+
+// Run again a little later, unless the connection has changed by then (the
+// next one asks everything afresh).
+void Backend::askAgain(const std::function<void()> &ask) {
+    QTimer::singleShot(2000, this, [this, ask, connection = m_connection] {
+        if (connection == m_connection && m_socket.state() == QLocalSocket::ConnectedState) ask();
+    });
+}
+
+void Backend::greet() {
     // A preview shell (MUDOS_READONLY) must not hand over its own display:
     // games would open there, not on the console.
     const bool readOnly = qEnvironmentVariableIsSet("MUDOS_READONLY");
@@ -76,7 +92,11 @@ void Backend::onConnected() {
     callNative("session.hello", {{"env", env}, {"version", QCoreApplication::applicationVersion()},
                                  {"readonly", readOnly}, {"fresh", !s_greeted}},
                [this](const QJsonValue &result, const QString &err) {
-                   if (!err.isEmpty()) return;
+                   if (!err.isEmpty()) {
+                       qCWarning(lcBackend) << "greeting refused:" << err;
+                       askAgain([this] { greet(); });
+                       return;
+                   }
                    s_greeted = true;
                    m_ready = true;
                    m_running = previewValue("IDLE").isEmpty() ? result.toObject().value("running").toVariant() : QVariant();
@@ -95,10 +115,21 @@ void Backend::onConnected() {
 }
 
 void Backend::reloadAll() {
-    callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
-        if (err.isEmpty()) m_games->reset(result.toArray());
-    });
+    reloadGames();
     reloadProviders();
+}
+
+// Refused (the service still busy starting), it is asked again: without that
+// the library stayed empty until the next restart.
+void Backend::reloadGames() {
+    callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
+        if (err.isEmpty()) {
+            m_games->reset(result.toArray());
+            return;
+        }
+        qCWarning(lcBackend) << "library not ready:" << err;
+        askAgain([this] { reloadGames(); });
+    });
 }
 
 // The store list. On a console's first boot the daemon can be busy setting
@@ -193,7 +224,10 @@ void Backend::onReadyRead() {
             continue;
         }
         const auto pending = m_pending.take(msg.value("id").toInt());
-        const QString err = msg.value("error").toObject().value("message").toString();
+        QString err = msg.value("error").toObject().value("message").toString();
+        // An error without words (a bare timeout) is still one: taken for a
+        // success, a failed install said "Added to downloads".
+        if (err.isEmpty() && msg.contains("error")) err = QStringLiteral("The console service had a problem");
         const QJsonValue result = msg.value("result");
         // Development: MUDOS_SLOW_REPLIES=<ms> holds every reply that long, to
         // see each screen's loading state (docs/pop-in-inventory.md, "Check").
@@ -234,9 +268,7 @@ void Backend::handleNotification(const QString &method, const QJsonValue &params
         m_games->apply(obj.value("games").toArray(), obj.value("removed").toArray());
     } else if (method == "library.reset") {
         // The first library build ran quietly: take its result in one go.
-        callNative("library.list", {}, [this](const QJsonValue &result, const QString &err) {
-            if (err.isEmpty()) m_games->reset(result.toArray());
-        });
+        reloadGames();
     } else if (method == "game.state") {
         m_running = previewValue("IDLE").isEmpty() ? params.toVariant() : QVariant();
         emit runningChanged();

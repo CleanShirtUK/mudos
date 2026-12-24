@@ -986,6 +986,10 @@ void Gamepad::setPointerItem(QQuickItem *item) {
     if (item == m_pointerItem) return;
     m_pointerItem = item;
     if (item) {
+        // The stick is the pointer's from here, its release included: one held
+        // as the page opened went on pressing Down after it was let go.
+        m_repeat.stop();
+        m_repeatKey = 0;
         m_pointerPos = QPointF(item->width() / 2, item->height() / 2);
         emit pointerPosChanged();
         sendMouse(QEvent::MouseMove, Qt::NoButton, Qt::NoButton);
