@@ -6,8 +6,9 @@ Item {
     id: root
     // sound: the toast's own sound (toast-friend, achievement, install-done…);
     // otherwise toast, or error for a bad one.
-    function show(text, kind, artwork, sound) {
-        model.append({ text: text, kind: kind, artwork: artwork || "", born: Date.now(), leaving: false })
+    // hold: how long it stays, in ms (a more urgent one stays longer).
+    function show(text, kind, artwork, sound, hold) {
+        model.append({ text: text, kind: kind, artwork: artwork || "", until: Date.now() + (hold || 5000), leaving: false })
         if (model.count > 4) model.remove(0)
         expiry.restart()
         Sounds.play(sound || (kind === "bad" ? "error" : "toast"))
@@ -21,9 +22,11 @@ Item {
         onTriggered: {
             // Each drains away (leaving) before it goes, the rest sliding up.
             const now = Date.now()
-            for (let i = 0; i < model.count; i++)
-                if (now - model.get(i).born > 5000) model.setProperty(i, "leaving", true)
-            while (model.count && now - model.get(0).born > 5000 + root.drain) model.remove(0)
+            for (let i = model.count - 1; i >= 0; i--) {
+                const over = now - model.get(i).until
+                if (over > root.drain) model.remove(i)
+                else if (over > 0) model.setProperty(i, "leaving", true)
+            }
             if (!model.count) stop()
         }
     }

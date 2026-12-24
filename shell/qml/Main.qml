@@ -186,9 +186,9 @@ Window {
     // window, and this one is behind the game) a toast goes to the notifier
     // window gamescope draws above everything; on the console's own home
     // window it would never be seen (OBS-09: Controls errors went unseen).
-    function toast(text, kind, artwork, sound) {
+    function toast(text, kind, artwork, sound, hold) {
         const overGame = runningId !== "" && Gamescope.available && (Gamescope.gameInFront || guideOpen)
-        ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork, sound)
+        ;(overGame ? gameToasts : toasts).show(text, kind || "info", artwork, sound, hold)
     }
     function gameImage(id) {
         const g = id && Backend.games.get(id)
@@ -965,6 +965,25 @@ Window {
         repeat: true
         onTriggered: home.loadHandheldStatus()
     }
+    // The handheld's own battery running low: once at each level (BatteryAlerts),
+    // over the game too. Held back while nobody could see it: behind the boot
+    // splash, or with the display off; it is then said on waking.
+    BatteryAlerts { id: batteryAlerts }
+    function checkBattery() {
+        if (!bootSplash.done || idleStage === 2) return
+        const battery = Ui.handheldStatus && Ui.handheldStatus.battery
+        const level = batteryAlerts.take(battery)
+        if (!level) return
+        const left = qsTr("%1%").arg(Format.number(battery.percent))
+        if (level === 20) toast(qsTr("Battery at %1").arg(left), "info", "", "", 6000)
+        else if (level === 10) toast(qsTr("Battery low: %1 left. Plug in soon.").arg(left), "warn", "", "controller-low", 9000)
+        else toast(qsTr("Battery almost empty: %1 left. Save your game and plug in now.").arg(left), "bad", "", "", 15000)
+    }
+    onIdleStageChanged: checkBattery()
+    Connections {
+        target: Ui
+        function onHandheldStatusChanged() { home.checkBattery() }
+    }
 
     property var homePage: null
     Component { id: homeComponent; HomePage { shell: home } }
@@ -1586,7 +1605,7 @@ Window {
     // ---- starting up: the boot splash, and recovery when it is needed ---------
     BootSplash {
         id: bootSplash
-        onFinished: { home.checkOnboarding(); home.focusContent() }
+        onFinished: { home.checkOnboarding(); home.focusContent(); home.checkBattery() }
     }
     Loader {
         id: recovery
