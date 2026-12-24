@@ -64,6 +64,49 @@ class Reset(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in db.parent.iterdir()), ["library.db.damaged"])
         self.assertFalse((self.home / ".config/mudos/mudos-shell.conf").exists())
 
+    def test_every_damaged_database_is_kept_with_what_was_not_in_it_yet(self):
+        """A second reset replaced the first damaged copy, and the -wal, often
+        the only good part, was deleted."""
+        folder = self.home / ".local/share/mudos"
+        db = folder / "library.db"
+        for name in ("library.db.damaged", "library.db.damaged-2"):
+            con = sqlite3.connect(db)
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+            con.execute("CREATE TABLE IF NOT EXISTS games (id TEXT)")
+            con.commit()
+            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            con.execute("INSERT INTO games VALUES ('only in the wal')")
+            con.commit()
+            wal = (folder / "library.db-wal").read_bytes()
+            con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            con.close()
+            data = bytearray(db.read_bytes())
+            data[4096:] = b"\xff" * (len(data) - 4096)
+            db.write_bytes(data)
+            self.run_reset("settings")
+            self.assertFalse(db.exists())
+            self.assertEqual((folder / name).read_bytes(), data)
+            self.assertEqual((folder / f"{name}-wal").read_bytes(), wal)
+        self.assertTrue((folder / "library.db.damaged").exists())
+
+    def test_only_damage_sets_it_aside(self):
+        db = self.home / ".local/share/mudos/library.db"
+        con = sqlite3.connect(db)
+        con.execute("DROP TABLE settings")
+        con.commit()
+        con.close()
+        self.run_reset("settings")
+        self.assertTrue(db.exists())
+        from importlib.machinery import SourceFileLoader
+        reset = SourceFileLoader("mudos_reset_damage", str(SCRIPT)).load_module()
+        for code, damage in ((sqlite3.SQLITE_CORRUPT, True), (sqlite3.SQLITE_CORRUPT_INDEX, True),
+                             (sqlite3.SQLITE_NOTADB, True), (sqlite3.SQLITE_IOERR_READ, False),
+                             (sqlite3.SQLITE_BUSY, False), (sqlite3.SQLITE_CONSTRAINT, False), (None, False)):
+            err = sqlite3.DatabaseError("x")
+            err.sqlite_errorcode = code
+            self.assertEqual(reset.is_damage(err), damage, code)
+
     def test_damage_outside_the_settings_is_found_too(self):
         db = self.home / ".local/share/mudos/library.db"
         con = sqlite3.connect(db)

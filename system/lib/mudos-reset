@@ -72,13 +72,41 @@ def kept(key: str) -> bool:
     return key in KEEP or key.startswith(KEEP_PREFIXES)
 
 
+class Damaged(sqlite3.DatabaseError):
+    """quick_check found it."""
+
+
+def is_damage(err: sqlite3.Error) -> bool:
+    """What SQLite itself calls damage. Busy, a read error or a half-made
+    database is not: it stays where it is."""
+    return isinstance(err, Damaged) or \
+        (getattr(err, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def set_aside(db: Path) -> Path:
+    """Every damaged database is kept, with the changes SQLite had not yet put
+    into it, under a name of its own: a second one never replaces the first."""
+    n = 1
+    while True:
+        to = db.with_name(f"{db.name}.damaged" + (f"-{n}" if n > 1 else ""))
+        if not any(os.path.lexists(f"{to}{end}") for end in ("", "-wal", "-shm")):
+            break
+        n += 1
+    # The database last: cut off before that, the next reset does it again.
+    for end in ("-wal", "-shm", ""):
+        if os.path.lexists(f"{db}{end}"):
+            os.rename(f"{db}{end}", f"{to}{end}")
+    return to
+
+
 def reset_settings(h: Path) -> None:
     db = h / ".local/share/mudos/library.db"
     if db.is_file():
         con = sqlite3.connect(db)
+        damaged = False
         try:
             if (said := con.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
-                raise sqlite3.DatabaseError(f"damaged: {said}")     # not only the settings: any part of it
+                raise Damaged(f"damaged: {said}")     # not only the settings: any part of it
             keys = [r[0] for r in con.execute("SELECT key FROM settings")]
             gone = [k for k in keys if not kept(k)]
             con.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in gone])
@@ -87,14 +115,14 @@ def reset_settings(h: Path) -> None:
         except sqlite3.DatabaseError as err:
             # Damaged ("not a database", "malformed"), the console cannot
             # start and this reset is the way out: set aside, it is made anew.
-            # Busy or half made (OperationalError) is not damage.
             log(f"settings not cleared: {err}")
-            if not isinstance(err, sqlite3.OperationalError):
-                db.replace(db.with_name("library.db.damaged"))
-                for extra in ("library.db-wal", "library.db-shm"):
-                    db.with_name(extra).unlink(missing_ok=True)
+            if damaged := is_damage(err):
+                # Closing must not write the -wal into it and delete that.
+                con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
         finally:
             con.close()
+        if damaged:
+            log(f"kept as {set_aside(db).name}")
     cfg = h / ".config/mudos"
     # The shell's own preferences (theme, layout, home screen) and the
     # performance overlay's config: written again with defaults.
