@@ -146,6 +146,33 @@ class Keys(unittest.IsolatedAsyncioTestCase):
             await self.r.request_key(pub, "device", "One")
         self.assertFalse(self.r._keys_file.exists())
 
+    async def test_removing_a_device_offers_its_keys(self):
+        page = Companion(self.ctx, port=0)
+        self.ctx.remote = self.r
+        page._save_devices({d: {"token": "fake-" + d, "name": n} for d, n in (("a", "Laptop"), ("b", "Phone"))})
+        prints = {}
+        for name, device in (("one", "a"), ("two", "a"), ("three", "b")):
+            pub, prints[name] = make_key(name)
+            request = await self.r.request_key(pub, device, device)
+            await self.r.rpc_approve_key(request["requestId"])
+        old, prints["old"] = make_key("old")          # approved before Mudos kept the device
+        self.r._write(self.r._lines() + [old])
+
+        def listed():
+            return {d["id"]: [k["name"] for k in d["sshKeys"]] for d in page.rpc_status()["devices"]}
+        self.assertEqual(listed(), {"a": ["one", "two"], "b": ["three"]})
+        await self.r.rpc_remove_key(prints["one"])
+        self.assertEqual(listed(), {"a": ["two"], "b": ["three"]})
+
+        with mock.patch.object(self.r, "_write", side_effect=OSError(28, "No space left on device")), \
+             self.assertRaisesRegex(RpcError, "still paired"):
+            page.rpc_remove_device("a", remove_keys=True)
+        self.assertEqual(listed(), {"a": ["two"], "b": ["three"]})
+        page.rpc_remove_device("b")                   # as before: its key stays
+        page.rpc_remove_device("a", remove_keys=True)
+        self.assertEqual(listed(), {})
+        self.assertEqual([k["name"] for k in self.r.keys()], ["three", "old"])
+
     async def test_remove_device_discards_requests(self):
         pub, _ = make_key()
         request = await self.r.request_key(pub, "device", "One")

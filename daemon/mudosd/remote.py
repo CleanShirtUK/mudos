@@ -134,6 +134,21 @@ class RemoteAccess:
             out.append({"id": fp, "type": parts[idx], "name": " ".join(parts[idx + 2:]) or "Unnamed key"})
         return out
 
+    # Which paired device sent each key, so that removing the device can offer
+    # to remove them too. Keys approved before 24 Dec 2026 have no device.
+    def _key_devices(self) -> dict[str, str]:
+        return dict(self.ctx.db.setting("remote.keyDevices", {}) or {})
+
+    def _remember_keys(self, devices: dict[str, str]) -> None:
+        """For the keys the console still has: one removed by hand is forgotten."""
+        have = {k["id"] for k in self.keys()}
+        self.ctx.db.set_setting("remote.keyDevices", {k: d for k, d in devices.items() if k in have})
+
+    def device_keys(self, device_id: str) -> list[dict]:
+        """The SSH keys a paired device sent that still open this console."""
+        devices = self._key_devices()
+        return [k for k in self.keys() if devices.get(k["id"]) == device_id] if device_id in devices.values() else []
+
     @staticmethod
     def _public(request: dict) -> dict:
         return {k: request[k] for k in ("id", "name", "deviceName", "type", "fingerprint", "expiresAt")}
@@ -208,6 +223,7 @@ class RemoteAccess:
                 if len(keys) >= MAX_KEYS:
                     raise RpcError("The console already has the most keys it keeps: remove one first.")
                 self._write(self._lines() + [f"{request['type']} {request['blob']} {request['name']}"])
+                self._remember_keys({**self._key_devices(), request["fingerprint"]: request["deviceId"]})
                 log.info("remote access: SSH key %s approved", request["fingerprint"])
                 self.ctx.rpc.notify("remote.keyAdded", {"name": request["name"]})
             self._finish(request_id, "approved")
@@ -233,19 +249,24 @@ class RemoteAccess:
                 self._finish(request_id, "rejected")
         self.ctx.rpc.notify("remote.changed", self.status_now(self._enabled))
 
-    async def rpc_remove_key(self, key_id: str) -> dict:
+    def remove_keys(self, key_ids: set[str]) -> None:
         kept = []
         for line in self._lines():
             parts = line.split()
             idx = next((i for i, p in enumerate(parts) if p in KEY_TYPES), -1)
             try:
-                if idx >= 0 and idx + 1 < len(parts) and fingerprint(parts[idx + 1]) == key_id:
+                if idx >= 0 and idx + 1 < len(parts) and fingerprint(parts[idx + 1]) in key_ids:
                     continue
             except ValueError:
                 pass
             kept.append(line)
         self._write(kept)
-        log.info("remote access: SSH key %s removed", key_id)
+        self._remember_keys(self._key_devices())
+        for key_id in key_ids:
+            log.info("remote access: SSH key %s removed", key_id)
+
+    async def rpc_remove_key(self, key_id: str) -> dict:
+        self.remove_keys({key_id})
         return self._publish(await self._check_enabled())
 
     # ---- on / off -------------------------------------------------------------

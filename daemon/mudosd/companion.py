@@ -115,6 +115,7 @@ class Companion:
     def rpc_status(self) -> dict:
         pairing = bool((self._pair_code or self._pair_pin) and time.monotonic() < self._pair_until)
         base = f"http://{_lan_address()}:{self.port}"
+        remote = getattr(self.ctx, "remote", None)
         return {
             "running": self._server is not None,
             "url": base + "/",
@@ -122,7 +123,10 @@ class Companion:
             "pairPin": self._pair_pin if pairing else "",
             "pairExpires": max(0, int(self._pair_until - time.monotonic())) if pairing else 0,
             "devices": [{"id": k, "name": v.get("name", "Device"), "added": v.get("added", 0),
-                         "lastSeen": v.get("lastSeen", 0)} for k, v in self._devices().items()],
+                         "lastSeen": v.get("lastSeen", 0),
+                         # What it can still open the console with once removed here.
+                         "sshKeys": [{"id": s["id"], "name": s["name"]} for s in remote.device_keys(k)]
+                         if remote else []} for k, v in self._devices().items()],
         }
 
     def rpc_start_pairing(self) -> dict:
@@ -302,11 +306,19 @@ class Companion:
     def rpc_stop_pairing(self) -> None:
         self._pair_code, self._pair_pin, self._pair_until, self._pair_attempts = "", "", 0.0, 0
 
-    def rpc_remove_device(self, device_id: str) -> None:
+    def rpc_remove_device(self, device_id: str, remove_keys: bool = False) -> None:
+        """``remove_keys``: also the SSH keys it sent. Without it they stay
+        (``sshKeys`` in the status says which), and still open the console
+        while Remote access is on."""
         devices = self._devices()
         if devices.pop(device_id, None) is not None:
-            self._save_devices(devices)
             remote = getattr(self.ctx, "remote", None)
+            if remote is not None and remove_keys and (keys := remote.device_keys(device_id)):
+                try:
+                    remote.remove_keys({k["id"] for k in keys})
+                except OSError as err:      # nothing removed: the player can try again
+                    raise RpcError(f"The SSH keys could not be removed: {err.strerror}. The device is still paired.") from err
+            self._save_devices(devices)
             if remote is not None:
                 remote.revoke_device(device_id)
             self._push()
