@@ -45,6 +45,28 @@ class Redact(unittest.TestCase):
         key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\nafter"
         self.assertEqual(redact.redact(key), "<hidden>\nafter")
 
+    def test_launch_lines_of_an_earlier_version(self):
+        start = "Dec 24 12:00:00.1 mudos python3[7]: INFO mudosd.launcher: launch "
+        for argv in (["game", "+password", "s3cret"], ["game", "it's [s3cret]", '"s3cret"'], ["g", "a] (cwd=/s3cret"]):
+            for args in (repr(argv), repr(argv)[:-1], repr(argv) + " (cwd=/games)"):
+                with self.subTest(args=args):
+                    line = redact.redact(f"{start}emulation:snes/A: B [U].sfc: {args}\n")
+                    self.assertNotIn("s3cret", line)
+                    self.assertTrue(line.startswith(start + "emulation:snes/A: B"), line)
+                    self.assertTrue(line.endswith("\n"))
+        self.assertEqual(redact.redact(f"{start}steam:1: ['game', '-login', 's3cret'] (cwd=/games/A [x])"),
+                         f"{start}steam:1: <hidden> (cwd=/games/A [x])")
+        self.assertEqual(redact.redact(f"{start}detached steam:1: ['steam', 's3cret']"), f"{start}detached steam:1: <hidden>")
+        self.assertNotIn("s3cret", redact.redact("ignoring malformed launchArgs for steam:1 (-login 's3cret): No closing"))
+        new = start + "steam:1: umu-run, 3 arguments (cwd=/games/A)"
+        self.assertEqual(redact.redact(new), new)
+
+    def test_a_code_outside_an_address(self):
+        self.assertEqual(redact.redact("refused code=ab12 today"), "refused code=<hidden> today")
+        for text in ("Main process exited, code=killed, status=9/KILL", "code=exited, status=1", "code=404", "code=ENOENT",
+                     "code=0xc0000005", "status_code=404"):
+            self.assertEqual(redact.redact(text), text)
+
     def test_what_a_bug_report_needs_stays(self):
         for text in (
             "Started mudos-helper@remote-on.service", "user@1000.service: Failed", "Wrong password: try again",
@@ -84,9 +106,9 @@ class Redact(unittest.TestCase):
 
 class NotWrittenAtAll(unittest.TestCase):
     def test_a_launch_names_the_game_not_its_arguments(self):
-        shown = launcher._program(["/usr/bin/umu-run", "Z:\\games\\My Game.exe", "-login", "s3cret"])
-        self.assertEqual(shown, "umu-run My Game.exe (3 arguments)")
-        self.assertEqual(launcher._program(["/games/a/run", "s3cret"]), "run (1 arguments)")
+        shown = launcher._program(["/usr/bin/umu-run", "/games/My Game.exe", "-login", "s3cret.exe"])
+        self.assertEqual(shown, "umu-run, 3 arguments")
+        self.assertEqual(launcher._program(["/games/a/run", "s3cret"]), "run, 1 argument")
         self.assertEqual(launcher._program([]), "")
 
     def test_a_refused_ubisoft_sign_in(self):

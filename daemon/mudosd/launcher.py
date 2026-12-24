@@ -98,12 +98,11 @@ RETRY_SECONDS = 20         # a game flagged retry_quick_exit that ends sooner is
 
 
 def _program(argv: list[str]) -> str:
-    """What a launch runs, for the journal, which the player can export: the
-    program and the game's own file. Never the arguments, where a password or
-    a store's one-time sign-in can be."""
-    game = next((a for a in argv[1:] if a.lower().endswith((".exe", ".msi", ".appimage"))), "")
-    names = [re.split(r"[/\\]", a)[-1] for a in (argv[0], game) if a] if argv else []
-    return f"{' '.join(names)} ({len(argv) - 1} arguments)" if argv else ""
+    """What a launch runs, for the journal, which the player can export. Never
+    the arguments: a password or a store's one-time sign-in can be in them."""
+    if not argv:
+        return ""
+    return f"{Path(argv[0]).name}, {len(argv) - 1} argument{'' if len(argv) == 2 else 's'}"
 
 
 def unit_name(game_id: str) -> str:
