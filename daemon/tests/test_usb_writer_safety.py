@@ -4,6 +4,8 @@ is the one confirmed, and the staging daemon never outlives the app."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import runpy
@@ -124,7 +126,7 @@ class SeedPartition(unittest.TestCase):
         with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
                 patch.object(w["os"], "sync"), \
                 patch.dict(main.__globals__, {
-                    "verify_usb_target": lambda *_: None, "unmount_children": lambda *a, **k: None,
+                    "check_image": lambda *_: None, "verify_usb_target": lambda *_: None, "unmount_children": lambda *a, **k: None,
                     "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
                     "write_iso": lambda *_: (1, "d"), "verify_written_iso": lambda *a, **k: None,
                     "write_seed_partition": Mock(side_effect=FileNotFoundError("partprobe")),
@@ -134,6 +136,7 @@ class SeedPartition(unittest.TestCase):
         stages = [c.args[0] for c in events.call_args_list]
         self.assertIn("ISO ready; seed skipped", stages)
         self.assertEqual(stages[-1], "Done")
+        self.assertIn("Wi-Fi and settings could not be added", events.call_args.args[2])
 
 
 class ConfirmedDisk(unittest.TestCase):
@@ -164,7 +167,7 @@ class ConfirmedDisk(unittest.TestCase):
                 "--expect-size", "1", "--expect-serial", ""]
         with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
                 patch.object(w["subprocess"], "run", self._lsblk(16_000_000_000, "")), \
-                patch.dict(main.__globals__, {"write_iso": write, "emit": Mock()}):
+                patch.dict(main.__globals__, {"write_iso": write, "emit": Mock(), "check_image": Mock()}):
             self.assertEqual(main(), 3)
         write.assert_not_called()
 
@@ -179,6 +182,62 @@ class ConfirmedDisk(unittest.TestCase):
             self.assertIsNone(disks.same_drive(d))
         self.assertTrue(backup.large)
         self.assertFalse(d.large)
+
+
+class WrongImageOrDrive(unittest.TestCase):
+    """The drive is whole after a refusal: it was erased first, and only then
+    did the write fail (or "succeed" with half an image)."""
+
+    def write(self, image: bytes, drive: int):
+        w = _writer()
+        main = w["main"]
+        folder = Path(tempfile.mkdtemp())
+        (folder / "a.iso").write_bytes(image)
+        target = folder / "drive"
+        target.write_bytes(b"P" * drive)
+        argv = ["mudos-usb-writer", "--iso", str(folder / "a.iso"), "--device", str(target)]
+        with patch.object(sys, "argv", argv), patch.object(w["os"], "geteuid", return_value=0), \
+                contextlib.redirect_stderr(io.StringIO()) as err, \
+                patch.dict(main.__globals__, {
+                    "verify_usb_target": lambda *_: None, "unmount_children": lambda *a, **k: None,
+                    "open_target": lambda path, _r: os.open(path, os.O_RDWR), "emit": Mock(),
+                    "eject_usb": lambda _d: True}):
+            rc = main()
+        return rc, err.getvalue(), target.read_bytes() == b"P" * drive
+
+    def image(self, size=1 << 20, claimed=0, name=b"MUDOS_PC"):
+        data = bytearray(size)
+        data[32768:32774] = b"\x01CD001"
+        data[32808:32840] = name.ljust(32)
+        data[32848:32852] = ((claimed or size) // 2048).to_bytes(4, "little")
+        return bytes(data)
+
+    def test_refused_with_the_drive_untouched(self):
+        for image, drive, said in ((self.image(3 << 20), 1 << 20, "too small"),
+                                   (self.image(claimed=2 << 20), 4 << 20, "incomplete"),
+                                   (self.image(name=b"WINDOWS"), 4 << 20, "not a Mudos image"),
+                                   (b"x", 4 << 20, "not a Mudos image")):
+            rc, err, untouched = self.write(image, drive)
+            self.assertEqual((rc, untouched), (3, True), said)
+            self.assertIn(said, err)
+
+    def test_a_whole_image_is_written(self):
+        rc, err, untouched = self.write(self.image(), 4 << 20)
+        self.assertEqual((rc, err, untouched), (0, "", False))
+
+    def test_a_failure_while_writing_is_one_plain_line(self):
+        w = _writer()
+        main = w["main"]
+        src = Path(tempfile.mkdtemp()) / "a.iso"
+        src.write_bytes(b"x")
+        with patch.object(sys, "argv", ["w", "--iso", str(src), "--device", "/dev/sdx"]), \
+                patch.object(w["os"], "geteuid", return_value=0), contextlib.redirect_stderr(io.StringIO()) as err, \
+                patch.dict(main.__globals__, {
+                    "check_image": Mock(), "check_fits": Mock(), "verify_usb_target": lambda *_: None,
+                    "unmount_children": Mock(), "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
+                    "write_iso": Mock(side_effect=RuntimeError("USB drive disconnected.")), "emit": Mock()}):
+            self.assertEqual(main(), 1)
+        self.assertEqual(err.getvalue(), "USB drive disconnected. Create the stick again before using it.\n")
 
 
 class RootOnlyForTheDisk(unittest.TestCase):

@@ -119,7 +119,7 @@ class UsbCancellationTests(unittest.TestCase):
         with (patch.object(sys, "argv", argv), patch.object(writer["os"], "geteuid", return_value=0),
               patch.dict(main.__globals__, {"check_cancelled": lambda: None}),
               patch.dict(main.__globals__, {
-                  "verify_usb_target": lambda *_: None,
+                  "check_image": lambda *_: None, "verify_usb_target": lambda *_: None,
                   "unmount_children": lambda *a, **k: None,
                   "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
                   "write_iso": lambda *_: (5, "digest"),
