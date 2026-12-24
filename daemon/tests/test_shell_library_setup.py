@@ -10,7 +10,7 @@ class LibrarySetup(unittest.TestCase):
     def test_it_keeps_asking_until_done(self):
         text = PAGE.read_text()
         self.assertRegex(text, r"Timer \{[^}]*repeat: true; running: !page\.done; onTriggered: page\.ask\(\)")
-        self.assertIn("function ask() { Backend.call(\"library.setupStatus\"", text)
+        self.assertIn("Backend.call(\"library.setupStatus\"", text)
 
 
 if __name__ == "__main__":

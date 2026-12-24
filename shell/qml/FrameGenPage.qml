@@ -7,7 +7,7 @@ import Mudos
 // screen's refresh rate only loses real frames, and an emulator slows down).
 SubPage {
     id: page
-    title: "Frame generation"
+    title: qsTr("Frame generation")
     property var status: ({})
     readonly property var s: status.settings || {}
     readonly property var job: shell.jobFor(status.losslessId || "")
@@ -22,9 +22,9 @@ SubPage {
     }
     onStatusChanged: if (fetching && status.losslessInstalled) {
         fetching = false
-        shell.toast("Frame generation is ready", "good")
+        shell.toast(qsTr("Frame generation is ready"), "good")
     }
-    hints: [{ button: "a", text: "Change" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Change") }, { button: "b", text: qsTr("Back") }]
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => load()
@@ -39,20 +39,17 @@ SubPage {
         function onJobsChanged() { if (!page.job) page.load() }
     }
 
-    readonly property var flows: [{ value: 1.0, text: "Best (100%)" }, { value: 0.8, text: "Balanced (80%)" },
-                                  { value: 0.6, text: "Fast (60%)" }, { value: 0.4, text: "Fastest (40%)" }]
+    readonly property var flows: [{ value: 1.0, text: qsTr("Best") }, { value: 0.8, text: qsTr("Balanced") },
+                                  { value: 0.6, text: qsTr("Fast") }, { value: 0.4, text: qsTr("Fastest") }]
     function flowText(v) {
         const f = flows.find(x => Math.abs(x.value - v) < 0.01)
-        return f ? f.text : Math.round(v * 100) + "%"
+        return f ? f.text : qsTr("%1%").arg(Format.number(Math.round(v * 100)))
     }
 
-    asideMinHeight: 520
     aside: ({
-        title: "How it works",
-        about: "Lossless Scaling generates frames between the ones a game draws, so motion looks smoother: "
-             + "2× turns 30 fps into 60. It adds a little input delay, and works with most games: "
-             + "Windows games, most emulators and native versions.",
-        note: "Per game: the game's page › More… › Frame generation. While playing, the Guide menu changes the multiplier live." })
+        title: qsTr("How it works"),
+        about: qsTr("Makes slow games look smoother by drawing extra frames between the real ones. The game reacts to your buttons a little later. It uses Lossless Scaling, which you buy on Steam."),
+        note: qsTr("These settings do nothing until you turn it on for a game: open the game's page, then More, Frame generation.") })
 
     Column {
         anchors { left: parent.left; right: parent.right; top: parent.top }
@@ -68,12 +65,12 @@ SubPage {
             Text {
                 id: needText
                 anchors { fill: parent; margins: 20 }
-                text: page.fetching ? "Downloading Lossless Scaling's frame generation build through Steam…"
-                    : page.job ? "Installing Lossless Scaling: " + (page.job.stage || "")
-                                 + (page.job.progress >= 0 ? "  " + Math.round(page.job.progress * 100) + "%" : "")
+                text: page.fetching ? qsTr("Downloading Lossless Scaling from Steam…")
+                    : page.job ? (page.job.progress >= 0 ? qsTr("Installing Lossless Scaling: %1%").arg(Format.number(Math.round(page.job.progress * 100)))
+                                                              : qsTr("Installing Lossless Scaling…"))
                     : !page.status.layer || page.status.losslessInstalled ? (page.status.reason || "")
-                    : page.status.losslessOwned ? "Frame generation uses Lossless Scaling from your Steam library. Install it once (it is not shown as a game)."
-                    : "Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam, sign in to Steam here, and it appears."
+                    : page.status.losslessOwned ? qsTr("You have Lossless Scaling in your Steam library. Install it once to use frame generation.")
+                    : qsTr("Frame generation needs Lossless Scaling, which is not in your Steam library. Buy it on Steam and sign in to Steam here.")
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -91,21 +88,21 @@ SubPage {
                 if (!st.settings) return []
                 const rows = []
                 if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching)
-                    rows.push({ text: "Install Lossless Scaling", detail: "From Steam, about 10 MB", busy: Busy.text("lossless"),
+                    rows.push({ text: qsTr("Install Lossless Scaling"), detail: qsTr("About 10 MB"), busy: Busy.text("lossless"),
                                 action: () => Busy.run("lossless", qsTr("Starting the download…"), "framegen.installLossless", {}, () => page.fetching = true) })
                 const ready = !st.reason
-                rows.push({ text: "Multiplier", busy: Busy.about("framegen") === "multiplier" ? Busy.text("framegen") : "", detail: s.multiplier + "×", enabled: ready,
-                            action: () => options.choose({ label: "Multiplier", current: s.multiplier,
-                                choices: (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: m + "×",
-                                    detail: m === 2 ? "30 → 60 fps" : m === 3 ? "30 → 90 fps" : "30 → 120 fps" })),
+                rows.push({ text: qsTr("Frames shown"), busy: Busy.about("framegen") === "multiplier" ? Busy.text("framegen") : "", detail: qsTr("%1 times").arg(Format.number(s.multiplier)), enabled: ready,
+                            action: () => options.choose({ label: qsTr("Frames shown"), current: s.multiplier,
+                                choices: (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: qsTr("%1 times").arg(Format.number(m)),
+                                    subtitle: qsTr("%1 a second look like %2").arg(Format.number(30)).arg(Format.number(30 * m)) })),
                                 pick: (v) => page.set({ multiplier: v }) }) })
-                rows.push({ text: "Motion quality", busy: Busy.about("framegen") === "flowScale" ? Busy.text("framegen") : "", detail: page.flowText(s.flowScale), enabled: ready,
-                            action: () => options.choose({ label: "Motion quality", current: s.flowScale,
+                rows.push({ text: qsTr("Quality"), busy: Busy.about("framegen") === "flowScale" ? Busy.text("framegen") : "", detail: page.flowText(s.flowScale), enabled: ready,
+                            action: () => options.choose({ label: qsTr("Quality"), current: s.flowScale,
                                 choices: page.flows, pick: (v) => page.set({ flowScale: v }) }) })
-                rows.push({ text: "Performance mode", busy: Busy.about("framegen") === "performance" ? Busy.text("framegen") : "", detail: s.performance ? "On" : "Off", enabled: ready,
-                            action: () => options.choose({ label: "Performance mode", current: s.performance,
-                                choices: [{ value: true, text: "On", detail: "Lighter model, recommended here" },
-                                          { value: false, text: "Off", detail: "Slightly better quality" }],
+                rows.push({ text: qsTr("Use less graphics power"), busy: Busy.about("framegen") === "performance" ? Busy.text("framegen") : "", detail: s.performance ? qsTr("On") : qsTr("Off"), enabled: ready,
+                            action: () => options.choose({ label: qsTr("Use less graphics power"), current: s.performance,
+                                choices: [{ value: true, text: qsTr("On"), subtitle: qsTr("Best for this console") },
+                                          { value: false, text: qsTr("Off"), subtitle: qsTr("Looks slightly better") }],
                                 pick: (v) => page.set({ performance: v }) }) })
                 return rows
             }

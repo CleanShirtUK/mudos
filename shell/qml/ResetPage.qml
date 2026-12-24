@@ -7,46 +7,51 @@ import Mudos
 // The recovery menu has the same two.
 SubPage {
     id: page
-    title: "Reset"
+    title: qsTr("Reset")
     property bool working: false
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     Component.onCompleted: list.forceActiveFocus()
 
     function twice(question, body, yes, run) {
-        confirm.ask(question, body, "Continue", () => Qt.callLater(() =>
-            confirm.ask("Are you sure?", "This cannot be undone. The console restarts as soon as you confirm.", yes, () => {
+        confirm.ask(question, body, qsTr("Continue"), () => Qt.callLater(() =>
+            confirm.ask(qsTr("Are you sure?"), qsTr("This cannot be undone. The console restarts as soon as you confirm."), yes, () => {
                 page.working = true
                 run()
-                page.shell.toast("Working… the console restarts by itself.", "info")
+                page.shell.toast(qsTr("Working. The console restarts by itself."), "info")
             }, true)), true)
     }
 
     readonly property var items: [
-        { text: "Reset Mudos", subtitle: "Settings back to the start, and setup again",
+        { text: qsTr("Restart to recovery"), subtitle: qsTr("Opens the repair menu. Nothing is erased"),
           enabled: !page.working,
-          action: () => page.twice("Reset Mudos?",
-              "Mudos's settings and preferences go back to how they were at the start: theme, layout, frame generation, "
-              + "the overlay, the home screen" + (Ui.hardwareProfile === "bc250" ? ", and the BC-250's tuning (back to stock)" : "")
-              + ". Setup runs again. Your games, saves, sign-ins and downloads stay.",
-              "Reset and restart", () => Boot.resetMudos()),
-          panel: { title: "Reset Mudos",
-                   about: "For a fresh start without losing anything you have: games, saves, sign-ins and downloads stay. "
-                        + "Everything you chose in Mudos goes back to how it was, and setup runs again.",
-                   note: "The recovery menu has this too, for a console that will not reach Home." } },
-        { text: "Factory restore", subtitle: Boot.hasInstaller ? "Restart into the installer" : "Erase everything of yours", danger: true,
+          action: () => confirm.ask(qsTr("Restart to the repair menu?"),
+              qsTr("The console restarts. From there you can start it as usual, or go back to how it was before an update."),
+              qsTr("Restart"), () => { page.working = true; Sounds.play("power-off"); Boot.restartToRecovery() }, false),
+          panel: { title: qsTr("Restart to recovery"),
+                   about: qsTr("For when something is wrong: go back to how the console was before an update, or use the standard theme."),
+                   note: qsTr("If the console does not reach Home, hold View and Menu while it starts to get there.") } },
+        { text: qsTr("Reset settings"), subtitle: qsTr("Keeps your games, saves and sign-ins"),
           enabled: !page.working,
-          action: () => Boot.hasInstaller ? confirm.ask("Start the on-disk installer?",
-              "The console restarts into the installer. Your data stays until you confirm the reinstall there.",
-              "Restart into installer", () => Boot.factoryRestore(), true)
-            : page.twice("Factory restore?",
-              "Everything of yours is erased from this console: games, saves kept only here, sign-ins, Wi-Fi networks, "
-              + "paired controllers and all settings. Saves in a store's cloud or on your home server are not touched. "
-              + "The console then starts as new, at setup.",
-              "Erase everything and restart", () => Boot.factoryRestore()),
-          panel: { title: "Factory restore",
-                   about: Boot.hasInstaller ? "Reinstall Mudos from the recovery partition." : "Before giving the console away, or to start again from nothing: the console as it was "
-                        + "after it was installed.",
-                   note: "Saves in Steam Cloud, Epic, GOG, RomM or on your home server stay there." } },
+          action: () => page.twice(qsTr("Reset settings?"),
+              Ui.hardwareProfile === "bc250"
+              ? qsTr("Everything you chose in Mudos goes back to how it was, with the BC-250's cores, speeds and fan, and setup runs again. Your games, saves, sign-ins and downloads stay.")
+              : qsTr("Everything you chose in Mudos goes back to how it was, and setup runs again. Your games, saves, sign-ins and downloads stay."),
+              qsTr("Reset and restart"), () => Boot.resetMudos()),
+          panel: { title: qsTr("Reset settings"),
+                   about: qsTr("The theme, the home screen and everything else you chose go back to how they were, and setup runs again. Your games, saves, sign-ins and downloads stay.") } },
+        { text: Boot.hasInstaller ? qsTr("Reinstall Mudos") : qsTr("Erase everything"),
+          subtitle: Boot.hasInstaller ? qsTr("Restarts into the installer") : qsTr("Makes the console like new"), danger: true,
+          enabled: !page.working,
+          action: () => Boot.hasInstaller ? confirm.ask(qsTr("Restart into the installer?"),
+              qsTr("Nothing is erased until you confirm the reinstall there."),
+              qsTr("Restart"), () => { page.working = true; Boot.reinstall() }, true)
+            : page.twice(qsTr("Erase everything?"),
+              qsTr("Your games, sign-ins, Wi-Fi networks, paired controllers, settings, and the saves kept only on this console are erased. Saves kept online by a store or on a computer at home are not touched."),
+              qsTr("Erase everything and restart"), () => Boot.factoryRestore()),
+          panel: { title: Boot.hasInstaller ? qsTr("Reinstall Mudos") : qsTr("Erase everything"),
+                   about: Boot.hasInstaller ? qsTr("Installs Mudos again from the copy kept on this console.")
+                                            : qsTr("For giving the console away, or starting from nothing. Your games, sign-ins and settings are erased, and so are saves kept only on this console."),
+                   note: qsTr("Saves kept online by a store, or on a computer at home, stay there.") } },
     ]
     aside: (items[list.currentIndex] || items[0]).panel
 
@@ -56,5 +61,6 @@ SubPage {
         focus: true
         items: page.items
     }
+    ResetFailure { onHappened: (title, text) => { page.working = false; page.shell.notice(title, text) } }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: list }
 }

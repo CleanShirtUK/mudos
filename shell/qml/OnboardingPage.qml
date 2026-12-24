@@ -4,9 +4,9 @@ import Mudos
 // First start, a few quick steps: (1) welcome, and Wi-Fi if offline; the time
 // zone, unless a seed set it (B23), and regional formats; (2) store
 // accounts (each sign-in shows a code for the phone, and Y opens the phone
-// companion for keys and logins); (3) frame generation, optional, skipped
-// with one press; on a BC-250, guided tuning, the same; (last) ready, with
-// the buttons worth knowing. Saves brought on a USB stick are set up silently.
+// companion for keys and logins); (3) on a BC-250, guided tuning, optional,
+// skipped with one press; (last) ready, with the buttons worth knowing.
+// (Frame generation needs a paid program: it is in System, not here.) Saves brought on a USB stick are set up silently.
 // Accounts signed in on Mudos Desktop's USB creator (mudos-accounts.enc) wait
 // for their 6-digit PIN in a step of their own, right after the welcome.
 // Steam has a step of its own next: two codes in a row (its library, then
@@ -47,10 +47,10 @@ FocusScope {
     property var seedStatus: ({})
     function seedRows() {
         const accounts = (page.seedStatus.accounts || []).filter(a => a.id !== "settings")
-        const rows = accounts.slice(0, accounts.length > 6 ? 5 : 6).map(a => ({ label: a.name, value: qsTr("On unlock") }))
+        const rows = accounts.slice(0, accounts.length > 6 ? 5 : 6).map(a => ({ label: a.name, value: qsTr("Will be copied") }))
         if (accounts.length > 6) rows.push({ label: qsTr("And more"), value: qsTr("%1 accounts").arg(Format.number(accounts.length - 5)) })
         if ((page.seedStatus.accounts || []).some(a => a.id === "settings"))
-            rows.push({ label: qsTr("Settings"), value: qsTr("On unlock") })
+            rows.push({ label: qsTr("Settings"), value: qsTr("Will be copied") })
         return rows
     }
     property var unlocked: null
@@ -68,7 +68,6 @@ FocusScope {
                 page.pinAfter = at > 0 ? page.ids[at - 1] : "welcome"
                 page.askPin = true
                 page.step = Math.max(0, page.ids.indexOf("pin"))
-                Qt.callLater(() => pinEntry.forceActiveFocus())   // the same step number: no onStepChanged
             }
             page.seedChecked = true
         })
@@ -90,8 +89,12 @@ FocusScope {
                 pinEntry.messageBad = true
             } else if (r.ok) {
                 page.unlocked = r
+                // Copied, that is all that is known: a store can still ask again.
                 const n = (r.applied || []).filter(a => a.indexOf(":") < 0 && !a.endsWith("-runtime")).length
-                page.shell.toast(n === 1 ? qsTr("Signed in to 1 account") : qsTr("Signed in to %1 accounts").arg(Format.number(n)), "good")
+                const names = page.seedStatus.accounts || []
+                const failed = Object.keys(r.failed || {}).map(id => (names.find(a => a.id === id) || { name: id }).name)
+                if (failed.length) page.shell.toast(qsTr("Could not be copied: %1").arg(failed.join(", ")), "warn")
+                else page.shell.toast(n === 1 ? qsTr("1 account copied") : qsTr("%1 accounts copied").arg(Format.number(n)), "good")
                 page.past("pin")
             } else {
                 Sounds.play("pin-wrong")
@@ -118,7 +121,7 @@ FocusScope {
     readonly property bool steamClient: !!(steam && steam.client && steam.client.signedIn)
     function openSteam(clientOnly) {
         page.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: page.shell, provider: page.steam,
-                        clientOnly: clientOnly, numbered: true, onSignedIn: () => { page.step++ } })
+                        clientOnly: clientOnly, numbered: true, onSignedIn: () => page.past("steam") })
     }
     Timer {
         interval: 1000
@@ -128,57 +131,58 @@ FocusScope {
     }
     readonly property var ids: {
         const base = ["welcome"].concat(askSteam ? ["steam"] : [])
-                                .concat(askTime ? ["time"] : []).concat(["region", "accounts", "framegen"])
+                                .concat(askTime ? ["time"] : []).concat(["region", "accounts"])
                                 .concat(Ui.hardwareProfile === "bc250" ? ["bc250"] : []).concat(["ready"])
         if (!askPin) return base
         const after = Math.max(0, base.indexOf(pinAfter))
         return base.slice(0, after + 1).concat(["pin"]).concat(base.slice(after + 1))
     }
     readonly property string at: ids[step] || "ready"
-    property var frameGen: ({})
-    Component.onCompleted: { refreshFrameGen(); refreshTime(); refreshSeed(); checkSteam() }
+    Component.onCompleted: { refreshTime(); refreshSeed(); checkSteam() }
     function zoneLabel(id) {
         const z = (page.tz.zones || []).find(x => x.id === id)
-        return z ? (z.region === "Other" ? z.city : z.city + ", " + z.region) : ""
+        return z ? z.city : ""
     }
-    function refreshFrameGen() { Backend.call("framegen.status", {}, (r, err) => { if (!err && r) page.frameGen = r }) }
 
     function openZones() {
         page.shell.push(Qt.resolvedUrl("TimeZonePage.qml"), { shell: page.shell,
-                        onChosen: () => { page.refreshTime(); page.step++ } })
+                        onChosen: () => { page.refreshTime(); page.past("time") } })
     }
     function openRegional() {
         page.shell.push(Qt.resolvedUrl("RegionalPage.qml"), { shell: page.shell,
-                        view: "formats", onChosen: () => { page.step++ } })
+                        view: "formats", onChosen: () => page.past("region") })
     }
 
     // On to the next step when what a step was waiting for is done, if the
     // player is still on it (Later or B may have been pressed meanwhile).
     function past(id) { if (page.at === id) page.step++ }
 
+    property string finishError: ""
     property bool leaving: false
     readonly property bool finishing: leaving || Busy.on("setup-finish")
     function finish() {
         if (finishing) return
         const sh = shell
-        const leave = err => {
+        const leave = () => {
             page.leaving = true
-            if (err) sh.toast(err, "bad")
             // First setup only (not when setup is opened again from Settings):
             // the one-time library build, on its own screen. Asked before this
             // page goes, or Home would take presses until the answer.
             Backend.call("system.onboarding", {}, (o, e) => {
                 sh.pop(page)
-                if (!e && o && !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
+                // Not known: that page asks too, and has a way out.
+                if (e || !o || !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
             })
         }
-        Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, () => leave(""), { failed: leave })
+        Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, leave,
+                 // Still here: this call starts the library too. Pressed again, it is tried again.
+                 { failed: err => { page.finishError = err; sh.toast(err, "bad") } })
     }
 
     Keys.onPressed: (event) => {
         if (page.finishing) event.accepted = true
         else if (Buttons.is(event, Buttons.b) && step > 0) { Sounds.play("back"); step--; event.accepted = true }
-        else if (Buttons.is(event, Buttons.start) && (at === "framegen" || at === "bc250" || at === "pin" || at === "steam")) { step++; event.accepted = true }   // skip
+        else if (Buttons.is(event, Buttons.start) && (at === "bc250" || at === "pin" || at === "steam")) { step++; event.accepted = true }   // skip
         else if (event.key === Buttons.y && at === "pin" && (page.unlocking || Busy.on("seed-discard"))) event.accepted = true
         else if (event.key === Buttons.y && at === "pin") {
             confirm.ask(qsTr("Sign in on the console instead?"),
@@ -190,11 +194,21 @@ FocusScope {
             page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }); event.accepted = true
         }
     }
-    onStepChanged: Qt.callLater(() => (at === "accounts" ? accounts : at === "pin" ? pinEntry : buttons).forceActiveFocus())
+    // By name, not number: the PIN step can come in under the same number.
+    // `focus`, not forceActiveFocus(): a step that changes under another page
+    // (a sign-in) must not take the controller from it.
+    onAtChanged: Qt.callLater(page.showStep)
+    property string shownStep: "welcome"
+    function showStep() {
+        if (page.at === page.shownStep) return
+        page.shownStep = page.at
+        buttons.currentIndex = 0
+        const current = page.at === "accounts" ? accounts : page.at === "pin" ? pinEntry : buttons
+        for (const item of [accounts, pinEntry, buttons]) item.focus = item === current
+    }
     // Back from guided tuning (done, or put off there): on to the next step.
     property bool bc250Opened: false
     onActiveFocusChanged: {
-        if (activeFocus && at === "framegen") refreshFrameGen()
         if (activeFocus && at === "time") refreshTime()
         if (activeFocus && at === "bc250" && bc250Opened) { bc250Opened = false; step++ }
     }
@@ -203,11 +217,11 @@ FocusScope {
     readonly property string title: qsTr("Setup")
     readonly property var hints: at === "pin"
         ? [{ button: "a", text: qsTr("Type") }, { button: "x", text: qsTr("Delete") },
-           { button: "y", text: qsTr("No PIN") }, { button: "start", text: qsTr("Later") }, { button: "b", text: qsTr("Back") }]
+           { button: "y", text: qsTr("I don't have it") }, { button: "start", text: qsTr("Skip") }, { button: "b", text: qsTr("Back") }]
         : at === "accounts"
-        ? [{ button: "a", text: qsTr("Select") }, { button: "y", text: qsTr("Use your phone") },
+        ? [{ button: "a", text: qsTr("Select") }, { button: "y", text: qsTr("Type on your phone") },
            { button: "start", text: qsTr("Continue") }, { button: "b", text: qsTr("Back") }]
-        : at === "framegen" || at === "bc250" || at === "steam"
+        : at === "bc250" || at === "steam"
         ? [{ button: "a", text: qsTr("Select") }, { button: "start", text: qsTr("Skip") }, { button: "b", text: qsTr("Back") }]
         : [{ button: "a", text: qsTr("Select") }].concat(step > 0 ? [{ button: "b", text: qsTr("Back") }] : [])
     readonly property var shownHints: hints   // what the frame shows (as SubPage's)
@@ -226,55 +240,27 @@ FocusScope {
         // P16: a row for each account the stick carries (six at most: more
         // would run into the hint bar), and how many more.
         pin: { title: qsTr("From your USB stick"),
-          about: qsTr("Unlocking signs the console in to:"),
-          facts: page.seedRows(),
-          note: qsTr("Mudos Desktop showed this PIN when it made the USB stick.") },
-        steam: { title: qsTr("Two Steam Guard approvals"),
+          facts: page.seedRows() },
+        region: { title: qsTr("Example"),
           facts: [
-              { label: qsTr("Code 1 of 2"), value: page.steamAccount ? qsTr("Approved") : qsTr("Library and downloads"),
-                tone: page.steamAccount ? "good" : "" },
-              { label: qsTr("Code 2 of 2"),
-                value: page.steamClient ? (page.steam.client.settingUp ? qsTr("Approved, setting up in the background") : qsTr("Approved"))
-                                        : qsTr("Background runtime for DRM games"),
-                tone: page.steamClient ? "good" : "" },
-          ],
-          note: qsTr("Scan both with the Steam app on your phone (Steam Guard). Games without DRM need only the first.") },
-        welcome: { title: qsTr("Library and Store"),
-          about: qsTr("Sign in to the stores you use, then install your owned games from Available. Browse Store for new games.") },
-        framegen: { title: qsTr("Frame generation (optional)"),
-          facts: [
-              { label: qsTr("Status"), value: page.frameGen.available ? qsTr("Ready") : (page.frameGen.reason || qsTr("Needs Lossless Scaling")),
-                tone: page.frameGen.available ? "good" : "" },
-              { label: qsTr("Turned on"), value: qsTr("Per game, from its page") },
-          ],
-          note: qsTr("You can set this up later in Tools › Frame generation.") },
-        time: { title: qsTr("Time zone settings"),
-          note: qsTr("Change it any time in System › Time zone.") },
-        region: { title: qsTr("Regional formats"),
-          facts: [
-              { label: qsTr("Current"), value: Regional.formatId ? Regional.formatLabel : qsTr("System default") },
+              { label: qsTr("Date"), value: Format.date(new Date(2026, 10, 23)) },
+              { label: qsTr("Time"), value: Format.time(new Date(2026, 10, 23, 21, 5)) },
+              { label: qsTr("Number"), value: Format.number(1234.5, 2) },
           ] },
-        bc250: { title: qsTr("BC-250 tuning (optional)"),
+        bc250: { title: qsTr("You can skip this"),
           facts: [
               { label: qsTr("What it does"), value: qsTr("More graphics cores, faster speeds") },
-              { label: qsTr("How"), value: qsTr("Each step tested under load") },
+              { label: qsTr("How"), value: qsTr("Each step is tested") },
               { label: qsTr("Takes"), value: qsTr("About 15 minutes") },
           ],
-          note: qsTr("You can run it later in System › BC-250 Hardware › Guided tuning.") },
+          note: qsTr("It is also in System › Advanced › BC-250 hardware.") },
         ready: { title: qsTr("Good to know"),
           facts: [
-              { label: qsTr("Guide during a game"), value: qsTr("Resume, quick settings, quit") },
-              { label: qsTr("Guide at Home"), value: qsTr("Quick settings") },
-              { label: qsTr("Hold Guide"), value: page.shell && page.shell.canSuspend ? qsTr("Sleep, restart, power off") : qsTr("Restart, power off") },
-              { label: qsTr("Guide + right stick"), value: qsTr("Move the pointer in a game. Press A to click.") },
-              { label: qsTr("Library"), value: qsTr("Play your installed games") },
-              { label: qsTr("Available"), value: qsTr("Install in one press") },
-              { label: qsTr("Store"), value: qsTr("Find new games") },
-              { label: qsTr("Your own files"), value: qsTr("Tools › Files from phone or computer") },
-              { label: qsTr("Saves"), value: qsTr("Follow you through the cloud") },
-              { label: qsTr("Later"), value: qsTr("Accounts, Wi-Fi, streaming and saves are in System") },
+              { label: qsTr("Pause a game"), value: qsTr("Press Guide") },
+              { label: page.shell && page.shell.canSuspend ? qsTr("Sleep or turn off") : qsTr("Turn off"), value: qsTr("Hold Guide") },
+              { label: qsTr("Accounts and Wi-Fi"), value: qsTr("Open System") },
           ],
-          note: qsTr("Saves stay with the console when a game is uninstalled.") },
+          note: qsTr("Guide is the button with the logo, in the middle of the controller.") },
     })
 
     FocusScope {
@@ -285,21 +271,24 @@ FocusScope {
         width: page.area.width
         height: page.area.height
         Backing { target: column; padding: 28 }
+        // Inset, so the panel's edge is in line with the title, the list under
+        // it and the panel beside it.
+        readonly property int inset: Theme.bareWallpaper ? 28 : 0
         Column {
             id: column
-            width: Theme.hubListWidth
+            x: body.inset; y: body.inset
+            width: Theme.hubListWidth - 2 * body.inset
             spacing: 28
             Text {
-                text: qsTr("Step %1 of %2").arg(Format.number(page.step + 1)).arg(Format.number(page.ids.length))
+                text: qsTr("Step %1").arg(Format.number(page.step + 1))   // no total: a PIN or Steam step can still join
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
                 font.weight: Font.DemiBold
             }
             Text {
-                text: ({ welcome: qsTr("Welcome"), pin: qsTr("Unlock your accounts"), steam: qsTr("Steam"), time: qsTr("Time zone"), region: qsTr("Language and region"),
-                         accounts: qsTr("Your accounts"), framegen: qsTr("Frame generation"),
-                         bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
+                text: ({ welcome: qsTr("Welcome"), pin: qsTr("Unlock your accounts"), steam: qsTr("Steam"), time: qsTr("Time zone"), region: qsTr("Dates and numbers"),
+                         accounts: qsTr("Your accounts"), bc250: qsTr("BC-250 tuning"), ready: qsTr("Ready to play") })[page.at]
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.capitalization: Theme.displayCaps
@@ -318,17 +307,20 @@ FocusScope {
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 text: ({
-                    welcome: Boot.online ? qsTr("Set up your console with your controller.") : qsTr("Connect to Wi-Fi to access your online accounts, or continue with offline setup."),
-                    pin: qsTr("Enter the 6-digit PIN Mudos Desktop showed when it made this USB stick. The console then signs in to your accounts by itself."),
-                    steam: qsTr("To play Steam games that use DRM, Mudos needs two independent Steam Guard approvals: one for your library and downloads, and one for Valve's background runtime. You'll scan two codes in a row, and setup will finish in the background."),
-                    time: qsTr("Choose the time zone for the clock on Home, in saves and in games."),
-                    region: qsTr("Choose how the console shows dates, times, numbers and temperatures."),
+                    welcome: Boot.online ? qsTr("Let's get your games onto this console.") : qsTr("Let's get your games onto this console. Connect to Wi-Fi first, or do it later in System."),
+                    pin: qsTr("Enter the 6-digit PIN Mudos Desktop showed when it made your USB stick."),
+                    steam: page.steamAccount && !page.steamClient
+                        ? qsTr("One more code to scan. Many games check with Steam before they start, and this lets them.")
+                        : page.steamAccount ? qsTr("You are signed in to Steam.")
+                        : qsTr("Steam needs you to scan two codes, one after the other. Open the Steam app on your phone to start."),
+                    time: qsTr("Sets the clock on Home, in saves and in games."),
+                    region: qsTr("Is this how you write them?"),
                     accounts: page.unlocked
-                        ? qsTr("Your accounts from Mudos Desktop are signed in. Sign in to any other store you use here.")
-                        : qsTr("Sign in to each store you use. Most sign-ins show a code to scan with your phone. Press Y to use your phone for keys and other logins."),
-                    framegen: qsTr("Lossless Scaling makes motion smoother by drawing extra frames. If you own it on Steam, set it up here or later in Tools › Frame generation."),
-                    bc250: qsTr("Guided tuning tests higher speeds and more graphics cores on your BC-250. You can run it here or later in System › BC-250 Hardware."),
-                    ready: qsTr("Your library fills in as each store answers, and game artwork follows automatically.")
+                        ? qsTr("The accounts from your USB stick are on this console. Add any other store you use.")
+                        : qsTr("Sign in to each store you use, now or later."),
+                    bc250: qsTr("Your BC-250 can probably do more than it does now. Guided tuning finds out how much, safely."),
+                    ready: page.finishError ? qsTr("Setup could not be finished: %1").arg(page.finishError)
+                                              : qsTr("Next, Mudos finds your games and their pictures.")
                 })[page.at]
             }
         }
@@ -336,12 +328,14 @@ FocusScope {
         AccountsMenu {
             id: accounts
             visible: page.at === "accounts"
-            anchors { left: column.left; top: column.bottom; topMargin: 40 }
+            anchors { left: parent.left; top: column.bottom; topMargin: 28 + body.inset }
             width: Theme.hubListWidth
             height: parent.height - y
             shell: page.shell
             dialogParent: page
             deferRuntimes: true
+            onContinued: page.past("accounts")
+            offerContinue: true
             focus: page.at === "accounts"
             Keys.onPressed: (event) => {
                 // Start leaves the list for the next step.
@@ -351,7 +345,7 @@ FocusScope {
 
         PinEntry {
             id: pinEntry
-            anchors { left: column.left; top: column.bottom; topMargin: 48 }
+            anchors { left: column.left; top: column.bottom; topMargin: 28 + body.inset }
             visible: page.at === "pin"
             focus: page.at === "pin"
             busy: page.unlocking || page.pinWait > 0 || Busy.on("seed-discard")
@@ -362,8 +356,8 @@ FocusScope {
 
         MenuList {
             id: buttons
-            anchors { left: column.left; top: column.bottom; topMargin: 48 }
-            width: 520
+            anchors { left: parent.left; top: column.bottom; topMargin: 28 + body.inset }
+            width: Theme.hubListWidth
             visible: page.at !== "accounts" && page.at !== "pin"
             focus: page.at !== "accounts" && page.at !== "pin"
             items: page.at === "welcome"
@@ -373,49 +367,46 @@ FocusScope {
                     : [{ text: qsTr("Get started"), action: () => page.step = 1 }])
                 : page.at === "steam"
                 ? (page.steamAccount && page.steamClient
-                    ? [{ text: qsTr("Continue"), detail: qsTr("Ready"), action: () => page.step++ }]
+                    ? [{ text: qsTr("Continue"), action: () => page.step++ }]
                     : page.steamAccount
-                    ? [{ text: qsTr("Scan code 2 of 2"), detail: qsTr("DRM runtime"), action: () => page.openSteam(true) },
-                       { text: qsTr("Skip DRM runtime for now"), detail: qsTr("Later"), action: () => page.step++ }]
-                    : [{ text: qsTr("Scan the two codes"), detail: qsTr("Code 1 of 2 first"), action: () => page.openSteam(false) },
-                       { text: qsTr("Skip Steam for now"), detail: qsTr("Optional"), action: () => page.step++ }])
+                    ? [{ text: qsTr("Scan the second code"), action: () => page.openSteam(true) },
+                       { text: qsTr("Skip for now"), action: () => page.step++ }]
+                    : [{ text: qsTr("Scan the codes"), action: () => page.openSteam(false) },
+                       { text: qsTr("Skip for now"), action: () => page.step++ }])
                 : page.at === "time"
                 ? (page.tz.chosen
                     ? [{ text: qsTr("Continue"), detail: page.zoneLabel(page.tz.zone), action: () => page.step++ },
-                       { text: qsTr("Choose another"), action: () => page.openZones() }]
+                       { text: qsTr("Choose another city"), action: () => page.openZones() }]
                     : page.tz.suggested
                     ? [{ text: qsTr("Use %1").arg(page.zoneLabel(page.tz.suggested)), detail: qsTr("Suggested"),
                          busy: Busy.text("timezone"),
                          action: () => Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: page.tz.suggested },
                                                 () => { page.refreshTime(); page.past("time") }) },
-                       { text: qsTr("Choose another"), action: () => page.openZones() }]
+                       { text: qsTr("Choose another city"), action: () => page.openZones() }]
                     : [{ text: qsTr("Choose your time zone"), action: () => page.openZones() }])
                 : page.at === "region"
                 ? [{ text: qsTr("Continue"), action: () => page.step++ },
-                   { text: qsTr("Choose regional formats"), action: () => page.openRegional() }]
+                   { text: qsTr("Change"), action: () => page.openRegional() }]
                     .concat(Regional.languages.length > 1 ? [{
                         text: qsTr("Choose language"),
                         action: () => page.shell.push(Qt.resolvedUrl("RegionalPage.qml"), { shell: page.shell, view: "language" })
                     }] : [])
-                : page.at === "framegen"
-                ? [{ text: qsTr("Skip for now"), detail: qsTr("Optional"), action: () => page.step++ },
-                   { text: page.frameGen.available ? qsTr("Frame generation settings") : qsTr("Set up Lossless Scaling"),
-                     detail: page.frameGen.available ? qsTr("Ready") : qsTr("Install"),
-                     action: () => page.shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: page.shell }) }]
                 : page.at === "bc250"
-                ? [{ text: qsTr("Skip for now"), detail: qsTr("Optional"), action: () => page.step++ },
-                   { text: qsTr("Tune my BC-250"), detail: qsTr("About 15 min"),
+                ? [{ text: qsTr("Skip for now"), action: () => page.step++ },
+                   { text: qsTr("Tune my BC-250"),
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
-                : [{ text: qsTr("Start playing"), busy: page.finishing ? qsTr("Finishing…") : "", action: () => page.finish() }]
+                : [{ text: page.finishError ? qsTr("Try again") : qsTr("Start playing"), busy: page.finishing ? qsTr("Finishing…") : "", action: () => page.finish() }]
         }
 
         DetailPanel {
-            anchors { left: column.right; leftMargin: 48; right: parent.right; top: column.top }
+            // Only where it adds something the step does not say itself.
+            visible: Object.keys(detail).length > 0
+            anchors { left: parent.left; leftMargin: Theme.hubListWidth + 48; right: parent.right; top: parent.top }
             // Never past the area: the Ready to play list ran into the hint bar.
             maxHeight: parent.height
             height: Math.min(implicitHeight, parent.height)
-            detail: page.at === "accounts" ? (accounts.currentPanel || {}) : page.panels[page.at]
+            detail: page.at === "accounts" ? (accounts.currentPanel || {}) : (page.panels[page.at] || {})
         }
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: pinEntry }

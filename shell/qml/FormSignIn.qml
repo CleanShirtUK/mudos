@@ -9,7 +9,7 @@ FocusScope {
     // the console already has one (never sent here); shown masked, and kept
     // unless a new one is typed.
     property var fields: []
-    property string submitText: "Sign in"
+    property string submitText: qsTr("Sign in")
     property string busy: ""         // sent, and being checked: its button says this
     property bool requireAll: true   // false: any one field is enough
     property string message: ""
@@ -47,11 +47,14 @@ FocusScope {
     // A field marked optional never holds the form back.
     readonly property bool complete: requireAll ? fields.every(f => f.optional || filled(f)) : fields.some(f => filled(f))
 
-    Backing { target: column; padding: 28 }
+    // While a field is being typed there is only that field, above the keyboard.
+    Backing { target: column; padding: column.inset }
     Column {
         id: column
-        anchors { top: parent.top; topMargin: 40; horizontalCenter: parent.horizontalCenter }
-        width: Math.min(1100, parent.width)
+        visible: !keyboard.visible
+        readonly property int inset: Theme.bareWallpaper ? 28 : 0   // the panel's edge in line with the page's
+        anchors { top: parent.top; topMargin: inset; horizontalCenter: parent.horizontalCenter }
+        width: Math.min(1100, parent.width - 2 * inset)
         spacing: 32
         Text {
             width: parent.width
@@ -65,10 +68,11 @@ FocusScope {
         MenuList {
             id: list
             width: parent.width
+            backed: false      // the panel behind the column backs it
             focus: true
             items: root.fields.map((f, i) => ({
                 text: f.label,
-                detail: !root.values[f.id] ? (f.saved ? "••••••••  " + (f.savedText || "Saved") : "Not set")
+                detail: !root.values[f.id] ? (f.saved ? "••••••••  " + (f.savedText || qsTr("Saved")) : "")
                         : f.kind === "secret" ? "•".repeat(Math.min(16, Math.max(4, root.values[f.id].length))) : root.values[f.id],
                 action: () => root.edit(i)
             })).concat([{
@@ -86,18 +90,20 @@ FocusScope {
         width: keyboard.width
         height: 96
         radius: Theme.pill(height)
-        color: Theme.glass
+        color: Theme.surface
         border.color: Theme.accent
         border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 32; rightMargin: 32 }
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideLeft
+            textFormat: Text.PlainText
             text: {
                 if (root.editing < 0 || !root.fields[root.editing]) return ""
                 const f = root.fields[root.editing]
                 const val = root.values[f.id] || ""
-                return (f.kind === "secret" ? "•".repeat(val.length) : val) + "▏"
+                // A secret shows its last character, to catch a slip.
+                return qsTr("%1: %2").arg(f.label).arg(f.kind === "secret" && val ? "•".repeat(val.length - 1) + val.slice(-1) : val) + "▏"
             }
             color: Theme.text
             font.family: Theme.font

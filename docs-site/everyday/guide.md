@@ -19,7 +19,7 @@ To enable an FPS counter or more detail, select **Performance overlay** in Quick
 
 ### Frame generation
 
-1. Open **Tools › Frame generation** under System.
+1. Open **System › Appearance and display › Frame generation**.
 2. Sign in to Steam and make sure your account owns Lossless Scaling. Select **Install Lossless Scaling** if offered.
 3. When ready, choose **For every game** or leave it off and set a per-game preference. Choose a **Multiplier**, **Motion quality** and **Performance mode** that suit your hardware.
 4. Start a game and use the **Frame generation** tile in Quick settings when available.
@@ -32,7 +32,7 @@ Generated frames can smooth motion. Start with a game that already runs comforta
 ## Choose controls for a game
 
 1. While playing, open **Guide › Controls**.
-2. Choose **Switch mode for this session** until the controller works the way you want. **Gamepad** passes normal controller inputs. **KB/M Emulation** maps the sticks and buttons to keyboard and mouse actions.
+2. Choose **Switch mode for this session** until the controller works the way you want. **Gamepad** passes normal controller inputs. **Keyboard and mouse** maps the sticks and buttons to keyboard and mouse actions.
 3. Look at the controller diagram to see what each button does. Select **Use this mode for this game** to remember the choice.
 4. Choose **Edit this game's mapping**. Highlight a button or stick, press **A** to change it, and choose the desired action. Choose **Save custom controls**.
 5. Use **Use the recommended mode** in Controls to return to the automatic choice.

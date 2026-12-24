@@ -3,10 +3,9 @@ import Mudos
 
 SubPage {
     id: page
-    title: "Accounts"
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    title: qsTr("Accounts")
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
     aside: accounts.currentPanel
-    asideMinHeight: accounts.listHeight
 
     AccountsMenu {
         id: accounts

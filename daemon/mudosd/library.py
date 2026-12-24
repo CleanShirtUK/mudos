@@ -250,6 +250,8 @@ class Library:
         self._again: set[str] = set()   # asked for while refreshing: run once more after
         self._gen: dict[str, int] = {}  # bumps on install/uninstall to discard stale snapshots
         self._launcher_setup: asyncio.Task | None = None
+        self._sign_in_turn: dict[str, int] = {}   # bumps on each start and cancel (_start_sign_in)
+        self._sign_in_locks: dict[str, asyncio.Lock] = {}
         self._failures: dict[str, int] = {}   # refreshes failed in a row, for the retry delay
         self._provider_state: dict[str, dict] = {}
         # First setup (LibrarySetupPage): until onboarding is over nothing costly
@@ -794,11 +796,28 @@ class Library:
             log.warning("%s: state unavailable: %s", provider.id, err)
             return self._placeholder(provider, "Still starting. Try again in a moment.", str(err))
 
+    async def _start_sign_in(self, key: str, start, cancel) -> dict[str, Any]:
+        """Start a sign-in unless it is cancelled, or started again, while it
+        gets going: calls run side by side, and a cancel that came first ended
+        nothing, leaving a code nobody saw being asked about for minutes."""
+        mine = self._sign_in_turn[key] = self._sign_in_turn.get(key, 0) + 1
+        async with self._sign_in_locks.setdefault(key, asyncio.Lock()):
+            if self._sign_in_turn[key] == mine:
+                try:
+                    result = await start()
+                except ProviderError as err:
+                    raise RpcError(str(err)) from err
+                if self._sign_in_turn[key] == mine:
+                    return result.as_dict()
+                await cancel()
+        raise RpcError("This sign-in was cancelled.")
+
+    def _end_sign_in(self, key: str) -> None:
+        self._sign_in_turn[key] = self._sign_in_turn.get(key, 0) + 1
+
     async def rpc_sign_in(self, provider: str) -> dict[str, Any]:
-        try:
-            return (await self.provider(provider).sign_in_start()).as_dict()
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
+        p = self.provider(provider)
+        return await self._start_sign_in(provider, p.sign_in_start, p.sign_in_cancel)
 
     async def rpc_complete_sign_in(self, provider: str, captured: str, session: str = "") -> None:
         p = self.provider(provider)
@@ -844,6 +863,7 @@ class Library:
         await asyncio.gather(*(one(p) for p in self.providers.values()))
 
     async def rpc_cancel_sign_in(self, provider: str) -> None:
+        self._end_sign_in(provider)
         await self.provider(provider).sign_in_cancel()
 
     async def rpc_client_sign_in_qr(self, provider: str) -> dict[str, Any]:
@@ -854,14 +874,12 @@ class Library:
         start = getattr(p, "client_qr_start", None)
         if start is None:
             raise RpcError(f"{p.name} has no code sign-in for its client.", code=404)
-        try:
-            return (await start()).as_dict()
-        except ProviderError as err:
-            raise RpcError(str(err)) from err
+        return await self._start_sign_in(f"{provider}:client", start, p.client_qr_cancel)
 
     async def rpc_cancel_client_sign_in(self, provider: str) -> None:
         cancel = getattr(self.provider(provider), "client_qr_cancel", None)
         if cancel is not None:
+            self._end_sign_in(f"{provider}:client")
             await cancel()
 
     async def rpc_client_next_field(self, provider: str, backwards: bool = False) -> bool:

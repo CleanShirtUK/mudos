@@ -136,10 +136,13 @@ void Backend::reloadGames() {
 // itself up and answer this with an error; without a retry the setup's
 // Accounts step showed no stores at all. Retried for about a minute.
 void Backend::reloadProviders(int attempt) {
-    callNative("library.providers", {}, [this, attempt](const QJsonValue &result, const QString &err) {
+    const int ask = ++m_providersAsk;
+    callNative("library.providers", {}, [this, attempt, ask](const QJsonValue &result, const QString &err) {
+        if (ask != m_providersAsk) return;   // asked again since
         if (!err.isEmpty()) {
+            setProvidersError(err);
             qCWarning(lcBackend) << "store list not ready:" << err << "(attempt" << attempt + 1 << ")";
-            if (attempt < 30) QTimer::singleShot(2000, this, [this, attempt] { reloadProviders(attempt + 1); });
+            if (attempt < 30) QTimer::singleShot(2000, this, [this, attempt, ask] { if (ask == m_providersAsk) reloadProviders(attempt + 1); });
             return;
         }
         m_providers.clear();
@@ -149,8 +152,22 @@ void Backend::reloadProviders(int attempt) {
             m_providers.insert(map.value("id").toString(), map);
             m_providerOrder.append(map.value("id").toString());
         }
+        setProvidersError({});
         emit providersChanged();
     });
+}
+
+void Backend::setProvidersError(const QString &error) {
+    if (error.isEmpty() && m_providersError.isEmpty()) return;
+    m_providersError = error;
+    emit providersErrorChanged();
+}
+
+// The player's Retry. Not connected: the list is asked for again anyway once
+// the console service is back (onConnected).
+void Backend::retryProviders() {
+    if (m_socket.state() == QLocalSocket::ConnectedState) reloadProviders();
+    else setProvidersError(QStringLiteral("The console service is not running"));
 }
 
 QVariantList Backend::jobs() const {

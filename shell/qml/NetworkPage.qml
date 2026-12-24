@@ -5,10 +5,14 @@ import Mudos
 // (also reachable directly from Onboarding when offline).
 SubPage {
     id: page
-    title: "Network & Wi-Fi"
-    hints: kb.visible
-        ? [{ button: "a", text: "Type" }, { button: "b", text: "Cancel" }]
-        : [{ button: "a", text: "Select" }, { button: "x", text: "Rescan" }, { button: "b", text: "Back" }]
+    title: qsTr("Network & Wi-Fi")
+    // The keyboard shows its own.
+    hints: kb.visible ? []
+        : [{ button: "a", text: qsTr("Select") }].concat(net.wifiEnabled ? [{ button: "x", text: qsTr("Search again") }] : [])
+          .concat([{ button: "b", text: qsTr("Back") }])
+    function strength(signal) {
+        return signal >= 70 ? qsTr("Strong signal") : signal >= 40 ? qsTr("Fair signal") : qsTr("Weak signal")
+    }
 
     property var net: ({ available: false, online: false, wifiEnabled: false, hasWifi: false, connection: "", kind: "", address: "", signal: 0 })
     property var networks: []
@@ -23,13 +27,14 @@ SubPage {
     // (Array.isArray() is false for a reply's list: it comes from C++.)
     function refresh(rescan) {
         Backend.call("network.status", {}, (r, err) => {
+            if (!page) return        // left before the answer
             if (page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
         })
         const show = (r) => { if (r) page.networks = r }
         if (rescan) {
             scanError = ""
-            Busy.run("wifi-scan", qsTr("Scanning…"), "network.scan", { rescan: true }, show,
-                     { failed: err => page.scanError = qsTr("Could not scan for networks: %1").arg(err) })
+            Busy.run("wifi-scan", qsTr("Searching…"), "network.scan", { rescan: true }, show,
+                     { failed: err => page.scanError = qsTr("Could not search for networks: %1").arg(err) })
         } else Backend.call("network.scan", { rescan: false }, (r, err) => { if (!err) show(r) })
     }
     // Changed elsewhere (Quick Settings, a cable): the page follows.
@@ -80,43 +85,47 @@ SubPage {
         }
     }
 
-    aside: ({
-        title: qsTr("Connection details"),
-        about: page.scanError || (!page.net.online ? qsTr("Connect to a Wi-Fi network or plug in Ethernet.") : ""),
+    aside: kb.visible ? null : ({
+        title: !page.net.available ? qsTr("Unavailable") : page.net.online ? qsTr("Connected") : qsTr("Not connected"),
+        about: page.scanError || (!page.net.available ? "" : !page.net.online ? qsTr("Join a Wi-Fi network, or plug in a network cable.") : ""),
         facts: page.net.online ? [
             { label: qsTr("Network"), value: page.net.connection || "—" },
-            { label: qsTr("IP address"), value: page.net.address || "—" },
+            { label: qsTr("Address"), value: page.net.address || "—" },
         ] : [],
     })
 
     MenuList {
         id: menu
+        visible: !kb.visible
         width: page.listWidth
         height: parent.height
         focus: !kb.visible
         rowHeight: 88
         items: {
             const rows = []
-            if (page.net.hasWifi) {
+            if (!page.net.available) {
+                rows.push({ text: qsTr("Mudos can't read the network settings"), subtitle: qsTr("Press A to try again"),
+                            action: () => page.refresh(false) })
+            } else if (page.net.hasWifi) {
                 rows.push({
-                    text: page.net.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
+                    text: qsTr("Wi-Fi"), detail: page.net.wifiEnabled ? qsTr("On") : qsTr("Off"),
                     busy: Busy.text("wifi"),
                     enabled: !Busy.on("wifi-join"),
                     action: () => page.toggleWifi(),
                 })
                 if (page.net.wifiEnabled) {
                     rows.push({
-                        text: "Scan for Wi-Fi networks",
+                        text: page.networks.length ? qsTr("Search again") : qsTr("No networks found. Search again"),
                         busy: Busy.text("wifi-scan"),
                         enabled: !Busy.on("wifi"),
                         action: () => page.refresh(true),
                     })
                     for (const n of page.networks) {
                         rows.push({
+                            key: n.ssid,
                             text: n.ssid,
-                            subtitle: [n.active ? "" : n.saved ? qsTr("Saved") : n.secured ? n.security : qsTr("Open"),
-                                       qsTr("%1%").arg(Format.number(n.signal))].filter(x => x).join(", "),
-                            detail: n.active ? "Connected" : n.saved ? "Connect" : n.secured ? "Password" : "Connect",
+                            subtitle: page.strength(n.signal),
+                            detail: n.active ? qsTr("Connected") : n.saved ? qsTr("Saved") : n.secured ? qsTr("Needs a password") : qsTr("No password"),
                             busy: Busy.about("wifi-join") === n.ssid ? Busy.text("wifi-join") : "",
                             enabled: !Busy.on("wifi-join") && !Busy.on("wifi"),
                             action: () => {
@@ -135,7 +144,7 @@ SubPage {
                 }
             } else {
                 rows.push({
-                    text: page.net.online ? "Ethernet connected" : "No Wi-Fi adapter detected",
+                    text: page.net.online ? qsTr("Connected by cable") : qsTr("This console has no Wi-Fi. Plug in a network cable."),
                     subtitle: "",
                     enabled: false,
                 })
@@ -152,13 +161,16 @@ SubPage {
         width: kb.width
         height: 84
         radius: Theme.pill(height)
-        color: Theme.glass
+        color: Theme.surface
         border.color: Theme.accent
         border.width: 2
         Text {
             anchors { fill: parent; leftMargin: 28; rightMargin: 28 }
             verticalAlignment: Text.AlignVCenter
-            text: "Password for " + page.pendingSsid + ": " + "•".repeat(page.password.length) + "▏"
+            text: qsTr("Password for %1: %2").arg(page.pendingSsid)
+                  // The last character shows, to catch a slip.
+                  .arg("•".repeat(Math.max(0, page.password.length - 1)) + page.password.slice(-1)) + "▏"
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textBody

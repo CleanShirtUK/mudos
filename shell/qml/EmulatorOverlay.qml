@@ -15,8 +15,8 @@ FocusScope {
     signal closed()
 
     function timing(row) {
-        if (row.overridden) return "This game has its own choice."
-        return row.timing === "resume" ? "Applies when you resume." : "Applies after a restart."
+        if (row.overridden) return qsTr("This game has its own choice.")
+        return row.timing === "resume" ? qsTr("Changes when you go back to the game.") : qsTr("Changes when the game restarts.")
     }
 
     function choiceLabel(row, value) {
@@ -38,12 +38,12 @@ FocusScope {
             if (scope === "game") shell.emulatorRows = result
             if (picker) closePicker()
             const changed = rows.find(row => row.key === action)
-            message = changed ? timing(changed) : action === "reset" ? "Defaults restored." : ""
+            message = changed ? timing(changed) : action === "reset" ? qsTr("Standard settings are back.") : ""
         })
     }
     function restart() {
-        confirm.ask("Restart game?", "Save your progress before restarting. Unsaved progress will be lost.",
-                    "Restart game", () => shell.restartGame())
+        confirm.ask(qsTr("Restart the game?"), qsTr("Save in the game first: progress you have not saved is lost."),
+                    qsTr("Restart"), () => shell.restartGame())
     }
     function choose(row) {
         previousIndex = menu.currentIndex
@@ -85,8 +85,8 @@ FocusScope {
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: root.blade ? 0 : 24 }
         width: root.blade ? Math.round(parent.width * 0.46) : 875
         bladeForm: "guide"
-        bladeLabel: "Game settings"
-        bladeFooter: 168
+        bladeLabel: qsTr("Game settings")
+        bladeFooter: 198
         readonly property int leftInset: root.blade ? 72 : 48
         readonly property int rightInset: root.blade ? bladeRightInset : 48
 
@@ -94,7 +94,7 @@ FocusScope {
             id: heading
             anchors { left: parent.left; right: parent.right; top: parent.top
                       leftMargin: panel.leftInset; rightMargin: panel.rightInset; topMargin: 40 }
-            text: root.picker ? root.picker.title : root.scope === "game" ? "Game settings" : "System defaults"
+            text: root.picker ? root.picker.title : root.scope === "game" ? qsTr("Game settings") : qsTr("All games on this system")
             elide: Text.ElideRight
             font.family: Theme.displayFont
             font.pixelSize: Theme.textTitle
@@ -109,27 +109,27 @@ FocusScope {
             focus: true
             onBlade: root.blade
             curveRef: root.blade ? panel : null
-            rowHeight: 70
+            rowHeight: 80
             snapMode: ListView.SnapToItem
             items: root.picker
                 ? (root.picker.choices || []).map(value => ({
                     text: root.choiceLabel(root.picker, value),
-                    detail: root.picker.value === value ? "Selected" : "",
+                    detail: root.picker.value === value ? qsTr("Selected") : "",
                     enabled: !root.saving, action: () => root.change(root.picker.key, root.scope, value)
                   }))
                 : root.rows.map(row => ({
-                    text: row.title, detail: root.choiceLabel(row, row.value), help: root.timing(row),
+                    text: row.title, detail: root.choiceLabel(row, row.value), help: root.timing(row), about: row.help || "",
                     subtitle: row.pending && !row.overridden && row.activeValue
-                              ? "In use: " + root.choiceLabel(row, row.activeValue) : "",
+                              ? qsTr("In use now: %1").arg(root.choiceLabel(row, row.activeValue)) : "",
                     enabled: !root.saving, action: () => root.choose(row)
                   })).concat([{
-                      text: root.scope === "game" ? "Use system defaults" : "Restore Mudos defaults",
-                      help: root.scope === "game" ? "Remove this game's changes and use the system settings."
-                                                  : "Reset the default choices for games on this system.",
+                      text: root.scope === "game" ? qsTr("Same as other games") : qsTr("Back to standard settings"),
+                      help: root.scope === "game" ? qsTr("Forgets what you changed for this game.")
+                                                  : qsTr("For every game on this system, except what you changed for one game."),
                       enabled: !root.saving, action: () => root.change("reset", root.scope)
                   }]).concat(root.needsRestart ? [{
-                      text: "Restart game",
-                      help: "Restart to use the saved settings.",
+                      text: qsTr("Restart the game"),
+                      help: qsTr("So that your changes are used."),
                       enabled: !root.saving, action: root.restart
                   }] : [])
         }
@@ -137,7 +137,7 @@ FocusScope {
         Item {
             id: foot
             anchors { left: heading.left; right: heading.right; bottom: parent.bottom; bottomMargin: 24 }
-            height: 130
+            height: 160
             Column {
                 width: parent.width
                 spacing: 4
@@ -150,8 +150,8 @@ FocusScope {
                 }
                 Text {
                     width: parent.width
-                    visible: !!root.picker && !!text
-                    text: root.picker ? root.picker.help || "" : ""
+                    visible: !!text
+                    text: (root.picker ? root.picker.help : (menu.selected || {}).about) || ""
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -163,8 +163,8 @@ FocusScope {
             HintBar {
                 anchors { right: parent.right; bottom: parent.bottom }
                 pill: !root.blade
-                hints: [{button: "a", text: "Select"}, {button: "b", text: "Back"}]
-                       .concat(root.picker ? [] : [{button: "y", text: root.scope === "game" ? "System defaults" : "This game"}])
+                hints: [{button: "a", text: qsTr("Select")}, {button: "b", text: qsTr("Back")}]
+                       .concat(root.picker ? [] : [{button: "y", text: root.scope === "game" ? qsTr("Set for all games") : qsTr("Set for this game")}])
             }
         }
     }

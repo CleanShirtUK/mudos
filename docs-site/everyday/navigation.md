@@ -14,7 +14,7 @@ Use **LB / RB** to move between the main sections.
 | **Store** | Browse, discover or buy games you do not own yet, and find new or free titles for which you do not have the files yet. |
 | **Friends** | See activity and friends from connected services. |
 | **System** | Manage controllers, accounts, storage, updates and appearance. |
-| **Tools** | Frame generation, file transfer and downloads. Find these under the **Tools** heading in System. |
+| **Files and downloads** | File transfer and downloads, in System. |
 
 !!! tip "Where should I look for a game?"
     Open **Library** to play something installed right now. Open **Available** to download a game you already have access to. Open **Store** to discover or acquire new games.

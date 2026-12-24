@@ -120,22 +120,22 @@ EXAMPLE_RENDER_SIZES = {
 FRACTIONAL_SCALES = {"½×": Fraction(1, 2), "¾×": Fraction(3, 4)}
 
 HELP = {
-    "scale": "Higher resolutions sharpen 3D graphics and put more load on the graphics processor.",
-    "aspect": "Changes the shape of the picture. Use the original shape to avoid stretching.",
-    "blend": "Increase accuracy if shadows, smoke or transparency look wrong. Higher levels can slow the game.",
-    "anisotropy": "Keeps textures sharper at an angle, especially roads and floors.",
-    "renderer": "Switch graphics APIs to troubleshoot glitches. Software uses the CPU and renders at native resolution.",
-    "readbacks": "Reducing readback accuracy can improve speed. Some games lose effects or show corrupt graphics.",
-    "integerScale": "Uses whole-number scaling for even pixels. May leave more space around the picture.",
-    "smooth": "Softens pixel edges when the picture is scaled.",
-    "output": "Sets the size of the picture sent to the console display.",
-    "cache": "Keeps compiled shaders on disk to reduce stutter in later sessions.",
-    "buffers": "Restores effects missing in some games. Can reduce performance.",
-    "vsync": "Matches frames to the display to reduce tearing.",
-    "filter": "Changes the picture to resemble a composite or S-Video signal.",
-    "screenLayout": "Arrange both screens for your display. Top screen only hides the touch screen.",
-    "geometry": "Steadies 3D edges. Turn it off if you see rendering errors.",
-    "widescreen": "Extends the visible scene. Some games show glitches at the edges.",
+    "scale": "Higher is sharper, and harder work for the console.",
+    "aspect": "The shape of the picture. The original shape is never stretched.",
+    "blend": "Go higher if shadows, smoke or glass look wrong. Higher can slow the game.",
+    "anisotropy": "Keeps roads and floors sharp in the distance.",
+    "renderer": "How the picture is drawn. Try another if you see glitches. Software is slow.",
+    "readbacks": "Less accurate can be faster, but some games lose effects or look broken.",
+    "integerScale": "Makes every pixel the same size. The picture may be smaller.",
+    "smooth": "Softens the edges of the pixels.",
+    "output": "The size of the picture sent to the screen.",
+    "cache": "Remembers drawing work, so the game stutters less next time.",
+    "buffers": "Brings back effects missing in some games. Can slow the game.",
+    "vsync": "Stops the picture tearing when it moves.",
+    "filter": "Makes the picture look like an old TV.",
+    "screenLayout": "Where the two screens go. Top screen only hides the touch screen.",
+    "geometry": "Steadies 3D edges. Turn it off if you see glitches.",
+    "widescreen": "Fills a wide screen. Some games show glitches at the edges.",
 }
 
 
@@ -159,9 +159,9 @@ def resolution_labels(system: str, key: str, choices: dict[str, str]) -> tuple[d
             scale = Fraction(int(label[:-1]), 100 if label.endswith("%") else 1)
         labels[label] = f"{label} ({marker}{int(width * scale)}×{int(height * scale)})"
     if example:
-        return labels, f"Examples use {width}×{height} native. Actual dimensions vary by game and video mode."
+        return labels, "Higher is sharper, and harder work for the console."
     if system == "3ds":
-        return labels, "Dimensions are for the top screen. Higher resolutions need more graphics power."
+        return labels, "Higher is sharper, and harder work for the console. The sizes are for the top screen."
     return labels, ""
 
 

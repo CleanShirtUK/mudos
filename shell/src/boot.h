@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void coresRetry();
     Q_INVOKABLE void resetMudos();        // settings and preferences; setup again (F23)
     Q_INVOKABLE void factoryRestore();    // everything of the player's (F23)
+    Q_INVOKABLE void reinstall();         // starts the on-disk installer, or nothing (hasInstaller)
     Q_INVOKABLE void powerOff();
     // Make the snapshot running now the main system for good, then restart
     // (mudos-helper restore-snapshot:N checks N against / again).
@@ -64,9 +65,11 @@ public:
 
 signals:
     void onlineChanged();
+    void resetFailed(const QString &mode, int code);   // "settings", "erase" or "reinstall"
 
 private:
     void helper(const QString &action);
+    void reset(const QString &mode);
     void updateOnline();
 
     QString m_reason;

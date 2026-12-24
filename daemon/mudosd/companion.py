@@ -165,7 +165,7 @@ class Companion:
             await _json(writer, status)
             return
         if method == "POST" and sub == "scan":
-            status = await self.ctx.system.rpc_bluetooth_scan(duration=6)
+            status = await self.ctx.system.rpc_bluetooth_scan(seconds=6)
             await _json(writer, status)
             return
         if method == "POST" and sub == "connect":

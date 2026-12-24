@@ -10,7 +10,7 @@ SubPage {
     property var status: ({})
     property bool editing: false
     property string error: ""
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
@@ -27,20 +27,14 @@ SubPage {
     }
 
     aside: page.editing ? null : {
-        title: "Achievements for emulated games",
-        about: "With your RetroAchievements account, games played in the console's emulators earn achievements, "
-             + "and each game's page shows how far along you are. Your password is only used once, to sign "
-             + "the emulators in; it is not kept. Your web API key is under Settings › Authentication on "
-             + "retroachievements.org.",
-        facts: [
-            { label: "Account", value: page.status.username || "Not signed in", tone: page.status.username ? "" : "warn" },
-            { label: "Emulators", value: page.status.emulators ? "Signed in" : "Not signed in",
-              tone: page.status.emulators ? "good" : "warn" },
-            { label: "Progress on game pages", value: page.status.apiKey ? "On" : "Needs the web API key",
-              tone: page.status.apiKey ? "good" : "warn" },
+        title: qsTr("Achievements for older games"),
+        about: qsTr("With a free account from retroachievements.org, games from older consoles earn achievements here. Your password is used once and not kept."),
+        facts: !page.status.username ? [] : [
+            { label: qsTr("Account"), value: page.status.username },
+            { label: qsTr("Earning achievements"), value: page.status.emulators ? qsTr("On") : qsTr("Needs your password") },
+            { label: qsTr("Progress on game pages"), value: page.status.apiKey ? qsTr("On") : qsTr("Needs your web API key") },
         ],
-        note: "Typing the key is easiest from your phone. Save states still work: achievements are earned in softcore." }
-    asideMinHeight: 520
+        note: page.status.apiKey ? "" : qsTr("To see your progress on game pages, also copy the web API key from Settings, Authentication on that website.") }
 
     MenuList {
         id: menu
@@ -48,27 +42,30 @@ SubPage {
         width: page.listWidth
         rowHeight: 96
         focus: !page.editing
-        items: [{ text: page.status.username ? "Change sign-in" : "Sign in", action: () => page.editing = true },
+        items: [{ text: page.status.username ? qsTr("Change the sign-in") : qsTr("Sign in here"), action: () => page.editing = true },
                 { text: qsTr("Sign in from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) }]
-               .concat(page.status.username ? [{ text: "Sign out", danger: true, busy: Busy.text("retro-out"),
-                   action: () => Busy.run("retro-out", qsTr("Signing out…"), "achievements.retroSignOut", {}, r => {
-                       page.status = r; page.shell.toast("Signed out of RetroAchievements", "good")
-                   }) }] : [])
+               .concat(page.status.username ? [{ text: qsTr("Sign out"), busy: Busy.text("retro-out"),
+                   action: () => confirm.ask(qsTr("Sign out of %1?").arg("RetroAchievements"),
+                       qsTr("Games stop earning achievements until you sign in again. The ones you have stay."), qsTr("Sign out"),
+                       () => Busy.run("retro-out", qsTr("Signing out…"), "achievements.retroSignOut", {}, r => {
+                           page.status = r; page.shell.toast(qsTr("Signed out of %1").arg("RetroAchievements"), "good")
+                       })) }] : [])
     }
+    ConfirmDialog { id: confirm; parent: page; anchors.fill: parent; returnFocus: menu }
 
     FormSignIn {
         id: form
         visible: page.editing
         focus: page.editing
         anchors.fill: parent
-        submitText: "Sign in"
+        submitText: qsTr("Sign in")
         busy: Busy.text("retro-in")
         requireAll: false
-        message: page.error || "Your user name, then your password, your web API key, or both. A field left empty keeps what is saved."
+        message: page.error || qsTr("The password turns on achievements. The web API key shows your progress on game pages. An empty field keeps what is saved.")
         error: !!page.error
-        fields: [{ id: "username", label: "User name", value: page.status.username || "" },
-                 { id: "password", label: "Password", kind: "secret", saved: !!page.status.emulators, savedText: "Signed in" },
-                 { id: "apiKey", label: "Web API key", kind: "secret", saved: !!page.status.apiKey }]
+        fields: [{ id: "username", label: qsTr("User name"), value: page.status.username || "" },
+                 { id: "password", label: qsTr("Password"), kind: "secret", saved: !!page.status.emulators, savedText: qsTr("Signed in") },
+                 { id: "apiKey", label: qsTr("Web API key"), kind: "secret", saved: !!page.status.apiKey }]
         onSubmitted: (values) => {
             page.error = ""
             Busy.run("retro-in", qsTr("Signing in…"), "achievements.retroSignIn", { username: (values.username || "").trim(), password: values.password || "",
@@ -76,7 +73,7 @@ SubPage {
                 page.status = r
                 page.editing = false
                 menu.forceActiveFocus()
-                page.shell.toast("Signed in to RetroAchievements as " + r.username, "good")
+                page.shell.toast(qsTr("Signed in as %1").arg(r.username), "good")
             }, { limit: 60000, failed: err => page.error = err })
         }
     }

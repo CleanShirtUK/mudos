@@ -5,7 +5,7 @@ You can add ROMs, BIOS files and mods, manage your own files, collect screenshot
 ## Pair a device
 
 1. Connect the console and your phone or computer to the same network.
-2. On Mudos, open **Tools › Files from phone or computer** under System.
+2. On Mudos, open **System › Files and downloads › Files from phone or computer**.
 3. On a **phone**, open the camera and scan the QR code on the TV. Open the offered link.
 4. On a **laptop or desktop**, type the address shown on the TV into the browser and enter the six-character **Pairing code**.
 5. Complete pairing. You should see **Send files**, **Files**, **Keys** and **Remote access** in the browser. If the code expires, use the fresh code on the console.
@@ -31,7 +31,7 @@ The optional keys improve descriptions, genres and artwork for games Mudos canno
 1. On your phone or computer, pair as above and choose **Keys**.
 2. For SteamGridDB, open [SteamGridDB](https://www.steamgriddb.com/) and go to your profile's **Preferences › API › Generate API key**. Paste it in the **API key** field.
 3. For IGDB, open [Twitch Developer Console](https://dev.twitch.tv/console). Register an application with `http://localhost` as the OAuth redirect and **Application Integration** as the category. Open **Manage**, create a secret with **New Secret**, and copy the client ID and secret into the IGDB fields.
-4. Choose **Check and save**. Wait for validation. Mudos starts looking up games automatically. On the console, **System › Show advanced settings › Artwork & Game Info** shows whether the keys are set.
+4. Choose **Check and save**. Wait for validation. Mudos starts looking up games automatically. On the console, **System › Advanced › Artwork and game details** shows whether the keys are set.
 
 !!! tip "Slow or failed uploads"
     Keep the device on the same network, check the console has storage space and leave the browser open until the transfer finishes. For a ROM or firmware mix-up, use the file-type selector instead of automatic sorting.

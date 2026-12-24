@@ -17,7 +17,7 @@ RomM is a self-hosted ROM manager and web server you can run on a home server, N
 
 ## Option 2 — Send your own files directly
 
-1. Open **Tools › Files from phone or computer** under System.
+1. Open **System › Files and downloads › Files from phone or computer**.
 2. Pair the device containing the ROM files using the QR or pairing code. See the [file transfer tutorial](../connected/files.md).
 3. From the browser's **Send files** tab, upload your game files. Choose the system when an extension is shared by multiple platforms.
 4. To provide BIOS or firmware, choose **BIOS / firmware** and send the correct files. You can also manage them in **Files**.

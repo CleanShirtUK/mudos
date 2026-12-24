@@ -181,7 +181,7 @@ class KytyPs5Provider(Provider):
         if self.ctx.profile != "bc250":
             return False, "Native PS5 emulation requires an ASRock BC-250 console"
         if not self.exe:
-            return False, "Install KytyPS5-Native in System › BC-250 Hardware"
+            return False, "Install the PS5 emulator in System › Advanced › BC-250 hardware"
         return True, ""
 
     def preflight(self) -> dict[str, Any]:
@@ -299,7 +299,7 @@ class KytyPs5Provider(Provider):
         if self.ctx.profile != "bc250":
             raise ProviderError("Native PS5 emulation is exclusive to the ASRock BC-250.")
         if not self.exe:
-            raise ProviderError("KytyPS5-Native is not installed. Install it from System › BC-250 Hardware.")
+            raise ProviderError("The PS5 emulator is not installed. Install it in System › Advanced › BC-250 hardware.")
         game_dir = Path(game.get("install_path") or "")
         if not game_dir.is_dir():
             raise ProviderError(f"PS5 title folder missing: {game_dir}")
@@ -311,7 +311,7 @@ class KytyPs5Provider(Provider):
         if self.ctx.profile != "bc250":
             raise ProviderError("Native PS5 emulation is exclusive to the ASRock BC-250.")
         if not self.exe:
-            raise ProviderError("KytyPS5-Native is not installed. Install it from System › BC-250 Hardware.")
+            raise ProviderError("The PS5 emulator is not installed. Install it in System › Advanced › BC-250 hardware.")
         if not archive.is_file():
             raise ProviderError(f"PS5 game missing: {archive}")
         found = TITLE_ID_ANYWHERE.search(archive.stem)

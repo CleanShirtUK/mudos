@@ -534,7 +534,7 @@ class Metadata:
         game = self.ctx.library.game(game_id)
         igdb, sgdb = self._clients()
         if not igdb and not sgdb:
-            raise RpcError("Add a SteamGridDB or IGDB key first (System › Game info & artwork)")
+            raise RpcError("Add a SteamGridDB or IGDB key first (System › Advanced › Artwork and game details)")
         meta = dict(game.get("meta") or {})
 
         def work() -> list[dict]:
