@@ -1,0 +1,17 @@
+[Unit]
+Description=Finish a Mudos update that was cut off
+Documentation=file:///usr/lib/mudos/mudos-update-finish
+# install.sh puts this in place before it changes anything else, so a console
+# whose power went during an update starts whole, without its own service.
+ConditionPathExists=|/usr/lib/mudos/.update/pending
+ConditionPathExists=|/var/lib/pacman/db.lck
+ConditionPathExists=|!/opt/mudos
+Before=mudos-session.service inputplumber.service mudos-inputd.service mudos-virtual-display.service mudos-seed-apply.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/mudos/mudos-update-finish boot
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=graphical.target
