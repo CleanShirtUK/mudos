@@ -112,7 +112,7 @@ FocusScope {
               action: () => resolve("local") },
             { label: "Use " + s.serviceName + "'s saves", value: "This console's kept aside",
               action: () => resolve("cloud") }]
-        : s.service === "steam" ? [{ label: "Steam syncs these itself", value: "As each game starts and ends" }]
+        : s.service === "steam" ? [{ label: qsTr("Steam syncs these itself"), value: qsTr("As each game starts and ends"), enabled: false }]
         : [{ label: "Sync now", value: "Both ways", action: sync }]
         savesSheet.show()
     }
@@ -566,6 +566,7 @@ FocusScope {
         Text {
             width: parent.width
             text: page.game.title || ""
+            textFormat: Text.PlainText
             color: Theme.text
             font.family: Theme.displayFont
             font.capitalization: Theme.displayCaps
@@ -721,6 +722,7 @@ FocusScope {
     }
     MenuList {
         id: actions
+        settle: 600   // Install turns into Pause under the finger
         // As many rows as there are actions, shrunk (to a floor that still
         // holds a subtitle) when there are more than the full size fits.
         readonly property real room: page.height - page.contentTop - page.bottomRoom

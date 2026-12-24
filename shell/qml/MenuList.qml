@@ -134,14 +134,19 @@ ListView {
     // animated back to the selection, which looked like the menu jumping)
     // only when the number of rows changes.
     onItemsChanged: {
-        if (model === items.length) return
-        const keep = currentIndex
+        const at = keeper.follow(items, currentIndex)
+        following = true
+        if (model === items.length) { currentIndex = at; following = false; return }
         model = items.length
-        currentIndex = Math.max(0, Math.min(keep, items.length - 1))
+        currentIndex = at
+        following = false
         positionViewAtIndex(currentIndex, ListView.Contain)
         skipHeading(1)
     }
-    Component.onCompleted: { model = items.length; skipHeading(1) }
+    Component.onCompleted: { model = items.length; skipHeading(1); keeper.see(items[currentIndex]) }
+    RowKeeper { id: keeper }
+    property bool following: false          // the rows moved it, not the player
+    property alias settle: keeper.settle    // see RowKeeper
     // Never rest on a heading: go on the way the selection was moving (or
     // back, at either end).
     property int lastIndex: 0
@@ -156,6 +161,7 @@ ListView {
     onCurrentIndexChanged: {
         if (isHeading(currentIndex)) skipHeading(currentIndex >= lastIndex ? 1 : -1)
         lastIndex = currentIndex
+        if (!following) keeper.chose(items[currentIndex])
         Qt.callLater(reveal)
     }
     // Up/down step over headings; at either end the key goes on to the
@@ -223,7 +229,8 @@ ListView {
             }
         }
         if (Buttons.is(event, Buttons.a)) {
-            if (item && item.enabled !== false && item.action) {
+            if (keeper.tooSoon()) event.accepted = true
+            else if (item && item.enabled !== false && item.action) {
                 Sounds.play("confirm")
                 item.action()
                 event.accepted = true
@@ -308,6 +315,7 @@ ListView {
             Text {
                 width: parent.width
                 text: row.modelData.busy || row.modelData.text || ""
+                textFormat: Text.PlainText
                 color: list.onBlade ? (row.modelData.danger ? "#86291e" : "#1a2024")
                                     : row.current ? Theme.selectedText : row.modelData.danger ? Theme.bad : Theme.text
                 style: row.current && !list.onBlade ? Text.Raised : Text.Normal
@@ -323,6 +331,7 @@ ListView {
                 width: parent.width
                 visible: !!row.modelData.subtitle
                 text: row.modelData.subtitle || ""
+                textFormat: Text.PlainText
                 color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
@@ -351,6 +360,7 @@ ListView {
             width: Math.min(implicitWidth, parent.width * 0.45)
             visible: !row.heading && !row.modelData.pending && !row.modelData.busy
             text: row.modelData.detail || ""
+            textFormat: Text.PlainText
             color: list.onBlade ? "#444b51" : row.current ? Theme.selectedTextDim : Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
