@@ -21,6 +21,7 @@ SubPage {
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh(true)
+    // (Array.isArray() is false for a reply's list: it comes from C++.)
     function refresh(rescan) {
         Backend.call("network.status", {}, (r, err) => {
             if (page.answered(err || (r ? "" : qsTr("no answer")))) page.net = r
@@ -31,11 +32,11 @@ SubPage {
             Backend.call("network.scan", { rescan: true }, (r, err) => {
                 page.busy = false
                 page.statusNote = err ? qsTr("Could not scan for networks: %1").arg(err) : ""
-                if (!err && Array.isArray(r)) page.networks = r
+                if (!err && r) page.networks = r
             })
         } else {
             Backend.call("network.scan", { rescan: false }, (r, err) => {
-                if (!err && Array.isArray(r)) page.networks = r
+                if (!err && r) page.networks = r
             })
         }
     }
