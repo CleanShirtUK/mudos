@@ -28,16 +28,24 @@ SubPage {
     property string part: clientOnly ? "client" : "account"
     readonly property bool onClient: part === "client"
     title: qsTr("Sign in to %1").arg(provider.name || "")
-    hints: onClient ? [{ button: "x", text: qsTr("Skip DRM runtime for now") }, { button: "b", text: qsTr("Cancel") }]
-           : request && request.method === "form" ? [{ button: "a", text: "Select" }, { button: "b", text: "Cancel" }]
-           : !(request && request.method === "webview") ? [{ button: "b", text: "Cancel" }]
+    // Failed (not a form, which shows it and stays): A starts over.
+    readonly property bool canRetry: !!error && !(request && request.method === "form")
+    hints: canRetry ? [{ button: "a", text: qsTr("Try again") }, { button: "b", text: qsTr("Cancel") }]
+           : onClient ? [{ button: "x", text: qsTr("Skip for now") }, { button: "b", text: qsTr("Cancel") }]
+           : request && request.method === "form" ? [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Cancel") }]
+           : !(request && request.method === "webview") ? [{ button: "b", text: qsTr("Cancel") }]
            : web.item && web.item.pointer
-           ? [{ button: "a", text: "Click" }, { button: "y", text: "Keyboard" }, { button: "x", text: "Hide pointer" }]
-           : [{ button: "a", text: "Select" }, { button: "x", text: "Pointer" }, { button: "y", text: "Keyboard" },
-              { button: "b", text: "Cancel" }]
+           ? [{ button: "a", text: qsTr("Click") }, { button: "y", text: qsTr("Keyboard") }, { button: "x", text: qsTr("Hide pointer") }]
+           : [{ button: "a", text: qsTr("Select") }, { button: "x", text: qsTr("Pointer") }, { button: "y", text: qsTr("Keyboard") },
+              { button: "b", text: qsTr("Cancel") }]
 
     Component.onCompleted: {
-        if (clientOnly) { startClient(); return }
+        if (clientOnly) startClient()
+        else startAccount()
+    }
+    function startAccount() {
+        page.error = ""
+        page.request = null
         Backend.call("library.signIn", { provider: provider.id }, function (result, err) {
             if (err) page.error = err
             else page.request = result
@@ -67,7 +75,7 @@ SubPage {
     // (or this console has no Valve client).
     function accountDone(p) {
         if (page.twoStep && p.client && !p.client.signedIn && p.client.qr) {
-            page.shell.toast(qsTr("Code 1 of 2 approved"), "good")
+            page.shell.toast(qsTr("One more code to scan"), "good")
             page.startClient()
             return
         }
@@ -75,10 +83,15 @@ SubPage {
     }
     function skipClient() {
         Backend.call("library.cancelClientSignIn", { provider: provider.id })
-        done(qsTr("Signed in to %1. Set up the DRM runtime later in System › Accounts.").arg(provider.name))
+        done(qsTr("Signed in to %1. Some games need the second code: do it later in System › Accounts.").arg(provider.name))
     }
     Keys.onPressed: (event) => {
-        if (page.onClient && Buttons.is(event, Buttons.x)) { page.skipClient(); event.accepted = true }
+        if (page.canRetry && Buttons.is(event, Buttons.a)) {
+            page.hostBusy = false
+            Backend.call(page.onClient ? "library.cancelClientSignIn" : "library.cancelSignIn", { provider: provider.id },
+                         () => { if (page.onClient) page.startClient(); else page.startAccount() })
+            event.accepted = true
+        } else if (page.onClient && Buttons.is(event, Buttons.x)) { page.skipClient(); event.accepted = true }
     }
 
     // The web view loads what the request names: a hosted sign-in opens with
@@ -97,7 +110,7 @@ SubPage {
                      function (r, err) {
                          if (err) { page.error = err; page.finishing = false; return }
                          page.finished = true
-                         page.shell.toast("Signed in to " + page.provider.name, "good")
+                         page.shell.toast(qsTr("Signed in to %1").arg(page.provider.name), "good")
                          const next = page.onSignedIn
                          page.shell.pop(page)
                          if (next) next()
@@ -116,7 +129,7 @@ SubPage {
             // Code 2's events carry part "client"; Code 1's none.
             if ((params.part === "client") !== page.onClient && method !== "signin.client") return
             if (method === "signin.client") {
-                if (page.onClient) page.done(qsTr("Steam is ready. Valve's Steam client finishes setting up in the background."))
+                if (page.onClient) page.done(qsTr("Signed in to Steam"))
             } else if (method === "signin.update" && page.request) {    // QR codes rotate; a hosted sign-in moves on
                 const next = { url: params.url }
                 if (params.session !== undefined) next.session = String(params.session)
@@ -145,12 +158,13 @@ SubPage {
         anchors.centerIn: parent
         maxWidth: parent.width * 0.7
         text: page.error
-        color: Theme.bad
+        color: Theme.text
     }
     Notice {
         anchors.centerIn: parent
         visible: !page.error && (!page.request || page.finishing || page.hostBusy)
         busy: true
+        text: page.request ? qsTr("Signing in…") : qsTr("Getting your sign-in ready…")
     }
 
     // ---- QR --------------------------------------------------------------
@@ -164,7 +178,7 @@ SubPage {
         Text {
             visible: page.twoStep || page.clientOnly
             anchors.horizontalCenter: parent.horizontalCenter
-            text: !page.numbered ? qsTr("Code for Valve's Steam client")
+            text: !page.numbered ? qsTr("Scan once more")
                   : qsTr("Code %1 of %2").arg(Format.number(page.onClient ? 2 : 1)).arg(Format.number(2))
             color: Theme.text
             font.family: Theme.font
@@ -174,10 +188,10 @@ SubPage {
         Text {
             visible: page.twoStep && !page.clientOnly
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 1000
+            width: Math.min(1000, page.width - 2 * Theme.margin - 64)
             text: page.onClient
-                  ? qsTr("Code 2 of 2 signs in Valve's background Steam runtime, which games with DRM check. Scan it with the Steam app too; setup then finishes in the background.")
-                  : qsTr("To play Steam games that use DRM, Mudos needs two independent Steam Guard approvals: one for your library and downloads, and one for Valve's background runtime. You'll scan two codes in a row, and setup will finish in the background.")
+                  ? qsTr("Many games check with Steam before they start. This code lets them.")
+                  : qsTr("Steam asks for two codes, one after the other. The first is for your library and downloads.")
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.textSmall
