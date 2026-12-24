@@ -4,8 +4,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -553,16 +557,43 @@ class ScopedApply(unittest.TestCase):
         data = json.loads(self.status_path.read_text()) if self.status_path.is_file() else {}
         return rc, data, calls, mock_offered, mock_snap, mock_verify, mock_update_mudos
 
-    def test_a_package_lock_left_by_a_power_cut_is_cleared(self):
-        lock = self.d / "db.lck"
-        lock.touch()
-        status = mock.Mock()
-        with mock.patch.object(tool, "PACMAN_LOCK", lock):
-            with lock.open():                       # a pacman that is running
-                tool.clear_stale_pacman_lock(status)
-            self.assertTrue(lock.exists())
-            tool.clear_stale_pacman_lock(status)
-            self.assertFalse(lock.exists())
+    def test_what_outlives_a_killed_updater_keeps_the_next_one_out(self):
+        pid = os.fork()
+        if pid == 0:
+            with mock.patch.object(tool, "STATUS", self.status_path):
+                tool.take_locks()
+                tool.run(tool.Status(), ["sh", "-c", f"echo $$ > {self.d}/pid.tmp; mv {self.d}/pid.tmp {self.d}/pid; exec sleep 60"])
+            os._exit(0)
+        while not (self.d / "pid").exists():
+            time.sleep(0.02)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        u = SimpleNamespace(status_file=self.status_path)
+        with mock.patch.object(tool, "STATUS", self.status_path), mock.patch.object(tool.time, "sleep"):
+            self.assertFalse(tool.take_locks())
+            self.assertTrue(updates.Updates._locked(u))
+            real = updates.Updates(SimpleNamespace(), status_file=self.status_path)
+            self.status_path.write_text('{"state": "running"}')
+            self.assertTrue(real.running())
+            self.status_path.write_text('{"state": "done"}')
+            self.assertFalse(real.running())
+            os.kill(int((self.d / "pid").read_text()), signal.SIGKILL)
+            for _ in range(200):
+                if not updates.Updates._locked(u):
+                    break
+                os.sched_yield()
+            self.assertTrue(tool.take_locks())
+            self.assertTrue(updates.Updates._locked(u))
+            tool.release_locks()
+        self.assertFalse(updates.Updates._locked(u))
+
+    def test_an_install_whose_older_updater_was_killed_keeps_the_next_one_out(self):
+        import fcntl
+        with (self.d / "install.lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with mock.patch.object(tool, "STATUS", self.status_path), mock.patch.object(tool.time, "sleep"):
+                self.assertFalse(tool.take_locks())
+                self.assertEqual(tool.HELD, [])
 
     def test_apply_mudos_skips_pacman_and_flatpak(self):
         rel = {"tag": "v2", "commit": B}

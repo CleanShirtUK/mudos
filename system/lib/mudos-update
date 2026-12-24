@@ -294,10 +294,19 @@ class Status:
         tmp.replace(STATUS)
 
 
+# The open lock files: what an update starts keeps them, so while a pacman or
+# an install.sh outlives an updater that was killed, no second one starts.
+HELD: list = []
+
+
+class CommandFailed(RuntimeError):
+    pass
+
+
 def run(status: Status, argv: list[str], **kw) -> None:
     status.line("$ " + " ".join(argv))
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace", bufsize=1, **kw)
+                            errors="replace", bufsize=1, pass_fds=[f.fileno() for f in HELD], **kw)
     assert proc.stdout is not None
     for line in proc.stdout:
         status.line(line)
@@ -553,13 +562,48 @@ def apply(scope: str = "all") -> int:
     if os.geteuid() != 0:
         print("mudos-update apply must run as root", file=sys.stderr)
         return 1
-    STATUS.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(STATUS.parent / "update.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not take_locks():
         print("an update is already running", file=sys.stderr)
         return 1
+    try:
+        return _apply(scope)
+    finally:
+        release_locks()
+
+
+def take_locks() -> bool:
+    """update.lock for this whole run. install.lock is install.sh's: held now,
+    one is still at work whose updater (an older release's, which kept its lock
+    to itself) was killed."""
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    for name in ("update.lock", "install.lock"):
+        lock = open(STATUS.parent / name, "a")
+        for wait in (0.2, 0.5, 1, 0):       # mudosd looks at them for a moment
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(wait)
+        else:
+            lock.close()
+            release_locks()
+            return False
+        if name == "install.lock":
+            lock.close()                    # for install.sh to take
+        else:
+            HELD.append(lock)
+    return True
+
+
+def release_locks() -> None:
+    while HELD:
+        lock = HELD.pop()
+        # Not only closed: something started on the way may still have it open.
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+
+
+def _apply(scope: str) -> int:
     status = Status()
     if (booted := booted_snapshot()) is not None:
         # Never snapper (or pacman) inside a read-only snapshot: say why instead.

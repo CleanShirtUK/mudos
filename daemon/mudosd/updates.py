@@ -26,6 +26,7 @@ to the main system (a plain restart: the default entry boots /@).
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import itertools
 import json
 import logging
@@ -249,6 +250,10 @@ class Updates:
             return {**state, "state": "failed", "error": "The update stopped before it finished. Start it again."}
         return state
 
+    def running(self) -> bool:
+        """An update is being installed: no game should start now."""
+        return self._run_state().get("state") == "running" and self._locked()
+
     async def _still_running(self) -> bool:
         """Whether the update that says "running" is: one that was killed
         (out of memory) said so until the next restart, and none could start."""
@@ -301,7 +306,22 @@ class Updates:
         if state.get("state") == "done":
             await self.check()
 
+    def _locked(self) -> bool:
+        """Whether something of an update is still at work: what the updater
+        started keeps its lock, also when the updater itself was killed."""
+        for name in ("update.lock", "install.lock"):
+            try:
+                with open(self.status_file.parent / name) as lock:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            except OSError:
+                continue
+        return False
+
     async def _unit_active(self) -> bool:
+        if self._locked():
+            return True
         # A oneshot unit is "activating" for as long as it runs, which
         # is-active calls not active.
         try:
