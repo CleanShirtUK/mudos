@@ -445,17 +445,18 @@ def _relocate(src: Path, dst: Path) -> bool:
 
 
 def recover_source() -> None:
-    """After an update that was cut off (power, a kill): the source and the
-    kept folders go back in place, and its staging folder goes."""
-    prev = SRC.with_name(SRC.name + ".prev")
+    """After an update or a roll-back that was cut off (power, a kill): the
+    source and the kept folders go back in place, and its staging folder goes."""
+    prev, failed = SRC.with_name(SRC.name + ".prev"), SRC.with_name(SRC.name + ".failed")
     if not SRC.exists() and prev.is_dir():
         prev.rename(SRC)
-    for work in SRC.parent.glob(f".{SRC.name}-update-*"):
-        for keep in KEEP:
-            for staged in work.glob(f"x/*/{keep}"):
-                if SRC.is_dir() and not (SRC / keep).exists():
-                    (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
-                    os.rename(staged, SRC / keep)
+    works = list(SRC.parent.glob(f".{SRC.name}-update-*"))
+    for keep in KEEP:
+        for left in (failed / keep, prev / keep, *(p for work in works for p in work.glob(f"x/*/{keep}"))):
+            if left.is_dir() and SRC.is_dir() and not (SRC / keep).exists():
+                (SRC / keep).parent.mkdir(parents=True, exist_ok=True)
+                os.rename(left, SRC / keep)
+    for work in works:
         shutil.rmtree(work, ignore_errors=True)
 
 

@@ -263,6 +263,46 @@ class Swap(unittest.TestCase):
             self.assertFalse(tool.installed()["unfinished"])
         self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
 
+    def test_a_roll_back_cut_off_anywhere_keeps_the_kept_folders(self):
+        import io
+        import shutil
+        for cut in range(1, 9):
+            with self.subTest(cut=cut):
+                shutil.rmtree(self.d)
+                self.setUp()
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        left = [cut]
+
+                        def counted(real):
+                            def call(*a, **k):
+                                left[0] -= 1
+                                if left[0] == 0:
+                                    os._exit(9)
+                                return real(*a, **k)
+                            return call
+
+                        def failing(*_a, **_k):              # from here the roll-back runs
+                            os.rename, Path.rename = counted(os.rename), counted(Path.rename)
+                            tool.shutil.rmtree = counted(tool.shutil.rmtree)
+                            raise RuntimeError("install.sh failed")
+                        with mock.patch.object(tool, "SRC", self.src), mock.patch.object(tool, "CONF", self.d / "none"), \
+                             mock.patch.object(tool, "SIGNERS", self.d / "none"), mock.patch.object(tool, "run", failing), \
+                             mock.patch.object(tool.urllib.request, "urlopen", lambda _r, timeout=0: io.BytesIO(self.archive)):
+                            tool.update_mudos(self.status, self.rel)
+                    except RuntimeError:
+                        os._exit(0)                          # the roll-back was over before the cut
+                    finally:
+                        os._exit(1)
+                self.assertIn(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), (0, 9))
+                with mock.patch.object(tool, "SRC", self.src):
+                    tool.recover_source()
+                with self.assertRaises(RuntimeError):
+                    Swap.update(self, install_ok=False)      # which clears .failed
+                self.assertTrue((self.src / "third_party/discord-social-sdk").is_dir())
+                self.assertEqual((self.src / "shell/build/mudos-shell").read_text(), "old build")
+
     def test_power_cut_while_staging_is_put_right_next_time(self):
         self.cut_at("channel")          # after the kept folders were moved
         self.assertFalse((self.src / "third_party").exists())
