@@ -495,7 +495,7 @@ def main() -> int:
     except (RuntimeError, OSError) as err:
         # One plain line: the app shows the last one, and a traceback's began
         # with "RuntimeError:".
-        print(f"{err} Create the stick again before using it." if writing else str(err), file=sys.stderr, flush=True)
+        print(f"{str(err).rstrip('.')}. Create the stick again before using it." if writing else str(err), file=sys.stderr, flush=True)
         return 1 if writing else 3
     except subprocess.CalledProcessError:
         print(f"{device} could not be read: is it still plugged in?", file=sys.stderr, flush=True)

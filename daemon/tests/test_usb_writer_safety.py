@@ -226,6 +226,10 @@ class WrongImageOrDrive(unittest.TestCase):
         self.assertEqual((rc, err, untouched), (0, "", False))
 
     def test_a_failure_while_writing_is_one_plain_line(self):
+        self.failure_reads(RuntimeError("USB drive disconnected."), "USB drive disconnected.")
+        self.failure_reads(OSError(5, "Input/output error"), "[Errno 5] Input/output error.")
+
+    def failure_reads(self, failure, said):
         w = _writer()
         main = w["main"]
         src = Path(tempfile.mkdtemp()) / "a.iso"
@@ -235,9 +239,9 @@ class WrongImageOrDrive(unittest.TestCase):
                 patch.dict(main.__globals__, {
                     "check_image": Mock(), "check_fits": Mock(), "verify_usb_target": lambda *_: None,
                     "unmount_children": Mock(), "open_target": lambda *_: os.open(os.devnull, os.O_RDWR),
-                    "write_iso": Mock(side_effect=RuntimeError("USB drive disconnected.")), "emit": Mock()}):
+                    "write_iso": Mock(side_effect=failure), "emit": Mock()}):
             self.assertEqual(main(), 1)
-        self.assertEqual(err.getvalue(), "USB drive disconnected. Create the stick again before using it.\n")
+        self.assertEqual(err.getvalue(), f"{said} Create the stick again before using it.\n")
 
 
 class RootOnlyForTheDisk(unittest.TestCase):
