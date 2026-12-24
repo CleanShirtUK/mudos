@@ -162,7 +162,7 @@ SubPage {
                         id: useText
                         anchors.centerIn: parent
                         text: qsTr("In use")
-                        color: "white"
+                        color: Theme.text
                         font.family: Theme.font
                         font.pixelSize: Theme.textSmall
                         font.weight: Font.DemiBold

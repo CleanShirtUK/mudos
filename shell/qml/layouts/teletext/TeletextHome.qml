@@ -236,7 +236,7 @@ FocusScope {
             TT {
                 visible: home.current.kind !== "index" && !home.game
                 col: 2; row: 2; big: true; fg: "#ffff00"
-                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "AVAILABLE", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
+                text: ({ recent: "RECENTLY PLAYED", sources: "LIBRARY", stores: "READY TO INSTALL", shop: "STORE", friends: "FRIENDS", tools: "TOOLS",
                          system: "SYSTEM", power: "POWER" })[home.current.kind] || (home.current.title || "").toUpperCase().slice(0, 40)
             }
             TT {

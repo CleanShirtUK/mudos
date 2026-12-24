@@ -168,7 +168,7 @@ Item {
                 text: card.compatInfo ? (card.compatInfo.plain || card.compatInfo.label) : ""
                 width: Math.min(implicitWidth, frame.width - 52)   // never wider than the cover
                 elide: Text.ElideRight
-                color: "white"
+                color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall - 5
                 font.weight: Font.DemiBold
@@ -210,7 +210,7 @@ Item {
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignHCenter
             text: card.sourceLabel
-            color: "white"
+            color: Theme.text
             font.family: Theme.font
             font.pixelSize: Theme.textSmall - 5
             font.weight: Font.DemiBold
