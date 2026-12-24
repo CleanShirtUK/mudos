@@ -19,7 +19,8 @@ QtObject {
         property real soundLevel: 0.6
     }
     property bool enabled: store.sounds
-    onEnabledChanged: { store.sounds = enabled; load() }
+    onEnabledChanged: if (made) { store.sounds = enabled; load() }
+    property bool made: false
     property real level: store.soundLevel
     onLevelChanged: store.soundLevel = level
 
@@ -70,7 +71,9 @@ QtObject {
         target: Themes
         function onChanged() { sounds.load() }
     }
-    Component.onCompleted: load()
+    // The saved choice arrives after this object is made: read it first, or
+    // every sound is loaded only to be thrown away.
+    Component.onCompleted: { enabled = String(store.value("sounds", true)) !== "false"; made = true; load() }
 
     // `short`: the shorter version, when there is one (reduced motion, or the
     // same event again in quick succession).
