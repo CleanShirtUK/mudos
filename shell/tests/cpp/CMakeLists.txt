@@ -18,6 +18,6 @@ set_tests_properties(backend-slow PROPERTIES ENVIRONMENT "MUDOS_SLOW_REPLIES=700
 
 add_executable(tst_gamepad tst_gamepad.cpp ${SRC}/gamepad.cpp ${SRC}/gamepad.h)
 target_include_directories(tst_gamepad PRIVATE ${SRC})
-target_link_libraries(tst_gamepad PRIVATE Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::Test SDL3::SDL3)
+target_link_libraries(tst_gamepad PRIVATE Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Network Qt6::Quick Qt6::Test SDL3::SDL3)
 add_test(NAME gamepad COMMAND tst_gamepad)
-set_tests_properties(gamepad PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;MUDOS_NO_GAMEPAD=1")
+set_tests_properties(gamepad PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;MUDOS_NO_GAMEPAD=1;SDL_JOYSTICK_DISABLE_UDEV=1;SDL_JOYSTICK_HIDAPI=0;SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0xdead/0xbeef")

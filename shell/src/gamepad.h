@@ -126,6 +126,7 @@ signals:
 
 private slots:
     void onButton(int button, bool pressed, const QString &style);
+    void onGuideLost();
     void onTouchpad(int touchpad, int kind, float dx, float dy);
     void onControllers(const QVariantList &list);
     void onWorkerReady();
