@@ -22,9 +22,9 @@ FocusScope {
     z: 850
 
     readonly property var titles: ({
-        "cu-unlock": "Testing graphics cores",
-        "auto-oc": "Testing speeds",
-        "cores": "Testing the spare processor cores"
+        "cu-unlock": qsTr("Testing graphics cores"),
+        "auto-oc": qsTr("Testing speeds"),
+        "cores": qsTr("Testing the spare processor cores")
     })
 
     function refresh() {
@@ -94,18 +94,17 @@ FocusScope {
             spacing: 26
 
             Text {
-                text: root.guide && !root.results ? "GUIDED TUNING, STEP " + root.guide.step + " OF " + root.guide.of
-                      : root.guide ? "GUIDED TUNING" : "BC-250 HARDWARE"
-                color: Theme.accent
+                visible: !!root.guide && !root.results
+                text: visible ? qsTr("Step %1 of %2").arg(Format.number(root.guide.step)).arg(Format.number(root.guide.of)) : ""
+                color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textSmall
-                font.weight: Font.Bold
-                font.letterSpacing: 2.5
+                font.weight: Font.DemiBold
             }
             Text {
                 width: parent.width
-                text: root.results ? (root.guide.stopped ? "Guided tuning stopped" : "Guided tuning finished")
-                      : root.titles[root.test.kind] || "Testing the hardware"
+                text: root.results ? (root.guide.stopped ? qsTr("Guided tuning stopped") : qsTr("Guided tuning finished"))
+                      : root.titles[root.test.kind] || qsTr("Testing the hardware")
                 color: Theme.text
                 font.family: Theme.displayFont
                 font.pixelSize: Theme.textHero * 0.7
@@ -128,7 +127,7 @@ FocusScope {
             Text {
                 width: parent.width
                 visible: !root.results
-                text: root.test.stage || "Starting…"
+                text: root.test.stage || qsTr("Starting…")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textLarge
@@ -154,8 +153,8 @@ FocusScope {
                 spacing: 60
                 Repeater {
                     model: [
-                        { label: "Processor", value: root.sensors.cpuTempC },
-                        { label: "Graphics", value: root.sensors.gpuTempC },
+                        { label: qsTr("Processor"), value: root.sensors.cpuTempC },
+                        { label: qsTr("Graphics"), value: root.sensors.gpuTempC },
                         { label: qsTr("Fan"), value: root.sensors.fanRpm, speed: true },
                     ]
                     delegate: Column {
@@ -181,12 +180,16 @@ FocusScope {
             }
             Text {
                 width: parent.width
-                text: root.results ? "These settings are used from every start. BC-250 Hardware changes any of them. Press A to continue."
-                      : "The console is busy until the test ends. Press B to stop it: nothing that has not passed is kept."
+                text: root.results ? qsTr("The console now always uses what passed. To change it, open System › Advanced › BC-250 hardware.")
+                      : qsTr("You can't use the console until the test ends. If you stop it, only what has passed is kept.")
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.textBody
                 wrapMode: Text.WordWrap
+            }
+            HintBar {
+                anchors.right: parent.right
+                hints: root.results ? [{ button: "a", text: qsTr("Continue") }] : [{ button: "b", text: qsTr("Stop the test") }]
             }
         }
     }

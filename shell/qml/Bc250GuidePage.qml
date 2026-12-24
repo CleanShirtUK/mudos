@@ -11,7 +11,7 @@ import Mudos
 // processor cores mudos-coreunlock.efi's recovery).
 SubPage {
     id: page
-    title: "Guided tuning"
+    title: qsTr("Guided tuning")
     property var hw: ({ tools: {}, test: {}, cu: {}, cpu: {}, gpu: {}, sensors: {}, cores: {} })
     property bool fromSetup: false
     property bool starting: false
@@ -25,7 +25,7 @@ SubPage {
     readonly property int minutes: Math.round(((page.canCpuCores ? 300 : 0) + (page.canGraphics ? 240 : 0)
                                                + (page.canSpeeds ? 270 : 0)) / 60) + 2
 
-    hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
+    hints: [{ button: "a", text: qsTr("Select") }, { button: "b", text: qsTr("Back") }]
 
     loading: !loaded   // P8: dots until the daemon first answers
     onRetry: () => refresh()
@@ -44,7 +44,7 @@ SubPage {
                 // timer does it). From first setup, setup is finished first
                 // (the library is built after the guide, by the test screen).
                 page.starting = true       // no second press before the restart
-                page.shell.toast("Restarting to turn on the spare processor cores…", "info")
+                page.shell.toast(qsTr("Restarting to turn on the spare processor cores…"), "info")
                 if (page.fromSetup) Backend.call("system.finishOnboarding", {}, () => restartTimer.start())
                 else restartTimer.start()
             } else {
@@ -55,24 +55,18 @@ SubPage {
     Timer { id: restartTimer; interval: 2500; onTriggered: Boot.restart() }
 
     readonly property var parts: [].concat(
-        page.canCpuCores ? [{ label: "1. Spare processor cores", value: (page.cores.cpus || 12) / 2 + " of 8, 5 min" }] : [],
-        page.canGraphics ? [{ label: (page.canCpuCores ? "2" : "1") + ". Graphics cores", value: (page.hw.cu.activeCus || 24) + " of 40, 4 min" }] : [],
-        page.canSpeeds ? [{ label: (page.canCpuCores ? "3" : page.canGraphics ? "2" : "1") + ". Speeds",
-                           value: (page.hw.cpu.freqMhz || 3500) + " / " + (page.hw.gpu.maxMhz || 1500) + " MHz, 5 min" }] : [])
+        page.canCpuCores ? [{ label: qsTr("Spare processor cores"), value: qsTr("5 min") }] : [],
+        page.canGraphics ? [{ label: qsTr("Graphics cores"), value: qsTr("4 min") }] : [],
+        page.canSpeeds ? [{ label: qsTr("Faster speeds"), value: qsTr("5 min") }] : [])
 
     aside: ({
-        title: "Make the most of your BC-250",
-        about: "The BC-250 ships with processor and graphics cores switched off and its speeds held back. "
-             + "This finds how much more yours can safely do, testing each step under full load: about "
-             + page.minutes + " minutes, with the fan loud while it runs. Only what passes is kept. "
-             + (page.needsRestart ? "It starts by restarting the console once, to turn the spare processor cores on, "
-                                    + "and carries on by itself when the console is back." : ""),
+        title: qsTr("Get more from your BC-250"),
+        about: qsTr("The BC-250 comes with parts of its processor and graphics turned off. This tests how much more yours can do, and keeps only what passes. It takes about %1 minutes and the fan gets loud. You can't play meanwhile, but you can stop it with B.").arg(Format.number(page.minutes))
+             + (page.needsRestart ? " " + qsTr("The console restarts once first, then carries on by itself.") : ""),
         facts: page.parts,
         note: !page.canCpuCores && !page.canGraphics && !page.canSpeeds
-              ? "This console doesn't have the BC-250 tuning tools yet; an update will bring them."
-              : "Press B during a test to stop it. BC-250 Hardware has this anytime."
+              ? qsTr("This console does not have the tuning tools yet. An update brings them.") : ""
     })
-    asideMinHeight: 560
 
     MenuList {
         id: menu
@@ -80,8 +74,8 @@ SubPage {
         rowHeight: 96
         focus: true
         items: page.canCpuCores || page.canGraphics || page.canSpeeds
-            ? [{ text: page.needsRestart ? "Start (restarts the console)" : "Start", busy: page.starting ? qsTr("Starting…") : "", action: () => page.start() },
-               { text: page.fromSetup ? "Skip for now" : "Not now", detail: "Optional", action: () => page.shell.pop(page) }]
-            : [{ text: page.fromSetup ? "Continue" : "Back", action: () => page.shell.pop(page) }]
+            ? [{ text: page.needsRestart ? qsTr("Restart and begin") : qsTr("Start"), busy: page.starting ? qsTr("Starting…") : "", action: () => page.start() },
+               { text: page.fromSetup ? qsTr("Skip for now") : qsTr("Not now"), action: () => page.shell.pop(page) }]
+            : [{ text: page.fromSetup ? qsTr("Continue") : qsTr("Back"), action: () => page.shell.pop(page) }]
     }
 }
