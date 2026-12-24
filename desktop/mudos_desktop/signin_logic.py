@@ -202,7 +202,7 @@ def runtime_row_state(provider: dict | None, busy: dict | None = None) -> dict[s
         if busy.get("gameId") == f"system:{p.get('id')}-client":
             stage = str(busy.get("stage") or "Signing in…")
             detail = str(busy.get("detail") or "")
-            return {"subtitle": f"{stage} · {detail}" if detail else stage, "label": "Signing In…",
+            return {"subtitle": f"{stage} {detail}" if detail else stage, "label": "Signing In…",
                     "sensitive": False, "signed_in": False}
         if not (isinstance(client, dict) and client.get("signedIn")):
             title = str(busy.get("title") or "the other launcher")
@@ -213,7 +213,7 @@ def runtime_row_state(provider: dict | None, busy: dict | None = None) -> dict[s
                 "signed_in": False}
     if isinstance(client, dict) and client.get("signedIn"):
         return {"subtitle": "Signed in ✓", "label": "Signed In", "sensitive": False, "signed_in": True}
-    return {"subtitle": "Not signed in · installs its Windows client first (about 1 GB)", "label": "Sign In",
+    return {"subtitle": "Not signed in. Installs its Windows client first (about 1 GB)", "label": "Sign In",
             "sensitive": True, "signed_in": False}
 
 

@@ -628,6 +628,18 @@ class Launcher:
                 if current:
                     if _is_battlenet_session(game_id):
                         bnet = self.ctx.library.providers.get("battlenet")
+                        if (game_id == BATTLENET_SIGN_IN and bnet and _names_battlenet_callback(url)
+                                and not await _battlenet_callback_ready(bnet)):
+                            # B40: the page would sign in and never get back.
+                            log.warning("battlenet: a sign-in page opened, but the client has no callback certificate")
+                            # Saved since this start: a new start finds it. Not even
+                            # made by the hidden one: starting again changes nothing.
+                            saved = await asyncio.to_thread(bnet.callback_cert_saved)
+                            self.ctx.rpc.notify("notice", {
+                                "title": "Battle.net isn't ready for this sign-in",
+                                "text": "Close Battle.net, then start the sign-in again." if saved else
+                                        "Sign in with your Battle.net email and password instead."})
+                            continue
                         if getattr(self.ctx, "mode", "console") == "desktop":
                             # Mudos Desktop trusts the callback's certificate in
                             # its own sign-in window: the user's NSS is not ours.
@@ -1230,11 +1242,30 @@ def _folder_bytes(folder: Path) -> int:
         return 0
 
 
-BATTLENET_SESSIONS = ("system:battlenet-launcher", "system:battlenet-client", "system:battlenet-install")
+BATTLENET_SIGN_IN = "system:battlenet-client"
+BATTLENET_SESSIONS = ("system:battlenet-launcher", BATTLENET_SIGN_IN, "system:battlenet-install")
 
 
 def _is_battlenet_session(game_id: str) -> bool:
     return game_id in BATTLENET_SESSIONS or game_id.startswith("battlenet:")
+
+
+def _names_battlenet_callback(url: str) -> bool:
+    """A sign-in page that hands back to the client (not "Forgot password")."""
+    return "localbattle.net" in urllib.parse.unquote(urllib.parse.unquote(url)).lower()
+
+
+async def _battlenet_callback_ready(bnet, attempts: int = 8, wait: float = 0.5) -> bool:
+    """Whether the client's sign-in callback answers with its certificate (True
+    when nobody can tell). It opens its browser as it starts listening."""
+    if not hasattr(bnet, "find_local_callback_cert") or not bnet.can_check_callback_cert():
+        return True
+    for attempt in range(attempts):
+        if await asyncio.to_thread(bnet.find_local_callback_cert):
+            return True
+        if attempt + 1 < attempts:
+            await asyncio.sleep(wait)
+    return False
 
 
 async def _battlenet_callback_cert(bnet, attempts: int = 8, wait: float = 0.5) -> dict[str, str]:

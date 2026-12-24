@@ -236,6 +236,8 @@ QUIET_TRIES = 2                      # unreachable this many times (~1 min) befo
 # account name alone, which it can also write with its login page still open.
 LOGIN_SAVE_WAIT = 75.0
 LOGIN_NAME_WAIT = 300.0
+# How long Battle.net's callback certificate may take to be made and saved (B40).
+CALLBACK_CERT_WAIT = 90.0
 
 
 class Library:
@@ -938,12 +940,45 @@ class Library:
             if hasattr(launcher, "abort_starting"):
                 launcher.abort_starting(pseudo["id"])
             raise
-        asyncio.create_task(self._watch_client(p, pseudo["id"]))
+        if getattr(p, "making_callback_cert", False) is True:
+            asyncio.create_task(self._make_callback_cert(p, pseudo["id"]))
+        else:
+            asyncio.create_task(self._watch_client(p, pseudo["id"]))
         return state
+
+    async def _make_callback_cert(self, provider: Provider, game_id: str) -> None:
+        """B40: Battle.net was started out of sight to have its callback
+        certificate made. Once it is saved, start it again for the sign-in."""
+        launcher = self.ctx.launcher
+        log.info("%s has no callback certificate: starting it once to have it made", provider.id)
+        deadline = time.monotonic() + CALLBACK_CERT_WAIT
+        saved = False
+        while not saved and time.monotonic() < deadline:
+            await asyncio.sleep(2)
+            if (launcher.current or {}).get("gameId") != game_id:
+                await self.push_provider(provider)     # the player closed it
+                return
+            launcher.set_stage(f"Preparing {provider.name}…", "One-time setup. The sign-in opens in about a minute.")
+            saved = await asyncio.to_thread(provider.callback_cert_saved)
+        if saved:
+            log.info("%s callback certificate saved; starting the sign-in", provider.id)
+        else:
+            log.warning("%s made no callback certificate in %.0f s", provider.id, CALLBACK_CERT_WAIT)
+        await launcher.quit()
+        for _ in range(30):
+            if not launcher.current:
+                break
+            await asyncio.sleep(0.5)
+        try:
+            await self.rpc_client_sign_in(provider.id)
+        except RpcError as err:
+            log.warning("%s sign-in did not start again: %s", provider.id, err)
+            self.ctx.rpc.notify("notice", {"title": f"{provider.name} sign-in did not open",
+                                           "text": "Try again in System › Accounts."})
 
     async def _watch_client(self, provider: Provider, game_id: str) -> None:
         started = time.time()
-        seen_at = logged_in_at = 0.0
+        seen_at = logged_in_at = cert_from = 0.0
         while (self.ctx.launcher.current or {}).get("gameId") == game_id:
             await asyncio.sleep(3)
             client = await provider.client()
@@ -962,6 +997,16 @@ class Library:
                     logged_in_at = now
                 timed_out = bool(now - logged_in_at >= LOGIN_SAVE_WAIT if logged_in_at
                                  else seen_at and now - seen_at >= LOGIN_NAME_WAIT)
+            # B40: signed in from the USB stick, Battle.net was closed in the
+            # middle of its Setup, before its callback certificate was made.
+            if (signed_in and hasattr(provider, "callback_cert_saved")
+                    and not await asyncio.to_thread(provider.callback_cert_saved)):
+                if not cert_from:
+                    cert_from = time.monotonic()
+                    log.info("%s client signed in; waiting for its callback certificate", provider.id)
+                if time.monotonic() - cert_from < CALLBACK_CERT_WAIT:
+                    continue
+                log.warning("%s made no callback certificate in %.0f s", provider.id, CALLBACK_CERT_WAIT)
             if signed_in or timed_out:
                 log.info("%s client %s", provider.id, "signed in" if signed_in else "login not saved in time")
                 await asyncio.sleep(3)   # let it write its login before it stops

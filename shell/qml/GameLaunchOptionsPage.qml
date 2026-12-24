@@ -27,6 +27,9 @@ SubPage {
         Backend.call("runners.game", { gameId: page.gameId }, (r, err) => {
             if (page.answered(err || (r ? "" : qsTr("no answer")))) page.opts = r
         })
+        refreshTuning()
+    }
+    function refreshTuning() {
         Backend.call("tuning.forGame", { gameId: page.gameId }, (r, err) => {
             if (!err) { page.tuning = r || null; page.tuningLoaded = true }
             else if (!page.tuningLoaded) page.loadError = String(err)
@@ -38,6 +41,7 @@ SubPage {
     function savePatch(patch, toastMsg, about) {
         Busy.run("launch-options", qsTr("Saving…"), "runners.setGame", Object.assign({ gameId: page.gameId }, patch), r => {
             page.opts = r
+            if ("proton" in patch) page.refreshTuning()     // what it can do depends on it
             if (toastMsg) page.shell.toast(toastMsg, "good")
         }, { about: about || Object.keys(patch)[0] })
     }
@@ -74,7 +78,8 @@ SubPage {
         const cur = (page.opts.toggles || {})[key]
         let next
         if (values && values.length) {
-            const idx = values.indexOf(cur)
+            // Nothing saved, or a choice that is not offered, stands at the first.
+            const idx = Math.max(0, values.indexOf(cur))
             next = values[(idx + 1) % values.length]
         } else {
             next = !cur
@@ -186,13 +191,21 @@ SubPage {
 
         // 5. Common Runner Options (F3)
         if (page.isPcGame) {
+            // Only what works on this console with this Proton (B42).
+            const syncChoices = (t && t.sync && t.sync.choices) || ["auto"]
+            const syncNames = { auto: qsTr("Auto"), none: qsTr("Off") }
+            const syncSaved = toggles.sync || "auto"
+            const syncWorks = syncChoices.includes(syncSaved)
             items.push(
                 { key: "wayland", text: qsTr("Wayland window"), subtitle: qsTr("Can look sharper and run smoother; not every game likes it"),
                   detail: toggles.wayland ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wayland") },
                 { key: "hdr", text: qsTr("HDR"), subtitle: qsTr("Brighter highlights on an HDR TV, for games that support it"),
                   detail: toggles.hdr ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("hdr") },
-                { key: "sync", text: qsTr("Processor sharing"), subtitle: "Automatic is best; change it only if the game stutters or hangs",
-                  detail: toggles.sync || "Auto", action: () => page.toggleOption("sync", ["auto", "ntsync", "fsync", "esync", "none"]) },
+                { key: "sync", text: qsTr("Processor sharing"),
+                  subtitle: syncWorks ? qsTr("For stutters or freezes. Auto suits nearly every game")
+                                      : qsTr("%1 is saved but doesn't work here. Using Auto").arg(syncSaved),
+                  detail: syncWorks ? (syncNames[syncSaved] || syncSaved) : syncNames.auto,
+                  action: () => page.toggleOption("sync", syncChoices) },
                 { key: "wined3d", text: qsTr("Old-games mode"), subtitle: qsTr("Try it for an older game that shows a black screen or crashes"),
                   detail: toggles.wined3d ? qsTr("On") : qsTr("Off"), action: () => page.toggleOption("wined3d") },
                 { key: "gamemode", text: qsTr("Game mode"), subtitle: qsTr("Asks the system to put this game first"),
