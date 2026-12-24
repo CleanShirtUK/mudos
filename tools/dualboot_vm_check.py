@@ -327,7 +327,7 @@ def power_cut_check() -> None:
         name = f"P power cut at each step, {fstype} shrink"
         print(f"\n=== {name} ===", flush=True)
         try:
-            cut, steps = 0, []
+            cut, steps, offers = 0, [], []
             while True:
                 fresh_disk(EXISTING)
                 esp_before, os_before = make_esp(), make_existing(fstype, 2, 0.1)
@@ -355,13 +355,110 @@ def power_cut_check() -> None:
                 sh("sgdisk", "-v", DISK)
                 check_esp(esp_before)
                 check_existing(fstype, part(2), os_before)
+                out = dualboot.suggest(dualboot.inspect(DISK, VmShell()), VmShell())
+                offers.append("continue" if out["unfinished"] else "alongside" if out["alongside"] else out["reason"])
                 cut += 1
-            assert len(steps) == 4, steps       # filesystem, its partition, two new ones
-            RESULTS.append((name, True, "intact after " + ", ".join(steps)))
+            assert len(steps) == 5, steps       # filesystem, its partition, the marker, two new ones
+            assert offers[1:] == ["alongside", "continue", "continue", "continue"], offers
+            RESULTS.append((name, True, "intact after " + ", ".join(steps) + "; first offer then: " + offers[0]))
         except Exception as err:  # noqa: BLE001
             import traceback
             traceback.print_exc()
             RESULTS.append((name, False, str(err)[:400]))
+
+
+CHANGES = ("btrfs", "resize2fs", "sfdisk", "sgdisk", "wipefs", "mkfs.fat", "mkfs.ext4", "mkfs.btrfs", "mount")
+
+
+def cut_after(inst, steps: list[str], cut: int):
+    """The installer's own run(), the power going after its cut-th change."""
+    real = inst.run
+
+    def run(cmd, **kw):
+        out = real(cmd, **kw)
+        if cmd[0] in CHANGES:
+            steps.append(cmd[0])
+            if len(steps) > cut:
+                raise PowerCut
+        return out
+    inst.run = run
+
+
+def finished_layout() -> list[str]:
+    return [p.partlabel for p in dualboot.inspect(DISK, VmShell()).partitions]
+
+
+def unfinished_check() -> None:
+    """Power lost after each change of "install alongside", formatting
+    included: continue it, or remove it, and the other system is whole."""
+    for action in ("continue", "remove"):
+        name = f"U cut at each change, then {action}"
+        print(f"\n=== {name} ===", flush=True)
+        try:
+            cut, offered = 0, 0
+            while True:
+                fresh_disk(EXISTING)
+                esp_before, os_before = make_esp(), make_existing("ext4", 2, 0.05)
+                vm = VmShell()
+                inst = load_installer()
+                plan = dualboot.plan_alongside(dualboot.inspect(DISK, vm), vm, size_gib=64, shrink=part(2))
+                steps: list[str] = []
+                cut_after(inst, steps, cut)
+                try:
+                    inst.partition_and_format(DISK, plan=plan)
+                    break
+                except PowerCut:
+                    pass
+                sh("umount", "-R", "/mnt", ok=(0, 1, 32))
+                sh("partprobe", DISK)
+                check_esp(esp_before)
+                check_existing("ext4", part(2), os_before)
+                info = dualboot.inspect(DISK, vm)
+                if any(p.partlabel == dualboot.MARKER_LABEL for p in info.partitions):
+                    offered += 1
+                    assert dualboot.suggest(info, vm)["unfinished"], f"not offered after {steps}"
+                    inst = load_installer()
+                    if action == "continue":
+                        again = dualboot.plan_alongside(info, vm, resume=True)
+                        assert [(n.start, n.end) for n in again.create] == [(n.start, n.end) for n in plan.create]
+                        inst.partition_and_format(DISK, plan=again)
+                        dualboot.finish(again, vm)      # with the new system still mounted, as the installer does
+                        sh("umount", "-R", "/mnt")
+                        assert finished_layout()[2:] == list(dualboot.MUDOS_LABELS), finished_layout()
+                        assert not dualboot.suggest(dualboot.inspect(DISK, vm), vm)["unfinished"]
+                    else:
+                        inst.InstallerShell.is_uefi = lambda _self: True
+                        inst.recovery.recovery_source = lambda: None
+                        assert inst.main(["--target", DISK, "--remove-unfinished", "--yes"]) == 0
+                        assert finished_layout() == [n for _s, _c, n in EXISTING], finished_layout()
+                        assert dualboot.suggest(dualboot.inspect(DISK, vm), vm)["alongside"]
+                    check_esp(esp_before)
+                    check_existing("ext4", part(2), os_before)
+                    sh("sgdisk", "-v", DISK)
+                cut += 1
+            sh("umount", "-R", "/mnt")
+            if action == "remove":
+                # The last second: finished and used, its marker still there.
+                root = next(p.path for p in dualboot.inspect(DISK, vm).partitions if p.partlabel == "MUDOS-ROOT")
+                mount(root, "/run/t/os", "subvol=@home")
+                Path("/run/t/os/mudos/.local/share/mudos").mkdir(parents=True)
+                umount("/run/t/os")
+                assert not dualboot.suggest(dualboot.inspect(DISK, vm), vm)["unfinished"], "a used Mudos was offered"
+                assert load_installer_main(["--target", DISK, "--remove-unfinished", "--yes"]) == 1
+                assert "MUDOS-ROOT" in finished_layout()
+            assert offered > 10, offered
+            RESULTS.append((name, True, f"{cut} cuts, {offered} with new partitions"))
+        except Exception as err:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            RESULTS.append((name, False, str(err)[:400]))
+        sh("umount", "-R", "/mnt", ok=(0, 1, 32))
+
+
+def load_installer_main(argv: list[str]) -> int:
+    inst = load_installer()
+    inst.recovery.recovery_source = lambda: None
+    return inst.main(argv)
 
 
 def odd_disks_check() -> None:
@@ -437,7 +534,7 @@ def main() -> int:
         refusal_checks()
     if not only or "E" in only:
         erase_check()
-    for letter, check in (("F", failed_install_check), ("P", power_cut_check), ("O", odd_disks_check)):
+    for letter, check in (("F", failed_install_check), ("P", power_cut_check), ("U", unfinished_check), ("O", odd_disks_check)):
         if not only or letter in only:
             check()
     print("\n=== Summary ===")

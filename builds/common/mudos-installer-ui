@@ -1261,7 +1261,23 @@ class InstallerWindow(Adw.ApplicationWindow):
         else:
             self.mode_sub.set_text(f"{disk['model']} ({disk['path']}, {disk['size_gb']} GiB). "
                                    "Choose how to install Mudos.")
-        if ok and info.get("show_alongside"):
+        unfinished = info.get("unfinished") if ok else None
+        if unfinished:
+            for title, sub, args, wanted in (
+                    ("Continue the unfinished Mudos install",
+                     f"Installs Mudos again in the {unfinished['size_gib']} GiB it already had. "
+                     "The other system is not touched.",
+                     ["--mode", "alongside", "--continue"], unfinished.get("can_continue")),
+                    ("Remove the unfinished Mudos install",
+                     "Deletes only its partitions and frees their space. The other system is not touched.",
+                     ["--remove-unfinished"], True)):
+                if not wanted:
+                    continue
+                row = self._make_row_button(title, sub, lambda a=args: self._plan_alongside(disk, a, back="mode"))
+                row.get_child().get_last_child().set_wrap(True)
+                self.mode_list_box.append(row)
+                focus.append(row)
+        elif ok and info.get("show_alongside"):
             along = info.get("alongside")
             if along and along.get("strategy") == "free":
                 sub = (f"Uses {along['size_gib']} GiB of unallocated space. Existing partitions are not touched; "
@@ -1343,10 +1359,12 @@ class InstallerWindow(Adw.ApplicationWindow):
     def _plan_alongside(self, disk: dict[str, Any], args: list[str], *, back: str) -> None:
         self.install_args = args
         self._confirm_back = back
-        self.confirm_title.set_text("Install Mudos alongside the existing system?")
+        removing = "--remove-unfinished" in args
+        self.confirm_title.set_text("Remove the unfinished Mudos install?" if removing else
+                                    "Install Mudos alongside the existing system?")
         self.confirm_body.set_justify(Gtk.Justification.LEFT)
         self.confirm_body.set_text("Preparing the plan…")
-        self.btn_confirm_go.set_label("Install Mudos Alongside")
+        self.btn_confirm_go.set_label("Remove the Unfinished Install" if removing else "Install Mudos Alongside")
         self.btn_confirm_go.remove_css_class("mudos-btn-danger")
         self._set_confirm_go(False)
         self._show_screen("confirm")
@@ -1367,8 +1385,9 @@ class InstallerWindow(Adw.ApplicationWindow):
             self.confirm_body.set_text(f"Mudos cannot be installed this way: {plan}")
             self._set_focusables([self.btn_confirm_cancel], 0)
             return False
-        lines = [f"{plan['slice_gib']} GiB of {plan['disk']} for Mudos."]
-        for title, key in (("Left untouched", "keep"), ("Shrunk (filesystem first, then its partition)", "resize"),
+        lines = [f"{plan['slice_gib']} GiB of {plan['disk']} becomes free again." if plan.get("remove") else
+                 f"{plan['slice_gib']} GiB of {plan['disk']} for Mudos."]
+        for title, key in (("Left untouched", "keep"), ("Removed", "remove"), ("Shrunk (filesystem first, then its partition)", "resize"),
                            ("Created for Mudos", "create")):
             if plan.get(key):
                 lines.append("")
@@ -1400,7 +1419,8 @@ class InstallerWindow(Adw.ApplicationWindow):
         self.log_buf.set_text("")
         self.btn_inst_retry.set_visible(False)
         self.inst_bar.set_fraction(0.02)
-        self.inst_stage.set_text("Starting installation…")
+        removing = "--remove-unfinished" in self.install_args
+        self.inst_stage.set_text("Removing the unfinished install…" if removing else "Starting installation…")
         self.inst_detail.set_text(f"Target: {disk['path']} ({self.profile})")
         self._show_screen("installing")
 
@@ -1459,10 +1479,14 @@ class InstallerWindow(Adw.ApplicationWindow):
 
     def _finish_install(self, ok: bool, detail: str) -> bool:
         self.installing = False
-        if ok:
+        removing = "--remove-unfinished" in self.install_args
+        if ok and removing and self.selected_disk:
+            self._show_mode(self.selected_disk)     # its space is free: choose again
+        elif ok:
             self._show_screen("done")
         else:
-            self.inst_stage.set_text("Installation Failed")
+            self.inst_stage.set_text("The unfinished install could not be removed" if removing else
+                                     "Installation Failed")
             self.inst_detail.set_text(detail)
             self.btn_inst_retry.set_visible(True)
             self._set_focusables([self.btn_inst_retry], 0)

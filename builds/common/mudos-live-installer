@@ -20,6 +20,8 @@ Supports unattended installation for VMs/automation:
   mudos-live-installer --target /dev/vda --yes
   mudos-live-installer --target /dev/nvme0n1 --mode alongside --yes
   mudos-live-installer --target /dev/nvme0n1 --mode alongside --shrink /dev/nvme0n1p2 --size-gib 128 --yes
+  mudos-live-installer --target /dev/nvme0n1 --mode alongside --continue --yes   # after one that stopped
+  mudos-live-installer --target /dev/nvme0n1 --remove-unfinished --yes
   mudos-live-installer --target /dev/nvme0n1 --inspect     # JSON: what the drive allows
 """
 
@@ -721,6 +723,11 @@ def install_system(disk: str, profile: str, hostname: str, plan: dualboot.Plan |
         if not (MOUNT_ROOT / "boot/EFI/limine/limine_x64.efi").is_file():
             raise ValueError("Limine was not installed on the Mudos EFI partition.")
         dualboot.register_boot_entry(disk, esp, sh)
+        run(["sync"])
+        try:
+            dualboot.finish(plan, sh)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            _log_line(f"the install marker stayed: {err}")      # Mudos works with it
     _log_line("install finished")
     try:
         saved = MOUNT_ROOT / "var/log/mudos-install.log"
@@ -743,7 +750,11 @@ def validate_args(args: argparse.Namespace) -> str:
         return f"--size-gib must be at least {dualboot.ALONGSIDE_MIN_GIB}"
     if args.shrink and not args.shrink.startswith("/dev/"):
         return "--shrink takes a partition device such as /dev/nvme0n1p2"
-    if (args.inspect or args.plan or args.mode == "alongside") and not args.target:
+    if args.resume and (args.mode != "alongside" or args.shrink or args.size_gib is not None):
+        return "--continue needs --mode alongside, without --shrink or --size-gib"
+    if args.remove_unfinished and (args.resume or args.mode == "alongside"):
+        return "--remove-unfinished is used alone"
+    if (args.inspect or args.plan or args.remove_unfinished or args.mode == "alongside") and not args.target:
         return "this needs --target"
     if args.inspect and args.plan:
         return "use either --inspect or --plan"
@@ -759,7 +770,28 @@ def make_plan(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> dual
     info = dualboot.inspect(target, sh)
     if args.mode == "erase":
         return dualboot.plan_erase(info)
-    return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink)
+    return dualboot.plan_alongside(info, sh, size_gib=args.size_gib, shrink=args.shrink, resume=args.resume)
+
+
+def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell) -> int:
+    info = dualboot.inspect(target, sh)
+    found = dualboot.find_unfinished(info, sh)
+    if found is None:
+        raise dualboot.PlanError("There is no unfinished Mudos install on this drive.")
+    gone = [p.describe() for p in found.owned]
+    if args.plan:
+        print(json.dumps({"disk": target, "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
+                          "keep": [p.describe() for p in info.partitions if p.partuuid not in found.guids]}))
+        return 0
+    if not args.yes:
+        print("These partitions of the unfinished Mudos install are removed:\n  " + "\n  ".join(gone))
+        if input("\nType YES to remove them: ").strip() != "YES":
+            print("Cancelled.")
+            return 0
+    emit("Removing the unfinished install…", 0.3, target)
+    dualboot.remove_unfinished(target, sh, expect=found.guids)
+    emit("Unfinished install removed", 1.0, "Its space is free again")
+    return 0
 
 
 def describe_plan(plan: dualboot.Plan) -> str:
@@ -788,6 +820,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="alongside: shrink this Btrfs/ext4/NTFS partition to make room")
     parser.add_argument("--size-gib", type=int, metavar="N",
                         help=f"alongside: space for Mudos in GiB (at least {dualboot.ALONGSIDE_MIN_GIB})")
+    parser.add_argument("--continue", dest="resume", action="store_true",
+                        help="alongside: start an install that stopped partway again, in the space it had")
+    parser.add_argument("--remove-unfinished", action="store_true",
+                        help="Remove only the partitions of an install that stopped partway")
     parser.add_argument("--expect-size", type=int, default=0,
                         help="refuse unless the target has this many bytes (the drive confirmed in the UI)")
     parser.add_argument("--expect-serial", default=None,
@@ -847,6 +883,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.inspect:
             print(json.dumps(dualboot.suggest(dualboot.inspect(target, sh), sh)))
             return 0
+        if args.remove_unfinished:
+            return remove_unfinished(target, args, sh)
         plan = make_plan(target, args, sh)
     except (dualboot.PlanError, OSError, ValueError, subprocess.SubprocessError) as err:
         print(f"Cannot install this way: {err}", file=sys.stderr)

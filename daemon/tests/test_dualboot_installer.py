@@ -65,6 +65,8 @@ class FakeDisk(dualboot.Shell):
                     "0001": ("Windows Boot Manager", "HD(1,GPT,abc)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi")}
         self.order = ["0000", "0001"]
         self.fail_shrink = False
+        self.written: dict[int, bytes] = {}     # byte offset on the drive: data
+        self.started = False                    # whether the Mudos on it has been used
 
     # -- helpers
     def part(self, path):
@@ -73,8 +75,19 @@ class FakeDisk(dualboot.Shell):
     def is_uefi(self):
         return self.uefi
 
+    def write_bytes(self, path, offset, data):      # never the real drive of that name
+        assert path == DISK
+        self.calls.append(["write", str(offset)])
+        self.written[offset] = data
+
     @contextlib.contextmanager
     def mounted(self, device, options):
+        if "subvolid=5" in options:
+            with tempfile.TemporaryDirectory() as top:
+                if self.started:
+                    (Path(top) / "@home/mudos/.local/share/mudos").mkdir(parents=True)
+                yield Path(top)
+            return
         self.calls.append(["mount", "-o", options, device, "/run/mudos/shrink"])
         yield Path("/run/mudos/shrink")
         self.calls.append(["umount", "/run/mudos/shrink"])
@@ -84,6 +97,8 @@ class FakeDisk(dualboot.Shell):
 
     def read_bytes(self, path, offset, length):
         p = self.part(path)
+        if p.start in self.written:
+            return self.written[p.start][offset:offset + length]
         boot = bytearray(512)
         boot[3:11] = b"NTFS    "
         boot[0x0B:0x0D] = (512).to_bytes(2, "little")
@@ -332,7 +347,8 @@ class ShrinkPlans(unittest.TestCase):
         self.assertEqual(plan.shrink.new_size, old.size - 128 * GiB)
         self.assertEqual(plan.shrink.fs_size, plan.shrink.new_size - dualboot.FS_MARGIN)
         self.assertEqual(plan.create[0].start, old.start + plan.shrink.new_size)
-        self.assertEqual(plan.create[-1].end, old.start + old.size)
+        self.assertEqual(plan.create[-1].end, plan.marker.start)
+        self.assertEqual(plan.marker.end, old.start + old.size)
         self.assertTrue(plan.recovery)
 
     def test_free_space_after_the_partition_reduces_the_shrink(self):
@@ -356,8 +372,8 @@ class Applying(unittest.TestCase):
         before = [(p.partuuid, p.start, p.size) for p in sh.parts]
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         devices = dualboot.apply(plan, sh)
-        self.assertEqual(devices, {"MUDOS-ESP": f"{DISK}p3", "MUDOS-ROOT": f"{DISK}p4",
-                                   "MUDOS-RECOVERY": f"{DISK}p5"})
+        self.assertEqual(devices, {"MUDOS-ESP": f"{DISK}p4", "MUDOS-ROOT": f"{DISK}p5",
+                                   "MUDOS-RECOVERY": f"{DISK}p6"})
         self.assertEqual([(p.partuuid, p.start, p.size) for p in sh.parts[:2]], before)
         news = [c for c in sh.calls if c[0] == "sgdisk"]
         self.assertTrue(all(c[1] == "-n" and c[2].startswith("0:") and "-u" in c for c in news))
@@ -371,10 +387,10 @@ class Applying(unittest.TestCase):
         before = [(p.partuuid, p.start, p.size) for p in sh.parts]
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         dualboot.apply(plan, sh)
-        self.assertEqual(len(plan.created), 3)
+        self.assertEqual(len(plan.created), 4)
         self.assertTrue(dualboot.alongside_blocker(dualboot.inspect(DISK, sh), sh))
         removed = dualboot.remove_created(plan, sh)
-        self.assertEqual(sorted(removed), [f"{DISK}p3", f"{DISK}p4", f"{DISK}p5"])
+        self.assertEqual(removed, [f"{DISK}p6", f"{DISK}p5", f"{DISK}p4", f"{DISK}p3"])     # the marker last
         self.assertEqual([(p.partuuid, p.start, p.size) for p in sh.parts], before)
         self.assertEqual(dualboot.alongside_blocker(dualboot.inspect(DISK, sh), sh), "")
         self.assertEqual(dualboot.remove_created(plan, sh), [])     # once only
@@ -398,8 +414,8 @@ class Applying(unittest.TestCase):
         sh.parts[-1].start = sh.parts[1].start + sh.parts[1].size
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
         devices = dualboot.apply(plan, sh)
-        self.assertEqual(devices["MUDOS-ESP"], f"{DISK}p2")
-        self.assertEqual(devices["MUDOS-ROOT"], f"{DISK}p4")
+        self.assertEqual(devices["MUDOS-ESP"], f"{DISK}p4")      # p2: the marker
+        self.assertEqual(devices["MUDOS-ROOT"], f"{DISK}p5")
 
     def test_btrfs_shrink_order_and_invariants(self):
         sh = cachyos(used_gib=50)
@@ -494,6 +510,130 @@ class Applying(unittest.TestCase):
         self.assertEqual(sh.calls[0], ["wipefs", "-af", DISK])
 
 
+class UnfinishedInstall(unittest.TestCase):
+    """The power went partway through "install alongside"."""
+
+    def cut(self, at: int, sh=None, **kw):
+        """A drive whose install stopped after `at` of its new partitions."""
+        sh = sh or cachyos(free_gib=100, **kw)
+        real, made = sh.run, 0
+
+        def run(argv, **k):
+            nonlocal made
+            if argv[0] == "sgdisk":
+                if made == at:
+                    raise KeyboardInterrupt
+                made += 1
+            return real(argv, **k)
+        self.before = [(p.partuuid, p.start, p.size) for p in sh.parts]
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        sh.run = run
+        with contextlib.suppress(KeyboardInterrupt):
+            dualboot.apply(plan, sh)
+        sh.run = real
+        return sh, plan
+
+    def look(self, sh):
+        return dualboot.suggest(dualboot.inspect(DISK, sh), sh)
+
+    def layout_of(self, sh):
+        return [(p.partuuid, p.start, p.size) for p in sh.parts]
+
+    def test_each_cut_can_be_continued_or_removed(self):
+        for at in range(5):
+            sh, plan = self.cut(at)
+            out = self.look(sh)
+            if at == 0:         # nothing made yet: an ordinary drive with free space
+                self.assertTrue(out["alongside"])
+                continue
+            self.assertEqual(len(out["unfinished"]["partitions"]), at)
+            again = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, resume=True)
+            self.assertEqual([(n.label, n.start, n.end) for n in again.create],
+                             [(n.label, n.start, n.end) for n in plan.create])
+            self.assertEqual(len(again.keep), 2)
+            dualboot.apply(again, sh)
+            self.assertEqual(self.layout_of(sh)[:2], self.before)
+            dualboot.finish(again, sh)
+            self.assertEqual([p.partlabel for p in sh.parts[2:]], list(dualboot.MUDOS_LABELS))
+            self.assertIsNone(self.look(sh)["unfinished"])      # a Mudos like any other
+
+            sh, _ = self.cut(at)
+            dualboot.remove_unfinished(DISK, sh)
+            self.assertEqual(self.layout_of(sh), self.before)
+            self.assertTrue(self.look(sh)["alongside"])
+
+    def test_a_cut_while_removing_is_still_recognised(self):
+        sh, _ = self.cut(4)
+        real = sh.run
+        while len(sh.parts) > 2:
+            def run(argv, **k):
+                real(argv, **k)
+                if argv[:2] == ["sgdisk", "-d"]:
+                    raise KeyboardInterrupt
+            sh.run = run
+            self.assertTrue(self.look(sh)["unfinished"])
+            with contextlib.suppress(KeyboardInterrupt):
+                dualboot.remove_unfinished(DISK, sh)
+        self.assertEqual(self.layout_of(sh), self.before)
+
+    def refused(self, sh):
+        out = self.look(sh)
+        self.assertIsNone(out["unfinished"])
+        self.assertIsNone(out["alongside"])
+        parts = self.layout_of(sh)
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.remove_unfinished(DISK, sh)
+        with self.assertRaises(dualboot.PlanError):
+            dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh, resume=True)
+        self.assertEqual(self.layout_of(sh), parts)
+
+    def test_anything_in_doubt_is_never_offered(self):
+        def damaged(sh):
+            at = next(p.start for p in sh.parts if p.partlabel == dualboot.MARKER_LABEL)
+            sh.written[at] = sh.written[at].replace(b"MUDOS-ROOT", b"MUDOS-R00T")
+
+        def only_the_name(sh):
+            sh.written.clear()
+
+        def resized(sh):
+            sh.parts[-1].size -= MiB
+
+        def renamed(sh):
+            sh.parts[-1].partlabel = "Photos"
+
+        def another_mudos(sh):
+            sh.parts[1].partlabel = "MUDOS-ROOT"
+
+        def made_there_since(sh):
+            sh.parts[-1].partuuid = "99999999-1111-2222-3333-444444444444"
+
+        def in_use(sh):
+            sh.parts[-1].mounted = True
+
+        def used(sh):
+            next(p for p in sh.parts if p.partlabel == "MUDOS-ROOT").fstype = "btrfs"
+            sh.started = True
+
+        def copied_marker(sh):
+            sh.parts.append(FakePart(9, sh.size - 3 * MiB, MiB, partlabel=dualboot.MARKER_LABEL))
+        for doubt in (damaged, only_the_name, resized, renamed, another_mudos, made_there_since, in_use, used,
+                      copied_marker):
+            with self.subTest(doubt.__name__):
+                sh, _ = self.cut(4)
+                doubt(sh)
+                self.refused(sh)
+
+    def test_a_finished_or_older_mudos_is_never_offered(self):
+        sh = cachyos(free_gib=100)
+        plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
+        dualboot.apply(plan, sh)
+        dualboot.finish(plan, sh)
+        self.assertEqual(len(sh.parts), 5)
+        self.refused(sh)
+        self.assertIn("already has Mudos on it", self.look(sh)["reason"])
+        self.assertNotIn("delete the partitions", self.look(sh)["reason"])
+
+
 class BootEntry(unittest.TestCase):
     def test_mudos_entry_goes_first_and_others_stay(self):
         sh = cachyos(free_gib=100)
@@ -517,7 +657,8 @@ class InstallerCli(unittest.TestCase):
         cls.mod = load_script("mudos_live_installer_test", REPO / "builds/common/mudos-live-installer")
 
     def args(self, **kw):
-        base = {"mode": "erase", "shrink": None, "size_gib": None, "inspect": False, "plan": False, "target": "/dev/vda"}
+        base = {"mode": "erase", "shrink": None, "size_gib": None, "inspect": False, "plan": False, "target": "/dev/vda",
+                "resume": False, "remove_unfinished": False}
         base.update(kw)
         return argparse.Namespace(**base)
 
@@ -533,6 +674,10 @@ class InstallerCli(unittest.TestCase):
         self.assertIn("partition device", v(self.args(mode="alongside", shrink="vda2", size_gib=64)))
         self.assertIn("--target", v(self.args(mode="alongside", target=None)))
         self.assertIn("either", v(self.args(inspect=True, plan=True)))
+        self.assertEqual(v(self.args(mode="alongside", resume=True)), "")
+        self.assertIn("--continue needs", v(self.args(resume=True)))
+        self.assertIn("--continue needs", v(self.args(mode="alongside", resume=True, size_gib=64)))
+        self.assertIn("alone", v(self.args(mode="alongside", remove_unfinished=True)))
 
     def test_parser_rejects_bad_combinations(self):
         with patch.object(self.mod, "list_install_disks", return_value=[]), \
