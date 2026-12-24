@@ -3,9 +3,13 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_guard  # noqa: E402, F401 - on for the whole process
 
 HELPER = Path(__file__).resolve().parents[2] / "system/lib/mudos-helper"
 
@@ -19,12 +23,12 @@ class StorageHelperTests(unittest.TestCase):
         self.base.mkdir(parents=True)
         self.dev = self.root / "dev"
         self.dev.mkdir()
-        for name in ("sdb", "sdb1"):
+        for name in ("sdzzb", "sdzzb1"):
             (self.dev / name).touch()
         self.log = self.root / "commands"
-        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+        self.env = dict(os.environ, PATH=disk_guard.safe_path(self.root),
                         LOG=str(self.log), DEV=str(self.dev), BASE=str(self.base),
-                        ROOT_DISK="sda", LABEL="", MOUNTS="", EXISTING="")
+                        ROOT_DISK="sdzza", LABEL="", MOUNTS="", EXISTING="")
         # Only substitute filesystem fixtures and the block-device test. Root
         # ownership is checked via the fake stat; no privileged command runs.
         self.script = self.root / "helper"
@@ -35,9 +39,13 @@ class StorageHelperTests(unittest.TestCase):
                                .replace("/run/mudos-look.", str(self.root / "look."))
                                .replace("/sys/block/", str(self.root) + "/seq/")
                                .replace("[[ -b ", "[[ -f "))
-        self.seq = self.root / "seq/sdb/diskseq"
+        self.seq = self.root / "seq/sdzzb/diskseq"
         self.seq.parent.mkdir(parents=True)
         self.seq.write_text("7\n")
+        (self.seq.parent / "size").write_text("2048\n")        # sectors: 1 MiB
+        self.command("blkid", "exit 2")
+        self.command("partprobe", "exit 1")
+        self.command("sync", "exit 0")
         self.command("stat", 'case $2 in %u) echo 0;; %i) echo "${INODE:-256}";; *) echo 755;; esac')
         self.command("lsblk", '''
 case "$*" in
@@ -45,12 +53,12 @@ case "$*" in
     *PARTTYPE*) printf '%b' "${PARTTYPES:-}";;
     *"-o FSTYPE"*) printf '%b' "${FSTYPES:-}";;
     *"-snro PATH"*) printf '%s/%s1\\n%s/%s\\n' "$DEV" "$ROOT_DISK" "$DEV" "$ROOT_DISK";;
-    *PKNAME*) echo sdb;;
+    *PKNAME*) echo sdzzb;;
     *PARTLABEL*) echo "$LABEL";;
     *"-dnro MOUNTPOINTS"*) echo "$EXISTING";;
     *MOUNTPOINTS*) printf '%s\\n' "$MOUNTS";;
     *LABEL*) echo GAMES;;
-    *PATH*) printf '%s/sdb\\n%s/sdb1\\n' "$DEV" "$DEV";;
+    *PATH*) printf '%s/sdzzb\\n%s/sdzzb1\\n' "$DEV" "$DEV";;
 esac
 ''')
         self.command("findmnt", '''
@@ -71,9 +79,9 @@ esac
         path.chmod(0o755)
 
     def call(self, action, **env):
-        if action.startswith("storage-format:"):        # as the daemon asks: <disk>:<label>:<number>
+        if action.startswith("storage-format:"):        # as the daemon asks: <disk>:<label>:<size>:<number>
             dev, _, label = action.removeprefix("storage-format:").partition(":")
-            action = f"storage-format:{dev}:{label or 'MUDOS_GAMES'}:{env.pop('SEQ', '7')}"
+            action = f"storage-format:{dev}:{label or 'MUDOS_GAMES'}:{env.pop('SIZE', '1048576')}:{env.pop('SEQ', '7')}"
         return subprocess.run(["bash", str(self.script), action],
                               env=dict(self.env, **env), capture_output=True, text=True, check=False)
 
@@ -84,13 +92,13 @@ esac
         self.assertFalse(self.log.exists(), "privileged operations ran")
 
     def test_invalid_devices(self):
-        self.refused("storage-mount:../../sda1", "invalid partition")
-        self.refused("storage-format:sdb1", "invalid block device")
-        self.refused("storage-mount:sdc1", "partition not found")
+        self.refused("storage-mount:../../sdzza1", "invalid partition")
+        self.refused("storage-format:sdzzb1", "invalid block device")
+        self.refused("storage-mount:sdzzc1", "partition not found")
 
     def test_system_disk_and_recovery(self):
-        for action in ("storage-mount:sdb1", "storage-format:sdb"):
-            self.refused(action, "system disk", ROOT_DISK="sdb")
+        for action in ("storage-mount:sdzzb1", "storage-format:sdzzb"):
+            self.refused(action, "system disk", ROOT_DISK="sdzzb")
             self.refused(action, "on-disk installer", LABEL="MUDOS-RECOVERY")
 
     def test_fixed_disk_with_another_os_is_never_formatted(self):
@@ -99,14 +107,14 @@ esac
                     {"PARTTYPES": "E3C9E316-0B5C-4DB8-817D-F92DF00215AE\\n"},
                     {"PARTTYPES": "de94bba4-06d1-4d40-a16a-bfd50179d6ac\\n"},
                     {"FSTYPES": "vfat\\nntfs\\n"}, {"FSTYPES": "BitLocker\\n"}):
-            self.refused("storage-format:sdb", "another operating system", **env)
+            self.refused("storage-format:sdzzb", "another operating system", **env)
         # A removable drive (SD card, USB stick) with NTFS is the player's to wipe.
-        result = self.call("storage-format:sdb:GAMES", FSTYPES="ntfs\\n", RMHP="1 1")
+        result = self.call("storage-format:sdzzb:GAMES", FSTYPES="ntfs\\n", RMHP="1 1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("wipefs", self.log.read_text())
 
     def test_mounts_outside_game_storage(self):
-        for action in ("storage-mount:sdb1", "storage-format:sdb"):
+        for action in ("storage-mount:sdzzb1", "storage-format:sdzzb"):
             for target in ("/", "/boot/efi", "/home", "/var/log", "/usr", "/etc",
                            "/mnt/data", str(self.base / "GAMES") + r"\x0a/"):
                 self.refused(action, "outside game storage", MOUNTS=target)
@@ -114,12 +122,12 @@ esac
     def test_eject_checks_the_whole_disk(self):
         """P2-5: eject refuses the system disk and any mount outside game
         storage, and unmounts only game storage."""
-        for dev in ("sdb", "sdb1"):
-            self.refused(f"storage-eject:{dev}", "system disk", ROOT_DISK="sdb")
+        for dev in ("sdzzb", "sdzzb1"):
+            self.refused(f"storage-eject:{dev}", "system disk", ROOT_DISK="sdzzb")
             self.refused(f"storage-eject:{dev}", "outside game storage", MOUNTS="/srv/data")
             self.refused(f"storage-eject:{dev}", "outside game storage",
                          MOUNTS=str(self.base / "GAMES") + r"\x0a/home")
-        result = self.call("storage-eject:sdb1", MOUNTS=str(self.base / "GAMES"))
+        result = self.call("storage-eject:sdzzb1", MOUNTS=str(self.base / "GAMES"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.log.read_text(), f"umount -- {self.base}/GAMES\n")
 
@@ -128,21 +136,21 @@ esac
         other.mkdir()
         self.base.rmdir()
         self.base.symlink_to(other)
-        self.refused("storage-mount:sdb1", "refusing symlink")
+        self.refused("storage-mount:sdzzb1", "refusing symlink")
         self.base.unlink()
         self.base.mkdir()
         target = self.base / "GAMES"
         target.symlink_to(other)
-        self.refused("storage-mount:sdb1", "refusing storage symlink")
-        self.refused("storage-format:sdb:GAMES", "refusing storage symlink")
+        self.refused("storage-mount:sdzzb1", "refusing storage symlink")
+        self.refused("storage-format:sdzzb:GAMES", "refusing storage symlink")
         target.unlink()
         target.mkdir()
         (target / "MudosLibrary").symlink_to(other)
-        self.refused("storage-mount:sdb1", "refusing storage symlink")
-        self.refused("storage-format:sdb:GAMES", "refusing storage symlink")
+        self.refused("storage-mount:sdzzb1", "refusing storage symlink")
+        self.refused("storage-format:sdzzb:GAMES", "refusing storage symlink")
 
     def test_mount_options_and_unprivileged_library(self):
-        for action in ("storage-mount:sdb1", "storage-format:sdb:GAMES"):
+        for action in ("storage-mount:sdzzb1", "storage-format:sdzzb:GAMES"):
             result = self.call(action)
             self.assertEqual(result.returncode, 0, result.stderr)
             log = self.log.read_text()
@@ -158,7 +166,7 @@ esac
             release = target / at / "etc/os-release"
             self.command("mount", f'printf "mount %s\\n" "$*" >> "$LOG"; mkdir -p "{release.parent}" "{release.parent.parent}/usr/bin"; '
                                   f'ln -sf ../usr/lib/os-release "{release}"')
-            result = self.call("storage-mount:sdb1")
+            result = self.call("storage-mount:sdzzb1")
             self.assertNotEqual(result.returncode, 0, at)
             self.assertIn("another operating system", result.stderr)
             log = self.log.read_text()
@@ -176,7 +184,7 @@ esac
             for name in made.split():
                 (target / name).parent.mkdir(parents=True, exist_ok=True)
                 (target / name).touch()
-            result = self.call("storage-mount:sdb1", INODE=inode)
+            result = self.call("storage-mount:sdzzb1", INODE=inode)
             self.assertEqual(result.returncode, 0, f"{made}: {result.stderr}")
             shutil.rmtree(target)
 
@@ -188,7 +196,7 @@ esac
 at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release"
 {'mkdir "$at/MudosLibrary"; echo \'{"managedBy":"mudos","label":"X"}\' > "$at/MudosLibrary/.mudos-storage.json"'
  if mark else ''}""")
-            result = self.call("storage-format:sdb:GAMES", **look)
+            result = self.call("storage-format:sdzzb:GAMES", **look)
             self.assertNotEqual(result.returncode, 0, at)
             self.assertIn("another operating system", result.stderr)
             log = self.log.read_text().splitlines()
@@ -197,10 +205,10 @@ at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release
             self.log.unlink()
         # Not readable: not known to be empty, so not wiped.
         self.command("mount", 'printf "mount %s\\n" "$*" >> "$LOG"; exit 32')
-        self.assertIn("could not be checked", self.call("storage-format:sdb:GAMES", **look).stderr)
+        self.assertIn("could not be checked", self.call("storage-format:sdzzb:GAMES", **look).stderr)
         self.assertNotIn("wipefs", self.log.read_text())
         for fstype in ("crypto_LUKS", "LVM2_member"):
-            self.assertIn("another operating", self.call("storage-format:sdb:GAMES", FSTYPES=fstype + "\\n").stderr)
+            self.assertIn("another operating", self.call("storage-format:sdzzb:GAMES", FSTYPES=fstype + "\\n").stderr)
 
     def test_a_mounted_game_drive_can_be_formatted_again(self):
         """It cannot be mounted a second time read-only: looked at in place."""
@@ -209,13 +217,22 @@ at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release
         self.command("mount", """printf 'mount %s\\n' "$*" >> "$LOG"; [[ "$*" != *" ro,"* ]]""")
         env = {"FSTYPES": "ext4\\n", "EXISTING": str(target)}
         # (the fake unmount leaves it mounted, so it stops after the look)
-        self.assertIn("already occupied", self.call("storage-format:sdb:GAMES", **env).stderr)
+        self.assertIn("already occupied", self.call("storage-format:sdzzb:GAMES", **env).stderr)
         self.old_system()
-        self.assertIn("another operating system", self.call("storage-format:sdb:GAMES", **env).stderr)
+        self.assertIn("another operating system", self.call("storage-format:sdzzb:GAMES", **env).stderr)
 
     def test_a_swapped_disk_is_never_formatted(self):
         for asked in ("6", "", "x"):
-            self.refused("storage-format:sdb:GAMES", "not the drive you chose", SEQ=asked)
+            self.refused("storage-format:sdzzb:GAMES", "not the drive you chose", SEQ=asked)
+        for size in ("2097152", "", "0", "1048576 "):
+            self.refused("storage-format:sdzzb:GAMES", "not the drive you chose", SIZE=size)
+        # An older service, and a label that would move the rest along.
+        for spec in ("sdzzb", "sdzzb:GAMES", "sdzzb:GAMES:7", "sdzzb:GAMES:1048576", "sdzzb:A:B:1048576:7",
+                     "sdzzb:A:1048576:7:1048576:7", "sdzzb::1048576:7"):
+            result = subprocess.run(["bash", str(self.script), f"storage_format:{spec}"], env=self.env,
+                                    capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0, spec)
+            self.assertFalse(self.log.exists(), spec)
         # Swapped at any point after that: the next step that writes does not run.
         for step, never in (("umount", "wipefs"), ("wipefs", "sfdisk"), ("sfdisk", "mkfs.ext4"),
                             ("mkfs.ext4", "chown")):
@@ -224,11 +241,11 @@ at="${{@: -1}}{at}"; mkdir -p "$at/etc" "$at/usr/bin"; touch "$at/etc/os-release
             if step == "umount":
                 self.command("findmnt", f"""case "$*" in
     *"-o SOURCE"*) echo "$DEV/${{ROOT_DISK}}1";;
-    *"-S $DEV/sdb1"*) [[ ! -f "$LOG" ]];;
+    *"-S $DEV/sdzzb1"*) [[ ! -f "$LOG" ]];;
     *"-M"*) grep -q '^mount ' "$LOG";;
     *) exit 1;;
 esac""")
-            result = self.call("storage-format:sdb:GAMES", **env)
+            result = self.call("storage-format:sdzzb:GAMES", **env)
             self.assertNotEqual(result.returncode, 0, step)
             self.assertIn("not the drive you chose", result.stderr)
             log = self.log.read_text()
@@ -253,36 +270,36 @@ esac""")
 
     def test_a_drive_mudos_already_uses_stays_usable(self):
         self.old_system('{"managedBy":"mudos","label":"GAMES"}\n')
-        result = self.call("storage-mount:sdb1")
+        result = self.call("storage-mount:sdzzb1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("chown", self.log.read_text())
         for other in ("", "{}", '{"managedBy":"someone","label":"GAMES"}', "mudos"):
             self.old_system(other)
-            self.assertNotEqual(self.call("storage-mount:sdb1").returncode, 0, other)
+            self.assertNotEqual(self.call("storage-mount:sdzzb1").returncode, 0, other)
             self.assertNotIn("chown", self.log.read_text())
         target = self.old_system()
         (self.root / "real.json").write_text('{"managedBy":"mudos","label":"GAMES"}\n')
         (target / "MudosLibrary").mkdir()
         (target / "MudosLibrary/.mudos-storage.json").symlink_to(self.root / "real.json")
-        self.assertNotEqual(self.call("storage-mount:sdb1").returncode, 0)
+        self.assertNotEqual(self.call("storage-mount:sdzzb1").returncode, 0)
 
     def test_a_drive_is_looked_at_read_only_first(self):
         for fstype, option in (("ext4", "noload"), ("btrfs", "rescue=nologreplay"), ("xfs", "norecovery")):
             self.old_system()
-            self.assertNotEqual(self.call("storage-mount:sdb1", FSTYPES=fstype).returncode, 0)
+            self.assertNotEqual(self.call("storage-mount:sdzzb1", FSTYPES=fstype).returncode, 0)
             mounts = [ln for ln in self.log.read_text().splitlines() if ln.startswith("mount ")]
             self.assertEqual(len(mounts), 1)
             self.assertIn(f"mount -o ro,nosuid,nodev,noexec,{option} ", mounts[0])
 
     def test_a_drive_already_mounted_is_looked_at_too(self):
         target = self.old_system()
-        result = self.call("storage-mount:sdb1", MOUNTS=str(target), EXISTING=str(target))
+        result = self.call("storage-mount:sdzzb1", MOUNTS=str(target), EXISTING=str(target))
         self.assertIn("another operating system", result.stderr)
         self.assertFalse(self.log.exists(), "it was changed or unmounted")
 
     def test_existing_mount_is_remounted_safely(self):
         target = self.base / "GAMES"
         target.mkdir()
-        result = self.call("storage-mount:sdb1", MOUNTS=str(target), EXISTING=str(target))
+        result = self.call("storage-mount:sdzzb1", MOUNTS=str(target), EXISTING=str(target))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("mount -o remount,nosuid,nodev,noatime,exec", self.log.read_text())

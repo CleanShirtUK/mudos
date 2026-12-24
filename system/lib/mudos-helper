@@ -154,8 +154,10 @@ storage_look_options() {
 storage_disk_seq() {
     cat "/sys/block/${1#/dev/}/diskseq" 2>/dev/null || true
 }
+# <disk> <number> [<size in bytes>], the size where the player was shown one.
 storage_same_disk() {
-    [[ -n "$2" && "$(storage_disk_seq "$1")" == "$2" ]] ||
+    [[ -n "$2" && "$(storage_disk_seq "$1")" == "$2" ]] &&
+        [[ $# -lt 3 || $(( $(cat "/sys/block/${1#/dev/}/size" 2>/dev/null || echo 0) * 512 )) == "$3" ]] ||
         storage_error "$1 is not the drive you chose any more: choose the drive again"
 }
 
@@ -497,16 +499,19 @@ handheld-tdp:*)
     ;;
 # ---- Multi-storage / microSD / USB drive actions -----------------------------
 storage_format:*|storage-format:*)
-    # <disk>:<label>:<the disk's number when the player confirmed it>
-    IFS=: read -r dev label seq <<< "${action#*:}"
-    label=${label:-MUDOS_GAMES}
+    # <disk>:<label>:<size in bytes>:<the kernel's number for it>, the last two
+    # of the drive the player was asked about. A ":" in the label moves them
+    # along, and nothing matches.
+    IFS=: read -r dev label size seq <<< "${action#*:}"
+    [[ "$size" =~ ^[1-9][0-9]*$ && "$seq" =~ ^[1-9][0-9]*$ ]] ||
+        storage_error "$dev is not the drive you chose any more: choose the drive again"
     [[ "$dev" =~ ^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+)$ ]] || { echo "invalid block device: $dev" >&2; exit 2; }
     [[ "$label" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || { echo "invalid label: $label" >&2; exit 2; }
     devpath="/dev/$dev"
     [[ -b "$devpath" ]] || { echo "block device not found: $devpath" >&2; exit 2; }
     exec 9>/run/lock/mudos-storage.lock
     flock 9
-    storage_same_disk "$devpath" "${seq:-}"
+    storage_same_disk "$devpath" "$seq" "$size"
     # Held open to the end: its name cannot pass to another disk meanwhile.
     exec 8< "$devpath"
     storage_check_disk "$devpath"
@@ -528,9 +533,9 @@ storage_format:*|storage-format:*)
     if mountpoint -q -- "$mnt"; then
         storage_error "storage mountpoint already occupied: $mnt"
     fi
-    storage_same_disk "$devpath" "$seq"
+    storage_same_disk "$devpath" "$seq" "$size"
     wipefs -af "$devpath"
-    storage_same_disk "$devpath" "$seq"
+    storage_same_disk "$devpath" "$seq" "$size"
     if command -v sfdisk >/dev/null 2>&1; then
         printf 'label: gpt\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk --wipe always "$devpath"
     else
@@ -545,8 +550,9 @@ storage_format:*|storage-format:*)
     [[ -b "$part" ]] || { sleep 2; partprobe "$devpath" 2>/dev/null || true; udevadm settle --timeout=10 || true; }
     [[ -b "$part" ]] || { echo "partition not created: $part" >&2; exit 2; }
     [[ "$(lsblk -dnro PKNAME "$part")" == "$dev" ]] || storage_error "$part is not on $devpath"
-    storage_same_disk "$devpath" "$seq"
+    storage_same_disk "$devpath" "$seq" "$size"
     if ! mkfs.ext4 -F -O casefold -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part" 2>/dev/null; then
+        storage_same_disk "$devpath" "$seq" "$size"
         mkfs.ext4 -F -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -L "$label" "$part"
     fi
     udevadm settle --timeout=10 || sleep 1

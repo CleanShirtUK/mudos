@@ -69,14 +69,6 @@ def _root_disk_name() -> str:
         return ""
 
 
-def _disk_seq(name: str) -> str:
-    """The kernel's number for the disk now called that; never given twice."""
-    try:
-        return (Path("/sys/block") / name / "diskseq").read_text().strip()
-    except OSError:
-        return ""
-
-
 def _os_disk(disk: dict[str, Any]) -> str:
     """Which other operating system a disk holds ("Windows", "macOS",
     "another operating system"), or "" when it holds none."""
@@ -318,7 +310,6 @@ class StorageManager:
                         "kind": kind,
                         "device": str(disk.get("path") or f"/dev/{dname}"),
                         "devName": dname,
-                        "diskseq": _disk_seq(dname),
                         "partName": pname,
                         "fstype": str(p.get("fstype") or ""),
                         "mountPoint": mnt,
@@ -350,7 +341,6 @@ class StorageManager:
                     "kind": kind,
                     "device": str(disk.get("path") or f"/dev/{dname}"),
                     "devName": dname,
-                    "diskseq": _disk_seq(dname),
                     "partName": "",
                     "fstype": fstype,
                     "mountPoint": "",
@@ -643,8 +633,7 @@ class StorageManager:
         self.ctx.rpc.notify("storage.changed", out)
         return out
 
-    async def rpc_format(self, device: str, label: str = "MUDOS_GAMES", diskseq: str = "") -> dict[str, Any]:
-        """``diskseq``: the drive's number in the list the player confirmed it from."""
+    async def rpc_format(self, device: str, label: str = "MUDOS_GAMES") -> dict[str, Any]:
         dev = Path(device).name if device.startswith("/dev/") else device.strip()
         if not DEV_RE.fullmatch(dev):
             raise RpcError(f"Unsupported block device: {device}")
@@ -658,11 +647,8 @@ class StorageManager:
             os_name = "" if removable else _os_disk(disk)
             if os_name:
                 raise RpcError(f"/dev/{dev} holds {os_name}: Mudos won't format it.", code=412)
-        if not str(diskseq).isdigit() or str(diskseq) != _disk_seq(dev):
-            raise RpcError("That is not the drive you chose any more. Open Storage again and choose the drive.",
-                           code=409)
         log.info("formatting /dev/%s as %s for Mudos", dev, clean_label)
-        await self._run_helper(f"storage_format:{dev}:{clean_label}:{diskseq}")
+        await self._run_helper(f"storage_format:{dev}:{clean_label}")
         await asyncio.sleep(1.0)
         out = self.rpc_list()
         self._last_ids = tuple((d["id"], bool(d["ready"]), str(d.get("mountPoint") or "")) for d in out["drives"])

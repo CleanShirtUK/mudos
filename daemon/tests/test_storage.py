@@ -203,34 +203,6 @@ class StorageTests(unittest.TestCase):
                 self.assertIn("Windows", str(err.exception))
                 self.assertEqual(helper_calls, [])
 
-    def test_format_only_the_drive_that_was_confirmed(self):
-        with tempfile.TemporaryDirectory() as td:
-            ctx, _ = self._make_ctx(Path(td))
-            fake = [{"name": "sdb", "type": "disk", "size": 64 << 30, "rm": True, "hotplug": True, "tran": "usb",
-                     "model": "Stick", "children": []}]
-            seq = ["7"]
-            calls = []
-
-            async def helper(action):
-                calls.append(action)
-            ctx.storage._run_helper = helper
-            with patch("mudosd.storage._lsblk", return_value=fake), \
-                    patch("mudosd.storage._root_disk_name", return_value="nvme0n1"), \
-                    patch("mudosd.storage._disk_seq", lambda _d: seq[0]):
-                row = next(d for d in ctx.storage.rpc_list()["drives"] if d["id"] == "disk:sdb")
-                self.assertEqual(row["diskseq"], "7")
-                seq[0] = "8"                # another stick took the name
-                for told in ("7", "", None):
-                    with self.assertRaises(RpcError):
-                        asyncio.run(ctx.storage.rpc_format("sdb", diskseq=told))
-                seq[0] = ""
-                with self.assertRaises(RpcError):
-                    asyncio.run(ctx.storage.rpc_format("sdb", diskseq=""))
-                self.assertEqual(calls, [])
-                seq[0] = "8"
-                asyncio.run(ctx.storage.rpc_format("sdb", diskseq="8"))
-                self.assertEqual(calls, ["storage_format:sdb:MUDOS_GAMES:8"])
-
     def test_move_game_between_drives(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
