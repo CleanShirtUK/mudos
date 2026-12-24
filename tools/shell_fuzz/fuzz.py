@@ -132,7 +132,8 @@ class Rig:
         (self.tmp / "run").chmod(0o700)
         for name in ("systemctl", "pkexec", "steam", "xdg-open"):   # nothing here may change this PC
             f = self.tmp / "bin" / name; f.write_text("#!/bin/sh\necho \"stub $0 $*\" >&2\n"); f.chmod(0o755)
-        (self.tmp / "config/mudos/mudos-shell.conf").write_text(f"[appearance]\ntheme={theme}\n{conf}")
+        # No sound server here: each sound would hold the shell up for seconds as it fails to connect.
+        (self.tmp / "config/mudos/mudos-shell.conf").write_text(f"[appearance]\ntheme={theme}\nsounds=false\n{conf}")
         self.unarchive()
         self.daemon = Daemon(str(self.tmp / "s")); self.engine = Engine(str(self.tmp / "in"))
         self.extra = env or {}
