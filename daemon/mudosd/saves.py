@@ -405,6 +405,26 @@ class CloudSaves:
         else:
             await self._run(game, "up")
 
+    def _in_game(self, game: dict, paths: list[Path]) -> None:
+        """Remember which of a game's saves are in its own folder: uninstalling
+        it would delete them (saves_in_game)."""
+        folder = Path(game["install_path"]) if game.get("install_path") else None
+        inside = [str(p) for p in paths if folder and folder in p.parents]
+        if inside != self._state(game["id"]).get("inGame", []):
+            self._set_state(game["id"], inGame=inside)
+
+    def saves_in_game(self, game_id: str) -> list[Path]:
+        return [Path(p) for p in self._state(game_id).get("inGame", [])]
+
+    def put_aside(self, game_id: str, saves: list[Path]) -> Path | None:
+        """Before an uninstall: those saves, moved to the game's snapshots.
+        RpcError when they can't be, and the game must stay."""
+        try:
+            return self.snapshot(game_id, saves, move=True)
+        except OSError as err:
+            raise RpcError("Its saves could not be moved somewhere safe, so it was not uninstalled. "
+                           "Free some space, then try again.") from err
+
     async def after_uninstall(self, game: dict) -> str:
         """A Windows game's Wine prefix (its saves are in it) and Home Saves'
         local copy go with the game once its saves are safe elsewhere: the
@@ -645,6 +665,7 @@ class CloudSaves:
         path = epic_save_path(folder, _drive_c(prefix), game["install_path"], account)
         if not path:
             raise ProviderError("Could not work out where this game keeps its saves.")
+        self._in_game(game, [path])
         path.mkdir(parents=True, exist_ok=True)
         said: list[str] = []
 
@@ -722,6 +743,7 @@ class CloudSaves:
         paths = [(loc["name"], gog_save_path(loc["location"], drive_c, game["install_path"])) for loc in locations]
         if any(p is None for _, p in paths):
             raise ProviderError("Could not work out where this game keeps its saves.")
+        self._in_game(game, [p for _, p in paths])
         copy = await asyncio.to_thread(self.snapshot, game["id"], [p for _, p in paths]) if direction == "down" else None
         stamps = dict(self._state(game["id"]).get("gogTs", {}))
         gog = self.ctx.library.providers["gog"]
@@ -806,6 +828,7 @@ class CloudSaves:
         answers = [check(out) for out in await home.checks(*look)]
         live = answers[0].get("games", {}).get(name, {})
         files = [Path(f) for f in live.get("files") or {}]
+        self._in_game(game, files)
         if force:
             action = "pull" if direction == "down" else "push"
         else:

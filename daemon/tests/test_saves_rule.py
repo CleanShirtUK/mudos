@@ -198,6 +198,19 @@ class HomeServer(Case):
                     await self.saves.wait_pending("epic:1", timeout=0.01)
         asyncio.run(go())
 
+    def test_saves_in_the_games_own_folder_outlive_it(self):
+        game = {**self.game, "install_path": str(self.dir / "live")}
+        self.here("80h")
+        self.saves._in_game(game, [self.save, Path("/elsewhere/save")])
+        with mock.patch.object(self.saves, "snapshot", side_effect=OSError(28, "full")), \
+                self.assertRaisesRegex(RpcError, "not uninstalled"):
+            self.saves.put_aside("epic:1", self.saves.saves_in_game("epic:1"))
+        self.assertEqual(self.here(), "80h")
+        copy = self.saves.put_aside("epic:1", self.saves.saves_in_game("epic:1"))
+        self.assertEqual((self.here(), self.copies()), (None, ["80h"]))
+        self.saves._undo(copy)              # the uninstall failed
+        self.assertEqual(self.here(), "80h")
+
     def test_prefix_saves_are_moved_whatever_their_size_or_not_at_all(self):
         prefix = self.dir / "Games/prefixes/local-1"
         save = prefix / "drive_c/users/steamuser/slot1"

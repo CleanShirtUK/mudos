@@ -1416,10 +1416,17 @@ class Library:
 
         async def work(job):
             # Let any post-exit save upload finish before removing the game's files.
-            if hasattr(self.ctx, "saves"):
-                await self.ctx.saves.wait_pending(game_id)
+            copy, saves = None, getattr(self.ctx, "saves", None)
+            if saves:
+                await saves.wait_pending(game_id)
+                copy = await asyncio.to_thread(saves.put_aside, game_id, saves.saves_in_game(game_id))
             job.update(stage="Removing", progress=-1, force=True)
-            await provider.uninstall(game)
+            try:
+                await provider.uninstall(game)
+            except BaseException:       # still there: with its saves
+                if copy:
+                    await asyncio.to_thread(saves._undo, copy)
+                raise
             if hasattr(self.ctx, "saves"):
                 await self.ctx.saves.after_uninstall(game)
             self._gen[provider.id] = self._gen.get(provider.id, 0) + 1
