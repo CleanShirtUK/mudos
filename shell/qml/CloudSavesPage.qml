@@ -96,7 +96,8 @@ SubPage {
         message: page.approval.enterCode ? "Enter the code shown on your phone."
                : page.service.id === "webdav" ? "Use the full HTTPS WebDAV address and a separate app password."
                : "Enter the HTTPS address of your Nextcloud server."
-        submitText: page.busy ? "Connecting…" : "Connect"
+        submitText: "Connect"
+        busy: page.busy ? qsTr("Connecting…") : ""
         onSubmitted: values => page.approval.enterCode ? page.poll(values.code) : page.start(values)
     }
     Backing { target: cloudStatus }

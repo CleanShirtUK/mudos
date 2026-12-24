@@ -16,15 +16,7 @@ FocusScope {
             root.frameGen = !err && r.running ? r : null
         })
     }
-    function nextMultiplier() {
-        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
-        const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
-        const next = list[(list.indexOf(now) + 1) % list.length]
-        Backend.call("framegen.set", { multiplier: next }, (r, err) => {
-            if (err) root.shell.toast(err, "bad")
-            else root.frameGen = r
-        })
-    }
+    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
 
     Keys.onPressed: (event) => {
         if (Buttons.is(event, Buttons.b)) { shell.resumeGame(); event.accepted = true }

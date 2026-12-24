@@ -108,11 +108,8 @@ SubPage {
             width: parent.width
             focus: visible
             visible: page.signedIn || !!page.error
-            items: page.signedIn ? [{ text: qsTr("Sign out"), action: () => confirm.ask(qsTr("Sign out of Fluxer?"),
-                qsTr("Your other Fluxer devices stay signed in."), qsTr("Sign out"), () => Backend.call("social.signOut", { network: "fluxer" }, (r, err) => {
-                    if (err) page.shell.toast(err, "bad")
-                    else page.shell.pop()
-                })) }] : [{ text: qsTr("Try again"), action: () => page.start() }]
+            items: page.signedIn ? [{ text: qsTr("Sign out"), busy: Busy.text("account:fluxer"), action: () => confirm.ask(qsTr("Sign out of Fluxer?"),
+                qsTr("Your other Fluxer devices stay signed in."), qsTr("Sign out"), () => Busy.run("account:fluxer", qsTr("Signing out…"), "social.signOut", { network: "fluxer" }, () => page.shell.pop(page))) }] : [{ text: qsTr("Try again"), action: () => page.start() }]
         }
     }
     ConfirmDialog { id: confirm; parent: page; anchors.fill: parent }

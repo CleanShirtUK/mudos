@@ -153,14 +153,16 @@ FocusScope {
 
     function finish() {
         const sh = shell
-        Backend.call("system.finishOnboarding", {}, (r, err) => {
+        const leave = err => {
+            if (err) sh.toast(err, "bad")
             sh.pop(page)
             // First setup only (not when setup is opened again from Settings):
             // the one-time library build, on its own screen.
             Backend.call("system.onboarding", {}, (o, e) => {
                 if (!e && o && !o.libraryBuilt) sh.push(Qt.resolvedUrl("LibrarySetupPage.qml"), { shell: sh })
             })
-        })
+        }
+        Busy.run("setup-finish", qsTr("Finishing…"), "system.finishOnboarding", {}, () => leave(""), { failed: leave })
     }
 
     Keys.onPressed: (event) => {
@@ -169,7 +171,7 @@ FocusScope {
         else if (event.key === Buttons.y && at === "pin") {
             confirm.ask(qsTr("Sign in on the console instead?"),
                         qsTr("Without the PIN, the accounts on the USB stick can't be used. They are deleted from this console and you sign in to each store yourself."),
-                        qsTr("Delete them"), () => Backend.call("seed.discardAccounts", {}, () => { page.step++ }))
+                        qsTr("Delete them"), () => Busy.run("seed-discard", qsTr("Deleting them…"), "seed.discardAccounts", {}, () => { page.step++ }))
             event.accepted = true
         }
         else if (event.key === Buttons.y && at === "accounts") {
@@ -368,9 +370,9 @@ FocusScope {
                        { text: qsTr("Choose another"), action: () => page.openZones() }]
                     : page.tz.suggested
                     ? [{ text: qsTr("Use %1").arg(page.zoneLabel(page.tz.suggested)), detail: qsTr("Suggested"),
-                         action: () => Backend.call("system.setTimezone", { zone: page.tz.suggested }, (r, e) => {
-                             if (e) { page.shell.toast(e, "bad"); return }
-                             page.refreshTime(); page.step++ }) },
+                         busy: Busy.text("timezone"),
+                         action: () => Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: page.tz.suggested },
+                                                () => { page.refreshTime(); page.step++ }) },
                        { text: qsTr("Choose another"), action: () => page.openZones() }]
                     : [{ text: qsTr("Choose your time zone"), action: () => page.openZones() }])
                 : page.at === "region"
@@ -390,7 +392,7 @@ FocusScope {
                    { text: qsTr("Tune my BC-250"), detail: qsTr("About 15 min"),
                      action: () => { page.bc250Opened = true
                                      page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell, fromSetup: true }) } }]
-                : [{ text: qsTr("Start playing"), action: () => page.finish() }]
+                : [{ text: qsTr("Start playing"), busy: Busy.text("setup-finish"), action: () => page.finish() }]
         }
 
         DetailPanel {

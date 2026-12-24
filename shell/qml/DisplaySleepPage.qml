@@ -35,11 +35,10 @@ SubPage {
             pick: value => {
                 const params = {}
                 params[key] = value
-                Backend.call("system.setIdleSettings", params, (r, err) => {
-                    if (err) { page.shell.toast(err, "bad"); return }
+                Busy.run("idle", qsTr("Changing…"), "system.setIdleSettings", params, r => {
                     page.settings = r
-                    if (page.shell) page.shell.idle = r
-                })
+                    page.shell.idle = r
+                }, { about: key })
             }
         })
     }
@@ -59,11 +58,14 @@ SubPage {
         focus: true
         items: !page.settings ? [] : [
             { text: qsTr("Dim the display"), detail: page.after(page.settings.dimMinutes),
+              busy: Busy.about("idle") === "dimMinutes" ? Busy.text("idle") : "",
               action: () => page.choose("dimMinutes", qsTr("Dim the display")) },
             { text: qsTr("Turn the display off"), detail: page.after(page.settings.offMinutes),
+              busy: Busy.about("idle") === "offMinutes" ? Busy.text("idle") : "",
               action: () => page.choose("offMinutes", qsTr("Turn the display off")) },
             { text: qsTr("Sleep"), enabled: page.settings.canSleep,
               detail: page.settings.canSleep ? page.after(page.settings.sleepMinutes) : qsTr("Not on this console"),
+              busy: Busy.about("idle") === "sleepMinutes" ? Busy.text("idle") : "",
               action: () => page.choose("sleepMinutes", qsTr("Sleep")) },
         ]
     }

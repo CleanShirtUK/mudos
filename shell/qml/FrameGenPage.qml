@@ -30,10 +30,7 @@ SubPage {
     onRetry: () => load()
     function load() { Backend.call("framegen.status", {}, (r, err) => { if (page.answered(err)) page.status = r }) }
     function set(params) {
-        Backend.call("framegen.set", params, (r, err) => {
-            if (err) page.shell.toast(err, "bad")
-            else page.status = r
-        })
+        Busy.run("framegen", qsTr("Changing…"), "framegen.set", params, r => page.status = r, { about: Object.keys(params)[0] })
     }
     Component.onCompleted: load()
     // Lossless Scaling finishing its download makes the page ready.
@@ -94,21 +91,18 @@ SubPage {
                 if (!st.settings) return []
                 const rows = []
                 if (st.reason && st.layer && st.losslessOwned && !st.losslessInstalled && !page.job && !page.fetching)
-                    rows.push({ text: "Install Lossless Scaling", detail: "From Steam, about 10 MB",
-                                action: () => Backend.call("framegen.installLossless", {}, (r, err) => {
-                                    if (err) page.shell.toast(err, "bad")
-                                    else page.fetching = true
-                                }) })
+                    rows.push({ text: "Install Lossless Scaling", detail: "From Steam, about 10 MB", busy: Busy.text("lossless"),
+                                action: () => Busy.run("lossless", qsTr("Starting the download…"), "framegen.installLossless", {}, () => page.fetching = true) })
                 const ready = !st.reason
-                rows.push({ text: "Multiplier", detail: s.multiplier + "×", enabled: ready,
+                rows.push({ text: "Multiplier", busy: Busy.about("framegen") === "multiplier" ? Busy.text("framegen") : "", detail: s.multiplier + "×", enabled: ready,
                             action: () => options.choose({ label: "Multiplier", current: s.multiplier,
                                 choices: (st.multipliers || [2, 3, 4]).map(m => ({ value: m, text: m + "×",
                                     detail: m === 2 ? "30 → 60 fps" : m === 3 ? "30 → 90 fps" : "30 → 120 fps" })),
                                 pick: (v) => page.set({ multiplier: v }) }) })
-                rows.push({ text: "Motion quality", detail: page.flowText(s.flowScale), enabled: ready,
+                rows.push({ text: "Motion quality", busy: Busy.about("framegen") === "flowScale" ? Busy.text("framegen") : "", detail: page.flowText(s.flowScale), enabled: ready,
                             action: () => options.choose({ label: "Motion quality", current: s.flowScale,
                                 choices: page.flows, pick: (v) => page.set({ flowScale: v }) }) })
-                rows.push({ text: "Performance mode", detail: s.performance ? "On" : "Off", enabled: ready,
+                rows.push({ text: "Performance mode", busy: Busy.about("framegen") === "performance" ? Busy.text("framegen") : "", detail: s.performance ? "On" : "Off", enabled: ready,
                             action: () => options.choose({ label: "Performance mode", current: s.performance,
                                 choices: [{ value: true, text: "On", detail: "Lighter model, recommended here" },
                                           { value: false, text: "Off", detail: "Slightly better quality" }],

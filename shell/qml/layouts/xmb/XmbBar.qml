@@ -53,7 +53,9 @@ FocusScope {
         if (top.made && top.model && top.model.destroy) Qt.callLater(() => top.model.destroy())
     }
     function closeAll() { while (levels.length) closeFolder() }
-    function titleOf(e) { return e ? (e.title || (e.game ? e.game.title : "")) : "" }
+    // A title or subtitle may be a function: words that change without a new list.
+    function said(words) { return typeof words === "function" ? words() : words }
+    function titleOf(e) { return e ? (said(e.title) || (e.game ? e.game.title : "")) : "" }
 
     Component.onCompleted: Qt.callLater(snapSelection)
 
@@ -263,10 +265,10 @@ FocusScope {
                     visible: entryItem.chosen && text !== ""
                     text: {
                         const e = entryItem.entry
-                        if (e.subtitle !== undefined) return [e.subtitle, e.detail].filter(x => x).join("  ·  ")
+                        if (e.subtitle !== undefined) return [bar.said(e.subtitle), e.detail].filter(x => x).join("  ·  ")
                         const g = e.game
                         if (!g) return e.detail || ""
-                        const busy = Busy.text("install:" + g.id)
+                        const busy = Busy.text("install:" + g.id) || Busy.text("favourite:" + g.id)
                         if (busy) return busy
                         if (bar.runningId === g.id) return "Paused"
                         const parts = [Format.sourceName(g)]

@@ -16,13 +16,7 @@ FocusScope {
         list.currentIndex = 0
         Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
-    function nextMultiplier() {
-        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
-        const l = frameGen.multipliers, now = frameGen.running.settings.multiplier
-        Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, err) => {
-            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
-        })
-    }
+    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
     readonly property var items: {
         const s = root.shell
         if (!s) return []
@@ -41,7 +35,7 @@ FocusScope {
             ach ? { text: qsTr("Achievements"), subtitle: ach, action: () => s.openAchievements() }
                 : { text: qsTr("Achievements"), subtitle: qsTr("None for this game"), enabled: false },
             fg ? { text: qsTr("Frame generation"), subtitle: s.frameGenHint(fg),
-                   detail: s.frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : qsTr("Off"), action: () => root.nextMultiplier() }
+                   detail: Busy.on("framegen") ? Busy.text("framegen") : s.frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : qsTr("Off"), action: () => root.nextMultiplier() }
                : { text: qsTr("Frame generation"), subtitle: qsTr("Not available for this game"), enabled: false },
             { text: qsTr("Controls"), subtitle: qsTr("This game's buttons"), action: () => s.openGameControls() },
             { text: qsTr("Quit game"), danger: true, action: () => s.quitGame() },

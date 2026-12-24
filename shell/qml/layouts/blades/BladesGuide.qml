@@ -50,14 +50,8 @@ FocusScope {
         reveal.restart()
         focusList()
     }
-    function nextMultiplier() {
-        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
-        const list = frameGen.multipliers, now = frameGen.running.settings.multiplier
-        Backend.call("framegen.set", { multiplier: list[(list.indexOf(now) + 1) % list.length] }, (r, err) => {
-            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
-        })
-    }
-    function power(method) { Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") }) }
+    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
+    function power(method) { shell.power(method) }
 
     readonly property var blades: [
         { name: root.game.title || "Game", title: root.game.title || "Game", items: [

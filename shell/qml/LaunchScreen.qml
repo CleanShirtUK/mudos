@@ -24,7 +24,9 @@ Rectangle {
         if (!visible) { entering.stop(); drifting.stop(); enter = 1; drift = 0; return }
         if (sounds) Sounds.play(mode === "stopping" ? "return" : "launch")
         if (!Motion.full) return
-        enter = 0; drift = 0
+        // From part way: the first frame after the press shows it already,
+        // however late that frame is.
+        enter = 0.15; drift = 0
         entering.restart(); drifting.restart()
     }
     NumberAnimation { id: entering; target: root; property: "enter"; to: 1; duration: Motion.ms(760); easing.type: Easing.OutCubic }

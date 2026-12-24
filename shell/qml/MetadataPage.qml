@@ -70,8 +70,8 @@ SubPage {
                 { text: "SteamGridDB", detail: page.status.sgdb ? "Key set" : "Not set", action: () => page.editing = true },
                 { text: "IGDB", detail: page.status.igdb ? "Key set" : "Not set", action: () => page.editing = true },
                 { text: qsTr("Enter keys from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-                { text: "Look every game up again", enabled: !page.status.running,
-                  action: () => Backend.call("metadata.refresh", {}, (r, err) => { if (err) page.shell.toast(err, "bad") }) },
+                { text: "Look every game up again", enabled: !page.status.running, busy: Busy.text("metadata"),
+                  action: () => Busy.run("metadata", qsTr("Starting…"), "metadata.refresh", {}) },
             ]
         }
     }
@@ -82,6 +82,7 @@ SubPage {
         focus: page.editing
         anchors.fill: parent
         submitText: "Save keys"
+        busy: Busy.text("metadata-keys")
         requireAll: false
         message: page.error || "Enter what you have; a field left empty keeps the key already set."
         error: !!page.error
@@ -92,13 +93,12 @@ SubPage {
             const params = {}
             for (const k in values) if ((values[k] || "").trim()) params[k] = values[k].trim()
             page.error = ""
-            Backend.call("metadata.setKeys", params, (r, err) => {
-                if (err) { page.error = err; return }
+            Busy.run("metadata-keys", qsTr("Checking the keys…"), "metadata.setKeys", params, r => {
                 page.status = r
                 page.editing = false
                 menu.forceActiveFocus()
                 page.shell.toast("Keys saved. Looking your games up…", "good")
-            })
+            }, { limit: 60000, failed: err => page.error = err })
         }
     }
 }

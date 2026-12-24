@@ -60,9 +60,9 @@ FocusScope {
                 detail: root.on ? "On" : "Off",
                 enabled: !!root.status.installed,
                 panel: root.basePanel,
-                action: () => Backend.call("streaming.setEnabled", { enabled: !root.on }, (r, e) => {
-                    if (e) root.shell.toast(e, "bad"); else root.status = r
-                }),
+                busy: Busy.text("streaming"),
+                action: () => Busy.run("streaming", root.on ? qsTr("Turning streaming off…") : qsTr("Turning streaming on…"),
+                                       "streaming.setEnabled", { enabled: !root.on }, r => root.status = r),
             }, {
                 text: "Pair a device",
                 subtitle: "Moonlight shows a PIN; enter it here",
@@ -77,13 +77,11 @@ FocusScope {
             for (const d of root.devices) rows.push({
                 text: d.name,
                 subtitle: "Paired",
-                detail: "Remove",
+                detail: "Remove", busy: Busy.text("streaming-device:" + d.id),
                 panel: { title: d.name, about: "Paired: it can stream from this console whenever streaming is on.",
                          note: "Removing it means it has to pair again." },
                 action: () => confirm.ask("Remove " + d.name + "?", "It will have to pair again to stream.", "Remove",
-                    () => Backend.call("streaming.removeDevice", { deviceId: d.id }, (r, e) => {
-                        if (e) root.shell.toast(e, "bad"); else root.status = r
-                    })),
+                    () => Busy.run("streaming-device:" + d.id, qsTr("Removing %1…").arg(d.name), "streaming.removeDevice", { deviceId: d.id }, r => root.status = r)),
             })
             return rows
         }

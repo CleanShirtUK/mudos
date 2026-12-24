@@ -38,9 +38,10 @@ SubPage {
         if (event.key === Buttons.lt) { kindIndex = (kindIndex + 2) % 3; event.accepted = true }
         else if (event.key === Buttons.rt) { kindIndex = (kindIndex + 1) % 3; event.accepted = true }
         else if (event.key === Buttons.y) {
-            Backend.call("library.setArt", { gameId: gameId, kind: kind, url: "" }, (r, err) => {
-                page.shell.toast(err ? err : "Back to the default " + kinds[kindIndex].name.toLowerCase(), err ? "bad" : "good")
-            })
+            const what = kinds[kindIndex].name.toLowerCase()
+            if (Busy.run("art:" + gameId, "", "library.setArt", { gameId: gameId, kind: kind, url: "" },
+                         () => page.shell.toast("Back to the default " + what, "good"), { limit: 60000 }))
+                page.shell.toast(qsTr("Changing the artwork…"), "info")
             event.accepted = true
         }
     }
@@ -170,9 +171,9 @@ SubPage {
             if (!Buttons.is(event, Buttons.a)) return
             const o = page.options[currentIndex]
             if (!o) return
-            Backend.call("library.setArt", { gameId: page.gameId, kind: page.kind, url: o.url }, (r, err) => {
-                page.shell.toast(err ? err : "Artwork changed", err ? "bad" : "good")
-            })
+            if (Busy.run("art:" + page.gameId, "", "library.setArt", { gameId: page.gameId, kind: page.kind, url: o.url },
+                         () => page.shell.toast("Artwork changed", "good"), { limit: 60000 }))
+                page.shell.toast(qsTr("Changing the artwork…"), "info")
             event.accepted = true
         }
     }

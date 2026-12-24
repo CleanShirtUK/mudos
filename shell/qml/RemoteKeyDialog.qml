@@ -10,6 +10,7 @@ FocusScope {
     property var pending: []
     property var request: null
     property bool busy: false
+    property bool approving: false
     property Item returnFocus: null
     visible: false
     z: 151
@@ -42,6 +43,7 @@ FocusScope {
     function review(approve) {
         if (!request || busy) return
         busy = true
+        approving = approve
         Backend.call(approve ? "remote.approveKey" : "remote.rejectKey",
                      { requestId: request.id }, (r, e) => {
             if (e) {
@@ -133,8 +135,8 @@ FocusScope {
                 id: actions
                 width: parent.width
                 items: [
-                    { text: qsTr("Reject"), enabled: !dialog.busy, action: () => dialog.review(false) },
-                    { text: qsTr("Approve"), enabled: !dialog.busy, action: () => dialog.review(true) }
+                    { text: qsTr("Reject"), busy: dialog.busy && !dialog.approving ? qsTr("Rejecting…") : "", enabled: !dialog.busy, action: () => dialog.review(false) },
+                    { text: qsTr("Approve"), busy: dialog.busy && dialog.approving ? qsTr("Approving…") : "", enabled: !dialog.busy, action: () => dialog.review(true) }
                 ]
             }
         }

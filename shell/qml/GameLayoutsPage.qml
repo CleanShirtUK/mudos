@@ -35,18 +35,15 @@ SubPage {
     }
     Component.onCompleted: load()
 
+    readonly property var applyingId: Busy.about("layout:" + gameId)
     function apply(item) {
-        if (applying) return
-        applying = true
-        Backend.call("gamepad.applyLayout", { gameId: gameId, id: item.id }, (r, err) => {
-            page.applying = false
-            if (err) { shell.toast(err, "bad"); return }
+        Busy.run("layout:" + gameId, qsTr("Using %1…").arg(item.name), "gamepad.applyLayout", { gameId: gameId, id: item.id }, r => {
             const left = (r.unsupported || []).join(", ")
             shell.toast(left ? qsTr("Using %1 (not played here: %2)").arg(r.applied).arg(left)
                              : qsTr("Using %1").arg(r.applied), "good")
             if (page.onSaved) page.onSaved(r)
             page.onClose()
-        })
+        }, { about: item.id })
     }
 
     // The highlighted layout, drawn as the Controls overlay would draw it
@@ -81,11 +78,11 @@ SubPage {
             const rows = []
             for (const o of page.own)
                 rows.push({ text: o.name, subtitle: qsTr("Yours"), detail: o.mode === "kbm" ? qsTr("Keyboard and mouse") : "",
-                            layout: o, action: () => page.apply(o) })
+                            layout: o, busy: page.applyingId === o.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(o) })
             for (const c of page.community) {
                 const likes = c.likes ? qsTr("%1 likes").arg(Format.number(c.likes)) : ""
                 rows.push({ text: c.name, subtitle: [c.author, likes].filter(s => !!s).join(" · "),
-                            layout: c, action: () => page.apply(c) })
+                            layout: c, busy: page.applyingId === c.id ? Busy.text("layout:" + page.gameId) : "", action: () => page.apply(c) })
             }
             if (!rows.length)
                 rows.push({ text: page.loading ? qsTr("Looking…") : qsTr("No layouts for this game yet"), enabled: false })

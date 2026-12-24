@@ -10,6 +10,7 @@ FocusScope {
     // mapping), "layout" (gyro, trackpads, paddles), "steam" (Steam layouts).
     property string page: ""
     property bool saving: false
+    property string savingMode: ""      // which of its rows is being saved
     readonly property var profile: shell.activeGamepadProfile
     readonly property bool blade: Theme.layout === "blades"
     // What the last action came to, on the sheet itself: a toast alone can be
@@ -23,6 +24,7 @@ FocusScope {
     function saveMode(mode) {
         if (saving) return
         saving = true
+        savingMode = mode
         Backend.call("gamepad.setGame", {gameId: shell.runningId, mode: mode}, (result, error) => {
             saving = false
             if (error) { say(error, true); shell.toast(error, "bad"); return }
@@ -78,6 +80,7 @@ FocusScope {
             ] : [
                 {text: qsTr("Switch mode for this session"), action: () => root.shell.cycleGamepadMode()},
                 {text: qsTr("Use this mode for this game"), enabled: !root.saving && !!root.profile,
+                 busy: root.saving && root.savingMode !== "default" ? qsTr("Saving…") : "",
                  action: () => {
                      if (!root.profile.id.startsWith("game:")) root.saveMode(root.profile.id)
                  }, subtitle: root.profile && root.profile.id.startsWith("game:") ? qsTr("Custom mapping already saved") : ""},
@@ -88,7 +91,8 @@ FocusScope {
                  action: () => { root.page = "steam"; root.editing = true }},
                 {text: qsTr("Edit this game's keyboard and mouse mapping"), enabled: !root.saving,
                  action: () => { root.page = "kbm"; root.editing = true }},
-                {text: qsTr("Use the recommended mode"), enabled: !root.saving, action: () => root.saveMode("default")},
+                {text: qsTr("Use the recommended mode"), enabled: !root.saving,
+                 busy: root.saving && root.savingMode === "default" ? qsTr("Saving…") : "", action: () => root.saveMode("default")},
                 {text: qsTr("Controllers"), subtitle: qsTr("Buttons by name or position, profiles, players · System › Controllers"),
                  enabled: !root.saving, action: () => { root.page = "controllers"; root.editing = true }}
             ]

@@ -38,6 +38,7 @@ SubPage {
     }
 
     function setUp(values, skipPull) {
+        if (page.working) return
         page.error = ""
         page.migrationMessage = ""
         page.working = true
@@ -109,12 +110,12 @@ SubPage {
                // with the key. Never finished (filled in from the seed, so no
                // key there yet): ask for the password once, in the form.
                .concat(page.status.host && !page.status.on ? [page.status.hostKey
-                   ? { text: "Turn back on", action: () =>
+                   ? { text: "Turn back on", busy: page.working ? qsTr("Connecting…") : "", action: () =>
                        page.setUp({ host: page.status.host + ":" + page.status.port, user: page.status.user, folder: page.status.folder }) }
                    : { text: "Finish setting up", detail: "Needs your password once", action: () => { page.error = ""; page.editing = true } }] : [])
-               .concat(page.status.on ? [{ text: "Turn off", danger: true,
-                   action: () => Backend.call("saves.homeTurnOff", {}, (r, err) => {
-                       if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Home Saves off", "good") }
+               .concat(page.status.on ? [{ text: "Turn off", danger: true, busy: Busy.text("home-saves"),
+                   action: () => Busy.run("home-saves", qsTr("Turning Home Saves off…"), "saves.homeTurnOff", {}, r => {
+                       page.status = r; page.shell.toast("Home Saves off", "good")
                    }) }] : [])
     }
 
@@ -123,7 +124,8 @@ SubPage {
         visible: page.editing
         focus: page.editing
         anchors.fill: parent
-        submitText: page.working ? (page.migrationMessage ? qsTr("Migrating…") : qsTr("Connecting…")) : qsTr("Connect")
+        submitText: qsTr("Connect")
+        busy: page.working ? (page.migrationMessage ? qsTr("Migrating…") : qsTr("Connecting…")) : ""
         requireAll: false
         message: page.error || (page.working
                  ? (page.migrationMessage || qsTr("Connecting to the server and adding the console's key…"))

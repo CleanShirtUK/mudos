@@ -61,13 +61,18 @@ SubPage {
         })
     }
 
+    // What is changing (a mod's id, an archive or the method), for its row to say.
+    property string changing: ""
+    readonly property string changeText: busy && changing ? qsTr("Working…") : ""
     function call(method, args, after) {
         if (busy) return
         busy = true
+        changing = args.modId || args.archive || method
         Backend.call("mods." + method, Object.assign({ gameId: gameId }, args), (result, error) => {
             if (error) page.shell.toast(error, "bad")
             else page.profile = result
             busy = false
+            changing = ""
             if (after) after()
             refreshAfterInstall()
         })
@@ -157,7 +162,8 @@ SubPage {
                                 page.call("status", {})
                             } })
                 if (page.download) rows.push({ key: "cancel", text: qsTr("Cancel download"), subtitle: page.download.stage,
-                    action: () => Backend.call("jobs.cancel", { jobId: page.download.id }) })
+                    busy: Busy.text("job:" + page.download.id),
+                    action: () => Busy.run("job:" + page.download.id, qsTr("Cancelling…"), "jobs.cancel", { jobId: page.download.id }) })
                 if (page.categories.length) rows.push({ heading: qsTr("Mod types") })
                 for (const cat of page.categories) {
                     rows.push({ key: cat.id, text: cat.name, subtitle: page.sourceName(cat.source),
@@ -227,7 +233,7 @@ SubPage {
                 const mod = page.profile.mods[i]
                 rows.push({
                     text: mod.name,
-                    detail: mod.enabled ? qsTr("Enabled") : qsTr("Disabled"),
+                    detail: mod.enabled ? qsTr("Enabled") : qsTr("Disabled"), busy: page.changing === mod.id ? page.changeText : "",
                     enabled: !page.busy,
                     action: () => {
                         if (mod.kind === "workshop") {
@@ -256,7 +262,7 @@ SubPage {
             if (page.profile.archives.length) rows.push({ text: qsTr("Import from Inbox"), enabled: false })
             for (const archive of page.profile.archives) {
                 rows.push({
-                    text: archive, detail: qsTr("Import"), enabled: !page.busy,
+                    text: archive, detail: qsTr("Import"), busy: page.changing === archive ? qsTr("Importing…") : "", enabled: !page.busy,
                     action: () => page.call("import", { archive: archive })
                 })
             }

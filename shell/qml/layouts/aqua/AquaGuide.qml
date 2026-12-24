@@ -12,13 +12,7 @@ FocusScope {
         list.currentIndex = 0
         Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
-    function nextMultiplier() {
-        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
-        const l = frameGen.multipliers, now = frameGen.running.settings.multiplier
-        Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, err) => {
-            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
-        })
-    }
+    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
         { text: "Quick settings", action: () => root.shell.openQuickSettings() },
@@ -70,7 +64,12 @@ FocusScope {
                 focus: true
                 width: parent.width
                 height: contentHeight
-                model: root.items
+                // Counted, not the list itself: a row whose words change (the
+                // overlay's "Changing…") must not send the selection to the top.
+                model: 0
+                readonly property int rows: root.items.length
+                onRowsChanged: { const keep = Math.max(0, currentIndex); model = rows; currentIndex = Math.min(keep, rows - 1) }
+                Component.onCompleted: { model = rows; currentIndex = 0 }
                 interactive: false
                 keyNavigationEnabled: true
                 spacing: 10
@@ -78,11 +77,11 @@ FocusScope {
                 readonly property real rowH: Math.max(54, Math.min(70, Math.floor(
                     (root.height - 2 * hud.y - 120 - titleText.height - col.spacing - spacing * (count - 1)) / Math.max(1, count))))
                 delegate: Item {
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: root.items[index] || ({ text: "" })
                     readonly property bool chosen: ListView.isCurrentItem
                     width: list.width; height: list.rowH
-                    Gel { anchors.fill: parent; visible: parent.chosen; tint: parent.modelData.danger ? "#d23a3a" : Theme.accent; material: "gel" }
+                    Gel { anchors.fill: parent; visible: parent.chosen; tint: parent.modelData.danger === true ? "#d23a3a" : Theme.accent; material: "gel" }
                     Text {
                         anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
                         text: parent.modelData.text

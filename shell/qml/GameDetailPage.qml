@@ -19,10 +19,9 @@ FocusScope {
     // Its own client cannot run here (EA Javelin) but a community client plays it.
     readonly property bool rescued: !!(game && game.vanillaUnsupported)
     function clientCall(method, c, done) {
-        Backend.call(method, { gameId: gameId, client: c.id }, function (result, error) {
-            if (error) shell.notice(qsTr("%1 for %2").arg(c.name).arg(game.title), error)
-            else if (done) done(result)
-        })
+        Busy.run("version:" + gameId, method === "clients.install" ? qsTr("Starting the download…") : qsTr("Removing %1…").arg(c.name),
+                 method, { gameId: gameId, client: c.id }, done,
+                 { failed: error => shell.notice(qsTr("%1 for %2").arg(c.name).arg(game.title), error) })
     }
     readonly property bool running: shell.runningId === gameId
 
@@ -99,12 +98,12 @@ FocusScope {
     }
     function openSaves() {
         const s = page.saves, g = page.game
-        const sync = () => Backend.call("saves.sync", { gameId: g.id }, (r, err) => {
-            if (err) shell.toast(err, "bad"); else { page.saves = r; shell.toast(page.savesLine(r), r.state === "synced" ? "good" : "info") }
-        })
-        const resolve = (keep) => Backend.call("saves.resolve", { gameId: g.id, keep: keep }, (r, err) => {
-            if (err) shell.toast(err, "bad"); else { page.saves = r; shell.toast("Saves synced", "good") }
-        })
+        const sync = () => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.sync", { gameId: g.id }, r => {
+            page.saves = r; shell.toast(page.savesLine(r), r.state === "synced" ? "good" : "info")
+        }, { limit: 180000 })
+        const resolve = (keep) => Busy.run("saves:" + g.id, qsTr("Syncing saves…"), "saves.resolve", { gameId: g.id, keep: keep }, r => {
+            page.saves = r; shell.toast("Saves synced", "good")
+        }, { limit: 180000 })
         savesSheet.title = "Cloud saves"
         savesSheet.rows = s.state === "conflict" ? [
             { label: "Keep this console's saves", value: "Replaces " + s.serviceName + "'s",
@@ -237,7 +236,7 @@ FocusScope {
         items.push(!page.portsIn ? grey(qsTr("Other versions"), qsTr("Checking…"))
                    : versions.length && !running && !job
                    ? { text: qsTr("Other versions"),
-                       subtitle: page.versionsLine(),
+                       subtitle: page.versionsLine(), busy: Busy.text("version:" + g.id),
                        action: () => page.openVersions() }
                    : grey(qsTr("Other versions"), running || job ? qsTr("Not while it is busy")
                                                   : qsTr("No native port or community client")))
@@ -258,7 +257,7 @@ FocusScope {
         items.push(!page.savesIn ? grey(qsTr("Cloud saves"), qsTr("Checking…"))
                    : sv && sv.supported && (g.installed || sv.syncedAt)
                    ? { text: qsTr("Cloud saves"), subtitle: page.savesLine(sv),
-                       detail: sv.state === "conflict" ? qsTr("Choose") : "",
+                       detail: sv.state === "conflict" ? qsTr("Choose") : "", busy: Busy.text("saves:" + g.id),
                        action: () => page.openSaves() }
                    : grey(qsTr("Cloud saves"), sv && sv.supported ? qsTr("Once it is installed")
                                                : qsTr("Not synced for this game")))
@@ -283,10 +282,10 @@ FocusScope {
         if (running)
             items.push({ text: qsTr("Quit game"), danger: true, action: () => shell.quitGame() })
         else if (g.installed && !job && page.hasOwnInstall && !g.managedInstall)
-            items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true,
+            items.push({ text: qsTr("Uninstall"), detail: Format.bytes(g.installSize), danger: true, busy: Busy.text("uninstall:" + g.id),
                          action: () => confirm.ask(qsTr("Uninstall %1?").arg(g.title),
                                                    qsTr("Your saves stay on the console."), qsTr("Uninstall"),
-                                                   () => Backend.call("library.uninstall", { gameId: g.id })) })
+                                                   () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id })) })
         else
             items.push(grey(qsTr("Uninstall"), job ? qsTr("Not while it is busy")
                                               : g.installed && g.managedInstall ? qsTr("From %1").arg(launcher || Format.providerName(g.provider))
@@ -294,7 +293,7 @@ FocusScope {
                                               : qsTr("Not installed")))
 
         // 8. Everything else.
-        items.push({ text: qsTr("More…"), action: () => page.openMore() })
+        items.push({ text: qsTr("More…"), busy: Busy.text("more:" + g.id), action: () => page.openMore() })
         return items
     }
 
@@ -324,7 +323,7 @@ FocusScope {
             rows.push({ label: qsTr("Uninstall %1").arg(p.project), danger: true,
                         subtitle: qsTr("Installed. Which version Play starts is in More…"),
                         action: () => confirm.ask(qsTr("Uninstall %1?").arg(p.project), qsTr("The game itself stays."), qsTr("Uninstall"),
-                                                  () => Backend.call("library.uninstall", { gameId: p.gameId })) })
+                                                  () => Busy.run("version:" + g.id, qsTr("Removing %1…").arg(p.project), "library.uninstall", { gameId: p.gameId })) })
         // Community clients: install one, choose whether Play uses it, remove it.
         for (const c of page.clients) {
             if (!c.installed) {
@@ -341,9 +340,9 @@ FocusScope {
                 rows.push({ label: c.enabled ? qsTr("Play the original game") : qsTr("Play with %1").arg(c.name),
                             subtitle: c.enabled ? qsTr("%1 stays installed").arg(c.name)
                                       : qsTr("%1 %2").arg(c.name).arg(c.version),
-                            action: () => Backend.call("clients.setEnabled",
-                                                       { gameId: g.id, client: c.id, enabled: !c.enabled },
-                                                       function (r, error) { if (error) shell.notice(c.name, error) }) })
+                            action: () => Busy.run("version:" + g.id, qsTr("Changing…"), "clients.setEnabled",
+                                                   { gameId: g.id, client: c.id, enabled: !c.enabled }, null,
+                                                   { failed: error => shell.notice(c.name, error) }) })
             rows.push({ label: qsTr("Remove %1").arg(c.name), danger: true,
                         subtitle: c.layout === "overlay" ? qsTr("The game's own files come back")
                                   : qsTr("The game itself stays installed"),
@@ -363,6 +362,8 @@ FocusScope {
 
     function openMore() {
         const g = game
+        // One of its choices, sent: the "More…" row it came from says so.
+        const change = (text, method, params, done) => Busy.run("more:" + g.id, text, method, Object.assign({ gameId: g.id }, params), done)
         const installedPorts = page.ports.filter(p => p.installed)
         // Always the same rows; one that does not apply is greyed out.
         const portRows = [installedPorts.length ? {
@@ -373,8 +374,8 @@ FocusScope {
                        .concat(installedPorts.map(p => ({ value: p.gameId, text: p.project }))),
               pick: (v) => {
                   if (v === "game" && !page.hasOwnInstall)
-                      Backend.call("library.setPlayWith", { gameId: g.id, via: "game" }, () => shell.installGame(g.id))
-                  else Backend.call("library.setPlayWith", { gameId: g.id, via: v }, (r, err) => { if (err) shell.toast(err, "bad") })
+                      change(qsTr("Changing the version…"), "library.setPlayWith", { via: "game" }, () => shell.installGame(g.id))
+                  else change(qsTr("Changing the version…"), "library.setPlayWith", { via: v })
               } }
             : { label: qsTr("Game version"), value: qsTr("Original game"), enabled: false,
                 subtitle: qsTr("No native version installed") }]
@@ -388,18 +389,17 @@ FocusScope {
                 choices: otherDrives.map(d => ({
                     value: d.id, text: d.name, detail: Format.bytes(d.free || 0) + " " + qsTr("free")
                 })),
-                pick: (sid) => Backend.call("storage.moveGame", { gameId: g.id, targetStorageId: sid }, (r, err) => {
-                    shell.toast(err ? err : qsTr("Moving %1…").arg(g.title), err ? "bad" : "info")
-                })
+                pick: (sid) => change(qsTr("Starting the move…"), "storage.moveGame", { targetStorageId: sid },
+                                      () => shell.toast(qsTr("Moving %1…").arg(g.title), "info"))
             } : { label: qsTr("Move to another drive"), enabled: false,
                   subtitle: !g.installed ? qsTr("Not installed")
                             : !movable ? qsTr("Its store keeps it where it is")
                             : qsTr("No other drive connected") }]
             more.rows = portRows.concat(moveRows).concat([
             { label: g.favourite ? "Remove from favourites" : "Add to favourites",
-              action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }, (r, err) => {
-                  if (err) shell.toast(err, "bad")
-                  else shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
+              action: () => change(g.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),
+                                   "library.setFavourite", { favourite: !g.favourite }, () => {
+                  shell.toast(g.favourite ? "Removed from favourites" : "Added to favourites", "good", "", g.favourite ? "" : "favourite")
               }) },
             { label: "Launch options",
               value: "How it starts",
@@ -410,9 +410,7 @@ FocusScope {
             { label: "Change artwork",
               action: () => shell.push(Qt.resolvedUrl("ArtworkPage.qml"), { shell: shell, gameId: g.id }) },
             { label: "Look up game info again",
-              action: () => Backend.call("metadata.refresh", { gameId: g.id }, (r, err) => {
-                  shell.toast(err ? err : "Looking up " + g.title + "…", err ? "bad" : "info")
-              }) },
+              action: () => change(qsTr("Asking for its info…"), "metadata.refresh", {}, () => shell.toast("Looking up " + g.title + "…", "info")) },
             page.frameGen && page.frameGen.reason
             ? { label: "Frame generation", value: "Not set up",   // the Tools page says what is missing
                 action: () => shell.push(Qt.resolvedUrl("FrameGenPage.qml"), { shell: shell }) }
@@ -425,9 +423,8 @@ FocusScope {
                         { value: "on", text: "On",
                           detail: page.frameGen && page.frameGen.emulated
                                   ? qsTr("Emulated games run slower with it") : qsTr("For games below the screen's refresh rate") }],
-              pick: (v) => Backend.call("framegen.setGame", { gameId: g.id, mode: v }, (r, err) => {
-                  if (err) shell.toast(err, "bad")
-                  else { page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good") }
+              pick: (v) => change(qsTr("Changing…"), "framegen.setGame", { mode: v }, r => {
+                  page.frameGen = r; shell.toast("Frame generation " + (r.enabled ? "on" : "off") + " for " + g.title, "good")
               }) },
             { label: "Performance overlay",
               value: !page.perfGame ? ""
@@ -443,9 +440,8 @@ FocusScope {
                   { value: "3", text: "Detailed" },
                   { value: "4", text: "Full" },
               ],
-              pick: (v) => Backend.call("perfoverlay.setGame", { gameId: g.id, level: v === "default" ? "default" : parseInt(v) }, (r, err) => {
-                  if (err) shell.toast(err, "bad")
-                  else { page.perfGame = r; shell.toast("Overlay for " + g.title + ": " + shell.perfLevelName(r.effective), "good") }
+              pick: (v) => change(qsTr("Changing…"), "perfoverlay.setGame", { level: v === "default" ? "default" : parseInt(v) }, r => {
+                  page.perfGame = r; shell.toast("Overlay for " + g.title + ": " + shell.perfLevelName(r.effective), "good")
               }) },
             { label: "Gamepad mode",
               value: !page.gamepadGame ? "Gamepad (default)"
@@ -474,18 +470,14 @@ FocusScope {
                       })
                       return
                   }
-                  Backend.call("gamepad.setGame", { gameId: g.id, mode: v }, (r, err) => {
-                      if (err) shell.toast(err, "bad")
-                      else {
-                          page.gamepadGame = r
-                          shell.toast("Gamepad mode for " + g.title + ": " + (r.profile ? r.profile.name : v), "good")
-                      }
+                  change(qsTr("Changing…"), "gamepad.setGame", { mode: v }, r => {
+                      page.gamepadGame = r
+                      shell.toast("Gamepad mode for " + g.title + ": " + (r.profile ? r.profile.name : v), "good")
                   })
               } },
             { label: g.hidden ? "Show in the library again" : "Hide from the library",
-              action: () => Backend.call("library.setHidden", { gameId: g.id, hidden: !g.hidden }, (r, err) => {
-                  if (err) shell.toast(err, "bad")
-                  else shell.toast(g.hidden ? g.title + " is back in the library"
+              action: () => change(g.hidden ? qsTr("Showing it again…") : qsTr("Hiding it…"), "library.setHidden", { hidden: !g.hidden }, () => {
+                  shell.toast(g.hidden ? g.title + " is back in the library"
                                             : g.title + " is hidden. Options › Show › Hidden games lists it.", "good")
               }) }])
         more.show()

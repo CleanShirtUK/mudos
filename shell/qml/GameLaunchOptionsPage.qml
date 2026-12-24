@@ -34,15 +34,12 @@ SubPage {
     }
     Component.onCompleted: refresh()
 
-    function savePatch(patch, toastMsg) {
-        const params = Object.assign({ gameId: page.gameId }, patch)
-        Backend.call("runners.setGame", params, (r, err) => {
-            if (err) page.shell.toast(err, "bad")
-            else {
-                page.opts = r
-                if (toastMsg) page.shell.toast(toastMsg, "good")
-            }
-        })
+    // about: the row that changes, by its key below.
+    function savePatch(patch, toastMsg, about) {
+        Busy.run("launch-options", qsTr("Saving…"), "runners.setGame", Object.assign({ gameId: page.gameId }, patch), r => {
+            page.opts = r
+            if (toastMsg) page.shell.toast(toastMsg, "good")
+        }, { about: about || Object.keys(patch)[0] })
     }
 
     function openOsk(field, initial) {
@@ -85,7 +82,7 @@ SubPage {
         const toggles = Object.assign({}, page.opts.toggles || {})
         if (next === false || next === "" || next === "auto") delete toggles[key]
         else toggles[key] = next
-        savePatch({ toggles: toggles })
+        savePatch({ toggles: toggles }, "", key)
     }
 
     asideMinHeight: 540
@@ -117,13 +114,12 @@ SubPage {
         // 1. Recommended community preset (F3)
         if (t && t.recommended && t.recommended.label) {
             items.push({
-                text: "Use the recommended settings",
+                key: "recommended", text: "Use the recommended settings",
                 subtitle: t.recommended.label,
                 detail: "Preset",
-                action: () => Backend.call("tuning.applyRecommended", { gameId: page.gameId }, (r, err) => {
-                    if (err) page.shell.toast(err, "bad")
-                    else { page.refresh(); page.shell.toast("Preset saved. Applies after a restart.", "good") }
-                })
+                action: () => Busy.run("launch-options", qsTr("Saving…"), "tuning.applyRecommended", { gameId: page.gameId }, () => {
+                    page.refresh(); page.shell.toast("Preset saved. Applies after a restart.", "good")
+                }, { about: "recommended" })
             })
         }
 
@@ -131,7 +127,7 @@ SubPage {
         if (page.isPcGame) {
             const eff = page.opts.effectiveProton
             items.push({
-                text: "Proton version",
+                key: "proton", text: "Proton version",
                 subtitle: page.opts.proton ? "Chosen for this game" : "The default" + (eff ? " (" + eff.name + ")" : ""),
                 detail: page.opts.proton || "Default",
                 action: () => {
@@ -155,7 +151,7 @@ SubPage {
 
         // 3. Custom Launch Arguments (F4 — ALL games)
         items.push({
-            text: "Launch arguments",
+            key: "launchArgs", text: "Launch arguments",
             subtitle: page.opts.launchArgs || "For advanced fixes a game's community suggests (e.g. -dx11)",
             detail: page.opts.launchArgs ? "Edit" : "None",
             action: () => page.openOsk("args", page.opts.launchArgs || "")
@@ -165,7 +161,7 @@ SubPage {
         const envObj = page.opts.env || {}
         const envKeys = Object.keys(envObj)
         items.push({
-            text: "Add a setting (advanced)",
+            key: "env", text: "Add a setting (advanced)",
             subtitle: envKeys.length ? envKeys.map(k => k + "=" + envObj[k]).join("  ·  ") : "An environment variable, as NAME=value, a fix guide may ask for",
             detail: envKeys.length ? String(envKeys.length) : "Add",
             action: () => page.openOsk("env", "")
@@ -173,12 +169,12 @@ SubPage {
         for (const k of envKeys) {
             items.push({
                 text: k + "=" + envObj[k],
-                subtitle: "Press A to remove it",
+                key: "env:" + k, subtitle: "Press A to remove it",
                 detail: "Remove",
                 action: () => {
                     const copy = Object.assign({}, page.opts.env || {})
                     delete copy[k]
-                    page.savePatch({ env: copy }, "Removed " + k)
+                    page.savePatch({ env: copy }, "Removed " + k, "env:" + k)
                 }
             })
         }
@@ -186,32 +182,33 @@ SubPage {
         // 5. Common Runner Options (F3)
         if (page.isPcGame) {
             items.push(
-                { text: "Wayland window", subtitle: "Can look sharper and run smoother; not every game likes it",
+                { key: "wayland", text: "Wayland window", subtitle: "Can look sharper and run smoother; not every game likes it",
                   detail: toggles.wayland ? "On" : "Off", action: () => page.toggleOption("wayland") },
-                { text: "HDR", subtitle: "Brighter highlights on an HDR TV, for games that support it",
+                { key: "hdr", text: "HDR", subtitle: "Brighter highlights on an HDR TV, for games that support it",
                   detail: toggles.hdr ? "On" : "Off", action: () => page.toggleOption("hdr") },
-                { text: "Threading", subtitle: "Automatic is best; change it only if the game stutters or hangs",
+                { key: "sync", text: "Threading", subtitle: "Automatic is best; change it only if the game stutters or hangs",
                   detail: toggles.sync || "Auto", action: () => page.toggleOption("sync", ["auto", "ntsync", "fsync", "esync", "none"]) },
-                { text: "Old-games mode", subtitle: "Try it for an older game that shows a black screen or crashes",
+                { key: "wined3d", text: "Old-games mode", subtitle: "Try it for an older game that shows a black screen or crashes",
                   detail: toggles.wined3d ? "On" : "Off", action: () => page.toggleOption("wined3d") },
-                { text: "Game mode", subtitle: "Asks the system to put this game first",
+                { key: "gamemode", text: "Game mode", subtitle: "Asks the system to put this game first",
                   detail: toggles.gamemode ? "On" : "Off", action: () => page.toggleOption("gamemode") },
-                { text: "Problem log", subtitle: "Writes a detailed log while it plays, for reporting a problem",
+                { key: "protonLog", text: "Problem log", subtitle: "Writes a detailed log while it plays, for reporting a problem",
                   detail: toggles.protonLog ? "On" : "Off", action: () => page.toggleOption("protonLog") }
             )
         } else if (["romm", "emulation"].includes(page.provider)) {
             items.push(
-                { text: "Sharpness", subtitle: "Draws 3D games at a higher resolution: sharper, but harder work",
+                { key: "emuScale", text: "Sharpness", subtitle: "Draws 3D games at a higher resolution: sharper, but harder work",
                   detail: toggles.emuScale || "Auto", action: () => page.toggleOption("emuScale", ["auto", "1x", "2x", "3x", "4x"]) },
-                { text: "Graphics mode", subtitle: "Automatic is best; try the other if the picture is wrong",
+                { key: "emuBackend", text: "Graphics mode", subtitle: "Automatic is best; try the other if the picture is wrong",
                   detail: toggles.emuBackend || "Auto", action: () => page.toggleOption("emuBackend", ["auto", "vulkan", "opengl"]) },
-                { text: "Widescreen", subtitle: "Fills a modern TV, in games that allow it",
+                { key: "widescreen", text: "Widescreen", subtitle: "Fills a modern TV, in games that allow it",
                   detail: toggles.widescreen ? "On" : "Off", action: () => page.toggleOption("widescreen") },
-                { text: "Screen look", subtitle: "Make it look like an old TV (CRT) or handheld screen (LCD)",
+                { key: "shader", text: "Screen look", subtitle: "Make it look like an old TV (CRT) or handheld screen (LCD)",
                   detail: toggles.shader || "Off", action: () => page.toggleOption("shader", ["auto", "crt", "lcd", "sharp"]) }
             )
         }
-        return items
+        const at = Busy.about("launch-options")
+        return items.map(i => at && i.key === at ? Object.assign(i, { busy: Busy.text("launch-options") }) : i)
     }
 
     MenuList {

@@ -13,13 +13,7 @@ FocusScope {
         sel = 0
         Backend.call("framegen.status", {}, (r, err) => { root.frameGen = !err && r.running ? r : null })
     }
-    function nextMultiplier() {
-        if (!root.shell.frameGenActive(frameGen)) { root.shell.restartWithFrameGen(frameGen); return }
-        const l = frameGen.multipliers, now = frameGen.running.settings.multiplier
-        Backend.call("framegen.set", { multiplier: l[(l.indexOf(now) + 1) % l.length] }, (r, err) => {
-            if (err) root.shell.toast(err, "bad"); else root.frameGen = r
-        })
-    }
+    function nextMultiplier() { root.shell.nextMultiplier(frameGen, r => root.frameGen = r) }
     readonly property var items: [
         { text: "Resume", action: () => root.shell.resumeGame() },
         { text: "Quick settings (Wi-Fi/BT/Audio)", action: () => root.shell.openQuickSettings() },

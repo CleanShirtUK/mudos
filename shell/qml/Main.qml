@@ -20,6 +20,7 @@ Window {
     property var perfOverlay: ({ installed: false, level: 0, liveLevel: 0, levels: [] })
     readonly property int perfLiveLevel: perfOverlay && perfOverlay.liveLevel !== undefined ? perfOverlay.liveLevel : 0
     function perfLevelName(lvl) {
+        if (lvl === undefined && Busy.on("overlay")) return Busy.text("overlay")
         const id = lvl !== undefined ? lvl : perfLiveLevel
         const list = (perfOverlay && perfOverlay.levels) || []
         const found = list.find(x => x.id === id)
@@ -27,6 +28,28 @@ Window {
     }
     function loadPerfOverlay() {
         Backend.call("perfoverlay.status", {}, (r, err) => { if (!err && r) home.perfOverlay = r })
+    }
+    // The stores asked again: the reply only says that they are being asked.
+    function refreshStores() {
+        if (Busy.run("refresh", qsTr("Asking your stores…"), "library.refresh", {}, null))
+            toast(qsTr("Asking your stores for new games…"), "info")
+    }
+    function setFavourite(game) {
+        Busy.run("favourite:" + game.id, game.favourite ? qsTr("Removing from favourites…") : qsTr("Adding to favourites…"),
+                 "library.setFavourite", { gameId: game.id, favourite: !game.favourite })
+    }
+    // Sleep, restart, turn off: said at once, as the console takes a moment.
+    // No time limit: a sleep is only answered once it wakes.
+    function power(method) {
+        const said = method === "system.sleep" ? qsTr("Going to sleep…") : method === "system.restart" ? qsTr("Restarting…") : qsTr("Turning off…")
+        if (Busy.run("power", said, method, {}, null, { limit: Infinity })) toast(said, "info", "", "", method === "system.sleep" ? 1500 : 8000)
+    }
+    // Frame generation's multiplier, from a Guide: done(its new status).
+    function nextMultiplier(fg, done) {
+        if (!frameGenActive(fg)) { restartWithFrameGen(fg); return }
+        const l = fg.multipliers
+        Busy.run("framegen", qsTr("Changing…"), "framegen.set",
+                 { multiplier: l[(l.indexOf(fg.running.settings.multiplier) + 1) % l.length] }, done)
     }
     function cyclePerfOverlay() {
         Busy.run("overlay", qsTr("Changing…"), "perfoverlay.cycle", {}, r => {
@@ -349,16 +372,19 @@ Window {
         if (runningId === gameId) { resumeGame(); return }
         if (runningId) { toast("Quit " + runningGame.title + " first", "warn"); return }
         if (startingId) return
-        startingId = gameId
         savesChoiceId = ""
-        startCover = true
-        startShield.forceActiveFocus()
-        startPatience.restart()
+        coverStart(gameId)
         Backend.call("library.launch", { gameId: gameId }, function (result, error) {
             if (home.startingId !== gameId) return    // given up on
             home.endStart()
             if (error && home.savesChoiceId !== gameId) notice(gameTitle(gameId) + " did not start", error)
         })
+    }
+    function coverStart(gameId) {
+        startingId = gameId
+        startCover = true
+        startShield.forceActiveFocus()
+        startPatience.restart()
     }
     function endStart() {
         startPatience.stop()
@@ -404,11 +430,18 @@ Window {
             label: "Which saves should " + p.title + " start with?", current: "",
             choices: [{ value: "cloud", text: "Use " + p.service + "'s saves", detail: "This console's are kept aside" },
                       { value: "local", text: "Keep this console's saves", detail: "Replaces " + p.service + "'s" }],
-            pick: (keep) => Backend.call("saves.resolve", { gameId: p.gameId, keep: keep }, (r, err) => {
-                home.savesChoiceId = ""
-                if (err) notice(p.title + ": saves did not sync", err)
-                else launch(p.gameId)
-            })
+            pick: (keep) => {
+                // The start screen again, over the sync that comes first.
+                const again = () => { home.startingId = ""; home.savesChoiceId = ""; launch(p.gameId) }
+                home.coverStart(p.gameId)
+                startPatience.stop()        // a sync may take minutes, and is answered
+                Backend.call("saves.resolve", { gameId: p.gameId, keep: keep }, (r, err) => {
+                    if (!err) { again(); return }
+                    home.savesChoiceId = ""
+                    home.endStart()
+                    notice(p.title + ": saves did not sync", err)
+                })
+            }
         })
     }
     // Installing a game that a PC port or recompilation also plays asks which:
@@ -815,7 +848,7 @@ Window {
     // starts the game again (it is set up at launch, never mid-game).
     function frameGenActive(fg) { return !!(fg && fg.running && fg.running.active) }
     function frameGenText(fg) {
-        return "Frame generation: " + (frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
+        return "Frame generation: " + (Busy.on("framegen") ? Busy.text("framegen") : frameGenActive(fg) ? fg.running.settings.multiplier + "\u00d7" : "Off")
     }
     function frameGenHint(fg) {
         if (frameGenActive(fg)) return "A changes it, live"
@@ -858,7 +891,7 @@ Window {
         // passed on, and the cover is in front.
         Gamepad.target = overlay
         Gamepad.passthrough = false
-        Backend.call("library.quit", {}, (r, err) => { if (err) quitting = false })
+        Backend.call("library.quit", {}, (r, err) => { if (err) { quitting = false; toast(err, "bad") } })
     }
     // Guide at Home (no game running): Quick Settings over Home, nothing about
     // a game. Guide again, or B, closes it.

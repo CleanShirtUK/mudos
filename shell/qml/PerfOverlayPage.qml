@@ -49,14 +49,13 @@ SubPage {
         items: page.levels.map(lvl => ({
             text: lvl.name,
             detail: page.status.level === lvl.id ? "Default" : "",
-            action: () => Backend.call("perfoverlay.set", { level: lvl.id, liveOnly: false }, (r, err) => {
-                if (err) page.shell.toast(err, "bad")
-                else if (r) {
-                    page.status = r
-                    if (page.shell) page.shell.perfOverlay = r
-                    page.shell.toast("Default overlay: " + lvl.name, "good")
-                }
-            })
+            busy: Busy.about("overlay-default") === String(lvl.id) ? Busy.text("overlay-default") : "",
+            action: () => Busy.run("overlay-default", qsTr("Changing to %1…").arg(lvl.name), "perfoverlay.set", { level: lvl.id, liveOnly: false }, r => {
+                if (!r) return
+                page.status = r
+                page.shell.perfOverlay = r
+                page.shell.toast("Default overlay: " + lvl.name, "good")
+            }, { about: String(lvl.id) })
         }))
     }
 }

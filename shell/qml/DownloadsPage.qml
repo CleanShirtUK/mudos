@@ -41,9 +41,7 @@ SubPage {
         return c
     }
     function order(method, params, said) {
-        Backend.call(method, params, (r, err) => {
-            if (err) page.shell.toast(err, "bad"); else if (said) page.shell.toast(said, "info")
-        })
+        Busy.run("job:" + params.jobId, qsTr("Moving it…"), method, params, () => { if (said) page.shell.toast(said, "info") })
     }
 
     // A failed or cancelled install can be tried again from here, unless
@@ -98,7 +96,7 @@ SubPage {
                 page.shell.sendInstall(job.gameId, {})
                 event.accepted = true
             } else if (event.key === Buttons.y) {
-                Backend.call("jobs.clearFinished", {}); event.accepted = true
+                Busy.run("clear-finished", qsTr("Clearing…"), "jobs.clearFinished", {}); event.accepted = true
             }
         }
         delegate: Rectangle {
@@ -108,7 +106,7 @@ SubPage {
             required property int index
             readonly property var modelData: list.rows[index] || ({})
             readonly property bool current: ListView.isCurrentItem && list.activeFocus
-            readonly property string busy: Busy.text("job:" + modelData.id) || (page.retryable(modelData) ? Busy.text("install:" + modelData.gameId) : "")
+            readonly property string busy: Busy.text("job:" + modelData.id) || (!page.live(modelData) ? Busy.text("clear-finished") : "") || (page.retryable(modelData) ? Busy.text("install:" + modelData.gameId) : "")
             width: list.width
             height: 164
             radius: Theme.radius

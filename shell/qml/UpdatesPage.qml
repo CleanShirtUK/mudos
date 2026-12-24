@@ -33,7 +33,7 @@ SubPage {
     function returnToMain() {
         confirm.ask(qsTr("Return to the main system?"),
                     qsTr("The console restarts into its main system. Snapshot #%1 stays available in Recovery › Start an earlier version.").arg(Format.number(page.snapshot)),
-                    qsTr("Restart"), () => Backend.call("updates.returnToMain", {}, (r, e) => { if (e) page.shell.toast(e, "bad") }), false)
+                    qsTr("Restart"), () => Busy.run("updates.returnToMain", qsTr("Restarting…"), "updates.returnToMain", {}, null, { limit: 120000 }), false)
     }
 
     readonly property var run: page.status.run || {}
@@ -75,12 +75,11 @@ SubPage {
         }
     }
 
-    function call(method, args, done) {
-        Backend.call(method, args || {}, (r, e) => {
-            if (e) { page.shell.toast(e, "bad"); return }
+    function call(method, text, args, done) {
+        Busy.run(method, text, method, args || {}, r => {
             if (r) page.status = r
             if (done) done(r)
-        })
+        }, { limit: 120000 })
     }
     function version(v) {
         if (!v) return "—"
@@ -125,11 +124,11 @@ SubPage {
         focus: true
         items: page.inSnapshot ? [
             { heading: qsTr("Running from Snapshot #%1").arg(Format.number(page.snapshot)) },
-            { text: page.restoring ? qsTr("Restoring…") : qsTr("Restore this snapshot permanently"),
+            { text: qsTr("Restore this snapshot permanently"), busy: page.restoring ? qsTr("Restoring…") : "",
               subtitle: qsTr("Makes Snapshot #%1 the main system, then restarts").arg(Format.number(page.snapshot)),
               enabled: !page.restoring && !page.status.playing,
               action: () => page.restoreSnapshot() },
-            { text: qsTr("Return to main system"),
+            { text: qsTr("Return to main system"), busy: Busy.text("updates.returnToMain"),
               subtitle: qsTr("Restarts into the system the console normally starts"),
               enabled: !page.restoring,
               action: () => page.returnToMain() },
@@ -139,27 +138,32 @@ SubPage {
             page.running ? [{ text: page.runningLabel, detail: page.run.stage || "", enabled: false, action: () => {} }] : [],
             !page.running && page.status.restart
                 ? [{ text: qsTr("Restart now"), detail: page.status.restart === "session" ? qsTr("A few seconds") : "",
-                     action: () => page.call("updates.restart", { kind: page.status.restart }) }] : [],
+                     busy: Busy.text("updates.restart"),
+                     action: () => page.call("updates.restart", qsTr("Restarting…"), { kind: page.status.restart }) }] : [],
             [{ text: qsTr("Update Mudos"),
                detail: page.release ? page.release.tag
                        : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
                subtitle: qsTr("Console shell, services and store tools"),
                enabled: !page.running && page.mudosAvailable && !page.status.playing,
-               action: () => page.call("updates.installMudos") },
+               busy: Busy.text("updates.installMudos"),
+               action: () => page.call("updates.installMudos", qsTr("Starting the update…")) },
              { text: qsTr("Update system"),
                detail: page.packagesAvailable
                        ? (page.status.packages === 1 ? qsTr("1 package") : qsTr("%1 packages").arg(Format.number(page.status.packages)))
                        : (page.status.checked && !page.status.checking ? qsTr("Up to date") : ""),
                subtitle: qsTr("Operating system, drivers and system apps"),
                enabled: !page.running && page.packagesAvailable && !page.status.playing,
-               action: () => page.call("updates.installSystem") },
-             { text: page.status.checking ? qsTr("Checking…") : qsTr("Check for updates"),
-               enabled: !page.status.checking && !page.running,
-               action: () => page.call("updates.check") }],
+               busy: Busy.text("updates.installSystem"),
+               action: () => page.call("updates.installSystem", qsTr("Starting the update…")) },
+             { text: qsTr("Check for updates"),
+               busy: page.status.checking ? qsTr("Checking…") : Busy.text("updates.check"),
+               enabled: !page.running,
+               action: () => page.call("updates.check", qsTr("Checking…")) }],
             [{ heading: qsTr("Advanced") }],
             [{ text: qsTr("Release channel"), detail: page.dev ? qsTr("Dev") : qsTr("Stable"), enabled: !page.running,
                subtitle: page.dev ? qsTr("Published prereleases and stable releases") : qsTr("Published stable releases"),
-               action: () => page.call("updates.setChannel", { channel: page.dev ? "main" : "dev" },
+               busy: Busy.text("updates.setChannel"),
+               action: () => page.call("updates.setChannel", qsTr("Changing…"), { channel: page.dev ? "main" : "dev" },
                                        r => page.shell.toast(page.dev ? qsTr("Following pre-releases (Dev): newer, less tested")
                                                                       : qsTr("Following full releases (Stable)"), "info")) }])
     }

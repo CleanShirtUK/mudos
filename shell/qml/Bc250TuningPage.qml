@@ -56,6 +56,11 @@ SubPage {
         }
     }
 
+    // One change at a time; the row it came from (key) says what it is doing.
+    function change(key, text, method, params, done) {
+        Busy.run("bc250", text, method, params || {}, r => { if (r) page.hw = r; if (done) done(r) }, { about: key, limit: 120000 })
+    }
+    function stopTest(key) { change(key, qsTr("Stopping the test…"), "bc250.cancelTest") }
     readonly property var cpuSteps: [
         // 3500 MHz is the stock speed; the steps above it undervolt (cooler,
         // less power). Going back to stock finishes at the next restart.
@@ -68,7 +73,6 @@ SubPage {
     function coresItem() {
         const c = hw.cores || {}
         const running = !!(hw.test && hw.test.running && hw.test.kind === "cores")
-        const done = (r, e, ok) => { if (e) page.shell.toast(e, "bad"); else { if (r) page.hw = r; if (ok) ok() } }
         const restart = () => resetConfirm.ask("Restart now?",
             "The spare cores turn on as the console starts. It restarts twice, quickly, before Mudos appears.",
             "Restart", () => Boot.restart(), false)
@@ -78,21 +82,21 @@ SubPage {
         if (running)
             return { text: "Stop the processor test", detail: "8 cores · on trial",
                      subtitle: hw.test.stage || "Testing all 16 threads",
-                     action: () => Backend.call("bc250.cancelTest", {}) }
+                     action: () => page.stopTest("cores") }
         if (c.state === "refused")
             return { text: "Spare processor cores", detail: "Not available",
                      subtitle: "This board's cores were turned off at the factory in a way that suggests a fault",
-                     action: () => Backend.call("bc250.coresStock", {}, done) }
+                     action: () => page.change("cores", qsTr("Resetting the cores…"), "bc250.coresStock") }
         if (c.state === "fellBack" || c.state === "failed")
             return { text: "Spare processor cores", detail: (c.cpus >= 16 ? 8 : 6) + " of 8 · didn't start",
                      subtitle: c.state === "failed" ? "They could not be turned on" : "The last start with them did not finish",
                      action: () => resetConfirm.ask("Try the spare cores again?",
                          "They turn on at the next start. If it does not finish, the console starts with 6 and shows recovery.",
-                         "Try again", () => Backend.call("bc250.coresRetry", {}, (r, e) => done(r, e, restart)), false) }
+                         "Try again", () => page.change("cores", qsTr("Getting them ready…"), "bc250.coresRetry", {}, restart), false) }
         if (c.mode === "trial" && c.cpus >= 16)
             return { text: "Test the spare processor cores", detail: "8 cores · on trial",
                      subtitle: "Five minutes on all 16 threads; kept only if every result is right",
-                     action: () => Backend.call("bc250.coresTest", {}, done) }
+                     action: () => page.change("cores", qsTr("Starting the test…"), "bc250.coresTest") }
         if (c.mode === "trial" || c.mode === "on" && c.cpus < 16)
             return { text: "Spare processor cores", detail: "Restart to turn on",
                      subtitle: "They turn on as the console starts", action: restart }
@@ -101,14 +105,14 @@ SubPage {
                      subtitle: "On at every start. Press A to turn them off",
                      action: () => resetConfirm.ask("Turn the spare cores off?",
                          "From the next full power-off the console uses 6 cores.",
-                         "Turn off", () => Backend.call("bc250.coresStock", {}, done)) }
+                         "Turn off", () => page.change("cores", qsTr("Turning them off…"), "bc250.coresStock")) }
         return { text: "Turn on the spare processor cores", detail: (c.cpus || 12) / 2 + " of 8 cores",
                  subtitle: "Two more processor cores, tested before they are kept",
                  action: () => resetConfirm.ask("Turn on the spare processor cores?",
                      "The BC-250 has 8 processor cores with 2 turned off at the factory. They are turned on at every "
                      + "start, then tested before they are kept. If a start with them fails, turn the console off "
                      + "and on: it starts with 6 and offers a reset to stock.",
-                     "Turn on", () => Backend.call("bc250.coresTrial", {}, (r, e) => done(r, e, restart)), false) }
+                     "Turn on", () => page.change("cores", qsTr("Getting them ready…"), "bc250.coresTrial", {}, restart), false) }
     }
     readonly property var gpuSteps: [1400, 1500, 1600, 1700]
     readonly property var fanOrder: ["quiet", "balanced", "performance"]
@@ -116,10 +120,8 @@ SubPage {
     function cycleFan() {
         const cur = (hw.fan && hw.fan.preset) || "balanced"
         const nxt = fanOrder[(fanOrder.indexOf(cur) + 1) % fanOrder.length]
-        Backend.call("bc250.setFanPreset", { preset: nxt }, (r, e) => {
-            if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("Fan: " + nxt.charAt(0).toUpperCase() + nxt.slice(1), "good") }
-        })
+        const name = nxt.charAt(0).toUpperCase() + nxt.slice(1)
+        change("fan", qsTr("Changing to %1…").arg(name), "bc250.setFanPreset", { preset: nxt }, () => page.shell.toast("Fan: " + name, "good"))
     }
     function cpuText() {
         if (!hw.cpu || hw.cpu.stock) return "Stock (3500 MHz)"
@@ -130,31 +132,23 @@ SubPage {
         const idx = cpuSteps.findIndex(s => s.freq === 0 ? !!(hw.cpu && hw.cpu.stock)
                                                        : hw.cpu && !hw.cpu.stock && s.scale === hw.cpu.scale)
         const nxt = cpuSteps[(idx + 1) % cpuSteps.length]
-        Backend.call("bc250.setCpuOc", { freqMhz: nxt.freq, scale: nxt.scale, maxTemp: 80 }, (r, e) => {
-            if (e) page.shell.toast(e, "bad")
-            else {
-                if (r) page.hw = r
-                page.shell.toast("Processor: " + nxt.label + (nxt.freq === 0 ? ". Finishes at the next restart" : ""), "good")
-            }
-        })
+        change("cpu", qsTr("Changing to %1…").arg(nxt.label), "bc250.setCpuOc", { freqMhz: nxt.freq, scale: nxt.scale, maxTemp: 80 },
+               () => page.shell.toast("Processor: " + nxt.label + (nxt.freq === 0 ? ". Finishes at the next restart" : ""), "good"))
     }
     function cycleGpu() {
         const cur = (hw.gpu && hw.gpu.maxMhz) || 1600
         const idx = gpuSteps.indexOf(cur)
         const nxt = gpuSteps[(idx + 1) % gpuSteps.length]
-        Backend.call("bc250.setGpuCeiling", { maxMhz: nxt, minMhz: 500, throttleC: (hw.gpu && hw.gpu.throttleC) || 83 }, (r, e) => {
-            if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("Graphics top speed: " + nxt + " MHz", "good") }
-        })
+        change("gpu", qsTr("Changing to %1 MHz…").arg(Format.number(nxt)), "bc250.setGpuCeiling",
+               { maxMhz: nxt, minMhz: 500, throttleC: (hw.gpu && hw.gpu.throttleC) || 83 },
+               () => page.shell.toast("Graphics top speed: " + nxt + " MHz", "good"))
     }
     function cycleMemory() {
         const opts = (hw.memory && hw.memory.optionsGb) || [4, 8, 12, 14]
         const cur = (hw.memory && hw.memory.gttGb) || 14
         const nxt = opts[(opts.indexOf(cur) + 1) % opts.length]
-        Backend.call("bc250.setMemorySplit", { gttGb: nxt }, (r, e) => {
-            if (e) page.shell.toast(e, "bad")
-            else { if (r) page.hw = r; page.shell.toast("Graphics memory: " + nxt + " GB. Restart the console to use it", "info") }
-        })
+        change("memory", qsTr("Changing to %1 GB…").arg(Format.number(nxt)), "bc250.setMemorySplit", { gttGb: nxt },
+               () => page.shell.toast("Graphics memory: " + nxt + " GB. Restart the console to use it", "info"))
     }
 
     readonly property var tools: hw.tools || {}
@@ -163,73 +157,67 @@ SubPage {
           detail: hw.guideDone ? "Done" : "Recommended",
           subtitle: "Unlocks graphics cores and finds safe speeds, testing each step",
           action: () => page.shell.push(Qt.resolvedUrl("Bc250GuidePage.qml"), { shell: page.shell }) },
-        { text: hw.test && hw.test.running && hw.test.kind === "cu-unlock" ? "Stop the graphics unlock test" : "Unlock more graphics power",
+        { key: "unlock", text: hw.test && hw.test.running && hw.test.kind === "cu-unlock" ? "Stop the graphics unlock test" : "Unlock more graphics power",
           detail: tools.cuUnlock === false ? "Needs an update" : (hw.cu ? hw.cu.activeCus : 24) + " of 40 cores",
           enabled: tools.cuUnlock !== false || !!(hw.test && hw.test.running),
           subtitle: "Turns on spare graphics cores, testing each step",
           action: () => {
-              if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
-              else Backend.call("bc250.cuUnlockTest", { durationSec: 15 }, (r, e) => {
-                  if (e) page.shell.toast(e, "bad"); else if (r) page.hw = r
-              })
+              if (hw.test && hw.test.running) page.stopTest("unlock")
+              else page.change("unlock", qsTr("Starting the test…"), "bc250.cuUnlockTest", { durationSec: 15 })
           } },
-        coresItem(),
-        { text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
+        Object.assign(coresItem(), { key: "cores" }),
+        { key: "overclock", text: hw.test && hw.test.running && hw.test.kind === "auto-oc" ? "Stop the speed test" : "Find a safe overclock",
           detail: tools.cpuOc === false && tools.gpuGovernor === false ? "Needs an update"
                   : (hw.cpu ? hw.cpu.freqMhz : 3500) + " / " + (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
           enabled: !(tools.cpuOc === false && tools.gpuGovernor === false) || !!(hw.test && hw.test.running),
           subtitle: "Faster speeds, kept only if stable and cool",
           action: () => {
-              if (hw.test && hw.test.running) Backend.call("bc250.cancelTest", {})
-              else Backend.call("bc250.autoOcTest", { durationSec: 20 }, (r, e) => {
-                  if (e) page.shell.toast(e, "bad"); else if (r) page.hw = r
-              })
+              if (hw.test && hw.test.running) page.stopTest("overclock")
+              else page.change("overclock", qsTr("Starting the test…"), "bc250.autoOcTest", { durationSec: 20 })
           } },
-        { text: "Fan",
+        { key: "fan", text: "Fan",
           detail: ((p) => p.charAt(0).toUpperCase() + p.slice(1))(hw.fan && hw.fan.preset ? hw.fan.preset : "balanced"),
           subtitle: "How hard it works as the console warms up",
           action: () => page.cycleFan() },
-        { text: "Processor speed",
+        { key: "cpu", text: "Processor speed",
           detail: tools.cpuOc === false ? "Needs an update" : cpuText(),
           enabled: tools.cpuOc !== false,
           subtitle: "Press A for the next safe speed",
           action: () => page.cycleCpu() },
-        { text: "Graphics top speed",
+        { key: "gpu", text: "Graphics top speed",
           detail: tools.gpuGovernor === false ? "Needs an update" : (hw.gpu ? hw.gpu.maxMhz : 1600) + " MHz",
           enabled: tools.gpuGovernor !== false,
           subtitle: "How fast graphics may run when a game needs it",
           action: () => page.cycleGpu() },
-        { text: "Graphics memory",
+        { key: "memory", text: "Graphics memory",
           detail: (hw.memory ? hw.memory.gttGb : 14) + " GB" + (hw.memory && hw.memory.rebootRequired ? " · restart to use" : ""),
           subtitle: "Memory games may use for graphics, after a restart",
           action: () => page.cycleMemory() },
         { text: kyty.installed ? "Update the PS5 emulator" : "Install the PS5 emulator",
           detail: kyty.installed ? "Installed" : "Download",
           subtitle: "Kyty. " + (kyty.gamesCount || 0) + (kyty.gamesCount === 1 ? " PS5 game installed" : " PS5 games installed"),
-          action: () => Backend.call("kyty.install", {}, (r, e) => {
-              page.shell.toast(e ? e : "Downloading the PS5 emulator (see Downloads)…", e ? "bad" : "info")
-          }) },
+          busy: Busy.text("kyty"),
+          action: () => Busy.run("kyty", qsTr("Starting the download…"), "kyty.install", {},
+                                 () => page.shell.toast("Downloading the PS5 emulator (see Downloads)…", "info")) },
         { text: "Get ready for PS5 games",
           detail: kyty.modprobeOk ? "Applied" : "Recommended",
           subtitle: "Driver settings it needs, used after a restart",
-          action: () => Backend.call("kyty.applyFixes", {}, (r, e) => {
-              if (e) page.shell.toast(e, "bad")
-              else { if (r) page.kyty = r; page.shell.toast("Ready for PS5 games after a restart", "good") }
-          }) },
-        { text: "Reset to safe settings",
+          busy: Busy.text("kyty-fixes"),
+          action: () => Busy.run("kyty-fixes", qsTr("Applying…"), "kyty.applyFixes", {}, r => {
+              if (r) page.kyty = r
+              page.shell.toast("Ready for PS5 games after a restart", "good")
+          }, { limit: 60000 }) },
+        { key: "safe", text: "Reset to safe settings",
           danger: true,
           subtitle: "Stock graphics cores and speeds, and the Balanced fan",
           action: () => resetConfirm.ask(
               "Reset to safe settings?",
               "Graphics cores, processor and graphics speeds and the fan go back to their safe stock settings.",
               "Reset",
-              () => Backend.call("bc250.safeDefaults", {}, (r, e) => {
-                  if (e) page.shell.toast(e, "bad")
-                  else { if (r) page.hw = r; page.shell.toast("Safe settings restored", "good") }
-              }),
+              () => page.change("safe", qsTr("Resetting…"), "bc250.safeDefaults", {}, () => page.shell.toast("Safe settings restored", "good")),
               true
           ) },
-    ]
+    ].map(i => i.key && Busy.about("bc250") === i.key ? Object.assign(i, { busy: Busy.text("bc250") }) : i)
 
     aside: ({
         title: "Right now",

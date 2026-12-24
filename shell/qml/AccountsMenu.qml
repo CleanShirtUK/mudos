@@ -62,7 +62,7 @@ FocusScope {
                     text: p.name,
                     subtitle: !p.available ? p.reason : p.account ? qsTr("Signed in as %1").arg(p.account.name) : qsTr("Not signed in"),
                     detail: p.account ? qsTr("Sign out") : p.available ? qsTr("Sign in") : "",
-                    enabled: p.available,
+                    enabled: p.available, busy: Busy.text("account:" + p.id),
                     panel: { title: qsTr("Library access"),
                              about: p.account ? qsTr("Install games you own from Available.")
                                   : qsTr("Sign in to see and install the games you own here."),
@@ -70,7 +70,7 @@ FocusScope {
                              note: p.error ? p.error : "" },
                     action: () => p.account
                         ? confirm.ask(qsTr("Sign out of %1?").arg(p.name), qsTr("Its games leave your library until you sign in again. Installed files stay."),
-                                      qsTr("Sign out"), () => Backend.call("library.signOut", { provider: p.id }))
+                                      qsTr("Sign out"), () => Busy.run("account:" + p.id, qsTr("Signing out of %1…").arg(p.name), "library.signOut", { provider: p.id }))
                         : root.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: root.shell, provider: p }),
                 })
                 if (p.account && p.xboxLink && xboxSignedIn && !p.xboxLink.linked && linkKnown) rows.push({
@@ -88,7 +88,7 @@ FocusScope {
                 if (p.client && p.account && !p.client.signedIn && !deferred) {
                     const isSteam = p.id === "steam"
                     rows.push({
-                        text: qsTr("Finish %1 sign-in").arg(p.name),
+                        text: qsTr("Finish %1 sign-in").arg(p.name), busy: Busy.text("client:" + p.id),
                         subtitle: isSteam
                             ? qsTr("A few games need it. One more sign-in, once.")
                             : qsTr("One-time runtime sign-in so Mudos can download and launch games."),
@@ -106,35 +106,29 @@ FocusScope {
                             p.client.why + " " + (isSteam
                                 ? qsTr("Its sign-in window opens next: the stick moves the pointer and A clicks. Scanning its QR code with the Steam app is quickest. It closes by itself when you are done.")
                                 : qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. It closes automatically once you are signed in.")),
-                            qsTr("Continue"), () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
-                                if (err) root.shell.toast(err, "bad")
-                            }), false),
+                            qsTr("Continue"), () => root.openClient(p), false),
                     })
                     // Fallback: Steam's own sign-in window (System › Accounts only).
                     if (isSteam && p.client.qr && !root.deferRuntimes) rows.push({
-                        text: qsTr("Use Steam's own sign-in window"),
+                        text: qsTr("Use Steam's own sign-in window"), busy: Busy.text("client:" + p.id),
                         subtitle: qsTr("If the code above does not work"),
                         detail: qsTr("Open"),
                         panel: { about: p.client.why,
                                  note: qsTr("Its window opens like a game: the stick moves the pointer and A clicks. It closes by itself once you are signed in.") },
-                        action: () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
-                            if (err) root.shell.toast(err, "bad")
-                        }),
+                        action: () => root.openClient(p),
                     })
                 }
                 // A runtime whose saved login went stale (Ubisoft Connect's
                 // remember-me token is single use): sign it in again.
                 if (p.client && p.account && p.client.signedIn && p.client.canSignInAgain && !root.deferRuntimes) rows.push({
-                    text: qsTr("Sign in to the %1 again").arg(p.client.name),
+                    text: qsTr("Sign in to the %1 again").arg(p.client.name), busy: Busy.text("client:" + p.id),
                     subtitle: qsTr("If it asks you to sign in when a game starts"),
                     detail: qsTr("Sign in"),
                     panel: { about: p.client.why,
                              note: qsTr("Its saved sign-in is set aside and comes back if you close the window without signing in.") },
                     action: () => confirm.ask(qsTr("Sign in to the %1 again?").arg(p.client.name),
                         qsTr("Its sign-in window opens next: use the left stick as a pointer and A to click. Guide + X opens the keyboard. It closes automatically once you are signed in."),
-                        qsTr("Continue"), () => Backend.call("library.clientSignIn", { provider: p.id }, (r, err) => {
-                            if (err) root.shell.toast(err, "bad")
-                        }), false),
+                        qsTr("Continue"), () => root.openClient(p), false),
                 })
             }
             if (root.showLaunchers) {
@@ -144,7 +138,7 @@ FocusScope {
                     const linkUrl = p.managedLauncher.xboxLinkUrl || ""
                     const action = installed ? qsTr("Open") : qsTr("Set up")
                     rows.push({
-                        text: p.name,
+                        text: p.name, busy: Busy.text("client:" + p.id),
                         subtitle: !p.available ? p.reason
                                   : installed && signedIn ? qsTr("Signed in · %n installed game(s)", "", p.games || 0)
                                   : installed && xboxSignedIn ? qsTr("Installed · Sign in with Xbox for Game Pass")
@@ -165,9 +159,8 @@ FocusScope {
                                      { label: qsTr("Games"), value: Format.number(p.games || 0) },
                                  ],
                                  note: qsTr("The left stick moves the pointer, A clicks and the right stick scrolls.") },
-                        action: () => Backend.call("library.openLauncher", { provider: p.id }, (r, err) => {
-                            if (err) root.shell.toast(err, "bad")
-                        }),
+                        action: () => Busy.run("client:" + p.id, qsTr("Opening %1…").arg(p.name), "library.openLauncher", { provider: p.id }, null,
+                                               { recheck: finish => root.shell.recheckRunning(finish) }),
                     })
                     if (xboxSignedIn && linkUrl && !signedIn) rows.push({
                         text: qsTr("Link Xbox to %1").arg(p.name),
@@ -238,6 +231,11 @@ FocusScope {
                 root.fluxerNet = root.networkOf(params, "fluxer")
             }
         }
+    }
+    // A store's own client, opened to sign in: it can take a while to appear.
+    function openClient(p) {
+        Busy.run("client:" + p.id, qsTr("Opening %1…").arg(p.client.name), "library.clientSignIn", { provider: p.id }, null,
+                 { recheck: finish => root.shell.recheckRunning(finish) })
     }
     ConfirmDialog { id: confirm; parent: root.dialogParent; anchors.fill: parent; returnFocus: menu }
 }

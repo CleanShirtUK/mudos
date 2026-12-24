@@ -127,7 +127,7 @@ FocusScope {
         rows.push({ label: "Search", value: search ? "“" + search + "”" : "", action: () => openSearch() })
         if (availableMode)
             rows.push({ label: "Refresh stores", value: "Check for newly purchased games",
-                        action: () => { Backend.call("library.refresh", {}); browser.shell.toast("Refreshing your game stores…", "info") } })
+                        action: () => browser.shell.refreshStores() })
         if (search || genre)
             rows.push({ label: "Clear search and genre", action: () => { browser.search = ""; browser.genre = "" } })
         options.rows = rows

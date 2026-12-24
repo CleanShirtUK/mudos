@@ -144,10 +144,10 @@ SubPage {
                 items: (page.status.devices || []).map(d => ({
                     text: d.name,
                     subtitle: "Paired " + Format.ago(d.added) + (d.lastSeen ? " · last used " + Format.ago(d.lastSeen) : ""),
-                    detail: "Remove",
+                    detail: "Remove", busy: Busy.text("companion-device:" + d.id),
                     action: () => confirm.ask("Remove " + d.name + "?",
                                               "It will need to scan a new code to send files again.", "Remove",
-                                              () => Backend.call("companion.removeDevice", { deviceId: d.id }))
+                                              () => Busy.run("companion-device:" + d.id, qsTr("Removing %1…").arg(d.name), "companion.removeDevice", { deviceId: d.id }))
                 }))
             }
         }

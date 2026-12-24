@@ -23,22 +23,16 @@ SubPage {
     }
 
     function setEnabled(on) {
-        page.working = true
-        Backend.call("remote.setEnabled", { enabled: on }, (r, e) => {
-            page.working = false
-            if (e) { page.shell.toast(e, "bad"); return }
+        Busy.run("remote", on ? qsTr("Turning remote access on…") : qsTr("Turning remote access off…"), "remote.setEnabled", { enabled: on }, r => {
             page.status = r
             page.shell.toast(on ? "Remote access on" : "Remote access off", "good")
-        })
+        }, { limit: 60000 })
     }
     function saveLogs() {
-        page.working = true
-        Backend.call("remote.exportLogs", {}, (r, e) => {
-            page.working = false
-            if (e) { page.shell.toast(e, "bad"); return }
+        Busy.run("logs", qsTr("Saving logs…"), "remote.exportLogs", {}, r => {
             page.status = r
             page.shell.toast("Logs saved. Download them from the companion page's Files › Logs.", "good")
-        })
+        }, { limit: 180000 })
     }
 
     readonly property var pending: page.status.pending || []
@@ -67,12 +61,12 @@ SubPage {
         rowHeight: 96
         focus: true
         items: [
-            { text: page.working ? "Working…" : page.status.enabled ? "Turn off" : "Turn on",
-              danger: !!page.status.enabled, enabled: !page.working,
+            { text: page.status.enabled ? "Turn off" : "Turn on",
+              danger: !!page.status.enabled, busy: Busy.text("remote"),
               action: () => page.setEnabled(!page.status.enabled) },
             { text: "Add a key from a computer", detail: "Pair it",
               action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) },
-            { text: "Save logs", detail: page.logs.length ? page.logs.length + " saved" : "", enabled: !page.working,
+            { text: "Save logs", detail: page.logs.length ? page.logs.length + " saved" : "", busy: Busy.text("logs"),
               action: () => page.saveLogs() },
         ].concat(page.pending.length ? [{ heading: qsTr("Pending SSH key requests") }] : [])
          .concat(page.pending.map(r => ({
@@ -82,8 +76,9 @@ SubPage {
          .concat(page.keys.length ? [{ heading: "Keys" }] : [])
          .concat(page.keys.map(k => ({
               text: "Remove " + k.name, detail: k.type.replace("ssh-", ""), danger: true,
-              action: () => Backend.call("remote.removeKey", { keyId: k.id }, (r, e) => {
-                  if (e) page.shell.toast(e, "bad"); else { page.status = r; page.shell.toast("Key removed", "good") }
+              busy: Busy.text("remote-key:" + k.id),
+              action: () => Busy.run("remote-key:" + k.id, qsTr("Removing %1…").arg(k.name), "remote.removeKey", { keyId: k.id }, r => {
+                  page.status = r; page.shell.toast("Key removed", "good")
               }) })))
     }
 }

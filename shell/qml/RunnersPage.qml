@@ -55,7 +55,7 @@ SubPage {
 
     Keys.onPressed: (event) => {
         if (event.key === Buttons.x) {
-            openDownloader()
+            if (!Busy.on("runners")) openDownloader()
             event.accepted = true
         }
     }
@@ -72,10 +72,9 @@ SubPage {
             { label: "Which kind", value: page.activeFamily, current: page.activeFamily,
               choices: famChoices,
               pick: (fam) => {
-                  page.shell.toast("Looking for new versions…", "info")
-                  Backend.call("runners.available", { family: fam }, (r, err) => {
-                      if (err || !r || !r.length) {
-                          page.shell.toast(err || "No versions found online. Is the console connected?", "warn")
+                  Busy.run("runners", qsTr("Looking for new versions…"), "runners.available", { family: fam }, r => {
+                      if (!r || !r.length) {
+                          page.shell.toast("No versions found online. Is the console connected?", "warn")
                           return
                       }
                       sheet.title = "Install " + fam
@@ -83,9 +82,8 @@ SubPage {
                           label: rel.tag,
                           value: rel.installed ? "Installed" : Format.bytes(rel.size || 0),
                           action: () => {
-                              Backend.call("runners.install", { tag: rel.tag, family: fam }, (jr, jerr) => {
-                                  page.shell.toast(jerr ? jerr : "Downloading " + rel.tag + "…", jerr ? "bad" : "info")
-                              })
+                              Busy.run("runners", qsTr("Starting the download…"), "runners.install", { tag: rel.tag, family: fam },
+                                       () => page.shell.toast(qsTr("Downloading %1…").arg(rel.tag), "info"))
                           }
                       }))
                       sheet.show()
@@ -107,7 +105,7 @@ SubPage {
 
     readonly property var menuItems: {
         const items = [{
-            text: "Get a newer version…",
+            text: "Get a newer version…", busy: Busy.text("runners"),
             subtitle: "Newer versions can fix games that do not start",
             action: () => page.openDownloader()
         }]
@@ -115,15 +113,15 @@ SubPage {
             items.push({
                 text: r.name,
                 subtitle: page.sourceName(r.source),
+                busy: Busy.text("runner:" + r.id),
                 detail: r.default ? "Default" : (r.removable ? "Options" : "Built in"),
                 action: () => {
                     const rows = []
                     if (!r.default) {
                         rows.push({
                             label: "Use for every Windows game",
-                            action: () => Backend.call("runners.setDefault", { runnerId: r.id }, (res, err) => {
-                                page.shell.toast(err ? err : r.name + " set as default", err ? "bad" : "good")
-                            })
+                            action: () => Busy.run("runner:" + r.id, qsTr("Changing the default…"), "runners.setDefault", { runnerId: r.id },
+                                                   () => page.shell.toast(qsTr("%1 set as default").arg(r.name), "good"))
                         })
                     }
                     if (r.removable) {
@@ -131,9 +129,8 @@ SubPage {
                             label: "Remove " + r.name,
                             action: () => confirm.ask("Remove " + r.name + "?",
                                 "Games set to use it go back to the default.", "Remove",
-                                () => Backend.call("runners.remove", { runnerId: r.id }, (res, err) => {
-                                    page.shell.toast(err ? err : "Removed " + r.name, err ? "bad" : "good")
-                                }))
+                                () => Busy.run("runner:" + r.id, qsTr("Removing %1…").arg(r.name), "runners.remove", { runnerId: r.id },
+                                               () => page.shell.toast(qsTr("Removed %1").arg(r.name), "good"), { limit: 120000 }))
                         })
                     }
                     if (rows.length) {

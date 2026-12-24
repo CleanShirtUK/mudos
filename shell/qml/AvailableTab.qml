@@ -63,10 +63,10 @@ GameBrowser {
                      action: qsTr("Sign in"),
                      run: () => tab.shell.push(Qt.resolvedUrl("SignInPage.qml"), { shell: tab.shell, provider: p }) }
         if (count > 0) return null
-        if (p.refreshing) return { text: qsTr("Checking your %1 library…").arg(p.name), busy: true }
+        if (p.refreshing || Busy.on("refresh:" + p.id)) return { text: qsTr("Checking your %1 library…").arg(p.name), busy: true }
         if (p.error)
             return { text: qsTr("Could not update %1").arg(p.name), detail: p.error,
-                     action: qsTr("Retry"), run: () => Backend.call("library.refresh", { provider: p.id }) }
+                     action: qsTr("Retry"), run: () => Busy.run("refresh:" + p.id, "", "library.refresh", { provider: p.id }) }
         return null
     }
 }

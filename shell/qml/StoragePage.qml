@@ -13,7 +13,6 @@ SubPage {
     property string defaultId: "internal"
     property bool alwaysAsk: true
     property int driveIndex: 0
-    property bool busy: false
     readonly property var currentDrive: drives.length > 0 ? drives[Math.min(driveIndex, drives.length - 1)] : null
     readonly property var readyDrives: drives.filter(d => d.ready)
     hints: {
@@ -193,9 +192,8 @@ SubPage {
                     detail: Format.bytes(d.free) + " free",
                 })),
                 pick: (sid) => {
-                    Backend.call("storage.moveGame", { gameId: g.id, targetStorageId: sid }, (r, err) => {
-                        page.shell.toast(err ? err : "Moving " + g.title + "…", err ? "bad" : "info")
-                    })
+                    Busy.run("uninstall:" + g.id, qsTr("Starting the move…"), "storage.moveGame", { gameId: g.id, targetStorageId: sid },
+                             () => page.shell.toast(qsTr("Moving %1…").arg(g.title), "info"))
                 }
             })
         }
@@ -209,9 +207,8 @@ SubPage {
                 "Frees " + (g.installSize ? Format.bytes(g.installSize) : "its space")
                 + ". Your saves stay, and you can install it again from Available.",
                 "Uninstall",
-                () => Backend.call("library.uninstall", { gameId: g.id }, (r, err) => {
-                    page.shell.toast(err ? err : g.title + " is being uninstalled", err ? "bad" : "info")
-                })
+                () => Busy.run("uninstall:" + g.id, qsTr("Uninstalling…"), "library.uninstall", { gameId: g.id },
+                               () => page.shell.toast(qsTr("%1 is being uninstalled").arg(g.title), "info"))
             )
         })
         sheet.title = g.title
@@ -234,27 +231,22 @@ SubPage {
         const items = []
         if (d.needsFormat) {
             items.push({
-                text: page.busy ? "Formatting drive…" : "Format " + d.name + " for Mudos",
+                text: "Format " + d.name + " for Mudos", busy: Busy.text("format:" + d.devName),
                 subtitle: "Erases " + d.device + " and creates a ready-to-play ext4 game drive",
                 detail: Format.bytes(d.total || 0),
                 action: () => {
-                    if (page.busy) return
                     confirm.ask(
                         "Format " + d.name + "?",
                         "This will erase all data on " + d.device + " (" + Format.bytes(d.total || 0)
                         + ") and prepare it for Mudos games." + page.contentsText(d),
                         "Format Drive",
                         () => {
-                            page.busy = true
-                            page.shell.toast("Formatting " + d.name + "…", "info")
-                            Backend.call("storage.format", { device: d.devName, label: "MUDOS_GAMES" }, (r, err) => {
-                                page.busy = false
-                                if (err) page.shell.notice("Format failed", err)
-                                else {
-                                    page.shell.toast(d.name + " is formatted and ready!", "good")
-                                    page.refresh()
-                                }
-                            })
+                            // A big, slow drive takes many minutes; what it did is read again if so.
+                            Busy.run("format:" + d.devName, qsTr("Formatting %1…").arg(d.name), "storage.format", { device: d.devName, label: "MUDOS_GAMES" }, () => {
+                                page.shell.toast(qsTr("%1 is formatted and ready").arg(d.name), "good")
+                                page.refresh()
+                            }, { limit: 1200000, failed: err => page.shell.notice("Format failed", err),
+                                 recheck: finish => { page.refresh(); finish(false) } })
                         }
                     )
                 }
@@ -265,19 +257,20 @@ SubPage {
             items.push({
                 text: "Mount " + d.name,
                 subtitle: "Make this drive ready for Mudos games",
-                action: () => Backend.call("storage.mount", { device: d.partName }, (r, err) => {
-                    page.shell.toast(err ? err : d.name + " mounted", err ? "bad" : "good")
+                busy: Busy.text("mount:" + d.partName),
+                action: () => Busy.run("mount:" + d.partName, qsTr("Mounting %1…").arg(d.name), "storage.mount", { device: d.partName }, () => {
+                    page.shell.toast(qsTr("%1 mounted").arg(d.name), "good")
                     page.refresh()
-                })
+                }, { limit: 90000 })
             })
         }
         if (d.ready && !d.default) {
             items.push({
                 text: "Set as default install drive",
                 subtitle: "New downloads pre-select " + d.name,
-                action: () => Backend.call("storage.setDefault", { storageId: d.id }, (r, err) => {
-                    page.shell.toast(err ? err : d.name + " is now the default drive", err ? "bad" : "good")
-                })
+                busy: Busy.text("default-drive"),
+                action: () => Busy.run("default-drive", qsTr("Changing…"), "storage.setDefault", { storageId: d.id },
+                                       () => page.shell.toast(qsTr("%1 is now the default drive").arg(d.name), "good"))
             })
         }
         if (page.readyDrives.length > 1) {
@@ -285,22 +278,20 @@ SubPage {
                 text: "Ask where to install games",
                 subtitle: page.alwaysAsk ? "Prompt to choose a drive on every install" : "Install straight to the default drive",
                 detail: page.alwaysAsk ? "On" : "Off",
-                action: () => Backend.call("storage.setAlwaysAsk", { alwaysAsk: !page.alwaysAsk }, (r, err) => {
-                    if (err) page.shell.toast(err, "bad")
-                })
+                busy: Busy.text("ask-drive"),
+                action: () => Busy.run("ask-drive", qsTr("Changing…"), "storage.setAlwaysAsk", { alwaysAsk: !page.alwaysAsk })
             })
         }
         if (d.removable && d.mounted) {
             items.push({
-                text: "Safely eject " + d.name,
+                text: "Safely eject " + d.name, busy: Busy.text("eject:" + d.id),
                 subtitle: "Flush writes and unmount before removing the card or drive",
                 action: () => confirm.ask(
                     "Safely eject " + d.name + "?",
                     "Games on this drive will stay in your Library marked unplugged until reconnected.",
                     "Eject",
-                    () => Backend.call("storage.eject", { storageId: d.id }, (r, err) => {
-                        page.shell.toast(err ? err : d.name + " can now be safely removed", err ? "bad" : "good")
-                    })
+                    () => Busy.run("eject:" + d.id, qsTr("Ejecting %1…").arg(d.name), "storage.eject", { storageId: d.id },
+                                   () => page.shell.toast(qsTr("%1 can now be safely removed").arg(d.name), "good"), { limit: 120000 })
                 )
             })
         }
@@ -308,7 +299,7 @@ SubPage {
             items.push({
                 text: g.title,
                 subtitle: Format.sourceName(g),
-                detail: g.installSize ? Format.bytes(g.installSize) : "",
+                detail: g.installSize ? Format.bytes(g.installSize) : "", busy: Busy.text("uninstall:" + g.id),
                 action: () => page.openGameActions(g)
             })
         }

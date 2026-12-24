@@ -38,12 +38,16 @@ SubPage {
 
     readonly property var quick: ["Want to play?", "On my way", "Give me 5 minutes", "GG!", "Can't right now"]
 
+    property int messageCount: 0
+    // A message still on its way: "" or what it says.
+    readonly property var sending: Object.keys(Busy.active).filter(n => n.startsWith("message:" + friend.key + ":")).map(n => Busy.about(n))
     function send(text) {
         text = (text || "").trim()
         if (!text) return
-        Backend.call("social.send", { key: friend.key, text: text }, (r, err) => {
-            if (err) page.shell.toast("Not sent: " + err, "bad")
-        })
+        // Each message is its own: one on its way never holds up the next.
+        const name = "message:" + friend.key + ":" + (++messageCount)
+        Busy.run(name, qsTr("Sending…"), "social.send", { key: friend.key, text: text }, null,
+                 { about: text, failed: err => page.shell.toast(qsTr("Not sent: %1").arg(err), "bad") })
     }
     function add(msg) {
         if (!msg || !msg.text) return
@@ -163,21 +167,22 @@ SubPage {
         height: parent.height - y
         rowHeight: 84
         items: [
-            page.canChat ? { text: "Reply", action: () => { keyboard.visible = true; keyboard.forceActiveFocus() } } : null,
+            page.canChat ? { text: "Reply", detail: page.sending.some(t => !page.quick.includes(t)) ? qsTr("Sending…") : "", action: () => { keyboard.visible = true; keyboard.forceActiveFocus() } } : null,
             page.running && page.friend.canInvite
-                ? { text: "Invite to " + page.running.title, action: () =>
-                    Backend.call("social.invite", { key: page.friend.key }, (r, err) =>
-                        page.shell.toast(err ? err : "Invited " + page.friend.name, err ? "bad" : "good")) } : null,
+                ? { text: "Invite to " + page.running.title, busy: Busy.text("invite:" + page.friend.key), action: () =>
+                    Busy.run("invite:" + page.friend.key, qsTr("Inviting %1…").arg(page.friend.name), "social.invite", { key: page.friend.key },
+                             () => page.shell.toast(qsTr("Invited %1").arg(page.friend.name), "good")) } : null,
             page.friend.state === "ingame" && page.friend.game
                 ? { text: "Join: " + page.friend.game,
                     detail: page.friend.installed ? "" : page.friend.gameId ? "Not installed" : "Not owned",
                     enabled: !!page.friend.installed && !page.running,
-                    action: () => Backend.call("social.join", { key: page.friend.key }, (r, err) => {
-                        if (err) page.shell.toast(err, "bad")
-                        else page.shell.toast("Starting " + page.friend.game + ". Join " + page.friend.name
-                                              + " from the game's friends or invite screen.", "good")
-                    }) } : null
-        ].concat(page.canChat ? page.quick.map(q => ({ text: "“" + q + "”", detail: "Send", action: () => page.send(q) })) : [])
+                    busy: Busy.text("join"),
+                    action: () => Busy.run("join", qsTr("Starting %1…").arg(page.friend.game), "social.join", { key: page.friend.key }, () =>
+                        page.shell.toast("Starting " + page.friend.game + ". Join " + page.friend.name
+                                         + " from the game's friends or invite screen.", "good"),
+                        { limit: 180000, recheck: finish => page.shell.recheckRunning(finish) }) } : null
+        ].concat(page.canChat ? page.quick.map(q => ({ text: "“" + q + "”", detail: "Send",
+                                                          busy: page.sending.includes(q) ? qsTr("Sending…") : "", action: () => page.send(q) })) : [])
          .filter(x => x)
     }
 

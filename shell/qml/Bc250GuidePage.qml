@@ -80,7 +80,7 @@ SubPage {
         rowHeight: 96
         focus: true
         items: page.canCpuCores || page.canGraphics || page.canSpeeds
-            ? [{ text: page.needsRestart ? "Start (restarts the console)" : "Start", action: () => page.start() },
+            ? [{ text: page.needsRestart ? "Start (restarts the console)" : "Start", busy: page.starting ? qsTr("Starting…") : "", action: () => page.start() },
                { text: page.fromSetup ? "Skip for now" : "Not now", detail: "Optional", action: () => page.shell.pop(page) }]
             : [{ text: page.fromSetup ? "Continue" : "Back", action: () => page.shell.pop(page) }]
     }

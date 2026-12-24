@@ -60,7 +60,7 @@ FocusScope {
             title: "Refresh stores",
             subtitle: "Search for newly purchased games",
             icon: "restart",
-            action: () => { Backend.call("library.refresh", {}); home.shell.toast("Refreshing your game stores…", "info") }
+            action: () => home.shell.refreshStores()
         }]
         return refresh.concat(Sources.available().map(s => {
             const signedOut = s.provider.needsAccount && !s.provider.account
@@ -98,7 +98,7 @@ FocusScope {
         return [all].concat(signIn).concat(friends)
     }
     function power(method) {
-        Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") })
+        shell.power(method)
     }
 
     XmbBar {
@@ -139,7 +139,7 @@ FocusScope {
                 { text: "Information", action: () => home.shell.push(Qt.resolvedUrl("../../GameDetailPage.qml"),
                                                                      { shell: home.shell, gameId: g.id }) },
                 { text: g.favourite ? "Remove from favourites" : "Add to favourites",
-                  action: () => Backend.call("library.setFavourite", { gameId: g.id, favourite: !g.favourite }) },
+                  action: () => home.shell.setFavourite(g) },
             ], bar)
         }
     }

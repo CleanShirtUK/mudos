@@ -58,8 +58,9 @@ SubPage {
             text: "Buttons",
             subtitle: page.buttons === "names" ? "A is A, whatever the controller" : "Where the game's console had them",
             detail: page.buttons === "names" ? "Match the names" : "Match the positions",
-            action: () => Backend.call("gamepad.setButtons", { mode: page.buttons === "names" ? "positions" : "names" },
-                                       (r, err) => { if (err) shell.toast(err, "bad"); else page.buttons = r.mode }),
+            busy: Busy.text("buttons"),
+            action: () => Busy.run("buttons", qsTr("Changing…"), "gamepad.setButtons", { mode: page.buttons === "names" ? "positions" : "names" },
+                                   r => page.buttons = r.mode),
         })
         rows.push({
             kind: "add",

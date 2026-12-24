@@ -50,9 +50,9 @@ SubPage {
         focus: !page.editing
         items: [{ text: page.status.username ? "Change sign-in" : "Sign in", action: () => page.editing = true },
                 { text: qsTr("Sign in from phone or computer"), action: () => page.shell.push(Qt.resolvedUrl("CompanionPage.qml"), { shell: page.shell }) }]
-               .concat(page.status.username ? [{ text: "Sign out", danger: true,
-                   action: () => Backend.call("achievements.retroSignOut", {}, (r, err) => {
-                       if (err) page.shell.toast(err, "bad"); else { page.status = r; page.shell.toast("Signed out of RetroAchievements", "good") }
+               .concat(page.status.username ? [{ text: "Sign out", danger: true, busy: Busy.text("retro-out"),
+                   action: () => Busy.run("retro-out", qsTr("Signing out…"), "achievements.retroSignOut", {}, r => {
+                       page.status = r; page.shell.toast("Signed out of RetroAchievements", "good")
                    }) }] : [])
     }
 
@@ -62,6 +62,7 @@ SubPage {
         focus: page.editing
         anchors.fill: parent
         submitText: "Sign in"
+        busy: Busy.text("retro-in")
         requireAll: false
         message: page.error || "Your user name, then your password, your web API key, or both. A field left empty keeps what is saved."
         error: !!page.error
@@ -70,14 +71,13 @@ SubPage {
                  { id: "apiKey", label: "Web API key", kind: "secret", saved: !!page.status.apiKey }]
         onSubmitted: (values) => {
             page.error = ""
-            Backend.call("achievements.retroSignIn", { username: (values.username || "").trim(), password: values.password || "",
-                                                         apiKey: (values.apiKey || "").trim() }, (r, err) => {
-                if (err) { page.error = err; return }
+            Busy.run("retro-in", qsTr("Signing in…"), "achievements.retroSignIn", { username: (values.username || "").trim(), password: values.password || "",
+                                                         apiKey: (values.apiKey || "").trim() }, r => {
                 page.status = r
                 page.editing = false
                 menu.forceActiveFocus()
                 page.shell.toast("Signed in to RetroAchievements as " + r.username, "good")
-            })
+            }, { limit: 60000, failed: err => page.error = err })
         }
     }
 }

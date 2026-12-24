@@ -10,6 +10,7 @@ FocusScope {
     // unless a new one is typed.
     property var fields: []
     property string submitText: "Sign in"
+    property string busy: ""         // sent, and being checked: its button says this
     property bool requireAll: true   // false: any one field is enough
     property string message: ""
     property bool error: false
@@ -71,7 +72,7 @@ FocusScope {
                         : f.kind === "secret" ? "•".repeat(Math.min(16, Math.max(4, root.values[f.id].length))) : root.values[f.id],
                 action: () => root.edit(i)
             })).concat([{
-                text: root.submitText,
+                text: root.submitText, busy: root.busy,
                 enabled: root.complete,
                 action: () => root.submitted(root.values)
             }])

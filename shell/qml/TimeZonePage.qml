@@ -8,7 +8,6 @@ SubPage {
     title: "Time zone"
     property var info: ({ zones: [] })
     property string region: ""
-    property bool working: false
     property var onChosen: null
     hints: [{ button: "a", text: "Select" }, { button: "b", text: "Back" }]
 
@@ -29,16 +28,12 @@ SubPage {
     }
 
     function choose(id) {
-        if (page.working) return
-        page.working = true
-        Backend.call("system.setTimezone", { zone: id }, (r, e) => {
-            page.working = false
-            if (e) { page.shell.toast(e, "bad"); return }
+        Busy.run("timezone", qsTr("Setting the time zone…"), "system.setTimezone", { zone: id }, () => {
             page.shell.toast("Time zone set: " + page.label(page.zone(id)), "good")
             const next = page.onChosen
-            page.shell.pop()
+            page.shell.pop(page)
             if (next) next(id)
-        })
+        }, { about: id })
     }
 
     aside: ({
@@ -60,8 +55,9 @@ SubPage {
         items: page.region
             ? page.zones.filter(z => z.region === page.region).map(z => ({
                   text: z.city, detail: z.id === page.info.zone ? z.offset + "  ✓" : z.offset,
+                  busy: Busy.about("timezone") === z.id ? Busy.text("timezone") : "",
                   action: () => page.choose(z.id) }))
-            : (page.suggested ? [{ text: "Use " + page.label(page.suggested), detail: "Suggested",
+            : (page.suggested ? [{ text: "Use " + page.label(page.suggested), detail: "Suggested", busy: Busy.text("timezone"),
                                    action: () => page.choose(page.suggested.id) }] : [])
               .concat(page.regions.map(r => ({
                   text: r, detail: page.current && page.current.region === r ? page.current.city : "",

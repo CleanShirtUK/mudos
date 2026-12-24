@@ -47,12 +47,10 @@ SubPage {
             if (page.missing.length && !page.request && !r.noBuild) page.askPhone()
         })
     }
-    function askPhone() {
-        Backend.call("ports.requestRom", { slug: page.port.slug }, (r, err) => {
-            if (err) page.shell.toast(err, "bad")
-            else page.request = r
-        })
-    }
+    function askPhone() { Busy.run("port-link:" + page.port.slug, qsTr("Making a link…"), "ports.requestRom", { slug: page.port.slug }, r => page.request = r) }
+    // The RomM server being asked again: the refresh goes on after its reply.
+    readonly property bool asking: Busy.on("refresh:romm") || Backend.providers.some(p => p.id === "romm" && p.refreshing)
+    onAskingChanged: if (!asking) load()
     function install() {
         Busy.run("port:" + page.port.slug, qsTr("Starting the download…"), "ports.install", { slug: page.port.slug },
                  () => page.shell.toast(qsTr("Added to downloads"), "info"),
@@ -162,11 +160,10 @@ SubPage {
             } else if (page.missing.length) {
                 list.push({ text: page.sendsFolder ? "Send it from a phone or computer" : "Send it from your phone",
                             subtitle: "Scan the code beside this list, or open its link",
-                            action: () => page.askPhone() })
+                            busy: Busy.text("port-link:" + page.port.slug), action: () => page.askPhone() })
                 if (!page.sendsFolder)
-                    list.push({ text: "Check again", subtitle: "After adding it to RomM", busy: Busy.text("refresh:romm"),
-                                action: () => Busy.run("refresh:romm", qsTr("Looking on your RomM server…"), "library.refresh", { provider: "romm" },
-                                                       () => page.load(), { limit: 120000 }) })
+                    list.push({ text: "Check again", subtitle: "After adding it to RomM", busy: page.asking ? qsTr("Looking on your RomM server…") : "",
+                                action: () => Busy.run("refresh:romm", "", "library.refresh", { provider: "romm" }) })
             } else
                 list.push({ text: "Install", subtitle: page.pc ? "One download: your game from its store if it is not installed yet, then the native version"
                                                       : (page.info.how === "pick" ? "Downloads the port; it is given your game when it asks"

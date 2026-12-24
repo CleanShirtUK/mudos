@@ -103,7 +103,7 @@ FocusScope {
         if (p.kind === "stores")
             return [{
                 text: "Refresh stores", num: 300, fg: "#00ffff", detail: "SYNC",
-                open: () => { Backend.call("library.refresh", {}); home.shell.toast("Refreshing your game stores…", "info"); return null }
+                open: () => { home.shell.refreshStores(); return null }
             }].concat(Sources.available().map((s, i) => {
                 const signedOut = s.provider.needsAccount && !s.provider.account
                 return { text: Sources.shelfName(s), num: 301 + i, fg: signedOut ? "#ff0000" : "",
@@ -130,7 +130,7 @@ FocusScope {
         }
         return out
     }
-    function power(method) { Backend.call(method, {}, (r, error) => { if (error) shell.toast(error, "bad") }) }
+    function power(method) { shell.power(method) }
     function openLine(l) {
         if (!l) return
         const t = typeof l.open === "function" ? l.open() : l.open
@@ -139,6 +139,7 @@ FocusScope {
     readonly property int pages: Math.max(1, Math.ceil(lines.length / perPage))
     readonly property var shown: lines.slice(sub * perPage, sub * perPage + perPage)
     readonly property var game: current.kind === "game" ? current.game : null
+    readonly property string gameBusy: game ? Busy.text("install:" + game.id) || Busy.text("favourite:" + game.id) : ""
     readonly property bool running: !!game && shell && shell.runningId === game.id
 
     Keys.onPressed: (event) => {
@@ -152,7 +153,7 @@ FocusScope {
             else if (k === Buttons.y) { game.installed ? shell.launch(game.id) : shell.install(game.id) }
             else if (k === Buttons.x) {
                 if (running) shell.quitGame()
-                else Backend.call("library.setFavourite", { gameId: game.id, favourite: !game.favourite })
+                else shell.setFavourite(game)
             } else if (Buttons.is(event, Buttons.b)) back()
             else return
             event.accepted = true
@@ -275,7 +276,7 @@ FocusScope {
             TT { visible: !!home.game; col: 1; row: 5; fg: "#ffffff"; text: home.game ? Format.sourceName(home.game).slice(0, 28) : "" }
             TT {
                 visible: !!home.game; col: 1; row: 7; fg: "#00ffff"
-                text: !home.game ? "" : Busy.text("install:" + home.game.id) ? Busy.text("install:" + home.game.id).slice(0, 28) : home.running ? "PAUSED" : home.game.lastPlayed ? ("Played " + Format.ago(home.game.lastPlayed)).slice(0, 28)
+                text: !home.game ? "" : home.gameBusy ? home.gameBusy.slice(0, 28) : home.running ? "PAUSED" : home.game.lastPlayed ? ("Played " + Format.ago(home.game.lastPlayed)).slice(0, 28)
                     : home.game.installed ? "Not played yet" : "Not installed"
             }
             TT { visible: !!home.game && home.game.playtime >= 60; col: 1; row: 8; fg: "#00ffff"
