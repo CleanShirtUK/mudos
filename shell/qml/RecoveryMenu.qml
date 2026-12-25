@@ -62,7 +62,7 @@ FocusScope {
                         action: () => menu.open(twicePage(menu.factoryQuestion, menu.factoryNote, qsTr("Erase everything and restart"),
                                                 () => { Boot.factoryRestore(); menu.say(qsTr("Erasing. The console restarts by itself.")) })) }
         // Half erased: not a console to go on with, in this version or an earlier one.
-        const start = menu.reason === "erase" ? (Boot.hasInstaller ? [erase] : []) : [
+        const start = menu.reason === "erase" ? [erase] : [
             { text: Boot.standalone ? qsTr("Start the console") : qsTr("Continue to the console"), action: () => menu.continued() },
             { text: qsTr("Start an earlier version"), detail: qsTr("How the console was before an update. You can go back afterwards."),
               action: () => menu.open(versionsPage()) },
@@ -75,7 +75,7 @@ FocusScope {
             { text: qsTr("Reset settings"), detail: qsTr("Keeps your games, saves and sign-ins"),
               action: () => menu.open(twicePage(menu.resetQuestion, menu.resetNote, qsTr("Reset and restart"),
                                                 () => { Boot.resetMudos(); menu.say(qsTr("Resetting. The console restarts by itself.")) })) },
-            !Boot.hasInstaller ? erase :
+            !Boot.hasInstaller ? (menu.reason === "erase" ? null : erase) :
             { text: qsTr("Reinstall Mudos"), detail: qsTr("Restarts into the installer"),
               action: () => menu.open(confirmPage(qsTr("Restart into the installer?"), () => Boot.reinstall(),
                                                   qsTr("Nothing is erased until you confirm the reinstall there."))) },
@@ -85,7 +85,7 @@ FocusScope {
               action: () => Boot.textConsole() },
             { text: qsTr("Restart"), action: () => Boot.restart() },
             { text: qsTr("Turn off"), action: () => Boot.powerOff() },
-        ]) }
+        ]).filter(i => i) }
     }
     function versionsPage() {
         const items = Boot.entries().filter(e => !e.current).map(e => ({
