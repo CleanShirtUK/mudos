@@ -5,6 +5,28 @@ import Mudos
 // round it, the console's name in soft lowercase beside it, and the time.
 Row {
     spacing: 18
+    Row {
+        readonly property var active: Backend.jobs.filter(j => j.state === "running" || j.state === "queued")
+        visible: active.length > 0
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 8
+        Image {
+            source: "qrc:/qt/qml/Mudos/icons/download.svg"
+            sourceSize.width: 24
+            sourceSize.height: 24
+            width: 24; height: 24
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+            readonly property var job: parent.active.find(j => j.state === "running") || parent.active[0]
+            text: job ? (job.progress >= 0 ? qsTr("%1%").arg(Format.number(Math.round(job.progress * 100))) : "…")
+                        + (parent.active.length > 1 ? "  +" + Format.number(parent.active.length - 1) : "") : ""
+            color: "white"
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+            anchors.verticalCenter: parent.verticalCenter
+        }
+    }
     BatteryGauge {
         anchors.verticalCenter: parent.verticalCenter
         ink: "white"; dim: "white"; charge: "white"; low: "white"

@@ -715,10 +715,10 @@ Window {
             const g = Backend.games.get(gameId) || {}
             const pc = !["romm", "emulation"].includes(g.provider)
             askChoice(g.title || "", {
-                label: "Install", current: "",
-                choices: [{ value: "", text: pc ? "The original game" : "The original, in its emulator",
+                label: qsTr("Install"), current: "",
+                choices: [{ value: "", text: pc ? qsTr("The original game") : qsTr("The original, in its emulator"),
                             detail: Format.bytes(g.downloadSize) }]
-                         .concat(ports.map(p => ({ value: p.slug, text: p.project + " (native version)",
+                         .concat(ports.map(p => ({ value: p.slug, text: qsTr("%1 (native version)").arg(p.project),
                                                    detail: portKind(p, pc) }))),
                 pick: (slug) => { if (slug) installPort(gameId, slug); else installOriginal(gameId, known) }
             })
@@ -726,7 +726,7 @@ Window {
     }
     function portKind(port, pc) {
         // One download either way: a port on a PC game fetches the game too.
-        return port.installed ? "Installed" : pc ? "Fetches the game too" : "Uses your copy"
+        return port.installed ? qsTr("Installed") : pc ? qsTr("Fetches the game too") : qsTr("Uses your copy")
     }
     // A game with a Linux and a Windows build (Steam) asks which, Linux
     // first: it is what installs when nothing is picked. known: what install()
@@ -736,12 +736,12 @@ Window {
         if (!r || !r.builds || r.builds.length < 2) { chooseDrive(gameId, known.storage, "", held); return }
         Busy.end(installName(gameId), held)
         const g = Backend.games.get(gameId) || {}
-        const about = { linux: { text: "Linux version", detail: "Runs natively" },
-                        windows: { text: "Windows version", detail: "Runs through Proton" } }
+        const about = { linux: { text: qsTr("Linux version"), detail: qsTr("Runs natively") },
+                        windows: { text: qsTr("Windows version"), detail: qsTr("Runs through Proton") } }
         askChoice(g.title || "", {
-            label: "Install which version?", current: r.chosen || r.builds[0],
+            label: qsTr("Install which version?"), current: r.chosen || r.builds[0],
             choices: r.builds.map(b => ({ value: b, detail: about[b].detail,
-                                          text: about[b].text + (b === r.builds[0] && !r.chosen ? " (recommended)" : "") })),
+                                          text: b === r.builds[0] && !r.chosen ? qsTr("%1 (recommended)").arg(about[b].text) : about[b].text })),
             pick: (platform) => chooseDrive(gameId, known.storage, platform)
         })
     }
@@ -763,12 +763,12 @@ Window {
         Busy.end(installName(gameId), held)
         const g = Backend.games.get(gameId) || {}
         askChoice(g.title || "", {
-            label: "Choose install drive",
+            label: qsTr("Choose install drive"),
             current: st.defaultId || "internal",
             choices: ready.map(d => ({
                 value: d.id,
-                text: d.name + (d.default ? " (Default)" : ""),
-                detail: Format.bytes(d.free || 0) + " free"
+                text: d.default ? qsTr("%1 (Default)").arg(d.name) : d.name,
+                detail: qsTr("%1 free").arg(Format.bytes(d.free || 0))
             })),
             pick: (sid) => send(sid)
         })

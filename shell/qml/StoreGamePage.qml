@@ -12,38 +12,41 @@ SubPage {
     readonly property var offers: full.offers || []
     readonly property var owned: full.owned || []
     readonly property var selected: offers[menu.currentIndex] || null
-    title: game.title || "Store"
-    hints: [{ button: "b", text: "Back" }]
+    title: game.title || qsTr("Store")
+    hints: [{ button: "b", text: qsTr("Back") }]
 
     readonly property var storeNames: ({ steam: "Steam", epic: "Epic Games Store", gog: "GOG" })
     function storeName(id) { return storeNames[id] || Format.providerName(id) }
     function date(iso) { return iso ? Format.date(new Date(iso)) : "" }
 
     function subtitle(o) {
-        if (owned.indexOf(o.store) >= 0) return "In your library"
-        if (o.freeToKeep) return "Free to keep until " + date(o.until)
-        if (full.freeFrom && o.store === "epic") return "Free to keep from " + date(full.freeFrom)
-        const lowest = o.store === full.best && offers.filter(x => x.cents >= 0).length > 1 ? "Lowest price" : ""
-        if (o.discount > 0) return (lowest ? lowest + ", " : "") + "was " + o.original + ", −" + o.discount + "%"
-            + (o.until ? " until " + date(o.until) : "")
-        if (o.cents < 0) return "Price on the store's page"
+        if (owned.indexOf(o.store) >= 0) return qsTr("In your library")
+        if (o.freeToKeep) return qsTr("Free to keep until %1").arg(date(o.until))
+        if (full.freeFrom && o.store === "epic") return qsTr("Free to keep from %1").arg(date(full.freeFrom))
+        const lowest = o.store === full.best && offers.filter(x => x.cents >= 0).length > 1 ? qsTr("Lowest price") : ""
+        if (o.discount > 0) {
+            const sale = qsTr("was %1, −%2%").arg(o.original).arg(Format.number(o.discount))
+            const base = lowest ? qsTr("%1, %2").arg(lowest).arg(sale) : sale
+            return o.until ? qsTr("%1 until %2").arg(base).arg(date(o.until)) : base
+        }
+        if (o.cents < 0) return qsTr("Price on the store's page")
         return lowest
     }
 
     aside: selected ? {
-        title: (owned.indexOf(selected.store) >= 0 ? "On " : "Buy on ") + storeName(selected.store),
+        title: (owned.indexOf(selected.store) >= 0 ? qsTr("On %1") : qsTr("Buy on %1")).arg(storeName(selected.store)),
         about: owned.indexOf(selected.store) >= 0
-            ? "You already own this on " + storeName(selected.store) + "."
-            : selected.cents < 0 ? "Scan to see the price and buy on your phone."
-            : selected.free ? "Scan to claim it on your phone. It joins your library here once it's yours."
-            : "Scan to buy it on your phone. It joins your library here once it's yours.",
-        facts: [{ label: "Price", value: selected.cents < 0 ? "See store" : selected.price,
+            ? qsTr("You already own this on %1.").arg(storeName(selected.store))
+            : selected.cents < 0 ? qsTr("Scan to see the price and buy on your phone.")
+            : selected.free ? qsTr("Scan to claim it on your phone. It joins your library here once it's yours.")
+            : qsTr("Scan to buy it on your phone. It joins your library here once it's yours."),
+        facts: [{ label: qsTr("Price"), value: selected.cents < 0 ? qsTr("See store") : selected.price,
                   tone: selected.free || selected.discount > 0 ? "good" : "" }]
-               .concat(full.developer ? [{ label: "Developer", value: full.developer }] : [])
-               .concat(full.released ? [{ label: "Released", value: full.released }] : [])
-               .concat((full.genres || []).length ? [{ label: "Genre", value: full.genres.slice(0, 2).join(", ") }] : []),
+               .concat(full.developer ? [{ label: qsTr("Developer"), value: full.developer }] : [])
+               .concat(full.released ? [{ label: qsTr("Released"), value: full.released }] : [])
+               .concat((full.genres || []).length ? [{ label: qsTr("Genre"), value: full.genres.slice(0, 2).join(", ") }] : []),
         qr: selected.url,
-        qrCaption: "Point your phone's camera here to open " + storeName(selected.store) + "."
+        qrCaption: qsTr("Point your phone's camera here to open %1.").arg(storeName(selected.store))
     } : null
     asideMinHeight: 640
 
@@ -81,9 +84,9 @@ SubPage {
         items: page.offers.map(o => ({
             text: page.storeName(o.store),
             subtitle: page.subtitle(o),
-            detail: page.owned.indexOf(o.store) >= 0 ? "Owned" : o.cents < 0 ? "" : o.price,
-            action: () => page.shell.toast("Scan the code with your phone to " + (o.free ? "claim" : "buy") + " it on "
-                                           + page.storeName(o.store), "")
+            detail: page.owned.indexOf(o.store) >= 0 ? qsTr("Owned") : o.cents < 0 ? "" : o.price,
+            action: () => page.shell.toast((o.free ? qsTr("Scan the code with your phone to claim it on %1")
+                                                   : qsTr("Scan the code with your phone to buy it on %1")).arg(page.storeName(o.store)), "")
         }))
     }
     // Still asking the other stores: an empty row where their offers will

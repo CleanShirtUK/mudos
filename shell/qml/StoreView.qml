@@ -32,10 +32,10 @@ FocusScope {
     readonly property var current: searching
         ? (grid.currentIndex >= 0 && results.length ? results[grid.currentIndex] : null)
         : (front.onSpot && spot ? spot.game : null)
-    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? "Open" : "Buy options" }]
+    readonly property var hints: typing ? [] : (current ? [{ button: "a", text: current.port ? qsTr("Open") : qsTr("Buy options") }]
                                                 : !searching && sections.length ? [{ button: "a", text: qsTr("Open") }] : [])
-        .concat([{ button: "y", text: "Search" }])
-        .concat(searching ? [{ button: "b", text: "Clear search" }] : [])
+        .concat([{ button: "y", text: qsTr("Search") }])
+        .concat(searching ? [{ button: "b", text: qsTr("Clear search") }] : [])
         .concat(!searching && (unavailable.length || error) && !homeLoading ? [{ button: "x", text: qsTr("Retry") }] : [])
 
     // Progress (store.homeProgress) brings only the shelves that changed,

@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from mudosd.context import Context
 from mudosd.db import Database
 from mudosd.jobs import JobQueue
-from mudosd.launcher import Launcher
+from mudosd.launcher import Launcher, _failure_reason
 from mudosd.library import PARTNER_STATES, Library
 from mudosd.paths import Paths
 from mudosd.providers import ea
@@ -583,12 +583,75 @@ class EaProviderTests(unittest.IsolatedAsyncioTestCase):
                     reg.unlink(missing_ok=True)
                     if text is not None:
                         reg.write_text(text, encoding="utf-8")
+                    provider._recent_launches.clear()
                     run = AsyncMock(return_value=(0, "", ""))
                     with (patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"),
                           patch("mudosd.providers.ea.proton_path", return_value=str(root)),
                           patch.object(provider, "_run_maxima", run)):
                         await provider.launch(game)
                     self.assertEqual(run.await_count, int(registers))
+
+    async def test_recent_launch_guard_and_failure_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _, provider = self._make_env(td)
+            self._install_fake_maxima(provider)
+            _write_auth_toml(provider)
+
+            def make_game(slug: str, title: str) -> dict:
+                game_dir = root / "home/Games/ea" / slug
+                game_dir.mkdir(parents=True, exist_ok=True)
+                return {
+                    "id": f"ea:{slug}",
+                    "key": slug,
+                    "provider": "ea",
+                    "title": title,
+                    "install_path": str(game_dir),
+                    "extra": {"slug": slug, "installDir": str(game_dir)},
+                }
+
+            tf2 = make_game("titanfall-2", "Titanfall 2")
+            wrc = make_game("wrc", "WRC")
+            now = 1000.0
+
+            with (
+                patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"),
+                patch("mudosd.providers.ea.proton_path", return_value=str(root)),
+                patch.object(provider, "_install_registered", return_value=True),
+                patch("mudosd.providers.ea.time.monotonic", side_effect=lambda: now),
+            ):
+                # 3 starts within 20 minutes are allowed.
+                spec = await provider.launch(tf2)
+                now += 60.0
+                await provider.launch(tf2)
+                now += 60.0
+                await provider.launch(tf2)
+
+                # Different slug has its own counter and is unaffected.
+                await provider.launch(wrc)
+
+                # 4th start of the same game within 20 minutes warns and resets.
+                now += 60.0
+                with self.assertRaises(ProviderError) as err:
+                    await provider.launch(tf2)
+                self.assertIn("Three starts in 20 minutes", str(err.exception))
+                self.assertIn("press Play again", str(err.exception))
+
+                # Immediate 5th retry proceeds cleanly.
+                await provider.launch(tf2)
+
+                # After 20 minutes elapse, earlier attempts expire and 3 fresh starts succeed.
+                now += 20 * 60 + 1.0
+                await provider.launch(tf2)
+                await provider.launch(tf2)
+                await provider.launch(tf2)
+                with self.assertRaises(ProviderError):
+                    await provider.launch(tf2)
+
+            msg = _failure_reason(
+                spec.failure_reasons,
+                ["Too many computers have accessed this account's version of Titanfall 2 recently."],
+            )
+            self.assertEqual(msg, "EA has paused access to this game. Try again later.")
 
     def test_wine_command_is_the_wrapper_when_installed(self) -> None:
         with tempfile.TemporaryDirectory() as td, patch("mudosd.providers.ea.umu_run", return_value="/usr/bin/umu-run"):

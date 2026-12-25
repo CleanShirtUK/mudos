@@ -7,7 +7,9 @@ import Mudos
 Item {
     id: frame
     property var page
-    readonly property color color: (Theme.t.blades || {}).page || "#5f7f99"
+    readonly property var parentSpace: page && page.shell && page.shell.homePage ? page.shell.homePage.currentSpace : null
+    readonly property string backName: parentSpace && parentSpace.name ? parentSpace.name : "mudos"
+    readonly property color color: parentSpace && parentSpace.color ? parentSpace.color : ((Theme.t.blades || {}).page || "#5f7f99")
     readonly property rect area: Qt.rect(stack.area.x, stack.area.y + 16, stack.area.width, stack.area.height - stack.footer - 16)
 
     BladeStack {
@@ -16,8 +18,8 @@ Item {
         current: 1
         headerRight: Component { BladesBrand {} }
         blades: [
-            { name: "mudos", color: Theme.accent },
-            { name: frame.page ? frame.page.title : "", color: frame.color },
+            { name: frame.backName, color: frame.color },
+            { name: frame.page ? frame.page.title : "", subtitle: frame.page ? frame.page.subtitle : "", color: frame.color },
         ]
     }
     HintBar {

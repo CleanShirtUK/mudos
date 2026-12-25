@@ -41,28 +41,45 @@ Item {
     SpringAnimation on unroll { id: unrolling; running: false; to: 1; spring: Motion.spring(3.2); damping: Motion.damping(0.5); epsilon: 0.002 }
     LiquidGlass {
         x: Theme.margin - 24; y: 46
-        readonly property real full: Math.min(title.implicitWidth + 76, frame.width - 540)
+        readonly property real full: Math.min(Math.max(title.implicitWidth, subtitle.visible ? subtitle.implicitWidth : 0) + 76, frame.width - 540)
         width: 92 + (full - 92) * Math.max(0, frame.unroll); height: 92
         frost: 6
     }
-    Text {
-        id: title
+    Column {
         x: Theme.margin + 12; y: 46
         opacity: Math.max(0, Math.min(1, frame.unroll * 1.6 - 0.4))
         height: 92
-        width: Math.min(implicitWidth, frame.width - 616)
-        verticalAlignment: Text.AlignVCenter
-        text: frame.page ? frame.page.title : ""
-        textFormat: Text.PlainText
-        color: "white"
-        fontSizeMode: Text.Fit
-        minimumPixelSize: Theme.textSmall
-        wrapMode: Text.WordWrap
-        maximumLineCount: 2
-        elide: Text.ElideRight
-        font.family: Theme.displayFont
-        font.pixelSize: Theme.textTitle
-        font.weight: Font.Bold
+        width: frame.width - 616
+        readonly property bool hasSub: !!(frame.page && frame.page.subtitle)
+        Text {
+            id: title
+            width: Math.min(implicitWidth, parent.width)
+            height: parent.hasSub ? undefined : parent.height
+            verticalAlignment: parent.hasSub ? Text.AlignBottom : Text.AlignVCenter
+            text: frame.page ? frame.page.title : ""
+            textFormat: Text.PlainText
+            color: "white"
+            fontSizeMode: Text.Fit
+            minimumPixelSize: Theme.textSmall
+            wrapMode: Text.WordWrap
+            maximumLineCount: parent.hasSub ? 1 : 2
+            elide: Text.ElideRight
+            font.family: Theme.displayFont
+            font.pixelSize: parent.hasSub ? Theme.textLarge : Theme.textTitle
+            font.weight: Font.Bold
+            topPadding: parent.hasSub ? 10 : 0
+        }
+        Text {
+            id: subtitle
+            visible: parent.hasSub
+            width: Math.min(implicitWidth, parent.width)
+            text: frame.page ? frame.page.subtitle : ""
+            textFormat: Text.PlainText
+            color: Theme.textDim
+            elide: Text.ElideRight
+            font.family: Theme.font
+            font.pixelSize: Theme.textSmall
+        }
     }
     StatusRow { anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 78 } }
     HintBar {

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 
-from .. import procutil, seed_accounts
+from .. import authenticode, procutil, seed_accounts
 from .base import LaunchSpec, Provider, ProviderError
 from .windows import prefix_path, prepare_prefix, proton_path, umu_env, umu_run
 
@@ -395,11 +395,20 @@ class ManagedLauncher(Provider):
             args = [deep_link]
         return LaunchSpec([umu_run(), str(exe), *args], env=env, cwd=str(exe.parent), pointer=True)
 
+    def _verify_installer(self, path: Path) -> authenticode.SignatureResult:
+        expected = authenticode.EXPECTED_PUBLISHERS.get(self.id, ())
+        return authenticode.verify_pe_signature(path, expected_publishers=expected)
+
     async def download_installer(self) -> Path:
         self.prefix.mkdir(parents=True, exist_ok=True)
         installer = self.prefix / self.installer
         if installer.is_file() and time.time() - installer.stat().st_mtime < 86400 and _is_windows_binary(installer):
-            return installer
+            cached = await asyncio.to_thread(self._verify_installer, installer)
+            if cached.ok:
+                return installer
+            log.warning("%s cached installer failed signature verification (%s); re-downloading",
+                        self.id, cached.reason)
+            installer.unlink(missing_ok=True)
         curl = shutil.which("curl")
         if not curl:
             raise ProviderError("curl is required to download the installer.")
@@ -421,6 +430,12 @@ class ManagedLauncher(Provider):
             if proc.returncode or not _is_windows_binary(staged):
                 log.warning("%s installer download failed: %s", self.id, error.decode(errors="replace").strip())
                 raise ProviderError(f"Could not download the {self.name} installer. Try again.")
+            sig = await asyncio.to_thread(self._verify_installer, staged)
+            if not sig.ok:
+                log.warning("%s installer signature verification failed: %s", self.id, sig.reason)
+                raise ProviderError(
+                    f"Could not verify the {self.name} installer's publisher signature ({sig.reason})."
+                )
             # The installer runs in a different process, after this method returns.
             staged.replace(installer)
         return installer

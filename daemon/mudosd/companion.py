@@ -19,6 +19,7 @@ Plain HTTP on the local network only; the token is the only credential.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -48,6 +49,8 @@ PAIR_PIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 PAIR_PIN_MAX_ATTEMPTS = 5
 REQUEST_TTL = 1800.0
 COOKIE = "mudos_device"
+TOKEN_HASH_PREFIX = "sha256:"
+_HEX_CHARS = frozenset("0123456789abcdef")
 MAX_HEADER = 16 * 1024
 # Folder hints a player may pick for files the console cannot identify itself.
 SAFE_NAME = re.compile(r"[^\w .,()\[\]+&!'#@-]", re.UNICODE)
@@ -61,6 +64,18 @@ def _new_pair_pin() -> str:
 
 def _normalise_pin(raw: str) -> str:
     return re.sub(r"[\s-]+", "", str(raw or "")).upper()
+
+
+def _hash_token(token: str) -> str:
+    """Return the persisted SHA-256 digest form of a companion device token."""
+    return f"{TOKEN_HASH_PREFIX}{hashlib.sha256(token.encode('utf-8')).hexdigest()}"
+
+
+def _is_hashed_token(stored: str) -> bool:
+    if not isinstance(stored, str) or not stored.startswith(TOKEN_HASH_PREFIX):
+        return False
+    digest = stored[len(TOKEN_HASH_PREFIX):]
+    return len(digest) == 64 and all(ch in _HEX_CHARS for ch in digest)
 
 
 class Companion:
@@ -100,7 +115,21 @@ class Companion:
 
     # ---- devices -----------------------------------------------------------------
     def _devices(self) -> dict[str, dict]:
-        return dict(self.ctx.db.setting("companion.devices", {}) or {})
+        raw = self.ctx.db.setting("companion.devices", {}) or {}
+        devices: dict[str, dict] = {}
+        migrated = False
+        for device_id, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            item = dict(entry)
+            stored = item.get("token", "")
+            if isinstance(stored, str) and stored and not stored.startswith(TOKEN_HASH_PREFIX):
+                item["token"] = _hash_token(stored)
+                migrated = True
+            devices[device_id] = item
+        if migrated:
+            self._save_devices(devices)
+        return devices
 
     def _save_devices(self, devices: dict[str, dict]) -> None:
         self.ctx.db.set_setting("companion.devices", devices)
@@ -108,8 +137,15 @@ class Companion:
     def _device_for(self, token: str) -> str | None:
         if not token:
             return None
+        candidate_hash = _hash_token(token)
         for device_id, device in self._devices().items():
-            if _same(device.get("token", ""), token):
+            stored = device.get("token", "")
+            if not isinstance(stored, str) or not stored:
+                continue
+            if _is_hashed_token(stored):
+                if _same(stored, candidate_hash):
+                    return device_id
+            elif not stored.startswith(TOKEN_HASH_PREFIX) and _same(stored, token):
                 return device_id
         return None
 
@@ -528,7 +564,7 @@ class Companion:
         token = secrets.token_urlsafe(32)
         devices = self._devices()
         device_id = secrets.token_hex(4)
-        devices[device_id] = {"token": token, "name": _device_name(headers.get("user-agent", "")),
+        devices[device_id] = {"token": _hash_token(token), "name": _device_name(headers.get("user-agent", "")),
                               "added": time.time(), "lastSeen": time.time()}
         self._save_devices(devices)
         self._push()

@@ -5,10 +5,10 @@ import Mudos
 // (the cross bar, teletext). Elsewhere it is a space: StoreTab.
 SubPage {
     id: page
-    title: "Store"
+    title: qsTr("Store")
     property bool startSearch: false     // open with the keyboard up
     Component.onCompleted: if (startSearch) view.openKeyboard()
-    hints: view.hints.concat(view.searching || view.typing ? [] : [{ button: "b", text: "Back" }])
+    hints: view.hints.concat(view.searching || view.typing ? [] : [{ button: "b", text: qsTr("Back") }])
     StoreView {
         id: view
         anchors.fill: parent
