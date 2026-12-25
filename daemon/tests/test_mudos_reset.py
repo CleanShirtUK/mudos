@@ -445,6 +445,34 @@ class Reset(unittest.TestCase):
                                                    "30 29 0:26 /@/.snapshots/1/snapshot /mnt rw - btrfs /dev/x rw\n"), 0)
         self.assertIn("code === 4", (SCRIPT.parents[2] / "shell/qml/ResetFailure.qml").read_text())
 
+    def test_resume_from_snapshot_downgrades_started_to_ask_without_erasing(self):
+        import errno
+        from unittest.mock import patch
+        mod, calls = self.with_earlier_versions()
+        mod.mark_started()
+        started, ask = self.root / mod.STARTED, self.root / mod.ASK
+        snap_mount = ("29 1 0:26 /@/.snapshots/1/snapshot / rw - btrfs /dev/x rw\n"
+                      "30 29 0:26 /@home /home rw - btrfs /dev/x rw\n")
+        before = self.snapshot()
+        expected = {k: v for k, v in before.items() if k != mod.STARTED}
+        expected[mod.ASK] = before[mod.STARTED]
+        self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_mount), 4)
+        self.assertEqual((started.exists(), ask.exists()), (False, True))
+        self.assertEqual((self.snapshot(), calls), (expected, []))
+        # Next normal boot sees ASK (not STARTED) and does not silently erase.
+        self.assertEqual(self.erase(mod, mode="resume"), 0)
+        self.assertTrue(ask.exists())
+        self.assertEqual((self.snapshot(), calls), (expected, []))
+
+        # Read-only snapshot: handles EROFS gracefully without erasing.
+        ask.unlink()
+        mod.mark_started()
+        before = self.snapshot()
+        with patch.object(mod.os, "replace", side_effect=OSError(errno.EROFS, "Read-only file system")):
+            self.assertEqual(self.erase(mod, mode="resume", mountinfo=snap_mount), 4)
+        self.assertEqual((self.snapshot(), calls), (before, []))
+        self.assertTrue(started.exists())
+
     def test_no_login_session_is_waited_for(self):
         """The start after a power cut stood still for two minutes: runuser
         asks logind for a session, and that waits for this script."""

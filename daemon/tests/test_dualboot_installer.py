@@ -1628,6 +1628,56 @@ class RootAndSkelSafetyTest(unittest.TestCase):
                 self.assertIn("may hold a Mudos with games and saves", out["reason"])
                 self._refused(sh)
 
+    def test_unexpected_system_dir_files_block_removal(self):
+        for entry in (
+            "@/opt/myapp/data.bin",
+            "@/opt/notes.txt",
+            "@/usr/local/bin/mytool",
+            "@/usr/local/share/notes.txt",
+            "@/usr/local/extra/file",
+            "@/var/lib/myservice/state.db",
+            "@/var/lib/secret.txt",
+            "@/var/lib/mudos/state.json",
+        ):
+            with self.subTest(entry=entry):
+                sh = self._installed_with_marker()
+                sh.holds["MUDOS-ROOT"].append(entry)
+                sh.text[entry] = "user data"
+                out = self._look(sh)
+                self.assertIsNone(out["unfinished"])
+                self.assertIn("may hold a Mudos with games and saves", out["reason"])
+                self._refused(sh)
+
+    def test_allowed_installer_system_dirs_stay_removable(self):
+        sh = self._installed_with_marker()
+        sh.holds["MUDOS-ROOT"] += [
+            "@/opt/mudos/install.sh",
+            "@/opt/mudos-src/README.md",
+            "@/usr/local/bin/bc250-fancurve",
+            "@/usr/local/share/man/",
+            "@/var/lib/pacman/local/base-1-1/desc",
+            "@/var/lib/systemd/catalog/database",
+            "@/var/lib/mudos/",
+        ]
+        self.assertIsNotNone(self._look(sh)["unfinished"])
+        dualboot.remove_unfinished(DISK, sh)
+
+        # Symlink in /opt or non-standard /usr/local/man symlink blocks removal.
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            opt = top / "@/opt"
+            local = top / "@/usr/local"
+            opt.mkdir(parents=True)
+            local.mkdir(parents=True)
+            (local / "man").symlink_to("share/man")
+            self.assertEqual(dualboot._other_on_root(top), "")
+            (opt / "mudos").symlink_to("/tmp/elsewhere")
+            self.assertEqual(dualboot._other_on_root(top), "opt/mudos")
+            (opt / "mudos").unlink()
+            (local / "man").unlink()
+            (local / "man").symlink_to("/tmp/other")
+            self.assertEqual(dualboot._other_on_root(top), "usr/local/man")
+
     def test_edited_flatpak_file_and_missing_provenance_block_removal(self):
         # Edited allowlisted repo/config content differs from recorded SHA-256.
         sh = self._installed_with_marker()

@@ -36,6 +36,7 @@ MUDOS_NO_REBOOT=1 are for the tests.
 
 from __future__ import annotations
 
+import errno
 import os
 import pwd
 import re
@@ -137,6 +138,18 @@ def running_snapshot() -> bool:
     """Whether / is an earlier version (/@/.snapshots/<N>/snapshot)."""
     cols = [ln.split() for ln in MOUNTINFO.read_text().splitlines()]
     return any(c[4] == "/" and re.search(r"/\.?snapshots/\d+/snapshot$", c[3]) for c in cols if len(c) > 4)
+
+
+def _real_root_mount() -> Path | None:
+    """When / is a snapshot and the same filesystem's /@ subvolume is mounted rw, return it."""
+    cols = [ln.split() for ln in MOUNTINFO.read_text().splitlines()]
+    root_dev = next((c[2] for c in cols if len(c) > 5 and c[4] == "/"), None)
+    if not root_dev:
+        return None
+    for c in cols:
+        if len(c) > 5 and c[2] == root_dev and c[3] == "/@" and c[4] != "/" and "rw" in c[5].split(","):
+            return Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), c[4]))
+    return None
 
 
 def snapshots() -> list[Path]:
@@ -369,6 +382,23 @@ def main() -> int:
     if mode == "resume" and not (ROOT / STARTED).is_file():
         return 0
     if mode in ("erase", "resume") and running_snapshot():
+        if mode == "resume":
+            try:
+                os.replace(ROOT / STARTED, ROOT / ASK)
+                os.sync()
+                log("an earlier version of the system is running: erase will ask again on the next normal start")
+            except OSError as err:
+                if err.errno == errno.EROFS and REAL and (real_root := _real_root_mount()):
+                    try:
+                        if (real_root / STARTED).is_file():
+                            os.replace(real_root / STARTED, real_root / ASK)
+                            os.sync()
+                            log("an earlier version of the system is running: erase will ask again on the next normal start")
+                            return 4
+                    except OSError as err2:
+                        err = err2
+                log(f"an earlier version of the system is running (could not mark erase unfinished: {err}): nothing was changed")
+            return 4
         log("an earlier version of the system is running: nothing was changed")
         return 4
     h = home()

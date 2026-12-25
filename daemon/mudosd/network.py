@@ -73,6 +73,11 @@ async def _nmcli(*args: str, timeout: float = 20.0) -> tuple[int, str, str]:
     return proc.returncode or 0, out_b.decode(errors="replace"), err_b.decode(errors="replace")
 
 
+def _valid_ssid(ssid: str) -> bool:
+    """Reject empty, whitespace-only, or control-newline SSIDs without trimming spaces."""
+    return bool(ssid and ssid.strip()) and not any(ch in ssid for ch in ("\x00", "\n", "\r"))
+
+
 def _split_terse(line: str) -> list[str]:
     """Split an ``nmcli -t`` colon-escaped line safely (handles ``\\:`` inside SSIDs)."""
     parts: list[str] = []
@@ -267,8 +272,8 @@ class NetworkService:
             cols = _split_terse(raw)
             if len(cols) < 4:
                 continue
-            ssid = cols[0].strip()
-            if not ssid:
+            ssid = cols[0]          # exactly: "Home " is another network than "Home"
+            if not _valid_ssid(ssid):
                 continue
             try:
                 sig = int(cols[1])
@@ -291,8 +296,7 @@ class NetworkService:
         return sorted(seen.values(), key=lambda x: (not x["active"], not x["saved"], -x["signal"], x["ssid"].casefold()))
 
     async def rpc_connect(self, ssid: str, password: str = "") -> dict[str, Any]:
-        ssid = ssid.strip()
-        if not ssid:
+        if not _valid_ssid(ssid):
             raise RpcError("Wi-Fi network name is required.")
         # If no password supplied and a saved profile exists, bring that saved profile up first
         if not password:
@@ -314,8 +318,7 @@ class NetworkService:
         return st
 
     async def rpc_forget(self, ssid: str) -> dict[str, Any]:
-        ssid = ssid.strip()
-        if not ssid:
+        if not _valid_ssid(ssid):
             raise RpcError("Wi-Fi network name is required.")
         rc, out, err = await _nmcli("con", "delete", ssid, timeout=15)
         if rc != 0:
