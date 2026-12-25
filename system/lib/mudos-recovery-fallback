@@ -3,6 +3,11 @@
 # menu fail to start. Never drops the player to a login prompt (getty).
 set -u
 
+# Half a minute, not a second, for a key at the next start: it opens the start
+# menu with its Snapshots (limine.conf: quiet). Also when the installer comes
+# first and the player restarts from there.
+bootctl set-timeout-oneshot 30 2>/dev/null || true
+
 if [ -e /usr/lib/mudos/recovery-installed ] && [ -d /sys/firmware/efi/efivars ]; then
     echo "mudos-recovery-fallback: booting on-disk recovery installer" >&2
     if /usr/lib/mudos/mudos-recovery boot; then
@@ -10,10 +15,6 @@ if [ -e /usr/lib/mudos/recovery-installed ] && [ -d /sys/firmware/efi/efivars ];
     fi
     echo "mudos-recovery-fallback: on-disk recovery boot failed; showing guidance" >&2
 fi
-
-# Ensure Limine pauses for 30s on the next reboot so Snapshots is reachable
-# even when limine.conf uses quiet: yes.
-bootctl set-timeout-oneshot 30 2>/dev/null || true
 
 chvt 1 2>/dev/null || true
 print_banner() {
@@ -24,7 +25,8 @@ print_banner() {
 
   To roll back to a working state:
     1. Restart this console (hold the power button if needed).
-    2. When the Limine boot menu appears, open "Snapshots".
+    2. While the screen is black, press a key on a keyboard. In the menu,
+       open "Snapshots".
     3. Select a snapshot from before the last update and press Enter.
 
   After booting into a working snapshot, check System > Updates or run

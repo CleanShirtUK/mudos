@@ -53,6 +53,66 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(failed.size(), 0);
     }
+
+    static QStringList rows(const QStringList &ids, const QString &selected) {
+        QStringList out;
+        for (const QVariant &row : Boot::entriesOf(ids, selected)) {
+            const QVariantMap e = row.toMap();
+            out << e["title"].toString() + " | " + e["detail"].toString() + " | " + e["id"].toString() + (e["current"].toBool() ? " *" : "");
+        }
+        return out;
+    }
+    // What Limine reports on a console Mudos installed (PC, handheld).
+    void earlierVersionsOfANewInstall() {
+        const QStringList ids{"Arch-Linux.linux-cachyos", "Arch-Linux.linux-cachyos-lts",
+                              "Arch-Linux.Snapshots.2-----2026-12-25-05-22-55.linux-cachyos-lts", "Arch-Linux.Snapshots.2-----2026-12-25-05-22-55.linux-cachyos",
+                              "Arch-Linux.Snapshots.10-----2026-12-26-18-01-02.linux-cachyos-lts", "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos",
+                              "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos-lts", "EFI-fallback", "Windows.linux"};
+        const QStringList want{"Standard kernel | The normal start | Arch-Linux.linux-cachyos",
+                               "Long-term kernel | The same system with CachyOS's long-term kernel | Arch-Linux.linux-cachyos-lts",
+                               "As it was on 26 December at 18:01 | Snapshot 10, read-only: for rescue | Arch-Linux.Snapshots.10-----2026-12-26-18-01-02.linux-cachyos-lts",
+                               "As it was on 25 December at 05:22 | Snapshot 2, read-only: for rescue | Arch-Linux.Snapshots.2-----2026-12-25-05-22-55.linux-cachyos",
+                               "As it was on 25 December at 05:21 | Snapshot 1, read-only: for rescue | Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos"};
+        QCOMPARE(rows(ids, {}), want);
+        QStringList now = want;
+        now[0] += " *";
+        QCOMPARE(rows(ids, "Arch-Linux.linux-cachyos"), now);
+        now = want;
+        now[4] += " *";
+        QCOMPARE(rows(ids, ids[5]), now);          // started from a snapshot
+    }
+    void theBc250KeepsItsList() {
+        const QStringList ids{"CachyOS.linux-cachyos", "CachyOS.linux-cachyos-bc250", "CachyOS.linux-cachyos-lts",
+                              "CachyOS.Snapshots.7-----2026-12-20-10-00-00.linux-cachyos", "CachyOS.Snapshots.7-----2026-12-20-10-00-00.linux-cachyos-bc250",
+                              "CachyOS.Snapshots.6-----2026-12-19-09-30-00.linux-cachyos", "CachyOS.Snapshots.5-----2026-12-18-08-15-00.linux-cachyos-bc250"};
+        QCOMPARE(rows(ids, "CachyOS.linux-cachyos-bc250"),
+                 (QStringList{"Standard kernel | The same system with CachyOS's standard kernel | CachyOS.linux-cachyos",
+                              "BC250 kernel | The normal start | CachyOS.linux-cachyos-bc250 *",
+                              "Long-term kernel | The same system with CachyOS's long-term kernel | CachyOS.linux-cachyos-lts",
+                              "As it was on 20 December at 10:00 | Snapshot 7, read-only: for rescue | CachyOS.Snapshots.7-----2026-12-20-10-00-00.linux-cachyos-bc250",
+                              "As it was on 18 December at 08:15 | Snapshot 5, read-only: for rescue | CachyOS.Snapshots.5-----2026-12-18-08-15-00.linux-cachyos-bc250"}));
+    }
+
+    // /proc says 0 bytes: a loop on atEnd() never read a line.
+    void theSnapshotThatRuns() {
+        QVERIFY(Boot::procLines("/proc/self/mountinfo").size() > 1);
+        QCOMPARE(Boot::snapshotIn({"22 42 0:21 / /proc rw shared:5 - proc proc rw",
+                                   "42 1 0:36 /@/.snapshots/1/snapshot / rw,noatime shared:1 - btrfs /dev/mudostest0 rw,subvol=/@/.snapshots/1/snapshot"}), 1);
+        QCOMPARE(Boot::snapshotIn({"42 1 0:36 /@ / rw,noatime shared:1 - btrfs /dev/mudostest0 rw,subvol=/@"}), -1);
+    }
+    // Keeping it takes the helper, and its refusal is told like a reset's.
+    void aVersionThatCouldNotBeKept() {
+        qputenv("MUDOS_READONLY", "1");
+        qputenv("MUDOS_PREVIEW_SNAPSHOT", "12");
+        Boot boot(true);
+        qunsetenv("MUDOS_READONLY");
+        systemctl(1);
+        QSignalSpy failed(&boot, &Boot::resetFailed);
+        boot.restoreSnapshot(12);
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first(), (QList<QVariant>{"keep", 1}));
+        QVERIFY(asked().contains("restore\\x2dsnapshot:12.service"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestBoot)

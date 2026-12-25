@@ -1235,6 +1235,8 @@ class RecoveryUnits(unittest.TestCase):
         fallback_script = (ROOT / "system/lib/mudos-recovery-fallback").read_text()
         self.assertIn("bootctl set-timeout-oneshot 30", fallback_script)
         self.assertNotIn("getty@tty2", fallback_script)
+        # Also when the on-disk installer comes first.
+        self.assertLess(fallback_script.index("set-timeout-oneshot 30"), fallback_script.index("mudos-recovery boot"))
 
         installer = (ROOT / "install.sh").read_text()
         self.assertIn("timeout: 1", installer)
@@ -1292,34 +1294,106 @@ class BootedSnapshot(unittest.TestCase):
             self.assertNotIn("IO error", data["error"])
 
 
+# limine-snapper-restore 1.33.3-1 as it is on a console: a reader of its own for
+# each question, which takes all there is to read; a question whose answer never
+# comes is asked for ever; it ends with 0 also when nothing was restored.
+RESTORE_TOOL = r"""#!/usr/bin/env python3
+import os, select, sys, time
+def ask(question, good=lambda a: True):
+    os.write(1, question.encode())
+    until = time.time() + 5
+    while True:
+        got = os.read(0, 8192)
+        time.sleep(0.05)
+        while select.select([0], [], [], 0)[0] and (more := os.read(0, 8192)):
+            got += more
+        answer = got.decode().split("\n")[0]
+        if got and good(answer):
+            os.write(1, ("\r" + question + answer + "\x1b[K\n").encode())
+            open(LOG, "a").write(question.split()[0] + "=" + answer + "\n")
+            return answer
+        if time.time() > until:
+            open(LOG, "a").write("endless\n")
+            sys.exit(124)
+LOG = "@LOG@"
+if ask("Restore snapshot 12 (method: replace)?\n [r] restore | [l] list | [c] cancel\n\nChoice [r/l/c]: ", lambda a: a in "rlc") != "r":
+    print("Aborted."); sys.exit(0)
+if "@CASE@" == "misfit":
+    ask("\n Select snapshot action\n [s] Select another snapshot\n [r] Restore anyway\n [c] Cancel\nChoice [s/r/c]: ", lambda a: a in "src")
+    print("Aborted."); sys.exit(0)
+ask("\nDescription for backup subvolume @: ")
+if "@CASE@" == "fails":
+    print("ERROR: Not enough space on boot partition.")
+    ask("Close the terminal when ready? [y/N]: ", lambda a: a == "y"); sys.exit(1)
+print("Success: mv \u2019/run/lss/@\u2019"); sys.stdout.flush()
+ask("Cleanup 3 unused files? [y/N]: ")
+if ask("\nRestore complete. Reboot now? [Y/n]: ") != "n":
+    open(LOG, "a").write("its own reboot\n")
+"""
+# What a new install (PC, handheld) and the BC-250 have in limine.conf.
+LIMINE_PC = """timeout: 1
+quiet: yes
+#default_entry: <OS name>/<kernel name>
+default_entry: 2
+
+/+Arch Linux
+comment: Arch Linux
+  //linux-cachyos
+  protocol: linux
+  path: boot():/5db6/linux-cachyos/vmlinuz#3b84
+  cmdline: quiet splash rw rootflags=subvol=/@
+
+  //linux-cachyos-lts
+  protocol: linux
+
+     //Snapshots
+     ///1 \u2502 2026-12-25 05:21:50
+     ////linux-cachyos
+     ////linux-cachyos-lts
+
+/EFI fallback
+protocol: efi
+"""
+LIMINE_BC250 = LIMINE_PC.replace("default_entry: 2", "default_entry: CachyOS/linux-cachyos-bc250").replace("Arch Linux", "CachyOS") \
+    .replace("  //linux-cachyos-lts", "  //linux-cachyos-bc250").replace("////linux-cachyos-lts", "////linux-cachyos-bc250")
+
+
 class HelperRestoreSnapshot(unittest.TestCase):
     """mudos-helper restore-snapshot:<N>: digits only, and only the snapshot running now."""
     HELPER = ROOT / "system/lib/mudos-helper"
 
-    def run_helper(self, action, source):
-        import subprocess
+    def run_helper(self, action, source, case=""):
         with tempfile.TemporaryDirectory() as td:
             bin_dir = Path(td)
             log = bin_dir / "calls"
+            log.touch()
+            (bin_dir / "limine.conf").write_text(LIMINE_PC)
             for name, body in {
-                "findmnt": f'echo "{source}"',
-                "limine-snapper-restore": f'cat > "{bin_dir}/answers"; echo restore >> "{log}"',
-                "systemctl": f'echo "systemctl $*" >> "{log}"',
-                "timeout": 'shift; exec "$@"',
+                "findmnt": f'#!/bin/bash\necho "{source}"\n',
+                "limine-snapper-restore": RESTORE_TOOL.replace("@LOG@", str(log)).replace("@CASE@", case),
+                "systemctl": f'#!/bin/bash\necho "systemctl $*" >> "{log}"\n',
+                "timeout": '#!/bin/bash\nshift 3; exec "$@"\n',
+                "sync": "#!/bin/bash\n",
             }.items():
-                (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+                (bin_dir / name).write_text(body)
                 (bin_dir / name).chmod(0o755)
-            env = {"PATH": disk_guard.safe_path(bin_dir)}
-            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False)
-            calls = log.read_text().splitlines() if log.exists() else []
-            answers = (bin_dir / "answers").read_text() if (bin_dir / "answers").exists() else ""
-            return proc.returncode, proc.stderr, calls, answers
+            env = {"PATH": disk_guard.safe_path(bin_dir), "MUDOS_LIMINE_CONF": str(bin_dir / "limine.conf")}
+            proc = subprocess.run(["bash", str(self.HELPER), action], capture_output=True, text=True, env=env, check=False, timeout=60)
+            return proc.returncode, proc.stderr, log.read_text().splitlines()
 
     def test_restores_the_running_snapshot_then_restarts(self):
-        code, _, calls, answers = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
-        self.assertEqual(code, 0)
-        self.assertEqual(calls, ["restore", "systemctl reboot"])
-        self.assertTrue(answers.startswith("r\n"))         # [r] restore, then no to every question
+        """Each question is answered when it is asked, and the restart is the helper's own."""
+        code, err, calls = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(calls, ["Restore=r", "Description=Before going back", "Cleanup=n", "Restore=n", "systemctl reboot"])
+
+    def test_never_restarts_after_a_restore_that_did_not_succeed(self):
+        for case, last in (("fails", "Close=y"), ("misfit", "Select=c")):
+            with self.subTest(case=case):
+                code, err, calls = self.run_helper("restore-snapshot:12", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]", case)
+                self.assertEqual(code, 1)
+                self.assertIn("did not finish", err)
+                self.assertEqual(calls[-1], last)
 
     def test_refuses_other_snapshots_bad_numbers_and_the_main_system(self):
         for action, source in [("restore-snapshot:11", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
@@ -1328,9 +1402,77 @@ class HelperRestoreSnapshot(unittest.TestCase):
                                ("restore-snapshot:", "/dev/nvme90n1p2[/@/.snapshots/12/snapshot]"),
                                ("restore-snapshot:12", "/dev/nvme90n1p2[/@]")]:
             with self.subTest(action=action, source=source):
-                code, _, calls, _ = self.run_helper(action, source)
+                code, _, calls = self.run_helper(action, source)
                 self.assertEqual(code, 2)
                 self.assertEqual(calls, [])
+
+
+class HelperKernelTrial(unittest.TestCase):
+    """mudos-helper arm-trial and trial-ok, with what both kinds of install really have."""
+    PC = ["Arch-Linux.linux-cachyos", "Arch-Linux.linux-cachyos-lts", "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos",
+          "Arch-Linux.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos-lts", "EFI-fallback"]
+    BC250 = ["CachyOS.linux-cachyos", "CachyOS.linux-cachyos-bc250", "CachyOS.Snapshots.1-----2026-12-25-05-21-50.linux-cachyos-bc250"]
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.conf = self.d / "limine.conf"
+        text = HelperRestoreSnapshot.HELPER.read_text()
+        for old, new in (("/sys/firmware/efi/efivars", str(self.d)), ("/var/lib/mudos/update-trial", str(self.d / "trial")),
+                         ("/etc/default/limine", str(self.d / "default-limine"))):
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        (self.d / "helper").write_text(text)
+        for name, body in {"bootctl": f'echo "$*" >> "{self.d}/calls"', "sync": "",
+                           "mv": 'exec /usr/bin/mv "$@"', "rm": 'exec /usr/bin/rm "$@"'}.items():   # its own folder only
+            (self.d / name).write_text(f"#!/bin/bash\n{body}\n")
+            (self.d / name).chmod(0o755)
+
+    def var(self, name, *values):
+        (self.d / f"{name}-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f").write_bytes(b"\6\0\0\0" + "".join(v + "\0" for v in values).encode("utf-16le"))
+
+    def helper(self, action):
+        env = {"PATH": disk_guard.safe_path(self.d), "MUDOS_LIMINE_CONF": str(self.conf)}
+        run = subprocess.run(["bash", str(self.d / "helper"), action], capture_output=True, text=True, env=env, check=False, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stderr
+
+    def default(self):
+        return [line for line in self.conf.read_text().splitlines() if "entry: " in line and "<" not in line]
+
+    def test_the_other_kernel_starts_if_the_new_one_does_not(self):
+        for conf, ids, main, fallback, normal in (
+                (LIMINE_PC, self.PC, "Arch-Linux.linux-cachyos", "Arch Linux/linux-cachyos-lts", "2"),
+                (LIMINE_BC250, self.BC250, "CachyOS.linux-cachyos-bc250", "CachyOS/linux-cachyos", "CachyOS/linux-cachyos-bc250")):
+            with self.subTest(main=main):
+                self.setUp()
+                self.conf.write_text(conf)
+                self.var("LoaderEntries", *ids)
+                for _ in range(2):                        # a second update before the restart
+                    self.assertEqual(self.helper("arm-trial"), "")
+                    self.assertEqual((self.d / "trial").read_text(), main + "\n")
+                    self.assertIn(f"set-oneshot {main}", (self.d / "calls").read_text())
+                    # Limine ignores its variable where default_entry is set (CONFIG.md).
+                    self.assertEqual(self.default(), [f"default_entry: {fallback}", f"#mudos-normal-entry: {normal}"])
+                self.var("LoaderEntrySelected", fallback.replace(" ", "-").replace("/", "."))
+                self.helper("trial-ok")                   # proves nothing about the new one
+                self.assertTrue((self.d / "trial").exists())
+                self.var("LoaderEntrySelected", main)
+                self.helper("trial-ok")
+                self.assertEqual(self.conf.read_text(), conf)
+                self.assertFalse((self.d / "trial").exists())
+
+    def test_no_trial_leaves_everything_as_it_is(self):
+        one = LIMINE_PC.replace("  //linux-cachyos-lts\n", "")
+        for conf, ids, enrolled in ((one, self.PC[:1], ""), (one, self.PC, ""), (LIMINE_PC.replace("default_entry: 2", "default_entry: 9"), self.PC, ""),
+                                    (LIMINE_PC, self.PC, "ENABLE_ENROLL_LIMINE_CONFIG=yes\n")):
+            with self.subTest(ids=len(ids), enrolled=enrolled):
+                self.setUp()
+                self.conf.write_text(conf)
+                (self.d / "default-limine").write_text(enrolled)
+                self.var("LoaderEntries", *ids)
+                self.helper("arm-trial")
+                self.assertEqual(self.conf.read_text(), conf)
+                self.assertFalse((self.d / "trial").exists())
 
 
 class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
@@ -1383,7 +1525,7 @@ class SnapshotFlow(unittest.IsolatedAsyncioTestCase):
         failing = mock.AsyncMock(side_effect=updates.procutil.CommandError(["systemctl"], 1, "the restore did not finish"))
         with mock.patch.object(updates.procutil, "run_helper", failing), self.assertRaises(RpcError) as cm:
             await self.u.rpc_restore_snapshot("12")
-        self.assertIn("Snapshot #12", str(cm.exception))
+        self.assertEqual(str(cm.exception), "This version could not be kept. The console still runs it for now. Try again.")
 
     async def test_return_to_main_restarts(self):
         await self.u.rpc_return_to_main()

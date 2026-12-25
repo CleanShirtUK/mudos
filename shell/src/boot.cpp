@@ -50,22 +50,11 @@ QString unitEscape(const QString &s) {
     return out;
 }
 
-// The Snapper snapshot / is mounted from (mountinfo's root field
-// /@/.snapshots/<N>/snapshot), or -1 on the main system.
-int snapshotFromMountinfo() {
+int bootedSnapshotNow() {
     // The preview shell (MUDOS_READONLY) can pretend, for screenshots.
     if (qEnvironmentVariableIsSet("MUDOS_READONLY") && qEnvironmentVariableIsSet("MUDOS_PREVIEW_SNAPSHOT"))
         return qEnvironmentVariableIntValue("MUDOS_PREVIEW_SNAPSHOT");
-    QFile f(QStringLiteral("/proc/self/mountinfo"));
-    if (!f.open(QIODevice::ReadOnly)) return -1;
-    static const QRegularExpression snap(QStringLiteral(R"(/\.?snapshots/(\d+)/snapshot$)"));
-    while (!f.atEnd()) {
-        const QList<QByteArray> cols = f.readLine().split(' ');
-        if (cols.size() < 5 || cols[4] != "/") continue;
-        const auto m = snap.match(QString::fromUtf8(cols[3]));
-        return m.hasMatch() ? m.captured(1).toInt() : -1;
-    }
-    return -1;
+    return Boot::snapshotIn(Boot::procLines(QStringLiteral("/proc/self/mountinfo")));
 }
 
 QString kernelName(const QString &kernel) {
@@ -75,11 +64,32 @@ QString kernelName(const QString &kernel) {
 }
 }  // namespace
 
+// Files in /proc say their size is 0, so QFile::atEnd() is true before the
+// first line is read: all of it at once.
+QList<QByteArray> Boot::procLines(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return f.readAll().split('\n');
+}
+
+// The Snapper snapshot / is mounted from (mountinfo's root field
+// /@/.snapshots/<N>/snapshot), or -1 on the main system.
+int Boot::snapshotIn(const QList<QByteArray> &mountinfo) {
+    static const QRegularExpression snap(QStringLiteral(R"(/\.?snapshots/(\d+)/snapshot$)"));
+    for (const QByteArray &line : mountinfo) {
+        const QList<QByteArray> cols = line.split(' ');
+        if (cols.size() < 5 || cols[4] != "/") continue;
+        const auto m = snap.match(QString::fromUtf8(cols[3]));
+        return m.hasMatch() ? m.captured(1).toInt() : -1;
+    }
+    return -1;
+}
+
 Boot::Boot(bool standalone, QObject *parent) : QObject(parent), m_standalone(standalone) {
     s_instance = this;
     m_reason = qEnvironmentVariable("MUDOS_RECOVERY");
     if (m_standalone && m_reason.isEmpty()) m_reason = QStringLiteral("crashed");
-    m_bootedSnapshot = snapshotFromMountinfo();
+    m_bootedSnapshot = bootedSnapshotNow();
     // The network: a default route is enough to say it is up (the providers'
     // own sign-ins say whether the internet answers).
     auto *timer = new QTimer(this);
@@ -97,14 +107,10 @@ Boot *Boot::create(QQmlEngine *, QJSEngine *) {
 }
 
 void Boot::updateOnline() {
-    QFile f(QStringLiteral("/proc/net/route"));
     bool route = false;
-    if (f.open(QIODevice::ReadOnly)) {
-        f.readLine();   // header
-        while (!f.atEnd()) {
-            const QList<QByteArray> cols = f.readLine().simplified().split(' ');
-            if (cols.size() > 2 && cols[1] == "00000000") { route = true; break; }
-        }
+    for (const QByteArray &line : procLines(QStringLiteral("/proc/net/route"))) {
+        const QList<QByteArray> cols = line.simplified().split(' ');
+        if (cols.size() > 2 && cols[1] == "00000000") { route = true; break; }
     }
     if (route != m_online) {
         m_online = route;
@@ -134,33 +140,52 @@ QString Boot::address() const {
 }
 
 QVariantList Boot::entries() const {
-    const QString selected = efiString("LoaderEntrySelected").section(QChar(0), 0, 0);
+    return entriesOf(efiString("LoaderEntries").split(QChar(0), Qt::SkipEmptyParts),
+                     efiString("LoaderEntrySelected").section(QChar(0), 0, 0));
+}
+
+// ids: "<system>.<kernel>" and "<system>.Snapshots.<N>-----<date>.<kernel>",
+// the main system's kernel first (the BC-250's own wherever it is). What the
+// system calls itself differs: CachyOS, or Arch-Linux on Mudos's own install.
+QVariantList Boot::entriesOf(const QStringList &ids, const QString &selected) {
+    static const QRegularExpression kernelId(QStringLiteral(R"(^([^.]+)\.(linux[^.]*)$)"));
     static const QRegularExpression snap(
         QStringLiteral(R"(\.Snapshots\.(\d+)-+(\d{4}-\d\d-\d\d)-(\d\d)-(\d\d)-\d\d\.(.+)$)"));
-    QVariantList kernels, snapshots;
-    for (const QString &id : efiString("LoaderEntries").split(QChar(0), Qt::SkipEmptyParts)) {
+    QString system = selected.contains('.') ? selected.section('.', 0, 0) : QString();
+    QString main;
+    for (const QString &id : ids) {
+        const auto m = kernelId.match(id);
+        if (!m.hasMatch()) continue;
+        if (system.isEmpty()) system = m.captured(1);
+        if (m.captured(1) == system && (main.isEmpty() || (m.captured(2).endsWith("-bc250") && !main.endsWith("-bc250"))))
+            main = m.captured(2);
+    }
+    QVariantList kernels;
+    QMap<int, QVariantMap> snapshots;
+    for (const QString &id : ids) {
+        if (id.section('.', 0, 0) != system) continue;
         QVariantMap e{{"id", id}, {"current", id == selected}};
         if (const auto m = snap.match(id); m.hasMatch()) {
-            // Snapshots of the BC250 kernel only: the others are the same day again.
-            if (!m.captured(5).endsWith("-bc250")) continue;
+            // One row for each: with the main system's kernel if it has it.
+            const int number = m.captured(1).toInt();
+            const bool own = m.captured(5) == main;
+            if (!own && (main.endsWith("-bc250") || snapshots.contains(number))) continue;
             const QDateTime when = QDateTime::fromString(m.captured(2) + " " + m.captured(3) + ":" + m.captured(4),
                                                          "yyyy-MM-dd HH:mm");
             e["title"] = "As it was on " + when.toString("d MMMM 'at' HH:mm");
             e["detail"] = "Snapshot " + m.captured(1) + ", read-only: for rescue";
-            e["order"] = m.captured(1).toInt();
-            snapshots.append(e);
-        } else if (id.startsWith("CachyOS.") && id.count('.') == 1) {
-            const QString kernel = id.section('.', 1);
+            snapshots.insert(number, e);
+        } else if (const auto k = kernelId.match(id); k.hasMatch()) {
+            const QString kernel = k.captured(2);
             QString name = kernelName(kernel);
             name[0] = name[0].toUpper();
             e["title"] = name;
-            e["detail"] = kernel.endsWith("-bc250") ? "The normal start" : "The same system with CachyOS's " + kernelName(kernel);
+            e["detail"] = kernel == main ? "The normal start" : "The same system with CachyOS's " + kernelName(kernel);
             kernels.append(e);
         }
     }
-    std::sort(snapshots.begin(), snapshots.end(),
-              [](const QVariant &a, const QVariant &b) { return a.toMap()["order"].toInt() > b.toMap()["order"].toInt(); });
-    return kernels + snapshots;
+    for (auto it = snapshots.cend(); it != snapshots.cbegin();) kernels.append(*--it);   // newest first
+    return kernels;
 }
 
 // A read-only shell (MUDOS_READONLY: the preview beside the console, or the
@@ -189,7 +214,7 @@ void Boot::startEntry(const QString &id) { helper("boot:" + id); }
 
 void Boot::restoreSnapshot(int id) {
     if (id < 0 || id != m_bootedSnapshot) return;
-    helper(QStringLiteral("restore-snapshot:%1").arg(id));
+    ask(QStringLiteral("restore-snapshot:%1").arg(id), QStringLiteral("keep"));
 }
 
 void Boot::restartToRecovery() {
@@ -246,13 +271,15 @@ void Boot::reinstall() { reset("reinstall"); }
 
 // Waits for the answer, to say so when nothing came of it (a restart is the
 // answer when it did). exit code: mudos-reset's, 0 when it never ran.
-void Boot::reset(const QString &mode) {
-    if (readOnly(qPrintable("mudos-reset " + mode))) {
+void Boot::reset(const QString &mode) { ask("mudos-reset:" + mode, mode); }
+
+void Boot::ask(const QString &action, const QString &mode) {
+    if (readOnly(qPrintable("mudos-helper " + action))) {
         if (qEnvironmentVariableIsSet("MUDOS_PREVIEW_RESET_EXIT"))   // for pictures of it
             QTimer::singleShot(500, this, [this, mode] { emit resetFailed(mode, qEnvironmentVariableIntValue("MUDOS_PREVIEW_RESET_EXIT")); });
         return;
     }
-    const QString unit = "mudos-helper@" + unitEscape("mudos-reset:" + mode) + ".service";
+    const QString unit = "mudos-helper@" + unitEscape(action) + ".service";
     auto *start = new QProcess(this);
     connect(start, &QProcess::errorOccurred, this, [this, start, mode](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;   // else finished() follows

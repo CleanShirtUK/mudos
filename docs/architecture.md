@@ -110,10 +110,12 @@ It shows in four cases:
   `~/.local/state/mudos/boot-pending` with the boot id, and the splash removes
   it.
 - **Update:** after a kernel update the pacman hook runs
-  `mudos-helper arm-trial`. That sets Limine's default entry to the standard
-  kernel and its one-shot entry to the BC250 kernel. If the new kernel reaches
-  home, `trial-ok` clears both. If it does not, the next start uses the
-  standard kernel and shows recovery.
+  `mudos-helper arm-trial`. That sets Limine's one-shot entry to the kernel
+  that starts normally, and `default_entry` in limine.conf to the other one
+  (the standard kernel on a BC-250, the long-term kernel elsewhere; Limine
+  ignores `bootctl set-default` where limine.conf names a default). If the new
+  kernel reaches home, `trial-ok` puts the default back. If it does not, the
+  next start uses the other kernel and shows recovery.
 
 If the session keeps failing, `mudos-recovery.service` runs
 `mudos-shell --recovery` straight on KMS (eglfs). If that fails too, tty2

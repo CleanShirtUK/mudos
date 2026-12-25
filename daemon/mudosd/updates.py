@@ -415,7 +415,8 @@ class Updates:
             # The helper restarts the console once the restore succeeded.
             await procutil.run_helper(f"restore-snapshot:{self.snapshot}", timeout=1500)
         except procutil.CommandError as err:
-            raise RpcError(f"Could not restore Snapshot #{self.snapshot}: {err}") from err
+            log.warning("snapshot %s was not restored: %s", self.snapshot, err)
+            raise RpcError("This version could not be kept. The console still runs it for now. Try again.") from err
         finally:
             self._restoring = False
             self._push()
