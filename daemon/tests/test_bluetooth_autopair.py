@@ -20,13 +20,19 @@ def fake_system():
 class Loop(unittest.TestCase):
     """The real loop on a made-up clock: every sleep and command only moves it."""
 
-    def run_for(self, seconds, connect, unplugged=10**6):
+    def run_for(self, seconds, connect, unplugged=10**6, scan=None):
         sysm, sent = fake_system()
         clock = [1000.0]
+        scans = []
         tries = []
 
         async def command(cmd, **_kw):
-            clock[0] += 5 if "scan" in cmd else 0
+            if "scan" in cmd:
+                scans.append(clock[0])
+                took, code = scan(len(scans)) if scan else (5, 0)
+                clock[0] += took
+                if code:
+                    raise system.procutil.CommandError(cmd, code, "Failed to start discovery")
             return "Powered: yes" if cmd[-1] == "show" and clock[0] < 1000 + unplugged else ""
 
         async def sleep(s):
@@ -83,6 +89,21 @@ class Loop(unittest.TestCase):
         _tries, sent = self.run_for(300, fails, unplugged=60)
         self.assertEqual(sent[-1][0], "bluetooth.searchStopped")
 
+    async def never(self, _n):
+        raise RpcError("no answer")
+
+    def test_a_scan_refused_again_and_again_ends_the_search(self):
+        # The adapter says it is on, but every scan fails at once: both screens
+        # said "Searching…" for ever.
+        _tries, sent = self.run_for(300, self.never, scan=lambda _n: (0, 1))
+        self.assertEqual([m for m, _p in sent].count("bluetooth.searchStopped"), 1)
+        self.assertEqual(sent[-1][0], "bluetooth.searchStopped")
+
+    def test_one_refused_scan_or_a_bad_exit_after_searching_does_not(self):
+        for scan in (lambda n: (0, 1) if n % 3 else (5, 0), lambda _n: (5, 1)):
+            _tries, sent = self.run_for(300, self.never, scan=scan)
+            self.assertNotIn("bluetooth.searchStopped", [m for m, _p in sent])
+
 
 class Search(unittest.IsolatedAsyncioTestCase):
     """Who asked for the search, and whether there is anything to search with."""
@@ -131,6 +152,24 @@ class Search(unittest.IsolatedAsyncioTestCase):
         self.gate.set()
         self.assertFalse((await start)["active"])
         self.assertFalse(self.searching())
+
+    async def test_an_older_request_that_fails_leaves_the_newer_one(self):
+        # Search, Stop, Search with an adapter slow to wake: the first one's
+        # failure took the second one's place away.
+        first = self.gate = asyncio.Event()
+        older = asyncio.create_task(self.sysm.rpc_bluetooth_auto_pair(True, "page"))
+        await asyncio.sleep(0)
+        await self.sysm.rpc_bluetooth_auto_pair(False, "page")
+        second = self.gate = asyncio.Event()
+        newer = asyncio.create_task(self.sysm.rpc_bluetooth_auto_pair(True, "page"))
+        await asyncio.sleep(0)
+        self.powered = "no"
+        first.set()
+        self.assertFalse((await older)["active"])
+        self.powered = "yes"
+        second.set()
+        self.assertTrue((await newer)["active"])
+        self.assertTrue(self.searching())
 
     async def test_a_new_shell_starts_with_nobody_asking(self):
         await self.sysm.rpc_bluetooth_auto_pair(True, "page")

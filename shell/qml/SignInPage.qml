@@ -104,15 +104,20 @@ SubPage {
     // (or this console has no Valve client).
     function accountDone(p) {
         if (page.twoStep && p.client && !p.client.signedIn && p.client.qr) {
+            // Left with B just before the answer came: no second code for nobody.
+            // (Under another page it is still in the stack, and goes on.)
+            const stack = page.StackView.view
+            if (!stack || !stack.find(item => item === page)) { page.done(page.withoutClient); return }
             page.shell.toast(qsTr("One more code to scan"), "good")
             page.startClient()
             return
         }
         done(qsTr("Signed in to %1").arg(p.name))
     }
+    readonly property string withoutClient: qsTr("Signed in to %1. Some games need the second code: do it later in System › Accounts.").arg(provider.name || "")
     function skipClient() {
         Backend.call("library.cancelClientSignIn", { provider: provider.id })
-        done(qsTr("Signed in to %1. Some games need the second code: do it later in System › Accounts.").arg(provider.name))
+        done(page.withoutClient)
     }
     Keys.onPressed: (event) => {
         if (page.canRetry && Buttons.is(event, Buttons.a)) {

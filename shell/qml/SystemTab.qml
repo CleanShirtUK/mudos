@@ -25,8 +25,8 @@ FocusScope {
     Connections {
         target: Backend
         function onNotification(method, params) {
-            if (method === "remote.changed") tab.remote = params
-            else if (method === "updates.changed") tab.updates = params
+            if (method === "remote.changed") { tab.remote = params; tab.told("remote") }
+            else if (method === "updates.changed") { tab.updates = params; tab.told("updates") }
         }
     }
     property var runnersInfo: ({ installed: [], defaultProton: "" })
@@ -52,9 +52,14 @@ FocusScope {
         if (!known[name]) known = Object.assign({}, known, { [name]: true })
         if (!!failed[name] !== !!bad) failed = Object.assign({}, failed, { [name]: !!bad })
     }
+    // The newest question or news about each: an older question's answer is not kept.
+    property var newest: ({})
+    function told(name) { newest[name] = (newest[name] || 0) + 1; arrived(name, false) }
     // Asks, keeps a good answer (an older one stays, if there is one).
     function read(name, method, keep) {
+        const mine = newest[name] = (newest[name] || 0) + 1
         Backend.call(method, {}, (r, e) => {
+            if (mine !== tab.newest[name]) return
             const good = !e && !!r
             if (good) keep(r)
             tab.arrived(name, !good)

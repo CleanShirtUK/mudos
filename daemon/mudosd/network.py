@@ -167,15 +167,18 @@ class NetworkService:
             self.ctx.rpc.notify("network.changed", status)
 
     async def rpc_status(self) -> dict[str, Any]:
+        unread = {
+            "available": False, "state": "unknown", "online": False, "wifiEnabled": False,
+            "hasWifi": False, "connection": "", "kind": "", "address": "", "signal": 0,
+        }
         if not shutil.which("nmcli"):
-            return {
-                "available": False, "state": "unknown", "online": False, "wifiEnabled": False,
-                "hasWifi": False, "connection": "", "kind": "", "address": "", "signal": 0,
-            }
+            return unread
         rc_r, out_r, _ = await _nmcli("radio", "wifi", timeout=5)
         wifi_enabled = rc_r == 0 and out_r.strip().lower() == "enabled"
 
         rc_d, out_d, _ = await _nmcli("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", timeout=5)
+        if rc_d != 0:       # NetworkManager stopped or stuck: that is not "no Wi-Fi"
+            return unread
         has_wifi = False
         online = False
         connecting = False

@@ -25,12 +25,14 @@ FocusScope {
         root.qrUrl = ""             // the phone's list needs the same search
         root.statusText = text
     }
+    property int search: 0           // an answer to an earlier search is not this one's
     function startPairing() {
+        const mine = ++search
         statusText = searching
         btAvailable = true
         Backend.call("system.bluetoothAutoPair", { active: true, owner: "screen" }, (r, err) => {
             // {active, error}: not active when there is no Bluetooth to search with.
-            if (!root.visible || (!err && r && r.active !== false)) return
+            if (mine !== root.search || !root.visible || (!err && r && r.active !== false)) return
             root.notSearching(err ? qsTr("Mudos can't search for controllers now. Plug one in with a cable, or use a USB receiver.") : root.noBluetooth)
         })
         Backend.call("companion.controllerPairLink", {}, (r, err) => {
