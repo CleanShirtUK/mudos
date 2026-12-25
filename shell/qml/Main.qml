@@ -1026,10 +1026,25 @@ Window {
     // Only apply changes from the daemon, so freeze/thaw updates preserve a
     // player's manual choice of Controls for this session.
     property string announcedProfileId: ""
+    property bool announcedPointer: false
+    property var profileBeforePointer: null
     onRunningChanged: {
         Gamescope.quietWindows = running && running.quiet ? running.quiet : []
         const prof = running && running.gamepadProfile
         const id = prof ? prof.id : ""
+        const isPointer = !!(running && running.pointer)
+        if (runningId && isPointer && !announcedPointer) {
+            profileBeforePointer = activeGamepadProfile
+        }
+        const leavingPointer = runningId && !isPointer && announcedPointer
+        announcedPointer = runningId ? isPointer : false
+        if (leavingPointer) {
+            const restore = profileBeforePointer
+            profileBeforePointer = null
+            announcedProfileId = id
+            applyGamepadProfile(restore || prof || gamepadProfiles[0])
+            return
+        }
         if (id !== announcedProfileId) {
             announcedProfileId = id
             if (runningId) applyGamepadProfile(prof || gamepadProfiles[0])
@@ -1038,6 +1053,8 @@ Window {
 
     onRunningIdChanged: {
         gameControlsOverride = null
+        profileBeforePointer = null
+        announcedPointer = !!(running && running.pointer)
         emulatorRows = []
         refreshEmulatorSettings()
         loadRunningAchievements()

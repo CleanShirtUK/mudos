@@ -187,6 +187,90 @@ class Catalogue(unittest.TestCase):
             self.assertEqual([r["id"] for r in romm.rom_index()], [1])
             self.assertGreaterEqual(len(logged.output), len(bad_rows) + 3)
 
+    def test_malformed_slug_and_size_rows_do_not_break_db_or_ports(self):
+        import asyncio
+        import json
+        from types import SimpleNamespace
+        from mudosd.db import Database
+        from mudosd.providers.ports import PortsProvider
+        from mudosd.providers.romm import RommProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = Database(root / "mudos.db")
+            self.addCleanup(db.conn.close)
+            emu = EmulationProvider.__new__(EmulationProvider)
+            emu.systems = {}
+            ctx = SimpleNamespace(
+                paths=SimpleNamespace(data=root, install_root=lambda pid: root / pid,
+                                      provider_config=lambda pid: root / "cfg" / pid),
+                library=SimpleNamespace(provider=lambda pid: emu, providers={}),
+                db=db,
+                rpc=SimpleNamespace(notify=lambda _m, _p: None))
+            romm = RommProvider(ctx)
+            romm._auth = lambda: {"url": "https://romm.test", "token": "t"}
+            huge_json = json.loads('{"fs_size_bytes": 1e999}')["fs_size_bytes"]
+            good = {"id": 10, "name": "Good ROM", "fs_name": "Good.n64", "platform_id": 2,
+                    "fs_size_bytes": (1 << 63) - 1}
+            good_unmapped = {"id": 11, "name": "Bad Platform Game", "fs_name": "Other.bin",
+                             "platform_id": 1, "fs_size_bytes": 100}
+            bad_rows = [
+                {**good, "id": 20, "fs_size_bytes": 1 << 63},
+                {**good, "id": 21, "fs_size_bytes": huge_json},
+                {**good, "id": 22, "fs_size_bytes": float("nan")},
+                {**good, "id": 23, "fs_size_bytes": -1},
+                {**good, "id": 24, "fs_size_bytes": True},
+                {**good, "id": 25, "fs_size_bytes": False},
+                {**good, "id": 26, "fs_size_bytes": 1e20},
+                {**good, "id": 27, "fs_size_bytes": "1e999"},
+                # Invalid size on a non-emulated platform must still be excluded from index.
+                {**good_unmapped, "id": 28, "platform_id": 3, "fs_size_bytes": 1 << 63},
+            ]
+            answers = {
+                "/api/platforms": [
+                    {"id": 1, "slug": ["n64"], "fs_slug": "n64", "rom_count": 1},
+                    {"id": 4, "slug": "n64", "fs_slug": ["bad"], "rom_count": 1},
+                    {"id": 5, "slug": None, "fs_slug": "n64", "rom_count": 1},
+                    {"id": 2, "slug": "n64", "fs_slug": "n64", "rom_count": 1},
+                    {"id": 3, "slug": "ps4", "fs_slug": "ps4", "rom_count": 1},
+                ],
+            }
+            romm._get_json = lambda path, auth=None: answers.get(path) or {
+                "items": [*bad_rows, good_unmapped, good], "total": len(bad_rows) + 2,
+            }
+            with self.assertLogs("mudosd.providers.romm", "WARNING"):
+                entries = asyncio.run(romm.catalogue())
+
+            self.assertEqual([e["key"] for e in entries], ["10"])
+            index = romm.rom_index()
+            self.assertEqual([r["id"] for r in index], [11, 10])
+            self.assertTrue(all(isinstance(r["platform"], str) for r in index))
+            self.assertEqual(index[0]["platform"], "")
+
+            # Consumer 1: SQLite insertion must succeed without OverflowError.
+            db.sync_provider("romm", entries)
+            stored = db.games("romm")
+            self.assertEqual([g["key"] for g in stored], ["10"])
+            self.assertEqual(stored[0]["download_size"], (1 << 63) - 1)
+
+            # Consumer 2: PortsProvider._romm_match must succeed without TypeError.
+            ports = PortsProvider.__new__(PortsProvider)
+            hit = ports._romm_match(
+                {"consoles": ["n64"], "games": [{"title": "Good ROM"}]},
+                {"extensions": ["n64"]},
+                index,
+            )
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["id"], 10)
+
+            # Reloading a persisted index containing a list platform drops the bad row.
+            (root / "romm-index.json").write_text(json.dumps([
+                {"id": 99, "name": "Corrupt", "file": "Corrupt.n64", "platform": ["n64"], "size": 10},
+                {"id": 10, "name": "Good ROM", "file": "Good.n64", "platform": "n64", "size": 10},
+            ]))
+            romm._index = None
+            self.assertEqual([r["id"] for r in romm.rom_index()], [10])
+
 class DiscListOnlyTest(unittest.TestCase):
     """RomM's Valkyrie Profile is a folder with only its 72-byte .m3u: the
     discs it names are not on the server, so it says so instead of

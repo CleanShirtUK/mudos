@@ -672,6 +672,8 @@ class UnfinishedInstall(unittest.TestCase):
                 doubt(sh)
                 self.refused(sh)
 
+    DEV_SSH_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMudosTestDevKey dev@mudos\n"
+
     WRITTEN = {
         "MUDOS-ESP": ["EFI/BOOT/BOOTX64.EFI", "EFI/limine/limine_x64.efi", "EFI/mudos/installer.efi", "limine.conf",
                       "limine.conf.old", "amd-ucode.img", f"{'ab' * 16}/linux-cachyos/vmlinuz",
@@ -679,9 +681,24 @@ class UnfinishedInstall(unittest.TestCase):
         "MUDOS-ROOT": ["@/usr/bin/bash", "@/etc/skel/.bashrc", "@/etc/skel/.config/fish/config.fish", "@/srv/http/",
                        "@/root/.ssh/authorized_keys", "@log/pacman.log", "@swap/swapfile", "@cache/", "@tmp/",
                        "@home/mudos/.bashrc", "@home/mudos/.config/fish/config.fish",
-                       "@home/mudos/.local/share/flatpak/repo/config", "@home/mudos/.ssh/authorized_keys"],
+                       "@home/mudos/.local/share/flatpak/.changed",
+                       "@home/mudos/.local/share/flatpak/repo/config",
+                       "@home/mudos/.local/share/flatpak/repo/flathub.trustedkeys.gpg",
+                       "@home/mudos/.local/share/flatpak/repo/tmp/cache/summaries/flathub.idx",
+                       "@home/mudos/.local/share/flatpak/repo/tmp/cache/summaries/flathub.idx.sig",
+                       f"@home/mudos/.local/share/flatpak/repo/tmp/cache/summaries/flathub-x86_64-{'ab' * 32}.sub",
+                       "@home/mudos/.ssh/authorized_keys"],
         "MUDOS-RECOVERY": ["lost+found/", "versions/v1/manifest.json", "current", "installation.json"],
     }
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        dev_keys = Path(td.name) / "authorized_keys"
+        dev_keys.write_text(self.DEV_SSH_KEY)
+        p = patch.object(dualboot, "DEV_SSH_KEYS", dev_keys)
+        p.start()
+        self.addCleanup(p.stop)
 
     def installed(self):
         """Cut off with everything on it but the boot entry."""
@@ -691,7 +708,9 @@ class UnfinishedInstall(unittest.TestCase):
                 p.fstype, p.uuid = dualboot.FS_TYPES[p.partlabel], plan.filesystems[p.partlabel]
         sh.holds = {k: list(v) for k, v in self.WRITTEN.items()}
         sh.text = {"@/etc/machine-id": "ab" * 16 + "\n", "@/usr/share/limine/BOOTX64.EFI": "limine",
-                   "EFI/BOOT/BOOTX64.EFI": "limine"}
+                   "EFI/BOOT/BOOTX64.EFI": "limine",
+                   "@/root/.ssh/authorized_keys": self.DEV_SSH_KEY,
+                   "@home/mudos/.ssh/authorized_keys": self.DEV_SSH_KEY}
         sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
         return sh
 
@@ -1354,6 +1373,15 @@ class DualbootVmCheckWording(unittest.TestCase):
 class RootAndSkelSafetyTest(unittest.TestCase):
     """Regression tests for dev11 review #1 and #3."""
 
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        dev_keys = Path(td.name) / "authorized_keys"
+        dev_keys.write_text(UnfinishedInstall.DEV_SSH_KEY)
+        p = patch.object(dualboot, "DEV_SSH_KEYS", dev_keys)
+        p.start()
+        self.addCleanup(p.stop)
+
     def _installed_with_marker(self):
         sh = cachyos(free_gib=100)
         plan = dualboot.plan_alongside(dualboot.inspect(DISK, sh), sh)
@@ -1363,7 +1391,9 @@ class RootAndSkelSafetyTest(unittest.TestCase):
                 p.fstype, p.uuid = dualboot.FS_TYPES[p.partlabel], plan.filesystems[p.partlabel]
         sh.holds = {k: list(v) for k, v in UnfinishedInstall.WRITTEN.items()}
         sh.text = {"@/etc/machine-id": "ab" * 16 + "\n", "@/usr/share/limine/BOOTX64.EFI": "limine",
-                   "EFI/BOOT/BOOTX64.EFI": "limine"}
+                   "EFI/BOOT/BOOTX64.EFI": "limine",
+                   "@/root/.ssh/authorized_keys": UnfinishedInstall.DEV_SSH_KEY,
+                   "@home/mudos/.ssh/authorized_keys": UnfinishedInstall.DEV_SSH_KEY}
         sh.holds["MUDOS-ROOT"] += ["@/etc/machine-id", "@/usr/share/limine/BOOTX64.EFI"]
         return sh
 
@@ -1400,7 +1430,7 @@ class RootAndSkelSafetyTest(unittest.TestCase):
             root_ssh.mkdir(parents=True)
             (skel / ".bashrc").write_text("export FOO=1\n")
             (home / ".bashrc").write_text("export FOO=1\n")
-            (root_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA\n")
+            (root_ssh / "authorized_keys").write_text(UnfinishedInstall.DEV_SSH_KEY)
             self.assertEqual(dualboot._other_on_root(top), "")
 
             # Modified player .bashrc matching skel name only.
@@ -1442,7 +1472,7 @@ class RootAndSkelSafetyTest(unittest.TestCase):
             root_ssh.mkdir(parents=True)
             (skel / ".bashrc").write_text("export FOO=1\n")
             (home / ".bashrc").write_text("export FOO=1\n")
-            (root_ssh / "authorized_keys").write_text("ssh-ed25519 AAAA\n")
+            (root_ssh / "authorized_keys").write_text(UnfinishedInstall.DEV_SSH_KEY)
 
             real_open = os.open
 
@@ -1485,3 +1515,48 @@ class RootAndSkelSafetyTest(unittest.TestCase):
         self.assertIn("home/.bashrc", out["reason"])
         self.assertNotIn("own partition tool", out["reason"])
         self._refused(sh)
+
+    def test_edited_or_unproven_authorized_keys_block_removal(self):
+        for target in ("@/root/.ssh/authorized_keys", "@home/mudos/.ssh/authorized_keys"):
+            with self.subTest(target=target):
+                sh = self._installed_with_marker()
+                sh.text[target] = "ssh-ed25519 AAAA user@laptop\n"
+                out = self._look(sh)
+                self.assertIsNone(out["unfinished"])
+                self.assertIn("may hold a Mudos with games and saves", out["reason"])
+                self._refused(sh)
+
+        # Release / non-dev image has no installer dev SSH key material: any key blocks removal.
+        missing = Path("/nonexistent/mudos-dev-authorized-keys")
+        with patch.object(dualboot, "DEV_SSH_KEYS", missing):
+            sh = self._installed_with_marker()
+            out = self._look(sh)
+            self.assertIsNone(out["unfinished"])
+            self.assertIn("may hold a Mudos with games and saves", out["reason"])
+            self._refused(sh)
+
+            # Without SSH keys on a non-dev image, clean installer files are still removable.
+            sh_clean = self._installed_with_marker()
+            sh_clean.holds["MUDOS-ROOT"] = [
+                f for f in sh_clean.holds["MUDOS-ROOT"] if not f.endswith(".ssh/authorized_keys")
+            ]
+            self.assertIsNotNone(self._look(sh_clean)["unfinished"])
+            dualboot.remove_unfinished(DISK, sh_clean)
+
+    def test_unexpected_flatpak_files_block_removal(self):
+        for entry in (
+            "@home/mudos/.local/share/flatpak/save.dat",
+            "@home/mudos/.local/share/flatpak/repo/save.dat",
+            "@home/mudos/.local/share/flatpak/repo/tmp/cache/summaries/other.idx",
+            "@home/mudos/.local/share/flatpak/repo/tmp/cache/summaries/flathub-x86_64-notahash.sub",
+            "@home/mudos/.local/share/flatpak/overrides/global",
+            "@home/mudos/.cache/flatpak/notes.txt",
+        ):
+            with self.subTest(entry=entry):
+                sh = self._installed_with_marker()
+                sh.holds["MUDOS-ROOT"].append(entry)
+                sh.text[entry] = "player data"
+                out = self._look(sh)
+                self.assertIsNone(out["unfinished"])
+                self.assertIn("may hold a Mudos with games and saves", out["reason"])
+                self._refused(sh)
