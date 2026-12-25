@@ -188,10 +188,10 @@ Installation Mode.
 image built from `8f786cff` or newer (B38).
 1. Press **Install Mudos Alongside**.
 2. Watch the stages: *Making room for Mudos…* (Variant S; may take minutes) or
-   *Partitioning & formatting drive…*, then packages, *Installing Mudos
-   Console*, *Keeping a clean installer on disk…* (or *Skipping the on-disk
-   installer…* under 64 GiB), *Adding Mudos to the firmware boot menu…*,
-   *Installation complete!*
+   *Preparing the drive…*, *Downloading and installing the system…*,
+   *Installing Mudos…*, *Keeping an installer on the drive…* (*Almost
+   there…* instead under 64 GiB), *Adding Mudos to the PC's boot menu…*,
+   *Mudos is installed*
 3. Before restarting, open a text console if available (Ctrl+Alt+F2) and
    copy `/tmp/mudos-install.log` to another USB. Check *Copied
    MUDOS-SEED/mudos-seed.json* and *Copied MUDOS-SEED/mudos-accounts.enc*.

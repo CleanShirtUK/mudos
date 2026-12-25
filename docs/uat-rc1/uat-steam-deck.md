@@ -88,10 +88,9 @@ to Installation Mode.
 ### SD-05 — Full install, seed and recovery capture
 **Preconditions:** SD-04 erase confirmation ready; backup complete and seeded stick
 inserted, its image built from `8f786cff` or newer (B38).
-1. Confirm. Watch: *Partitioning & formatting drive…*, packages, *Installing
-   Mudos Console & hardware profile…*, **Keeping a clean installer on
-   disk…** (*Creating the offline recovery image*), *Applying pre-seeded USB
-   configuration…*, *Installation complete!*
+1. Confirm. Watch: *Preparing the drive…*, *Downloading and installing the
+   system…*, *Installing Mudos…*, **Keeping an installer on the drive…**,
+   *Copying your settings…*, *Mudos is installed*
 2. Copy `/tmp/mudos-install.log` off before restarting. Check the log for
    *Copied MUDOS-SEED/mudos-seed.json*, *Copied MUDOS-SEED/mudos-accounts.enc*
    and *Removed the accounts from the USB stick (one-time).*

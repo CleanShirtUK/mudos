@@ -119,7 +119,7 @@ to its login screen with linked accounts; a row stays *not signed in*.
 ### DSK-10 — Unified library
 **Preconditions:** Desktop updated; onboarding completed or skipped; restore the
 original profile if needed.
-1. Sign in or link: Steam, Epic, GOG, EA, Ubisoft, Battle.net; enable Flatpak
+1. Sign in or link: Steam, Epic, GOG, EA, Ubisoft, Battle.net; enable Flathub
    games, emulation (ROM folder) and Ports.
 2. Open **Home** / Library and filter by each source.
 
@@ -133,7 +133,7 @@ errors.
 ### DSK-11 — Launch games
 **Preconditions:** Test games are installed or ready to install in each available source.
 1. Launch: a native Steam game, a Proton Steam game, an Epic game, a GOG game,
-   an emulated ROM, a native port, a Flatpak game.
+   an emulated ROM, a native port, a Flathub game.
 2. Quit each from inside the game.
 
 **Pass:** Each starts (Proton/umu runtime set up automatically) and Desktop
