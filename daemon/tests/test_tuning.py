@@ -33,6 +33,13 @@ class TuningTests(unittest.TestCase):
         ctx.library = Library(ctx, [DummyProv(ctx)])
         return ctx
 
+    def test_a_kept_answer_with_dots_is_read_with_commas(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            ctx.tuning._cache = {"steam:1": {"fetched": 1, "data": {"summary": "Proton-XO \u00b7 GameMode"}}}
+            ctx.tuning._save_cache()
+            self.assertEqual(TuningDatabase(ctx)._cache["steam:1"]["data"]["summary"], "Proton-XO, GameMode")
+
     def test_toggles_translate_to_env_and_gamemode(self):
         with tempfile.TemporaryDirectory() as td:
             ctx = self._make_ctx(Path(td), profile="bc250")

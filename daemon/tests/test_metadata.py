@@ -126,6 +126,10 @@ class Merge(unittest.TestCase):
         self.assertEqual(public_game(g)["customArt"], ["hero"])
         self.assertTrue(public_game(g)["favourite"])
 
+    def test_facts_stored_with_a_dot_are_shown_with_a_comma(self):
+        g = public_game(self.game(extra={"source": "RomM \u00b7 Arcade", "subheading": "Harbour \u00b7 Native PC Port"}))
+        self.assertEqual((g["source"], g["subheading"]), ("RomM, Arcade", "Harbour, Native PC Port"))
+
     def test_store_info_wins(self):
         g = self.game(extra={"description": "store says", "info": {"genres": ["RPG"]}},
                       meta={"summary": "igdb says", "genres": ["Action"], "year": 1999})

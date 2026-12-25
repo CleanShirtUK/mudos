@@ -127,6 +127,12 @@ def play_via(game: dict) -> str:
     return ports[0] if ports and (choice or not game["installed"]) else ""
 
 
+def _undotted(text: str) -> str:
+    """Entries stored before facts were told apart by commas have "RomM · Arcade",
+    and keep it until their store is read again (never, while it can't be reached)."""
+    return text.replace(" \u00b7 ", ", ")
+
+
 def public_game(game: dict, storage=None, compat=None) -> dict:
     """The fields the UI needs; provider-private ``extra`` stays in the daemon."""
     info = merged_info(game)
@@ -220,9 +226,9 @@ def public_game(game: dict, storage=None, compat=None) -> dict:
         "warning": game["extra"].get("warning", ""),
         # What to call where the game comes from, when not just the provider
         # (emulation: the system, e.g. "Game Boy Color").
-        "source": game["extra"].get("source", ""),
+        "source": _undotted(game["extra"].get("source", "")),
         "designation": game["extra"].get("designation", ""),
-        "subheading": game["extra"].get("subheading", ""),
+        "subheading": _undotted(game["extra"].get("subheading", "")),
         # Not a game: a tool the console uses (Lossless Scaling, for frame
         # generation). Kept out of Library and Available.
         "tool": game["id"] in TOOLS,

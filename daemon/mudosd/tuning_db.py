@@ -99,7 +99,7 @@ class TuningDatabase:
 
     def _load_cache(self) -> dict[str, dict[str, Any]]:
         try:
-            data = json.loads(self._cache_path.read_text())
+            data = json.loads(self._cache_path.read_text().replace(" \\u00b7 ", ", "))   # texts from before 24 December 2026
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
