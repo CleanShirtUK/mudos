@@ -7,13 +7,13 @@ These captures use `MUDOS_READONLY=1`, `MUDOS_PREVIEW_SHOTS`, `QT_QUICK_BACKEND=
 - [x] Liquid Home (`home-liquid.webp`)
 - [x] Blades Home (`home-blades.webp`), offscreen rendering
 - [x] Library (`library.webp`)
-- [x] Available native versions / View All (`available.webp`)
-- [x] Available EA app View All with Game Pass / Unsupported badges (`available-badges.webp`)
+- [x] Ready to install, Remade classics (`available.webp`)
+- [x] Ready to install, EA app games with Game Pass and Unsupported badges (`available-badges.webp`)
 - [x] Game details with Play, Mods and Install Northstar (`game-detail.webp`)
 - [x] Guide (`guide.webp`) and controller diagram (`controls.webp`)
 - [x] Updates with separate Mudos and system update entries (`updates.webp`)
 - [x] Files from phone or computer with QR code, sample address and six-character pairing code (`files.webp`)
-- [x] BC-250 Hardware tuning (`bc250.webp`)
+- [x] BC-250 hardware tuning (`bc250.webp`)
 - [x] Recovery (`recovery.webp`)
 
 ## Replace or add during physical UAT

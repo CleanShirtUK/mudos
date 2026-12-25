@@ -63,7 +63,7 @@ The teams behind each native port and recompilation in the Quiver catalogue dese
 
 | Project | Contribution |
 | --- | --- |
-| [Ludusavi](https://github.com/mtkennerly/ludusavi), [rclone](https://rclone.org/) | Game-save discovery, local backups and remote Home Saves. |
+| [Ludusavi](https://github.com/mtkennerly/ludusavi), [rclone](https://rclone.org/) | Find saved games and back them up on the console or another computer. |
 | [RetroAchievements](https://retroachievements.org/) | Achievement sets and progress for emulated games. |
 | [IGDB](https://api-docs.igdb.com/), [SteamGridDB](https://www.steamgriddb.com/), [Libretro thumbnails](https://thumbnails.libretro.com/) | Game information, cover art and images. |
 | [Fluxer](https://fluxer.com/), [Discord Social SDK](https://discord.com/developers/docs/social-sdk/index.html) | Friends, direct messages and social integration (Discord support is optional). |
@@ -71,7 +71,7 @@ The teams behind each native port and recompilation in the Quiver catalogue dese
 | [Python](https://www.python.org/), [SQLite](https://www.sqlite.org/), [PyYAML](https://pyyaml.org/), [websockets](https://github.com/python-websockets/websockets), [libqrencode](https://github.com/fukuchi/libqrencode) | Console service, data persistence, network integrations and QR codes. |
 | [Inter](https://rsms.me/inter/), [Noto](https://fonts.google.com/noto), [Adwaita icons](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) | Typography and desktop iconography. |
 
-Home Saves can also use the player's [Google Drive](https://drive.google.com/), [Dropbox](https://www.dropbox.com/), [OneDrive](https://onedrive.live.com/) and other supported destinations when configured.
+**Saves** can also copy files to your [Google Drive](https://drive.google.com/), [Dropbox](https://www.dropbox.com/), [OneDrive](https://onedrive.live.com/) or another service you set up.
 
 ## ASRock BC-250 community stack
 

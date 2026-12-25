@@ -19,7 +19,7 @@ All three builds install the complete CachyOS-based Mudos OS gaming system.
 
 Mudos Desktop is the companion game launcher and **recommended way to create your Mudos OS installer USB on Linux**. Its USB Stick Creator can prepare Wi-Fi, time zone, theme, API keys and Home Saves on the `MUDOS-SEED` partition, and pre-sign you in to Epic Games, GOG, EA, Battle.net, Ubisoft Connect, Xbox / Game Pass, Discord and Fluxer. Sign-ins are prepared in a staging area for the new console and carried in `mudos-accounts.enc`, encrypted with a six-digit PIN. With **One-time stick** enabled, the installer removes the encrypted bundle from the USB after copying it.
 
-On first boot, enter the PIN once to import the accounts and delete the console's encrypted copy. Steam has its own setup step with two Steam Guard QR approvals for library access and downloads, followed by Valve's background DRM runtime. You can skip Steam or its second approval and finish later. Manual flashing with balenaEtcher, Rufus or `dd` is also supported on the appropriate computer, with Wi-Fi and accounts set up on the console.
+At **Unlock your accounts**, enter your six-digit PIN to copy the accounts from your USB stick. At **Steam**, choose **Scan the codes** and approve them in the Steam app. Choose **Skip for now** to skip both codes or press **X** on the second to finish later. If you made the stick by hand, set up Wi-Fi and sign in on the console.
 
 See [Mudos Desktop installation](getting-started/install.md#installing-mudos-desktop-instead-of-mudos-os) and [make a bootable USB](getting-started/install.md#make-a-bootable-usb).
 
@@ -28,9 +28,9 @@ See [Mudos Desktop installation](getting-started/install.md#installing-mudos-des
 1. [Check your hardware and prepare a USB stick](getting-started/requirements.md).
 2. [Install Mudos OS and finish setup](getting-started/install.md).
 3. [Connect the stores you use](games/stores.md).
-4. Open **Available**, select a game you own and install it. When the download finishes, open **Library** to play.
+4. Open **Ready to install**, select a game you own and install it. When the download finishes, open **Library** to play.
 
-Already installed? Learn the [controller shortcuts](everyday/navigation.md), [send over your ROMs](connected/files.md), or set up [Home Saves](connected/saves.md).
+Already installed? Learn the [controller shortcuts](everyday/navigation.md), [send over your ROMs](connected/files.md), or set up [Saves](connected/saves.md).
 
 !!! info "Powered by"
     Mudos brings together [CachyOS](https://cachyos.org/), [Arch Linux](https://archlinux.org/), [Gamescope](https://github.com/ValveSoftware/gamescope), [Qt](https://www.qt.io/) and a community of game, compatibility and emulation projects. See the [full credits](credits.md).

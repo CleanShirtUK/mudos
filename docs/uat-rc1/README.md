@@ -8,7 +8,7 @@ ones passed (for example, store cases assume onboarding is done).
 | Script | Platform | Install path under test |
 |---|---|---|
 | [uat-desktop.md](uat-desktop.md) | Mudos Desktop on a Linux PC (CachyOS) | Update the existing Desktop install, launcher, USB Stick Creator |
-| [uat-bc250.md](uat-bc250.md) | ASRock BC-250 | **Update Mudos** to the RC before factory restore from **System › Reset**; verify the build again after restore |
+| [uat-bc250.md](uat-bc250.md) | ASRock BC-250 | **Update Mudos** to the RC before factory restore from **System › Advanced › Reset**; verify the build again after restore |
 | [uat-steam-deck.md](uat-steam-deck.md) | Steam Deck (LCD or OLED) | USB stick from Mudos Desktop, full-disk (erase) install |
 | [uat-generic-pc.md](uat-generic-pc.md) | Generic desktop PC (AMD / Intel / NVIDIA) | USB stick from Mudos Desktop, **Install alongside existing OS** next to CachyOS |
 
@@ -19,7 +19,7 @@ ones passed (for example, store cases assume onboarding is done).
 | Release | `v2026.12.22-dev.8` (Dev channel pre-release) — record the exact tag you used |
 | Images | Fresh `mudos-pc-*.iso`, `mudos-handheld-*.iso`, `mudos-bc250-*.iso` built from `8918058` or newer |
 | Desktop | `mudos-desktop-v2026.12.22-dev.8` bundle, or `./desktop/install-desktop.sh --user` from the same commit |
-| Commit | `8918058` or newer (the exact commit is in the release notes) — verify in **System › Updates › Mudos** on a console and in the release notes |
+| Commit | `8918058` or newer. Check **System › Console › About this console › Version**. Match the build to the commit in the release notes. |
 
 Before starting, confirm the Desktop bundle and images used for bare-metal
 USB tests come from the same commit. Fresh ISOs from `8918058` or newer are
@@ -62,12 +62,12 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | Kyty (PS5) | — | ● | — | — |
 | Community clients (ReSkate, Northstar) | — | ● | — | ○ |
 | Guide overlay, Controls, themes | ○ | ● | ● | ● |
-| Available search (`Y: Search`) | — | ● | ○ | ● |
+| Ready to install search (`Y: Search`) | — | ● | ○ | ● |
 | Mods (F9) & Steam Workshop | ● | ● | ○ | ○ |
 | Companion pairing (QR + 6-char code) | — | ● | ● | ● |
 | Updates (Mudos vs System) & snapshots | ● Desktop update | ● | ● | ● |
 | Recovery & factory restore | — | ● | ● on-disk recovery | ○ |
-| Home Saves (Google Drive, SSH) | ○ | ● | ○ | ○ |
+| Saves on the console (Google Drive, SSH), Home Saves on Desktop | ○ | ● | ○ | ○ |
 | Discord / Fluxer account seeding; Fluxer DMs | ● seed | ● DMs | ○ seed unlock | ○ seed unlock |
 | Streaming (Sunshine / Moonlight) | — | ● | ○ | ○ |
 | Housekeeping timers | — | ● | ○ | ○ |
@@ -86,7 +86,7 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
   an owned Steam game that requires Valve's DRM runtime.
 - Keys: SteamGridDB API key, IGDB/Twitch client ID + secret, RomM server URL
   and API token (if testing RomM).
-- An SSH server you control (for Home Saves over SSH) — any Linux box with
+- An SSH server you control (for Saves over SSH) — any Linux box with
   `sshd` and a user account.
 - Two or more game controllers (one Xbox-style, one PlayStation or Nintendo
   style, ideally one Bluetooth and one wired).
@@ -107,7 +107,7 @@ Legend: ● full test on that platform · ○ smoke test only · — not applica
 | A game's output | `journalctl --user -u 'mudos-game-*' -b` |
 | Live installer | `/tmp/mudos-install.log` on the live USB (copy it off before restarting) |
 | Mudos Desktop | Run `~/.local/bin/mudos-desktop` from a terminal and copy its output |
-| Console (any) | **System › Remote access › Save logs** writes a bundle you can copy off |
+| Console (any) | **System › Advanced › Remote access › Save logs** writes a bundle you can copy off |
 
 ## Bug report template
 

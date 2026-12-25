@@ -7,10 +7,10 @@ RomM is a self-hosted ROM manager and web server you can run on a home server, N
 ## Option 1 — Connect your RomM library
 
 1. On your RomM server, open **Administration › Client API Tokens**. Create a token for this console and choose **Pair** to get a code.
-2. On Mudos, open **System › Accounts › RomM** and sign in.
+2. On Mudos, open **System › Accounts and saves › Accounts › RomM** and sign in.
 3. Enter **Server address** and the **Pairing code (or the token itself)**. If your server has a different address on your home network, enter **Address at home (optional)**.
 4. Complete sign-in before the code expires. If that happens, generate a fresh code in RomM and try again.
-5. Open **Available** and browse the system shelves. Select the game and install it. Mudos fetches your files and sets up the appropriate emulator. Locate it in Library once ready.
+5. Open **Ready to install** and browse the system shelves. Select the game and install it. Mudos fetches your files and sets up the appropriate emulator. Locate it in Library once ready.
 
 !!! tip "Keep your collection on RomM"
     Mudos can also fetch the emulator's required files from RomM when the matching firmware is present there. Emulated saves can sync with RomM.
@@ -21,7 +21,7 @@ RomM is a self-hosted ROM manager and web server you can run on a home server, N
 2. Pair the device containing the ROM files using the QR or pairing code. See the [file transfer tutorial](../connected/files.md).
 3. From the browser's **Send files** tab, upload your game files. Choose the system when an extension is shared by multiple platforms.
 4. To provide BIOS or firmware, choose **BIOS / firmware** and send the correct files. You can also manage them in **Files**.
-5. After the console sorts the Inbox, go to Available and install the game. If Mudos reports a missing BIOS, key or firmware, send that file and retry.
+5. After the console sorts the Inbox, go to Ready to install and install the game. If Mudos reports a missing BIOS, key or firmware, send that file and retry.
 
 ### Switch example
 

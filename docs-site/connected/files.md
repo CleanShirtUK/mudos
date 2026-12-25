@@ -15,14 +15,14 @@ You can add ROMs, BIOS files and mods, manage your own files, collect screenshot
   <figcaption>Example pairing screen. Use the address and code displayed on your own console.</figcaption>
 </figure>
 
-Paired devices remain authorised. To remove one, return to **Files from phone or computer**, highlight the device and use **A** for **Remove**.
+To unpair a device, open **Files from phone or computer**. Select it under **Paired devices** and press **A** for **Remove**. If it also has remote access, choose **Remove, and end remote access** or **Remove, keep remote access**.
 
 ## Upload and manage files
 
 1. In the browser, choose **Send files**. Select a file type or system when needed, then tap the drop area to choose files or drag files onto it.
 2. Wait for the upload to complete. Mudos sorts supported games, ROMs and BIOS files from the Inbox. Look at the **Waiting in the Inbox** list if a file needs attention.
 3. Choose **Files** to browse ROMs, BIOS, saves, screenshots or logs. Use **Upload here** and **New folder** in a writable location. You can download your files from the browser.
-4. Store-managed game files are managed through the console's Library and Storage pages.
+4. Use **Library** and **System › Console › Storage** to manage games from stores.
 
 ## Add artwork and metadata keys
 

@@ -2,22 +2,22 @@
 
 Mudos is designed to be used with a controller. Move with the D-pad or left stick, press **A** to select and **B** to go back. Follow the button hints along the bottom of the screen, which change depending on the page and connected controller.
 
-## Home, Library, Available and Store
+## Home, Library, Ready to install and Store
 
 Use **LB / RB** to move between the main sections.
 
 | Section | What you can do |
 | --- | --- |
-| **Home** | Jump back into recently played, installed or added games. **A** opens details and **X** plays, resumes or installs the selected game. |
+| **Home** | Open recent games. **A** opens the game's page. **X** plays, resumes or installs the game. |
 | **Library** | Games installed on your console's disk right now, ready to play. Browse them by source or system. |
-| **Available** | Everything your connected accounts and libraries already entitle you to download without another purchase, including owned store games, active Game Pass titles, your RomM ROMs and native versions of games you own. |
+| **Ready to install** | Find games from your stores and libraries. Select **Remade classics** for new versions that use your own game files. |
 | **Store** | Browse, discover or buy games you do not own yet, and find new or free titles for which you do not have the files yet. |
 | **Friends** | See activity and friends from connected services. |
 | **System** | Manage controllers, accounts, storage, updates and appearance. |
-| **Files and downloads** | File transfer and downloads, in System. |
+| **System › Files and downloads** | Send files to the console and check downloads. |
 
 !!! tip "Where should I look for a game?"
-    Open **Library** to play something installed right now. Open **Available** to download a game you already have access to. Open **Store** to discover or acquire new games.
+    Open **Library** to play something installed right now. Open **Ready to install** to download a game you already have access to. Open **Store** to discover or acquire new games.
 
 <figure markdown>
   ![Mudos Home showing recently played game cards](../assets/screenshots/home-liquid.webp)
@@ -31,16 +31,16 @@ Use **LB / RB** to move between the main sections.
 
 ## Search everything available
 
-1. Move to **Available**.
-2. Press **Y** for **Search**. Type the title using the on-screen keyboard.
-3. Select a matching game to open its details and install it. Search includes native versions and the available games from your connected sources.
-4. Press **X** on Available to refresh the stores if an owned game is missing. The **Menu / Start** button opens **Everything available**, which you can browse by group. Each shelf also has a **View All** card.
+1. Move to **Ready to install**.
+2. Press **Y** for **Search**. Enter a title on the keyboard.
+3. Choose a result to open its details. Select **Install** or press **X** on an eligible game.
+4. If a game is missing, press **Menu** for **Options**. Choose **Check for new games**.
 
 ## Choose a theme
 
-1. Open **System › Appearance**.
+1. Open **System › Appearance and display › Appearance**.
 2. Highlight **Liquid** for a translucent, flowing look or **Blades** for a console-style blade layout.
-3. Press **A** when the hint reads **Use theme**. Use **B** for **Done**.
+3. Press **A** for **Use theme**. Press **B** for **Done**.
 
 <figure markdown>
   ![Mudos Home in the Blades theme](../assets/screenshots/home-blades.webp)

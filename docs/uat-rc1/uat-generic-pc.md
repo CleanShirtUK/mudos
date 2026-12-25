@@ -231,8 +231,8 @@ starts Mudos by default.
 ### PC-11 — First Mudos boot
 **Preconditions:** PC-10 boot entries verified; the seeded Console PIN is available.
 1. Let the PC start Mudos.
-2. Advance from Welcome to **From your USB stick**; check seeded account
-   names/count and the six-digit keypad. Leave the PIN entry for PC-20.
+2. At **Welcome**, choose **Get started**. Check **Unlock your accounts** and **From your USB stick**. Check the account
+   names, count and six-digit keypad. Leave the PIN entry for PC-20.
 
 **Pass:** Plymouth Mudos splash, then onboarding within ~2 minutes; the seed
 applied Wi-Fi, time zone and theme (Liquid) without asking; the encrypted
@@ -284,7 +284,7 @@ accessible; then return here.
 1. Boot Mudos → CachyOS → Mudos three times using the firmware boot menu.
 2. In CachyOS, run a kernel update (`sudo pacman -Syu`) if one is available,
    then boot Mudos again.
-3. In Mudos, run **System › Updates › Update system** (PC-40), then boot
+3. In Mudos, run **System › Console › Updates › Update system** (PC-40), then boot
    CachyOS again.
 
 **Pass:** Every boot succeeds; each system's updates touch only its own ESP.
@@ -298,24 +298,23 @@ accessible; then return here.
 
 ### PC-20 — Onboarding
 **Preconditions:** PC-11 seed detected; the Console PIN and Steam Guard phone available.
-1. From **From your USB stick**, use the gamepad keypad to enter one wrong
+1. On **Unlock your accounts**, use the controller to enter one wrong
    six-digit PIN; check the error beside the keypad, then input the correct
    PIN. Verify digits are masked and the hint bar remains clear.
-2. Continue to Steam's single **Two Steam Guard approvals** step. Read the
-   upfront explanation that DRM games require two independent approvals.
-   Choose **Scan the two codes**, approve **Code 1 of 2** (Aurelia/library)
-   on the phone, then watch **Code 2 of 2** (Valve's background runtime)
-   appear. Verify **Skip DRM runtime for now** is visible and legible; use
-   Skip once, then press B from the next step to return to Steam. Choose
-   **Scan code 2 of 2**; check the numbering and approve the second code.
-3. Continue through regional formats and Accounts. Verify Epic, GOG, EA,
+2. Check that **Steam** explains the two approvals on one setup page.
+   Choose **Scan the codes**. Approve **Code 1 of 2** on your phone for
+   the library and downloads. Watch for **Code 2 of 2** to appear.
+   Check that **Skip for now** is easy to read. Press
+   **X** once. Press **B** on the next page to return to **Steam**. Choose
+   **Scan the second code**; check the numbering and approve the second code.
+3. Continue through **Dates and numbers** and **Your accounts**. Verify Epic, GOG, EA,
    Ubisoft, Battle.net, Xbox / Game Pass, Discord and Fluxer are already
-   signed in, and the seeded artwork keys and any RomM, RetroAchievements
-   or Home Saves settings are active. Verify any unseeded Ubisoft Connect
-   or Battle.net runtime is deferred to first play or Accounts.
-4. Finish remaining steps, skipping optional frame generation once. Check
-   Home after the library build, and check Steam's runtime status as its
-   hidden client warms up (launch the DRM game in PC-23).
+   signed in. Check the artwork keys, **RomM**, **RetroAchievements** and
+   **System › Accounts and saves › Saves** for any settings copied from the stick. Check Ubisoft Connect
+   or Battle.net shows **Set up on first play**. Check that each waits until first play or **System › Accounts and saves › Accounts**.
+4. At **Ready to play**, choose **Start playing**. Wait for **All set** or press **A** for **Start playing** when offered.
+   Check Home and **For games that check with Steam** in **System › Accounts and saves › Accounts** while Steam starts
+   in the background. Launch the protected game in PC-23.
 
 **Pass:** Wrong PIN refused with clean layout; correct PIN restores all
 seeded accounts and secret settings without manual typing or daemon restart,
@@ -331,9 +330,8 @@ step, visible runtime login window or setup waits for runtime downloads.
 
 ### PC-21 — GPU, Vulkan and Gamescope sanity
 **Preconditions:** Onboarding completed; native Vulkan and Proton games available.
-1. **System › About this console**: check GPU and driver.
-2. Launch a native Vulkan game and a Proton game; turn on **Performance
-   overlay** from the Guide (Detailed).
+1. **System › Console › About this console**: check GPU and driver.
+2. Launch a native Vulkan game and a Proton game; turn on **Performance overlay** from the Guide (Detailed).
 3. Change **Refresh rate** / resolution if offered and confirm the picture.
 
 **Pass:** Correct GPU listed (NVIDIA: proprietary driver); games run at the
@@ -346,8 +344,8 @@ tearing or black frames on game switch.
 ### PC-22 — Multi-controller
 **Preconditions:** Two controllers and a local co-op game available.
 1. Connect an Xbox-style pad (USB) and a second pad (Bluetooth, pair it via
-   **System › Controllers** / Quick settings › Bluetooth).
-2. **System › Controllers**: check both listed with player numbers; press A on
+   **System › Console › Controllers › Pair a controller**).
+2. **System › Console › Controllers**: check both listed with player numbers; press A on
    each to rumble.
 3. Start a local co-op PC game (e.g. via Steam) and confirm both players move
    independently.
@@ -371,14 +369,14 @@ written (its saved login works once). One owned Ubisoft game.
 2. On the console, install the Ubisoft game and press **Play**. Connect
    installs first if it is not there yet. Do not type anything.
 3. Quit from the Guide (**Quit game**), wait a minute for Connect to close, and
-   open **System › Accounts**. Launch and quit the game once more.
-4. Restart the console. Check **System › Accounts** again and launch the game
+   open **System › Accounts and saves › Accounts**. Launch and quit the game once more.
+4. Restart the console. Check **System › Accounts and saves › Accounts** again and launch the game
    a third time.
 
 **Pass:** Connect never shows its login: the game starts three times, once of
 them after a restart, and Accounts shows the Ubisoft Connect runtime signed in
 each time.
-**Fail:** Connect asks for a sign-in at any launch, or Accounts shows it signed
+**Fail:** Connect asks for a sign-in at any launch, or **System › Accounts and saves › Accounts** shows it signed
 out. Before signing in again, note which launch it was and save, with Connect
 closed, the times and sizes (not the contents: they are the login) of
 `ConnectSecureStorage.dat`, `user.vdat` and `store/` from
@@ -395,21 +393,20 @@ login available. Record per-store results.
    Valve's hidden runtime is ready. Quit each from the Guide (**Quit game**)
    and quickly launch the next (include a fast-opening port/Flatpak if
    available).
-2. In Xbox Accounts repeat an embedded sign-in with a passkey-enabled
+2. In **System › Accounts and saves › Accounts › Xbox / Game Pass (Xodus)** repeat an embedded sign-in with a passkey-enabled
    Microsoft account; verify password, code or Authenticator fallback.
 3. If seeded runtime signed in, verify the first Battle.net / Ubisoft
    launch uses the seed. Exercise fresh Battle.net runtime sign-in from
-   **System › Accounts** or first play with an unseeded/signed-out runtime.
+   **System › Accounts and saves › Accounts** or first play with an unseeded/signed-out runtime.
    With the automatic OSK open, type using pad buttons, sticks and touchpad
    (where present); confirm no inputs click or operate the launcher
    underneath. Press B to close the OSK; Guide + X reopens it.
 4. With a consumed/stale Ubisoft `ConnectSecureStorage.dat` (e.g. a
-   remember-me token used on another machine), select the runtime **Sign in
-   to … again** row in Accounts. Wait through splash and updater for the
+   remember-me token used on another machine), select the runtime **Sign in to the Ubisoft Connect runtime again** row in **System › Accounts and saves › Accounts**. Wait through splash and updater for the
    login form. Type email with the OSK, press **Tab**, then type password.
    Complete the login and launch a Ubisoft game.
 
-**Pass:** Each sign-in completes; installs show in **Downloads**; each game
+**Pass:** Each sign-in completes; installs show in **System › Files and downloads › Downloads**; each game
 starts within a reasonable time and quits back to Home cleanly. DRM play
 works with the background Steam login; previous game units are gone, only
 one game runs and fast-opening windows lift the launch cover. Xbox provides
@@ -424,31 +421,31 @@ may help*, or either login field fails to accept text.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
-### PC-24 — Available search
+### PC-24 — Ready to install search
 **Preconditions:** Library built; at least one uninstalled game available.
-1. Go to **Available**, press **Y** (`Y: Search` in the hint bar).
+1. Go to **Ready to install**, press **Y** for **Search**.
 2. Type part of a title with the on-screen keyboard; open a result.
 
 **Pass:** Search opens with the keyboard up, covers all stores and systems,
-and the result opens its install page.
-**Fail:** Y does nothing on some Available states; results missing stores.
+and the result opens the game's page.
+**Fail:** Y fails in any state on **Ready to install** or the results leave out stores.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### PC-25 — Mods and community clients (smoke)
-**Preconditions:** A mod-capable game; Titanfall 2 if testing Northstar.
-1. Open a mod-capable game's **Manage mods** and install one mod from the Mod
-   store; enable, then disable it; launch the game.
-2. If you own *Titanfall 2*: its page offers **Northstar**; install and launch it.
+**Preconditions:** A game that supports mods. Use *Titanfall 2* for Northstar.
+1. Choose **Mods** on a supported game. Install one mod from **Mod store**.
+   Under **Manage installed mods**, choose **Turn on** if needed. Choose **Turn off** and start the game.
+2. For *Titanfall 2*, open **Other versions › Install Northstar**. Launch the game.
 
 **Pass:** Mod state matches the game; Northstar launches.
 **Fail:** Mod applied when disabled; Northstar errors.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
-### PC-26 — Companion computer pairing
+### PC-26 — Pair a computer
 **Preconditions:** Console and laptop on the same network.
-1. On the console open **Companion** / **Files from phone or computer**; note
+1. On the console open **System › Files and downloads › Files from phone or computer**; note
    the 6-character **Pairing code**.
 2. On a laptop on the same network, open the shown address, enter the code,
    send a file.
@@ -463,14 +460,14 @@ reset the code.
 ### PC-27 — Storage leaves other systems' disks alone
 **Preconditions:** Mudos installed alongside CachyOS (PC-09); optionally a
 second drive holding Windows (NTFS or BitLocker).
-1. **System › Storage**: open the drive that holds CachyOS and its EFI
+1. **System › Console › Storage**: open the drive that holds CachyOS and its EFI
    partition; then the Windows drive if present.
-2. Open a drive that Mudos may format (a spare, empty drive) and read the
-   format confirmation; cancel.
+2. On a spare, empty drive, choose **Erase and use for games**. Read the
+   warning and cancel before you erase the drive.
 
-**Pass:** Drives with another system show *This drive holds …. Mudos won't
-format it, so nothing on it can be erased from here.* and offer no Format.
-The spare drive's confirmation lists the partitions on it.
+**Pass:** The page names the system on each protected drive and explains
+that Mudos leaves it alone. It offers no **Erase and use for games** there.
+The spare drive's warning lists its partitions.
 **Fail:** Format offered on the CachyOS, EFI or Windows drive.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
@@ -482,9 +479,8 @@ The spare drive's confirmation lists the partitions on it.
 ### PC-40 — Decoupled updates
 **Preconditions:** Network available; no game running. Reuse PC-14's update results
 if already tested.
-1. **System › Updates**: set **Release channel** to Dev; **Check for updates**.
-2. Use **Update Mudos** (console shell, services, store tools) and **Update
-   system** (operating system, drivers) separately; restart when asked.
+1. In **System › Console › Updates**, set **Get early versions** to **On**. Choose **Check for updates**.
+2. Choose **Update Mudos** and **Update system** separately. Restart when asked.
 
 **Pass:** Each updates only its part and reports **Up to date** afterwards;
 CachyOS still boots after **Update system** (PC-14).
@@ -494,11 +490,10 @@ CachyOS still boots after **Update system** (PC-14).
 
 ### PC-41 — Snapshots
 **Preconditions:** An earlier bootable system snapshot exists.
-1. After **Update system**, restart and choose an earlier snapshot from the
-   boot menu (**Reset › Show the boot menu on the next start** or Limine's
-   **Snapshots**).
-2. In **System › Updates** the console reports *Running from Snapshot #N*;
-   choose **Return to main system**.
+1. After **Update system**, select **System › Advanced › Reset › Restart to recovery**,
+   then **Restart**. Choose **Restart and show the start menu**, then **Yes, restart**.
+   Press a key while the screen is black. Boot an earlier snapshot from Limine.
+2. In **System › Console › Updates** the console reports **Earlier version running**;
 
 **Pass:** Snapshot boots; returning works.
 **Fail:** Snapshot unbootable.
@@ -507,10 +502,10 @@ CachyOS still boots after **Update system** (PC-14).
 
 ### PC-42 — Recovery / factory restore (only with MUDOS-RECOVERY)
 **Preconditions:** Mudos space ≥ 64 GiB (recovery partition exists) and
-`/usr/lib/mudos/recovery-boot-safe` present on the new ISO install. An
-older install lacking this marker uses the in-place reset path in PC-43.
-1. **System › Reset › Factory restore**, confirm, let it restart into the
-   on-disk installer; **cancel** there once and restart; confirm Mudos starts
+both `recovery-installed` and `recovery-boot-safe` in `/usr/lib/mudos/`.
+If either file is missing, use the reset in PC-43.
+1. Choose **System › Advanced › Reset › Reinstall Mudos**, then **Restart**. In the
+   on-disk installer, cancel once and restart. Confirm Mudos starts
    with data intact.
 2. Repeat and complete the restore; verify Limine's default entry points at
    the new root UUID and Mudos boots twice without emergency mode.
@@ -526,9 +521,8 @@ UUID or boot failure.
 
 ### PC-43 — Factory reset without recovery (slice under 64 GiB)
 **Preconditions:** Installed with 48–63 GiB for Mudos, or an older install
-without the recovery boot-safe marker. Verify the RC is installed before
-confirming an in-place erase; older installs can display an installer prompt.
-1. **System › Reset › Factory restore**.
+without the recovery boot-safe marker. Verify the RC before erasing data.
+1. Select **System › Advanced › Reset › Erase everything**, then **Continue** and **Erase everything and restart**.
 
 **Pass:** Mudos erases its own data and restarts to onboarding without trying
 to boot an on-disk installer; CachyOS untouched.

@@ -98,20 +98,20 @@ All manual methods skip the Desktop pre-seeding steps. Connect to Wi-Fi and sign
 ## Finish first-boot setup
 
 1. At **Welcome**, choose **Get started**. Use **Connect to Wi-Fi** if the console is offline.
-2. If you pre-seeded accounts, **Unlock your accounts** lists them under **From your USB stick**. Enter the six-digit PIN with the controller keypad (D-pad and **A**, **X** to delete a digit). The sixth digit submits it. Mudos imports the accounts and keys, then deletes the encrypted bundle on the console. If you lost the PIN, press **Y** (**I don't have it**) and confirm **Delete them** to sign in individually, or press Start (**Later**) to defer the unlock.
-3. At **Steam**, choose **Scan the codes** and use Steam Guard in the Steam app on your phone.
+2. If **Unlock your accounts** appears, check **From your USB stick**. Enter your six-digit PIN with the D-pad and **A**. Use **X** for **Delete**. The last digit submits the PIN. Press **Menu** for **Skip** to continue without unlocking. If you lost your PIN, press **Y** for **I don't have it**. Confirm **Delete them** to delete the accounts from this console and sign in separately.
+3. On **Steam**, choose **Scan the codes**. Use the Steam app on your phone.
 
     - **Code 1 of 2** signs in to Steam for your library and downloads.
-    - **Code 2 of 2** signs in to Valve's background runtime, which Steam games with DRM need. The second QR code appears automatically after the first approval. Once approved, Valve's client downloads its runtime and signs in silently in the background, without opening its login window.
+    - **Code 2 of 2** lets games check with Steam before they start. It appears after you approve the first code. Steam finishes setting up in the background.
 
-    Games without DRM need only the first code. Press **X** for **Skip for now** on the second code, or choose **Skip for now** on the Steam step to do it later. If the first approval is already complete, choose **Scan the second code**. See [Steam sign-in](../games/stores.md#steam-sign-in).
+    Press **X** for **Skip for now** on the second code. You can still play games that need only the first code. To skip both, choose **Skip for now** at **Steam**. If you already approved the first code, choose **Scan the second code**. See [Steam sign-in](../games/stores.md#steam-sign-in).
 
-4. Choose your **Time zone** if asked (a seeded time zone skips this step), then confirm **Dates and numbers**.
-5. At **Your accounts**, sign in to any remaining stores you use. Press **Y** to use your phone for keys and supported sign-ins. Press Start (**Continue**) when ready. Battle.net and Ubisoft Connect runtime sign-ins can be completed when first needed or later from **System › Accounts**, so Wine setup does not hold up onboarding.
+4. Check **Time zone** if asked. Choose the suggested city or **Choose another city**. Without a suggestion, select **Choose your time zone**. At **Dates and numbers**, check the examples and select **Continue**.
+5. At **Your accounts**, sign in to the other stores you use. Press **Y** for **Type on your phone** or **Menu** for **Continue**. Finish signing in to Battle.net and Ubisoft Connect on first play or in **System › Accounts and saves › Accounts**.
 6. On BC-250 hardware, choose **Tune my BC-250** or **Skip for now** at **BC-250 tuning**.
-7. At **Ready to play**, choose **Start playing**. Your game shelves fill as stores answer and artwork downloads.
+7. At **Ready to play**, choose **Start playing**. On **Setting up your library**, press **A** for **Start playing** when offered, or wait for **All set**. Home opens automatically.
 
-You should see the console's Home screen. Go to **Available**, choose a game and install it. Find it in **Library** afterwards. [Learn to navigate the console](../everyday/navigation.md).
+You should see the console's Home screen. Go to **Ready to install**, choose a game and install it. Find it in **Library** afterwards. [Learn to navigate the console](../everyday/navigation.md).
 
 ## Installing Mudos Desktop instead of Mudos OS
 

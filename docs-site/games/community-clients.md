@@ -9,11 +9,11 @@ Community clients can open new ways to play an existing game, including fan-run 
 | [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) for *skate.* | Offline play, Steam lobbies, community servers and mods. The original game's EA Javelin anti-cheat prevents the original version from running on Mudos. |
 | [Northstar](https://github.com/R2Northstar/Northstar) for *Titanfall 2* | Community multiplayer servers, custom game modes and mods. Your EA account is still checked at startup. |
 
-1. Install the base game from Available (Northstar installs into the game's own folder). Open its details from Library.
-2. Select **Install ReSkate** or **Install Northstar** when offered. Follow progress in **System › Files and downloads › Downloads**.
-3. Select **Play** when ready. An installed client can be selected using **Play with Northstar** or the equivalent client action. If you use ReSkate, its first launch signs into Steam and downloads its own supported game build (about 14 GB). Use the controller pointer for its launcher.
-4. For Northstar, choose **Play the original game** to return to the original campaign or multiplayer while leaving Northstar installed. You can switch it back later. ReSkate's original game cannot launch here due to anti-cheat.
-5. To uninstall the client, quit the game first. Choose **Remove Northstar** or **Remove ReSkate** on the details page and confirm. Northstar restores replaced game files while preserving mods you added. ReSkate's separate client folder is removed.
+1. Install the base game from **Ready to install** (Northstar installs into the game's own folder). Open its details from Library.
+2. Open **Other versions**. Choose **Install ReSkate** or **Install Northstar** when offered. Follow progress in **System › Files and downloads › Downloads**.
+3. Select **Play** when ready. To switch back to Northstar later, choose **Other versions › Play with Northstar**. On first use, ReSkate asks you to sign in to Steam and downloads its game files (about 14 GB). Use the controller to move the pointer.
+4. For Northstar, choose **Other versions › Play the original game** to play the original campaign or multiplayer. Northstar stays installed. Anti-cheat blocks the original version of *skate.* here.
+5. Quit the game. Open **Other versions**. Choose **Remove Northstar** or **Remove ReSkate**, then **Remove**. Northstar restores the game's files and keeps your mods. Removing ReSkate deletes its separate folder.
 
 <figure markdown>
   ![Titanfall 2 game detail with Play, Install Northstar and Mods actions](../assets/screenshots/game-detail.webp)

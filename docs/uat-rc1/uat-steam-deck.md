@@ -111,16 +111,16 @@ capture or marker missing on a fresh full-disk install.
 ### SD-06 — First boot and seed auto-apply
 **Preconditions:** SD-05 completed; the Console PIN from SD-01 is available.
 1. **Restart Now**; remove the stick.
-2. Watch the splash and welcome; advance to **From your USB stick**. At
+2. At **Welcome**, choose **Get started**. Go to **Unlock your accounts**. Check **From your USB stick**. At
    1280×800 inspect the six PIN slots, keypad, account count/names and hint
    bar. Use D-pad/A to enter one incorrect six-digit PIN (use X to delete
    a digit before completing it).
 3. Check the wrong-PIN error appears beside the keypad. Tap the digits by
    touch to enter the correct PIN; the sixth digit submits automatically.
-4. When the unlock finishes, continue in SD-07. At the Accounts step confirm
+4. When the unlock finishes, continue in SD-07. At **Your accounts** confirm
    all pre-seeded accounts (Epic, GOG, EA, Ubisoft, Battle.net, Xbox / Game
    Pass, Discord and Fluxer) are already signed in, and check the artwork
-   keys, RomM, RetroAchievements and Home Saves. After reaching Home,
+   keys, RomM, RetroAchievements and **System › Accounts and saves › Saves**. After reaching Home,
    confirm the bundle has been consumed and the PIN is required only once.
 5. Put the stick back in and restart the console.
 
@@ -141,23 +141,23 @@ boot.
 ### SD-07 — Onboarding
 **Preconditions:** PIN unlocked in SD-06; Steam account and Steam Guard phone
 available; Valve runtime not yet signed in.
-1. Continue from SD-06. Steam appears as one setup step **Two Steam Guard
-   approvals** with an upfront explanation of the two independent approvals
-   for DRM games. Choose **Scan the two codes**.
+1. Continue from SD-06. Check that **Steam** explains both approvals on one
+   setup page. Choose **Scan the codes**.
 2. Scan **Code 1 of 2** with Steam Guard on the phone (Aurelia, library and
    downloads). Approve; watch the same flow transition to **Code 2 of 2**
-   (Valve's background runtime). Check **Skip DRM runtime for now** (X) is
-   visible and legible. Use Skip once; verify setup advances, then press B
-   to return to Steam. Choose **Scan code 2 of 2** and verify Code 2 is
-   numbered even when opened on its own.
-3. Approve Code 2; verify setup advances immediately. Continue through the
-   remaining regional formats, Accounts, optional frame generation and Ready
-   steps with the built-in controls; also navigate a step by touch. Ensure
-   Ubisoft Connect and Battle.net show runtime setup deferred to first play
-   or Accounts, without opening Wine launchers in onboarding.
-4. Finish and allow the one-time library build to complete. Check Steam
-   runtime status in Accounts as the hidden client warms up; verify a DRM
-   game in SD-20 when ready.
+   (Valve's background runtime). Check **Skip for now** (**X**) is
+   visible and legible. Press **X** once and verify setup advances, then press B
+   to return to Steam. Select **Scan the second code**. Check that it still says
+   **Code 2 of 2**.
+3. Approve the second code. Check that setup moves on immediately.
+   Use the built-in controls through **Dates and numbers**, **Your accounts**
+   and **Ready to play**. Try one step by touch. Check that Ubisoft Connect
+   and Battle.net show **Set up on first play**. Their sign-in windows
+   should wait until first play or setup in **System › Accounts and saves › Accounts**.
+4. (removed: setup has no frame generation step)
+   Choose **Start playing** at **Ready to play**. Wait for **All set** or press **A** for **Start playing** when offered.
+   Check Steam in **System › Accounts and saves › Accounts**. Once it shows **Ready**, start a protected
+   game in SD-20.
 
 **Pass:** Both codes are numbered, the transition and Skip work, and Code 2
 approval completes the Steam step immediately with no visible Valve login
@@ -174,18 +174,18 @@ or a step needs a keyboard.
 **Preconditions:** A fresh install at its first setup screen. Do this while going
 through SD-06 and SD-07, and once more on an install without a seed
 (BC-03 or a plain stick), as the time zone step only shows if none was seeded.
-1. As soon as setup appears, press **Get started** straight away.
-2. On **Time zone**, press the suggested zone twice quickly.
-3. Seeded stick: enter the last digit of the PIN, then press **Start** (*Later*)
+1. As soon as setup appears, press **Get started**.
+2. On the plain stick run, at **Time zone**, choose the suggested city twice quickly.
+3. In SD-06, at **Unlock your accounts**, enter the last PIN digit. Press **Menu** for **Skip**
    while it says *Unlocking…*.
 4. Read each step's title, text and panel, in the default layout.
-5. On the last step, press **Start playing**, then A and B a few times.
+5. At **Ready to play**, press **Start playing**, then A and B a few times.
 
 **Pass:** Every press shows something at once. No step is missed: without a
 seeded time zone, **Time zone** comes up even if its answer is late. The second
-press on the zone does not skip **Language and region**. Pressing Later leaves
-the PIN step once, and no other step is skipped. After Start playing the page
-stays on *Finishing…* and then the library page opens. All text fits its panel.
+press does not skip **Dates and numbers**. Pressing **Skip** leaves
+the PIN step once, and no other step is skipped. After **Start playing** the page
+stays on *Finishing…* and then **Setting up your library** opens. All text fits its panel.
 **Fail:** A step skipped or shown twice, Home open to presses before the library
 page, a press with nothing to see, or a title or text cut off.
 
@@ -198,13 +198,13 @@ page, a press with nothing to see, or a title or text cut off.
 ### SD-10 — InputPlumber controls, touch and Guide
 **Preconditions:** Onboarding completed and a game installed.
 1. On Home, use sticks, D-pad, triggers, back grips (L4/L5/R4/R5), trackpads.
-2. Press the **Steam** button: the Guide opens; **…** (Quick Access) opens
-   Quick settings.
-3. In a game, Steam button opens the Guide over the game; **Back to game**.
+2. On Home, press the **Steam** button. Check **Quick settings** opens.
+   Close it. Press **…** (Quick Access) and check **Quick settings** opens again.
+3. In a game, Steam button opens the Guide over the game; **Resume**.
 4. Tap and swipe on the touch screen on Home and in a menu.
 
-**Pass:** All inputs register (**System › Controllers** shows the built-in
-pad as player 1); Steam button → Guide everywhere; touch scrolls and selects.
+**Pass:** All inputs register (**System › Console › Controllers** shows the built-in
+pad as **Player 1**); Steam button opens **Quick settings** on Home and the Guide during play; touch scrolls and selects.
 **Fail:** Dead buttons, Guide not opening, touch offset or rotated.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
@@ -224,7 +224,7 @@ the download continues.
 ### SD-12 — TDP, refresh rate, brightness
 **Preconditions:** A game is running with performance overlay available.
 1. Guide › Quick settings: **Power limit** — set low (e.g. 5 W) then high
-   (15 W) while a game shows the **Performance overlay**.
+   (15 W) while a game shows **Performance overlay**.
 2. **Refresh rate**: 40 Hz, then 60 Hz (OLED: 90 Hz).
 3. **Brightness** slider and the hardware brightness keys.
 
@@ -250,7 +250,7 @@ console at its own resolution.
 ### SD-14 — Audio and battery
 **Preconditions:** Deck charged; headphones or headset available.
 1. Speakers, headphone jack, Bluetooth headset; volume keys.
-2. Quick settings › **Battery** percentage and charging state.
+2. **Quick settings › Battery** percentage and charging state.
 
 **Pass:** Audio switches outputs; volume OSD; battery value matches charging.
 **Fail:** No audio on a path.
@@ -262,12 +262,13 @@ console at its own resolution.
 a Bluetooth device; no game running.
 1. Press **Install** on the available game, then press A again quickly.
 2. Press **Play** on the installed game. Quit it from the Guide.
-3. **System › Network & Wi-Fi**: turn Wi-Fi off and on, and join a network.
-   Do the same with Bluetooth, then connect a device.
+3. Open **System › Console › Network & Wi-Fi**. Switch **Wi-Fi** off and on. Join a network.
+   In **Quick settings**, highlight **Bluetooth**. Press **X** to turn it off and on. Press **A** and choose **Scan for devices**. Connect a device.
 4. Quick settings: hold left and right on **Volume** and **Brightness**, and
-   change the performance overlay and streaming.
-5. In **System**, change the time zone, the default drive and a game's Proton
-   version. Sync a game's saves, set a sleep timer and install a mod.
+   change **Performance overlay** and **Streaming**.
+5. Change **System › Console › Time zone**. In **System › Console › Storage**, choose **Put new games here**.
+   Change **More… › Launch options › Proton version** on a game's page. Select **Cloud saves › Sync now**.
+   Change **System › Appearance and display › Display & sleep › Sleep**. Install a mod under **Mods**.
 6. Turn Wi-Fi off and press **Install** on another game.
 
 **Pass:** Every press changes something on screen straight away: words such as
@@ -283,7 +284,7 @@ slider jumping back, a row stuck on its working words, or a silent failure.
 **Preconditions:** On Wi-Fi, with more than one network in range.
 1. Look at the bar with the clock in every layout, on Home and in the Guide.
 2. Turn Wi-Fi off in Quick settings, wait, and turn it on again.
-3. Open **System › Network & Wi-Fi** and scan.
+3. In **System › Console › Network & Wi-Fi**, press **X** for **Search again**.
 4. If a dock is available, plug in Ethernet, then unplug it.
 
 **Pass:** The icon shows the signal, is struck out within a few seconds of
@@ -334,15 +335,15 @@ including a DRM Steam title and stale Connect saved login. Record per-store resu
 3. Xbox / Game Pass and EA: verify seeded libraries and launch one owned
    game each. For Xbox, repeat embedded sign-in with a passkey-enabled account
    and verify password, code or Authenticator fallback.
-4. Ubisoft Connect and Battle.net: set up runtimes from **System › Accounts**
+4. Open **System › Accounts and saves › Accounts**. Use **Finish Ubisoft Connect sign-in** and **Finish Battle.net sign-in**
    or first play. For Battle.net, the OSK opens over its sign-in. Use pad
    buttons, sticks and trackpad to type; watch the launcher underneath for
    unintended clicks or actions. Press B to close the keyboard and reopen
    with Guide + X.
 5. For Ubisoft, use a runtime with a consumed/stale
    `ConnectSecureStorage.dat` (e.g. the remember-me token was already used
-   on another machine). From Accounts choose the runtime **Sign in to …
-   again** row; wait through splash/updater to the login
+   on another machine). In **System › Accounts and saves › Accounts**, select
+   **Sign in to the Ubisoft Connect runtime again**. Wait for the sign-in
    form. Check the automatically opened OSK or open it with Guide + X.
 6. Type into email, press the OSK's **Tab**, then type the password. At
    1280×800 confirm both automatically clicked fields align with Connect's
@@ -353,7 +354,7 @@ including a DRM Steam title and stale Connect saved login. Record per-store resu
    contains the redistributable after the `d3dx9` fetch. Inspect
    daemon/download logs for *Not fetched: directx9* or *Not fetched: DirectX 9*.
 
-**Pass:** Installs appear in **Downloads**; Steam DRM launches once warm;
+**Pass:** Installs appear in **System › Files and downloads › Downloads**; Steam DRM launches once warm;
 games start with built-in controls, launch covers lift over fast windows,
 and only one game runs at a time. Xbox offers a usable fallback. Battle.net
 receives OSK text with no pad passthrough or hidraw input to the launcher
@@ -370,14 +371,14 @@ DirectX prefetch repeatedly fails with working network.
 
 ### SD-24 — The stores without a network, and the clock
 **Preconditions:** A build at `dc8ab4ab` or newer; SD-20 done, with EA, GOG, Epic and
-both of Steam's sign-ins done and one EA game installed. Know how to turn the network off: Wi-Fi in **System**, or
+both of Steam's sign-ins done and one EA game installed. Know how to turn the network off: **System › Console › Network & Wi-Fi**, or
 the router's plug (the second also covers "connected, but no internet").
 1. Over SSH, run `timedatectl`. Expect *System clock synchronized: yes* and
    *NTP service: active*, without having turned anything on.
 2. Turn Wi-Fi off and restart the console. Time it from the logo to Home and
    compare with a normal start. Wait two minutes on Home: Valve's Steam client
    used to be called signed out after 90 seconds.
-3. Look at **System › Accounts** and at the EA games in the Library. Press
+3. Look at **System › Accounts and saves › Accounts** and at the EA games in the Library. Press
    **Play** on the EA game.
 4. Turn Wi-Fi on. Wait two minutes without touching anything, then press
    **Play** again: the launch screen shows a status line and, under it, that EA
@@ -387,11 +388,11 @@ the router's plug (the second also covers "connected, but no internet").
 6. Press **Play** and turn Wi-Fi off 2 to 3 seconds later. Turn it back on.
 7. Offline, try to install a second EA game. Back online, check it is not
    shown as installed, then install it.
-8. In **System › Accounts** sign out of EA and sign in again, online. In the
+8. In **System › Accounts and saves › Accounts** sign out of EA and sign in again, online. In the
    game, open a link to a web page if it has one.
 9. With the Battle.net runtime signed in and used online once before, turn Wi-Fi
    off and install a Battle.net game. It takes about a minute to fail. Look at
-   **System › Accounts**, then turn Wi-Fi on and install it again.
+   **System › Accounts and saves › Accounts**, then turn Wi-Fi on and install it again.
 
 **Pass:** The start without a network reaches Home about 10 seconds after the logo
 appears in the shell, not 30. No notice about Steam. EA's login
@@ -421,10 +422,10 @@ install (step 7), step 8, step 9, and EA's token renewal.
 
 ### SD-21 — Emulators and native ports
 **Preconditions:** Owned ROMs, a supported port and network access available.
-1. Upload ROMs via Companion; launch one each in RetroArch, Dolphin, Eden,
+1. Upload ROMs via **System › Files and downloads › Files from phone or computer**; launch one each in RetroArch, Dolphin, Eden,
    PCSX2 (if owned).
-2. Install and run one native port.
-3. Check **Controls** overlay for an emulated game.
+2. Open **Ready to install › Remade classics**. Install and run one native port.
+3. Open **Guide › Controls** in an emulated game.
 
 **Pass:** Each runs at full speed for its class; Controls overlay shows the
 mapping; save files persist.
@@ -434,23 +435,24 @@ mapping; save files persist.
 
 ### SD-22 — External controller with built-in controls
 **Preconditions:** Two-player game and an external Bluetooth pad available.
-1. Pair a Bluetooth controller (**Quick settings › Bluetooth › Scan for
-   devices**).
-2. Start a 2-player game: built-in = P1, external = P2.
+1. Open **System › Console › Controllers › Pair a controller**. Put the Bluetooth controller in pairing mode.
+2. Start a two-player game. Check that the built-in controls play as Player 1
+   and the other controller as Player 2. Check the numbers in **System › Console › Controllers**.
+   (removed: the console cannot swap player numbers)
 
-**Pass:** Both players work; **Controller assignment** can swap them.
+**Pass:** Both players can play and the numbers match their controllers.
 **Fail:** External pad replaces the built-in.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### SD-23 — Guide, Controls, themes (smoke)
 **Preconditions:** Home reached and a game installed.
-1. Switch **Liquid** ↔ **Blades**.
+1. Switch **System › Appearance and display › Appearance** between **Liquid** and **Blades**.
 2. Guide: Quick settings, Performance overlay, Frame generation, Controls,
    Quit game.
-3. If you own Lossless Scaling, install its `lsfg-vk` beta branch through
-   **Tools › Frame generation**. Restart with automatic game updates
-   enabled; check Downloads and daemon logs. When a beta update is available,
+3. If you own Lossless Scaling, choose **Install Lossless Scaling** under
+   **System › Appearance and display › Frame generation**. Check that Steam installs the `lsfg-vk` branch. Restart with automatic game updates
+   enabled. Check **System › Files and downloads › Downloads** and service logs. When a beta update is available,
    verify it updates through Valve's client.
 
 **Pass:** Theme applies; overlays readable at 1280×800. Steam beta branch
@@ -463,20 +465,20 @@ for Lossless Scaling's beta manifests.
 
 ---
 
-## D. Companion, updates, recovery
+## D. File transfers, updates, recovery
 
-### SD-30 — Companion pairing
+### SD-30 — Pair a phone and a computer
 **Preconditions:** Phone and computer on the console's network.
-1. Phone QR pairing + file upload; computer 6-character code pairing + upload.
+1. Open **System › Files and downloads › Files from phone or computer**. Scan the code on the phone. Use **Pairing code** on the computer. Send a file from each.
 
 **Pass:** Both work.
 **Fail:** Pairing fails, transfer fails or uploaded file is missing.
 
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
-### SD-31 — Decoupled updates
-**Preconditions:** Console on Dev channel; internet access; no game running.
-1. **System › Updates**: Dev channel; **Check for updates**; **Update Mudos**,
+### SD-31 — Separate updates
+**Preconditions:** Early versions on, internet access and no game running.
+1. Open **System › Console › Updates**. Set **Get early versions** to **On**. Choose **Check for updates**, then **Update Mudos**,
    then **Update system**; restart when told.
 
 **Pass:** Each updates independently; console boots after both.
@@ -486,8 +488,10 @@ for Lossless Scaling's beta manifests.
 
 ### SD-32 — Snapshots
 **Preconditions:** An earlier bootable system snapshot exists.
-1. **Reset › Show the boot menu on the next start**; boot an earlier
-   snapshot; **Return to main system**.
+1. Choose **System › Advanced › Reset › Restart to recovery**, then **Restart**.
+   Choose **Restart and show the start menu**, then **Yes, restart**.
+   Press a key while the screen is black. Boot an earlier snapshot.
+   In **System › Console › Updates**, choose **Go back to the latest version**, then **Restart**.
 
 **Pass:** Snapshot boots; return works.
 **Fail:** Snapshot fails to boot or return to main system fails.
@@ -495,11 +499,11 @@ for Lossless Scaling's beta manifests.
 `[ ] Pass / [ ] Fail / [ ] Blocked / [ ] N/A — Notes:`
 
 ### SD-40 — F23 on-disk recovery: cancel once
-**Preconditions:** Fresh ISO with `/usr/lib/mudos/recovery-boot-safe` present.
-For an older install without the marker, use SD-41's in-place path instead
+**Preconditions:** Fresh install with both `recovery-installed` and `recovery-boot-safe` in `/usr/lib/mudos/`.
+If either file is missing, use SD-41's in-place path instead
 and mark this cancel test N/A.
 1. Note an installed game and a save.
-2. **System › Reset › Factory restore** → confirm → the Deck restarts into
+2. **System › Advanced › Reset › Reinstall Mudos › Restart**. Check that the Deck restarts into
    the on-disk installer.
 3. Cancel there (or restart) **without** confirming.
 
@@ -510,17 +514,16 @@ and mark this cancel test N/A.
 
 ### SD-41 — F23 offline factory restore
 **Preconditions:** Update to the build under test before triggering reset.
-Check whether `/usr/lib/mudos/recovery-boot-safe` exists. Back up needed
-data. The first confirmation on an older install can erase in place even
-if the UI offers an on-disk reinstall.
+Look in `/usr/lib/mudos/` for both `recovery-installed` and `recovery-boot-safe`.
+Back up needed data. Check which reset option the console offers before you confirm.
 1. Turn Wi-Fi off (airplane mode / remove Ethernet).
-2. **System › Reset › Factory restore** → confirm. With the marker present,
-   confirm the reinstall in the on-disk installer (*Erase this installation
-   and reinstall Mudos?*). Without the marker, expect an in-place erase and
-   reboot into setup.
-3. On a fresh ISO with the marker, also test the boot-failure path: hold **View + Menu** while powering on →
-   the recovery menu (*You held View and Menu while the console started.*) →
-   **Reinstall Mudos from the recovery partition**, then cancel.
+2. With both files, choose **System › Advanced › Reset › Reinstall Mudos**, then **Restart**.
+   Confirm the reinstall in the installer. If either file is missing, choose
+   **System › Advanced › Reset › Erase everything**, then **Continue** and **Erase everything and restart**.
+   Check that the console restarts into setup.
+3. On a fresh install with both files, also test the boot-failure path: hold **View + Menu** while powering on →
+   **Recovery** (*You held View and Menu while the console started.*) →
+   **Reinstall Mudos › Yes, restart**, then cancel in the installer.
 4. After the completed restore, boot normally twice; for the reinstall path,
    check Limine's default restored entry uses the new root UUID.
 

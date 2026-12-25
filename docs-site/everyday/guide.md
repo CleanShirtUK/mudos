@@ -4,7 +4,7 @@
 
 1. Start an installed game from **Library**.
 2. Press **Guide** on your controller. The Guide opens over the game.
-3. Choose **Quick settings**, **Controls**, or, for supported emulators, **Game settings**. Choose **Resume** or press **B** to return to the game. **Quit game** closes it and lets save syncing run.
+3. Select **Quick settings**, **Controls** or **Game settings** when offered. Choose **Resume** or press **B** to return. **Quit game** closes the game and lets Mudos copy your saves.
 
 <figure markdown>
   ![In-game Guide overlay with Resume, Quick settings, Controls and Quit game](../assets/screenshots/guide.webp)
@@ -13,18 +13,18 @@
 
 ## Quick settings and performance
 
-Open **Quick settings** from the Guide, or press **Guide** at Home. Adjust sound, Wi-Fi, Bluetooth and other available settings. Use left/right to adjust sliders and **A** to change the selected toggle. Handhelds have brightness, power and refresh controls where available.
+Open **Quick settings** from the Guide or press **Guide** at Home. Press left or right to adjust **Volume** or **Brightness**. Press **X** on **Wi-Fi** or **Bluetooth** to switch it on or off. On supported handhelds, adjust **Power limit** and **Refresh rate**.
 
-To enable an FPS counter or more detail, select **Performance overlay** in Quick settings. For a default view, go to **System › Performance overlay** and choose the level you want. If you see lower framerates after changing a setting, revert it and try again.
+To enable an FPS counter or more detail, select **Performance overlay** in Quick settings. For a default view, go to **System › Appearance and display › Performance overlay** and choose the level you want. If you see lower framerates after changing a setting, revert it and try again.
 
 ### Frame generation
 
 1. Open **System › Appearance and display › Frame generation**.
 2. Sign in to Steam and make sure your account owns Lossless Scaling. Select **Install Lossless Scaling** if offered.
-3. When ready, choose **For every game** or leave it off and set a per-game preference. Choose a **Multiplier**, **Motion quality** and **Performance mode** that suit your hardware.
-4. Start a game and use the **Frame generation** tile in Quick settings when available.
+3. Set **Frames shown**, **Quality** and **Use less graphics power**. On the game's page, choose **More… › Frame generation › On**.
+4. Start the game. Use **Quick settings › Frame generation** to cycle through the available settings when shown.
 
-Generated frames can smooth motion. Start with a game that already runs comfortably, and compare how it feels with the effect on and off.
+Mudos draws extra frames between the ones your game makes. The game may look smoother, but it can take longer to react to a button press.
 
 !!! info "Powered by"
     [MangoHud](https://github.com/flightlessmango/MangoHud) draws the performance overlay, and [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk) brings Lossless Scaling frame generation to Mudos.
@@ -32,9 +32,9 @@ Generated frames can smooth motion. Start with a game that already runs comforta
 ## Choose controls for a game
 
 1. While playing, open **Guide › Controls**.
-2. Choose **Switch mode for this session** until the controller works the way you want. **Gamepad** passes normal controller inputs. **Keyboard and mouse** maps the sticks and buttons to keyboard and mouse actions.
-3. Look at the controller diagram to see what each button does. Select **Use this mode for this game** to remember the choice.
-4. Choose **Edit this game's mapping**. Highlight a button or stick, press **A** to change it, and choose the desired action. Choose **Save custom controls**.
+2. Choose **Switch mode for this session** to try another mode. **Gamepad** uses normal controller buttons. **Keyboard and mouse** lets those buttons act as keys or mouse clicks.
+3. Check the button diagram. Select **Use this mode for this game** to save the choice.
+4. Choose **Edit keyboard and mouse mapping**. Select a button or stick, press **A** and choose an action. Select **Save**.
 5. Use **Use the recommended mode** in Controls to return to the automatic choice.
 
 <figure markdown>
@@ -44,7 +44,7 @@ Generated frames can smooth motion. Start with a game that already runs comforta
 
 ## Multiplayer and emulator settings
 
-Connect all controllers before launching the game. Open **System › Controllers** to review player assignments and button matching. In-game, choose the title's multiplayer mode and use Gamepad mode for normal controller input.
+Connect controllers before you play. In **System › Console › Controllers**, check each player number. Press **A** on a controller's row to identify it by vibration. Under **A and B in Nintendo games**, choose **By letter** to follow the printed letter or **By position** to use the Nintendo layout. Start the game after changing this setting.
 
 Switch games using Eden can open their own controller-selection pop-up. Confirm the players and controller type in the game's prompt. If it needs a mouse, use the Guide pointer shortcut (**Guide + right stick**, **A** to click). Once the pop-up closes, focus returns to the game. If a player is missing, quit, connect the controllers and launch again.
 

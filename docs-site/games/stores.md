@@ -1,6 +1,6 @@
 # Game stores, Game Pass & publishers
 
-Connect the stores and accounts you use, install the games you own or can access through Game Pass from Available, and play from Library. Free Flathub games need no store account.
+Connect the stores and accounts you use, install the games you own or can access through Game Pass from Ready to install, and play from Library. Free Flathub games need no store account.
 
 !!! warning "At your own risk"
     Mudos connects to stores with unofficial community tools that the stores do not support. We don't expect account problems, but can't rule them out. **Xbox / Game Pass support is experimental** and may break. Read [Accounts, risk & AI](../getting-started/safety.md) before you sign in.
@@ -11,10 +11,10 @@ With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Cr
 
 ## Sign in
 
-1. On the console, open **System › Accounts**.
-2. Choose the store you want. If you see **Sign in**, select it and follow the instructions on screen. Use your phone to scan a QR code if offered, or complete the requested sign-in in the console browser.
-3. Return to Accounts and check that the store shows **Signed in as** your account. Your games appear in Available as the stores refresh.
-4. Open **Available**, select the store's shelf, then **View All** or press **Y** to search. Open a game and select **Install**. You can follow the download in **System › Files and downloads › Downloads**.
+1. On the console, open **System › Accounts and saves › Accounts**.
+2. Select your store and follow its instructions. Scan the code with your phone or sign in on the console when asked.
+3. In **Accounts**, check for **Signed in as** followed by your account name. Mudos looks for your games.
+4. Open **Ready to install**. Choose a store or press **Y** for **Search**. Select a game and choose **Install**. Check **System › Files and downloads › Downloads** for progress.
 5. When finished, find it in **Library** and select **Play**.
 
 | Store | What to know | Powered by |
@@ -29,39 +29,39 @@ With Mudos Desktop on Linux, enable **Pre-seed my accounts** in the USB Stick Cr
 | Flathub | Find free games and apps in the Flathub shelf. | [Flatpak](https://flatpak.org/), [Flathub](https://flathub.org/) |
 
 !!! tip "If a game is missing"
-    Check the signed-in account, then press **X** on Available to refresh. Use **Y** to search by its title. If the store reports a problem, select its retry action when shown.
+    Check your account. On **Ready to install**, press **Menu** for **Options**. Choose **Check for new games**, then press **Y** to search by title. Choose **Retry** if the store reports an error.
 
 ## Steam sign-in
 
-The console's dedicated **Steam** onboarding step tells you up front that games with DRM need two independent Steam Guard approvals. Choose **Scan the codes** and scan both with the Steam app on your phone.
+At **Steam**, choose **Scan the codes**. Use the Steam app on your phone to scan each code in turn.
 
-1. **Code 1 of 2** approves Mudos's Steam library and downloads (Aurelia).
-2. **Code 2 of 2** approves Valve's background runtime for DRM games. After the first approval, Mudos requests this code directly from Steam and displays it in the same sign-in flow. After the second approval, the runtime finishes its initial download and signs in silently in the background, without a Valve login window.
+1. **Code 1 of 2** lets Mudos see and download your games.
+2. **Code 2 of 2** lets games check with Steam when they start. It appears after you approve the first code. Steam finishes setting up in the background after you approve it.
 
-If you only play Steam games without DRM, the first code is enough. Press **X** for **Skip for now** on the second code, or select **Skip for now** to defer both. You can finish from **System › Accounts › Finish Steam sign-in** once the library account is signed in. If the QR sign-in fails, **Use Steam's own sign-in window** is available there when offered. The **Steam** onboarding step can also offer **Scan the second code** when the first approval is already complete.
+On the second code, press **X** for **Skip for now**. Games that only need the first code can still run. To skip both, select **Skip for now** at **Steam**. Choose **Scan the second code** if you already approved the first. Later, open **System › Accounts and saves › Accounts › Finish Steam sign-in**. If needed, choose **Use Steam's own sign-in window** when offered.
 
 ## Connect Xbox and publishers
 
-Mudos brings supported PC Game Pass catalogues and publisher libraries into Available. A subscription gives access while your membership and the title's availability last. Games you already own through Battle.net, Ubisoft Connect and EA app are available with their respective store accounts. Linking these accounts to Xbox also makes eligible Game Pass titles accessible.
+Mudos brings supported PC Game Pass catalogues and publisher libraries into Ready to install. A subscription gives access while your membership and the title's availability last. Games you already own through Battle.net, Ubisoft Connect and EA app are available with their respective store accounts. Linking these accounts to Xbox also makes eligible Game Pass titles accessible.
 
-1. Go to **System › Accounts › Xbox / Game Pass (Xodus)** and sign in to the Microsoft account with your Game Pass membership. Follow the requested approval steps. Embedded sign-in on the console and Mudos Desktop hides passkey support so Microsoft can offer a password, a code or approval in the Authenticator app instead.
-2. Back in **Accounts**, choose **Battle.net**, **Ubisoft Connect**, or **EA app**. Sign in to the account you want to use with Xbox.
-3. When offered, select **Link Xbox to Battle.net**, **Link Xbox to Ubisoft Connect**, or **Link Xbox to EA app**. Follow the account connections page and approve the link for the same Xbox account. Mudos checks the connection automatically. If already linked, follow the on-screen instructions to continue.
-4. Complete **Finish [publisher] sign-in** if shown. See the runtime sign-in instructions below.
-5. Open **Available**. Select your title, open its details and follow **Install** or the linking action offered there.
+1. Go to **System › Accounts and saves › Accounts › Xbox / Game Pass (Xodus)** and sign in to the Microsoft account with your Game Pass membership. Follow the requested approval steps. Embedded sign-in on the console and Mudos Desktop hides passkey support so Microsoft can offer a password, a code or approval in the Authenticator app instead.
+2. In **Accounts**, sign in to **Battle.net**, **Ubisoft Connect** or **EA app** with the account you want to use with Xbox.
+3. Choose **Link Xbox to Battle.net**, **Link Xbox to Ubisoft Connect** or **Link Xbox to EA app** when offered. Follow the instructions on the publisher's site. Mudos checks the link.
+4. Choose **Finish Battle.net sign-in** or **Finish Ubisoft Connect sign-in** if offered. See the instructions below.
+5. Open **Ready to install**. Choose a game. If you see **Link Xbox account**, follow the prompts. Select **Install** when ready.
 
 <figure markdown>
-  ![EA app View All page with green Game Pass badges and a red Unsupported badge](../assets/screenshots/available-badges.webp)
+  ![EA app games with green Game Pass badges and a red Unsupported badge](../assets/screenshots/available-badges.webp)
   <figcaption>Example entitlement and compatibility badges rendered using sample accounts and games.</figcaption>
 </figure>
 
 ## Battle.net and Ubisoft Connect runtime sign-ins
 
-These Windows clients may require their own one-time runtime sign-in in addition to library access. The heavy Wine setup is deferred during onboarding, where the account panel shows **Set up on first play**. Complete the runtime sign-in at first play when required or use **System › Accounts** later. You can optionally prepare both clients on the Linux desktop using **Also sign in to launcher runtimes** in USB Stick Creator.
+Battle.net and Ubisoft Connect may ask you to sign in twice. At **Your accounts**, look for **Set up on first play**. Finish signing in when you start your first game or in **System › Accounts and saves › Accounts**. On Linux, **Also sign in to launcher runtimes** in USB Stick Creator lets you prepare both before installation.
 
 - Move the pointer with the left stick and press **A** to click when the on-screen keyboard is closed. The keyboard opens automatically over Battle.net's login. While it is open, buttons, sticks and touchpad input are captured by the keyboard so they cannot also click the launcher underneath.
 - Ubisoft Connect can show a splash and updater first. Wait for the sign-in form. Mudos clicks the email field and opens the on-screen keyboard when the form is ready, or you can open it with **Guide + X**. Use the keyboard's Tab key to move from email to password. Mudos clicks the next login field so it accepts typed input.
-- If Ubisoft Connect asks you to sign in again when starting a game, use **Sign in to the Ubisoft Connect runtime again** under **System › Accounts**. This sets aside the stale saved sign-in so the login window can open. If you close it without saving a new sign-in, the previous saved sign-in is restored.
+- If Ubisoft Connect asks you to sign in again when starting a game, use **Sign in to the Ubisoft Connect runtime again** under **System › Accounts and saves › Accounts**. This sets aside the stale saved sign-in so the login window can open. If you close it without saving a new sign-in, the previous saved sign-in is restored.
 
 ## Some games take a while to start
 
@@ -88,7 +88,7 @@ After the required account setup, supported downloads and updates can run in the
 
 ## Game compatibility
 
-Some Windows games use Proton. Mudos chooses a suitable version automatically where it can. For advanced fixes, open the game's page and press **Y** for **More…**, then open **Launch options**. See [Troubleshooting & FAQ](../recovery/faq.md) for help with compatibility.
+Some Windows games use Proton. On the game's page, select **More… › Launch options** to change the settings. See [Troubleshooting & FAQ](../recovery/faq.md) for help.
 
 !!! info "Powered by"
     Mudos integrates Battle.net account and runtime support and uses [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) to run many Windows games. The other store integration projects are listed above.

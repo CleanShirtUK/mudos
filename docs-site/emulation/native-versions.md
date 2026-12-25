@@ -4,7 +4,7 @@ Native versions are community-built native PC ports and recompilations that use 
 
 ## Install one you can play
 
-Mudos automatically builds the **Native versions of games you own** shelf in **Available** by matching supported native projects against games it finds in these sources.
+Mudos adds **Remade classics** to **Ready to install** when a project can use a game you own. It checks these sources.
 
 - Your [connected PC stores](../games/stores.md), such as Steam, GOG and Epic Games.
 - Your [RomM library](emulators.md#option-1-connect-your-romm-library).
@@ -12,21 +12,21 @@ Mudos automatically builds the **Native versions of games you own** shelf in **A
 
 ### Install a ready title
 
-1. Open **Available › Native versions of games you own**. If Mudos finds eligible games, this is the first shelf.
-2. Select a native version, or open **View All** to browse the entire shelf.
+1. Open **Ready to install** and choose **Remade classics** when shown.
+2. Select a project to see the files it needs.
 3. Open its game page and read which edition or files it needs. Choose **Install** when the title is ready. Mudos installs the native version and, where necessary, downloads the original game from its store.
 4. Once installation finishes, select **Play** or find the game in **Library**.
 
 <figure markdown>
-  ![Available showing the Native versions of games you own shelf and its View All card](../assets/screenshots/available.webp)
-  <figcaption>The native shelf appears when eligible games are available.</figcaption>
+  ![Ready to install showing Remade classics](../assets/screenshots/available.webp)
+  <figcaption>Remade classics appears when Mudos finds matching games.</figcaption>
 </figure>
 
 ### Supply the original files when prompted
 
 Some native projects require a particular edition of the original game. Follow the instructions on its game page.
 
-1. Choose **Send your copy** or **Send the game's files** and scan the QR code to upload your original files. Alternatively, add the required files to your RomM library and choose **Check again** on the game page.
+1. Choose **Send it from your phone** or **Send it from a phone or computer**. Scan the code and send your files. If you use RomM, add the files there and choose **Check again**.
 2. When Mudos finds the required files, select **Install**.
 
 ### Discover other native ports
