@@ -100,6 +100,15 @@ class PrefetchTest(unittest.TestCase):
         self.assertEqual(self.launch(online=False, platform="linux"), [])
         self.assertEqual(self.launch(online=False, runner={"id": "Proton 9"}), [])
 
+    def test_xodus_offline_uses_installed_wine_fallback_or_refuses_without_any_runner(self):
+        with mock.patch.object(prefetch.shutil, "which", return_value="/usr/bin/wine"):
+            self.assertEqual(self.launch(online=False, provider="xodus"), [])
+        self.fetch.assert_not_awaited()
+        with mock.patch.object(prefetch.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(prefetch.ProviderError, "need Proton.*Connect to the internet"):
+                self.launch(online=False, provider="xodus")
+        self.fetch.assert_not_awaited()
+
     def test_nothing_when_all_there(self):
         tmp = Path(tempfile.mkdtemp())
         lib = tmp / "steam"

@@ -181,6 +181,54 @@ class LaunchCancelTests(unittest.TestCase):
             lch.abort_starting("fake:g")
             self.assertIsNone(lch.current)
 
+    def test_cancel_ensure_proton_kills_and_awaits_child_before_releasing_lock(self):
+        from mudosd.providers import windows
+
+        events = []
+
+        class StubProc:
+            def __init__(self):
+                self.returncode = None
+                self.killed = asyncio.Event()
+                self.done = asyncio.Event()
+
+            async def wait(self):
+                try:
+                    await self.done.wait()
+                except asyncio.CancelledError:
+                    raise
+                self.returncode = -9
+                events.append("waited")
+                return -9
+
+            def kill(self):
+                events.append("killed")
+                self.killed.set()
+                self.done.set()
+
+        async def scenario():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                proc = StubProc()
+
+                async def fake_exec(*argv, **kw):
+                    events.append("started")
+                    return proc
+
+                with mock.patch.object(windows, "proton_dir", return_value=None), \
+                        mock.patch.object(windows, "umu_run", return_value="/usr/bin/umu-run"), \
+                        mock.patch.object(windows.asyncio, "create_subprocess_exec", fake_exec):
+                    task = asyncio.create_task(windows.ensure_proton(root, root / "Games"))
+                    await asyncio.sleep(0.05)
+                    self.assertTrue(windows._fetching.locked())
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                    self.assertFalse(windows._fetching.locked())
+                    self.assertEqual(events, ["started", "killed", "waited"])
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

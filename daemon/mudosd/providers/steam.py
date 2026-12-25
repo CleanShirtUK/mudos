@@ -79,6 +79,7 @@ class SteamProvider(Provider):
     _client_started = float("-inf")     # when _start_client last began (loop time)
     _restoring = False                  # restore_client is at work
     _watching = False                   # _settle_client is at work
+    _configured_proton = ""
 
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
@@ -87,6 +88,7 @@ class SteamProvider(Provider):
         self._login: asyncio.subprocess.Process | None = None
         self._login_task: asyncio.Task | None = None
         self._configured = False
+        self._configured_proton: str = ""
         self._client_qr_task: asyncio.Task | None = None
         self._bootstrap_task: asyncio.Task | None = None
 
@@ -139,8 +141,11 @@ class SteamProvider(Provider):
                                   "chat_presence": "online"}
         # Windows games use the same GE-Proton build as Epic and GOG, run
         # through Aurelia's own Proton pipeline (which provides the Steam API
-        # emulation DRM checks need).
-        if proton := await windows.ensure_proton(self.ctx.paths.home, self.ctx.paths.games):
+        # emulation DRM checks need). Use only what is already installed here:
+        # missing Proton is fetched by prefetch or on a Windows launch.
+        proton = windows.proton_dir(self.ctx.paths.home)
+        self._configured_proton = proton.name if proton else ""
+        if proton:
             wanted["proton_version"] = proton.name
         changed = False
         if isinstance(config, dict) and any(config.get(k) != v for k, v in wanted.items()):
@@ -1023,6 +1028,10 @@ class SteamProvider(Provider):
 
     async def launch(self, game: dict) -> LaunchSpec:
         self.ctx.launcher.set_stage("Preparing Steam runtime…", "Checking Proton and Aurelia session")
+        if game.get("platform") == "windows":
+            proton = windows.proton_dir(self.ctx.paths.home)
+            if proton and proton.name != self._configured_proton:
+                self._configured = False
         await self._ensure_ready()
         env = self._env()
         if game.get("platform") == "windows":

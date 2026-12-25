@@ -144,6 +144,16 @@ class Prefetch:
                 or game.get("provider") == "steam" and self.ctx.mode == "desktop"    # Steam brings its own
                 or windows.proton_dir(self.ctx.paths.home) or self.ctx.runners.default_runner()):
             return
+        runners = self.ctx.runners
+        if game.get("id") and hasattr(runners, "game_options") and hasattr(runners, "find_runner"):
+            chosen = (runners.game_options(game["id"]) or {}).get("proton")
+            if chosen and runners.find_runner(chosen):
+                return
+        if game.get("provider") == "xodus":
+            if hasattr(runners, "discover") and any(r.get("source") == "proton-xo" for r in runners.discover()):
+                return
+            if shutil.which("wine") or shutil.which("wine64"):
+                return
         if not await wait_online(PROTON_HOST, timeout=0):
             raise ProviderError("Windows games need Proton, which is not downloaded yet. "
                                 "Connect to the internet, then try again.")

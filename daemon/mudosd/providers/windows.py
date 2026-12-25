@@ -14,6 +14,7 @@ fixes otherwise. umu downloads it the first time it is needed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -73,6 +74,13 @@ async def _fetch_proton(home: Path, games_root: Path) -> Path | None:
         await asyncio.wait_for(proc.wait(), 1800)
     except TimeoutError:
         proc.kill()
+        await proc.wait()
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+            with contextlib.suppress(BaseException):
+                await proc.wait()
+        raise
     return proton_dir(home)
 
 
