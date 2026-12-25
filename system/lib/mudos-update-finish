@@ -57,13 +57,15 @@ clear_lock() {
 }
 
 # --- STATE/pending ------------------------------------------------------------
+# Fails when it could not be written (a full disk): then nothing may go on that
+# needs it, or an update that never happened would count as done.
 pending() {
-    mkdir -p "$STATE"
+    mkdir -p "$STATE" || return 1
     sync
-    printf '%s\n' "$*" > "$STATE/pending.tmp"
+    printf '%s\n' "$*" > "$STATE/pending.tmp" && sync "$STATE/pending.tmp" || return 1
     # Its time says which packages were changed since: an earlier one's stays.
     [[ ! -f $STATE/pending ]] || touch -r "$STATE/pending" "$STATE/pending.tmp"
-    mv -f "$STATE/pending.tmp" "$STATE/pending"
+    mv -f "$STATE/pending.tmp" "$STATE/pending" || return 1
     sync
 }
 whole() { sync; rm -f -- "$STATE/pending"; sync; }
@@ -81,14 +83,19 @@ digest() {
     fi
 }
 
+sealed() {    # a checksum for every prepared file
+    [[ -s $STATE/sums && $(wc -l < "$STATE/sums") == "$(sort -u "$STATE/files" | wc -l)" ]]
+}
+
 seal() {
     local dest
-    : > "$STATE/sums"
+    : > "$STATE/sums" || return 1
     while IFS= read -r dest; do
         [[ -e $dest.mudos-new ]] || { echo "$dest was not prepared" >&2; return 1; }
         drop "$dest.mudos-old"
-        printf '%s %s %s\n' "$(digest "$dest.mudos-new")" "$(digest "$dest")" "$dest" >> "$STATE/sums"
+        printf '%s %s %s\n' "$(digest "$dest.mudos-new")" "$(digest "$dest")" "$dest" >> "$STATE/sums" || return 1
     done < <(sort -u "$STATE/files")
+    sync "$STATE/sums" && sealed || { echo "the list of new files could not be written" >&2; return 1; }
     pending files
 }
 
@@ -139,6 +146,10 @@ tidy() {      # nothing is pending: what was prepared or kept can go
 }
 
 swap_files() {
+    if ! sealed; then
+        say "The last update was cut off. Start it again to finish it."
+        return 1
+    fi
     if every put_new; then
         [[ ! -f $INPUT_USER ]] || enable_units >/dev/null 2>&1
         [[ $MODE != boot ]] || start_units
@@ -206,7 +217,7 @@ repair_packages() {
         mapfile -t names < <(printf '%s\n' "${names[@]}" "$@" | sed '/^$/d' | sort -u)
         set -- "${names[@]}"
     fi
-    pending repair "$kind" "$@"          # what is dropped next is named nowhere else
+    pending repair "$kind" "$@" || return 1      # what is dropped next is named nowhere else
     ((${#broken[@]} == 0)) || rm -rf -- "${broken[@]}"
     if [[ $kind == cached ]]; then
         "${offline[@]}" pacman -U --noconfirm --overwrite '*' "$@"
@@ -232,7 +243,7 @@ case $MODE in
         args=()
         while [[ $1 != -- ]]; do args+=("$1"); shift; done
         shift
-        pending "${args[@]}"
+        pending "${args[@]}" || exit 1
         "$@"
         rc=$?
         # Failed before it changed a package: nothing to repair.
@@ -253,8 +264,7 @@ esac
 if [[ ! -f $STATE/pending && -e $PACMAN_LOCK ]]; then
     was=$(stat -c %y "$PACMAN_LOCK")
     if clear_lock; then
-        pending packages
-        touch -d "$was" "$STATE/pending"
+        pending packages && touch -d "$was" "$STATE/pending"
     fi
 fi
 

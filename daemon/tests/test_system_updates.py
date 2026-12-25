@@ -942,6 +942,33 @@ class Finish(unittest.TestCase):
         self.assertEqual(self.finish("seal").returncode, 1)
         self.assertFalse(self.pending.exists())
 
+    def test_a_disk_that_is_full_as_the_lists_are_written_stops_the_update(self):
+        """It went on: nothing was swapped, and the new version was on record."""
+        for full in ("sums", "pending.tmp"):
+            with self.subTest(full=full):
+                self.setUp()
+                self.staged(seal=False)
+                (self.state / full).symlink_to("/dev/full")
+                self.assertNotEqual(self.finish("seal").returncode, 0)
+                self.assertFalse(self.pending.exists())
+                (self.state / full).unlink(missing_ok=True)
+                self.finish()
+                self.assertEqual(self.version(), "old")
+        self.setUp()
+        (self.state / "pending.tmp").symlink_to("/dev/full")
+        self.assertNotEqual(self.finish("during", "packages", "--", "pacman", "-Syu").returncode, 0)
+        self.assertFalse(self.calls.exists())           # not without its mark
+
+    def test_a_list_that_is_cut_short_swaps_nothing(self):
+        self.staged()
+        sums = self.state / "sums"
+        for left in ("", sums.read_text().splitlines(True)[0]):
+            sums.write_text(left)
+            self.assertNotEqual(self.finish("boot").returncode, 0)
+            self.assertEqual((self.d / "a").read_text(), "old a")
+            self.assertTrue(self.pending.exists())
+            self.assertIn("Start it again", self.said())
+
     def test_before_the_swap_the_old_files_stay(self):
         self.staged(seal=False)
         self.assertEqual(self.finish("boot").returncode, 0)
