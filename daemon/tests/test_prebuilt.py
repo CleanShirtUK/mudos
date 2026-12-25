@@ -1,5 +1,6 @@
 """An image's prebuilt shell and RetroArch are used only beside their libraries."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -95,6 +96,38 @@ class ImageKeepsTheModesTest(unittest.TestCase):
         look = text.index('programs "$BUILD_WORK/x86_64/airootfs/opt/mudos-src/prebuilt"')
         self.assertLess(modes, made)
         self.assertLess(made, look)
+
+    def test_the_bc250_setup_runs_from_a_copy_without_modes(self):
+        """All of setup-bc250.sh, from files at 644, on a stand-in system."""
+        with tempfile.TemporaryDirectory() as tmp:
+            top, tools = Path(tmp) / "root", Path(tmp) / "tools"
+            src = Path(tmp) / "src/builds/bc250"
+            shutil.copytree(ROOT / "builds/bc250", src)
+            for path in src.rglob("*"):
+                if path.is_file():
+                    path.chmod(0o644)
+                    if path.suffix == ".sh":        # its folders on this PC: the stand-in's
+                        path.write_text(re.sub(r"(?<![\w}$.])/(etc|usr|boot)/", rf"{top}/\1/", path.read_text()))
+            for name in ("etc/default", "etc/pacman.d/gnupg", "etc/modules-load.d", "etc/systemd/system", "usr/lib/mudos", "boot"):
+                (top / name).mkdir(parents=True)
+            (top / "etc/pacman.conf").write_text("[core]\nServer = x\n")
+            (top / "etc/default/limine").write_text('KERNEL_CMDLINE[default]="quiet"\n')
+            tools.mkdir()
+            for name in ("pacman", "pacman-key", "systemctl", "usermod", "modprobe", "limine-update", "sync", "sudo"):
+                (tools / name).write_text("#!/bin/sh\nexit 0\n")
+                (tools / name).chmod(0o755)
+            done = subprocess.run(["bash", str(src / "setup-bc250.sh")], capture_output=True, text=True,
+                                  env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("profile configured", done.stdout)
+            self.assertIn("[mudos-bc250]", (top / "etc/pacman.conf").read_text())
+            self.assertTrue(os.access(top / "usr/lib/mudos/bc250-cores", os.X_OK))
+
+    def test_no_script_of_the_source_is_run_by_its_mode(self):
+        direct = re.compile(r"""^\s*(?:(?:if|then|else|!|exec|sudo -u \S+|finish during .* --)\s+)*"?\$\{?(?:SRC|HERE\w*|PROFILE_SCRIPT|here)\b""")
+        for path in (ROOT / "install.sh", *ROOT.glob("builds/*/setup-*.sh"), *ROOT.glob("builds/common/*/build.sh")):
+            for line in path.read_text().splitlines():
+                self.assertIsNone(direct.match(line), f"{path.name}: {line}")
 
     def test_the_source_copys_scripts_are_run_with_bash(self):
         # The image's copy of the source has no modes either.
