@@ -37,12 +37,14 @@ SubPage {
     // first one that asks, while this is on; it stops when the page goes.
     property bool pairing: false
     property string pairingText: ""
+    property int search: 0           // an answer to an earlier search is not this one's
     function setPairing(on) {
         if (on === page.pairing) return
+        const mine = ++page.search
         page.pairing = on
         page.pairingText = on ? qsTr("Searching…") : ""
         Backend.call("system.bluetoothAutoPair", { active: on, owner: "page" }, (r, err) => {
-            if (!on || !page.pairing || (!err && r && r.active !== false)) return
+            if (!on || mine !== page.search || !page.pairing || (!err && r && r.active !== false)) return
             page.stopped(err ? qsTr("Mudos can't search for controllers now. Plug yours in with a cable.") : "")
         })
     }

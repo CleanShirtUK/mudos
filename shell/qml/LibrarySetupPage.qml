@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Mudos
 
 // After onboarding, once: "Setting up your library". The daemon reads every
@@ -52,10 +53,12 @@ FocusScope {
 
     property bool gone: false
     function leave() {
-        if (page.gone || !page.shell) return
+        // Under another page it can't go yet: it does once it is on top again.
+        if (page.gone || !page.shell || page.StackView.status !== StackView.Active) return
         page.gone = true
         page.shell.pop(page)
     }
+    StackView.onActivated: if (page.done) leaveTimer.restart()
     // One question at a time, given up on after a while.
     property int question: 0         // the one waited for, 0: none
     property int asked: 0

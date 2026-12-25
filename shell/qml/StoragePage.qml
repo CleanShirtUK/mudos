@@ -37,7 +37,7 @@ SubPage {
     // The drive an open question is about: gone or another one in its place
     // (both can be called sdb), the question goes too.
     property var asked: null
-    function same(a, b) { return !!a && !!b && a.devName === b.devName && page.formatId(a) === page.formatId(b) && a.total === b.total }
+    function same(a, b) { return !!a && !!b && !!page.formatId(a) && a.devName === b.devName && page.formatId(a) === page.formatId(b) && a.total === b.total }
     // The service's own mark for exactly this drive, sent back as it came;
     // storage.format refuses a drive it doesn't fit.
     function formatId(d) { return d.formatId || "" }
@@ -290,6 +290,9 @@ SubPage {
         if (d.needsFormat) {
             items.push({
                 text: qsTr("Erase and use for games"), danger: true, busy: Busy.text("format:" + d.devName),
+                // Without the service's mark a swapped drive could not be told from this one.
+                enabled: !!page.formatId(d),
+                subtitle: page.formatId(d) ? "" : qsTr("Mudos can't tell which drive this is. Take it out and put it back in."),
                 action: () => {
                     page.asked = d
                     confirm.ask(
