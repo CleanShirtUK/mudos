@@ -43,11 +43,23 @@ class LateAnswers(unittest.TestCase):
 
     def test_a_plan_for_a_screen_already_left_is_dropped(self):
         win = self.window()
+        win._set_more = Mock()
         ui.InstallerWindow._fill_plan(win, 3, True, self.PLAN)
         win.confirm_body.set_text.assert_not_called()   # it may be the Erase confirmation by now
         win._set_confirm_go.assert_not_called()
         ui.InstallerWindow._fill_plan(win, 4, True, self.PLAN)
-        self.assertIn("Windows", win.confirm_body.set_text.call_args[0][0])
+        self.assertIn("Windows", win._set_more.call_args[0][0])
+
+    def test_what_is_lost_is_never_in_the_part_that_scrolls(self):
+        win = self.window()
+        win._set_more = Mock()
+        ui.InstallerWindow._fill_plan(win, 4, True, {**self.PLAN, "resize": ["Windows: 465 GiB → 337 GiB"],
+                                                     "remove": ["MUDOS-ROOT"], "notes": ["A note."]})
+        shown, more = win.confirm_body.set_text.call_args[0][0], win._set_more.call_args[0][0]
+        self.assertIn("465 GiB → 337 GiB", shown)
+        self.assertIn("MUDOS-ROOT", shown)
+        self.assertIn("A note.", more)
+        self.assertNotIn("ⓘ", shown + more)         # not in the image's fonts
 
     def test_a_new_screen_forgets_the_last_ones_buttons(self):
         win = self.window()
@@ -81,8 +93,12 @@ class PlainWords(unittest.TestCase):
         ui.name_drives(disks)
         self.assertEqual([d["name"] for d in disks],
                          ["Samsung SSD 990, 1 TB, serial number A1", "Samsung SSD 990, 1 TB, serial number B2",
-                          "WD Blue, 500 GB", "Disk, 1 TB, /dev/mudostest3", "Disk, 1 TB, /dev/mudostest4"])
+                          "WD Blue, 500 GB", "Disk, 1 TB, no serial number, /dev/mudostest3",
+                          "Disk, 1 TB, no serial number, /dev/mudostest4"])
         self.assertEqual(disks[2]["about"], "SATA drive, serial number C3")
+        ui.name_drives(two := [disks[0], {**disks[1], "serial": ""}])
+        self.assertEqual([d["name"] for d in two],
+                         ["Samsung SSD 990, 1 TB, serial number A1", "Samsung SSD 990, 1 TB, no serial number"])
 
     def test_the_last_screen_names_only_what_was_copied(self):
         for copied, words in (([], ""), (["Wi-Fi"], "your Wi-Fi."), (["settings", "sign-ins"], "your settings and sign-ins."),

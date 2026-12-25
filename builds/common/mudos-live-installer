@@ -138,6 +138,8 @@ def run(cmd: list[str], *, check: bool = True, input_text: str | None = None,
 
 def download_stopped(said: str) -> bool:
     said = said.lower()
+    if "curl: (" in said and "curl: (23)" not in said:      # 23: could not write it
+        return True
     return any(s in said for s in ("failed retrieving", "could not resolve", "failed to connect", "timed out",
                                    "too slow", "failed to retrieve", "download library error", "connection was",
                                    "connection re", "connection died", "cannot resume"))
@@ -1002,7 +1004,8 @@ def remove_unfinished(target: str, args: argparse.Namespace, sh: dualboot.Shell)
     gone = [p.describe() for p in found.owned]
     if args.plan:
         print(json.dumps({"disk": target, "layout": dualboot.layout_id(info), "remove": gone, "slice_gib": dualboot.gib(found.end - found.start),
-                          "keep": [p.describe() for p in info.partitions if p.partuuid not in found.guids]}))
+                          "keep": [p.describe() for p in info.partitions if p.partuuid not in found.guids],
+                          "keep_short": [p.short() for p in info.partitions if p.partuuid not in found.guids]}))
         return 0
     if not args.yes:
         print("These partitions of the unfinished Mudos install are removed:\n  " + "\n  ".join(gone))

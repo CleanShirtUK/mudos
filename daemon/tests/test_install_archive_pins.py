@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 INSTALL = (Path(__file__).resolve().parents[2] / "install.sh").read_text()
+FETCH = re.search(r"(?m)^fetch\(\) .*\n", INSTALL).group(0)
 
 
 @unittest.skipUnless(shutil.which("bsdtar"), "bsdtar is required to unpack the Galaxy archive")
@@ -36,10 +37,10 @@ class ArchivePinsTests(unittest.TestCase):
         self.log = self.root / "fetches"
         curl = self.root / "curl"
         curl.write_text("""#!/bin/bash
-printf '%s\n' "$6" >> "$FETCH_LOG"
-case "$6" in
-    */dummy-service.zip) cp -- "$FIXTURE_GALAXY" "$5";;
-    *) cp -- "$FIXTURE_XODUS" "$5";;
+printf '%s\n' "${@: -1}" >> "$FETCH_LOG"
+case "${@: -1}" in
+    */dummy-service.zip) cp -- "$FIXTURE_GALAXY" "${@: -2:1}";;
+    *) cp -- "$FIXTURE_XODUS" "${@: -2:1}";;
 esac
 """)
         curl.chmod(0o755)
@@ -70,7 +71,7 @@ esac
         return script
 
     def run_script(self, script):
-        return subprocess.run(["bash", "-eu", "-o", "pipefail", "-c", "log() { :; }\n" + script],
+        return subprocess.run(["bash", "-eu", "-o", "pipefail", "-c", "log() { :; }\n" + FETCH + script],
                               env=self.env, capture_output=True, text=True, check=False)
 
     def assert_installed(self, payload):

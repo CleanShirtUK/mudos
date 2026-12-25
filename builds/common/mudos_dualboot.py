@@ -205,6 +205,9 @@ class Partition:
     def is_esp(self) -> bool:
         return self.parttype.lower() == ESP_GUID
 
+    def short(self) -> str:
+        return f"{self.partlabel or self.label or self.fstype or 'partition'} ({gib(self.size)} GiB)"
+
     def describe(self) -> str:
         name = self.partlabel or self.label or self.fstype or "partition"
         return f"{self.path}, {name}, {self.fstype or 'unknown'}, {gib(self.size)} GiB"
@@ -504,12 +507,10 @@ class Plan:
         if self.mode == "alongside":
             if self.replaces:
                 notes.append("This starts the unfinished install again, in the space it already had.")
-            notes.append("Mudos gets its own EFI partition; the existing EFI partition and bootloader are not touched.")
-            notes.append("Mudos becomes the first UEFI boot entry; other entries stay. "
-                         "Pick the other system from the firmware boot menu.")
+            notes.append("What starts your other systems is not touched.")
+            notes.append("The PC will start Mudos first. Choose the other system in the PC's boot menu.")
             if not self.recovery:
-                notes.append(f"No on-disk recovery partition: the Mudos slice is under {RECOVERY_SLICE_GIB} GiB. "
-                             "System › Reset › Factory restore erases Mudos's data instead.")
+                notes.append(f"No installer is kept on the drive: the space for Mudos is under {RECOVERY_SLICE_GIB} GiB.")
             if self.shrink and self.shrink.partition.fstype == "ntfs":
                 notes.append("Windows will check its disk once on its next start.")
             # Any BitLocker volume on the drive, not only one being shrunk
@@ -521,6 +522,7 @@ class Plan:
             "disk": self.disk, "mode": self.mode, "strategy": self.strategy,
             "slice_gib": gib(self.slice_size), "recovery": self.recovery,
             "keep": [p.describe() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
+            "keep_short": [p.short() for p in self.keep if not (self.shrink and p.path == self.shrink.partition.path)],
             "resize": resize,
             "create": [f"{n.label}, {gib(n.size)} GiB" for n in self.create],
             "notes": notes,
@@ -838,13 +840,27 @@ def has_mudos_data(unfinished: Unfinished, sh: Shell) -> bool:
 def finished_install(info: DiskInfo, sh: Shell) -> bool | None:
     """Whether the Mudos on this drive was installed to the end: the installer
     leaves its log there last of all, and one that was started has journals or
-    the player's folder. None when that can't be read."""
-    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL and p.fstype == "btrfs"]
+    the player's folder. False only if all of it could be looked at: None for
+    a damaged or encrypted one, which may hold games and saves. (Path.exists
+    and glob hide read errors; listdir does not.)"""
+    roots = [p for p in info.partitions if p.partlabel == ROOT_LABEL]
+    if not roots or any(p.fstype != "btrfs" for p in roots):
+        return None
     try:
         for root in roots:
             with sh.mounted(root.path, "ro,rescue=nologreplay,subvolid=5") as top:
-                if (top / "@log/mudos-install.log").exists() or any((top / "@log/journal").glob("*/*.journal")) or \
-                        (top / "@home" / CONSOLE_USER / ".local/share/mudos").exists():
+                logs, folder = os.listdir(top / "@log"), top / "@home"
+                if "mudos-install.log" in logs:
+                    return True
+                journal = top / "@log/journal"
+                if "journal" in logs and any(name.endswith(".journal") for machine in os.listdir(journal)
+                                             for name in os.listdir(journal / machine)):
+                    return True
+                for name in (CONSOLE_USER, ".local", "share", "mudos"):
+                    if name not in os.listdir(folder):
+                        break
+                    folder /= name
+                else:
                     return True
     except (OSError, subprocess.SubprocessError):
         return None
@@ -862,9 +878,9 @@ def alongside_blocker(info: DiskInfo, sh: Shell) -> str:
         finished = finished_install(info, sh)
         if finished is False:
             return ("An earlier Mudos install on this drive did not finish. Erase the drive to start again. "
-                    "That deletes everything on it, every other system too.")
+                    "That deletes everything on it: every other system, games and saves too.")
         return (("This drive already has Mudos on it. Start it from the PC's boot menu to use it. " if finished else
-                 "There may be a Mudos on this drive. Try to start it from the PC's boot menu first. ")
+                 "This drive may hold a Mudos with games and saves. Try to start it from the PC's boot menu first. ")
                 + "Erasing the drive deletes it, its games and saves, and every other system on the drive.")
     if any(p.mounted for p in info.partitions):
         return "A partition on this drive is in use."
