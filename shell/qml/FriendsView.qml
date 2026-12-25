@@ -16,7 +16,7 @@ FocusScope {
     // No network to list friends from: A signs in.
     readonly property bool signedOut: overview.ready && ready.length === 0
     readonly property var hints: rows.length === 0 ? (signedOut && !compact ? [{ button: "a", text: qsTr("Sign in") }] : [])
-        : [{ button: "a", text: selected && selected.kind === "network" ? qsTr("Sign in") : qsTr("Open") }]
+        : [{ button: "a", text: selected && selected.kind === "network" && selected.network.state !== "error" ? qsTr("Sign in") : qsTr("Open") }]
           .concat(ready.length > 1 ? [{ button: "x", text: nextFilterName() }] : [])
 
     property var overview: ({ networks: [], friends: [], unread: 0, ready: false })
@@ -25,6 +25,8 @@ FocusScope {
     readonly property var ready: networks.filter(n => n.state === "ready" || n.state === "error")
     readonly property var shown: (overview.friends || []).filter(f => !filter || f.network === filter)
     readonly property var setup: networks.filter(n => n.state === "signedOut" || n.state === "setup")
+    // Signed in, but its friends could not be read, and none are known: said, never left out.
+    readonly property var missing: networks.filter(n => n.state === "error" && !(overview.friends || []).some(f => f.network === n.id))
     readonly property var selected: list.currentItem ? list.currentItem.entry : null
 
     function networkName(id) { return Format.providerName(id) }
@@ -57,7 +59,8 @@ FocusScope {
         const others = shown.filter(f => !recentFriends.has(f.key))
         const on = others.filter(f => f.state !== "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
         const off = others.filter(f => f.state === "offline").map(f => ({ kind: "friend", section: section(f.state), recent: false, friend: f }))
-        return recents.concat(on).concat(filter ? [] : setup.map(n => ({ kind: "network", section: "Sign in", network: n }))).concat(off)
+        return recents.concat(on).concat(missing.filter(n => !filter || n.id === filter)
+                                                .map(n => ({ kind: "network", section: "Not available now", network: n }))).concat(filter ? [] : setup.map(n => ({ kind: "network", section: "Sign in", network: n }))).concat(off)
     }
 
     // The list, keyed by friend (or network) (Ui.syncKeys): presence changes
@@ -119,7 +122,7 @@ FocusScope {
                     tone: selected.friend.installed ? "good" : "" }] : []
     }) : selected && selected.kind === "network" ? {
         title: networkName(selected.network.id),
-        about: selected.network.state === "setup" ? selected.network.message
+        about: selected.network.state === "setup" || selected.network.state === "error" ? selected.network.message
              : selected.network.id === "discord" ? qsTr("Sign in with your phone to see your Discord friends and messages here.")
              : selected.network.id === "fluxer" ? qsTr("Approve the console with a sign-in code from your phone or computer.")
              : qsTr("Sign in to %1 in Accounts to see your friends there.").arg(networkName(selected.network.id))
@@ -271,7 +274,8 @@ FocusScope {
                               ? (row.modelData.recent && row.f.lastMessagePreview
                                  ? Format.spaced([row.f.lastMessagePreview, Format.ago(row.f.lastMessageAt)])
                                  : Format.spaced([view.status(row.f), view.networkName(row.f.network)]))
-                              : row.modelData.network.state === "setup" ? qsTr("Needs setup") : qsTr("Not signed in")
+                              : row.modelData.network.state === "setup" ? qsTr("Needs setup")
+                              : row.modelData.network.state === "error" ? qsTr("Friends could not be read") : qsTr("Not signed in")
                         color: view.onBlade ? "#444b51"
                                             : row.current ? Theme.selectedText : (row.f && row.f.state === "ingame" ? Theme.good : Theme.textDim)
                         opacity: row.current ? 0.8 : 1

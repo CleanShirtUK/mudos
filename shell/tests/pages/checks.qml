@@ -218,6 +218,24 @@ Item {
             compare(updates.version({ tag: "", commit: "4edbefae1" }), "4edbefa")
         }
 
+        // ---- friends ----------------------------------------------------------
+        function test_friends_that_could_not_be_read_are_said() {
+            const page = open("SocialPage.qml")
+            const view = find(page, i => i.openRow !== undefined)
+            const gog = { id: "gog", state: "error", message: "GOG did not." }
+            answer("social.overview", { networks: [gog, { id: "steam", state: "ready" }], friends: [], unread: 0, ready: true })
+            compare(view.rows.map(r => r.network.id).join(), "gog")
+            tryVerify(() => view.aside && view.aside.about === "GOG did not.")
+            answer("social.overview", { networks: [gog], unread: 0, ready: true,
+                                        friends: [{ key: "gog:1", id: "1", network: "gog", name: "A", state: "offline" }] })
+            compare(view.rows.map(r => r.kind).join(), "friend")
+        }
+        function find(item, wanted) {
+            if (wanted(item)) return item
+            for (const child of item.children) { const found = find(child, wanted); if (found) return found }
+            return null
+        }
+
         // ---- controllers ------------------------------------------------------
         function test_an_older_search_refused_does_not_end_the_new_one() {
             const page = open("ControllersPage.qml")
