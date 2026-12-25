@@ -59,6 +59,26 @@ class RunnersTests(unittest.TestCase):
             ctx.runners.rpc_set_default("Proton-CachyOS-9.0")
             self.assertEqual(ctx.runners.default_runner()["id"], "Proton-CachyOS-9.0")
 
+    def test_discover_orders_proton_xo_newest_mtime_first(self):
+        with tempfile.TemporaryDirectory() as td:
+            ctx = self._make_ctx(Path(td))
+            compat = ctx.runners.user_compat_dir
+            older = compat / "nexus-runtime-11.0-experimental-g58bca8b0"
+            newer = compat / "nexus-runtime-11.0-experimental-g5659d1c0"
+            for d, mtime in ((older, 1_700_000_000), (newer, 1_700_500_000)):
+                d.mkdir(parents=True)
+                (d / "proton").write_text("#!/bin/sh\n")
+                os.utime(d, (mtime, mtime))
+
+            ids = [r["id"] for r in ctx.runners.discover() if r["source"] == "proton-xo"]
+            self.assertEqual(
+                ids,
+                [
+                    "nexus-runtime-11.0-experimental-g5659d1c0",
+                    "nexus-runtime-11.0-experimental-g58bca8b0",
+                ],
+            )
+
     def test_apply_proton_env_and_command_wrapper_to_spec(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

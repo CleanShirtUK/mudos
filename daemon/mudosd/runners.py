@@ -171,11 +171,20 @@ class RunnerManager:
         # Sort: GE-Proton & Proton-CachyOS newest first, then Proton-XO, then Valve, then custom
         order = {"ge-proton": 0, "proton-cachyos": 1, "proton-xo": 2, "valve": 3, "custom": 4}
         found.sort(key=lambda r: (order.get(r["source"], 9), r["name"]), reverse=False)
-        # Keep newest tags first within each family
+        # Keep newest tags first within each family (proton-xo uses git hashes,
+        # which are not monotonic, so order those by install mtime descending).
         grouped: list[dict[str, Any]] = []
         for fam in ("ge-proton", "proton-cachyos", "proton-xo", "valve", "custom"):
             items = [r for r in found if r["source"] == fam]
-            items.sort(key=lambda r: r["name"], reverse=True)
+            if fam == "proton-xo":
+                def _xo_key(r: dict[str, Any]) -> tuple[float, str]:
+                    try:
+                        return (Path(r["path"]).stat().st_mtime, r["name"])
+                    except OSError:
+                        return (0.0, r["name"])
+                items.sort(key=_xo_key, reverse=True)
+            else:
+                items.sort(key=lambda r: r["name"], reverse=True)
             grouped.extend(items)
 
         effective_default = default_id if any(r["id"] == default_id for r in grouped) else (grouped[0]["id"] if grouped else "")
